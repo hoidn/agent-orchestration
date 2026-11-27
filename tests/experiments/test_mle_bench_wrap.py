@@ -64,8 +64,8 @@ KIT = ROOT / "experiments" / "mle_bench_tasks"
 FAMILY = json.loads((KIT / "family.json").read_text())
 PUBLIC = TINY / "prepared" / "public"
 PRIVATE_SOURCES = [TINY / "prepared" / "private", TINY / "competition"]  # the answers, the grader, the leaderboard
-IMAGES = {"agent": "localhost/mle-bench/tiny-agent@sha256:" + "a" * 64,
-          "verifier": "localhost/mle-bench/tiny-verifier@sha256:" + "b" * 64}  # fixed fake digest references
+IMAGES = {"agent": "mle-bench.invalid/tiny-agent@sha256:" + "a" * 64,
+          "verifier": "mle-bench.invalid/tiny-verifier@sha256:" + "b" * 64}  # fixed fake digest references
 COMPETITION_IN_VERIFIER = "/opt/mle-bench/mlebench/competitions/tiny-tabular/"  # Task 2's report: the registry's place
 
 
@@ -223,14 +223,14 @@ def test_a_task_name_outside_the_rule_is_refused_before_any_file_is_written(wrap
 
 
 @pytest.mark.parametrize("which, ref", [
-    ("agent", 'localhost/mle-bench/x"y@sha256:' + "a" * 64),
-    ("agent", "localhost/mle-bench/x y@sha256:" + "a" * 64),
-    ("verifier", "localhost/mle-bench/x\ny@sha256:" + "b" * 64),
-    ("verifier", "localhost/mle-bench/tiny-verifier@sha256:" + "B" * 64),
-    ("agent", "localhost/mle-bench/tiny-agent:1@sha256:" + "a" * 64),
-    ("agent", "localhost/mle-bench/tiny-agent:1"),
-    ("verifier", "localhost/mle-bench/tiny-verifier@sha256:" + "b" * 63),
-    ("verifier", "localhost/mle-bench/tiny-verifier@sha256:" + "b" * 65),
+    ("agent", 'mle-bench.invalid/x"y@sha256:' + "a" * 64),
+    ("agent", "mle-bench.invalid/x y@sha256:" + "a" * 64),
+    ("verifier", "mle-bench.invalid/x\ny@sha256:" + "b" * 64),
+    ("verifier", "mle-bench.invalid/tiny-verifier@sha256:" + "B" * 64),
+    ("agent", "mle-bench.invalid/tiny-agent:1@sha256:" + "a" * 64),
+    ("agent", "mle-bench.invalid/tiny-agent:1"),
+    ("verifier", "mle-bench.invalid/tiny-verifier@sha256:" + "b" * 63),
+    ("verifier", "mle-bench.invalid/tiny-verifier@sha256:" + "b" * 65),
     ("agent", "Localhost/mle-bench/tiny-agent@sha256:" + "a" * 64),
 ])
 def test_an_image_reference_outside_the_pinned_form_is_refused_before_any_file_is_written(wrap, tmp_path, which, ref):
@@ -238,12 +238,28 @@ def test_an_image_reference_outside_the_pinned_form_is_refused_before_any_file_i
     assert (code, (tmp_path / "out").exists()) == ("unpinned_image", False)
 
 
-@pytest.mark.parametrize("ref", ["localhost/mle-bench/tiny-agent@sha256:" + "a" * 64,
+@pytest.mark.parametrize("ref", ["mle-bench.invalid/tiny-agent@sha256:" + "a" * 64,
                                  "localhost:5000/mle_bench/tiny.agent-2@sha256:" + "0123456789abcdef" * 4])
 def test_a_pinned_reference_with_a_registry_port_dots_and_underscores_is_accepted(wrap, tmp_path, ref):
     record = _packages(wrap, tmp_path / "out", images={**IMAGES, "agent": ref})
     assert tomllib.loads((tmp_path / "out" / "attempt" / "task.toml").read_text())["environment"]["docker_image"] \
         == record["images"]["agent"] == ref
+
+
+@pytest.mark.parametrize("which", ["agent", "verifier"])
+def test_an_image_named_localhost_is_refused_because_a_regrade_deletes_it(wrap, tmp_path, which):
+    """podman-compose's `down --rmi local`, which Harbor's regrade runs, removes every image named localhost/..."""
+    ref = f"localhost/mle-bench/tiny-{which}@sha256:" + "a" * 64
+    code = _code(wrap, lambda: _packages(wrap, tmp_path / "out", images={**IMAGES, which: ref}))
+    assert (code, (tmp_path / "out").exists()) == ("removed_by_teardown", False)
+
+
+@pytest.mark.parametrize("ref, removed", [
+    ("localhost/mle-bench/x@sha256:" + "a" * 64, True),
+    ("localhost:5005/mle-bench/x@sha256:" + "a" * 64, False),
+    ("mle-bench.invalid/x@sha256:" + "a" * 64, False)])
+def test_only_a_localhost_name_is_one_the_teardown_removes(wrap, ref, removed):
+    assert wrap.removed_by_teardown(ref) is removed
 
 
 @pytest.mark.parametrize("leg, source", [("answers", TINY / "prepared" / "private" / "answers.csv"),

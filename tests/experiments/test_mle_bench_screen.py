@@ -156,7 +156,7 @@ class Kit:
         records = {}
         for cls, names in self.names.items():
             for name in names:
-                images = {w: f"localhost/mle-bench/{name}-{w}@sha256:" + _sha_of(f"{name}{w}")
+                images = {w: f"mle-bench.invalid/{name}-{w}@sha256:" + _sha_of(f"{name}{w}")
                           for w in ("agent", "verifier")}
                 out = self.short / "wrapped" / name
                 made = wrap.packages(TINY / "competition", TINY.parent, out, name=name, cls=cls,
@@ -671,13 +671,13 @@ def test_a_tranche_with_a_pending_field_is_not_frozen(short):
 
 def _tag(kit):
     doc = kit.tasks("screen-cpu")
-    doc["tasks"][1]["environment_image"] = "localhost/mle-bench/tiny-b-agent:latest"
+    doc["tasks"][1]["environment_image"] = "mle-bench.invalid/tiny-b-agent:latest"
     kit.write_tasks("screen-cpu", doc)
 
 
 def _no_digest(kit):
     doc = kit.tasks("screen-cpu")
-    doc["tasks"][0]["verifier_image"] = "localhost/mle-bench/tiny-a-verifier"
+    doc["tasks"][0]["verifier_image"] = "mle-bench.invalid/tiny-a-verifier"
     kit.write_tasks("screen-cpu", doc)
 
 
@@ -690,7 +690,7 @@ def _result(kit, **change):
 WITHHOLDING = {
     "absent": (lambda k: _result_none(k), "no withholding result"),
     "failed": (lambda k: _result(k, verdict="fail"), "did not pass"),
-    "another digest": (lambda k: _result(k, image="localhost/mle-bench/tiny-b-agent@sha256:" + "e" * 64),
+    "another digest": (lambda k: _result(k, image="mle-bench.invalid/tiny-b-agent@sha256:" + "e" * 64),
                        "names another image"),
     "another competition": (lambda k: _result(k, competition="leaf-classification"), "another competition"),
     "another version of the check": (lambda k: _result(k, check_sha256="sha256:" + "d" * 64),
@@ -717,6 +717,31 @@ def test_an_image_reference_with_a_tag_or_without_a_digest_is_refused(kit, make)
     make(kit)
     code, reason = _wrapper_refused(kit.run("screen-cpu", "launch"))
     assert (code, "not pinned by digest" in (reason or "")) == (3, True)
+
+
+def _named(kit, key, ref):
+    """Task 1's image `key` named ref (and its withholding result, for the agent image)."""
+    doc = kit.tasks("screen-cpu")
+    doc["tasks"][1][key] = ref
+    if key == "environment_image":
+        doc["tasks"][1]["withholding"] = {**doc["tasks"][1]["withholding"], "image": ref}
+    kit.write_tasks("screen-cpu", doc)
+
+
+@pytest.mark.parametrize("key", ["environment_image", "verifier_image"])
+def test_an_image_named_localhost_is_refused_because_a_regrade_deletes_it(kit, key):
+    _named(kit, key, "localhost/mle-bench/tiny-b-x@sha256:" + "c" * 64)
+    code, reason = _wrapper_refused(kit.run("screen-cpu", "launch"))
+    assert (code, "removed by Harbor's teardown" in (reason or "")) == (3, True), reason
+
+
+@pytest.mark.parametrize("ref", ["localhost:5005/mle-bench/tiny-b-x@sha256:" + "c" * 64,
+                                 "mle-bench.invalid/tiny-b-x@sha256:" + "c" * 64])
+def test_an_image_named_by_digest_in_another_form_passes_the_wrappers_image_check(kit, ref):
+    """The image check passes it: the launch stops at the wrapper's next refusal, the edited tasks.json uncommitted."""
+    _named(kit, "verifier_image", ref)
+    code, reason = _wrapper_refused(kit.run("screen-cpu", "launch"))
+    assert (code, reason) == (3, "experiments/mle_bench_tasks has uncommitted changes")
 
 
 def _symlinked_cache(kit):

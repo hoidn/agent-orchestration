@@ -434,8 +434,8 @@ def test_the_launcher_s_task_check_refuses_a_package_against_a_placeholder_even_
 
 
 def _built(name):
-    return {"digest_4_1_0": "sha256:" + "ab" * 32, "environment_image": f"localhost/mle-bench/{name}@sha256:" + "cd" * 32,
-            "verifier_image": f"localhost/mle-bench/{name}-v@sha256:" + "ef" * 32}
+    return {"digest_4_1_0": "sha256:" + "ab" * 32, "environment_image": f"mle-bench.invalid/{name}@sha256:" + "cd" * 32,
+            "verifier_image": f"mle-bench.invalid/{name}-v@sha256:" + "ef" * 32}
 
 
 def _fill_packages(names):

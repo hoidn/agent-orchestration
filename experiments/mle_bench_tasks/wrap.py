@@ -81,6 +81,12 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")  # a competition id as config.yaml give
 PINNED = re.compile(r"(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}")
 
 
+def removed_by_teardown(ref):
+    """Whether Harbor's teardown deletes an image of this name: a regrade ends in `compose down --rmi local`, and
+    podman-compose 1.6.0 (compose_down, is_local) then force-removes every service image named localhost/... ."""
+    return ref.startswith("localhost/")
+
+
 class Refused(Exception):
     """The wrapper refuses. code: str, a short reason; the message names the input at fault. Every refusal comes
     before anything is written."""
@@ -360,6 +366,9 @@ def packages(competition, data_dir, out, *, name, cls, agent_image, verifier_ima
     for which, ref in images.items():
         if not (isinstance(ref, str) and PINNED.fullmatch(ref)):
             raise Refused("unpinned_image", f"{ref!r}: the {which} image reference is not <name>@sha256:<64 hex>")
+        if removed_by_teardown(ref):
+            raise Refused("removed_by_teardown", f"{ref!r}: the {which} image is named localhost/..., which "
+                                                 "Harbor's teardown removes (a regrade would delete it)")
     cid, _, _, gold, sample = competition_files(competition, data_dir, public_sample)
     toml, text = task_toml(family, name, cls, images), instruction(family, cls, competition)
     _not_withheld([("task.toml", toml.encode("utf-8")), ("instruction.md", text.encode("utf-8"))],

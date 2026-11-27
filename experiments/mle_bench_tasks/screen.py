@@ -151,14 +151,17 @@ def recordings_refusal(env):
 
 
 def image_refusal(tranche):
-    """An image reference not pinned by digest, or no passing withholding result for the agent image, by this
-    checkout's withhold_check.py, for the competition's slug (ruling B2)."""
+    """An image reference not pinned by digest or named localhost/... (wrap.removed_by_teardown), or no passing
+    withholding result for the agent image, by this checkout's withhold_check.py, for the competition's slug (ruling
+    B2)."""
     check = "sha256:" + hashlib.sha256((KIT / "withhold_check.py").read_bytes()).hexdigest()
     for task in _read(TRANCHES / tranche / "tasks.json")["tasks"]:
         name, result = task["name"], task["withholding"]
         for key in ("environment_image", "verifier_image"):
             if not (isinstance(task[key], str) and wrap.PINNED.fullmatch(task[key])):
                 return f"{name}: the {key} {task[key]!r} is not pinned by digest"
+            if wrap.removed_by_teardown(task[key]):
+                return f"{name}: the {key} {task[key]!r} is named localhost/..., removed by Harbor's teardown"
         if not result:
             return f"{name}: no withholding result"
         if result.get("image") != task["environment_image"]:
