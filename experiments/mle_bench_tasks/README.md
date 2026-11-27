@@ -47,37 +47,21 @@ cache, ruling M-b); it only reads `~/lh-cache`.
   missing or a link.
 - **The base image**, `python:3.11-slim`, is pulled once by digest
   (`docker.io/library/python@sha256:61e01f72…`, Python 3.11.18; `BASE` in `qualify.sh`). Nothing is pulled by tag.
-- **The loopback registry** (plan M4), which names this line's images. `qualify.sh` pulls its image once by digest
-  (`docker.io/library/registry@sha256:a3d8aaa6…`, distribution 2.8.3; `REGISTRY_IMAGE`), creates the container
-  `mle-registry` on its first run and starts it at the beginning of every run, and stops it when the run ends. Its
-  storage is `~/mle-cache/registry` (mode 700). By hand:
+- **The images' name: `mle-bench.invalid/<name>@sha256:<digest>`** (`IMG` in `qualify.sh`; plan M4's first form:
+  a local image by its store digest, never pulled). Harbor's `DockerEnvironment.stop` runs
+  `compose down --rmi local --volumes --remove-orphans` whenever a trial runs without `keep_containers`, and
+  `harbor trial regrade`, which the launcher runs, always does. podman-compose 1.6.0's `compose_down` then
+  force-removes every service image that `is_local()` matches: a name starting with `localhost/`. On 2026-11-26 that
+  deleted the verifier image at the first regrade. A `mle-bench.invalid/` name does not match, and `.invalid` never
+  resolves, so a reference missing from the store fails at once with no pull. `wrap.py packages` and `screen.py`
+  refuse a `localhost/…` image (`removed_by_teardown`).
 
-  ```
-  podman start mle-registry      # listens on 127.0.0.1:5005 only (REGISTRY_PORT; the port must be free at creation)
-  podman stop mle-registry
-  ```
-
-  The container runs in the host's network namespace (`--network host`) with `REGISTRY_HTTP_ADDR=127.0.0.1:5005`:
-  it is on no container network, and the only address it answers on is the host's loopback, which a container
-  cannot reach (shown by the `registry-reach` check below). It serves plain HTTP; the host's Podman reaches it with
-  `--tls-verify=false`, which `qualify.sh` passes on its pushes and pulls.
-
-  **Why a registry:** an image named `localhost/…` is removed by Harbor's teardown. `harbor trial regrade` (which the
-  launcher runs without `keep_containers`) and any trial without it end in `compose down --rmi local`, and
-  podman-compose 1.6.0 then force-removes every service image whose name starts with `localhost/` (`is_local` in
-  `podman_compose.py`, called from `compose_down`). A name `localhost:5005/…` does not match, so the images stay
-  in the store and no trial or regrade ever pulls them.
-
-  **Never:** bind the registry to any address but `127.0.0.1`, publish its port (`-p`), attach it to a container
-  network, or name the host or the port in an allowlist (the launcher refuses a host's address there anyway); the
-  verifier images in it hold the answers and the grader. Never delete `~/mle-cache/registry` or the container while a
-  recorded package names an image in it: the store's copy is what attempts run, and the registry's copy is the only
-  way to restore it by its digest (`podman pull --tls-verify=false <reference>`; Harbor itself cannot pull from it,
-  because the harness's Podman requires TLS). Never run the registry's garbage collection: it would drop a recorded
-  image whose tag has moved to a later build.
-- **Room:** the check refuses under 60 GB free on `/home` or 20 GB on `/`. The fixture's images take about 1 GB
-  in the store, and the registry holds a second, compressed copy of each (185 MB for the fixture's five images).
-  An image whose content does not compress, such as pretrained weights, costs about its own size again there.
+  This holds for this machine's versions (Harbor 0.25.0, podman-compose 1.6.0, Podman 4.9.3) and is rechecked by the
+  `regrade` fixture check. With `--remove-orphans`, the images of a project's leftover containers are removed
+  whatever their names; no run has shown that, and only reloading each image from an archive before an attempt
+  would cover it. A removed image is restored only by rebuilding, and builds are not reproducible by digest: a
+  rebuild needs a new withholding check and a new package. Never rebuild under a name a recorded package uses.
+- **Room:** the check refuses under 60 GB free on `/home` or 20 GB on `/`. The fixture's images take about 1 GB.
 
 ## Running the qualification check
 
@@ -96,11 +80,10 @@ first time). Harbor runs one trial at a time, on the CPU set `8-31`.
 
 What it does, in order:
 
-1. Starts the loopback registry, then builds three images with no network: the verifier's base (the base image,
-   the pinned wheels installed with no index, the benchmark's source under `/opt/mle-bench`), then `wrap.py`'s
-   agent and verifier contexts. Each is pushed to the registry and pulled back from it by the digest the push
-   reported, and is named `localhost:5005/mle-bench/<name>@sha256:<digest>`; the packages name both by that
-   reference (plan M4). The withholding check and every trial run the image as pulled.
+1. Builds three images with no network: the verifier's base (the base image, the pinned wheels installed with no
+   index, the benchmark's source under `/opt/mle-bench`), then `wrap.py`'s agent and verifier contexts. Each is
+   named `mle-bench.invalid/<name>@sha256:<digest>`, the digest Podman's store reports for it, and the packages name
+   both by that reference.
 2. Runs `withhold_check.py` on the agent image's file system, exported from a container that is never started.
    A fail stops the run: the competition is dropped (plan M3).
 3. Builds the four controls of M2 with the benchmark's own grader, in the verifier image with no network and
@@ -115,8 +98,8 @@ What it does, in order:
    After each trial the two images must still be in the store, or the run stops.
 
    **Why `keep_containers`:** the launcher passes it, and the check runs trials as the launcher does. Without it
-   Harbor's teardown runs `compose down --rmi local`; with the images in the registry's form that removes none of
-   them (see the registry under Setup; the plan's ledger rows of 2026-11-26 carry both findings).
+   Harbor's teardown runs `compose down --rmi local`, which removes none of these images (see the images' name under
+   Setup; the plan's ledger rows of 2026-11-26).
 5. Prints the ten lines and exits 0 when all ten are ok, 1 otherwise (2: refused before anything was built).
 
 ### The ten lines
@@ -137,29 +120,26 @@ fails every line until the keys are recorded again. A control line also shows th
 (`host_score`) and the rows replaced. A line that cannot be straddled (a metric too coarse) is `not built` and
 FAIL; it qualifies only on a coordinator's ruling (plan M2).
 
-### The fixture's eight checks (`FIXTURE_CHECKS=1`)
+### The fixture's seven checks (`FIXTURE_CHECKS=1`)
 
-After the ten lines, one `check <name>: ok|FAIL …` line each (plan Task 7; the last two added on 2026-11-26 with
-the registry form):
+After the ten lines, one `check <name>: ok|FAIL …` line each (plan Task 7; `regrade` added on 2026-11-26):
 
 | Check | Is ok when |
 | --- | --- |
-| `digest-start` | every leg's containers ran the two images the packages name (their image ids, recorded in `ran.txt` before the containers are removed), every leg got a reward, both images are still in the store, and the registry's log shows no manifest or blob read after the images were pulled back: no trial pulled |
+| `digest-start` | every leg's containers ran the two images the packages name (their image ids, recorded in `ran.txt` before the containers are removed), every leg got a reward, both images are still in the store, and `podman pull` of either reference fails (`mle-bench.invalid` does not resolve), so no trial pulled them |
 | `tag-refused` | `wrap.py packages` with the agent image's tag in place of its digest exits 2 with `unpinned_image` and writes nothing |
-| `rebuilt-image` | after the agent image is rebuilt under the same name with the answers planted in `/home/data/` (and pushed under the same tag), the tag names the new image, and the package's trial does not run on it. In the registry form the package's reference by digest still names the original, so the trial starts the original and sees no planted file. A trial that did not start because the reference no longer resolved (what the `localhost/` form gave) would also pass |
+| `rebuilt-image` | after the agent image is rebuilt under the same name with the answers planted in `/home/data/`, the tag names the new digest, and the package's trial does not run on it. The rebuild takes the name off the original image, so `<name>@<original digest>` no longer resolves in the store, Podman tries a pull, and the pull fails: the trial does not start. A trial that did start and saw no planted file would also pass |
 | `withholding` | the check passed on the real agent image and names its digest, and fails on the rebuilt one with the planted file as a `private_hash` finding |
 | `symlink` | a submission that is a symbolic link to the answers' path inside the verifier earns reward 0, not valid. The record does not say whether Harbor's upload dropped the link or the verifier refused it; either gives this outcome |
 | `relay` | a probe verifier image (the verifier image with another `test.sh`) cannot resolve `relay`, while the agent's container of the same trial can |
-| `regrade` | the `answers 1` trial regraded with `harbor trial regrade` exactly as `ladder._regrade_once` runs it (its arguments, its environment, no `keep_containers`) earns reward 1; then a further trial of the same package earns reward 1 on the same image ids; both images are still in the store and the registry served no read in between: no rebuild, no pull, no repair |
-| `registry-reach` | in the relay probe's trial, the agent's container, under the allowlist, tried to read the verifier image's manifest from the registry at every address of the host it might use (`127.0.0.1`, `localhost`, `host.containers.internal`, `host.docker.internal`, `10.0.2.2`, its default gateway and the host's own addresses), each plainly and with an allowlisted `Host` header; no request got any answer, the registry logged no request during that trial, and the same probe from the host read the manifest (status 200) |
+| `regrade` | the `answers 1` trial regraded with `harbor trial regrade` exactly as `ladder._regrade_once` runs it (its arguments, its environment, no `keep_containers`) earns reward 1; then a further trial of the same package earns reward 1 on the same image ids, and both images are still in the store: no rebuild, no pull, no repair |
 
 The probe images (the planted image and the relay probe) are removed at the end; the competition's three images
-are kept, because the tranche's `tasks.json` names them by digest. To remove the fixture's after a check (the
-registry keeps its copies until `~/mle-cache/registry` is removed with the registry stopped):
+are kept, because the tranche's `tasks.json` names them by digest. To remove the fixture's after a check:
 
 ```
-podman rmi localhost:5005/mle-bench/tiny-tabular-agent:qualify localhost:5005/mle-bench/tiny-tabular-verifier:qualify \
-  localhost:5005/mle-bench/verifier-base:qualify
+podman rmi mle-bench.invalid/tiny-tabular-agent:qualify mle-bench.invalid/tiny-tabular-verifier:qualify \
+  mle-bench.invalid/verifier-base:qualify
 ```
 
 ### Outputs
@@ -168,7 +148,7 @@ Under `OUT`: `qualify.log` (every step, the harness's exit codes, the load at ea
 image's reference and size), `contexts.json` and `packages.json` (`wrap.py`'s records), `withholding.json`,
 `controls/`, `outcomes.json` (the rewards of every trial by label), `jobs/<label>/` (Harbor's trial directories),
 `run/<label>/` (the overlaid package each trial ran), `ran.txt` (each trial's containers and their image ids),
-`regrade/` (the regrade's record) and `registry-agent.json`, `registry-host.json` (the two probes' requests).
+and `regrade/` (the regrade's record).
 
 ## Tests
 

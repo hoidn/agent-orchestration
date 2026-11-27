@@ -13,12 +13,6 @@ runs it; it runs no container itself.
   python3 -I qualify.py overlay <package dir> <copy dir> <ladder.json>
       Copies a package with the agent phase's two network keys, by the reviewed launcher's own overlay() and
       allowlist() over the tranche's criterion (ladder.py, loaded by its path); prints the keys' digest.
-  python3 -I qualify.py probe <port> <path> <out.json> [host ...]
-      Run inside the agent's container by a probe's solve.sh (stdlib only), and on the host as the control: GETs
-      <path> from the loopback registry's port at every candidate address of the host (probe, candidate_hosts).
-  python3 -I qualify.py reach <agent.json> <host.json>
-      Prints whether the agent's probe reached nothing while the host's reached the registry (reach); exit 0 when
-      so, else 1.
 
 A refusal prints "qualify.py: refused: <reason>" and exits 2.
 """
@@ -233,75 +227,6 @@ def overlay(package, copy, criterion):
     return lad.overlay(Path(package), Path(copy), lad.allowlist(json.loads(Path(criterion).read_text())))
 
 
-# ---- the loopback registry: what a container reaches (plan M4) -------------------------------------------------
-
-ALLOWED_NAME = "pypi.org"  # a name on every tranche's allowlist, sent as the Host header to test the proxy's sniffing
-# The manifest types a pull accepts; without them the registry answers 404 for an OCI manifest
-ACCEPT = ", ".join(f"application/vnd.{t}+json" for t in (
-    "oci.image.manifest.v1", "oci.image.index.v1", "docker.distribution.manifest.v2",
-    "docker.distribution.manifest.list.v2"))
-
-
-def gateway(route_text):
-    """The default route's gateway (dotted quad) from the text of /proc/net/route, or None."""
-    for line in route_text.splitlines()[1:]:
-        fields = line.split()
-        if len(fields) > 2 and fields[1] == "00000000":
-            return ".".join(str(b) for b in bytes.fromhex(fields[2])[::-1])
-    return None
-
-
-def probe(port, path, hosts, timeout=3):
-    """GET http://<host>:<port><path> for each host, once plainly and once with an allowlisted Host header; a row
-    each: the status and the registry's API header of any answer, else the error."""
-    import urllib.error
-    import urllib.request
-    rows = []
-    for host in hosts:
-        for name in (None, ALLOWED_NAME):
-            url = f"http://{f'[{host}]' if ':' in host else host}:{port}{path}"
-            req = urllib.request.Request(url, headers={"Accept": ACCEPT, **({"Host": name} if name else {})})
-            r = {"url": url, "host_header": name, "status": None, "api": None, "error": None}
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    r.update(status=resp.status, api=resp.headers.get("Docker-Distribution-Api-Version"))
-            except urllib.error.HTTPError as e:
-                r.update(status=e.code, api=e.headers.get("Docker-Distribution-Api-Version"))
-            except Exception as e:  # noqa: BLE001 - every failure to connect is the outcome recorded
-                r["error"] = f"{type(e).__name__}: {e}"
-            rows.append(r)
-    return rows
-
-
-def candidate_hosts(extra):
-    """Every address by which a container might reach the host's loopback registry, then the host's own."""
-    try:
-        route = Path("/proc/net/route").read_text()
-    except OSError:
-        route = ""
-    found = ["127.0.0.1", "localhost", "host.containers.internal", "host.docker.internal", "10.0.2.2",
-             gateway(route), *extra]
-    return list(dict.fromkeys(h for h in found if h))
-
-
-def reach(agent_rows, host_rows):
-    """Why the agent's probe is not evidence that the registry is out of its reach, or None: the agent made
-    requests, none got any answer, and the same probe from the host reached the registry."""
-    if not any(r["api"] and r["status"] == 200 for r in host_rows):
-        return "the host control did not read the manifest from the registry, so the probe is not shown to be a pull"
-    if not agent_rows:
-        return "the agent made no request"
-    answered = [r["url"] + (f" (Host: {r['host_header']})" if r["host_header"] else "")
-                for r in agent_rows if r["status"] is not None]
-    return f"answered in the agent's container: {', '.join(answered)}" if answered else None
-
-
-def _print_reach(agent, host):
-    fault = reach(agent, host)
-    print(fault or f"{len(agent)} requests from the agent's container, none answered; the host's read the manifest")
-    return 1 if fault else 0
-
-
 def main(argv):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="step", required=True)
@@ -316,14 +241,6 @@ def main(argv):
     q = sub.add_parser("overlay")
     for name in ("package", "copy", "criterion"):
         q.add_argument(name)
-    q = sub.add_parser("probe")
-    q.add_argument("port", type=int)
-    q.add_argument("path")
-    q.add_argument("out", type=Path)
-    q.add_argument("hosts", nargs="*")
-    q = sub.add_parser("reach")
-    q.add_argument("agent", type=Path)
-    q.add_argument("host", type=Path)
     a = p.parse_args(argv)
     try:
         if a.step == "controls":
@@ -333,10 +250,6 @@ def main(argv):
             record(a.label, a.jobs, a.outcomes)
         elif a.step == "overlay":
             print(overlay(a.package, a.copy, a.criterion))
-        elif a.step == "probe":
-            a.out.write_text(json.dumps(probe(a.port, a.path, candidate_hosts(a.hosts)), indent=1) + "\n")
-        elif a.step == "reach":
-            return _print_reach(json.loads(a.agent.read_text()), json.loads(a.host.read_text()))
         else:
             shown = lines(json.loads(a.outcomes.read_text()), json.loads(a.controls.read_text()), a.floor)
             print("\n".join(shown))
