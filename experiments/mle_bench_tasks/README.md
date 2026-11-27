@@ -22,6 +22,7 @@ This page begins with plan Task 7, the qualification check on containers. Later 
 | `screen.py` | The wrapper around the reviewed launcher (Task 5) |
 | `screen_readout.py` | The readout (Task 6) |
 | `qualify.sh`, `qualify.py` | The qualification check of one competition on containers (Task 7; this page) |
+| `rehearse.sh`, `rehearse.py` | The zero-spend rehearsal of the screen on containers (Task 9; this page) |
 
 ## Setup
 
@@ -150,10 +151,68 @@ image's reference and size), `contexts.json` and `packages.json` (`wrap.py`'s re
 `run/<label>/` (the overlaid package each trial ran), `ran.txt` (each trial's containers and their image ids),
 and `regrade/` (the regrade's record).
 
-## Tests
+With `FIXTURE_CHECKS=1` the check lines are also written to `checks.txt`.
 
-No container, network or provider; the grader is a stand-in with the fixture's grade function:
+## The zero-spend rehearsal (plan Task 9)
+
+`rehearse.sh` runs the screen's whole path on containers with nothing spent: the fixture's images and packages, the
+real pinned CLI in the agent's container, the relay, the egress sidecar, the benchmark's grader in the verifier, and
+the launcher through this kit's wrapper in rehearsal mode (`LH_REHEARSAL`). The passthrough runs with its rehearsal
+switch, in front of the ladder's stand-in API: it opens no token file and holds a canary of a token's shape, so no
+request can reach the vendor. It reads no credential and needs none set; it refuses to start while a spend or
+credential variable is set.
 
 ```
-pytest -q -n 4 tests/experiments/test_mle_bench_qualify.py
+PY=/home/ollie/miniconda3/bin/python experiments/mle_bench_tasks/rehearse.sh <run>
+```
+
+`<run>` is a new name of 1 to 9 lower-case letters and digits; everything is recorded under
+`~/mle-cache/rehearsal/<run>/`. It takes about three hours, most of it the round reads' scans of the file set (the
+agents' transcript directory included) and one session waiting out the shortened limit. Keep it out of the hours
+when the ladder's launcher or another rehearsal runs: it takes the ladder's launcher lock. What it does, in order
+(the script's header has the detail):
+
+1. **Images:** `qualify.sh` on the fixture under the task name `rh-<run>`: the images, the withholding result and
+   the ten lines (`qualify/`). `IMAGES_FROM=<an earlier run's qualify directory>` reuses images still in the store.
+2. **Packages:** the fixture's attempt package under the names `rh-a` and `rh-b`, both on those images, in
+   `~/mle-cache/packages/<name>/x`, where the launcher reads them.
+3. **The kit copy:** both kits copied to `main/`, a git repository of its own, by `rehearse.py prepare`: its
+   `screen-cpu` tranche holds `rh-a` and `rh-b`, runs one attempt at a time, and multiplies the agent's limit by
+   `MULTIPLIER` (0.0125: 1,080 s). The launcher runs from `co/`, a detached worktree of it, so the round reads scan
+   the copy and not this repository's checkouts.
+4. **Stage one** (`s1/`): the canary test, then launches until the schedule is done. `rehearse.py watch` sets the
+   stand-in's scenario for each start (`PLAN1`): the smoke ends with a submission and is graded (`submit`, a
+   scenario `rehearse.py stub` adds to the ladder's stub), the pilot runs to the dollar cap (`budget`), the next
+   start is cut by the stand-in's usage limit and its slot runs again after the reset, one runs past the shortened
+   limit (`timeout`), and during one the launcher is killed (SIGKILL) and the next launch reconciles it. The reads
+   the launcher waits for go into `s1/ledger.md` as a person writes them: the smoke read after the ladder's smoke
+   checks (`rehearse.py smoke`, `s1/smoke-checks.txt`), the pilot's stand-in figures and read, the round-one read,
+   and a ruling for the planned cuts threshold (`rehearse.py rule`). Any other stop or pause ends the run.
+5. **Stage two** (`s2/`): `make_criterion.py stage-two cpu` from stage one's export (`s1/export.json`), committed
+   in the copy, then run as stage one with `submit` for every start.
+6. **The checks after:** the canary test of each stage again, the smoke checks of stage two, the export of an agent
+   container with `EXPORT_MB` written (2,048) into `token_scan.py`, timed (`export-time.txt`), and the screen
+   readout of both stages (`readout.txt`).
+
+It exits 0 when both stages end with the schedule done and every check passes. The evidence that nothing reached
+the vendor: every request in each stage's `state/passthrough/requests.jsonl` has `credential` `rehearsal`; the
+stand-in's `stub.jsonl` holds every request the passthrough forwarded; each attempt's egress log
+(`state/slots/<attempt>/egress-*.log`) shows connections to `relay` only, and the agent's own curl to the vendor's
+API host refused (`submit`'s first command). The CLI itself is installed at the agent's setup from the vendor's
+download host, on the open network, as in every attempt; that is no request to the model API.
+
+After a run, the images it built and the two packages are removed by hand (they are named after the run):
+
+```
+podman rmi mle-bench.invalid/rh-<run>-agent:qualify mle-bench.invalid/rh-<run>-verifier:qualify
+rm -r ~/mle-cache/packages/rh-a ~/mle-cache/packages/rh-b
+```
+
+## Tests
+
+No container, network or provider; the grader is a stand-in with the fixture's grade function, and the rehearsal's
+pieces run against the ladder's stand-in API and hand-written launcher records:
+
+```
+pytest -q -n 4 tests/experiments/test_mle_bench_qualify.py tests/experiments/test_mle_bench_rehearse.py
 ```

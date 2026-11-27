@@ -15,9 +15,9 @@
 #     relay's compose file as an attempt has them: the answers and sample legs (oracle agent) and the untouched leg
 #     (nop agent) twice each, and each control once (oracle agent);
 #  6. prints qualify.py's ten lines (exit 0 when all are ok, 1 otherwise). FIXTURE_CHECKS=1 then runs the fixture's
-#     seven checks and prints one "check <name>: ok|FAIL ..." line each: digest-start, tag-refused,
-#     rebuilt-image, withholding, symlink, relay, regrade. Their probe images are removed at the end; the competition's images
-#     are kept (their digests are what tasks.json records).
+#     seven checks and prints one "check <name>: ok|FAIL ..." line each, also kept in $OUT/checks.txt: digest-start,
+#     tag-refused, rebuilt-image, withholding, symlink, relay, regrade. Their probe images are removed at the end; the
+#     competition's images are kept (their digests are what tasks.json records).
 # Everything else goes to $OUT/qualify.log; Harbor's trials are under $OUT/jobs/<label>/, the outcomes in
 # $OUT/outcomes.json, the controls in $OUT/controls/, the images' references and sizes in $OUT/images.txt.
 # Refusals before anything is built: "qualify.sh: refused: <reason>" on stderr, exit 2.
@@ -164,7 +164,7 @@ artifact() {  # <label> <path under the submission directory>: the file as Harbo
   cat "$OUT"/jobs/"$1"/*/*/artifacts/home/submission/"$2" 2> /dev/null
 }
 
-check() { printf 'check %s: %s %s\n' "$1" "$([ "$2" = 0 ] && echo ok || echo FAIL)" "$3"; }
+check() { printf 'check %s: %s %s\n' "$1" "$([ "$2" = 0 ] && echo ok || echo FAIL)" "$3" | tee -a "$OUT/checks.txt"; }
 
 reward_of() {  # <label> <key>: a recorded reward, or "none"
   $PY -I -c 'import json, sys; r = json.load(open(sys.argv[1])).get(sys.argv[2]); print("none" if r is None else r.get(sys.argv[3], "none"))' \
