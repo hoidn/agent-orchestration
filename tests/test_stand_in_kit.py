@@ -35,7 +35,7 @@ def test_a_blocked_call_is_found_by_its_result_locator(tmp_path: Path) -> None:
     process = start_cli(kit, *RUN)
     kit.wait_started("item0", process=process)
     try:
-        assert len(call_processes(kit)) == 1
+        assert int((kit.control / "started-item0").read_text()) in call_processes(kit)
     finally:
         kit.release("item0")
         process.communicate(timeout=120)
