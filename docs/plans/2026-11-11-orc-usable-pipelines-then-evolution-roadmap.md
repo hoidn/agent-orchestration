@@ -863,9 +863,10 @@ second review.
 
 This roadmap has no manifest, selector or workflow that drains it; selection
 is manual. Phase plans are linked here as they start. The lines below state
-`main` at `5f548f7f` (2026-11-15); after them come the
-[parked work](#parked-work), the [open owner decisions](#open-owner-decisions)
-and the [progress figure](#progress-by-the-weight-table).
+`main` at `31f1d908` (2026-11-29); a line whose plan has not moved since says so.
+After them come the [parked work](#parked-work), the
+[open owner decisions](#open-owner-decisions) and the
+[progress figure](#progress-by-the-weight-table).
 
 - Phase 0, done: [records and baseline plan](2026-11-11-roadmap-phase-0-records-and-baseline-plan.md)
   and [test baseline](../reports/2026-11-11-test-baseline.md).
@@ -881,12 +882,21 @@ and the [progress figure](#progress-by-the-weight-table).
   delegated approval (5 `claude-haiku-5-5` calls, USD 0.022): the parallel map, the kill mid-map, the resume and
   the metering behaved as specified (nine of ten checks); the frozen verdict is fail on the isolation check,
   because the criterion's list of the CLI's built-in agents was incomplete (the plan's ledger has the detail).
+  The ledger has no row after 2026-11-13 and no closing row.
 - Phase 3, in execution: [edit and continue feasibility spike](../design/workflow_lisp_edit_and_continue_spike.md);
   3a and 3b are feasible; 3a is implemented by its [plan](2026-11-11-roadmap-phase-3a-script-fix-retry-plan.md); 3b has its [design](../design/workflow_lisp_edit_and_continue.md) and its [plan](2026-11-12-roadmap-phase-3b-edited-program-resume-plan.md), accepted; tasks T1 to T8 are done (2026-11-13): `resume` under an edited program prints a read-only plan with a token, and `resume --accept-changes=plan-<token>` continues the run under the edit; the lane has stopped (decision 13), with the H-G3 measurement not done and two items parked.
-- Phase 5, smoke stage: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md). The kit is on `main` (2026-11-15, `09068ec8`) after five review rounds: 118 task packages, the candidate programs, the usage-limit pause and cut rules, the priced ceiling, the guard process and the hidden-test bounds. The owner's decisions were answered on 2026-11-17, the freeze recorded and the rehearsal run. The first smoke stopped after one Haiku call on an isolation incident. The second (owner approval of 2026-11-23) ran its 8 calls with no isolation breach and failed its check: scanner false positives left its pool without a summary; the scanner and those steps are fixed. Spend to date: 9 calls, USD 1.0225 priced. A third smoke is owed after the anchors and a new freeze (the plan's status line). The seed evaluation is not authorized. The kit's [README](../../experiments/seed_set/README.md) is its entry point.
-- Phase 5b, in preparation, nothing spent: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential. On `main`: the recording kit and the recordings redone in the ladder's configuration; the measurement and withholding check of the pinned images; the first oracle pass (15 of 16 tasks pass both halves, `vba-userform-port` in a labelled variant); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`, 2026-11-15) after two independent reviews, a re-review with a scoped check and two zero-spend container rehearsals with the real CLI; and the four seeds, frozen by `seeds.json` (step 8). The owner placed the subscription token on 2026-11-14 and replaced it the same day. The effort ladder is the only owner-approved spend (decision 16). The live probe of the subscription route (decision 18) was approved by the coordinating session after the owner's two confirmations and ran on 2026-11-17 (3 requests, priced USD 0.0017; taken as passed). Done on 2026-11-15: the second oracle pass and the dry run of the contamination terms. The ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under the cap of 240; `vba-userform-port` is recorded only as labelled variant evidence. The pass did not depend on the live probe (the plan's ledger corrects the row that listed it after). Then: the live probe, the freeze, the smoke and pilot, the ladder; the kit's [README](../../experiments/long_horizon_tasks/README.md) says how they are run. Steps 10 to 12 (MLE-bench): [plan](2026-11-15-mle-bench-family-plan.md) written 2026-11-15 and revised the same day after an independent review; accepted for its Tasks 1 to 9; Tasks 1 to 6 built on the fixture and not yet reviewed; nothing run on containers, nothing paid approved.
-- Phase 6, search readiness, in progress: the [mutant generator](2026-11-13-phase-6-mutant-generator-plan.md)'s operators, compile check, reuse report and first readout over the real seeds are on `main` (Tasks T1 to T3 and T5); the one crash the readout found (a loop exit as a `let*` binding value) returned to the fix list and is fixed. Its Task T6 (the readout over the seeds as frozen on `main`) is [parked](#parked-work). The [checkpoint controller](../design/orc_search_checkpoint_controller.md) is designed and not built (see row R1). The canonical digest (R2) is not started: the stage 4 cut it waited for is merged and did not include it, and it is decided after the first experiment has a result ([ruling of 2026-11-15](2026-11-12-lane-d-stage-4-one-target-plan.md#ledger)). Measured so far, on stand-in runs of the long-horizon seeds: an edit to a role that runs first keeps none of a finished run under `resume`, an edit to the role that acts last keeps about half, a loop bound keeps all of it.
-- Lane D, defects: [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md), cut by the owner to a short list. The seven tasks before the closeout are on `main`: the defect record (every known defect as a row of `tests/test_workflow_lisp_defect_backlog.py`), output slots checked before a launch, typecheck crashes reported as `compiler_defect`, a field read on a `match` subject, control forms as operands, a `let-proc` local with a loop, and a `let-proc` local that captures a reference or a role. Also on `main`, found on the way: the missing prompt file, the hash-seed dependence of a call's target, the identity of a value bound with `bind-proc` in two expansions of one macro (for values of stable kinds; the rows `B7-macro-*`, `B7-free-*`, `B7-same-written` and `B7-same-ref` stay open), a loop exit as a `let*` binding value or in another value position, and the defects the staged seeds met. Left: the closeout (Task TF), [parked](#parked-work). The nine changes assigned to the stage 4 cut's release were not taken there and are decided after the first experiment has a result ([ruling of 2026-11-15](2026-11-12-lane-d-stage-4-one-target-plan.md#ledger)).
+  Both plans are unchanged since 2026-11-13.
+- Phase 4, not started: it takes only what the consumer's friction log names.
+- Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
+  is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
+- Phase 5, stopped after its calibration; the next step is the owner's: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), kit [README](../../experiments/seed_set/README.md). The third smoke passed on 2026-11-23 (the first stopped on an isolation incident, the second failed its check on scanner false positives), and the ladder probe, the plan's one redraw, chose the 20 calibration tasks (9 of T0, 11 of T2). The calibration restarted on 2026-11-26 under a 2,400 s call limit (ruling R19; the 20 runs made under 1,200 s are superseded) and ran 100 candidate runs and 60 judge calls. Its readout is a stop (ledger row of 2026-11-26, `2c6c2aa3`): no judge passed its gate (both fail V2 and V4, the Haiku judge V3 as well), and the stronger arm's advantage was not observed (on hidden tests Sonnet leads Haiku by 9.7 points against the 10-point line; by the judges, +0.04 and −0.24 points against 0.5). No quality figure and no seed. Spend for the line: 206 calls, USD 14.31 priced. A stop is final for the kit's ledger, so no seed evaluation can start on it. The [proposal](2026-11-26-seed-set-calibration-v2-proposal.md) (`19cdc968`, zero spend) sets out four options (end with a report; re-judge the 100 patches; redesign the task family behind an arm-separation probe; hidden tests primary) and recommends the third; its eight questions are [open owner decisions](#open-owner-decisions). The [seed evaluation apparatus plan](2026-11-25-seed-evaluation-apparatus-plan.md) has A1 to A4 and B1 to B4 on `main` (2026-11-26, `32fce11b`); C1 to C3, D1 and D2 are not started, and by that plan's own table nothing more is built after a stop. The seed-set plan's status header still describes the calibration as running; its ledger holds the stop.
+- Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
+- Phase 5b, MLE-bench (steps 10 to 12; decision 17): [plan](2026-11-15-mle-bench-family-plan.md), accepted for its Tasks 1 to 9. On `main`: Tasks 1 to 9 and 10a, that is the fixture and the task wrapper, the verifier path, the withholding check, the configuration as data, the wrapper around the launcher, the readout, the fixture on containers (images named `mle-bench.invalid/<name>@<store digest>`, which Harbor's teardown keeps), the independent review, the zero-spend rehearsal on containers (reviewed ready, merged 2026-11-29, `0d8f8477`) and the download script (`a819e351`). The 16 GB revision (the RTX 5080 with 16 GB as the GPU class; Task 11 needs PyTorch 2.7 or later; rulings R-a to R-i) merged the same day; the whole suite on the merge: 25,442 passed, 4 known failures (ledger row of 2026-11-29, `31f1d908`). Tasks 10 to 16 wait for the owner's actions 1 to 9 and the owner's ruling on how the account name is searched for ([open owner decisions](#open-owner-decisions)). Nothing is spent and nothing paid is approved. The plan's status header still calls Task 9 and the image name form unreviewed.
+- Experiment models, the third tier: [plan](2026-11-23-gpt-6-luna-third-tier-plan.md). T1 to T8 are on `main` (2026-11-25, `de952c1f`): the price row, the model guard and the scan, Codex 0.171.0 pinned, the Codex unit and its login check, the model-to-CLI map and the `luna_smoke` tranche, all run offline with a stand-in `codex`. No `gpt-6-luna` call has been made. The Luna smoke needs the seed-set kit's next freeze, and the kit's ledger is closed by the calibration's stop, so it waits for the owner's choice on the seed-set proposal (a reading of the two ledgers; the Luna plan predates the stop). T9 (Luna in the mutation model set) waits for a search launcher.
+- Side work, done: the Google Antigravity (`agy`) provider backend, on the owner's goal of 2026-11-24 ([plan](2026-11-24-google-antigravity-provider-backend-plan.md); merged `e5a4fb6f`): built-in `agy` and `agy_metered` templates with step usage, live-checked on two calls. Agent turns through it would need a native-store adapter, outside its scope. No experiment uses it.
+- Phase 6, search readiness, in progress: the [mutant generator](2026-11-13-phase-6-mutant-generator-plan.md)'s operators, compile check, reuse report and first readout over the real seeds are on `main` (Tasks T1 to T3 and T5); the one crash the readout found (a loop exit as a `let*` binding value) returned to the fix list and is fixed. Its Task T6 (the readout over the seeds as frozen on `main`) is [parked](#parked-work). The [checkpoint controller](../design/orc_search_checkpoint_controller.md) is designed and not built (see row R1). The canonical digest (R2) is not started: the stage 4 cut it waited for is merged and did not include it, and it is decided after the first experiment has a result ([ruling of 2026-11-15](2026-11-12-lane-d-stage-4-one-target-plan.md#ledger)). Measured so far, on stand-in runs of the long-horizon seeds: an edit to a role that runs first keeps none of a finished run under `resume`, an edit to the role that acts last keeps about half, a loop bound keeps all of it. The mutant generator
+  plan and the controller's design are unchanged since 2026-11-15.
+- Lane D, defects: [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md), cut by the owner to a short list. The seven tasks before the closeout are on `main`: the defect record (every known defect as a row of `tests/test_workflow_lisp_defect_backlog.py`), output slots checked before a launch, typecheck crashes reported as `compiler_defect`, a field read on a `match` subject, control forms as operands, a `let-proc` local with a loop, and a `let-proc` local that captures a reference or a role. Also on `main`, found on the way: the missing prompt file, the hash-seed dependence of a call's target, the identity of a value bound with `bind-proc` in two expansions of one macro (for values of stable kinds; the rows `B7-macro-*`, `B7-free-*`, `B7-same-written` and `B7-same-ref` stay open), a loop exit as a `let*` binding value or in another value position, and the defects the staged seeds met. Left: the closeout (Task TF), [parked](#parked-work). The nine changes assigned to the stage 4 cut's release were not taken there and are decided after the first experiment has a result ([ruling of 2026-11-15](2026-11-12-lane-d-stage-4-one-target-plan.md#ledger)). The plan is unchanged since 2026-11-15.
 - Lane D, tests, done: [low-value test removal plan](2026-11-11-low-value-test-removal-plan.md).
 - Lane D, dashboard, done: [dashboard migration plan](2026-11-11-dashboard-evaluated-runs-migration-plan.md).
   `report` and the dashboard read evaluated runs only and refuse retired runs
@@ -917,13 +927,14 @@ and the [progress figure](#progress-by-the-weight-table).
 - Lane D, authoring revisions for staged workflows (stage 6):
   [design](../design/workflow_lisp_staged_workflow_authoring.md) and
   [plan](2026-11-13-staged-workflow-authoring-revisions-plan.md), reviewed and accepted
-  2026-11-13. On `main` (2026-11-14): the baselines and the kit, the timeout operand, the three list operators, the typed list literal and the defects the seeds meet (Tasks 0, T, O, L and 0b; 31 of the plan's 79 hours). What the plan has left (the prompt and role tasks P1, P2, P3 and P5, the documents task P6 and the closeout; 48 hours) was promoted to high priority by the owner on 2026-11-15 ([decision 19](#owner-decisions)), and P1 started that day. Direction fixed by owner decision 15: roles by partial application over
+  2026-11-13. On `main` (2026-11-14): the baselines and the kit, the timeout operand, the three list operators, the typed list literal and the defects the seeds meet (Tasks 0, T, O, L and 0b). P1, a prompt as an argument, is on `main` since 2026-11-18 (`fe5ee92b`; ledger row `eff3fcc0`), so 41 of the plan's 79 hours are done. P1's last rework had no independent review, and the ledger records neither its merge nor a whole-suite result. P2 is next and has no ledger row. What is left (P2, P3, P5, the documents task P6 and the closeout; 38 hours) runs at high priority ([decision 19](#owner-decisions)). Direction fixed by owner decision 15: roles by partial application over
   first-class prompts.
 - Lane D, design corpus consolidation (the documentation half of stage 5):
   [plan](2026-11-13-workflow-lisp-design-corpus-consolidation-plan.md). On `main`: wave 1 (2026-11-13),
   the list rules (T8) and the callable rules (T9) (2026-11-14); about 75 of the plan's 112.5 hours.
-  T6 and T7 (the index pass and the guide's first pass, 11.5 hours) have no ledger row: not
-  confirmed as started. T10 to T15 (26 hours) are [parked](#parked-work).
+  T6 and T7 (the index pass and the guide's first pass, 11.5 hours) have no ledger row and wait
+  for the plan's blocked files, another session's edits, to be clean on `main`. T10 to T15 (26 hours)
+  are [parked](#parked-work). The plan is unchanged since 2026-11-15.
 - Side work, done: run and resume cost. A run re-read the whole memo and replayed the whole program
   after every record; memo reduction now continues from the last fold, a start the evaluator has
   just reached is published without a replay, and two compile passes skip work that cannot matter.
@@ -938,7 +949,9 @@ and the [progress figure](#progress-by-the-weight-table).
 On 2026-11-14 the coordinator parked the language-lane work that the first two
 experiments (the seed-set calibration and the long-horizon effort ladder) do
 not need, until the first experiment has a result. No plan ledger carries the
-ruling yet; this section records it.
+ruling yet; this section records it. The seed-set calibration ended in a stop on
+2026-11-26, with no quality result; whether that ends the parking is not ruled,
+so the table stands.
 
 | Parked | Plan | Left |
 | --- | --- | --- |
@@ -946,25 +959,30 @@ ruling yet; this section records it.
 | Mutant generator, T6 | [mutant generator plan](2026-11-13-phase-6-mutant-generator-plan.md) | 2 hours: the readout over the seeds as frozen on `main` |
 | Defect backlog, closeout (TF) | [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md) | 2 hours: for each row, fixed, refused, dropped or the cut's |
 
-No longer parked: the staged-workflow authoring work (P1, P2, P3, P5, the documents
-task P6 and the closeout; 48 hours), which the owner promoted to high priority on
-2026-11-15 ([decision 19](#owner-decisions)).
+No longer parked: the staged-workflow authoring work, which the owner promoted to
+high priority on 2026-11-15 ([decision 19](#owner-decisions)). P1 is on `main`;
+P2, P3, P5, the documents task P6 and the closeout are left (38 hours).
 
 Held by a ruling of its own: the nine changes that were assigned to the
 stage 4 cut's release, the canonical digest (R2) among them, each decided
 after the first experiment has a result
 ([ruling of 2026-11-15](2026-11-12-lane-d-stage-4-one-target-plan.md#ledger)).
+The ruling's reason, that the frozen seeds and the seed-set programs keep their
+digests until the paid runs are done, still holds: the ladder has not run.
 
 Not started and not named by either ruling (whether parked is not confirmed):
-the corpus plan's T6 and T7, the checkpoint
+the corpus plan's T6 and T7 (which wait for its blocked files), the checkpoint
 controller's build (R1, which waits for two answers its row names), and the
-Python emitter change of stage 5 (I2b, decided after the experiments).
+Python emitter change of stage 5 (I2b, decided after the experiments). Held by
+the calibration's stop, by their own plans: the seed evaluation apparatus's C1
+to C3, D1 and D2, and the third tier's Luna smoke. Waiting for a search
+launcher: the third tier's T9.
 
 ### Open owner decisions
 
 Asked on 2026-11-17, the owner answered eight of the nine decisions that were
-open on 2026-11-15 that day, and two later ones on 2026-11-23; each answer is a
-dated row in the plan that asked.
+open on 2026-11-15 that day, and later ones on 2026-11-23, 2026-11-25 and
+2026-11-26; each answer is a dated row in the plan that asked.
 
 | Decision | Answer (2026-11-17 unless stated) | Recorded in |
 | --- | --- | --- |
@@ -978,11 +996,17 @@ dated row in the plan that asked.
 | A second seed-set smoke after the first stopped (asked 2026-11-18, answered 2026-11-23) | "yes", after the isolation fix, the anchors re-run and the freeze recorded again | Seed-set ledger |
 | How much the experiments may use on 2026-11-23 and 2026-11-24 (given 2026-11-23, about 17:00 PST) | "proceed with making progress on this project. you can spend up to 10% of weekly usage quota in the next 24 hours". Coordinator reading: it covers the third seed-set smoke after the scanner fixes and a new freeze; starts stop at 10 points above the meter reading before the first call | Seed-set ledger |
 | A third model tier for the experiments (given 2026-11-23, about 22:10 PST) | "for the experiments, add gpt 6 luna a third dumb model tier after sonnet and haiku". Recorded as an experiment rule: `gpt-6-luna` through the Codex CLI on the ChatGPT subscription login is allowed beside Haiku and Sonnet; it opens no spend and assumes no ordering. Coordinator's reading: the seed-set calibration, already frozen on Haiku and Sonnet, runs as planned, and Luna enters where a later tranche names it | `AGENTS.md`, "Experiment rules"; [its plan](2026-11-23-gpt-6-luna-third-tier-plan.md) |
+| The experiments' allowance from 2026-11-25 (given about 16:05 PST) | "continue progressing this project. you can use 20% weekly quota per day". Coordinator reading: no stage starts once the all-models weekly meter is 20 points above the day's first reading; it replaces the 30-point share of R13 (1) and the 10-point line of 2026-11-23 | Seed-set ledger |
+| A longer call limit and a restart of the calibration (2026-11-26, about 00:05 PST) | "approved" and "you decide". Coordinator ruling R19: 2,400 s a candidate call; the calibration restarted from its first task on the same ledger; the 20 runs made under 1,200 s superseded | Seed-set ledger |
 
 Still open:
 
 | Decision | Recorded in | Blocks |
 | --- | --- | --- |
+| What follows the seed-set calibration's stop: which of the four options, and the seven questions that depend on it (the arm-separation probe, 32 calls under USD 6; whether the calibration after a passing probe may be approved under the delegation; V2 and V4 changed for a new study; a hand fitness audit of the hidden checks, with statements that name every checked behaviour; Sonnet runs per task; one judge or two; for hidden tests as primary, the experiment rule amended) | [Seed-set proposal](2026-11-26-seed-set-calibration-v2-proposal.md), section 5 | Every further seed-set step and the seed evaluation; the Luna smoke; the seeds Phase 6 starts from |
+| Whether experiment units keep using the second account the owner logged in to on 2026-11-25 | Seed-set ledger row of 2026-11-25 (recorded assumption: yes, for the owner to reverse) | The next seed-set or Luna tranche |
+| The MLE-bench owner actions: a Kaggle account and a legacy API credential, with the key's salted fingerprint; each competition's rules accepted and read for this use; the download; room on `/home` (about 8 GB more before Task 10, about 49 to 64 GB before the GPU tasks) and on `/`; the weights policy and set; this line's allowance; the two standing confirmations dated for this line; approval of the line and its ceilings (screen USD 200, placement USD 400); and how the account name is searched for | [MLE-bench plan](2026-11-15-mle-bench-family-plan.md#owner-actions-and-questions), items 1 to 9 and M10 | Task 10 (items 1 to 5 and M10), Tasks 11 and 12 (items 5 and 6), every tranche (items 7 to 9) |
+| The long-horizon freeze's inputs: paid extra usage off and the terms for unattended runs, both confirmed again, and a meter reading for the window | [Long-horizon plan](2026-11-13-long-horizon-task-family-and-seed-plan.md#owner-preconditions-and-questions), preconditions | The freeze, the smoke, the pilot and the ladder |
 | Whether `designed` (62 lines, over the 50-line figure) stays in the long-horizon seed set | Long-horizon plan, ledger row of 2026-11-14 (third fix round of the seeds) | Nothing before step 9 |
 | Whether "experiment critical path first" becomes a standing rule | The coordinator's parking of 2026-11-14 ([parked work](#parked-work)); no ledger row | Nothing |
 
@@ -992,7 +1016,7 @@ commands, tasks outside the 16, the disk) stay in that plan.
 ### Progress by the weight table
 
 Done weeks over the [whole-roadmap weights](#effort), with `main` at
-`5f548f7f` (2026-11-15). The weights are unchanged. A share is hours on
+`31f1d908` (2026-11-29). The weights are unchanged. A share is hours on
 `main` over the plan's hours where a plan has hours, and the coordinator's
 judgment where it has none (marked).
 
@@ -1003,26 +1027,34 @@ judgment where it has none (marked).
 | Phase 2 | 4 | 0.95 | 3.8 | Every task of its plan is merged and the headline exit test passes; the live smoke's frozen verdict is a fail on a criterion defect and the plan has no closing row, so "closed" is not confirmed (judgment) |
 | Phase 3 | 6 | 0.90 | 5.4 | 3a and 3b are done and the lane stopped (decision 13); the H-G3 measurement is not done and was never sized (judgment) |
 | Phase 4 | 4 | 0 | 0 | Not started; waits for the consumer |
-| Lane D | 17 | 0.92 | 15.7 | As first scoped, 9 of 9 (stages 1 to 4, the dashboard, the test removal). Stage 5, 2.7 of 3 (all but I2b; judgment). Stage 6, 0.8 of 2 (31 of 79 hours). Documentation consolidation, 2.0 of 3 (75 of 112.5 hours). Defect backlog and the cut's changes, 1.2 of 2 (46 of the backlog's 48 hours; the nine cut changes not taken and unsized; judgment) |
-| Consumer thread | 3 | 0 | 0 | Not started; decision 3 is open |
-| Phase 5, seed set | 4 | 0.45 | 1.8 | The kit (tasks, programs, runner, guards) is built and reviewed; the freeze, the rehearsal, the calibration and the seed evaluation are not done (judgment) |
-| Phase 5b, long-horizon | 6 | 0.50 | 3.0 | The ladder and the freeze, 2.5 of 3.5 (about 95 of 133 hours: Tasks 1 to 8 less the live probe and the second oracle pass; the pass ran on 2026-11-15 and its hours are not yet added to this figure). The staged comparison, 0.45 of 1.5 (the seeds are frozen; step 9 is not requested; judgment). MLE-bench steps 10 to 12, 0 of 1 |
+| Lane D | 17 | 0.94 | 15.9 | As first scoped, 9 of 9 (stages 1 to 4, the dashboard, the test removal). Stage 5, 2.7 of 3 (all but I2b; judgment). Stage 6, 1.0 of 2 (41 of 79 hours: P1 added). Documentation consolidation, 2.0 of 3 (75 of 112.5 hours). Defect backlog and the cut's changes, 1.2 of 2 (46 of the backlog's 48 hours; the nine cut changes not taken and unsized; judgment) |
+| Consumer thread | 3 | 0 | 0 | Not started; the consumer is named (decision 3) and has no plan |
+| Phase 5, seed set | 4 | 0.70 | 2.8 | The kit, the three smokes, the ladder probe, the calibration and its readout (a stop) are done, and the seed evaluation's offline apparatus A1 to B4; the seed evaluation is not run and cannot run on the stopped ledger (judgment) |
+| Phase 5b, long-horizon | 6 | 0.61 | 3.7 | The ladder and the freeze, 2.7 of 3.5 (about 104 of 133 hours: all before the freeze; left the freeze 1, the smoke and pilot 4, the run 12, the readout and step 7 12). The staged comparison, 0.45 of 1.5 (the seeds are frozen; step 9 is not requested; judgment). MLE-bench steps 10 to 12, 0.5 of 1 (78 of the plan's about 156 hours: Tasks 1 to 9, 73, and Task 10a, 5) |
 | Phase 6, program evolution | 8 | 0.10 | 0.8 | The mutant generator's 18 of 23 hours and the checkpoint controller's accepted design; no digest work, no search harness, no run (judgment) |
-| **Total** | **55.25** | **0.61** | **33.75** | **About 34 of about 55 engineer-weeks: about 61 percent** |
+| **Total** | **55.25** | **0.65** | **35.65** | **About 36 of about 55 engineer-weeks: about 65 percent** |
 
-What the figure means: about three fifths of the estimated engineering
+The MLE-bench family's weight is the 1 week inside Phase 5b's 6, set when its
+basis was about 45 hours and the screen; its plan now estimates about 155 to
+157 hours, so its share is taken over the plan's hours and the weight is not
+changed. The third model tier, the `agy` backend and the run and resume side
+work have no weight and are not counted.
+
+What the figure means: about two thirds of the estimated engineering
 effort of the whole roadmap is on `main`.
 
 What it does not mean:
 
-- It is not a measure of results. Both experiments have spent nothing and
-  have no result; no seed has been evaluated; the consumer pipeline, which
-  the roadmap's goal names first, is not started.
+- It is not a measure of results. The seed-set calibration ended in a stop
+  with no quality result; the long-horizon ladder and the MLE-bench screen have
+  not run; no seed has been evaluated; the consumer pipeline, which the
+  roadmap's goal names first, is not started.
 - It is not time left. Most of what remains waits on owner decisions, on paid
   tranches that run over weekly allowance windows, or on work that is parked;
-  about 7 of the remaining 21.5 weeks are Phase 6 and 7 more are Phase 4 and
+  about 7 of the remaining 19.6 weeks are Phase 6 and 7 more are Phase 4 and
   the consumer thread, none of which has started.
 - It is no better than its weights: reviewer and coordinator estimates of low
-  to medium confidence, with shares by judgment in six rows. One estimate is
+  to medium confidence, with shares by judgment in six rows. Two estimates are
   known to be off: stage 4 removed about 21,300 lines net against 16,500
-  estimated. The weights are kept so that successive figures compare.
+  estimated, and the MLE-bench plan's hours are over three times its weight's
+  basis. The weights are kept so that successive figures compare.
