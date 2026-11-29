@@ -1,0 +1,118 @@
+"""Task P2 of the staged-workflow authoring plan, run: a call through a wrapper with `Prompt[T]` and `Provider`
+parameters is the call written in place (design §4.2, "Measured on the prototype").
+
+Each program is run through `orchestrator run` with the stand-in CLIs of the provider usage tests (a metered
+`claude` template), once with every provider call written through the library wrapper `lib::wrap` and once with
+the same calls written in place. No provider is reached: the stand-ins are the only CLIs on `PATH`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from tests.test_workflow_evaluated_provider_usage import _env, _memo, _orchestrator, _workspace
+
+LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule lib) (export wrap)
+  (defproc wrap :forall (T) ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :effort effort :timeout-sec timeout :prompt prompt)))
+'''
+MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (import lib :only (wrap)) (export run)
+  (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defworkflow run ((message String)) -> Int
+    BODY))'''
+WRAPPED = '(wrap providers.review "claude-haiku-5-5" "high" 60 (work :task TASK))'
+IN_PLACE = ('(provider-result providers.review :model "claude-haiku-5-5" :effort "high" :timeout-sec 60 '
+            ':prompt (work :task TASK))')
+# Three calls in sequence, two map items, four calls in two loop rounds.
+NINE = '''(let* ((a C[message]) (b C["b"]) (c C["c"])
+           (mapped (list/map-effect ((x (list "m1" "m2"))) :max 2 C[x]))
+           (rounds (loop/recur ((round 0)) :max 2 :on-exhausted 0
+                     (let* ((p C["p"]) (q C["q"])) (if (> round 0) (done round) (continue (+ round 1)))))))
+      (+ (list/length mapped) rounds))'''
+TWO = '(let* ((a C[message]) (b C["b"])) 1)'
+FRAME = "=procedure:lib::wrap<main::work@providers.review>["
+
+
+def _program(root: Path, body: str, call: str) -> Path:
+    spelled = body
+    while "C[" in spelled:
+        head, rest = spelled.split("C[", 1)
+        task, tail = rest.split("]", 1)
+        spelled = head + call.replace("TASK", task) + tail
+    (root / "lib.orc").write_text(LIB, encoding="utf-8")
+    (root / "main.orc").write_text(MAIN.replace("BODY", spelled), encoding="utf-8")
+    return root
+
+
+def _spellings(tmp_path: Path, body: str, template: str = "claude_metered") -> dict[str, Path]:
+    return {label: _program(_workspace(tmp_path / label, template), body, call)
+            for label, call in (("wrapped", WRAPPED), ("in-place", IN_PLACE))}
+
+
+def _run(root: Path, *extra: str, **standin):
+    return _orchestrator(root, "run", "main.orc", "--source-root", ".", "--provider-externs-file", "providers.json",
+                         "--input", "message=hi", *extra, **standin)
+
+
+def _committed(root: Path) -> list[dict]:
+    return [row for row in _memo(root) if row.get("record") == "committed"]
+
+
+def _prompt_text(root: Path, row: dict) -> str:
+    """The attempt's prompt, with its own directory (named in the output contract) written `ATTEMPT`."""
+    (run,) = (root / ".orchestrate" / "runs").iterdir()
+    attempt = (run / row["result_path"]).parent
+    text = (attempt / "prompt.txt").read_text(encoding="utf-8")
+    return text.replace(str(attempt), "ATTEMPT").replace(str(attempt.relative_to(root)), "ATTEMPT")
+
+
+def test_wrapper_calls_have_the_policy_parts_and_prompt_texts_of_calls_written_in_place(tmp_path):
+    roots = _spellings(tmp_path, NINE)
+    for root in roots.values():
+        done = _run(root)
+        assert done.returncode == 0, done.stderr
+    wrapped, in_place = (_committed(roots[label]) for label in ("wrapped", "in-place"))
+
+    assert len({row["identity"] for row in wrapped}) == len(in_place) == 9
+    for through, written in zip(wrapped, in_place, strict=True):
+        assert through["identity"].startswith(written["identity"] + FRAME), (through["identity"], written["identity"])
+        assert through["input_parts"]["policy"] == written["input_parts"]["policy"]
+        assert _prompt_text(roots["wrapped"], through) == _prompt_text(roots["in-place"], written)
+
+
+def _launches(root: Path) -> int:
+    path = root / "argv.jsonl"
+    return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+
+
+def test_kill_inside_a_wrapper_call_resumes_with_one_dispatch(tmp_path):
+    root = _spellings(tmp_path, TWO)["wrapped"]
+    process = subprocess.Popen([sys.executable, "-m", "orchestrator", "run", "main.orc", "--source-root", ".",
+                                "--provider-externs-file", "providers.json", "--input", "message=hi"],
+                               cwd=root, env=_env(root, mode="hang"), stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 60
+        while _launches(root) < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+    (run,) = (root / ".orchestrate" / "runs").iterdir()
+    killed = _memo(root)[-1]
+    assert (_launches(root), killed["record"]) == (1, "started")
+
+    resumed = _orchestrator(root, "resume", run.name)
+
+    assert resumed.returncode == 0, resumed.stderr
+    starts = [row for row in _memo(root) if row.get("record") == "started" and row["identity"] == killed["identity"]]
+    assert (len(starts), _launches(root), _memo(root)[-1]["outcome"]) == (2, 3, "completed")

@@ -34,6 +34,7 @@ from .expressions import (
 )
 from .syntax import MAX_STATIC_LIVE_PROVIDER_PEERS, PROVIDER_STEERING_DIRECTIVE_TYPE_NAME
 from .phase import is_implementation_attempt_result_type
+from .prompt_values import bind_compile_time_operands, refuse_prompt_question
 from .prompts import (
     PromptApplicationExpr,
     typecheck_prompt_application,
@@ -81,6 +82,7 @@ def typecheck_request_input_expr(
     if isinstance(expr.question, PromptApplicationExpr):
         question, summaries = typecheck_prompt_application(expr.question, recurse=recurse, type_env=context.type_env)
     else:
+        refuse_prompt_question(expr.question, context.value_env)
         typed_question = recurse(expr.question)
         if typed_question.type_ref != PrimitiveTypeRef(name="String"):
             invalid("`request-input` question must have type `String`", "request_input_question_type_invalid", expr.question)
@@ -692,6 +694,9 @@ def typecheck_provider_result_expr(
             expansion_stack=expr.expansion_stack,
         )
     from .typecheck_agents import require_no_agent, typecheck_agent_turn
+    expr, provisional = bind_compile_time_operands(expr, context=context, recurse=recurse, typed_factory=typed_factory)
+    if provisional is not None:
+        return provisional
     expr = replace(expr, agent_origins=typecheck_agent_turn(expr, context=context, recurse=recurse))
     if expr.session_artifact is not None and not context.session_artifact_allowed:
         raise_error(

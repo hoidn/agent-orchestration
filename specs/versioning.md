@@ -1587,6 +1587,25 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   or parameter of the program has the extern's name, the failure stays `compiler_defect`; a provider
   as a list element or a workflow `call` input keeps its typecheck refusal. Every program that
   compiled before keeps its closed program, digest and identities.
+- **P2, `Prompt[T]` and `Provider` parameters.** A call of a `defproc` with a parameter of type
+  `Prompt[T]` or of the built-in `Provider` builds one procedure per procedure, type arguments,
+  prompt declaration (with its fill types) and provider extern, in the called procedure's module;
+  its parameters are the value parameters and one per fill, and its declared name carries the
+  prompt's qualified name and the extern's name (`wrap<m::ask@providers.a>`), so a call through it
+  has the identity of the call written in place followed by that procedure's frame. The argument
+  of a `Prompt[T]` parameter is a prompt application written at the call or such a parameter passed
+  on; that of a `Provider` parameter is a provider extern's name or such a parameter passed on;
+  anything else is `prompt_value_escape` (for a provider, before: `compiler_defect` in reached code).
+  The `:prompt` of a composed call may name a `Prompt[T]` parameter and its provider a `Provider`
+  parameter (before: `frontend_parse_error` and `provider_result_provider_invalid`); a `:prompt` that
+  names another binding without `:inputs` and `:returns` is `provider_result_prompt_invalid`
+  (before: `frontend_parse_error`). A `Provider` parameter used as a value in a called procedure is
+  `prompt_value_escape`. A phased call and a `request-input` question keep their refusals of a
+  prompt parameter. A procedure with such parameters that is not called builds as before. A
+  provider extern used as a value is refused by what typecheck resolved its name to, so a binder
+  spelled like the extern elsewhere in the program no longer turns that refusal into
+  `compiler_defect`. Every program that compiled before keeps its closed program, digest and
+  identities.
 
 ### Run-time corrections without a new target
 

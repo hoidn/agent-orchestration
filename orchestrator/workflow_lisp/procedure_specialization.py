@@ -46,6 +46,7 @@ from .procedures import (
     proc_ref_specialization_name as proc_ref_call_specialization_name,
     procedure_type_env_for,
 )
+from .prompt_values import fill_parameters
 from .result_guidance import validate_result_guidance_example
 from .type_env import (
     FrontendTypeEnvironment,
@@ -226,8 +227,10 @@ def specialize_typed_procedure(
     origin_form_path: tuple[str, ...] | None = None,
     defer_lowering_resolution: bool = False,
     preserve_inherited_bound_params: bool = False,
+    prompt_bindings: Mapping[str, Any] | None = None,
 ) -> TypedProcedureDef:
     existing_specialization = getattr(procedure, "specialization", None)
+    prompt_bindings = {**dict(getattr(existing_specialization, "prompt_bindings", {})), **dict(prompt_bindings or {})}
     merged_type_bindings = {
         **dict(getattr(existing_specialization, "type_bindings", {})),
         **dict(type_bindings or {}),
@@ -272,6 +275,7 @@ def specialize_typed_procedure(
             name in request.workflow_ref_bindings
             or name in request.proc_ref_bindings
             or name in request.value_bindings
+            or name in prompt_bindings
         )
     }
     # A residual-reference specialization retains the static creator facts
@@ -309,6 +313,7 @@ def specialize_typed_procedure(
         specialized_name=specialized_name,
         origin_span=request.origin_span or request.procedure.definition.span,
         origin_form_path=request.origin_form_path or request.procedure.definition.form_path,
+        prompt_bindings=prompt_bindings,
     )
     specialized = TypedProcedureDef(
         definition=replace(
@@ -334,7 +339,7 @@ def specialize_typed_procedure(
                 )
                 for param in request.procedure.definition.params
                 if param.name not in bound_names
-            ),
+            ) + fill_parameters(request.procedure.definition, request.remaining_params),
             return_spec=replace(
                 request.procedure.definition.return_spec,
                 type_name=render_type_ref(substituted_return_type),

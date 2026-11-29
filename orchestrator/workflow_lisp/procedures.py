@@ -190,6 +190,8 @@ class ProcedureCallableSpecialization:
     origin_span: SourceSpan
     origin_form_path: tuple[str, ...]
     shared_union_field_capabilities: tuple["SharedUnionFieldCapability", ...] = ()
+    # Each `Prompt[T]` or `Provider` parameter's argument, in parameter order (`prompt_values`).
+    prompt_bindings: Mapping[str, object] = field(default_factory=dict, metadata={"json_omit_if_empty": True})
 
 
 @dataclass(frozen=True)

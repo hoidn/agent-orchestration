@@ -120,6 +120,17 @@ def test_cap_refuses_an_unpriced_model_before_its_call(tmp_path, template, model
             "cause model_unpriced" in stopped.stderr) == (1, 0, True, True), stopped.stderr
 
 
+def test_cap_refuses_an_unpriced_model_through_a_wrapper_before_launch(tmp_path):
+    """The model reaches the call through a `String` parameter of the wrapper (staged-authoring Task P2)."""
+    from tests.test_workflow_evaluated_prompt_values import TWO, WRAPPED, _program
+    from tests.test_workflow_evaluated_prompt_values import _run as run_wrapped
+
+    root = _program(_workspace(tmp_path / "w", "codex_metered"), TWO, WRAPPED.replace("claude-haiku-5-5", "gpt-5.5"))
+    stopped = run_wrapped(root, "--max-cost-usd", "1")
+    assert (stopped.returncode, _calls(root), "[spend_cap_unmetered]" in stopped.stderr,
+            "cause model_unpriced" in stopped.stderr) == (1, 0, True, True), stopped.stderr
+
+
 def test_cap_refuses_every_unmeterable_parallel_item(tmp_path):
     root = _capped(tmp_path, template="claude", source=PARALLEL)
     for item in "abc":

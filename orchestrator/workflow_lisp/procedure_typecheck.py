@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 
 from .compiler_session import CompilerSession, TypecheckSessionState
 from .definitions import RecordField, SyntaxNode, UnionDef, UnionVariant
@@ -63,6 +63,15 @@ from .procedure_refs import (
     ResolvedProcRefValue,
     resolve_proc_ref_value,
 )
+from .prompt_values import (
+    bind_compile_time_arguments,
+    compile_time_arguments,
+    compile_time_kind,
+    compile_time_specialization_name,
+    has_compile_time_params,
+    has_unbound_argument,
+    type_compile_time_argument,
+)
 from .type_env import (
     FrontendTypeEnvironment,
     ProcRefTypeRef,
@@ -111,6 +120,8 @@ class PendingParametricProcedureSpecialization:
     remaining_params: tuple[tuple[str, TypeRef], ...]
     origin_span: object
     origin_form_path: tuple[str, ...]
+    # Each `Prompt[T]` or `Provider` parameter's argument (`prompt_values.bind_compile_time_arguments`).
+    prompt_bindings: Mapping[str, object] = field(default_factory=dict)
 
 
 def consume_parametric_specialization_requests(
@@ -262,6 +273,8 @@ def typecheck_procedure_definitions(
         if function_body_normalizer is not None:
             body_expr = function_body_normalizer(body_expr)
         previous_hidden_context_signature = session_state.procedure_hidden_context_signature
+        previous_compile_time_arguments = session_state.compile_time_arguments
+        session_state.compile_time_arguments = compile_time_arguments(signature, specialization)
         # A defproc body may omit a callee's hidden private phase context under
         # the same derived-private-child eligibility rules as a defworkflow
         # body exactly when the proc's params carry a structural private exec
@@ -300,6 +313,7 @@ def typecheck_procedure_definitions(
             raise _annotate_specialization_body_error(exc, origin_span=specialization.origin_span) from exc
         finally:
             session_state.procedure_hidden_context_signature = previous_hidden_context_signature
+            session_state.compile_time_arguments = previous_compile_time_arguments
         if not type_refs_compatible(signature.return_type_ref, typed_body.type_ref):
             raise LispFrontendCompileError(
                 (
@@ -606,7 +620,7 @@ def typecheck_procedure_call_expr(
     if signature is None:
         return _typecheck_unknown_callee(expr, context=context, recurse=recurse, typed_factory=typed_factory,
                                          raise_error=raise_error)
-    if signature.type_params:
+    if signature.type_params or has_compile_time_params(signature):
         return _typecheck_parametric_procedure_call(
             expr,
             signature=signature,
@@ -794,7 +808,9 @@ def _typecheck_parametric_procedure_call(
     typed_args: list[object] = []
 
     for arg_expr, (param_name, expected_type) in zip(expr.args, signature.params, strict=True):
-        typed_arg = recurse(arg_expr)
+        typed_arg = (type_compile_time_argument(arg_expr, expected_type, context=context, recurse=recurse,
+                                                typed_factory=typed_factory)
+                     if compile_time_kind(expected_type) else recurse(arg_expr))
         typed_args.append(typed_arg)
         arg_summaries.append(typed_arg.effect_summary)
         _infer_parametric_type_bindings(
@@ -818,7 +834,7 @@ def _typecheck_parametric_procedure_call(
 
     concrete_bindings = all(not _type_ref_contains_type_param(bound_type) for bound_type in type_bindings.values())
 
-    if not concrete_bindings:
+    if not concrete_bindings or has_unbound_argument(expr.args, context.session_state):
         return typed_factory(
             expr=expr,
             type_ref=substitute_type_params(signature.return_type_ref, type_bindings),
@@ -882,6 +898,8 @@ def _typecheck_parametric_procedure_call(
         if isinstance(param_type, ProcRefTypeRef) and param_name in proc_ref_bindings:
             retained_reference_actuals.append((param_name, arg_expr))
             continue
+        if compile_time_kind(param_type):
+            continue
         ensure_no_type_params(
             concrete_param_type,
             span=expr.span,
@@ -889,10 +907,15 @@ def _typecheck_parametric_procedure_call(
         )
         remaining_params.append((param_name, concrete_param_type))
         remaining_args.append(arg_expr)
+    prompt_bindings, fill_params, fill_args = bind_compile_time_arguments(expr.args, signature.params)
+    remaining_params.extend(fill_params)
+    remaining_args.extend(fill_args)
 
     specialized_name = parametric_specialization_name(signature.name, type_bindings)
     if proc_ref_bindings:
         specialized_name = proc_ref_specialization_name(specialized_name, proc_ref_bindings)
+    if prompt_bindings:
+        specialized_name = compile_time_specialization_name(specialized_name, prompt_bindings)
     context.session_state.parametric_specialization_requests[
         specialized_name
     ] = PendingParametricProcedureSpecialization(
@@ -908,6 +931,7 @@ def _typecheck_parametric_procedure_call(
         remaining_params=tuple(remaining_params),
         origin_span=expr.span,
         origin_form_path=expr.form_path,
+        prompt_bindings=prompt_bindings,
     )
     callee_summary = context.procedure_effects_by_name.get(
         specialized_name,
