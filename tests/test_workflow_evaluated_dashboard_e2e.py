@@ -92,7 +92,7 @@ def test_dashboard_handlers_follow_real_run_through_kill_and_resume(tmp_path):
         body = page.body.decode()
         assert "<td>interrupted</td>" in _list_row(index, run_root)
         assert rows["second"]["name"] in _cursor(page)
-        assert f"orchestrate resume {run_root.name}" in body
+        assert f"orchestrator resume {run_root.name}" in body
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)

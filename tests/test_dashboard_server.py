@@ -354,7 +354,7 @@ def test_rejected_state_json_symlink_detail_does_not_render_outside_commands(
     assert response.status == 200
     outputs = re.search(r"<h2>Outputs</h2>\s*<pre>(.*?)</pre>", body, re.S).group(1)
     assert json.loads(html.unescape(outputs)) == {"accepted": True, "score": 0.75}
-    assert f"orchestrate report --run-id {run_root.name}" in body
+    assert f"orchestrator report --run-id {run_root.name}" in body
     assert "external-run" not in body
     assert str(outside) not in body
     assert "outside-secret" not in body

@@ -50,8 +50,8 @@ class CommandBuilder:
         default_runs_root = run.workspace.root / ".orchestrate" / "runs"
         runs_root_arg = self._runs_root_arg(runs_root, default_runs_root, run.workspace.root)
 
-        report_argv = ["orchestrate", "report", "--run-id", run.run_dir_id]
-        resume_argv = ["orchestrate", "resume", run.run_dir_id]
+        report_argv = ["orchestrator", "report", "--run-id", run.run_dir_id]
+        resume_argv = ["orchestrator", "resume", run.run_dir_id]
         if runs_root_arg is not None:
             report_argv.extend(["--runs-root", runs_root_arg])
             resume_argv.extend(["--state-dir", runs_root_arg])
