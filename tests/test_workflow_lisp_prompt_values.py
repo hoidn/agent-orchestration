@@ -524,3 +524,46 @@ def test_prompt_value_passed_in_a_match_subject_refuses_until_p2(tmp_path):
     body = '(match (pick (ask :q "x")) ((A a) a.k) ((B b) b.j))'
 
     assert outcome(tmp_path, body, *PICK) == ("refused", "prompt_value_escape")
+
+
+# ---------------------------------------------------------------------------------------------
+# Task P2: `Prompt[T]` and `Provider` parameters are compile-time parameters (design §4.2). A call of a procedure
+# with such parameters builds one checked procedure per wrapper, type arguments, prompt declaration and provider
+# extern, in the wrapper's module; its parameters are the wrapper's value parameters and one per fill.
+
+WRAP = ("(defproc wrap :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T\n"
+        "    (provider-result who :model model :prompt prompt))")
+TELL = '(defprompt tell (:fills (q :text) (r :text)) -> Pair "Tell {q} and {r}.")'
+
+
+def wrapped(prompt: str, provider: str = "providers.a") -> str:
+    return f"(lib.wrap {provider} model {prompt})"
+
+
+def specializations(built, module: str = "lib") -> dict[str, list]:
+    """The checked procedures of `module`, by declared name: their parameter names."""
+    definitions = built.program.tree["definitions"].values()
+    return {each["key"][2]: [name for name, _type in each["params"]]
+            for each in definitions if each["key"][:2] == [module, "procedure"]}
+
+
+def test_wrapper_called_with_three_prompts_builds_three_specializations(tmp_path):
+    jot, tell = wrapped('(jot :q "y")'), wrapped('(tell :q model :r "z")')
+    body = f"(let* ((a {wrapped(ASK)}) (b {jot}) (c {tell})) (+ a.a c.a))"
+    built = build(tmp_path, body, TELL, lib=WRAP)
+
+    assert sorted(len(params) for params in specializations(built).values()) == [2, 2, 3]
+    assert {params[0] for params in specializations(built).values()} == {"model"}
+
+
+def test_two_prompts_with_equal_slots_get_two_specializations(tmp_path):
+    twin, TWIN = '(defprompt twin (:fills (q :text)) -> Pair "Twin {q}.")', '(twin :q "x")'
+    body = f"(let* ((a {wrapped(ASK)}) (b {wrapped(TWIN)})) (+ a.a b.a))"
+
+    assert len(specializations(build(tmp_path, body, twin, lib=WRAP))) == 2
+
+
+def test_one_prompt_asked_of_two_externs_gets_two_specializations(tmp_path):
+    body = f"(let* ((a {wrapped(ASK)}) (b {wrapped(ASK, 'providers.b')})) (+ a.a b.a))"
+
+    assert len(specializations(build(tmp_path, body, lib=WRAP))) == 2
