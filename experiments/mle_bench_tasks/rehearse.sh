@@ -22,7 +22,9 @@
 #  5. stage two: `make_criterion.py stage-two cpu` from stage one's export, committed in the copy, then run as
 #     stage one ($RUN/s2, $PLAN2);
 #  6. checks: the canary test after; the smoke checks of both smokes; the export of an agent container's file system
-#     into token_scan.py timed (a container of the agent image with $EXPORT_MB MB written); the screen readout.
+#     into token_scan.py timed (a container of the agent image with $EXPORT_MB MB written); the screen readout; and
+#     `rehearse.py verify`: each start served its planned scenario and ended on its row, the cut slot ran again, and
+#     the one planned kill is the only launch that exited 137 ($RUN/verify.txt).
 # Usage: rehearse.sh <run> (1 to 9 lower-case letters and digits). Env: PY (python3), IMAGES_FROM (an earlier run's
 # qualify directory whose images are still in the store: step 1 is skipped), MULTIPLIER (0.0125, so the
 # agent's limit is 1,080 s), EXPORT_MB (2048). Refuses (exit 2) with a spend or credential variable set, or a run
@@ -87,9 +89,10 @@ packages() {
 }
 
 copy() {
-  "$PY" -I "$HERE/rehearse.py" prepare "$RUN/main" --withholding "$Q/withholding.json" \
-    --multiplier "$MULTIPLIER" $(for n in "${NAMES[@]}"; do echo "--package $n=$RUN/packages/$n.json"; done) \
-    > "$RUN/logs/prepare.out" 2>&1 || die "rehearse.py prepare ($RUN/logs/prepare.out)"
+  local args=() n
+  for n in "${NAMES[@]}"; do args+=(--package "$n=$RUN/packages/$n.json"); done
+  "$PY" -I "$HERE/rehearse.py" prepare "$RUN/main" --withholding "$Q/withholding.json" --multiplier "$MULTIPLIER" \
+    "${args[@]}" > "$RUN/logs/prepare.out" 2>&1 || die "rehearse.py prepare ($RUN/logs/prepare.out)"
   commit "the kit copy for rehearsal $RUN_NAME"
   git -C "$RUN/main" worktree add -q --detach "$CO" >> "$RUN/rehearse.log" 2>&1 || die "the copy's worktree"
 }
@@ -172,7 +175,9 @@ ruled() {  # <reh>: rows and a resume for the planned holds only
     || { log "a hold the rehearsal does not rule (above)"; return 1; }
   grep '^| ' <<< "$rows" >> "$1/ledger.md"
   log "ruled: $(tr '\n' ' ' <<< "$rows")"
-  screen "$1" "$TRANCHE" $(tail -1 <<< "$rows") >> "$1/resume.out" 2>&1 || { log "resume refused"; return 1; }
+  local resume
+  read -r -a resume <<< "$(tail -1 <<< "$rows")"  # resume [--clears <threshold> ...] --date <date>: plain words
+  screen "$1" "$TRANCHE" "${resume[@]}" >> "$1/resume.out" 2>&1 || { log "resume refused"; return 1; }
 }
 
 drive() {  # <reh>: launches until the tranche ends with the schedule done, writing the reads the launcher waits for
@@ -183,6 +188,7 @@ drive() {  # <reh>: launches until the tranche ends with the schedule done, writ
     code=$?
     last=$(tail -1 "$1/launch-$n.out")
     log "launch $n: exit $code: $last"
+    kill -0 "$WATCHER" 2> /dev/null || { log "the watcher is gone ($1/watch.log)"; return 1; }
     if [ "$code" = 137 ]; then continue; fi  # the watcher's SIGKILL: the next launch reconciles
     [ "$code" = 0 ] || return 1
     case $last in
@@ -217,10 +223,11 @@ stage() {  # <s1|s2> <tranche> <plan>
   allowance "$reh" inputs --f-week 10 --f-five 10 --closing-margin-h 0 --hours "daily 00:00-24:00"
   "$PY" -I "$HERE/rehearse.py" watch "$reh/state" "$RUN/scenario" "$3" "$reh/launcher.pid" >> "$reh/watch.log" 2>&1 \
     < /dev/null &
-  watcher=$!
+  watcher=$! WATCHER=$!
   BG="$BG $watcher"
   drive "$reh" || rc=1
   kill "$watcher" "$pt" 2> /dev/null
+  BG=$STUB  # those two are gone: the trap must not signal a pid the system has given to another process
   screen "$reh" "$2" status --export "$reh/export.json" > "$reh/status-after.txt" 2>&1 || rc=1
   log "stage $1 ($2): $( [ $rc = 0 ] && echo "the schedule is done" || echo "did not end as planned")"
   return $rc
@@ -238,18 +245,28 @@ stage_two() {  # the stage-two tranche from stage one's export, committed in the
 # ---- 6: the checks after ---------------------------------------------------------------------------------------
 
 export_time() {  # an agent container with EXPORT_MB written, exported into token_scan.py, timed
-  local id start end code=0 out=$RUN/export-time.txt
-  id=$(podman run -d --network none "$AGENT" bash -c "head -c ${EXPORT_MB}M /dev/urandom > /home/written.bin; sleep 600") \
-    || { log "export timing: the container did not start"; return 1; }
-  while [ "$(podman exec "$id" stat -c %s /home/written.bin 2> /dev/null)" != $((EXPORT_MB * 1048576)) ]; do sleep 1; done
+  local start end code=0 out=$RUN/export-time.txt deadline=$(($(date +%s) + 600))
+  EXPORT_ID=$(podman run -d --network none "$AGENT" bash -c \
+    "head -c ${EXPORT_MB}M /dev/urandom > /home/written.bin; sleep 3600") \
+    || { log "export timing: the container did not start"; EXPORT_ID=; return 1; }
+  until [ "$(podman exec "$EXPORT_ID" stat -c %s /home/written.bin 2> /dev/null)" = $((EXPORT_MB * 1048576)) ]; do
+    [ "$(date +%s)" -lt "$deadline" ] \
+      || { log "export timing: $EXPORT_MB MB not written in 600 s"; remove_export; return 1; }
+    sleep 1
+  done
   start=$(date +%s.%N)
-  podman export "$id" | "$PY" -I "$LADDER_KIT/token_scan.py" scan --fingerprint "$RUN/s1/state/passthrough/fingerprint.json" - \
-    > "$out" 2>&1 || code=$?
+  podman export "$EXPORT_ID" | "$PY" -I "$LADDER_KIT/token_scan.py" scan \
+    --fingerprint "$RUN/s1/state/passthrough/fingerprint.json" - > "$out" 2>&1 || code=$?
   end=$(date +%s.%N)
-  podman rm -f -t 0 "$id" > /dev/null 2>&1
+  remove_export
   printf 'scan exit %s; %s MB written over the image; export into token_scan.py took %.1f s\n' "$code" "$EXPORT_MB" \
     "$(echo "$end - $start" | bc)" >> "$out"
   log "export timing: $(tail -1 "$out")"
+}
+
+remove_export() {  # the export timing's container, if one is up (also from the EXIT trap)
+  [ -z "${EXPORT_ID:-}" ] || podman rm -f -t 0 "$EXPORT_ID" > /dev/null 2>&1
+  EXPORT_ID=
 }
 
 checks() {
@@ -265,18 +282,29 @@ checks() {
     "$t/tranches/screen-cpu-2/ladder.json" "$t/manifests/screen-cpu-2.json" --time-zone America/Los_Angeles \
     --rehearsal "$RUN/readout-stand-ins.json" --json "$RUN/readout.json" > "$RUN/readout.txt" 2>&1 || rc=1
   log "screen readout: $(head -c 300 "$RUN/readout.txt" | tr '\n' ' ')"
+  "$PY" -I "$HERE/rehearse.py" verify "$RUN" --plan "s1=$PLAN1" --plan "s2=$PLAN2" > "$RUN/verify.txt" 2>&1 || rc=1
+  log "the planned scenarios: $(grep -c ': ok' "$RUN/verify.txt") ok," \
+    "$(grep -c ': FAIL' "$RUN/verify.txt") FAIL ($RUN/verify.txt)"
   return $rc
+}
+
+kit_state() {  # whether both kits differ from HEAD, and the SHA-256 of their files' hashes, as this run reads them
+  local dirty
+  dirty=$(git -C "$REPO" status --porcelain -- experiments/mle_bench_tasks experiments/long_horizon_tasks | wc -l)
+  printf 'kits: %s uncommitted paths, content %s' "$dirty" "$(cd "$REPO" && find experiments/mle_bench_tasks \
+    experiments/long_horizon_tasks -type f -not -path '*/__pycache__/*' | LC_ALL=C sort | xargs sha256sum \
+    | sha256sum | cut -c1-64)"
 }
 
 main() {
   preflight "$@"
-  log "rehearsal $RUN_NAME at $(git -C "$REPO" rev-parse HEAD)"
+  log "rehearsal $RUN_NAME at $(git -C "$REPO" rev-parse HEAD); $(kit_state)"
   images
   packages
   copy
   stub
   BG=$STUB
-  trap 'kill $BG 2> /dev/null' EXIT  # the stand-in, and each stage's passthrough and watcher
+  trap 'kill $BG 2> /dev/null; remove_export' EXIT  # the stand-in, each stage's passthrough and watcher, the container
   stage s1 screen-cpu "$PLAN1" || die "stage one"
   stage_two
   stage s2 screen-cpu-2 "$PLAN2" || die "stage two"

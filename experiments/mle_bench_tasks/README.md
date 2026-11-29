@@ -170,12 +170,15 @@ PY=/home/ollie/miniconda3/bin/python experiments/mle_bench_tasks/rehearse.sh <ru
 `~/mle-cache/rehearsal/<run>/`. Run it in tmux, with `nohup`, or `setsid`: it must outlive the shell that starts it.
 The run of 2026-11-26 (`d4`) took 4 hours 10 minutes. About three of them are the launcher's six round reads, each
 26 to 31 minutes, because the launcher's read of the whole file set includes the agents' transcript directory
-(`~/.claude/projects`, about 16 GB on that day, read with one worker per CPU); 18 minutes are the session that waits
-out the shortened limit. The round reads load the machine (the load averages reached about 58), so a start after
-one may wait at the load gate for some minutes. Keep it out of the hours when the ladder's launcher or another
-rehearsal runs: it takes the ladder's launcher lock. It needs about 3 GB under `~/mle-cache/rehearsal/<run>/`
+(`~/.claude/projects`, 15.0 GB by `du -sb` on 2026-11-29), read with one worker per CPU; 18 minutes are the session
+that waits out the shortened limit. A round read runs a worker on every CPU, so a start after one may wait at the
+load gate. The rehearsal's read covers the small kit copy in place of the repository's main worktree, so it is not
+the time of a live launch's read: the main worktree held another 16.1 GB in 318,229 files on 2026-11-29, about twice
+the bytes, and the plan's Task 10c times that read before the first paid tranche. Keep it out of the hours when the
+ladder's launcher or another rehearsal runs: it takes the ladder's launcher lock. It needs about 3 GB under `~/mle-cache/rehearsal/<run>/`
 (the stand-in's request log, `stub.jsonl`, was 2.2 GB, almost all of it the 5,400 requests of the `timeout`
-session) and the 0.7 GB of its two images. What it does, in order (the script's header has the detail):
+session) and about 0.7 GB of images (three, the verifier sharing its base's layers). What it does, in order
+(the script's header has the detail):
 
 1. **Images:** `qualify.sh` on the fixture under the task name `rh-<run>`: the images, the withholding result and
    the ten lines (`qualify/`). `IMAGES_FROM=<an earlier run's qualify directory>` reuses images still in the store.
@@ -203,7 +206,9 @@ session) and the 0.7 GB of its two images. What it does, in order (the script's 
    in the copy, then run as stage one with `submit` for every start.
 6. **The checks after:** the canary test of each stage again, the smoke checks of stage two, the export of an agent
    container with `EXPORT_MB` written (2,048) into `token_scan.py`, timed (`export-time.txt`), and the screen
-   readout of both stages (`readout.txt`).
+   readout of both stages (`readout.txt`), then `rehearse.py verify` (`verify.txt`): each start served its planned
+   scenario and ended on that scenario's row, the cut slot ran again, and the one planned kill is the only launch
+   that exited 137. On d4 its twenty lines are all ok.
 
 It exits 0 when both stages end with the schedule done and every check passes. The evidence that nothing reached
 the vendor: every request in each stage's `state/passthrough/requests.jsonl` has `credential` `rehearsal`; the
@@ -223,8 +228,17 @@ After a run, the images it built and the two packages are removed by hand (they 
 `IMAGES_FROM` the images are the earlier run's):
 
 ```
-podman rmi mle-bench.invalid/rh-<run>-agent:qualify mle-bench.invalid/rh-<run>-verifier:qualify
+podman rmi mle-bench.invalid/rh-<run>-agent:qualify mle-bench.invalid/rh-<run>-verifier:qualify \
+  mle-bench.invalid/verifier-base:qualify
 rm -r ~/mle-cache/packages/rh-a ~/mle-cache/packages/rh-b
+```
+
+That is three images (the agent's, 130 MB; the verifier's and its base, 562 MB each, the verifier built on the
+base) and the two packages `rh-a` and `rh-b` that step 2 put under `~/mle-cache/packages`. The verifier's base is
+the name every `qualify.sh` run builds; remove it only when no other run's verifier image is wanted.
+
+```
+podman images | grep mle-bench.invalid    # what is left
 ```
 
 ## Tests

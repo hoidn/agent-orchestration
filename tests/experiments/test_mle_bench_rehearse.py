@@ -171,6 +171,19 @@ def test_a_kill_start_kills_the_launcher_only_once_its_first_request_is_metered(
     assert (alive, victim.returncode) == (True, -signal.SIGKILL)
 
 
+def test_a_slot_name_without_a_number_and_a_partial_last_row_do_not_stop_the_watcher(watch):
+    state, scenario, victim, start = watch
+    proc = start("submit+kill")
+    (state / "slots" / "stray").mkdir(parents=True)
+    (state / "slots" / "stray" / "slot.json").write_text("{}")
+    name = _slot(state, 1)
+    _until(lambda: scenario.is_file() and scenario.read_text().strip() == "submit", "the scenario")
+    with open(state / "passthrough" / "requests.jsonl", "a") as fh:
+        fh.write(json.dumps({"time": time.time(), "slot": name, "status": 200}) + "\n" + '{"time": 1, "slo')
+    _until(lambda: victim.poll() is not None or proc.poll() is not None, "the kill or the watcher's end")
+    assert (proc.poll(), victim.returncode) == (None, -signal.SIGKILL)
+
+
 def test_a_plan_naming_an_unknown_scenario_is_refused():
     done = subprocess.run([sys.executable, "-I", str(REHEARSE), "watch", "/nonexistent", "/nonexistent/s",
                            "submit,no-such-scenario", "/nonexistent/p"], capture_output=True, text=True, timeout=WAIT)
@@ -320,7 +333,8 @@ def _records(state):
     trial = slot / "jobs" / SMOKE / f"{SMOKE}__abc"
     (trial / "verifier").mkdir(parents=True)
     (slot / "slot.json").write_text(json.dumps({"id": SMOKE, "index": 1, "round": 1, "task": "rh-a",
-                                                "effort": "medium", "kind": "smoke", "cap_usd": 8.0}))
+                                                "effort": "medium", "kind": "smoke", "cap_usd": 8.0,
+                                                "opened": time.time() - 600}))
     (slot / "settled.json").write_text(json.dumps({
         "class": "observation", "row": 5, "reward": 0, "closed": time.time(),
         "figures": {"meter": 0.0105, "session": 0.0105, "result": 0.0104, "model_usage": 0.0105}}))
@@ -407,6 +421,32 @@ def test_each_check_fails_alone_on_records_that_break_it(smoke, check):
                                                                            ["figures", "verifier", "settled"])
 
 
+def _refused_without_slot(state, at):
+    _edit(state / "passthrough" / "requests.jsonl", lambda rows: rows + [
+        {"time": at, "slot": None, "status": 403, "refused": "path not allowed"}])
+
+
+def test_a_refusal_with_no_slot_during_the_smoke_fails_the_passthrough_check(smoke):
+    """The passthrough logs a path or header refusal before it knows the slot (`"slot": None`)."""
+    state, criterion, _, _ = smoke
+    _refused_without_slot(state, time.time() - 300)
+    assert _smoke(state, criterion)[1]["passthrough_saw"] == "FAIL"
+
+
+def test_a_refusal_with_no_slot_outside_the_smoke_s_window_is_not_the_smoke_s(smoke):
+    state, criterion, _, _ = smoke
+    _refused_without_slot(state, time.time() + 3600)
+    assert _smoke(state, criterion)[1]["passthrough_saw"] == "ok"
+
+
+def test_a_unified_status_other_than_allowed_on_an_answer_fails_the_paid_usage_check(smoke):
+    """The passthrough's own rule (PAID_USAGE): on an answer that is not a 429, a unified status other than allowed."""
+    state, criterion, _, _ = smoke
+    _edit(state / "passthrough" / "requests.jsonl", lambda rows: [
+        rows[0], {**rows[1], "headers": {"anthropic-ratelimit-unified-status": "rejected"}}])
+    assert _smoke(state, criterion)[1]["paid_usage"] == "FAIL"
+
+
 def test_a_failed_export_read_of_the_runtime_check_fails_the_scans_check(smoke):
     state, criterion, slot, _ = smoke
     _edit(slot / "podman.jsonl", lambda rows: [rows[0], {**rows[1], "exit": 125}])
@@ -420,3 +460,110 @@ def test_the_copy_holds_both_kits_and_links_the_provider_guard_and_the_price_tab
             (dest / "orchestrator" / "providers" / "price_table.json").is_file()) == (
         (ROOT / "experiments" / "long_horizon_tasks" / "ladder.py").read_bytes(),
         str(ROOT / "experiments" / "thread_m" / "no_provider"), True)
+
+
+# ---- the final check: the planned scenarios happened (rehearse.py verify) ----------------------------------------
+
+PLAN1 = "submit,budget,usage_limit,submit,timeout,submit+kill,submit"
+PLAN2 = "submit,submit"
+KILLED_PID, KILL_AT = 4242, 1795749305.8
+STAGE1 = [("001-r1-rh-a-medium", "smoke", None, "observation", 5),
+          ("002-r1-rh-b-medium", "pilot", None, "observation", 6),
+          ("003-r2-rh-b-medium", "round", None, "cut", 10),
+          ("004-r2-rh-b-medium", "round", "003-r2-rh-b-medium", "observation", 5),
+          ("005-r2-rh-a-medium", "round", None, "observation", 3),
+          ("006-r3-rh-a-medium", "round", None, "observation", 5),
+          ("007-r3-rh-b-medium", "round", None, "observation", 5)]
+STAGE2 = [("001-r1-rh-a-medium", "smoke", None, "observation", 5),
+          ("002-r1-rh-b-medium", "pilot", None, "observation", 5)]
+
+
+def _iso(t):
+    import datetime
+    return datetime.datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
+
+
+def _stage(run, stage, starts, plan):
+    watch, steps = [], plan.split(",")
+    for i, (name, kind, rerun, cls, row) in enumerate(starts):
+        slot = run / stage / "state" / "slots" / name
+        slot.mkdir(parents=True)
+        pid = KILLED_PID if steps[i].endswith("+kill") else 1000 + i
+        (slot / "slot.json").write_text(json.dumps({"id": name, "index": i + 1, "kind": kind, "rerun_of": rerun,
+                                                    "launcher": {"pid": pid, "start": 1.0}}))
+        (slot / "settled.json").write_text(json.dumps({"class": cls, "row": row, "closed": KILL_AT + i}))
+        watch.append(f"{KILL_AT - 100 + i:.3f} start {i + 1} {name}: {steps[i].replace('+kill', ' +kill')}")
+        if steps[i].endswith("+kill"):
+            watch.append(f"{KILL_AT:.3f} killed {KILLED_PID} during {name}")
+    (run / stage / "watch.log").write_text("\n".join(watch) + "\n")
+
+
+@pytest.fixture
+def run(short):
+    run = short / "run"
+    _stage(run, "s1", STAGE1, PLAN1)
+    _stage(run, "s2", STAGE2, PLAN2)
+    lines = [(KILL_AT - 500, "launch 1: exit 0: waiting for the smoke read"),
+             (KILL_AT + 1, "launch 5: exit 137: "), (KILL_AT + 900, "launch 6: exit 0: the schedule is done"),
+             (KILL_AT + 900, "stage s1 (screen-cpu): the schedule is done"),
+             (KILL_AT + 2000, "launch 1: exit 0: the schedule is done"),
+             (KILL_AT + 2000, "stage s2 (screen-cpu-2): the schedule is done")]
+    (run / "rehearse.log").write_text("".join(f"{_iso(t)} {text}\n" for t, text in lines))
+    return run
+
+
+def _verify(run):
+    done = subprocess.run([sys.executable, "-I", str(REHEARSE), "verify", str(run), "--plan", f"s1={PLAN1}",
+                           "--plan", f"s2={PLAN2}"], capture_output=True, text=True, timeout=WAIT)
+    return done.returncode, done.stdout
+
+
+def test_a_run_whose_starts_follow_the_plan_passes_the_final_check(run):
+    code, out = _verify(run)
+    assert (code, [line for line in out.splitlines() if "FAIL" in line]) == (0, [])
+
+
+def _set(path, **change):
+    path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+
+
+def _log(run, text, at):
+    with open(run / "rehearse.log", "a") as fh:
+        fh.write(f"{_iso(at)} {text}\n")
+
+
+def _replace(path, old, new):
+    path.write_text(path.read_text().replace(old, new))
+
+
+S1 = "s1/state/slots"
+BROKEN = {
+    "another row": lambda run: _set(run / S1 / "005-r2-rh-a-medium" / "settled.json", row=5),
+    "no rerun": lambda run: _set(run / S1 / "004-r2-rh-b-medium" / "slot.json", rerun_of=None),
+    "a start missing": lambda run: shutil.rmtree(run / S1 / "007-r3-rh-b-medium"),
+    "an open start": lambda run: (run / S1 / "006-r3-rh-a-medium" / "settled.json").unlink(),
+    "another scenario": lambda run: _replace(run / "s1" / "watch.log", ": budget", ": submit"),
+    "a 137 with no kill": lambda run: _log(run, "launch 2: exit 137: ", KILL_AT + 2100),
+    "the kill after its 137": lambda run: _replace(run / "s1" / "watch.log", f"{KILL_AT:.3f} killed",
+                                                   f"{KILL_AT + 60:.3f} killed"),
+    "another launcher killed": lambda run: _set(run / S1 / "006-r3-rh-a-medium" / "slot.json",
+                                                launcher={"pid": 1, "start": 1.0}),
+}
+
+
+@pytest.mark.parametrize("broken", BROKEN)
+def test_a_run_that_departs_from_the_plan_fails_the_final_check(run, broken):
+    BROKEN[broken](run)
+    assert _verify(run)[0] == 1
+
+
+# ---- rehearse.sh's refusals before anything is made --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["LH_SPEND_AUTHORIZED", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+                                  "LH_TOKEN_FILE", "ORC_TEST_ALLOW_REAL_PROVIDERS"])
+def test_rehearse_sh_refuses_a_spend_or_credential_variable_before_it_makes_anything(short, name):
+    done = subprocess.run(["bash", str(KIT / "rehearse.sh"), "t"],
+                          env={"HOME": str(short), "PATH": "/usr/bin:/bin", name: "x"},
+                          capture_output=True, text=True, timeout=WAIT)
+    assert (done.returncode, name in done.stderr, list(short.iterdir())) == (2, True, [])
