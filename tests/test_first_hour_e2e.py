@@ -110,9 +110,10 @@ def identities(stderr: str, word: str) -> set[str]:
 
 
 def printed_commands(stderr: str) -> list[str]:
-    """The commands a step printed: its `resume` line, or the indented commands of its recovery lines."""
-    return rows(stderr, "resume") + [line.strip() for line in stderr.splitlines()
-                                     if line.startswith("    orchestrator ")]
+    """The commands a step printed (its `resume` line, or the indented commands of its recovery lines), each
+    without its leading `cd <workspace> && `, as the tutorial runs them from the workspace."""
+    printed = rows(stderr, "resume") + [line.strip() for line in stderr.splitlines() if line.startswith("    cd ")]
+    return [command.split(" && ", 1)[1] for command in printed]
 
 
 @dataclass

@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
 import sys
@@ -121,7 +120,7 @@ def _printed(lines: list[str], word: str) -> list[str]:
 
 
 def _shell(root: Path, line: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(shlex.split(line), cwd=root, env=_env(root), capture_output=True, text=True,
+    return subprocess.run(line.strip(), shell=True, cwd=root, env=_env(root), capture_output=True, text=True,
                           check=False, timeout=120)
 
 

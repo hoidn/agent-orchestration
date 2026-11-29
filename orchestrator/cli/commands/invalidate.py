@@ -99,7 +99,8 @@ def _recovery_lines(exc: Exception, run_id: str, state_dir: str | None) -> list[
         header = load_run_header(runs_root / run_id)
     except (OSError, UnicodeError, ValueError, RuntimeError):
         header = None
-    return recovery_lines(exc, run_id=run_id, launcher=launcher(), state_dir=state_dir, header=header)
+    return recovery_lines(exc, run_id=run_id, launcher=launcher(), workspace=str(Path.cwd()), state_dir=state_dir,
+                          header=header)
 
 
 def invalidate_command(

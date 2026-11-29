@@ -262,10 +262,10 @@ if accepted, this run cancels from the changed step, as invalidate does:
   runs first: workflow:main::run / two
   files that cancelled steps wrote in the workspace are not rolled back
 to accept this plan:
-    orchestrator resume 20261113T233911Z-syxq6s --accept-changes=plan-a8e93e45-2a455c78-e66bdb84-8925d117
+    cd /home/you/review && orchestrator resume 20261113T233911Z-syxq6s --accept-changes=plan-a8e93e45-2a455c78-e66bdb84-8925d117
 to run this step and every later one again (workspace files are not rolled back):
-    orchestrator invalidate 20261113T233911Z-syxq6s 'workflow:main::run / two'
-    orchestrator resume 20261113T233911Z-syxq6s
+    cd /home/you/review && orchestrator invalidate 20261113T233911Z-syxq6s 'workflow:main::run / two'
+    cd /home/you/review && orchestrator resume 20261113T233911Z-syxq6s
 ```
 
 Run the printed `--accept-changes=plan-…` command. It prints the plan it
@@ -361,11 +361,11 @@ if accepted, this run continues under the edited program:
   unfinished steps retried: none
   runs first: workflow:main::run / two
 to accept this plan:
-    orchestrator resume 20261113T233925Z-8f9x24 --accept-changes=plan-295f671c-b0941668-0551d8b6-7c5958d1
+    cd /home/you/inline && orchestrator resume 20261113T233925Z-8f9x24 --accept-changes=plan-295f671c-b0941668-0551d8b6-7c5958d1
 restore the source as it was and resume:
-    orchestrator resume 20261113T233925Z-8f9x24
+    cd /home/you/inline && orchestrator resume 20261113T233925Z-8f9x24
 or start a new run, in which every step runs again:
-    orchestrator run main.orc --provider-externs-file providers.json --prompt-externs-file prompts.json --input message=hi --run-ref-root /home/you/.local/state/orchestrator/run-ref
+    cd /home/you/inline && orchestrator run main.orc --provider-externs-file providers.json --prompt-externs-file prompts.json --input message=hi --run-ref-root /home/you/.local/state/orchestrator/run-ref
 ```
 
 Following the first command, the run continues under the edited program:

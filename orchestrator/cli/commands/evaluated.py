@@ -9,7 +9,7 @@ import os
 import hashlib
 import logging
 from argparse import Namespace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from orchestrator.cli.progress import TerminalReporter, say
@@ -167,7 +167,17 @@ def _require_matching_result_root(header: Mapping[str, Any], run_root: Path, wor
         raise _ResumeRefusal(
             "resume_result_root_changed",
             f"run root {current!r} differs from the run header result_root {header['result_root']!r}",
+            recorded_workspace=_recorded_workspace(run_root, header["result_root"]),
         )
+
+
+def _recorded_workspace(run_root: Path, result_root: str) -> str | None:
+    """The workspace a run was recorded in, when the run root ends with its recorded relative path (no `..`)."""
+    parts = PurePosixPath(result_root).parts
+    root = Path(os.path.abspath(run_root))
+    if ".." in parts or root.parts[-len(parts):] != parts:
+        return None
+    return str(root.parents[len(parts) - 1])
 
 
 def prepare_evaluated_resume(run_root: Path, *, workspace: Path, force_restart=False,
@@ -268,7 +278,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
     `max_cost_usd` is this invocation's spend cap (never stored). `accept_changes` is the bare flag (True) or a plan
     token (`--accept-changes=TOKEN`): the plan it names is accepted before anything is evaluated (C10).
     """
-    reporter = TerminalReporter(run_root.name, run_root, quiet=quiet, state_dir=state_dir, enabled=terminal_lines)
+    reporter = TerminalReporter(run_root.name, run_root, workspace=workspace, quiet=quiet, state_dir=state_dir,
+                                enabled=terminal_lines)
     token = accept_changes if isinstance(accept_changes, str) else None
     try:
         authority, inputs, provider_io = _prepared(run_root, workspace, token, reporter, force_restart=force_restart,
@@ -379,7 +390,7 @@ def run_evaluated_workflow(
                 run_files=run_files,
                 result_root=workspace_relative_path(state_manager.workspace, state_manager.run_root),
             ) as authority:
-                reporter = TerminalReporter(state_manager.run_id, state_manager.run_root,
+                reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),
                                             enabled=getattr(args, "terminal_lines", False))
                 reporter.announce()

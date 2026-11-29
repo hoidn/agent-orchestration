@@ -481,13 +481,15 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
           stderr: <path>
           | <last ten lines of that file>
   waiting <identity>  <launcher> input get <run id> [--state-dir DIR]
-  resume  <launcher> resume <run id> [--state-dir DIR]
+  resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   ```
 
   `<launcher>` is `orchestrator`, or `<interpreter> -m orchestrator` when
   the program was started as a module, where `<interpreter>` is the path of
   the running Python interpreter, quoted for the shell (`python` when that
-  path is unknown). All of these lines go to stderr. The
+  path is unknown). `<workspace>` is the run's workspace (the directory the
+  command ran in), absolute and quoted for the shell, so the `resume` line
+  runs from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
   stays first. `start` and `commit` follow the journal; effects reused from
@@ -747,7 +749,9 @@ no code of its own; `invalidate` prints `[<code>] <detail>`.
 
 That first line is stable. Recovery lines follow it on stderr: sentences that
 name what changed, and the commands that continue, each on its own line
-indented by four spaces and ready to run from the run's workspace (the same
+indented by four spaces and starting with `cd <workspace> && `, where
+`<workspace>` is the directory the refused command ran in, absolute and
+quoted for the shell, so the command runs from any directory (the same
 `<launcher>` and `--state-dir` as the refused command; a fresh `run` command
 repeats the recorded source, roots, entry, manifests, input file and
 `--input` values). Whether a step is committed, failed, pending or
@@ -769,7 +773,7 @@ the `resume` command.
 | `effect_input_diverged`, a step without an active commit whose files are missing or unreadable, or whose other inputs changed | that its inputs changed | `resume` after restoring what changed; otherwise a fresh `run` |
 | `invalidate_not_committed` | whether the step has an unfinished attempt, its latest attempt failed, it was invalidated, or no step has that identity | `resume` for an unfinished, failed or invalidated step; then, after the warning that a step and every later one run again and workspace files are not rolled back, one `invalidate` command per committed identity in journal order (at most 20) |
 | `invalidate_coordinator_committed` | the committed run references or agent turns in the suffix | a fresh `run` |
-| `resume_result_root_changed`, `resume_run_ref_root_changed` | the recorded value | `resume` with the `--state-dir` or `--run-ref-root` value that matches the run |
+| `resume_result_root_changed`, `resume_run_ref_root_changed` | the recorded value; for `resume_result_root_changed`, also the workspace the run was recorded in, when the current run root ends with the recorded relative path (one without `..`), or that the current run root does not name it | `resume` with the `--state-dir` or `--run-ref-root` value that matches the run; for `resume_result_root_changed`, run in the recorded workspace (`cd <that workspace> && `, or without the prefix when that workspace is not named) |
 | `evaluated_execution_unavailable` | the reason in one sentence | a fresh `run` |
 | `lexical_restore_pending_effect_unsafe` | the step that must not repeat, and that a new run performs it again, so whether the interrupted attempt took effect should be checked first; for a committed step that a plan would cancel: the step, and `invalidate RUN_ID 'IDENTITY'` as the explicit way to let it run again | a fresh `run` |
 | `resume_request_missing` | that the run has no rebuild recipe | none |

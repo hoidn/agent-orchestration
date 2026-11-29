@@ -152,7 +152,7 @@ failed  workflow:grow::run / loop:pads[1] / else / padded  attempt 1  [command_e
         |              ~~~~^^^^^^^^^^^^^^
         | FileNotFoundError: [Errno 2] No such file or directory: 'filler.txt'
 [command_exit_nonzero] evaluated command failed with exit code 1
-resume  orchestrator resume 20261112T060138Z-bq9zwh
+resume  cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh
 ```
 
 A **run** is one execution, recorded under `.orchestrate/runs/<run id>`. The
@@ -163,7 +163,8 @@ step's result is recorded, and the run never runs it again. Here the count of
 round 1 committed and the pad failed. The `failed` block names the error code,
 the file that holds the step's error output and its last lines: `filler.txt`
 does not exist. The `resume` line is the command that continues this run;
-the command exits 1.
+it starts with `cd` into the workspace so that it works from any directory,
+and from `first-pipeline` the part after `&&` is enough. The command exits 1.
 
 ## Fix the cause and resume
 
@@ -265,10 +266,10 @@ if accepted, this run cancels from the changed step, as invalidate does:
   runs first: workflow:grow::run / loop:pads[1] / else / padded
   files that cancelled steps wrote in the workspace are not rolled back
 to accept this plan:
-    orchestrator resume 20261112T060138Z-bq9zwh --accept-changes=plan-2cadffd4-610b7111-1cc50b4d-6373171f
+    cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh --accept-changes=plan-2cadffd4-610b7111-1cc50b4d-6373171f
 to run this step and every later one again (workspace files are not rolled back):
-    orchestrator invalidate 20261112T060138Z-bq9zwh 'workflow:grow::run / loop:pads[1] / else / padded'
-    orchestrator resume 20261112T060138Z-bq9zwh
+    cd /home/you/first-pipeline && orchestrator invalidate 20261112T060138Z-bq9zwh 'workflow:grow::run / loop:pads[1] / else / padded'
+    cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh
 ```
 
 The lines from `if accepted` on are the plan: which committed steps are

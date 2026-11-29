@@ -1308,8 +1308,9 @@ def observe_printed_remedy(row_id: str, root: Path) -> tuple[tuple, str]:
     run_id = prompt_file_fixture._pre_change_run(root)
     (root / "one.md").write_bytes(b"")
     refused_resume = prompt_file_fixture._orchestrator(root, "resume", run_id)
-    invalidate, resume = [shlex.split(line)[3:] for line in refused_resume.stderr.splitlines()
-                          if line.startswith("    ") and " -m orchestrator " in line][-2:]
+    invalidate, resume = [words[words.index("-m") + 2:] for words in (
+        shlex.split(line) for line in refused_resume.stderr.splitlines()
+        if line.startswith("    ") and " -m orchestrator " in line)][-2:]
     if row_id == "E27-plain-resume":
         resume.remove("--accept-changes")
     prompt_file_fixture._orchestrator(root, *invalidate)

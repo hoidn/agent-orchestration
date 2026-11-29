@@ -17,9 +17,9 @@ from tests.test_cli_run_output import (
 
 
 def commands(stderr: str) -> list[str]:
-    """The recovery commands: lines indented by the command indent."""
+    """The recovery commands: lines indented by the command indent, each run from its workspace."""
     return [line.strip() for line in stderr.splitlines()
-            if line.startswith(COMMAND_INDENT + shlex.quote(sys.executable) + " -m orchestrator ")]
+            if line.startswith(COMMAND_INDENT + "cd ") and f" && {shlex.quote(sys.executable)} -m orchestrator " in line]
 
 
 def run_id_of(stderr: str) -> str:
@@ -68,6 +68,7 @@ def test_committed_script_edit_refusal_prints_invalidate_and_resume_that_recover
     accept, invalidate, resume = commands(result.stderr)
     one_command = tmp_path.parent / f"{tmp_path.name}-accepted"
     shutil.copytree(tmp_path, one_command, symlinks=True)
+    accept = accept.replace(shlex.quote(str(tmp_path)), shlex.quote(str(one_command)), 1)   # in the copy
     accepted = shell(one_command, accept)               # the token command does what the two commands below do
     assert accepted.returncode == 0, accepted.stderr
     assert accepted.stdout.splitlines()[-1] == RESULT_LINE
@@ -150,7 +151,7 @@ class _Refusal(ValueError):
 
 @pytest.mark.parametrize("code", REFUSAL_CODES)
 def test_every_refusal_code_has_recovery_lines(code: str) -> None:
-    lines = recovery_lines(_Refusal(code), run_id="r1", launcher="orchestrator", state_dir=None, header=HEADER)
+    lines = recovery_lines(_Refusal(code), run_id="r1", launcher="orchestrator", workspace="/ws", state_dir=None, header=HEADER)
 
     assert lines and all(line.strip() for line in lines)
 
@@ -214,6 +215,33 @@ def test_invalidate_of_a_failed_step_offers_resume_and_warns_before_listing(tmp_
     assert warning < first_listed
 
 
+def test_a_recovery_command_continues_the_run_from_another_directory(tmp_path: Path) -> None:
+    workspace, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    run_id = run_id_of(failed_run(workspace).stderr)
+    refusal = cli(workspace, "invalidate", run_id, IDENTITIES[1])
+    (workspace / "fail-two").unlink()
+
+    resumed = shell(elsewhere, commands(refusal.stderr)[0])
+
+    assert (resumed.returncode, resumed.stdout.splitlines()[-1:]) == (0, [RESULT_LINE]), resumed.stderr
+
+
+def test_a_changed_run_root_refusal_names_the_workspace_and_a_resume_that_works(tmp_path: Path) -> None:
+    workspace, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    run_id = run_id_of(failed_run(workspace).stderr)
+    (workspace / "fail-two").unlink()
+
+    refusal = cli(elsewhere, "resume", run_id, "--state-dir", str(workspace / ".orchestrate" / "runs"))
+    assert refusal.stderr.startswith("[resume_result_root_changed] "), refusal.stderr
+    resumed = shell(elsewhere, commands(refusal.stderr)[0])
+
+    assert (str(workspace) in refusal.stderr.splitlines()[1], resumed.returncode) == (True, 0), resumed.stderr
+
+
 def test_invalidate_of_an_invalidated_step_says_it_was_invalidated(tmp_path: Path) -> None:
     write_pipeline(tmp_path)
     run_id = run_id_of(run_pipeline(tmp_path).stderr)
@@ -230,7 +258,7 @@ def test_a_refusal_without_an_identity_does_not_print_none() -> None:
     from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 
     lines = recovery_lines(_PreflightRefusal("lexical_restore_pending_effect_unsafe", "detail"),
-                           run_id="r1", launcher="orchestrator", state_dir=None, header=HEADER)
+                           run_id="r1", launcher="orchestrator", workspace="/ws", state_dir=None, header=HEADER)
 
     assert not any("None" in line for line in lines)
 
@@ -245,6 +273,6 @@ def test_program_change_offers_restoring_the_source_only_when_that_can_restore_i
     stored = SimpleNamespace(tree={"definitions": {"run": {"config": {"compiler_runtime_identity_digest": identity}}}})
     error = type("Refusal", (ValueError,), {"code": "resume_program_changed"})("current program differs")
 
-    lines = recovery_lines(error, run_id="RUN", launcher="orchestrator", state_dir=None, stored_program=stored)
+    lines = recovery_lines(error, run_id="RUN", launcher="orchestrator", workspace="/ws", state_dir=None, stored_program=stored)
 
     assert ("restore the source as it was and resume:" in lines) == (recorded == "this orchestrator")
