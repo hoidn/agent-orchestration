@@ -444,3 +444,28 @@ def test_a_write_error_on_a_live_descriptor_leaves_the_descriptor_alone(monkeypa
     stream.close()
     os.close(write_end)
     os.close(read_end)
+
+
+RECORD_INPUT = '''\
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Pair (a Int) (b Int))
+  (defworkflow run ((p Pair) (n Int)) -> Int
+    n))
+'''
+
+
+@pytest.mark.parametrize(("inputs", "named", "why"), [
+    (["n=1"], "'p'", "is missing"),
+    (["n=1", 'p={"a":1,"b":2}', "zz=3"], "'zz'", "declares no input"),
+    (["n=1", 'p={"a":1}'], "'p'", "record fields are missing"),
+    (["n=abc", 'p={"a":1,"b":2}'], "'n'", "invalid_integer"),
+])
+def test_an_input_binding_failure_names_the_input_and_why(tmp_path: Path, inputs: list[str], named: str,
+                                                          why: str) -> None:
+    (tmp_path / "main.orc").write_text(RECORD_INPUT, encoding="utf-8")
+
+    result = cli(tmp_path, "run", "main.orc", "--dry-run", *(word for value in inputs for word in ("--input", value)))
+
+    (line,) = [line for line in result.stderr.splitlines() if line.startswith("Validation error: ")]
+    assert (result.returncode, named in line, why in line) == (2, True, True), line

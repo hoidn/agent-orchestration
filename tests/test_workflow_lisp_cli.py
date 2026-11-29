@@ -561,7 +561,7 @@ def test_run_workflow_orc_dry_run_requires_bound_inputs(tmp_path: Path, monkeypa
     result = run_workflow(_orc_run_args())
 
     assert result.exit_code == 2
-    assert "Workflow input binding failed" in caplog.text
+    assert "input 'input' is missing" in caplog.text
     assert not (tmp_path / ".orchestrate" / "runs").exists()
 
 
