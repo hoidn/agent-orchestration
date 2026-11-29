@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import signal
 import sys
 from typing import Optional
 
@@ -738,7 +739,15 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def main(args: Optional[list] = None) -> int:
-    """Main entry point for the CLI."""
+    """Main entry point for the CLI. An interrupt (Ctrl-C) exits 130 and a run-ending SIGTERM or SIGHUP
+    exits 128 plus its number, without a traceback; a run has printed its `resume` line by then."""
+    try:
+        return _main(args)
+    except KeyboardInterrupt as interrupt:
+        return 128 + getattr(interrupt, "signum", signal.SIGINT)
+
+
+def _main(args: Optional[list]) -> int:
     parser = create_parser()
     parsed_args = parser.parse_args(args)
 

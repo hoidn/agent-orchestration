@@ -500,8 +500,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   printed after a run or resume that exits `1`, unless its error has a row
   in the recovery table (see [Diagnostics](#diagnostics)), whose lines say
   what to run instead; after exit `2` it is printed only when no refusal was
-  reported (a pending run-ref cleanup); and after Ctrl-C, before the
-  interrupt propagates. A run that suspends on a host request prints one
+  reported (a pending run-ref cleanup); and once after Ctrl-C, SIGTERM or
+  SIGHUP, before the interrupt ends the run. A run that suspends on a host request prints one
   `waiting` line per pending request and no result. A run that returns
   prints its terminal value (not the `{"__result__": ...}` wrapper) as one
   line of compact, sorted-key JSON on stdout, after any `print` lines and
@@ -740,7 +740,13 @@ authority, memo, attempts or views, in this order:
 
 Exit `2` is a refusal before execution; exit `1` is a run that executed and
 failed, or stopped without a terminal where noted; exit `0` includes a resume
-that returns the recorded terminal. `run` prints a publication-time refusal
+that returns the recorded terminal. A run or resume interrupted by Ctrl-C
+(SIGINT) exits `130`, and one ended by SIGTERM or SIGHUP exits `128` plus the
+signal number (`143`, `129`), in a serial step and inside a parallel map alike,
+without a traceback: every running provider call's process group is ended
+first (see [providers](providers.md), Timeouts), the interrupted attempts stay
+pending and no terminal is recorded, so `resume` starts their next attempt. Any
+other command interrupted by Ctrl-C also exits `130` without a traceback. `run` prints a publication-time refusal
 as `Validation error: <message>` without a code; `resume` prints
 `[<code>] <message>`, using `resume_preflight_failed` for a refusal that has
 no code of its own; `invalidate` prints `[<code>] <detail>`.

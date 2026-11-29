@@ -923,16 +923,27 @@ schema notation, not authored workflow files.
 
 - Timeouts
   - When `timeout_sec` is set, the orchestrator enforces its deadline and
-    records exit code `124` and timeout context. Invocation-owned groups
-    receive graceful termination followed by hard-kill escalation after a
-    short grace period. Ordinary ungrouped invocations retain their existing
-    leader-only termination behavior.
-  - Ordinary `ProviderInvocation.terminate_process_tree` defaults to `False`.
-    Only an ordinary invocation explicitly setting it to `True` owns a new
-    session/process group. Controlled and session-enabled invocations retain
-    their existing explicit group-creation profiles. Sharing cleanup code does
-    not change these defaults, inherited terminal/signal behavior or stdin
-    delivery, and never authorizes signalling the caller's inherited group.
+    records exit code `124` and timeout context. The invocation's group
+    receives graceful termination followed by hard-kill escalation after a
+    short grace period.
+  - Every invocation owns a new session/process group: plain (streaming,
+    `--quiet` and observed), metered, session-enabled and controlled calls
+    alike. `ProviderInvocation.terminate_process_tree` is retained in the
+    prepared invocation's shape and no longer selects anything. Cleanup never
+    signals the caller's inherited group.
+  - A process group of its own is not reached by the terminal's SIGINT or
+    SIGHUP, so the run forwards them. While an evaluated run executes on the
+    process's main thread (`execute_pure_run`), SIGINT, SIGTERM and SIGHUP
+    latch cancellation on every running invocation, which ends its group like
+    a timeout (graceful termination, then hard kill after the short grace),
+    and then raise in the run's main thread; an invocation the main thread
+    itself runs is ended by the executor's cleanup as the interrupt passes
+    through it. A signal the process ignores (for example under `nohup`)
+    stays ignored, and the previous handlers are restored when the run
+    returns. An interrupted attempt keeps its pending `started` row, exactly
+    as an interrupt of a call that shared the terminal's group did, so
+    `resume` starts its next attempt. A run evaluated off the main thread
+    installs no handlers; the main thread's owner must end its calls.
   - For an invocation-owned group, teardown succeeds only after the leader has
     been reaped, the owned group is observed empty, and every started stdin and
     stdout/stderr capture worker has joined. Leader exit alone proves none of

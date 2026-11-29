@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -187,6 +188,15 @@ def call_processes(kit: Kit) -> list[int]:
         if any(value.startswith(needle) for value in variables):
             found.append(int(entry.name))
     return found
+
+
+def kill_call_processes(kit: Kit) -> None:
+    """Test teardown: SIGKILL whatever a failed test left running."""
+    for pid in call_processes(kit):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def wait_no_call_processes(kit: Kit, timeout: float = 10) -> list[int]:

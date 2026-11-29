@@ -6,6 +6,7 @@ import os
 import signal
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
@@ -992,7 +993,74 @@ class ProviderExecutionControl:
         return result
 
 
+# Run-ending signals and the invocations they end (design P1). Every invocation runs in a process group of its
+# own, which the terminal's SIGINT and SIGHUP do not reach, so the run forwards them. The registry maps each bound
+# control to the ident of the thread that runs its executor. It takes no lock: the signal handler reads it on the
+# main thread, which may be registering at that moment, and single dict operations are atomic under the GIL.
+RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+_live_invocations: dict[ProviderExecutionControl, int] = {}
+_run_ending = False
+
+
+class RunSignal(KeyboardInterrupt):
+    """SIGINT, SIGTERM or SIGHUP received by a run; the command line exits `128 + signum`."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
+
+
+def _cancel(control: ProviderExecutionControl) -> None:
+    control.request_cancel(reason="interrupted")
+
+
+@contextmanager
+def live_invocation(control: ProviderExecutionControl):
+    """Register a bound invocation while its executor runs it on this thread; cancel it at once when the run is
+    already ending (the handler may have read the registry before this registration)."""
+    _live_invocations[control] = threading.get_ident()
+    try:
+        if _run_ending:
+            _cancel(control)
+        yield
+    finally:
+        _live_invocations.pop(control, None)
+
+
+def _end_run(signum: int, _frame: Any) -> None:
+    """Latch cancellation on every invocation another thread runs, then raise in the main thread. The main
+    thread's own invocation is ended by the executor's cleanup as the exception passes through it."""
+    global _run_ending
+    _run_ending = True
+    main = threading.main_thread().ident
+    for control, thread in list(_live_invocations.items()):
+        if thread != main:
+            _cancel(control)
+    raise RunSignal(signum)
+
+
+@contextmanager
+def signals_end_calls():
+    """While the body runs on the main thread, SIGINT, SIGTERM and SIGHUP end every running invocation and raise
+    `RunSignal`. A signal the process ignores (`nohup`, a background job) stays ignored; the previous handlers
+    are restored afterwards. Off the main thread this does nothing: the main thread's handlers cover the process."""
+    global _run_ending
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {sig: signal.signal(sig, _end_run) for sig in RUN_SIGNALS if signal.getsignal(sig) is not signal.SIG_IGN}
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        _run_ending = False
+
+
 __all__ = [
     "ProviderCancellationResult",
     "ProviderExecutionControl",
+    "RunSignal",
+    "live_invocation",
+    "signals_end_calls",
 ]
