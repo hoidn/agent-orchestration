@@ -1571,9 +1571,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   Where no declared or imported type is named `Prompt`, `Prompt[T]` is the type of a `defproc`
   parameter only: such a procedure builds when it is not called; in a record or union field, inside
   `List`, `Optional`, `Map` or `ProcRef`, in a `defworkflow`, `defun` or `let-proc` signature or as a
-  result type it is `prompt_value_escape` (before `generic_union_not_generic`). A `:prompt` that names
-  such a parameter stays `frontend_parse_error`, which the change that consumes prompt values
-  replaces. A user's own type named `Prompt` or `Provider`, and a type parameter named `Prompt`, keeps
+  result type it is `prompt_value_escape` (before `generic_union_not_generic`). The `:prompt` of a
+  composed call that names such a parameter stays `frontend_parse_error`, which the change that
+  consumes prompt values replaces; the `:prompt` of a phased call that names one is
+  `provider_phased_delivery_policy_invalid`, and a `request-input` question that names one is
+  `prompt_value_escape` at the name, whether or not the procedure is reached. A `request-input`
+  whose question is a prompt application, written as a `match` subject, which ended in
+  `compiler_defect`, builds as the same request bound by `let*` does. A user's own type named `Prompt` or `Provider`, and a type parameter named `Prompt`, keeps
   its meaning. A provider extern that the closed build's lowering reads as a value, which ended in
   `compiler_defect` (a `let*` binding, a record or variant field, an `if`, `cond` or `match` value, a
   result, a procedure or `defun` argument, a call through a `bind-proc` reference over it), is
