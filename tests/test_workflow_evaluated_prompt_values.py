@@ -89,6 +89,41 @@ def test_wrapper_calls_have_the_policy_parts_and_prompt_texts_of_calls_written_i
         assert _prompt_text(roots["wrapped"], through) == _prompt_text(roots["in-place"], written)
 
 
+PAIR_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule lib) (export pair)
+  (defproc pair ((p__x Prompt[Result]) (p Prompt[Result])) -> Result
+    (let* ((first (provider-result providers.review :model "claude-haiku-5-5" :prompt p__x)))
+      (provider-result providers.review :model "claude-haiku-5-5" :prompt p))))
+'''
+PAIR_MAIN = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (import lib :only (pair)) (export run)
+  (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defprompt work2 (:fills (x__task :text)) -> Result "Do {x__task} too.")
+  (defworkflow run ((message String)) -> Result
+    BODY))'''
+PAIR_CALLS = {
+    "wrapped": '(pair (work :task message) (work2 :x__task "y"))',
+    "in-place": ('(let* ((first (provider-result providers.review :model "claude-haiku-5-5" :prompt (work :task message))))'
+                 ' (provider-result providers.review :model "claude-haiku-5-5" :prompt (work2 :x__task "y")))'),
+}
+
+
+def test_each_prompt_argument_reads_its_own_fills_whatever_the_parameter_and_slot_names(tmp_path):
+    """Review of P2: the parameter `p__x` with slot `task` and the parameter `p` with slot `x__task` once named one
+    fill parameter, and the first call was sent the second prompt's fill."""
+    texts = {}
+    for label, body in PAIR_CALLS.items():
+        root = _workspace(tmp_path / label, "claude_metered")
+        (root / "lib.orc").write_text(PAIR_LIB, encoding="utf-8")
+        (root / "main.orc").write_text(PAIR_MAIN.replace("BODY", body), encoding="utf-8")
+        done = _run(root)
+        assert done.returncode == 0, done.stderr
+        texts[label] = [_prompt_text(root, row) for row in _committed(root)]
+
+    assert texts["wrapped"] == texts["in-place"] and len(texts["wrapped"]) == 2
+
+
 def _launches(root: Path) -> int:
     path = root / "argv.jsonl"
     return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0

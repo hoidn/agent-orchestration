@@ -580,3 +580,73 @@ def test_wrapper_with_two_prompt_parameters_names_both_in_parameter_order(tmp_pa
     built = build(tmp_path, f"(two providers.a {ASK} (jot :q model))", two, result="Pair")
 
     assert set(specializations(built, module="m")) == {"two<m::ask,m::jot@providers.a>"}
+
+
+# ---------------------------------------------------------------------------------------------
+# Review of P2 (2026-11-29).
+
+V_UNION, V_PROMPT = "(defunion V (A (k Int)) (B (j Int)))", '(defprompt pv (:fills (q :text)) -> V "V {q}.")'
+MATCHES_ITS_CALL = {
+    "a Prompt parameter": ('(wm (pv :q "x") model)', "(defproc wm ((p Prompt[V]) (model String)) -> Int\n"
+                           "    (match (provider-result providers.a :model model :prompt p) ((A a) a.k) ((B b) b.j)))"),
+    "a Provider and a Prompt parameter": (
+        '(wm providers.b model (pv :q "x"))', "(defproc wm ((w Provider) (model String) (p Prompt[V])) -> Int\n"
+        "    (match (provider-result w :model model :prompt p) ((A a) a.k) ((B b) b.j)))"),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(MATCHES_ITS_CALL))
+def test_wrapper_that_matches_on_its_own_provider_call_builds(tmp_path, shape):
+    body, wrapper = MATCHES_ITS_CALL[shape]
+
+    assert outcome(tmp_path, body, V_UNION, V_PROMPT, wrapper)[0] == "builds"
+
+
+WRAP_KEEPS = "(defproc wrapx ((w Provider)) -> Int (let* ((x w)) 1))"
+WRAP_TAKES = "(defproc wrap2 ((w Provider) (k Int)) -> Int k)"
+# Ruling 3 of the coordinator: what the base `d81f36da` builds keeps building; a provider used as a value is
+# refused by the lowering, in code the entry reaches. Each case: its definitions and the call, reached by `run`
+# or written in a procedure `u` that nothing calls.
+PROVIDER_VALUE_THROUGH_A_CALL = {
+    "a Provider parameter used as a value": ((WRAP_KEEPS,), "(wrapx providers.a)"),
+    "an if as a Provider argument": ((WRAP_TAKES,), "(wrap2 (if (> k 0) providers.a providers.b) 1)"),
+    "a let* alias as a Provider argument": ((WRAP_TAKES,), "(let* ((p providers.a)) (wrap2 p 1))"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PROVIDER_VALUE_THROUGH_A_CALL))
+def test_provider_value_through_a_call_builds_where_unreached(tmp_path, case):
+    """Recorded by the base build: the definitions the entry does not reach leave the program as without them."""
+    definitions, call = PROVIDER_VALUE_THROUGH_A_CALL[case]
+
+    assert outcome(tmp_path, "n", *definitions, f"(defproc u ((k Int)) -> Int {call})") == (
+        "builds", UNREACHED_PROVIDER)
+
+
+@pytest.mark.parametrize("case", sorted(PROVIDER_VALUE_THROUGH_A_CALL))
+def test_provider_value_through_a_call_refuses_where_reached(tmp_path, case):
+    definitions, call = PROVIDER_VALUE_THROUGH_A_CALL[case]
+
+    assert outcome(tmp_path, "(u n)", *definitions, f"(defproc u ((k Int)) -> Int {call})") == (
+        "refused", "prompt_value_escape")
+
+
+AUTHORED_SUBJECT = {
+    "a let*": "(match (let* ((p providers.a)) (variant V A :k 1)) ((A a) a.k) ((B b) b.j))",
+    "a let* under an if": ("(match (if (> n 0) (let* ((p providers.a)) (variant V A :k 1)) (variant V B :j 2))"
+                           " ((A a) a.k) ((B b) b.j))"),
+}
+
+
+@pytest.mark.parametrize("subject", sorted(AUTHORED_SUBJECT))
+def test_provider_bound_in_a_match_subject_refuses(tmp_path, subject):
+    """`prompt_value_escape` on the base `d81f36da`; the subject is lowered as written."""
+    assert outcome(tmp_path, AUTHORED_SUBJECT[subject], V_UNION) == ("refused", "prompt_value_escape")
+
+
+def test_effect_ceiling_refusal_through_a_wrapper_names_the_specialization_as_declared(tmp_path):
+    wrapper = ("(defproc wrap ((who Provider) (model String) (prompt Prompt[Pair])) -> Pair :effects ()\n"
+               "    (provider-result who :model model :prompt prompt))")
+    message = refusal(tmp_path, f"(wrap providers.a model {ASK})", wrapper, result="Pair")
+
+    assert ("`m::wrap<m::ask@providers.a>`" in message, "%" in message) == (True, False)
