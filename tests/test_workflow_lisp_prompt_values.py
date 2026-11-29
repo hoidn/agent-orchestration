@@ -478,3 +478,49 @@ def test_partial_application_and_proc_ref_of_a_prompt_stay_refused(tmp_path, cas
     body, result, code = STAYS_REFUSED[case]
 
     assert outcome(tmp_path, body, result=result) == ("refused", code)
+
+
+# ---------------------------------------------------------------------------------------------
+# Pins for Task P2 (review of P1, 2026-11-29). A phased call and a `request-input` question take a prompt
+# application written in place (design §4.1, "Unchanged"): a `Prompt[T]` parameter there refuses, whether the
+# procedure is reached or not and whether a call passes it a prompt value.
+
+PHASED = ("(defproc ph ((p Prompt[Pair])) -> Pair\n"
+          "    (provider-result providers.a :prompt p :delivery :phased :timeout-sec 60))")
+QUESTION = "(defproc qu ((p Prompt[Pair])) -> Int (let* ((r (request-input p :returns String))) 1))"
+IN_PLACE_ONLY = {
+    "a phased call, unreached": ("n", PHASED, "provider_phased_delivery_policy_invalid"),
+    "a phased call, passed a prompt value": ('(let* ((r (ph (ask :q "x")))) r.a)', PHASED,
+                                             "provider_phased_delivery_policy_invalid"),
+    "a request-input question, unreached": ("n", QUESTION, "prompt_value_escape"),
+    "a request-input question, passed a prompt value": ('(qu (ask :q "x"))', QUESTION, "prompt_value_escape"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(IN_PLACE_ONLY))
+def test_prompt_parameter_where_only_an_application_in_place_is_taken_refuses(tmp_path, case):
+    body, definition, code = IN_PLACE_ONLY[case]
+
+    assert outcome(tmp_path, body, definition) == ("refused", code)
+
+
+@pytest.mark.parametrize("body", ["n", '(qu (ask :q "x"))'])
+def test_prompt_parameter_as_a_question_is_refused_at_the_name(tmp_path, body):
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, body, QUESTION)
+    (diagnostic,) = stopped.value.diagnostics
+    lines = (tmp_path / "m.orc").read_text().splitlines()
+    (line,) = [number for number, text in enumerate(lines, 1) if "(request-input p " in text]
+    column = lines[line - 1].index("(request-input p ") + len("(request-input ") + 1
+
+    assert (diagnostic.span.start.line, diagnostic.span.start.column) == (line, column)
+
+
+PICK = ("(defunion V (A (k Int)) (B (j Int)))", "(defproc pick ((p Prompt[Pair])) -> V (variant V A :k 1))")
+
+
+def test_prompt_value_passed_in_a_match_subject_refuses_until_p2(tmp_path):
+    """Refused by P1 like every prompt argument; Task P2 makes the call legal on purpose and changes this test."""
+    body = '(match (pick (ask :q "x")) ((A a) a.k) ((B b) b.j))'
+
+    assert outcome(tmp_path, body, *PICK) == ("refused", "prompt_value_escape")
