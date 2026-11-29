@@ -1,8 +1,9 @@
 """A provider call's processes end with the call, on a timeout and when the run is interrupted or signalled; an
-interrupt is reported as one (design P1, P3). Everything runs through the public command line with the stand-in
+interrupt is reported as one (design P1, P3, E5). Everything runs through the public command line with the stand-in
 kit; a call's processes are found by its result locator in `/proc/*/environ`."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -109,3 +110,31 @@ def test_ctrl_c_in_a_serial_call_is_resumed_as_attempt_two(tmp_path: Path, clean
     resumed_stderr = finish(resumed, timeout=120)
 
     assert (survivors, resumed.returncode, "attempt 2" in resumed_stderr) == ([], 0, True), resumed_stderr
+
+
+def test_a_quiet_argv_call_does_not_read_the_orchestrators_stdin(tmp_path: Path, cleanup) -> None:
+    kit = build_kit(tmp_path, ("agy",))
+    cleanup(kit)
+    read_end, write_end = os.pipe()     # an open stdin that never ends, like `sleep 20 | orchestrator run ...`
+    try:
+        process = start_cli(kit, *RUN, "--quiet", stdin=read_end)
+        os.close(read_end)
+        finish(process)
+    finally:
+        os.close(write_end)
+
+    assert process.returncode == 0
+
+
+@pytest.mark.parametrize("flags", [(), ("--quiet",)], ids=["streaming", "quiet"])
+def test_a_call_stores_what_it_printed_with_or_without_quiet(tmp_path: Path, cleanup, flags) -> None:
+    kit = build_kit(tmp_path, ("agy",))
+    cleanup(kit)
+    kit.plan({"item0": "lines"})
+    kit.release("item0")
+    finish(start_cli(kit, *RUN, *flags))
+
+    (stored,) = [path.read_bytes() for path in kit.ws.glob(".orchestrate/runs/*/effects/*/attempt-1/stdout.txt")
+                 if b"item0" in path.read_bytes()]
+
+    assert stored == b"item0: line one\nitem0: line two\n"

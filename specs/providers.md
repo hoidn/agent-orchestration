@@ -232,6 +232,10 @@ schema notation, not authored workflow files.
   - `provider_session` command selection changes only the provider command template. It preserves the applicable runtime-owned `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` binding on the prepared invocation; OMP JSON transport uses the parent-materialization exception above.
   - The v2.13 `managed_jobs` step modifier and its guard were removed on 2026-11-12 (local git tag `archive/old-ir-stack-2026-11-12`).
   - In argv mode, `${PROMPT}` is replaced by the composed prompt (see below).
+  - An argv-mode call's stdin is the null device, with or without `--quiet`: it never inherits the
+    orchestrator's stdin, so a launch whose stdin is an open pipe or a terminal cannot hold the call.
+    With `--quiet` the call runs exactly as it streams, minus the console copy: the bytes stored in
+    `stdout.txt` and `stderr.txt` and the result are the same.
   - In stdin mode, the composed prompt is piped to the child stdin; provider templates MUST NOT include `${PROMPT}`.
   - Provider prompt sources are distinct from workflow-boundary `inputs` / `outputs`, runtime dependencies (`depends_on`, `consumes`), and artifact storage / lineage (`artifacts`, `expected_outputs`, `output_bundle`, `publishes`).
   - Reusable-workflow prompt assets:
