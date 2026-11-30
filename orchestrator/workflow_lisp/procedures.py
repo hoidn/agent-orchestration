@@ -190,6 +190,8 @@ class ProcedureCallableSpecialization:
     origin_span: SourceSpan
     origin_form_path: tuple[str, ...]
     shared_union_field_capabilities: tuple["SharedUnionFieldCapability", ...] = ()
+    # Each `Prompt[T]` or `Provider` parameter's argument, in parameter order (`prompt_values`).
+    prompt_bindings: Mapping[str, object] = field(default_factory=dict, metadata={"json_omit_if_empty": True})
 
 
 @dataclass(frozen=True)
@@ -583,11 +585,14 @@ def validate_procedure_effects(
     span = getattr(specialization, "origin_span", None) or restriction_span
     edges = sorted(procedure_edges, key=lambda edge: (edge.callee_name,
         edge.span.start.offset if edge.span is not None else -1))
+    from .prompt_values import shown_name
+
+    shown = shown_name(procedure_def.name, specialization)
     raise LispFrontendCompileError((LispFrontendDiagnostic(
         code="procedure_effect_ceiling_exceeded", phase="typecheck",
-        message=(f"procedure `{procedure_def.name}` restriction {render_effect_set(declared_effects)} "
+        message=(f"procedure `{shown}` restriction {render_effect_set(declared_effects)} "
             f"does not cover {render_effect_set(uncovered) if uncovered else 'an unresolved workflow boundary'}; "
-            f"resolved definition `{procedure_def.name}`"),
+            f"resolved definition `{shown}`"),
         span=span,
         form_path=getattr(specialization, "origin_form_path", procedure_def.form_path),
         expansion_stack=procedure_def.expansion_stack,

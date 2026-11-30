@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 
 from .compiler_session import CompilerSession, TypecheckSessionState
 from .definitions import RecordField, SyntaxNode, UnionDef, UnionVariant
@@ -63,6 +63,18 @@ from .procedure_refs import (
     ResolvedProcRefValue,
     resolve_proc_ref_value,
 )
+from .prompt_values import (
+    bind_compile_time_arguments,
+    compile_time_arguments,
+    compile_time_kind,
+    compile_time_specialization_name,
+    binds,
+    generic_reference_call,
+    has_unbound_argument,
+    shown_name,
+    takes_compile_time_arguments,
+    type_compile_time_argument,
+)
 from .type_env import (
     FrontendTypeEnvironment,
     ProcRefTypeRef,
@@ -111,6 +123,8 @@ class PendingParametricProcedureSpecialization:
     remaining_params: tuple[tuple[str, TypeRef], ...]
     origin_span: object
     origin_form_path: tuple[str, ...]
+    # Each `Prompt[T]` or `Provider` parameter's argument (`prompt_values.bind_compile_time_arguments`).
+    prompt_bindings: Mapping[str, object] = field(default_factory=dict)
 
 
 def consume_parametric_specialization_requests(
@@ -262,6 +276,8 @@ def typecheck_procedure_definitions(
         if function_body_normalizer is not None:
             body_expr = function_body_normalizer(body_expr)
         previous_hidden_context_signature = session_state.procedure_hidden_context_signature
+        previous_compile_time_arguments = session_state.compile_time_arguments
+        session_state.compile_time_arguments = compile_time_arguments(signature, specialization)
         # A defproc body may omit a callee's hidden private phase context under
         # the same derived-private-child eligibility rules as a defworkflow
         # body exactly when the proc's params carry a structural private exec
@@ -300,13 +316,14 @@ def typecheck_procedure_definitions(
             raise _annotate_specialization_body_error(exc, origin_span=specialization.origin_span) from exc
         finally:
             session_state.procedure_hidden_context_signature = previous_hidden_context_signature
+            session_state.compile_time_arguments = previous_compile_time_arguments
         if not type_refs_compatible(signature.return_type_ref, typed_body.type_ref):
             raise LispFrontendCompileError(
                 (
                     LispFrontendDiagnostic(
                         code="procedure_return_type_invalid",
                         message=(
-                            f"procedure `{procedure_def.name}` declared return type "
+                            f"procedure `{shown_name(procedure_def.name, specialization)}` declared return type "
                             f"`{procedure_def.return_type_name}` but body returned a different type"
                         ),
                         span=procedure_def.body.span,
@@ -527,44 +544,23 @@ def typecheck_procedure_call_expr(
     if context.procedure_catalog is None:
         raise TypeError("procedure_catalog is required for ProcedureCallExpr typechecking")
     bound_proc_ref = context.active_proc_ref_value_env.get(expr.callee_name)
+    direct_call = generic_reference_call(expr, bound_proc_ref, context)
+    if direct_call is not None:  # through a reference over a generic procedure (staged-authoring Task P3)
+        return _typecheck_parametric_procedure_call(
+            direct_call,
+            signature=context.procedure_catalog.signatures_by_name[direct_call.callee_name],
+            context=context,
+            recurse=recurse,
+            typecheck_workflow_ref_argument=typecheck_workflow_ref_argument,
+            typecheck_proc_ref_argument=typecheck_proc_ref_argument,
+            typed_factory=typed_factory,
+            raise_error=raise_error,
+            type_label=type_label,
+        )
     if bound_proc_ref is not None:
-        if len(expr.args) != len(bound_proc_ref.residual_params):
-            raise_error(
-                f"procedure `{expr.callee_name.removeprefix(LOCAL_CALL_ALIAS_PREFIX)}` expected "
-                f"{len(bound_proc_ref.residual_params)} positional arguments but got {len(expr.args)}",
-                code="procedure_arity_mismatch",
-                span=expr.span,
-                form_path=expr.form_path,
-            )
-        arg_summaries: list[EffectSummary] = []
-        rewritten_args: list[ExprNode] = []
-        for arg_expr, (param_name, expected_type) in zip(expr.args, bound_proc_ref.residual_params, strict=True):
-            typed_arg = recurse(arg_expr, expected_type=expected_type)
-            arg_summaries.append(typed_arg.effect_summary)
-            rewritten_args.append(typed_arg.expr)
-            if not type_refs_compatible(expected_type, typed_arg.type_ref):
-                raise_error(
-                    f"procedure argument `{param_name}` expected `{type_label(expected_type)}`"
-                    f" but got `{type_label(typed_arg.type_ref)}`",
-                    code="type_mismatch",
-                    span=arg_expr.span,
-                    form_path=arg_expr.form_path,
-                )
-        callee_summary = context.procedure_effects_by_name.get(bound_proc_ref.call_target_name, EMPTY_EFFECT_SUMMARY)
-        procedure_summary = effect_summary_from_procedure_call(
-            callee_effects=callee_summary.transitive_effects,
-            edge=ProcedureCallEdge(
-                callee_name=bound_proc_ref.call_target_name,
-                span=expr.span,
-                form_path=expr.form_path,
-                expansion_stack=expr.expansion_stack,
-            ),
-        )
-        return typed_factory(
-            expr=replace(expr, args=tuple(rewritten_args)),
-            type_ref=bound_proc_ref.return_type_ref,
-            effect=merge_effect_summaries(*arg_summaries, procedure_summary),
-        )
+        return _typecheck_bound_reference_call(expr, bound_proc_ref, context=context, recurse=recurse,
+                                               typed_factory=typed_factory, raise_error=raise_error,
+                                               type_label=type_label)
     generic_proc_ref_type = context.value_env.get(expr.callee_name)
     if isinstance(generic_proc_ref_type, ProcRefTypeRef):
         if len(expr.args) != len(generic_proc_ref_type.param_type_refs):
@@ -606,7 +602,7 @@ def typecheck_procedure_call_expr(
     if signature is None:
         return _typecheck_unknown_callee(expr, context=context, recurse=recurse, typed_factory=typed_factory,
                                          raise_error=raise_error)
-    if signature.type_params:
+    if signature.type_params or takes_compile_time_arguments(signature, expr.args, context):
         return _typecheck_parametric_procedure_call(
             expr,
             signature=signature,
@@ -687,6 +683,49 @@ def typecheck_procedure_call_expr(
     return typed_factory(
         expr=replace(expr, args=tuple(rewritten_args)),
         type_ref=signature.return_type_ref,
+        effect=merge_effect_summaries(*arg_summaries, procedure_summary),
+    )
+
+
+def _typecheck_bound_reference_call(expr: ProcedureCallExpr, bound_proc_ref: ResolvedProcRefValue, *, context,
+                                    recurse, typed_factory, raise_error, type_label):
+    """A call through a reference bound in scope: its arguments against the reference's residual parameters."""
+
+    if len(expr.args) != len(bound_proc_ref.residual_params):
+        raise_error(
+            f"procedure `{expr.callee_name.removeprefix(LOCAL_CALL_ALIAS_PREFIX)}` expected "
+            f"{len(bound_proc_ref.residual_params)} positional arguments but got {len(expr.args)}",
+            code="procedure_arity_mismatch",
+            span=expr.span,
+            form_path=expr.form_path,
+        )
+    arg_summaries: list[EffectSummary] = []
+    rewritten_args: list[ExprNode] = []
+    for arg_expr, (param_name, expected_type) in zip(expr.args, bound_proc_ref.residual_params, strict=True):
+        typed_arg = recurse(arg_expr, expected_type=expected_type)
+        arg_summaries.append(typed_arg.effect_summary)
+        rewritten_args.append(typed_arg.expr)
+        if not type_refs_compatible(expected_type, typed_arg.type_ref):
+            raise_error(
+                f"procedure argument `{param_name}` expected `{type_label(expected_type)}`"
+                f" but got `{type_label(typed_arg.type_ref)}`",
+                code="type_mismatch",
+                span=arg_expr.span,
+                form_path=arg_expr.form_path,
+            )
+    callee_summary = context.procedure_effects_by_name.get(bound_proc_ref.call_target_name, EMPTY_EFFECT_SUMMARY)
+    procedure_summary = effect_summary_from_procedure_call(
+        callee_effects=callee_summary.transitive_effects,
+        edge=ProcedureCallEdge(
+            callee_name=bound_proc_ref.call_target_name,
+            span=expr.span,
+            form_path=expr.form_path,
+            expansion_stack=expr.expansion_stack,
+        ),
+    )
+    return typed_factory(
+        expr=replace(expr, args=tuple(rewritten_args)),
+        type_ref=bound_proc_ref.return_type_ref,
         effect=merge_effect_summaries(*arg_summaries, procedure_summary),
     )
 
@@ -794,7 +833,9 @@ def _typecheck_parametric_procedure_call(
     typed_args: list[object] = []
 
     for arg_expr, (param_name, expected_type) in zip(expr.args, signature.params, strict=True):
-        typed_arg = recurse(arg_expr)
+        typed_arg = (type_compile_time_argument(arg_expr, expected_type, context=context, recurse=recurse,
+                                                typed_factory=typed_factory)
+                     if compile_time_kind(expected_type) else recurse(arg_expr))
         typed_args.append(typed_arg)
         arg_summaries.append(typed_arg.effect_summary)
         _infer_parametric_type_bindings(
@@ -818,7 +859,7 @@ def _typecheck_parametric_procedure_call(
 
     concrete_bindings = all(not _type_ref_contains_type_param(bound_type) for bound_type in type_bindings.values())
 
-    if not concrete_bindings:
+    if not concrete_bindings or has_unbound_argument(expr.args, context.session_state):
         return typed_factory(
             expr=expr,
             type_ref=substitute_type_params(signature.return_type_ref, type_bindings),
@@ -882,6 +923,8 @@ def _typecheck_parametric_procedure_call(
         if isinstance(param_type, ProcRefTypeRef) and param_name in proc_ref_bindings:
             retained_reference_actuals.append((param_name, arg_expr))
             continue
+        if binds(arg_expr, param_type, context):
+            continue
         ensure_no_type_params(
             concrete_param_type,
             span=expr.span,
@@ -889,10 +932,15 @@ def _typecheck_parametric_procedure_call(
         )
         remaining_params.append((param_name, concrete_param_type))
         remaining_args.append(arg_expr)
+    prompt_bindings, fill_params, fill_args = bind_compile_time_arguments(expr.args, signature.params, context)
+    remaining_params.extend(fill_params)
+    remaining_args.extend(fill_args)
 
     specialized_name = parametric_specialization_name(signature.name, type_bindings)
     if proc_ref_bindings:
         specialized_name = proc_ref_specialization_name(specialized_name, proc_ref_bindings)
+    if prompt_bindings:
+        specialized_name = compile_time_specialization_name(specialized_name, prompt_bindings)
     context.session_state.parametric_specialization_requests[
         specialized_name
     ] = PendingParametricProcedureSpecialization(
@@ -908,6 +956,7 @@ def _typecheck_parametric_procedure_call(
         remaining_params=tuple(remaining_params),
         origin_span=expr.span,
         origin_form_path=expr.form_path,
+        prompt_bindings=prompt_bindings,
     )
     callee_summary = context.procedure_effects_by_name.get(
         specialized_name,
@@ -1502,8 +1551,9 @@ def _typecheck_let_proc_expr_impl(
             kind="param",
             name=name,
         )
-    previous_proc_ref_env = session_state.proc_ref_value_env
+    previous_proc_ref_env, previous_captured = session_state.proc_ref_value_env, session_state.captured_references
     session_state.proc_ref_value_env = local_proc_ref_env
+    session_state.captured_references = dict(previous_proc_ref_env)  # each reference in scope at the local
     previous_workflow_signature = session_state.workflow_signature
     previous_hidden_context_signature = session_state.procedure_hidden_context_signature
     # A `let-proc` local's generated defproc-equivalent must typecheck under
@@ -1542,6 +1592,7 @@ def _typecheck_let_proc_expr_impl(
             )
     finally:
         session_state.proc_ref_value_env = previous_proc_ref_env
+        session_state.captured_references = previous_captured
         session_state.workflow_signature = previous_workflow_signature
         session_state.procedure_hidden_context_signature = previous_hidden_context_signature
     if not type_refs_compatible(return_type_ref, typed_local_body.type_ref):
@@ -1762,7 +1813,8 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                     local_ids, form_path=binding.form_path, kind="param", name=param.name)
             session = creator["session_state"]
             previous = (session.workflow_signature, session.procedure_hidden_context_signature,
-                        session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer)
+                        session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer,
+                        session.captured_references)
             local_signature = ProcedureSignature(name=name, params=tuple(local_env.items()),
                 return_type_ref=expected_return or returns[0], declared_effects=None,
                 requested_lowering_mode=ProcedureLoweringMode.INLINE,
@@ -1772,6 +1824,7 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                 local_signature if eligible_private_context_source_param_names(local_signature) else None)
             session.proc_ref_value_env = {capture: creator["creator_proc_refs"][capture]
                 for capture in binding.capture_names if capture in creator["creator_proc_refs"]}
+            session.captured_references = dict(creator["creator_proc_refs"])  # each reference in scope
             session.value_expr_env = creator["creator_values"]
             session.pending_local_hook_preparer = None
             try:
@@ -1794,8 +1847,8 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                     options["expected_type"] = expected_return
                 typed_body = _typecheck_owner(binding.local_body, **options)
             finally:
-                (session.workflow_signature, session.procedure_hidden_context_signature,
-                 session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer) = previous
+                (session.workflow_signature, session.procedure_hidden_context_signature, session.proc_ref_value_env,
+                 session.value_expr_env, session.pending_local_hook_preparer, session.captured_references) = previous
             if authored_return is not None and not type_refs_compatible(
                 substitute_type_params(authored_return, type_bindings), typed_body.type_ref
             ):

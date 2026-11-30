@@ -99,6 +99,8 @@ def snapshot_session_state(state: TypecheckSessionState) -> TypecheckSessionStat
         pending_local_hook_preparer=state.pending_local_hook_preparer,
         workflow_signature=state.workflow_signature,
         procedure_hidden_context_signature=state.procedure_hidden_context_signature,
+        compile_time_arguments=dict(state.compile_time_arguments),
+        captured_references=dict(state.captured_references),
         shared_union_field_capabilities=tuple(state.shared_union_field_capabilities),
         loop_carrier_metadata_by_name=dict(
             state.loop_carrier_metadata_by_name
@@ -143,6 +145,8 @@ def restore_session_state(
     state.pending_local_hook_preparer = snapshot.pending_local_hook_preparer
     state.workflow_signature = snapshot.workflow_signature
     state.procedure_hidden_context_signature = snapshot.procedure_hidden_context_signature
+    state.compile_time_arguments = dict(snapshot.compile_time_arguments)
+    state.captured_references = dict(snapshot.captured_references)
     state.shared_union_field_capabilities = tuple(snapshot.shared_union_field_capabilities)
     state.loop_carrier_metadata_by_name = dict(
         snapshot.loop_carrier_metadata_by_name

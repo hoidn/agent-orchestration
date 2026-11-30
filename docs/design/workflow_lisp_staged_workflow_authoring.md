@@ -214,6 +214,7 @@ nine calls: three in sequence, two map items, four in two loop rounds; the
 | The role's name | Contributes nothing: it is a `let*` name |
 | Prompt text and the `policy` part | Equal, step for step, to the program written in place |
 | `declaration` | The position-free digest of the specialization's node, as for any provider: three specializations, three values. A role's model, effort and timeout are arguments of the call, so they reach `policy` and `values`, not the node |
+| `prompt` | Differs from the call written in place and per specialization, as `declaration` does: the prompt's fills read the specialization's fill parameters, which its identity names |
 | A kill inside a role call | `resume` dispatches that call once |
 | One role's literal edited after the run | No identity and no `declaration` moves. Plain `resume` prints a plan whose cut is that role's first committed step ("its input changed (parts: policy, values)"). Commits before it are kept and everything after it is cancelled, whatever its role (C10's suffix rule) |
 | An input's default edited | No plan: `resume_inputs_changed`. A run's inputs are fixed for its life |

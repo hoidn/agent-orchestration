@@ -46,7 +46,7 @@ from .prompts import (
     PromptCatalog,
     elaborate_prompt_application,
 )
-from .prompt_values import is_prompt_application
+from .prompt_values import PROMPT_PARAMETER_RETURNS, is_prompt_application
 from .result_guidance import ReturnSpec, parse_return_spec
 from .spans import SourceSpan
 from .syntax import (
@@ -112,6 +112,9 @@ class NameExpr:
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
     # Where the name was written, kept when an inlined procedure's body takes its call site's span.
     authored_span: SourceSpan | None = field(default=None, compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True})
+    # Set by typecheck when the name denotes a provider extern or a `Provider` parameter (`prompt_values`).
+    denotes_provider: bool = field(default=False, compare=False, hash=False, repr=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
 
 
@@ -5120,6 +5123,11 @@ def _elaborate_provider_result(
             )
         return_spec = resolved_prompt.declaration.return_spec
         inputs: tuple[ExprNode, ...] = ()
+    elif (prompt_identifier is not None and prompt_identifier.resolved_name in bound_names
+          and inputs_node is None and returns_node is None):
+        # A `Prompt[T]` parameter: typecheck reads the contract of its prompt (`prompt_values`).
+        return_spec = ReturnSpec(type_name=PROMPT_PARAMETER_RETURNS, guidance=None, span=prompt_node.span)
+        inputs = ()
     else:
         if inputs_node is None or returns_node is None:
             _raise_error(

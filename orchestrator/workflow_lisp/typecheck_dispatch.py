@@ -65,7 +65,12 @@ from .procedure_refs import (
     resolve_proc_ref_name,
 )
 from .phase import PhaseScope, build_phase_scope
-from .prompt_values import refuse_prompt_application, refuse_prompt_name
+from .prompt_values import (
+    mark_provider_name,
+    prebind_called_references,
+    refuse_prompt_application,
+    refuse_prompt_name,
+)
 from .prompts import PromptApplicationExpr
 from .parametric_constraints import SharedUnionFieldCapability
 from .typecheck_calls import (
@@ -498,6 +503,7 @@ def _typecheck(
                 expansion_stack=expr.expansion_stack,
             )
         refuse_prompt_name(expr, type_ref)
+        expr = mark_provider_name(expr, type_ref, binding_env.get(expr.name), session_state.compile_time_arguments)
         return _typed(expr=expr, type_ref=type_ref, effect=EMPTY_EFFECT_SUMMARY)
     if isinstance(expr, WorkflowRefLiteralExpr):
         if workflow_catalog is None:
@@ -934,6 +940,7 @@ def _typecheck(
             effect=typed_result.effect_summary,
         )
     if isinstance(expr, LetStarExpr):
+        expr = prebind_called_references(expr, context)
         local_env = dict(value_env)
         local_binding_env = dict(binding_env)
         local_proc_ref_env = dict(session_state.proc_ref_value_env)

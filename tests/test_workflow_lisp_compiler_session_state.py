@@ -355,6 +355,8 @@ def test_typecheck_session_covers_all_fields_and_restores_nested_calls(
     state.procedure_hidden_context_signature = cast(
         "ProcedureSignature", object()
     )
+    state.compile_time_arguments = {"prompt": None}
+    state.captured_references = {"role": cast("ResolvedProcRefValue", object())}
     state.shared_union_field_capabilities = (
         cast("SharedUnionFieldCapability", object()),
     )
@@ -395,6 +397,8 @@ def test_typecheck_session_covers_all_fields_and_restores_nested_calls(
             "procedure_hidden_context_signature": (
                 state.procedure_hidden_context_signature
             ),
+            "compile_time_arguments": dict(state.compile_time_arguments),
+            "captured_references": dict(state.captured_references),
             "shared_union_field_capabilities": tuple(
                 state.shared_union_field_capabilities
             ),
@@ -507,6 +511,8 @@ def test_typecheck_session_covers_all_fields_and_restores_nested_calls(
         "pending_local_hook_preparer": None,
         "workflow_signature": None,
         "procedure_hidden_context_signature": None,
+        "compile_time_arguments": {},
+        "captured_references": {},
         "shared_union_field_capabilities": (),
         "loop_carrier_metadata_by_name": {},
         "loop_carrier_metadata_by_expr_key": {},

@@ -1571,9 +1571,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   Where no declared or imported type is named `Prompt`, `Prompt[T]` is the type of a `defproc`
   parameter only: such a procedure builds when it is not called; in a record or union field, inside
   `List`, `Optional`, `Map` or `ProcRef`, in a `defworkflow`, `defun` or `let-proc` signature or as a
-  result type it is `prompt_value_escape` (before `generic_union_not_generic`). A `:prompt` that names
-  such a parameter stays `frontend_parse_error`, which the change that consumes prompt values
-  replaces. A user's own type named `Prompt` or `Provider`, and a type parameter named `Prompt`, keeps
+  result type it is `prompt_value_escape` (before `generic_union_not_generic`). The `:prompt` of a
+  composed call that names such a parameter stays `frontend_parse_error`, which the change that
+  consumes prompt values replaces; the `:prompt` of a phased call that names one is
+  `provider_phased_delivery_policy_invalid`, and a `request-input` question that names one is
+  `prompt_value_escape` at the name, whether or not the procedure is reached. A `request-input`
+  whose question is a prompt application, written as a `match` subject, which ended in
+  `compiler_defect`, builds as the same request bound by `let*` does. A user's own type named `Prompt` or `Provider`, and a type parameter named `Prompt`, keeps
   its meaning. A provider extern that the closed build's lowering reads as a value, which ended in
   `compiler_defect` (a `let*` binding, a record or variant field, an `if`, `cond` or `match` value, a
   result, a procedure or `defun` argument, a call through a `bind-proc` reference over it), is
@@ -1583,6 +1587,56 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   or parameter of the program has the extern's name, the failure stays `compiler_defect`; a provider
   as a list element or a workflow `call` input keeps its typecheck refusal. Every program that
   compiled before keeps its closed program, digest and identities.
+- **P2, `Prompt[T]` and `Provider` parameters.** A call of a `defproc` with a parameter of type
+  `Prompt[T]` or of the built-in `Provider` builds one procedure per procedure, type arguments,
+  prompt declaration (with its fill types) and provider extern, in the called procedure's module;
+  its parameters are the value parameters and one per fill, and its declared name carries the
+  prompt's qualified name and the extern's name (`wrap<m::ask@providers.a>`), so a call through it
+  has the identity of the call written in place followed by that procedure's frame. The argument
+  of a `Prompt[T]` parameter is a prompt application written at the call or such a parameter passed
+  on; that of a `Provider` parameter is a provider extern's name or such a parameter passed on;
+  anything else is `prompt_value_escape` (for a provider, before: `compiler_defect` in reached code).
+  The `:prompt` of a composed call may name a `Prompt[T]` parameter and its provider a `Provider`
+  parameter (before: `frontend_parse_error` and `provider_result_provider_invalid`); a `:prompt` that
+  names another binding without `:inputs` and `:returns` is `provider_result_prompt_invalid`
+  (before: `frontend_parse_error`). A `Provider` parameter used as a value in a called procedure is
+  `prompt_value_escape`. A phased call and a `request-input` question keep their refusals of a
+  prompt parameter. A procedure with such parameters that is not called builds as before. A
+  provider extern used as a value is refused by what typecheck resolved its name to, so a binder
+  spelled like the extern elsewhere in the program no longer turns that refusal into
+  `compiler_defect`. Every program that compiled before keeps its closed program, digest and
+  identities.
+- **P3, a reference over a generic procedure is called where it is bound.** In a `let*`,
+  `(name (bind-proc (proc-ref g) :x operand …))` with `g` a generic procedure may be called by name in
+  the scope of that `let*` (before: `type_mismatch`, or `prompt_value_escape` for a prompt argument):
+  the call is the direct call of `g` with the bound operands and the call's arguments, and infers
+  `g`'s type parameters from them, so one role binding over `ask`-like wrappers is called with
+  prompts of several result types. The `let*` first binds each operand that is not a literal, a
+  provider extern's name or a `Prompt[T]` or `Provider` parameter once, under a compiler name, just
+  before the reference: an operand with an effect runs once, at the binding, and a name rebound
+  before a call does not change what the call reads. Only a reference that is called is rewritten,
+  and only a call by the name the reference is bound under: a call through an alias of it keeps
+  the refusal it had (`type_mismatch`).
+  Passing such a reference to a `ProcRef` parameter stays `proc_ref_signature_invalid`, binding an
+  argument whose type is a type parameter `proc_ref_binding_type_invalid`, and a prompt (in reached
+  code, a provider) as a type parameter's argument `prompt_value_escape`. A `match` subject that calls through such a
+  reference builds. `proc_lowering_cycle` and `procedure_return_type_invalid` name a procedure
+  specialized for a prompt or provider as declared (`m::rw<m::ask@providers.a>`), not by an internal
+  name. Inside a `let-proc` local, a call through such a reference of the enclosing scope with a
+  provider bound (an extern's name or a `Provider` parameter) keeps the refusal it had
+  (`prompt_value_escape`, or `type_mismatch` with no prompt argument; record row
+  let-proc-role-capture). The compiler's names for pre-bound operands and for P2's fill parameters
+  hold `;`, which ends a token, so no authored name is spelled like one: an authored binding or
+  parameter named `%bound__f__x` or `%prompt__0__0` is an ordinary name. A wrapper whose authored
+  parameter was spelled like a fill parameter, which compiled to a call that read the fill for the
+  parameter (P2), now compiles to the program it was written as; every other program that compiled
+  before keeps its closed program, digest and identities.
+- **P5, `std/ask`.** The packaged library gains the module `std/ask` (before: `module_not_found`),
+  which exports `ask`, `:forall (T) ((who Provider) (model String) (effort String) (timeout Int)
+  (prompt Prompt[T])) -> T`, one `provider-result` with those four options and that prompt. A role
+  is `(bind-proc (proc-ref ask) :who … :model … :effort … :timeout …)` bound by `let*`; each call's
+  specialization belongs to `std/ask` (`std/ask::ask<m::work@providers.coder>`). No module or
+  definition of a program that compiled before changes.
 
 ### Run-time corrections without a new target
 

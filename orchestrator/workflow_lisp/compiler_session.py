@@ -84,6 +84,12 @@ class TypecheckSessionState:
     )
     workflow_signature: WorkflowSignature | None = None
     procedure_hidden_context_signature: ProcedureSignature | None = None
+    # The `Prompt[T]` and `Provider` parameters of the procedure being typed: each one's argument in a
+    # specialization, None in the definition itself (`prompt_values.compile_time_arguments`).
+    compile_time_arguments: Mapping[str, object] = field(default_factory=dict)
+    # While a `let-proc` local's body is typed: the procedure references in scope where the local is written, by
+    # name (`prompt_values.generic_reference_call` keeps the base's refusal for a call through some of them).
+    captured_references: Mapping[str, ResolvedProcRefValue] = field(default_factory=dict)
     shared_union_field_capabilities: tuple[
         SharedUnionFieldCapability, ...
     ] = ()

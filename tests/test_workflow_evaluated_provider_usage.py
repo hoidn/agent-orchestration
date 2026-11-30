@@ -160,6 +160,25 @@ def test_provider_step_writes_usage_beside_its_stdout(tmp_path, template, model,
     assert (_usage(attempt), (attempt / "stdout.txt").is_file()) == (expected, True)
 
 
+def test_wrapper_call_reports_the_usage_of_the_call_written_in_place(tmp_path):
+    """Each attempt's `usage.json` and the run's and steps' usage in `report`, call by call, through a wrapper
+    with `Prompt[T]` and `Provider` parameters and written in place (staged-authoring Task P2)."""
+    from tests.test_workflow_evaluated_prompt_values import TWO, _committed, _spellings
+    from tests.test_workflow_evaluated_prompt_values import _run as run_spelling
+
+    seen = []
+    for root in _spellings(tmp_path, TWO).values():
+        assert run_spelling(root).returncode == 0
+        (run,) = (root / ".orchestrate" / "runs").iterdir()
+        report = _orchestrator(root, "report", "--format", "json")
+        assert report.returncode == 0, report.stderr
+        shown = json.loads(report.stdout)
+        seen.append(([_usage((run / row["result_path"]).parent) for row in _committed(root)],
+                     shown["run"]["usage"], [step["usage"] for step in shown["steps"]]))
+
+    assert seen[0] == seen[1] and len(seen[0][0]) == 2
+
+
 @pytest.mark.parametrize(("template", "model", "expected"), [
     ("claude_metered", "claude-haiku-5-5", CLAUDE_USAGE), ("codex_metered", "gpt-5.6-terra", CODEX_USAGE)])
 def test_failed_attempt_keeps_the_usage_it_reported(tmp_path, template, model, expected):

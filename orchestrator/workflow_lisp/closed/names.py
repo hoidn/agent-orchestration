@@ -25,6 +25,7 @@ from orchestrator.workflow.run_ref.result_contract import (
     validate_run_ref_result_descriptor,
 )
 from orchestrator.workflow.type_descriptor import validate_compiler_normalized_type_descriptor
+from orchestrator.workflow_lisp.prompt_values import declared_name
 
 
 class CanonicalNameError(ValueError):
@@ -1399,6 +1400,7 @@ def _definition_key(
     try:
         module, kind, declaration, is_local = _callable_header(definition, typed=typed)
         specialization = getattr(definition, "specialization", None)
+        declaration = declared_name(declaration, specialization)
         run_refs = _run_ref_signatures(typed)
 
         type_bindings = getattr(specialization, "type_bindings", {}) or {}
