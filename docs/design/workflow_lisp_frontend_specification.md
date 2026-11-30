@@ -2421,7 +2421,7 @@ source's order. An empty source gives the empty list and evaluates no body.
   defect: the name is built when the refusal is raised).
 - *Parallel, at run time.* The run fails before any element is evaluated when the list is
   longer than `:max` (`list_map_effect_cap_exceeded`), when a workspace directory does not
-  exist, and when two elements name one directory (`parallel_workspace_shared`). When an
+  exist (`parallel_workspace_missing`), and when two elements name one directory (`parallel_workspace_shared`). When an
   element fails, its own later effects do not run, and the other elements still run to
   completion and their results are committed; then the map fails the run with a failing
   effect's own code and returns no list. On `resume` no committed effect runs again: the

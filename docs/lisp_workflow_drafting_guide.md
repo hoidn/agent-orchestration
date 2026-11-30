@@ -3101,9 +3101,10 @@ What to rely on:
   serial one; `:parallel 1` still uses the parallel identities.
 - **Working directories.** `E` is a pure expression over the item naming an
   existing directory, relative to the run workspace or absolute. Two items
-  that resolve to one directory refuse with `parallel_workspace_shared`
-  before any item starts. Commands and providers launch in the item
-  directory, and a relative argv token is looked up there as written: a
+  that resolve to one directory refuse with `parallel_workspace_shared`,
+  and an item whose directory does not exist with
+  `parallel_workspace_missing`, both before any item starts. Commands and
+  providers launch in the item directory, and a relative argv token is looked up there as written: a
   script in the outer workspace is not found from an item, so name it by an
   absolute path or run it as a package (`python -m ...`). Typed paths,
   artifacts and results stay relative to the outer workspace, which the

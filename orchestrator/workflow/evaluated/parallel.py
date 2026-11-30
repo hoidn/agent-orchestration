@@ -3,6 +3,7 @@
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from pathlib import Path
 from queue import Queue
 import re
 from threading import get_ident
@@ -70,7 +71,12 @@ def _items(machine, node, environment, owner, activation, loops, root):
     for index, item in enumerate(source.value):
         local, workspace = machine._parallel_item(node, environment, owner, activation, loops,
             index, item, source)
-        directory = effect_inputs.resolve_launch_cwd(root, workspace)
+        try:
+            directory = effect_inputs.resolve_launch_cwd(root, workspace)
+        except (OSError, RuntimeError, ValueError) as exc:  # missing, not a directory, or a symlink loop
+            raise machine._error('parallel_workspace_missing',
+                f'parallel item {index} names the working directory {Path(root) / workspace.json_value()}, '
+                f'which is not an existing directory ({getattr(exc, "strerror", None) or exc})', node) from exc
         if directory in directories:
             raise machine._error('parallel_workspace_shared',
                 f'parallel items {directories[directory]} and {index} resolve to {directory}', node)

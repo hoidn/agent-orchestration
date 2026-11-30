@@ -469,3 +469,28 @@ def test_an_input_binding_failure_names_the_input_and_why(tmp_path: Path, inputs
 
     (line,) = [line for line in result.stderr.splitlines() if line.startswith("Validation error: ")]
     assert (result.returncode, named in line, why in line) == (2, True, True), line
+
+
+PARALLEL_ITEMS = '''\
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defworkflow run () -> List[Int]
+    (list/map-effect ((repo (list "a" "b"))) :max 2 :parallel 2 :workspace repo
+      (command-result step :argv ("python" STEP "one" 1) :returns Int))))
+'''
+
+
+def test_a_parallel_item_whose_directory_is_missing_refuses_with_one_code_naming_it(tmp_path: Path) -> None:
+    write_pipeline(tmp_path)
+    step = json.dumps(str(tmp_path / "step.py"))
+    (tmp_path / "main.orc").write_text(PARALLEL_ITEMS.replace("STEP", step), encoding="utf-8")
+    (tmp_path / "commands.json").write_text(json.dumps(
+        {"step": {"stable_command": ["python", str(tmp_path / "step.py")], "closure": []}}), encoding="utf-8")
+    (tmp_path / "a").mkdir()
+
+    result = cli(tmp_path, "run", "main.orc")
+
+    codes = sorted({line[line.index("[") + 1:line.index("]")] for line in result.stderr.splitlines() if "[" in line})
+    (refusal,) = [line for line in result.stderr.splitlines() if line.startswith("[")]
+    assert (result.returncode, codes, str(tmp_path / "b") in refusal, "item 1" in refusal,
+            printed(result.stderr, "start")) == (1, ["parallel_workspace_missing"], True, True, []), result.stderr

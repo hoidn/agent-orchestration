@@ -831,6 +831,7 @@ the `resume` command.
 | `changes_accepted` | `resume --accept-changes=TOKEN`, once its record is durable | diagnostic | Logged with the token, followed by the plan |
 | `effect_rerun` | `resume` retrying an uncommitted attempt | diagnostic | Logged with the earlier attempt ordinals once the retry's `started` row is durable, so after its `run` and `start` lines; a retry whose declared files changed (accepted under step 10) ends with ` changed_files=<names>`, comma-separated |
 | `parallel_workspace_shared` | a parallel map whose items resolve to one working directory, before any item starts | 1 | No `started` row or dispatch; failed terminal |
+| `parallel_workspace_missing` | a parallel map item whose working directory does not exist or is not a directory, before any item starts; the message names the item's index and the directory | 1 | No `started` row or dispatch; failed terminal; `resume` runs the map once the directory exists |
 
 <a id="workflow-lisp-repl-targets-235-and-236"></a>
 
