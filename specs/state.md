@@ -519,7 +519,12 @@ redaction token is configured) gets its `stderr.txt` at exit instead. A
 provider call or agent turn whose stdout is a Claude, Codex or `agy` transport
 also has `activity.txt`, created at launch and appended as events arrive: its
 readable stream (the assistant text and one notice per tool call,
-[observability](observability.md)). A file's existence never means the attempt
+[observability](observability.md)). An open-input provider call (`run --chat`,
+[providers](providers.md#open-input-calls-run---chat)) also has `messages/`, mode `0700`,
+created before its launch; its presence means the attempt accepts, or accepted, messages. The
+runtime creates the empty file `messages/closed` exclusively before the call's input closes, and
+in any case before the attempt's `committed` or `failed` row (an attempt killed with its run may
+lack it). No other file is written there yet. A file's existence never means the attempt
 ended: the memo's `committed` or `failed` row is the only completion
 authority, and an attempt killed mid-call keeps its partial files (the next
 attempt gets a new directory). Phased providers and confined run-reference

@@ -1190,6 +1190,7 @@ steps:
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
 | `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
+| `claude_unrestricted_workspace` under `run --chat` / `resume --chat` | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call only; the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
@@ -1292,6 +1293,41 @@ per run ([observability](observability.md#report-usage)).
   refused unless
   every rate is finite, nonnegative and at most USD 1 per token (`MAX_USD_PER_TOKEN`) and
   `tokens_per_unit` is at least 1.
+
+## Open-input calls (`run --chat`)
+
+Under `run --chat` or `resume --chat` (design [dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a
+provider call is an *open-input call* when it is a plain call (no provider session, `:fork-session` or
+`:continue-session`) of a built-in name whose prompt travels on standard input and whose CLI has input flags
+(`ProviderRegistry.opens_input`). Today that is `claude_unrestricted_workspace` alone. Every other call, a
+template registered under that name, the explicit `claude_unrestricted_workspace_metered` and `_plain` names, and
+every call of an invocation without the flag launch as described above.
+
+- Command: the built-in's metered command plus Claude's input flags, `--input-format stream-json
+  --replay-user-messages` (`_TRANSPORTS`; `ProviderRegistry.plain_call(name, open_input=True)`). The command is
+  not a registered template: template data, the program digest, a step's input digest and an agent's pin do not
+  change. The flag belongs to the invocation, like `--quiet`: it is not stored, and a run started without it can
+  be resumed with it, and the reverse.
+- The prompt is the first input line: one JSON object and a newline,
+  `{"type": "user", "message": {"role": "user", "content": PROMPT}, "parent_tool_use_id": null, "uuid": UUID}`
+  with a new UUID; `prompt.txt` holds the same bytes as for a call without the flag. A failure to write it is
+  handled as the one-shot prompt's. The runtime then keeps the pipe.
+- The input closes at the first `result` line of the stream when nothing but the prompt was written, at a `result`
+  line once every written line's `uuid` has appeared in a `result` line's `user_message_uuids`, 30 seconds after
+  the last stream line once a `result` line has been seen, and at once when the stream becomes unreadable (the
+  call then ends as a one-shot call: its exit code and result file decide). The attempt's `messages/closed` is
+  created before the input closes ([state](state.md#attempt-directories)). No caller writes a line after the
+  prompt yet: operator messages are designed, not implemented.
+- After the close the CLI exits by itself, and its exit code and result file decide the outcome as for any call.
+  A process still alive 10 seconds after its input closed is ended as a timeout ends it (its process group is
+  signalled), and the call fails with the error type `provider_open_input_not_exited`. `:timeout-sec` bounds the
+  whole call, the open input included.
+- Usage is read as for the metered call, from the stream's last `result` line. A stream with more than one
+  `result` line is read from its last one, as for any Claude stream; whether that line covers the earlier turns
+  has not been captured.
+- Checked with stand-ins only. The input line, its re-emission and the acknowledgment were captured from
+  `claude` 2.1.332 by a scripted call (gate G1a); no call through `run --chat` has run against the real CLI
+  (gate G1b).
 
 Exit code mapping:
 - 0 = Success

@@ -374,8 +374,9 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD]
+  [--max-cost-usd USD] [--chat]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD]
+  [--chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
 orchestrator report [--run-id RUN_ID] [--runs-root DIR] [--format md|json] [--output PATH]
   [--price-table PATH]
@@ -471,6 +472,13 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
+- Open input. `--chat` (on `run`, `py run` and `resume`) launches each plain call of
+  `claude_unrestricted_workspace` with its standard input kept open as a stream of messages, the prompt as the
+  first input line, and closes the input when the call's turn ends
+  ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
+  ([state](state.md#attempt-directories)). Every other call launches as without the flag. The flag belongs to the
+  invocation: it is not stored, changes no digest and no committed value, and a run started without it can be
+  resumed with it, and the reverse. Nothing sends a message to such a call yet.
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
   any other value as a usage error (exit `2`). The Python SDK
