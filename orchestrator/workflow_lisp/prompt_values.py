@@ -544,8 +544,9 @@ def generic_reference_call(expr: Any, reference: Any, context: Any) -> Any:
 
     from dataclasses import replace
 
-    signatures = context.procedure_catalog.signatures_by_name
-    signature = None if reference is None else signatures.get(reference.procedure_name)
+    if reference is None:
+        return None
+    signature = context.procedure_catalog.signatures_by_name.get(reference.procedure_name)
     if signature is None or not signature.type_params or len(expr.args) != len(reference.residual_params):
         return None
     bound = {binding.name: binding.value_expr for binding in reference.bound_args}
