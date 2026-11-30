@@ -518,7 +518,7 @@ provider's home directory on this machine, and is shown only in its CLI's own sh
 | Framing a user line; reading an acknowledgment | The Claude transport codec, `session_transport_claude.py` |
 | `--chat` on `run` and `resume`; the `message` command | `orchestrator/cli/main.py`, carried like `stream_output` |
 | Message files: send, scan, outcome, counts | One new module beside `attempts.py` in `orchestrator/workflow/evaluated/`, used by the launch, the command, `report` and the dashboard |
-| The tab, the reasons, the commands | `run_page.py` and `commands.py` (the `tmux` slot) |
+| The tab, the reasons, the commands | `run_page.py` and `commands.py` (`chat_state`); built |
 | Credential, POST, the frame | `orchestrator/dashboard/server.py`, `preview.py` |
 
 ## What This Makes Harder
