@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from orchestrator._common.safe_tree import SafeTreePathError, validate_relative_path
 from orchestrator._common.validation import is_finite_positive_number
@@ -840,6 +840,17 @@ class PreparedProviderPolicy:
         }
 
 
+@dataclass(frozen=True)
+class LiveOutput:
+    """Where a call's output also goes while it runs, set by the caller on its invocation (design V1).
+
+    `stdout` and `stderr` receive each chunk of the pipe as it arrives, before any other reader of the chunk.
+    """
+
+    stdout: Optional[Callable[[bytes], None]] = None
+    stderr: Optional[Callable[[bytes], None]] = None
+
+
 @dataclass
 class ProviderInvocation:
     """
@@ -857,6 +868,7 @@ class ProviderInvocation:
         session_request: Resolved provider-session request, if any
         turn_boundary_resume: Validated structural live-resume capability
         env_unset: Names removed from the child environment after every overlay
+        live_output: Where the call's output also goes while it runs (None: only the result)
     """
     command: List[str]
     input_mode: InputMode
@@ -877,3 +889,4 @@ class ProviderInvocation:
     inherited_fds: Tuple[int, ...] = ()
     inherited_fd_authority: Any = None
     env_unset: Tuple[str, ...] = ()
+    live_output: Optional[LiveOutput] = None

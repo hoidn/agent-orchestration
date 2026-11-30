@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
@@ -21,11 +22,11 @@ from orchestrator.workflow.evaluated.values import EvaluatedValue
 from orchestrator.workflow.evaluated.provider_io import WorkflowIOReader
 from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow.workspace_files import WorkspaceFiles
+from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.usage import usage_from_stdout
-from orchestrator.providers.types import ProviderParams, ProviderSessionMetadataMode
+from orchestrator.providers.types import LiveOutput, ProviderParams, ProviderSessionMetadataMode
 from orchestrator.contracts.output_contract import (
     ContractViolation, OutputContractError, validate_expected_outputs,
     validate_prompt_output_position_destinations,
@@ -300,11 +301,13 @@ def launch_provider(
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
     `stream_output` tees the provider's stdout/stderr to this process's streams
-    while it runs; the captured bytes written to the attempt files are the same.
-    `session_request` selects the template's session command variant; `observation_handle`
+    while it runs. `stdout.txt` and `stderr.txt` are created before the call and grow as its pipes deliver
+    bytes (design V1); when it ends they hold the execution's stdout (its raw transport when it has one) and
+    stderr. `session_request` selects the template's session command variant; `observation_handle`
     (owned and finalized by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
+    streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
     stdout, stderr, invocation = b"", b"", None
     try:
         invocation, error = _prepare_provider_invocation(
@@ -315,6 +318,7 @@ def launch_provider(
                 "provider_preparation_failed", str(error or "provider invocation missing"),
                 exit_info={"error": error},
             )
+        invocation.live_output = LiveOutput(stdout=streams[0].append, stderr=streams[1].append)
         execution = executor.execute(
             invocation, cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
             **{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
@@ -330,8 +334,9 @@ def launch_provider(
         if execution.exit_code != 0 or execution.error is not None:
             raise _provider_execution_failure(execution)
     finally:
-        attempt_files.create("stdout.txt", stdout, exclusive=True)
-        attempt_files.create("stderr.txt", stderr, exclusive=True)
+        with ExitStack() as closing:        # every stream is closed even when one close fails
+            for stream, final in zip(streams, (stdout, stderr)):
+                closing.callback(stream.close, final)
         record_usage(attempt_files, invocation, stdout)
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:

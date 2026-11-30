@@ -17,7 +17,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   then block.
 
 Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF and after starting its descendant, so `Kit.wait_started(name)` proves the
-call is running. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
+call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
 (the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses).
 """
@@ -78,6 +78,7 @@ if mode in {"descendant", "stubborn"}:
         "from pathlib import Path\n"
         "deadline = time.monotonic() + 60\n"
         "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)])
+(kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
 (kit / f"started-{name}").write_text(str(os.getpid()))      # after the descendant exists
 if mode == "interrupt":     # an in-process caller's Ctrl-C: SIGINT to the process that runs the orchestrator
     os.kill(os.getppid(), signal.SIGINT)
@@ -127,6 +128,10 @@ class Kit:
             if time.monotonic() > deadline:
                 raise AssertionError(f"{names} did not start within {timeout} s")
             time.sleep(0.05)
+
+    def attempt_dir(self, name: str) -> Path:
+        """The attempt directory of the latest launch of `name` (the directory of its result locator)."""
+        return Path((self.control / f"attempt-{name}").read_text()).parent
 
     def forget_starts(self) -> None:
         for marker in self.control.glob("started-*"):

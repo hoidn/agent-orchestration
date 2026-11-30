@@ -1794,6 +1794,7 @@ class ProviderExecutor:
             stdout_callback = self._observation_display_callback(
                 observation_handle
             )
+        stdout_callback = self._live_output_first(invocation, "stdout", stdout_callback)
 
         stdout_thread = threading.Thread(
             target=self._capture_controlled_pipe,
@@ -1823,6 +1824,7 @@ class ProviderExecutor:
                 "capture_outcome_lock": capture_outcome_lock,
                 "control": control,
                 "out_stream": sys.stderr if stream_output else None,
+                "chunk_callback": self._live_output_first(invocation, "stderr", None),
             },
             daemon=True,
         )
@@ -2821,6 +2823,25 @@ class ProviderExecutor:
                 self._append_masked_transport(chunk, session_runtime)
 
         return _handle_chunk
+
+    @staticmethod
+    def _live_output_first(
+        invocation: ProviderInvocation,
+        stream_name: str,
+        callback: Optional[Callable[[bytes], None]],
+    ) -> Optional[Callable[[bytes], None]]:
+        """`callback` preceded by the caller's live sink of `stream_name` (design V1), when the invocation has one."""
+        sink = getattr(invocation.live_output, stream_name, None)
+        if sink is None or callback is None:
+            return sink or callback
+
+        def _both(chunk: bytes) -> None:
+            try:
+                sink(chunk)
+            finally:        # a failed append (the caller appends the rest at the end) never starves the reader
+                callback(chunk)
+
+        return _both
 
     def _stream_codex_jsonl_chunk(
         self,
