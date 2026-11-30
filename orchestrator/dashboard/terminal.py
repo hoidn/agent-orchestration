@@ -210,13 +210,14 @@ def main(argv: Sequence[str]) -> int:
     os.environ.pop("PYTHONPATH", None)          # no session inherits the dashboard's import path
     try:
         command, directory, name = _resolve(argv)
+        tmux = _tmux()
+        if not _has_session(tmux, name) and not _confirmed(command, directory):
+            return 1
+        _enter(directory)
     except Refused as refused:
         print(f"orc-chat: refused: {refused.code}", file=sys.stderr, flush=True)
         return 2
-    if not _has_session(name) and not _confirmed(command, directory):
-        return 1
-    os.chdir(directory)
-    os.execvp("tmux", session_argv(name, command.argv))
+    os.execv(tmux, session_argv(name, command.argv))
     return 0        # not reached
 
 
@@ -282,9 +283,29 @@ def _launch_directory(workspace_root: Path, cwd: Path) -> Path:
     return resolved
 
 
-def _has_session(name: str) -> bool:
+def _tmux() -> str:
+    """The absolute path of `tmux` on `PATH`, resolved before the wrapper enters the launch directory, so a `tmux`
+    there is never the one run."""
+    found = shutil.which("tmux")
+    if found is None:
+        raise Refused("no_tmux")
+    return os.path.abspath(found)
+
+
+def _enter(directory: Path) -> None:
+    """Enter the checked launch directory and refuse when what was entered is not it (a directory swapped for a
+    symlink after the check)."""
+    try:
+        os.chdir(directory)
+    except OSError:
+        raise Refused("launch_directory") from None
+    if os.getcwd() != str(directory):
+        raise Refused("launch_directory")
+
+
+def _has_session(tmux: str, name: str) -> bool:
     """Whether the `orc-chat` server has a session of exactly this name (`-t =<name>`)."""
-    return subprocess.run(["tmux", "-L", SERVER, "has-session", "-t", f"={name}"], stdin=subprocess.DEVNULL,
+    return subprocess.run([tmux, "-L", SERVER, "has-session", "-t", f"={name}"], stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
 
 

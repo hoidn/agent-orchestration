@@ -612,7 +612,11 @@ shell (*observed*).
   shape, no permission-bypass flag.
 - Two rules are added because the command is now executed, not read:
   - the launch directory must resolve inside the workspace root, and the wrapper enters it
-    itself: tmux starts a session in a missing directory without an error (*observed*);
+    itself: tmux starts a session in a missing directory without an error (*observed*). After
+    entering it, the wrapper refuses unless the directory it is in is the one it checked, so a
+    directory swapped for a symlink while the question waits is refused (*tested*). It resolves
+    `tmux` to an absolute path before it enters the directory, so a `tmux` planted there is not
+    run;
   - the only values from the run's records among tmux's arguments have a checked shape: the
     session name of X6 and the session id (A4). tmux treats an argument that ends in `;` as the
     end of a command, even after `--` (*observed*).

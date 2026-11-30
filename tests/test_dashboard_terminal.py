@@ -306,6 +306,49 @@ def test_wrapper_refuses_a_launch_directory_outside_the_workspace(ended, tmux_st
     assert result == (2, [b"launch_directory"], [])
 
 
+def test_wrapper_refuses_a_launch_directory_swapped_for_a_symlink_after_its_check(ended, tmux_stand_in, tmp_path):
+    kit, run_root = ended
+    directory = kit.ws / "reviews" / "item0"
+    aside = directory.with_name("item0-aside")
+    (tmp_path / "outside").mkdir()
+    process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws)
+    try:
+        process.wait_for(CLAUDE_ID.encode())        # the question: the directory has been checked
+        directory.rename(aside)
+        directory.symlink_to(tmp_path / "outside")
+        process.write(b"y\r")
+        result = (*_refusal(process), _started(tmux_stand_in[1]))
+    finally:
+        if directory.is_symlink():
+            directory.unlink()
+        if aside.exists():
+            aside.rename(directory)
+    assert result == (2, [b"launch_directory"], [])
+
+
+def test_wrapper_executes_the_tmux_found_before_it_enters_the_launch_directory(ended, tmux_stand_in):
+    kit, run_root = ended
+    bin_dir, control = tmux_stand_in
+    planted = kit.ws / "reviews" / "item0" / "tmux"
+    marker = control / "planted-tmux-ran"
+    planted.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    planted.chmod(0o700)
+    try:
+        env_path = os.pathsep.join([".", _wrapper_env(bin_dir)["PATH"]])
+        _process, call = _start_after_y(kit, run_root, "item0", tmux_stand_in, PATH=env_path)
+    finally:
+        planted.unlink()
+    assert (marker.exists(), call["argv"][:2]) == (False, ["-L", "orc-chat"])
+
+
+def test_wrapper_refuses_when_tmux_is_not_on_path(ended, tmux_stand_in):
+    kit, run_root = ended
+    python_only = os.path.dirname(sys.executable)
+    process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws,
+                     PATH=python_only)
+    assert (*_refusal(process), _calls(tmux_stand_in[1])) == (2, [b"no_tmux"], [])
+
+
 def test_wrapper_refuses_an_input_that_is_a_pipe(ended, tmux_stand_in):
     import subprocess
     kit, run_root = ended
