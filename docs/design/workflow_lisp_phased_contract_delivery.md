@@ -32,6 +32,11 @@ replace the old parent-state commit with evaluated `prepare`, `settle` and
 `reconcile`. This makes interrupted work pay for a fresh task attempt and keeps
 interactive capability a prerequisite; it does not provide native Agent
 continuation, parallel phased workers or isolated phased execution.
+Templates without an interactive client are the subject of a separate,
+not implemented [two-turn delivery design](provider_two_turn_contract_delivery.md),
+which resumes the call's own session non-interactively. It delivers the two
+slices of the same canonical prompt cut and uses none of this section's
+frames, transport or proof.
 
 [Evaluated execution](workflow_lisp_evaluated_execution.md#93-coordinators) owns
 identity, memo commits, K2/K3 settlement and K4 recovery. [Providers](../../specs/providers.md#evaluated-phased-provider-delivery-target-239)
