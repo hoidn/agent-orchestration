@@ -1,59 +1,60 @@
-# Provider Calls Forked From An Existing Session
+# Provider Calls From An Existing Session
 
 **What this page is.** The design for starting one provider call from the conversation of an
-existing Claude Code or Codex session, named by its session id: the call sees that session's
-context, answers the run's prompt with a typed result, and leaves the source session as it was.
+existing session named by its id. A Claude Code or Codex call forks the session: it sees that
+session's context, answers the run's prompt with a typed result, and leaves the source as it was.
+An Antigravity (`agy`) call, which cannot fork, appends to the conversation, and only when the
+author asks for it in so many words.
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("i want to be able to
 start an agent / provider call with the llm context of a particular claude, codex or agy session
-(by session id)"). Not reviewed, not implemented. Until the
-[plan](../plans/2026-11-29-provider-session-context-plan.md) lands, `provider-result` refuses the
-keyword below with `provider_result_keyword_invalid`, and the only way to continue a session by id
-is outside a workflow (the CLIs themselves, or `prompt resume` for OMP sessions an orchestrator run
-linked). Not copy-safe guidance.
+(by session id)"), revised the same day after an independent review ("accept after fixes") and two
+owner answers: agy by "Opt-in append", scope "Provider calls first". Not implemented. Until the
+[plan](../plans/2026-11-29-provider-session-context-plan.md) lands, `provider-result` refuses both
+keywords below with `provider_result_keyword_invalid`, and a session is continued by id only
+outside a workflow (the CLIs themselves, or `prompt resume` for OMP sessions a run linked). Not
+copy-safe guidance.
 
-**What it owns and what it consumes.** It owns the `:fork-session` operand, its per-CLI argv
-mapping, its preflight diagnostics and its records. It consumes unchanged: effect identity, the
-memo and resume of [evaluated execution](workflow_lisp_evaluated_execution.md); the provider
-templates, executor and usage reader of [Providers](../../specs/providers.md); the read-only
-native-store adapters (`orchestrator/providers/native_store.py`) for one lookup; the keyword path
-of `:model` in [frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy).
-It does not change [Agent Sessions](workflow_lisp_agent_sessions.md), whose "no cross-run import"
-rule stands for agent turns.
+**What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
+operands, their per-CLI launch, their preflight diagnostics and their records. It consumes
+unchanged: effect identity, the memo and resume of
+[evaluated execution](workflow_lisp_evaluated_execution.md), including the existing
+`must_not_repeat` refusal of commands; the provider templates, executor, session-identity check and
+usage reader of [Providers](../../specs/providers.md); the read-only native-store adapters
+(`orchestrator/providers/native_store.py`) for one lookup; the operand path of `:model` in
+[frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy).
+It does not change [Agent Sessions](workflow_lisp_agent_sessions.md) (D6).
 
 ## What Exists Today
 
 | Surface | What it does | Takes a session id from outside the run? |
 | --- | --- | --- |
-| `ProviderSessionSupport` on templates (`orchestrator/providers/registry.py`) | `fresh_command` and `resume_command` with `${SESSION_ID}` on `codex`, `codex_gpt55`, `claude_unrestricted_workspace` and `agy`; plain `claude*` templates have none | No: only agent turns build a `ProviderSessionRequest` |
-| `ProviderExecutor.prepare_invocation` (`providers/executor.py`) | Picks `resume_command` for `ProviderSessionMode.RESUME`, substitutes `${SESSION_ID}`, then checks that stdout names the same session (`_expected_session_id`) | Mechanism only; RESUME appends to the named session |
-| Agent Sessions (`workflow/evaluated/agent_turns.py`, `agent_sessions.py`) | First turn FRESH, later turns RESUME on the locator committed by the predecessor; before each append the native head must equal the committed position (`agent_session_diverged`) | No: locators are runtime-owned; the design forbids importing another conversation |
-| Native-store adapters (`providers/native_store.py`, `native_store_claude.py`) | Read-only `locate(id)`, `head`, `completed_turn` over `~/.claude/projects/**/<id>.jsonl` and `~/.codex/sessions/**/*<id>.jsonl` (or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`); no agy adapter | Reads any session by id, but only agent turns call it |
-| `prompt resume ID [--in-place]` (`orchestrator/prompt_resume.py`) | Interactive TTY fork (`--fork`) or in-place resume of an OMP session linked to a run visit | Yes, but OMP only, interactive, not a workflow step |
-| `:session-artifact`, `:context`, `:capture-context` | Parsed by the frontend; refused by evaluated admission (`closed/effects.py`); portable context is `Retired` in the [capability matrix](../capability_status_matrix.md) | Retired |
-
-So the executor can already put a session id into a CLI's argv, and the runtime can already find
-a session file by id. What is missing is a way for an author to name a session, and a mode that
-forks rather than appends.
+| `ProviderSessionSupport` on templates (`orchestrator/providers/registry.py`) | `fresh_command` and `resume_command` with `${SESSION_ID}` on `codex`, `codex_gpt55`, `claude_unrestricted_workspace`, `agy` and their `_metered` variants; plain `claude*` templates have none | No: only agent turns build a `ProviderSessionRequest` |
+| `ProviderExecutor.prepare_invocation` (`providers/executor.py`) | For `ProviderSessionMode.RESUME` picks `resume_command`, substitutes `${SESSION_ID}`, and then requires stdout to name that same session (`_expected_session_id`) | Mechanism only; RESUME appends to the named session |
+| Agent Sessions (`workflow/evaluated/agent_turns.py`, `agent_sessions.py`) | First turn FRESH, later turns RESUME on the locator the predecessor committed; before each append the native head must equal the committed position (`agent_session_diverged`) | No: locators are runtime-owned and the design forbids importing a conversation |
+| Native-store adapters (`providers/native_store.py`, `native_store_claude.py`) | Read-only `locate(id)`, `head`, `completed_turn` over `~/.claude/projects/**/<id>.jsonl` and `~/.codex/sessions/**/*<id>.jsonl` (or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`); no agy reader | Can find any session by id; only agent turns call it |
+| `must_not_repeat` commands (`closed/effects.py`, `runtime.prepare_effect`, `effect_inputs`, `rebase.py`, `cli/recovery.py`) | A node with `repeat: never` is refused `lexical_restore_pending_effect_unsafe` once it has any earlier attempt; an edited-program plan may not cancel its commit; `invalidate` is the explicit way to let it run again | Not a session surface; reused by D3 |
+| `prompt resume ID [--in-place]` (`orchestrator/prompt_resume.py`) | Interactive TTY fork or in-place resume of an OMP session linked to a run visit | Yes, but OMP only, interactive, not a workflow step |
+| `:session-artifact`, `:context`, `:capture-context` | Parsed by the frontend, refused by evaluated admission (`closed/effects.py`); portable context is `Retired` in the [capability matrix](../capability_status_matrix.md) | Retired |
 
 ## What The CLIs Offer
 
-Help text read on 2026-11-29 from the installed CLIs; no call reached a model.
+Help text read on 2026-11-29 from the installed CLIs; no call reached a model. Behaviour help does
+not settle is listed for the [plan's probes](../plans/2026-11-29-provider-session-context-plan.md#probe-tranche).
 
-| CLI (version) | Exact help lines | Settled by help | To be verified by a stand-in or a live probe |
+| CLI (version) | Exact help lines | Settled by help | To be verified |
 | --- | --- | --- | --- |
-| Claude Code `2.1.332` | `-r, --resume [value]  Resume a conversation by session ID or name, or pick from a list`; `--fork-session  When resuming, create a new session ID instead of reusing the original (use with --resume or --continue)`; `--session-id <uuid>  Use a specific session ID for the conversation (must be a valid UUID)`; `--no-session-persistence  Don't save sessions to disk; they can't be resumed (only works with --print)`; `--system-prompt-snapshot <on\|off>` "... every later request and resume sends the record as-is" | A non-interactive fork exists: `-p --resume ID --fork-session`; the call gets a new session id | That the source file is byte-identical afterwards; whether a session made in another directory resumes (`-c` says "in the current directory", `--resume` says nothing); whether stream-json stdout replays earlier turns; whether a session open in an interactive window can be forked; whether `--model` may differ from the source's |
-| Codex `codex-cli 0.172.0` | `codex exec fork`: `Fork a previous session by id into a new session`, `Usage: codex exec fork [OPTIONS] <SESSION_ID> [PROMPT]`, `[PROMPT] Optional prompt to send after forking. If '-' is used, read from stdin`, `--ephemeral  Run without persisting session files to disk`, `--json`, `-m`, `-c`, `--dangerously-bypass-approvals-and-sandbox`, `--skip-git-repo-check`; `codex exec resume`: `[SESSION_ID] Conversation/session id (UUID) or thread name. UUIDs take precedence`, `--all  Show all sessions (disables cwd filtering)` | A non-interactive fork exists and creates a new session; `exec resume` appends | That the source rollout is unchanged; that `exec fork` reads the prompt from stdin without `-`; whether cwd filtering applies to an explicit id; the new `thread_id` in `--json` |
-| Antigravity `agy 1.5.20` | `--conversation  Resume a previous conversation by ID` (aliases `-r`, `--resume`); `-c, --continue  Continue the most recent conversation`; `agy conversations` has `list`, `clean`, `compact`, no fork | No fork: a call by id appends to the conversation | Whether a conversation is bound to a project or workspace (`--project`, `--new-project`); what the stream reports for an unknown id |
+| Claude Code `2.1.332` | `-r, --resume [value]  Resume a conversation by session ID or name, or pick from a list`; `--fork-session  When resuming, create a new session ID instead of reusing the original (use with --resume or --continue)`; `--no-session-persistence  Don't save sessions to disk; they can't be resumed (only works with --print)`; `--system-prompt-snapshot <on\|off>`: "the prompt is rendered on the conversation's first request ... and recorded; every later request and resume sends the record as-is, even when a later launch passes different text, until the conversation is compacted. off: never record; the prompt is rendered fresh every request" | A non-interactive fork exists (`-p --resume ID --fork-session`) and gets a new session id | Source file byte-identical; cross-directory resume (`-c` says "in the current directory", `--resume` says nothing); replay of earlier turns on stdout; whether the fork reuses the source's recorded system prompt and whether `--system-prompt-snapshot off` restores the run's own |
+| Codex `codex-cli 0.172.0` | `codex exec fork`: `Fork a previous session by id into a new session`, `Usage: codex exec fork [OPTIONS] <SESSION_ID> [PROMPT]`, `[PROMPT] Optional prompt to send after forking. If '-' is used, read from stdin`; its options are a subset of `codex exec`'s: it lacks `-s/--sandbox`, `-C/--cd`, `--add-dir`, `-p/--profile`, `--color`, `--oss`, `--local-provider`, `--approve-for-me`. `codex exec resume`: `[SESSION_ID] Conversation/session id (UUID) or thread name. UUIDs take precedence`, `--all  Show all sessions (disables cwd filtering)` | A non-interactive fork into a new session exists; `-` reads the prompt from stdin; `exec resume` appends | Source rollout unchanged; cwd filtering for an explicit id; replay on stdout |
+| Antigravity `agy 1.5.20` | `--conversation  Resume a previous conversation by ID` (aliases `-r`, `--resume`); `-c, --continue  Continue the most recent conversation`; `agy conversations` has `list`, `clean`, `compact`, no fork | No fork: a call by id appends | What an unknown id does (exit status, stream); that an append's stream names the same `conversation_id`; workspace or project binding |
 
-Account and home: every CLI reads its sessions from the home it is given (`~/.claude`,
-`~/.codex`, `~/.gemini/antigravity-cli`, or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) under the
-subscription login of that home, so a session of another account or another home is simply not
-found.
+Account and home: each CLI reads sessions from the home it is given (`~/.claude`, `~/.codex`,
+`~/.gemini/antigravity-cli`, or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) under that home's login, so a
+session of another account or another home is not found.
 
 ## Decisions
 
-### D1. Surface: one optional operand on `provider-result`
+### D1. Surface: two optional, mutually exclusive operands on `provider-result`
 
 ```lisp
 (defworkflow review-in-context ((source_session String) (task String)) -> Review
@@ -63,142 +64,237 @@ found.
     :returns Review))
 ```
 
-Run with `providers.json` `{"providers.review": "claude_metered"}` and
-`orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`.
+Run with `providers.json` `{"providers.review": "claude_metered"}` (or `codex_metered`) and
+`orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`. For agy the call
+names `:continue-session conversation` with `agy_metered` instead.
 
-`:fork-session` takes a `String` from the same inline-lowerable subset as `:model` (a literal, a
-name or a field, no effect), so it may be a workflow input. It travels the path of `:model`
-through elaboration, typing, the closed node's `policy` (as `fork_session`) and the independent
-closed-program checker. It is refused on an agent turn (`agent_turn_option_unsupported`, the
-existing code) and with `:delivery phased` (`provider_result_fork_session_phased_unsupported`),
-since both have their own launch protocols.
+Both operands take a `String` from the inline-lowerable subset of `:model` (a literal, a name or a
+field, no effect), so either may be a workflow input. They travel every place that enumerates
+`:model` on a provider call: elaboration and its keyword set, macro hygiene, the expression child
+list, procedure normalization, the provisional typing of a call through a `Prompt[T]` parameter,
+typing, the WCC payload and its transform, the closed node's `policy` (`fork_session`,
+`continue_session`) and the independent closed-program checker (the plan's footprint lists the
+files). Compile-time refusals: both on one call
+(`provider_result_session_operands_exclusive`); either on an agent turn
+(`agent_turn_option_unsupported`, the existing code); either with `:delivery phased`
+(`provider_result_session_phased_unsupported`); `:continue-session` inside a parallel worker,
+including through called helpers (`parallel_session_append_boundary`, through the existing
+`refuse_parallel_effects` walk), since two concurrent appends would interleave in one conversation.
 
-Rejected: a new form (`provider-fork`) duplicates every `provider-result` rule for one argv
-difference; an `agent` option first (see D5); a `:session` operand on templates or
-`providers.json` (a session is a per-call input, not provider configuration).
+Roles and wrappers: `std/ask`'s `ask` keeps its signature, so a role made with
+`(bind-proc (proc-ref ask) ...)` cannot fork. The recipe is the author's own `defproc` with
+`Provider`, `String` and `Prompt[T]` parameters, exactly like `ask` plus a `session` parameter:
 
-### D2. Fork, never append
+```lisp
+(defproc ask-in-session :forall (T)
+    ((who Provider) (model String) (session String) (prompt Prompt[T])) -> T
+  (provider-result who :model model :fork-session session :prompt prompt))
+```
 
-The call forks: the source session is not modified by the run. Per CLI, the runtime changes only
-the argv of the call's own template, from one table beside `_TRANSPORTS` in `registry.py`:
+Bound by `bind-proc`, each call of such a role is its own provider step with its own identity.
 
-| Template CLI (`command[0]`) | argv change | Native store used by the preflight |
+Rejected: a new form (`provider-fork`) duplicates every `provider-result` rule for one launch
+difference; an `agent` option first (D6); a session on templates or in `providers.json` (a session
+is a per-call input, not provider configuration); a single operand with a mode string (the
+appending case should be visible in the source by its own keyword).
+
+### D2. Claude and Codex: fork, never append
+
+The source session is never modified by the run. The call is the call's own template with its argv
+changed, from one table beside `_TRANSPORTS` in `registry.py`; it carries no
+`ProviderSessionRequest`, so stdout parsing, usage reading, result delivery and failure handling are
+those of the plain or metered template, and the session-identity check (which would expect stdout
+to name the source id) does not apply.
+
+| Template CLI (`command[0]`) | argv change | Preflight store |
 | --- | --- | --- |
-| `claude` (every `claude*` built-in, their `_metered` variants, a workflow template whose command starts with `claude`) | append `--resume ${SESSION_ID} --fork-session` | Claude (`projects/**/<id>.jsonl`) |
-| `codex` with `command[1] == "exec"` | insert `fork ${SESSION_ID}` after `exec` | Codex (`sessions/**/*<id>.jsonl`) |
-| `agy`, `gemini`, `omp*`, anything else | none: refused before launch with `provider_session_fork_unsupported` | none |
+| `claude` (every `claude*` built-in, its `_metered` variant, a workflow template whose command starts with `claude`) | append `--resume ${SESSION_ID} --fork-session` | Claude |
+| `codex` with `command[1] == "exec"` | insert `fork ${SESSION_ID}` after `exec`; append `-` as the last token (fork's help promises stdin only for `-`) | Codex |
+| anything else | `:fork-session` refused before launch, `provider_session_fork_unsupported` | none |
 
-`${SESSION_ID}` is filled by the executor's existing substitution. The invocation carries no
-`ProviderSessionRequest`, so stdout parsing, usage reading, result delivery and failure handling
-are those of the plain or metered template, unchanged; the session-identity checks keyed on a
-session request (which would expect stdout to name the source id) do not apply to a fork.
+`${SESSION_ID}` is filled by the executor's existing substitution. A Codex template carrying an
+option `codex exec fork` does not accept is refused before launch with
+`provider_session_fork_unsupported`, naming the option. The check is an allowlist of fork's options
+from its help text, pinned to `codex-cli 0.172.0` in the table; every built-in Codex template passes
+it. `:continue-session` on a Claude or Codex template is refused before launch
+(`provider_session_continue_unsupported`): the owner chose append for agy only in this slice.
 
-agy can only append. Appending would put the run's prompt and the reply into the owner's
-conversation, and a retry after a failure would append again. The design refuses it; an explicit
-opt-in is owner question Q1.
+Claude's system prompt. Help says Claude records the system prompt on a conversation's first
+request and resends the record on every resume. A fork of an owner session may therefore run under
+that session's recorded project instructions and tool descriptions rather than the run's. Slice 1
+ships the fork with the CLI default (`on`), for two reasons. That record is part of "the context of
+session X" the owner asked for. And it grants nothing: tools, permission mode, model and working
+directory come from the launch flags, which probe P1 checks in the stream's `init` line; the typed
+result is validated as for any call. Probe P1 also measures whether the fork copies the record and
+whether `--system-prompt-snapshot off` on the fork restores the run's own prompt. The flag becomes a
+fourth token of the Claude fragment only if P1 shows that the inherited record breaks the call
+(tools described that the launch does not provide, or a result contract that the inherited
+instructions override). An author-facing switch is out of scope until a use asks for it.
 
-Rejected: a `fork_command` field on `ProviderSessionSupport` (the plain `claude` and `claude_metered`
-templates have no session support, and a session request pulls in the executor's
-session-identity checks); a new `ProviderSessionMode.FORK` (same reason); copying a session file to fork it
-ourselves (that copies a transcript, and the CLIs' file formats are not ours).
+Rejected: a `fork_command` field on `ProviderSessionSupport` (plain `claude` and `claude_metered`
+have no session support, and a session request brings the session-identity check, which a fork
+fails by design); a new `ProviderSessionMode.FORK` (same reason); copying a session file to fork
+it ourselves (that copies a transcript, and the CLIs' formats are not ours).
 
-### D3. Identity, records and resume
+### D3. agy: append, by explicit opt-in
 
-- **Identity.** `fork_session` is one key of the node's `policy`, so the session id enters the
-  existing `policy` part of the resolved-input digest. The provider is already part of the
-  identity through the template. The transcript, its hash and the source's head position are
-  not inputs: the context is a hidden input (see D4, Experiments). A program without the keyword
-  builds the same closed program and digests as before.
-- **Records.** The source id appears where every operand value appears: in the closed program if
-  it is a literal, in the run's inputs if it is a workflow input. The attempt directory keeps what
-  every provider attempt keeps (`prompt.txt` with the run's prompt only, `stdout.txt`,
-  `stderr.txt`, `usage.json`, `result.json`); a metered template's stdout names the fork's new
-  session id. Nothing reads the transcript into a record. Whether a CLI's stdout replays earlier
-  turns is an open item of probes P1 and P2; if one does, the template's stdout would hold
-  transcript text and the plan stops at that gate.
-- **`resume` after the step committed.** The memo hit is decided before any preflight, so the
-  committed result is reused without opening, or needing, the source session.
-- **`resume` after a failed or interrupted attempt.** The next attempt forks the source again as
-  it is then (the owner may have added turns). Each attempt leaves its own forked session in the
-  provider's home; nothing deletes them.
+`:continue-session C` on a template whose `command[0]` is `agy` and which has a `resume_command`
+(`agy`, `agy_metered`) sends `ProviderSessionRequest(mode=RESUME, session_id=C)` through the
+template's existing `resume_command` (`--conversation ${SESSION_ID}` with stream-json output). The
+executor's existing check then requires the stream to name conversation `C`; a stream naming
+another conversation fails the call. Usage is read from the same stream.
 
-### D4. Preflight, isolation and safety
+The run's prompt and the reply land in the owner's conversation, so the step must never append
+twice:
 
-Before `started` (a refusal writes no memo row and the run stays resumable), next to the spend
-cap check in `runtime.prepare_effect`:
+- **Non-repeatable.** The closed node carries `repeat: "never"`, the existing `must_not_repeat`
+  marker of commands; the checker admits `never` on a provider node only with `continue_session`
+  in its policy. Every route the runtime already guards for such a node follows: a retry or a
+  `resume` after any earlier attempt of the step is refused `lexical_restore_pending_effect_unsafe`
+  before launch, and an edited-program plan may not cancel its commit.
+- **Crash between launch and commit.** The conversation may already hold the turn. `resume`
+  refuses the step with `lexical_restore_pending_effect_unsafe`; the operator sees the existing
+  recovery lines: the step "declares that it must not be repeated, and its last attempt did not
+  finish", "check whether that attempt took effect: a new run performs it again", and the command
+  for a new run. Nothing is appended. The interrupted-visit recovery of ordinary provider calls
+  must not apply to this step: the `never` refusal runs before attempt allocation in
+  `runtime.prepare_effect` and in the resume preflight (`effect_inputs`), and a plan test pins
+  that `resume` neither re-dispatches nor adopts the pending attempt.
+- **After commit.** The result is reused. The only way to append again in the same run is an
+  explicit `invalidate` of the step, the existing consent for a `must_not_repeat` effect.
+- **Id not found.** There is no agy store reader, so existence is not checked before launch;
+  only the id's form is. An unknown id fails at launch, from agy's own failure. If probe P3 shows a
+  stable signature for it in `agy 1.5.20` (an exit status with a stream `result` status or a stderr
+  line), the failure is classified `provider_session_not_found` from that signature, pinned to the
+  version; otherwise it stays the ordinary `provider_exit_nonzero` with the reply excerpt. Either
+  way the attempt was started, so the step is not retried in that run and the operator starts a new
+  run with the corrected id. A probe result showing that agy accepts an unknown id by starting a new
+  conversation under it would make the identity check pass on a conversation the owner never had;
+  the plan stops there and returns to design.
+
+Rejected: checking existence with `agy conversations list` (its output format is not a contract
+and it reads every conversation's metadata); copying an agy conversation to fake a fork (copies a
+transcript); allowing retries after a not-found failure (would rest on an unproven claim that
+nothing was appended).
+
+### D4. Identity, records and resume
+
+- **Identity.** Each operand is one key of the node's `policy`, so the id enters the existing
+  `policy` part of the resolved-input digest; the provider is already part of the identity through
+  the template. The transcript, its hash and the source's head are not inputs: the context is a
+  hidden input. A program without the keywords builds the same closed program and digests as
+  before.
+- **Evidence.** At preflight, for Claude and Codex, the runtime records the source file's size and
+  SHA-256 in the attempt directory (`session_source.json`: CLI, id, size, digest) as evidence of
+  what was forked, not as an input part. It names the home searched, never the located file's path.
+  For agy only the id is known.
+- **Records.** The id appears where every operand value appears: in the closed program if it is a
+  literal, in the run's inputs if it is a workflow input. The attempt directory keeps what every
+  provider attempt keeps (`prompt.txt` with the run's prompt only, `stdout.txt`, `stderr.txt`,
+  `usage.json`, `result.json`); a metered template's stdout names the new session id (fork) or the
+  same one (append). No transcript is read into a record, provided the CLIs do not replay earlier
+  turns on stdout; that is one gate of the plan, checked by the probes before the runtime task
+  merges.
+- **A committed fork step is never re-run** when the source session advances later: the memo hit is
+  decided before any preflight and needs neither the source nor its digest. Re-forking from the
+  newer state needs a new run (with the same or another id) or an explicit `invalidate` of the step.
+- **A failed or interrupted fork attempt** is retried by `resume` like any provider call; the next
+  attempt forks the source as it is then. Each attempt leaves its own forked session in the
+  provider's home (owner question Q4 keeps them).
+
+### D5. Preflight, isolation and safety
+
+Before `started` (a refusal writes no memo row and the run stays resumable), next to the spend-cap
+check in `runtime.prepare_effect`. It resolves the template through the executor's own lookup, the
+same function `prepare_invocation` uses, so it judges the template that will launch, also if the
+[run operator visibility plan](../plans/2026-11-29-run-operator-visibility-plan.md)'s
+`plain_call(name)` redirection lands first.
 
 | Condition | Diagnostic |
 | --- | --- |
-| The id is not `[A-Za-z0-9][A-Za-z0-9_-]*` (so it can never be read as a flag) | `provider_session_id_invalid` |
-| The template's CLI cannot fork (D2) | `provider_session_fork_unsupported` |
-| The CLI's native store has no session with that id: unknown id, a session of the other provider, another account, another `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, or a run with a private home | `provider_session_not_found`, naming the CLI and the home searched |
-| More than one file matches | `provider_session_ambiguous` |
+| Claude or Codex id not a canonical UUID (`8-4-4-4-12` hex); agy id not `[A-Za-z0-9][A-Za-z0-9_-]*`. A UUID cannot be read as a flag, keeps the Codex lookup from globbing and parsing many rollouts, and stops a session *name* from being accepted | `provider_session_id_invalid` |
+| `:fork-session` on a CLI that cannot fork, or a Codex template with an option fork does not accept | `provider_session_fork_unsupported` |
+| `:continue-session` on a template that is not agy with a `resume_command` | `provider_session_continue_unsupported` |
+| Claude or Codex store has no session with that id: unknown id, a session of the other provider, another account, another `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, a run with a private home | `provider_session_not_found`, naming the CLI and the home searched |
+| More than one file matches. Defensive: an id is unique within one home, so this needs a copied session file (for example one moved between Claude project directories); tested with a seeded duplicate | `provider_session_ambiguous` |
 | (Claude, only if probe P1 shows `--resume` cannot cross directories) the session's project directory is not the launch directory's | `provider_session_cwd_mismatch` |
 
-The lookup is the adapter's existing `locate` (a filename glob for Claude; for Codex it also parses the
-matching file to confirm the id in its header). It reads nothing into the run.
+The lookup is the adapter's existing `locate`: a filename glob for Claude; for Codex it also parses
+the matching file to confirm the id in its header. It reads nothing into the run except the size and
+digest above.
 
 - **Homes.** Ordinary runs launch providers with the default homes (Agent Sessions D7), so an
   owner's session is visible to the call as it is to the owner. A run, kit or test with a private
   home cannot see it and gets `provider_session_not_found`; nothing is copied or linked into a
   private home, and no credential file is touched.
-- **What the call can do.** The fork runs with the template's own flags (permissions, sandbox,
-  model, effort) in the run's workspace. It inherits the source conversation, including Claude's
-  recorded system prompt (`--system-prompt-snapshot` on by default), so instructions from the
-  owner's session can conflict with the run's prompt; the typed result is still validated as for
-  any call.
-- **Tests** use stand-in `claude` and `codex` on `closed_path(...)` with `CLAUDE_CONFIG_DIR` and
-  `CODEX_HOME` set to seeded temporary homes; no test reaches a real CLI or a real home.
-- **Experiments.** A session's context is an input the memo cannot see or freeze. An experiment
-  arm may not use `:fork-session` unless its plan declares the source sessions (provider, id,
-  how they were made) and states how arms get equal context; the default experiment kits use
-  private homes, where the call is refused anyway.
+- **What the call can do.** The call runs with the template's own flags (permissions, sandbox,
+  model, effort) in the run's workspace. It inherits the source conversation, and on Claude
+  possibly its recorded system prompt (D2), so instructions from the owner's session can pull
+  against the run's prompt; validation catches a malformed result, not a biased one.
+- **Tests** use stand-in `claude`, `codex` and `agy` on `closed_path(...)`, with `CLAUDE_CONFIG_DIR`
+  and `CODEX_HOME` set by an autouse fixture to seeded temporary homes, so no test reads a real home
+  or reaches a real CLI.
+- **Experiments.** A session's context is an input the memo cannot see or freeze. An experiment arm
+  may not use `:fork-session` or `:continue-session` unless the experiment's plan declares it: the
+  source sessions (provider, id, how they were made) and how arms get equal context. The default
+  experiment kits use private homes, where a Claude or Codex call is refused anyway.
 
-### D5. Agents: a later slice, not this one
+### D6. Agents: slice 2, after an amendment to Agent Sessions
 
-`(agent providers.claude :fork-session id)` (the first turn forks, later turns continue the fork)
-is the natural second step, but it needs the native-store adapter to recognize a completed turn
-after a copied history and to read sessions the owner made interactively (background tasks,
-notifications, compaction). The adapter that work depends on is being changed by another session
-(task notifications and resume clean-up rows in `native_store_claude.py`). Slice 2 is owner
-question Q2 and waits for that work and for probe evidence on owner-made sessions.
+`(agent providers.claude :fork-session id)` (first turn forks, later turns continue the fork) is
+out of this slice by the owner's answer. The concrete blocker: the first turn of an agent is
+verified with `completed_turn(path, after=None, ...)`, and `_successor` in `native_store.py`
+accepts `after=None` only for a session holding exactly one turn, while a fork holds the copied
+history. Owner-made sessions also carry rows the adapter is only now learning (background-task
+notifications and resume clean-up notices, uncommitted work of another session). Slice 2 needs an
+amendment to the Agent Sessions decision "There is no mailbox, fleet, cross-run import, ...",
+reviewed as such, not an exception granted by this design.
 
-### D6. Metering
+### D7. Metering and the spend cap
 
-Nothing changes in the usage reader or the price table. The inherited context is billed by the
-provider and reported as it is: as cache reads when the provider's prompt cache still holds the
-prefix, otherwise as cache writes or input for the whole context, on every forked call. A plain
-template records `unknown`, so under `--max-cost-usd` the call is refused as unmetered (existing
-rule); use a `_metered` template. The cap is checked before each call, not during one, so one
-fork of a long session can overshoot it. `report`'s ordinary rates understate long-context
-requests (existing limit), which a fork of a long session is likely to be.
+Nothing changes in the usage reader or the price table. The inherited context is billed and
+reported as the provider reports it: cache reads when the prompt cache still holds the prefix,
+otherwise cache writes or input for the whole context, on every call. A plain template records
+`unknown`, so under `--max-cost-usd` the call is refused as unmetered (existing rule); agy's Gemini
+models have no price row, so a capped run refuses them as unpriced (existing rule).
+
+The cap is checked before each call, not during one, so a single call on a long session can
+overshoot it by the price of that whole context. What the author can do: use a `_metered` template
+under a cap; leave headroom of at least one long call below the cap; fork a short or recently
+compacted session; for a parallel map of forks, remember that each item pays for the context.
+`report`'s ordinary rates understate long-context requests (existing limit).
 
 ## What This Makes Harder Later
 
 - A session is a raw `String`. A typed session value (for example returning the fork's id so a
-  later call can continue it) would be a new type beside this operand, which would stay as a
+  later call can continue it) would be a new type beside these operands, which would stay as a
   compatibility path.
-- Replay is weaker for these steps: an uncommitted step forks whatever the source holds at the
-  time, and no record can show what the context was. An experiment cannot freeze it.
-- The argv table ties forking to two CLIs' flag spellings; a CLI that renames `--fork-session` or
-  `exec fork` breaks forks for every template of that CLI at once (the stand-in tests pin the
-  shape; the probes pin the behavior).
+- Replay is weaker for these steps: an uncommitted step uses whatever the source holds at the time,
+  and no record shows what the context was (the digest in `session_source.json` says only whether
+  it changed).
+- The argv table and the Codex allowlist tie forking to two CLIs' flag spellings and one Codex
+  version; a CLI that renames `--fork-session` or `exec fork`, or changes fork's options, breaks
+  forks for every template of that CLI until the table follows.
 - The preflight depends on each CLI's session-store layout through the adapters; a layout change
   fails closed (`provider_session_not_found`).
+- A provider node may now be `repeat: never`; any later recovery feature for provider calls must
+  honour it, as commands already do.
 
 ## Out Of Scope
 
-Appending to a source session (owner question Q1), agent seeding (D5), exporting a context from
-one provider into another, summarizing or editing a session, agy forks, OMP (served by
-`prompt resume`), the typed Python frontend, copying sessions into private homes, showing the
-source id in `report` or the dashboard, and interactive sessions.
+Appending on Claude or Codex; forking agy; agents from a session (D6); exporting a context from
+one provider into another; summarizing or editing a session; OMP (served by `prompt resume`); the
+typed Python frontend (its emitter writes only the provider keywords it supports); copying sessions
+into private homes; showing the source id in `report` or the dashboard; interactive sessions; an
+author switch for Claude's system-prompt snapshot.
 
 ## Spec Impact
 
-In the change that lands the code: [Providers](../../specs/providers.md) (a section on forked
-calls: argv per CLI, preflight codes, records, metering), the keyword set of
+In the change that lands the code: [Providers](../../specs/providers.md) (a section on calls from
+an existing session: argv per CLI, the Codex allowlist with its pinned version, the agy append and
+its non-repeat rule, preflight codes, records, metering), the keyword set of
 [frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy),
 the [drafting guide](../lisp_workflow_drafting_guide.md#8-structured-provider-results), a
-[capability matrix](../capability_status_matrix.md) row and a
-[versioning](../../specs/versioning.md) entry under "Source admitted without a new target"
-(source refused before; no closed program, digest or effect identity of compiling source moves).
+[capability matrix](../capability_status_matrix.md) row with the probed CLI versions, and a
+[versioning](../../specs/versioning.md) entry under "Source admitted without a new target" (source
+refused before; no closed program, digest or effect identity of compiling source moves).
