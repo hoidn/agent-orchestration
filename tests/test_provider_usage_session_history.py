@@ -1,0 +1,202 @@
+"""Usage of a launch that starts from a session with history: a fork, or an agent turn's resume.
+
+Defect backlog plan, ledger of 2026-11-30: Claude reports a resumed or forked launch's `result.modelUsage` and
+`total_cost_usd` as the session's totals and its `result.usage` as the launch's own; Codex reports
+`turn.completed.usage` as the thread's total. The figures below are the probes' own records (zero spend):
+the fork probes in `/tmp/psc-probe.i7JOkw` (provider-session-context plan, P1, P1b) and the two-turn probes T-C
+and T-X2 (two-turn contract delivery plan). A Codex fork was not measured live: its figures follow the
+cumulative pattern the resume probe showed. Runs go through the public `orchestrator run` with stand-ins: the
+fork tests' and the agent-session shims, wrapped so that their usage lines carry the probes' figures.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+from orchestrator.providers.pricing import cap_cost, load_price_table
+from orchestrator.providers.types import ProviderSessionMetadataMode
+from orchestrator.providers.usage import spent, usage_from_stdout
+
+CLAUDE = ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value
+CODEX = ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value
+HAIKU = "claude-haiku-5-5"
+
+
+def claude_result(own: tuple, session: tuple, cost: float) -> dict:
+    """A Claude `result` line's usage fields: `own` is `result.usage`, `session` is `modelUsage` (input, output,
+    cache read, cache write)."""
+    keys = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    model_keys = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+    return {"usage": dict(zip(keys, own)), "total_cost_usd": cost,
+            "modelUsage": {HAIKU: {**dict(zip(model_keys, session)), "costUSD": cost}}}
+
+
+def codex_completed(total: tuple) -> dict:
+    """A Codex `turn.completed` usage: input, cached input, output."""
+    return {"usage": {"input_tokens": total[0], "cached_input_tokens": total[1], "cache_write_input_tokens": 0,
+                      "output_tokens": total[2], "reasoning_output_tokens": 0}}
+
+
+def tokens(input_tokens, output, cache_read, cache_write=0) -> dict:
+    return {"input": input_tokens, "output": output, "cache_read": cache_read, "cache_write": cache_write}
+
+
+# Fork probe P1: the seed `580a6c1a` reported 2 / 27 / 11,846 / 19,164; its fork `e854ca02` reported its own
+# `result.usage` and, in `modelUsage`, that plus the seed's, field by field.
+CLAUDE_FORK = claude_result((4, 750, 47550, 19047), (6, 777, 59396, 38211), 0.008625260000000001)
+CLAUDE_FORK_OWN = tokens(4, 750, 47550, 19047)
+# Codex fork, by the cumulative pattern (not measured live): seed `01a22b1b` 57,648 / 49,408 / 407, its fork
+# `01a22b1c` 97,323 / 80,640 / 654.
+CODEX_FORK = codex_completed((97323, 80640, 654))
+# Probe T-C: one Claude session, the first launch fresh, the second resumed.
+CLAUDE_TURNS = [claude_result((2, 2159, 11837, 21948), (2, 2159, 11837, 21948), 0.0055876699999999994),
+                claude_result((4, 563, 70007, 2923), (6, 2722, 81844, 24871), 0.007154239999999999)]
+# Probe T-X2: one Codex thread, the first launch fresh, the second resumed.
+CODEX_TURNS = [codex_completed((18751, 11648, 1122)), codex_completed((103303, 92544, 1450))]
+
+
+def _stream(*events: dict) -> bytes:
+    return b"".join(json.dumps(event).encode() + b"\n" for event in events)
+
+
+def _claude_stream(result: dict, models=(HAIKU,)) -> bytes:
+    messages = [{"type": "assistant", "message": {"id": f"m{n}", "model": model, "usage": {
+        "input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+        for n, model in enumerate(models)]
+    return _stream({"type": "system", "subtype": "init", "session_id": "s"}, *messages,
+                   {"type": "result", "subtype": "success", "is_error": False, "session_id": "s", **result})
+
+
+def _codex_stream(completed: dict) -> bytes:
+    return _stream({"type": "thread.started", "thread_id": "t"}, {"type": "turn.completed", **completed})
+
+
+# ---- the reader ----------------------------------------------------------------------------------------------------
+
+def test_claude_launch_with_history_records_its_own_result_usage():
+    usage = usage_from_stdout(CLAUDE, _claude_stream(CLAUDE_FORK), model=None, continued=True)
+    assert usage == {"status": "reported", "source": "result.usage", "reported_cost_usd": None, "complete": True,
+                     "rows": [{"model": HAIKU, "tokens": CLAUDE_FORK_OWN}]}
+
+
+def test_claude_fresh_launch_keeps_model_usage_and_cost():
+    usage = usage_from_stdout(CLAUDE, _claude_stream(CLAUDE_TURNS[0]), model=None)
+    assert (usage["source"], usage["rows"], usage["reported_cost_usd"]) == (
+        "result.modelUsage", [{"model": HAIKU, "tokens": tokens(2, 2159, 11837, 21948)}], 0.0055876699999999994)
+
+
+def test_claude_launch_with_history_over_two_models_falls_back_to_its_messages():
+    # `result.usage` is not split by model, and `modelUsage` is the session's: the launch's own messages, a lower bound.
+    two = {**CLAUDE_FORK, "modelUsage": {**CLAUDE_FORK["modelUsage"], "claude-sonnet-5-5": {
+        "inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}}}
+    usage = usage_from_stdout(CLAUDE, _claude_stream(two, (HAIKU, "claude-sonnet-5-5")), model=None, continued=True)
+    assert (usage["source"], usage["complete"], [row["model"] for row in usage["rows"]]) == (
+        "assistant.message.usage", False, [HAIKU, "claude-sonnet-5-5"])
+
+
+def test_codex_launch_with_history_records_the_difference_from_its_baseline():
+    usage = usage_from_stdout(CODEX, _codex_stream(CODEX_TURNS[1]), model="gpt-6-luna", continued=True,
+                              baseline=_codex_stream(CODEX_TURNS[0]))
+    # Own: input 84,552, cached 80,896, output 328; charged input is input minus cached.
+    assert usage == {"status": "reported", "source": "turn.completed.usage-baseline", "reported_cost_usd": None,
+                     "complete": True, "rows": [{"model": "gpt-6-luna", "tokens": tokens(3656, 328, 80896)}]}
+
+
+def test_codex_launch_with_history_and_no_baseline_is_unknown():
+    usage = usage_from_stdout(CODEX, _codex_stream(CODEX_FORK), model="gpt-6-luna", continued=True)
+    assert usage == {"status": "unknown", "reason": "session_total"}
+
+
+def test_codex_baseline_above_the_total_is_unknown():
+    usage = usage_from_stdout(CODEX, _codex_stream(CODEX_TURNS[0]), model="m", continued=True,
+                              baseline=_codex_stream(CODEX_TURNS[1]))
+    assert usage == {"status": "unknown", "reason": "session_total"}
+
+
+# ---- runs: a wrapper gives a stand-in's usage lines the probes' figures --------------------------------------------
+
+WRAPPER = r'''import json, os, subprocess, sys
+from pathlib import Path
+here, tool = Path(sys.argv[0]).parent, Path(sys.argv[0]).name
+counter = here / f".{tool}.usage"
+call = len(counter.read_text()) if counter.exists() else 0
+counter.write_text("." * (call + 1))
+figures = json.loads(os.environ["USAGE_FIGURES"])[tool][call]
+done = subprocess.run([sys.executable, str(here / "real" / tool), *sys.argv[1:]], stdout=subprocess.PIPE)
+for raw in done.stdout.decode().splitlines():
+    event = json.loads(raw)
+    if event.get("type") in ("result", "turn.completed"):
+        event.update(figures)
+    sys.stdout.write(json.dumps(event) + "\n")
+sys.stdout.flush()
+sys.exit(done.returncode)
+'''
+
+
+def wrap(bin_dir: Path, figures: dict, monkeypatch) -> None:
+    """Move each stand-in named in `figures` to `bin/real/` and put a wrapper in its place."""
+    (bin_dir / "real").mkdir()
+    for tool in figures:
+        (bin_dir / tool).rename(bin_dir / "real" / tool)
+        (bin_dir / tool).write_text(f"#!{sys.executable}\n" + WRAPPER, encoding="utf-8")
+        (bin_dir / tool).chmod(0o700)
+    monkeypatch.setenv("USAGE_FIGURES", json.dumps(figures))
+
+
+def _usage(attempt: Path) -> dict:
+    return json.loads((attempt / "usage.json").read_text())
+
+
+def test_claude_fork_run_records_its_own_usage_and_the_cap_counts_only_it(tmp_path, monkeypatch):
+    from tests.test_provider_fork_session import CLAUDE_ID, FORK, attempts, run, run_root, seed_claude, workspace
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-home"))
+    seed_claude(tmp_path / "claude-home")
+    root = workspace(tmp_path / "w", FORK, "claude_metered")
+    wrap(root / "bin", {"claude": [CLAUDE_FORK]}, monkeypatch)
+    done = run(root, CLAUDE_ID)
+    assert done.returncode == 0, done.stderr
+    (attempt,) = attempts(root)
+    own = {"status": "reported", "source": "result.usage", "reported_cost_usd": None, "complete": True,
+           "rows": [{"model": HAIKU, "tokens": CLAUDE_FORK_OWN}]}
+    table = load_price_table()
+    assert (_usage(attempt), spent(run_root(root), table)) == (own, (cap_cost(own, table), []))
+
+
+def test_codex_fork_run_without_a_baseline_records_no_session_total(tmp_path, monkeypatch):
+    """Not measured live: the fork's figures follow the cumulative pattern of a resumed Codex launch."""
+    from tests.test_provider_fork_session import CODEX_ID, FORK, attempts, run, run_root, seed_codex, workspace
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    seed_codex(tmp_path / "codex-home")
+    root = workspace(tmp_path / "w", FORK, "codex_metered")
+    wrap(root / "bin", {"codex": [CODEX_FORK]}, monkeypatch)
+    done = run(root, CODEX_ID)
+    assert done.returncode == 0, done.stderr
+    (attempt,) = attempts(root)
+    relative = attempt.relative_to(run_root(root)).as_posix()
+    assert (_usage(attempt), spent(run_root(root), load_price_table())) == (
+        {"status": "unknown", "reason": "session_total"}, (0.0, [relative]))
+
+
+def test_resumed_agent_turns_record_their_own_usage(tmp_path, monkeypatch):
+    from tests.agent_session_shims import install_agent_shims
+    from tests.test_workflow_evaluated_agent_turns import PLAN, fixture, memo_of, turns
+    from tests.test_workflow_evaluated_invalidate import _cli
+
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex",
+                        claude_home=tmp_path / "claude", plan=PLAN)
+    wrap(tmp_path / "bin", {"claude": CLAUDE_TURNS, "codex": CODEX_TURNS}, monkeypatch)
+    done = _cli(tmp_path, "run", *fixture(tmp_path))
+    assert done.returncode == 0, done.stderr
+    run_root, _authority, classes, memo = memo_of(tmp_path)
+    usage = {turn: _usage(run_root / Path(data["result_path"]).parent)
+             for turn, data in turns(memo, classes).items()}
+    rows = {turn: (value["source"], value["rows"], value["reported_cost_usd"]) for turn, value in usage.items()}
+    assert rows == {
+        "a1": ("result.modelUsage", [{"model": HAIKU, "tokens": tokens(2, 2159, 11837, 21948)}], 0.0055876699999999994),
+        "a2": ("result.usage", [{"model": HAIKU, "tokens": tokens(4, 563, 70007, 2923)}], None),
+        "b1": ("turn.completed.usage", [{"model": "reviewer", "tokens": tokens(7103, 1122, 11648)}], None),
+        "b2": ("turn.completed.usage-baseline", [{"model": "reviewer", "tokens": tokens(3656, 328, 80896)}], None)}
