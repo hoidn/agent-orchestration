@@ -60,12 +60,16 @@ already links keeps L5's row.
    workflow (including `Prompt[T]`), and a binder of an original `let*`,
    `list/map` or `list/map-effect` (lowered to a `let*` with the form's
    span) or `match` arm. The binder is joined by the form's span to the
-   original list and its name; each use is a `NameExpr` that
+   original list and its name (a `loop/recur` binder the same way); each
+   use is a `NameExpr` that
    `expression_traversal.map_expr` reports free in that binder's scope, so
    shadowing is the compiler's own. A dotted `plan.steps` goes to `plan`.
 4. **Imports** (built): a module path in `(import M …)` goes to the top of
    `M`'s file; a name in `:only (…)` to the exported procedure, workflow,
-   prompt or type definition, through the compiler's export surface.
+   prompt or type definition, through the compiler's export surface. The
+   header's syntax is not retained, so the import parser keeps the two spans
+   it already holds (`ImportDirective.module_name_span`, `only_spans`;
+   tooling-only fields, out of equality, `repr` and build JSON).
 5. **Extras**: fields, provider externs, macro heads, standard operators:
    not built (questions 3, 4). A role's head at a call site keeps going to
    the procedure it wraps (`ask`): the call is a specialization of `ask`
@@ -82,7 +86,7 @@ says so in its first paragraph about navigation.
 
 Order by value over cost: prompts (reuses the token view, ~30 lines), types
 (~70), locals (~70), imports (~35), all in `orchestrator/lsp/navigation.py`;
-no compiler change. Tests first, failing first:
+the one compiler change is the two import spans. Tests first, failing first:
 `tests/test_workflow_lisp_lsp_definition_coverage.py` drives a real stdio
 server over the prompt-token fixture and a new two-module fixture
 `lsp_definition_coverage/` (types, locals with shadowing, imports), with
@@ -118,3 +122,4 @@ reverse of a larger table. Sub-token navigation in `List[A B]` or
 | Date | Entry |
 | --- | --- |
 | 2026-11-29 | Plan written after measuring `ask_roles.orc`, `plan_review_execute.orc` and the prompt-token fixture at index level on `main` at `1e17aa68`. |
+| 2026-11-29 | Built at `9550f6ec`: priorities 1 to 4, 325 added lines in `navigation.py` (imports, docstrings and blanks included), 11 in `syntax.py` (the two import spans). Failing first: the new module, 39 of 44 cases failed (the 5 passing were unchanged L5 rows and expected nulls); the Neovim case, run with `main`'s `navigation.py`, left the cursor at 31:27. Three earlier assertions changed meaning and were updated, not dropped: a fill value and an adjacent argument now go to their parameter, and three null cases of the L5 fallback test (a procedure argument, an imported type, a workflow call argument) now answer. Function complexity of the new code at most 11. Invariants (`scripts/invariants/inv.sh`, `main` against `9550f6ec`): corpus digests identical; `compile.json` differs only by the two new fixture files. Through the owner's Neovim block (scratch `-u` copy, `repo` at the worktree), `ask_roles.orc`: 23 of 76 identifier positions answer, against 6 on `main`; the rest are definitions themselves, built-in types, form heads, `providers.claude` and `list/take`. |

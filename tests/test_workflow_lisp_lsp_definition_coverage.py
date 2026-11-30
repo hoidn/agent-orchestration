@@ -74,6 +74,8 @@ PROMPT_CASES = {
     "prompt-parameter-use": ((PROMPT_LIB, 12, 33), (PROMPT_LIB, 11, 46)),
     "prompt-parameter-passed-on": ((PROMPT_LIB, 15, 15), (PROMPT_LIB, 14, 49)),
     "import-only-prompt": ((PROMPT_ENTRY, 4, 52), (PROMPT_LIB, 8, 2)),
+    "returns-type-from-other-module": ((PROMPT_ENTRY, 35, 50), (PROMPT_LIB, 6, 2)),
+    "inputs-name": ((PROMPT_ENTRY, 35, 32), (PROMPT_ENTRY, 21, 26)),
     # the index holds a let-proc local, a macro-made application and one passed to a macro, and every
     # other case in this server still answers; a name inside a macro argument is excluded
     "beside-a-let-proc-local": ((PROMPT_ENTRY, 38, 23), (PROMPT_ENTRY, 21, 26)),

@@ -905,7 +905,11 @@ categories:
 | document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
 | completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
 | semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current |
-| any other node, identifier, definition kind, field, variant, type, macro head, erased/expanded/generated-owner/specialized-owner `proc-ref`, extern, or position | unsupported | null / no item |
+| go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
+| go-to-definition | a compiler-kept `(type_name, span)` (parameters, results, prompt slots, record and union fields, `record`/`variant`/`:returns` in typed bodies) joined to its identifier, resolved by `linked_module_type_environment` to a type holding exactly one record, union, enum or path definition | that definition's span |
+| go-to-definition | a free `NameExpr` (or the root of a dotted access) in the scope of an authored parameter or of a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder, the scope taken from `expression_traversal.map_expr` and the binder joined by the form's span to its original binding name | the binding name |
+| go-to-definition | the module name and each `:only` name of an `import`, by `ImportDirective.module_name_span`/`only_spans` and the export surface | the module form; the exported procedure, workflow, prompt or type definition |
+| any other node, identifier, definition kind, field, variant name, extern, macro head, erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
 an authored restriction/absence from the compiler-derived inferred summary,
@@ -930,6 +934,14 @@ compiler-catalog definition. Missing, duplicate, kind-mismatched,
 identity-mismatched, span-mismatched, generated, or conflicting facts fail the
 whole navigation index. No best-effort row, whole-form fallback, source-text
 parse, or server-side name resolution is allowed.
+
+The coverage rows (prompt references beyond L5, type names, local names,
+imports; [plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md))
+are lenient instead: a fact that does not join is skipped, a token given two
+different targets gets none, and a token an exact row already links keeps that
+row. They still parse no text and resolve no name in the server: each target
+comes from a compiler fact (a resolved prompt, the module's type environment,
+the compiler's scope traversal, the export surface).
 
 Every new L5 row enters through the same current-success definition preflight
 as direct calls. It therefore remains null for unavailable, unreadable, dirty,
@@ -1459,10 +1471,11 @@ source_ordinal)` order. Their protocol presentation is fixed:
 | `union` | `Enum` |
 | `schema` | `Interface` |
 
-This table is presentation, not a nominal subtype hierarchy. The implemented
-L5 amendment still does not add go-to-definition for type tokens, schemas,
-resources, transitions, fields, variants, arbitrary identifiers, or macro
-heads. Existing exact direct procedure/workflow call-head definition behavior
+This table is presentation, not a nominal subtype hierarchy. Go-to-definition
+covers type names and local names since the
+[coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md);
+it still does not cover schemas, resources, transitions, fields, variant
+names, externs, standard operators, or macro heads. Existing exact direct procedure/workflow call-head definition behavior
 is unchanged.
 
 ### Namespace-Preserving Completion Rows
@@ -1531,7 +1544,7 @@ existing internal-failure boundary.
 L2 alone owns recovery-safe incomplete completion. L1 does not expose form-head
 completion for failed or dirty documents and does not change definition or
 document-symbol freshness. P1-P5, nominal filtering, arbitrary-expression
-hover, type-token definition, references, rename, signature inference,
+hover, references, rename, signature inference,
 snippets, and callable insertion rewriting remain deferred.
 
 ### L1 Design Verification And Implementation Surface
