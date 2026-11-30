@@ -6,7 +6,9 @@ change level 2 needs: a provider call whose input stays open, so that a person c
 message while it runs. A terminal in the tab (level 3) is not built by this design;
 [its section](#level-3-not-built-by-this-design) gives the reason and the owner's options.
 
-**Status.** `Designed`; not implemented; the
+**Status.** `Partially implemented`: level 1 (the Chat tab with its one reason and the commands
+to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the open
+input, operator messages and the message box are designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?

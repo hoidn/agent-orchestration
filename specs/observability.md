@@ -33,7 +33,13 @@
     case-insensitively, in that order), else the first non-empty string
     argument, with newlines, tabs and control characters escaped as for the
     terminal and cut to 120 characters; it is omitted when the call offers no
-    string argument. Tool results, update bodies, full command bodies beyond
+    string argument. A failure the transport itself reports is one more
+    notice, `Provider error: <message>`, escaped and cut to 120 characters the
+    same way: a Claude `result` with `is_error` true (its `result` text, else
+    its `subtype`), an `agy` `result` whose `status` is not `SUCCESS` (its
+    `error`), and a Codex `error` event (its `message`) or `turn.failed` (its
+    `error.message`); a Codex failure that sends both shows the message once.
+    Tool results, update bodies, full command bodies beyond
     the cut and thinking/reasoning payloads are omitted. The summary
     supersedes, by owner decision of 2026-11-29 (design
     [run visibility](../docs/design/run_operator_visibility.md#live-output),
@@ -195,7 +201,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     its latest class, so a cut refunds nothing:
     `{"tokens": {"input", "output", "cache_read", "cache_write"} | null,
     "cost_usd": float | null, "attempts": n, "unknown_attempts": k,
-    "partial": bool}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
+    "partial": bool, "models": {"served": [...], "requested": [...]}}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
     provider-class step has no `run.usage` key and its markdown no `## Usage`
     section.
     - Unknown attempts: an attempt whose `usage.json` is absent (killed before
@@ -220,10 +226,16 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `partial` is true when the figures are a lower bound: some attempt is
       unknown, unpriced, priced from `reported_cost_usd` alone, or its usage
       is `complete: false`.
+    - `models` lists, sorted, the model ids the attempts' reported rows name
+      (`served`; a Codex row names the requested model, since its stream does
+      not name one) and the attempts' `requested_model` values (`requested`).
     - Markdown prints a step's `usage` line and a `## Usage` section with the
       run total and the table's source and date: `unknown` when no attempt
       reported, `cost_usd unknown` when nothing could be priced, a leading `≥`
-      on partial figures, and never `0` for an unmetered step.
+      on partial figures, and never `0` for an unmetered step. A `model` line
+      follows each `usage` line and the total: the served ids (`unknown` when
+      none was reported), then `(requested ...)` when a requested id is not
+      among them; no line when neither is known.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
   - The executor-session accounting fields (`run.active_runtime_ms` and its

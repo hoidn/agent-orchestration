@@ -1461,6 +1461,21 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   unchanged. Every program that compiled before keeps its closed program, digest and identities,
   and its recorded runs resume.
 
+- **Provider calls from an existing session.** `provider-result` accepts `:fork-session` and
+  `:continue-session` (before: `provider_result_keyword_invalid`), each a `String` lowered to the
+  node's `policy` as `fork_session` or `continue_session`; a node with `continue_session` is
+  `repeat: never` ([providers](providers.md#provider-calls-from-an-existing-session)). A program
+  without them builds the same closed program, digest and effect identities. At run time,
+  `invalidate` now refuses `invalidate_must_not_repeat_committed` where the range it would cancel
+  holds another committed never-repeat step; such a run used to repeat a `must_not_repeat` command
+  on the next `resume` (defect backlog row `E28`).
+
+- **Two-turn contract delivery.** `provider-result` accepts `:delivery :two-turn` (before:
+  `provider_phased_delivery_policy_invalid`), lowered to a `provider` node whose `policy` holds
+  `delivery: "two-turn"` ([providers](providers.md#two-turn-contract-delivery)). It is refused on an
+  agent turn and beside `:fork-session` or `:continue-session`. A program without it builds the same
+  closed program, digest and effect identities, and a composed call's prompt bytes are unchanged.
+
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
   may hold an effect when every part of the value is simple, and a `continue` value and a `match`
@@ -1639,6 +1654,14 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   is `(bind-proc (proc-ref ask) :who … :model … :effort … :timeout …)` bound by `let*`; each call's
   specialization belongs to `std/ask` (`std/ask::ask<m::work@providers.coder>`). No module or
   definition of a program that compiled before changes.
+- **A loop state or `match` arm binder hides a bound argument of its name.** In a procedure
+  specialized for a `bind-proc` bound value or a `ProcRef` argument, a `loop/recur` state (binder
+  or `fn` form, a macro's included) or an arm binder that reuses that parameter's name now reads
+  its own value in its scope, as `let*` and the map binders already did: a program that compiled
+  to the bound value there (`9` where `2` is right, rows `bound-argument-*` of the
+  [defect backlog plan](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md)) now
+  computes the right value under a new digest, and one that crashed builds. It is a correction of
+  a silent wrong value; every other program keeps its closed program, digest and identities.
 
 ### Run-time corrections without a new target
 

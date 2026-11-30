@@ -92,10 +92,23 @@ def _tree_nodes(tree):
         yield from _ast_nodes(body)
 
 
+# Not a node class: what `find_parallel_effect` calls a provider node that appends to a conversation
+# (`continue_session` in its policy), which a parallel worker may not reach (two appends would interleave).
+SESSION_APPEND = "provider_session_append"
+PARALLEL_REFUSED = frozenset({"agent", "agent_turn", "provider_phased", "request_input", SESSION_APPEND})
+
+
+def parallel_effect_class(node: Mapping[str, Any]) -> Any:
+    policy = node.get("policy")
+    if node.get("class") == "provider" and isinstance(policy, Mapping) and "continue_session" in policy:
+        return SESSION_APPEND
+    return node.get("class")
+
+
 def find_parallel_effect(
     tree, effect_classes: set[str] | frozenset[str]
 ) -> tuple[Mapping[str, Any], Mapping[str, Any]] | None:
-    """Find the first parallel worker that reaches one of these effect classes.
+    """Find the first parallel worker that reaches one of these effect classes (`parallel_effect_class`).
 
     Calls are followed through `tree["definitions"]` transitively (memoised),
     including imported and specialized definitions already present in the tree.
@@ -106,7 +119,7 @@ def find_parallel_effect(
 
     def reach(body):
         for node in _ast_nodes(body):
-            if node.get("k") == "perform" and node.get("class") in effect_classes:
+            if node.get("k") == "perform" and parallel_effect_class(node) in effect_classes:
                 return node
             if node.get("k") == "call" and node.get("callee") in definitions:
                 callee = node["callee"]
@@ -126,10 +139,12 @@ def find_parallel_effect(
 def check_parallel_effects(checker) -> None:
     """Backstop: agent and phased provider effects cannot run in parallel workers."""
 
-    found = find_parallel_effect(checker.tree, {"agent", "agent_turn", "provider_phased", "request_input"})
+    found = find_parallel_effect(checker.tree, PARALLEL_REFUSED)
     if found is not None:
         if found[1].get("class") == "request_input":
             checker.fail("parallel_host_input_boundary", "a parallel worker reaches host input", found[0])
+        if parallel_effect_class(found[1]) == SESSION_APPEND:
+            checker.fail("parallel_session_append_boundary", "a parallel worker reaches a session append", found[0])
         rule = (
             "parallel_provider_boundary"
             if found[1].get("class") == "provider_phased"

@@ -128,6 +128,11 @@ class TypecheckSessionState:
         compare=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True},
     )
+    # The rows `TypedExpr.expression_types` of the running `typecheck_expression`; None outside one.
+    expression_types: list | None = field(
+        default=None, repr=False, compare=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
     run_ref_metadata_by_name: dict[str, RunRefSiteMetadata] = field(
         default_factory=dict
     )

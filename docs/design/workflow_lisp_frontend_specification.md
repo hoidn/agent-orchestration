@@ -1994,7 +1994,8 @@ target-2.39 phased execution follows the [accepted evaluated contract](workflow_
 ordinary admitted composed calls keep their own evaluated contract.
 
 A direct fragment-backed `provider-result` may select `:delivery :composed` or
-`:delivery :phased`. Omission remains byte-compatible composed delivery.
+`:delivery :phased`; any `provider-result` may select `:delivery :two-turn`
+(§22.4). Omission remains byte-compatible composed delivery.
 Phased delivery may additionally set one literal
 `:materialization-attempts` in `1..3`; omission defaults to `2`. The attempts
 keyword is illegal without explicit phased delivery.
@@ -3640,15 +3641,37 @@ accepts exactly three optional call-policy keywords in its ordinary keyword sect
   [:model <String expr>]
   [:effort <String expr>]
   [:timeout-sec <positive Int literal | Int name or field>]
+  [:fork-session <String expr> | :continue-session <String expr>]
   :returns <return-spec>)
 ```
 
 The complete allowed-key set remains explicit: `:prompt`, `:inputs`, `:returns`,
-`:prompt-dependencies`, `:model`, `:effort`, and `:timeout-sec`. Each key occurs
+`:prompt-dependencies`, `:model`, `:effort`, `:timeout-sec`, `:fork-session` and
+`:continue-session`. Each key occurs
 at most once. Model and effort accept exact `String` values from the effect-free
 inline-lowerable scalar and template subset; procedure edges alone do not count
 as runtime effects. Timeout accepts a positive exact-`Int` literal or, except for phased delivery, an effect-free `Int` name or field; a value below 1 from a name or field refuses the step before `started` (`provider_timeout_nonpositive`).
 Diagnostics for type errors precede the inline-subset diagnostic.
+
+`:fork-session` and `:continue-session` name an existing provider session by its
+id ([design](provider_call_fork_session.md)); they take a `String` from the same
+inline subset as `:model` and lower to the policy keys `fork_session` and
+`continue_session`. They are mutually exclusive
+(`provider_result_session_operands_exclusive`), refused on an agent turn
+(`agent_turn_option_unsupported`) and with `:delivery :phased`
+(`provider_result_session_phased_unsupported`). A node with `continue_session` is
+`repeat: never`, and no parallel-map worker may reach one, including through
+called helpers (`parallel_session_append_boundary`). Which templates take which
+operand is decided before launch ([providers](../../specs/providers.md#provider-calls-from-an-existing-session)).
+
+`:delivery :two-turn` ([design](provider_two_turn_contract_delivery.md)) is admitted wherever a
+composed call is: any prompt form, a `Prompt[T]` parameter, any timeout form or none, a parallel-map
+item. It lowers to the `provider` node's policy as the literal `delivery: "two-turn"`, so it enters
+the policy part of the input digest. It is refused on an agent turn (`agent_turn_option_unsupported`),
+beside `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`) and with
+`:materialization-attempts` (`provider_phased_delivery_policy_invalid`). Whether the bound template can
+deliver in two turns is decided before launch
+([providers](../../specs/providers.md#two-turn-contract-delivery)).
 
 At target 2.38, the first operand may instead be a run-local `Agent` under
 [Agent Sessions](workflow_lisp_agent_sessions.md#authoring-and-composition).

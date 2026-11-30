@@ -254,15 +254,17 @@ python -m orchestrator run workflows/examples/plan_review_execute.orc \
 
 Drop `--dry-run` to run it for real. The example calls the `claude` and
 `codex` CLIs, so both must be installed and logged in. A run that stops
-partway resumes from its last committed effect:
+partway, or that you interrupt with Ctrl-C, resumes from its last committed
+effect ([interrupt a run](docs/runtime_execution_lifecycle.md#interrupt-a-run)):
 
 ```bash
-python -m orchestrator resume <run_id> --stream-output
+python -m orchestrator resume <run_id>
 ```
 
 A read-only language server over the same compiler gives editors diagnostics,
-definitions and symbols: install the `[lsp]` extra and run
-`python -m orchestrator.lsp`.
+go-to-definition, hover, prompt highlighting and symbols: install the `[lsp]`
+extra and run `python -m orchestrator.lsp`
+([setup](docs/workflow_lisp_language_server_setup.md)).
 
 Inspect a run:
 
@@ -271,6 +273,7 @@ Inspect a run:
 | What did each step produce, and what failed? | `.orchestrate/runs/<run_id>/state.json`, the effect memo `memo.jsonl` beside it, or `orchestrator repl --run-id <run_id>` |
 | What did the agent actually see, including the injected contract? | `.orchestrate/runs/<run_id>/effects/<effect>/attempt-<n>/prompt.txt` |
 | Readable report | `python -m orchestrator report --run-id <run_id> --format md` |
+| What is a running call doing now? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
 | Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
 

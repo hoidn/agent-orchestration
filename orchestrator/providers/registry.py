@@ -29,6 +29,80 @@ _TRANSPORTS = {
     "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value),
     "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value),
 }
+# A call that forks a session named by its id (provider_call_fork_session design D2), by the template's CLI
+# (`command[0]`): the native-store mode its sessions are looked up in. Claude appends `--resume ${SESSION_ID}
+# --fork-session`; Codex turns `exec` into `exec fork ${SESSION_ID}` and appends `-` (fork reads stdin only for `-`).
+_FORKS = {"claude": ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
+          "codex": ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value}
+# The options `codex exec fork --help` lists in codex-cli 0.172.0 (it has no `-s/--sandbox`, `-C/--cd`, `--add-dir`,
+# `-p/--profile`), less `-i/--image`, which takes several values and could swallow the trailing `-`.
+_CODEX_FORK_FLAGS = frozenset({"--strict-config", "--dangerously-bypass-approvals-and-sandbox", "--json",
+                               "--dangerously-bypass-hook-trust", "--worktree", "--skip-git-repo-check", "--trust",
+                               "--ephemeral", "--ignore-user-config", "--ignore-rules"})
+_CODEX_FORK_VALUED = frozenset({"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
+                                "-m", "--model", "--thread-source", "--cyber-access-program", "--output-schema",
+                                "-o", "--output-last-message"})
+# Claude options that already name a session; a fork appends its own `--resume ID --fork-session`.
+_CLAUDE_SESSION_FLAGS = frozenset({"-r", "--resume", "-c", "--continue", "--session-id"})
+
+
+class ProviderSessionRefusal(ValueError):
+    """A call from an existing session refused before launch (design D5); `code` is its diagnostic code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+def _fork_unsupported(template: ProviderTemplate, why: str) -> ProviderSessionRefusal:
+    return ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {template.name!r} {why}")
+
+
+def fork_store(template: ProviderTemplate) -> str:
+    """The native-store mode of the CLI that forks `template`'s sessions; ProviderSessionRefusal if it cannot."""
+    cli = template.command[0] if template.command else None
+    if cli not in _FORKS or (cli == "codex" and template.command[1:2] != ["exec"]):
+        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude` and `codex exec` can")
+    if cli == "codex":
+        _check_codex_fork_options(template)
+    named = next((token for token in template.command if token.partition("=")[0] in _CLAUDE_SESSION_FLAGS), None)
+    if cli == "claude" and named is not None:
+        raise _fork_unsupported(template, f"already names a session ({named.partition('=')[0]!r}); a fork adds its own")
+    return _FORKS[cli]
+
+
+def _check_codex_fork_options(template: ProviderTemplate) -> None:
+    if template.input_mode != InputMode.STDIN:
+        raise _fork_unsupported(template, "passes its prompt in argv; `codex exec fork` reads it from stdin")
+    tokens = iter(template.command[2:])
+    for token in tokens:
+        option, _, inline = token.partition("=")
+        if option in _CODEX_FORK_VALUED:
+            value = inline if inline else next(tokens, "")
+            key = value.partition("=")[0].strip("'\" ")
+            if option in {"-c", "--config"} and (key.startswith("sandbox") or key == "profile"
+                                                 or key.startswith("profiles.")):
+                raise _fork_unsupported(template, f"configures a sandbox or a profile ({value!r}), which is not "
+                                        "verified to apply to `codex exec fork` (codex-cli 0.172.0)")
+        elif token not in _CODEX_FORK_FLAGS:
+            raise _fork_unsupported(template, f"passes {token!r}, which `codex exec fork` does not take "
+                                    "(codex-cli 0.172.0)")
+
+
+def fork_argv(template: ProviderTemplate, command: List[str]) -> List[str]:
+    """`command`, the template's command with its policy fragments, as a fork of the session `${SESSION_ID}`."""
+    fork_store(template)
+    if command[0] == "claude":
+        return [*command, "--resume", "${SESSION_ID}", "--fork-session"]
+    return [*command[:2], "fork", "${SESSION_ID}", *command[2:], "-"]
+
+
+def continues_sessions(template: ProviderTemplate) -> bool:
+    """Whether `:continue-session` may append through this template: agy with a `resume_command` (design D3)."""
+    session = template.session_support
+    return template.command[:1] == ["agy"] and session is not None and session.resume_command is not None
+
+
 # The interactive command that continues an ended plain call's conversation in an operator's own terminal (the
 # dashboard's Chat tab, design dashboard_chat A4), per CLI: the transport the session id is read from, the id's own
 # shape (a canonical UUID; `agy`'s ids by the fork design's D5), and the argv. `agy` cannot fork: it appends.
@@ -44,10 +118,12 @@ AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"
 
 
 def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
-    """`<name>_metered` for each plain built-in `claude`/`codex`/`agy` template: the same call, printing transport JSON.
+    """`<name>_metered` and `<name>_plain` for each plain built-in `claude`/`codex`/`agy` template.
 
-    The plain command gains its CLI's structured-output flags and `command_metadata_mode`, so the
-    attempt's `usage.json` reports tokens; everything else is the original template's.
+    `<name>_metered` is the same call printing transport JSON: the plain command gains its CLI's structured-output
+    flags and `command_metadata_mode`, so the attempt's `usage.json` reports tokens; everything else is the original
+    template's. `<name>_plain` is the original template under another name, which `ProviderRegistry.plain_call` does
+    not redirect: the explicit unmetered call.
     """
     metered = {}
     for name, template in builtins.items():
@@ -60,6 +136,7 @@ def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, Provid
         command = [*template.command[:at], *flags, *template.command[at:]]
         metered[f"{name}_metered"] = replace(template, name=f"{name}_metered", command=command,
                                              command_metadata_mode=mode)
+        metered[f"{name}_plain"] = replace(template, name=f"{name}_plain")
     return metered
 
 
@@ -174,6 +251,29 @@ class ProviderRegistry:
                 },
             )
 
+        def unrestricted_codex_provider(name: str, defaults: Dict[str, str]) -> ProviderTemplate:
+            """The plain call, and session commands built from its own flags (two-turn design D2): fresh
+            `codex exec --json <flags>`, resume `codex exec resume ${SESSION_ID} - --json <flags>`, where `-` is the
+            prompt argument that reads stdin. Agent turns on them have not run against the real CLI."""
+            flags = ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--model", "${model}",
+                     "--config", "model_reasoning_effort=${reasoning_effort}"]
+            return ProviderTemplate(
+                name=name,
+                command=["codex", "exec", *flags],
+                defaults=defaults,
+                input_mode=InputMode.STDIN,
+                call_policy_bindings={
+                    "model": CallPolicyBinding(target_param="model"),
+                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
+                },
+                session_support=ProviderSessionSupport(
+                    metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
+                    fresh_command=["codex", "exec", "--json", *flags],
+                    resume_command=["codex", "exec", "resume", "${SESSION_ID}", "-", "--json", *flags],
+                    turn_boundary_resume=False,
+                ),
+            )
+
         def agy_provider() -> ProviderTemplate:
             flags = ["--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions"]
             stream = ["--output-format", "stream-json"]
@@ -216,44 +316,9 @@ class ProviderRegistry:
                 interactive_session=True,
             ),
             "codex_gpt55": codex_provider("codex_gpt55", "gpt-5.5"),
-            "codex_unrestricted_workspace": ProviderTemplate(
-                name="codex_unrestricted_workspace",
-                command=[
-                    "codex",
-                    "exec",
-                    "--dangerously-bypass-approvals-and-sandbox",
-                    "--skip-git-repo-check",
-                    "--model",
-                    "${model}",
-                    "--config",
-                    "model_reasoning_effort=${reasoning_effort}",
-                ],
-                defaults={},
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
-                },
-            ),
-            "codex_gpt55_unrestricted_workspace": ProviderTemplate(
-                name="codex_gpt55_unrestricted_workspace",
-                command=[
-                    "codex",
-                    "exec",
-                    "--dangerously-bypass-approvals-and-sandbox",
-                    "--skip-git-repo-check",
-                    "--model",
-                    "${model}",
-                    "--config",
-                    "model_reasoning_effort=${reasoning_effort}",
-                ],
-                defaults={"model": "gpt-5.5", "reasoning_effort": "high"},
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
-                },
-            ),
+            "codex_unrestricted_workspace": unrestricted_codex_provider("codex_unrestricted_workspace", {}),
+            "codex_gpt55_unrestricted_workspace": unrestricted_codex_provider(
+                "codex_gpt55_unrestricted_workspace", {"model": "gpt-5.5", "reasoning_effort": "high"}),
             "claude_unrestricted_workspace": ProviderTemplate(
                 name="claude_unrestricted_workspace",
                 command=[
@@ -447,6 +512,13 @@ class ProviderRegistry:
         """
         # Check workflow providers first, then built-in
         return self._providers.get(name) or self._builtin_providers.get(name)
+
+    def plain_call(self, name: str) -> Optional[ProviderTemplate]:
+        """The template a call of `name` without a provider session launches (design M1): a built-in's
+        `<name>_metered` twin when it has one, so the call records usage; otherwise what `get` returns. A template
+        registered under a built-in's name is used as registered."""
+        twin = None if name in self._providers else self._builtin_providers.get(f"{name}_metered")
+        return twin or self.get(name)
 
     def exists(self, name: str) -> bool:
         """

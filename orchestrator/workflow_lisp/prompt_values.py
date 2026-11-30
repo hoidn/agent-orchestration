@@ -414,7 +414,8 @@ def _provisional_call(expr: Any, *, unbound_prompt: bool, context: Any, recurse:
         type_ref = expr.prompt.prompt.return_type_ref
     else:
         type_ref = context.type_env.resolve_type(expr.returns_type_name, span=expr.span, form_path=expr.form_path)
-    operands = [recurse(each) for each in (expr.model, expr.effort, expr.timeout_sec) if each is not None]
+    operands = [recurse(each) for each in (expr.model, expr.effort, expr.timeout_sec, expr.fork_session,
+                                           expr.continue_session) if each is not None]
     return typed_factory(expr=expr, type_ref=type_ref,
                          effect=merge_effect_summaries(*(each.effect_summary for each in operands)))
 

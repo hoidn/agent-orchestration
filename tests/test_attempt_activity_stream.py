@@ -40,6 +40,21 @@ CODEX = b"".join([*_CODEX_LINES[:2], *(json.dumps(item).encode() + b"\n" for ite
     {"type": "item.completed", "item": {"id": "c-1", "type": "command_execution", "exit_code": 0,
                                         "aggregated_output": "RESULT BODY"}})), *_CODEX_LINES[2:]])
 CAPTURES = {"claude": CLAUDE, "codex": CODEX, "agy": AGY}
+# Failures a stream carries and stderr may not: Claude's `result` with `is_error` (a 403 recorded by the long-horizon
+# probe), `agy`'s refused `result` (agy 1.5.16), and Codex's `error` and `turn.failed` events, in the shapes the reader
+# handles (no Codex failure capture is kept).
+_REFUSED_CLAUDE = json.loads((TESTS.parent / "experiments/long_horizon_tasks/fixtures/"
+                              "passthrough-stopped-UnknownApiError.json").read_text())
+CODEX_FAILURE = "stand-in failure: the usage limit was reached"
+FAILURES = {
+    "claude": (b"".join(json.dumps(event).encode() + b"\n" for event in (
+        _REFUSED_CLAUDE["init"], _REFUSED_CLAUDE["stream_tail"][-1])), _REFUSED_CLAUDE["stream_tail"][-1]["result"]),
+    "codex": (b"".join([*_CODEX_LINES[:2], *(json.dumps(event).encode() + b"\n" for event in (
+        {"type": "error", "message": CODEX_FAILURE},
+        {"type": "turn.failed", "error": {"message": CODEX_FAILURE}}))]), CODEX_FAILURE),
+    "agy": ((TESTS / "fixtures/agy/refused.jsonl").read_bytes(),
+            json.loads((TESTS / "fixtures/agy/refused.jsonl").read_text())["result"]["error"].splitlines()[0]),
+}
 
 
 @pytest.fixture
@@ -156,8 +171,44 @@ def test_a_map_item_s_decoded_text_and_notices_are_labelled_on_the_console(tmp_p
     assert shown and all(line.startswith("r[0] | Tool ") for line in shown)
 
 
+@pytest.mark.parametrize("cli", sorted(FAILURES))
+def test_a_failure_the_stream_reports_reaches_the_console_and_the_activity_file(
+        tmp_path: Path, cleanup, cli: str) -> None:
+    """A call of the bare built-in name (metered, design M1) whose stream reports a failure: one notice naming it."""
+    stream, message = FAILURES[cli]
+    kit = build_kit(tmp_path, (cli,))
+    cleanup(kit)
+    kit.stream("item0", stream)
+    kit.plan({"item0": "replay"})
+    kit.release("item0")
+    console = start_cli(kit, *RUN).communicate(timeout=120)[0]
+    activity = (kit.attempt_dir("item0") / "activity.txt").read_text(encoding="utf-8")
+    shown = message[:60]
+
+    assert (shown in activity, shown in console) == (True, True), (activity, console)
+
+
+_CODEX_FAILURE_EVENTS = {"error": {"type": "error", "message": CODEX_FAILURE},
+                         "turn.failed": {"type": "turn.failed", "error": {"message": CODEX_FAILURE}}}
+
+
+@pytest.mark.parametrize("events", [("error", "turn.failed"), ("error",), ("turn.failed",)],
+                         ids=["both", "error-only", "turn-failed-only"])
+def test_a_codex_failure_is_shown_once_whichever_events_carry_it(tmp_path: Path, cleanup, events) -> None:
+    kit = build_kit(tmp_path, ("codex",))
+    cleanup(kit)
+    kit.stream("item0", b"".join([*_CODEX_LINES[:2], *(
+        json.dumps(_CODEX_FAILURE_EVENTS[name]).encode() + b"\n" for name in events)]))
+    kit.plan({"item0": "replay"})
+    kit.release("item0")
+    console = start_cli(kit, *RUN).communicate(timeout=120)[0]
+    activity = (kit.attempt_dir("item0") / "activity.txt").read_text(encoding="utf-8")
+
+    assert (activity.count(CODEX_FAILURE), console.count(CODEX_FAILURE)) == (1, 1), (activity, console)
+
+
 def test_a_plain_call_has_no_activity_file(tmp_path: Path, cleanup) -> None:
-    kit = build_kit(tmp_path, ("claude",))
+    kit = build_kit(tmp_path, ("claude",), plain=True)
     cleanup(kit)
     kit.plan({"item0": "lines"})
     _finish(kit, start_cli(kit, *RUN), "item0")
@@ -168,7 +219,7 @@ def test_a_plain_call_has_no_activity_file(tmp_path: Path, cleanup) -> None:
 
 @pytest.mark.parametrize("metered", [True, False], ids=["metered", "plain"])
 def test_report_names_the_readable_stream_of_each_call_in_flight(tmp_path: Path, cleanup, metered) -> None:
-    kit = build_kit(tmp_path, ("claude",), metered=metered)
+    kit = build_kit(tmp_path, ("claude",), metered=metered, plain=not metered)
     cleanup(kit)
     kit.stream("item0", CLAUDE)
     kit.plan({"item0": "replay" if metered else "block"})

@@ -51,7 +51,8 @@ The Design Delta family (`workflows/library/lisp_frontend_design_delta/`) is
 deprecated, apart from its reusable library procedures. Do not start new work
 from it, and read
 [Workflow Lisp Runtime-Native Drain Authoring](design/workflow_lisp_runtime_native_drain_authoring.md)
-as a historical checklist for that family's shape. Start current authoring from
+as a historical checklist for that family's shape. Write a new workflow in the
+[default one-file style](#default-style-one-file). Start current authoring from
 [`improve_experiment_proposal.orc`](../workflows/examples/improve_experiment_proposal.orc)
 for a `std/improve` review loop, or the
 [complete lifecycle recipe](#a-complete-235-recipe-compile-run-resume-report-invalidate).
@@ -105,7 +106,12 @@ The server compiles only clean disk-equal opens and saves through the
 production full-Stage-3 path. It provides compiler diagnostics, exact direct
 procedure/workflow call definition, exact authored prompt-application-head
 definition, and exact final unexpanded direct-retained `proc-ref` name
-definition in authored non-generated, non-specialized owners. It also provides
+definition in authored non-generated, non-specialized owners. Go-to-definition
+also answers on a prompt passed to a role or a `Prompt[T]` parameter, a type
+name, a local name and an import; hover shows a name's type, its binding line
+or its `defprompt`; prompt names are coloured through semantic tokens. The
+[setup guide](workflow_lisp_language_server_setup.md#what-go-to-definition-covers)
+lists what each covers and what answers nothing. It also provides
 document symbols for the ten directly authored module, procedure, workflow,
 enum, path, record, union, schema, resource, and transition kinds. Completion
 preserves separate
@@ -121,7 +127,8 @@ reuse of pure-projection exports, one-probe saves with reverse-dependency
 invalidation, structured compiler-initialization failures, and visible ordered
 note/expansion roles. The server writes no workspace files.
 
-Navigation is authored-to-authored and exact-token only. Macro heads remain
+The procedure, workflow, `proc-ref` and in-place prompt rows are
+authored-to-authored and exact-token only. Macro heads remain
 null shape-wide, and macro-consumed, erased, expanded, generated-owner, or
 specialized-owner proc-refs remain null. Existing direct-call behavior is
 unchanged and WCC/generated calls stay excluded. Do not infer broader support
@@ -137,7 +144,7 @@ index-failed entries remain empty, while definition and document symbols
 remain available only from current success. This does not validate a form at
 the cursor or compile the unsaved buffer; treat the incomplete list as
 syntax-head recovery help and save before relying on semantic navigation.
-Unsaved-buffer analysis, multi-diagnostic recovery, hover, broader
+Unsaved-buffer analysis, multi-diagnostic recovery, find-references, broader
 incrementality, type-directed completion, and the other P1–P5 prerequisites
 remain deferred rather than approximated.
 
@@ -401,7 +408,8 @@ The shared authoring surface includes declarations (`defenum`, `defpath`,
 `defproc`, `defun`, bounded deterministic macros, `let*`, strict-`Bool` `if`
 and `cond`, `match`, `loop/recur`, the closed pure operator and list surfaces,
 `call`, `provider-result`, `command-result`, and fully applied `defprompt`
-fragments. Prompt output slots may own one required UTF-8 file alongside the
+fragments, which a procedure can take as a `Prompt[T]` parameter
+([Roles](#roles-bind-a-provider-once)). Prompt output slots may own one required UTF-8 file alongside the
 structured result. See the effect admission limits in Section 2A before using
 any library helper.
 
@@ -595,8 +603,12 @@ not in the historical flat-route workaround catalogue.
 The admitted effects are commands (external tools and certified adapters),
 portable composed providers, procedure/workflow calls and path-mode run
 references. Portable providers admit extern `asset_file`/`input_file` prompts
-and supported `defprompt` slots, including `:path :out`, but no session,
-context binding/capture, managed job or secrets.
+and supported `defprompt` slots, including `:path :out`, but no
+context binding/capture, managed job or secrets. A provider call may start
+from an existing session
+([Provider Calls From An Existing Session](#provider-calls-from-an-existing-session))
+or take its output contract in a second turn of its own session
+([Two-Turn Contract Delivery](#two-turn-contract-delivery)).
 
 Live provider
 supervision/peer groups and bundle-mode `run-ref` are unavailable
@@ -1699,6 +1711,68 @@ the admitted provider subset. The
 preserves the historical context/type contract and its coverage limits;
 its executable route is retired, with no evaluated capture port selected.
 
+### Provider Calls From An Existing Session
+
+A call can start from the conversation of a Claude Code or Codex session you
+name by its id: `:fork-session` forks it, answers your prompt with a typed
+result and leaves the session as it was
+([design](design/provider_call_fork_session.md),
+[providers](../specs/providers.md#provider-calls-from-an-existing-session)).
+Probed against the real CLIs on 2026-11-29; the
+[capability matrix](capability_status_matrix.md) says what ran.
+
+```lisp
+(defworkflow review-in-context ((source_session String) (task String)) -> Review
+  (provider-result providers.review
+    :prompt prompts.review :inputs (task)
+    :fork-session source_session
+    :returns Review))
+```
+
+Bind `providers.review` to `claude_unrestricted_workspace_metered` (or
+`codex_metered`) and pass the session's UUID: `--input source_session=<uuid>`.
+Under plain `claude_metered` the default permission mode can deny the write of
+the result file, and the step fails `provider_result_missing`. A Claude fork
+keeps the source's recorded system prompt. The source is looked up in
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`) before the step
+starts; a missing, malformed or unsupported one refuses before `started`, and
+`resume` continues once it is fixed. A committed fork is reused even after the
+session moved on; to fork its newer state, start a new run or `invalidate` the
+step.
+
+A role made by `bind-proc` over `std/ask`'s `ask` cannot fork: `ask` has no
+session parameter. Write your own wrapper, `ask` plus a `session` parameter;
+each call of a role bound from it is its own step with its own fork:
+
+```lisp
+(defproc ask-in-session :forall (T)
+    ((who Provider) (model String) (session String) (prompt Prompt[T])) -> T
+  (provider-result who :model model :fork-session session :prompt prompt))
+```
+
+`agy` cannot fork. `:continue-session conversation` with `agy_metered` appends
+your prompt and the reply to that conversation, so the step never repeats in a
+run: after a failed or interrupted attempt, `resume` refuses it
+(`lexical_restore_pending_effect_unsafe`); check the conversation and start a
+new run. `invalidate` of the step itself appends once more; `invalidate` of an
+earlier step is refused while the append is committed after it. A second
+`orchestrator run` appends again. An append is refused in a parallel-map worker.
+Run the append from the workspace the conversation was started in. From another
+directory the conversation's earlier paths can pull the model's writes back to
+the first workspace. The step then fails closed with a missing result, and files
+may have been written outside the run's workspace.
+
+- The call runs with the template's flags in the run's workspace, but the copied
+  conversation knows the source's paths: under a template that bypasses
+  permission prompts (`claude_unrestricted_workspace`, the Codex templates) it can
+  edit files outside the workspace.
+- Every call pays for the whole inherited context, and a spend cap is checked
+  before a call, not during it: use a built-in name or its `_metered` twin (not
+  `_plain`) under `--max-cost-usd`, leave at least one long call of headroom, and prefer a short
+  or recently compacted session; a parallel map of forks pays per item.
+- An experiment arm uses these operands only when its plan declares the source
+  sessions and how the arms get equal context.
+
 ### Agent sessions (target 2.38)
 
 Status: allocation, turns, recovery, C8 guards and instance views are implemented.
@@ -2163,7 +2237,10 @@ It has been run with stand-in providers only.
   its calls.
 - **Not covered.** An agent turn is written in place, since `ask` makes fresh
   calls; a phased call and a `request-input` question take a prompt written in
-  place.
+  place. `ask` makes composed calls: a role that forks a session or uses
+  two-turn delivery is bound from your own wrapper, shown in
+  [Provider Calls From An Existing Session](#provider-calls-from-an-existing-session)
+  and [Two-Turn Contract Delivery](#two-turn-contract-delivery).
 
 The rules are the [frontend specification's §8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)
 and [§7.8](design/workflow_lisp_frontend_specification.md#78-procedure-references);
@@ -2241,6 +2318,9 @@ in that client. The [provider contract](../specs/providers.md#evaluated-phased-p
 and [phased design](design/workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration)
 own admission and lifecycle; the [migration plan](plans/2026-10-16-phased-execution-239-plan.md)
 tracks deterministic evidence separately from live-provider qualification.
+Phased delivery needs a template validated for an interactive client. For the
+same split of task and contract on the ordinary session templates, with no
+interactive client, use [Two-Turn Contract Delivery](#two-turn-contract-delivery).
 
 1. Use a checkout containing
    [`tests/fixtures/phased_239/main.orc`](../tests/fixtures/phased_239/main.orc)
@@ -2308,6 +2388,49 @@ session support is insufficient. Missing/malformed capability refuses before
 launch without composed fallback. Agent-valued calls, session/context capture,
 parallel phased workers, supervision/peer groups and confined phased providers
 remain excluded. Historical target-2.23 Q5 fixtures and results remain historical.
+
+### Two-Turn Contract Delivery
+
+To let a model work on the task without the result file's shape in view, and to have a result
+that fails validation corrected in the session that did the work, add `:delivery :two-turn`. Nothing
+else changes, in the source or in `providers.json`:
+
+```lisp
+(fable (provider-result providers.fable :model "claude-fable-5-2" :effort "high" :timeout-sec 2400
+         :delivery :two-turn
+         :prompt (critique :outline s.outline :paper paper :reading reading :rules rules
+                           :out out :round s.round :name "fable")))
+```
+
+The call runs two processes in one session (three if its first result fails validation), under one
+2400-second deadline: the task, then the output contract, then at most one correction quoting the
+validator's message. The template must have session support with a resume command
+(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, their `_metered` and `_plain`
+twins and the built-in `codex` templates), and the call is metered on any of them; any other is refused `provider_two_turn_unsupported` before the step
+starts. The [providers contract](../specs/providers.md#two-turn-contract-delivery) and the
+[design](design/provider_two_turn_contract_delivery.md) own the details.
+
+To write the keyword once per role, carry it in your own role procedure and bind each role with
+`bind-proc` ([Roles](#roles-bind-a-provider-once)); `std/ask` stays composed:
+
+```lisp
+(defproc ask2 :forall (T)
+    ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+  (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
+```
+
+A run interrupted between the launches runs the whole call again on `resume`, task included, over
+files the task may already have edited. A capped parallel map can overshoot its cap by every item
+running at once, each making up to three launches. A task whose work depends on the result's shape
+should say what the result means, or stay composed.
+
+What ran against the real CLIs (2026-11-30, one probe run each; the
+[capability matrix](capability_status_matrix.md) row has the detail): `claude_unrestricted_workspace`
+(Claude Code `2.1.332`), `codex_unrestricted_workspace` (`codex-cli 0.172.0`) and `agy` (`agy
+1.5.20`) each ran the task and contract launches in one session and committed a word only the task
+launch was given. Not run live: the correction launch, a kill between launches, a parallel map, the
+`_metered` and built-in `codex` templates. A call's recorded usage is the whole call: Claude and Codex
+report a resumed launch's session totals, so their last launch is kept; agy's launches are summed.
 
 ## 8A. Bounded Live Provider Supervision
 
@@ -3341,7 +3464,7 @@ What to rely on:
 - **Invalidate.** `invalidate` cancels the whole journal suffix from its
   anchor, across items; a committed run-reference suffix refuses.
 - **Spend cap.** Under `--max-cost-usd` each provider step needs a
-  `<name>_metered` template and a priced model
+  metered template (a built-in name, not `<name>_plain`) and a priced model
   ([metered templates](../specs/providers.md#metered-templates-and-usage));
   every item is checked before it starts, so a batch overshoots the cap by at
   most the metered calls already running.
@@ -3509,7 +3632,7 @@ Before running a new `.orc` workflow, confirm:
 | Types | Every boundary has its actual transportable type; no wrapper is required. Exact `Value` remains opaque. Typed result guidance does not alter validation. |
 | Paths | Path contracts are reusable `defpath` definitions. |
 | Authority | Validated typed values, checked artifacts and the committed memo own runtime meaning; provisional provider files await validation/commit. Reports are views. |
-| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider. Context capture, supervision and peer groups remain unavailable. |
+| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider, and [two-turn delivery](#two-turn-contract-delivery) a template with session support. Context capture, supervision and peer groups remain unavailable. |
 | Commands | Command semantics use `command-result` or certified adapters. |
 | Reports | No markdown report is parsed for semantic state in new high-level code. |
 | Pointers | Pointer files are not treated as artifact values. |
@@ -3518,7 +3641,7 @@ Before running a new `.orc` workflow, confirm:
 | Effects | Provider, command, write, move, ledger, state, and call effects are visible. |
 | Reuse | Durable public run/resume/invocation/publication identity is a `defworkflow`; repeated internal effectful behavior is a `defproc`; pure behavior is a `defun`. |
 | Gates | Gates have been replaced by typed outcomes or transitions where possible. |
-| Prompts | Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
+| Prompts | Prompts are inline `defprompt` declarations and fixed data is literal, unless a reason listed under [Default Style: One File](#default-style-one-file) holds. Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
 | Evaluation | Compile a checked closed program; declared command closures and typed input contracts match the intended execution. |
 | Diagnostics | Errors map back to useful `.orc` source forms. |
 | Metrics | Authored size and brittle-pattern count improve over the YAML baseline. |

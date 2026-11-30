@@ -132,7 +132,8 @@ def _closed_perform_payload(perform, builder):
                 else:
                     raise ValueError("prepared executable command transport part has an unknown kind")
         return
-    allowed = {"prompt_application", "prompt_dependencies", "model", "effort", "timeout_sec", "delivery",
+    allowed = {"prompt_application", "prompt_dependencies", "model", "effort", "timeout_sec", "fork_session",
+        "continue_session", "delivery",
         "session_artifact", "context_expr", "capture_context", "materialization_attempts"}
     if kind == "agent_turn":
         allowed.add("agent_origins")

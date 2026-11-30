@@ -32,8 +32,9 @@ def _local_start(run_root: Path) -> str:
 
 @pytest.fixture
 def held(tmp_path):
-    """A stand-in parallel run of three items whose `item1` prints two lines and waits; released on exit."""
-    kit = build_kit(tmp_path)
+    """A stand-in parallel run of three items whose `item1` prints two lines and waits; released on exit.
+    Bound to `<template>_plain`, so that the printed lines are the call's readable stream."""
+    kit = build_kit(tmp_path, plain=True)
     kit.plan({"item1": "lines"})
     process = start_cli(kit, *RUN)
     try:

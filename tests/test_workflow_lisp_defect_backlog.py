@@ -71,6 +71,10 @@ Rows let-proc-provider-capture (a `let-proc` local calling a reference with a pr
 let-proc-role-capture (the same through a reference over a generic procedure, the role idiom) were found by
 that plan's Task P3. Row role-provider-parameter-shadowed (a role bound from a `Provider` parameter whose name an
 inner `let*` binds again before the call) was found by the review of that plan's documents task.
+Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
+control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
+(bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
+each with a control) by the probe of that class.
 Row D18 (a provider extern used as a value in reached code, design D7 of the staged-authoring design) was listed
 without a program until that plan's Task P1 gave it one and fixed it.
 Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let-pure and D10-rebound-*
@@ -335,6 +339,12 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "E24": ("refused", "path_join_under_type_invalid"),
     "E26": ("refused", "procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
+    "E28": ("ran", 0, 2, 0),
+    "bound-argument-loop-state": ("value", 9),
+    "bound-argument-fn-state": ("value", 9),
+    "bound-argument-macro-loop-state": ("value", 9),
+    "bound-argument-arm-binder": ("crash", "CheckedFormError", "contracts/closed_program/check.py:_Checker._field_type"),
+    "proc-ref-parameter-loop-state": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -526,6 +536,18 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "E26": None,
     "E27": ("ran", 0, 2, 0),
     "E27-plain-resume": ("ran", 0, 2, 0),
+    "E28": ("ran", 2, 1, 0, "invalidate_must_not_repeat_committed"),
+    "E28-invalidate-itself": ("ran", 0, 2, 0),
+    "bound-argument-loop-state": ("value", 2),
+    "bound-argument-loop-state-distinct": ("value", 2),
+    "bound-argument-fn-state": ("value", 2),
+    "bound-argument-fn-state-distinct": ("value", 2),
+    "bound-argument-macro-loop-state": ("value", 1),
+    "bound-argument-macro-loop-state-distinct": ("value", 1),
+    "bound-argument-arm-binder": ("value", 1),
+    "bound-argument-arm-binder-distinct": ("value", 1),
+    "proc-ref-parameter-loop-state": ("value", 2),
+    "proc-ref-parameter-loop-state-distinct": ("value", 2),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -580,6 +602,9 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "E23-local": ("E23-bound",), "E23-input": ("E23-bound",),
     "E24": ("E24-imported", "E24-qualified"),
     "E27": ("E27-plain-resume",),
+    "E28": ("E28-invalidate-itself",),
+    **{row_id: (f"{row_id}-distinct",) for row_id in ("bound-argument-loop-state", "bound-argument-fn-state",
+        "bound-argument-macro-loop-state", "bound-argument-arm-binder", "proc-ref-parameter-loop-state")},
 }
 
 
@@ -729,6 +754,19 @@ E24_VALUE = {"p": "artifacts/work/x.json"}
 E24_LIB = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m/lib) (export P Box mk)\n'
            '  (defpath P :kind relpath :under "artifacts/work" :must-exist false)\n  (defrecord Box (p P))\n'
            '  (defproc mk () -> Box (record Box :p (path/join-under P "x.json"))))\n')
+
+
+BOUND_LOOP = ("(defproc count-from ((n Int) (k Int)) -> Int (loop/recur ((STATE 0)) :max 2 :on-exhausted STATE"
+              " (if (> STATE k) (done STATE) (continue (+ STATE 1)))))")
+BOUND_LOOP_RUN = "((k Int)) -> Int (let* ((f (bind-proc (proc-ref count-from) :n 9))) (f k))"
+BOUND_FN = ("(defproc count-from ((n Int) (k Int)) -> Int (loop/recur :max 2 :state 0 :on-exhausted STATE"
+            " (fn (STATE) (if (> STATE k) (done STATE) (continue (+ STATE 1))))))")
+BOUND_MACRO = ("(defmacro with-state (nm body) (loop/recur ((nm 1)) :max 1 :on-exhausted 0 (done body)))",
+               "(defproc count-from ((n Int) (k Int)) -> Int (with-state STATE STATE))")
+# A loop elsewhere in the body sends the specialization down the route that carries the bound value by name.
+BOUND_ARM = ("(defproc count-from ((n Int) (k Int)) -> Int (+ (loop/recur ((z 0)) :max 1 :on-exhausted 0 (done z))"
+             " (match (variant U A :n 1) ((A STATE) (let* ((m STATE)) m.n)) ((B b) 0))))")
+PROC_REF_LOOP = "(defproc ap ((f ProcRef[Int -> Int]) (v Int)) -> Int (loop/recur ((STATE v)) :max 1 :on-exhausted 0 (done STATE)))"
 
 
 def c1(*definitions: str, head: str) -> dict[str, str]:
@@ -1128,6 +1166,28 @@ ROWS: dict[str, Row] = {
                f'((r (list "a"))) :max 1 :parallel 1 :workspace r {E("p", 1, "Int")})) 1) 1 0)'),
     "E26": row(None, f"() -> Int (apply1 (bind-proc (proc-ref add2) :n {E('e', 1, 'Int')}) 1)", AP,
                "(defproc add2 ((n Int) (x Int)) -> Int (+ n x))"),
+    # The loop state counts 0, 1 and is exhausted at 2; a bound argument of the same name is 9, which the
+    # body and `:on-exhausted` read instead (the body then finishes with 9).
+    "bound-argument-loop-state": row(value(2), BOUND_LOOP_RUN, BOUND_LOOP.replace("STATE", "n"), inputs=("k=7",)),
+    "bound-argument-loop-state-distinct": row(value(2), BOUND_LOOP_RUN, BOUND_LOOP.replace("STATE", "s"),
+                                               inputs=("k=7",)),
+    # The rest of that row's class (2026-11-29): the `:state` form's `(fn (n) ...)`, a loop binder a macro writes,
+    # a `match` arm binder, and a loop state reusing the name of a `ProcRef` parameter.
+    "bound-argument-fn-state": row(value(2), BOUND_LOOP_RUN, BOUND_FN.replace("STATE", "n"), inputs=("k=7",)),
+    "bound-argument-fn-state-distinct": row(value(2), BOUND_LOOP_RUN, BOUND_FN.replace("STATE", "s"),
+                                             inputs=("k=7",)),
+    "bound-argument-macro-loop-state": row(value(1), BOUND_LOOP_RUN,
+                                           *(text.replace("STATE", "n") for text in BOUND_MACRO), inputs=("k=7",)),
+    "bound-argument-macro-loop-state-distinct": row(value(1), BOUND_LOOP_RUN,
+                                                    *(text.replace("STATE", "s") for text in BOUND_MACRO),
+                                                    inputs=("k=7",)),
+    "bound-argument-arm-binder": row(value(1), BOUND_LOOP_RUN, U, BOUND_ARM.replace("STATE", "n"), inputs=("k=7",)),
+    "bound-argument-arm-binder-distinct": row(value(1), BOUND_LOOP_RUN, U, BOUND_ARM.replace("STATE", "s"),
+                                               inputs=("k=7",)),
+    "proc-ref-parameter-loop-state": row(value(2), "() -> Int (ap (proc-ref increment) 2)", INC,
+                                         PROC_REF_LOOP.replace("STATE", "f")),
+    "proc-ref-parameter-loop-state-distinct": row(value(2), "() -> Int (ap (proc-ref increment) 2)", INC,
+                                                  PROC_REF_LOOP.replace("STATE", "g")),
 }
 
 
@@ -1269,9 +1329,17 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
 # is refused; with a plain `resume` in its place (the control) the run recovers with two launches.
 REMEDY_ROWS = {"E27": ("ran", 0, 2, 0), "E27-plain-resume": ("ran", 0, 2, 0)}
 
+# E28 (provider session context plan, Task T7): `invalidate` of a step before a committed `must_not_repeat` command
+# `b` cancels `b`'s commit too, and a plain `resume` then runs `b` again. The control invalidates `b` itself, the
+# explicit consent, after which `b` runs exactly once more. Outcome: the exit code of a refused `invalidate`, else of
+# the `resume`, and how many times `b` ran.
+NEVER_ROWS = {"E28": ("ran", 2, 1, 0, "invalidate_must_not_repeat_committed"), "E28-invalidate-itself": ("ran", 0, 2, 0)}
+NEVER_SOURCE = module(f'() -> Int (let* ((a {E("a", 1, "Int")}) '
+                      '(b (command-result once :argv ("python" "c.py" "b" "2") :returns Int))) (+ a b))')
+
 WANTED = {**{name: entry.wanted for name, entry in ROWS.items()},
           **{name: wanted for name, (wanted, _body) in A2_ROWS.items()},
-          **{name: entry.wanted for name, entry in PROVIDER_ROWS.items()}, **REMEDY_ROWS}
+          **{name: entry.wanted for name, entry in PROVIDER_ROWS.items()}, **REMEDY_ROWS, **NEVER_ROWS}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1375,6 +1443,29 @@ def observe_printed_remedy(row_id: str, root: Path) -> tuple[tuple, str]:
     return _ran(done, prompt_file_fixture._launches(root), 0), refused_resume.stderr + done.stderr
 
 
+def _cli(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", "-m", "orchestrator", *argv], cwd=root, env=_env(),
+                          capture_output=True, text=True, check=False)
+
+
+def observe_invalidated_never(row_id: str, root: Path) -> tuple[tuple, str]:
+    """E28: run, `invalidate` the first step (the control: `b` itself), then a plain `resume`."""
+    _install(root, {"m.orc": NEVER_SOURCE})
+    command = {"stable_command": ["python", "c.py"], "closure": ["c.py"]}
+    (root / "commands.json").write_text(json.dumps({"c": command, "once": {**command, "must_not_repeat": True}}),
+                                        encoding="utf-8")
+    ran = _cli(root, "run", "m.orc", "--entry-workflow", "m::run", "--source-root", ".",
+               "--command-boundaries-file", "commands.json")
+    (run_root,) = (root / ".orchestrate" / "runs").iterdir()
+    rows = [json.loads(line) for line in (run_root / "memo.jsonl").read_text(encoding="utf-8").splitlines()]
+    a, b = [row["identity"] for row in rows if row["record"] == "committed"]
+    invalidated = _cli(root, "invalidate", run_root.name, b if row_id == "E28-invalidate-itself" else a)
+    resumed = _cli(root, "resume", run_root.name)
+    done = invalidated if invalidated.returncode else resumed
+    runs_of_b = (root / "log.txt").read_text(encoding="utf-8").split().count("b")
+    return _ran(done, runs_of_b, 0), ran.stderr + invalidated.stderr + resumed.stderr
+
+
 ROUTE = ("The route for a changed frozen fact is an amendment with a reason that names the date of the row in the "
          "plan's ledger recording it. AMENDED, `row id: (new signature, reason)`: for a known row whose defect stayed "
          "while its key moved, it may change the function of a crash or traceback of the same exception class (a "
@@ -1425,6 +1516,11 @@ def test_provider_row(row_id, tmp_path):
 @pytest.mark.parametrize("row_id", sorted(REMEDY_ROWS))
 def test_printed_remedy_row(row_id, tmp_path):
     settle(row_id, *observe_printed_remedy(row_id, tmp_path))
+
+
+@pytest.mark.parametrize("row_id", sorted(NEVER_ROWS))
+def test_invalidated_never_repeat_row(row_id, tmp_path):
+    settle(row_id, *observe_invalidated_never(row_id, tmp_path))
 
 
 def test_known_list_only_shrinks():
