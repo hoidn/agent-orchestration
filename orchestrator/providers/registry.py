@@ -109,10 +109,12 @@ AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"
 
 
 def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
-    """`<name>_metered` for each plain built-in `claude`/`codex`/`agy` template: the same call, printing transport JSON.
+    """`<name>_metered` and `<name>_plain` for each plain built-in `claude`/`codex`/`agy` template.
 
-    The plain command gains its CLI's structured-output flags and `command_metadata_mode`, so the
-    attempt's `usage.json` reports tokens; everything else is the original template's.
+    `<name>_metered` is the same call printing transport JSON: the plain command gains its CLI's structured-output
+    flags and `command_metadata_mode`, so the attempt's `usage.json` reports tokens; everything else is the original
+    template's. `<name>_plain` is the original template under another name, which `ProviderRegistry.plain_call` does
+    not redirect: the explicit unmetered call.
     """
     metered = {}
     for name, template in builtins.items():
@@ -125,6 +127,7 @@ def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, Provid
         command = [*template.command[:at], *flags, *template.command[at:]]
         metered[f"{name}_metered"] = replace(template, name=f"{name}_metered", command=command,
                                              command_metadata_mode=mode)
+        metered[f"{name}_plain"] = replace(template, name=f"{name}_plain")
     return metered
 
 
@@ -500,6 +503,13 @@ class ProviderRegistry:
         """
         # Check workflow providers first, then built-in
         return self._providers.get(name) or self._builtin_providers.get(name)
+
+    def plain_call(self, name: str) -> Optional[ProviderTemplate]:
+        """The template a call of `name` without a provider session launches (design M1): a built-in's
+        `<name>_metered` twin when it has one, so the call records usage; otherwise what `get` returns. A template
+        registered under a built-in's name is used as registered."""
+        twin = None if name in self._providers else self._builtin_providers.get(f"{name}_metered")
+        return twin or self.get(name)
 
     def exists(self, name: str) -> bool:
         """

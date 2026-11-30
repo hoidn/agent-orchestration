@@ -10,8 +10,8 @@ from real runs on containers. It also showed that Harbor's teardown and its regr
 `localhost/...`. M4's loopback registry was built against that, reviewed and replaced: on the coordinator's
 ruling the images are named `mle-bench.invalid/<name>@sha256:<store digest>` (M4's first form, a local image by
 digest), which the teardown leaves, and the wrapper refuses a `localhost/...` image. A trial, a regrade run as the
-launcher runs it and a further trial ran on the same images (the second ledger row of 2026-11-26; the name form is
-not reviewed yet). Task 9 is built and its zero-spend rehearsal ran to its end on containers on 2026-11-26 (both stages ended with the schedule done; ledger row of 2026-11-29); it is not reviewed. Tasks 10 to 16 are not built (Task 10a's download script is built and reviewed).
+launcher runs it and a further trial ran on the same images (the second ledger row of 2026-11-26; the name form
+was reviewed, ready to merge, in the row after it). Task 9 is built and its zero-spend rehearsal ran to its end on containers on 2026-11-26 (both stages ended with the schedule done; ledger row of 2026-11-29); its review's findings are applied and the re-check found it ready, and it merged on 2026-11-29 with the 16 GB revision (the GPU class is the machine's RTX 5080 with 16 GB; rulings R-a to R-i; last ledger row). Tasks 10 to 16 are not built (Task 10a's download script is built and reviewed).
 Nothing is spent. This page turns steps 10 to 12 of
 [roadmap Phase 5b](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#phase-5b-long-horizon-task-family-and-staged-seed)
 into a plan: a second long-horizon task family built from single MLE-bench competitions (owner

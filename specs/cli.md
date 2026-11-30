@@ -244,7 +244,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
   - Optional/post-MVP: `orchestrate run-step <step_name> --workflow <workflow.orc>`, `orchestrate watch <workflow.orc>`
 
 - Debugging and recovery flags
-  - `--debug`, `--stream-output`, `--progress` (post-MVP), `--trace` (post-MVP), `--dry-run`
+  - `--debug`, `--progress` (post-MVP), `--trace` (post-MVP), `--dry-run`; `--stream-output` is accepted and changes nothing (provider output streams by default; see [Evaluated execution](#evaluated-execution-target-235))
   - Historical flat observability flags (not read by evaluated execution): `--step-summaries`, `--summary-mode async|sync`, `--summary-provider <name>`, `--summary-timeout-sec <n>`, `--summary-max-input-chars <n>`, `--summary-profile basic|phase-performance`, `--live-agent-notes`, `--live-agent-note-provider <name>`, `--live-agent-note-interval-sec <n>`, `--live-agent-note-timeout-sec <n>`, `--live-agent-note-max-tail-chars <n>`
     - `--summary-profile phase-performance` enables advisory provider-step and phase-boundary summaries with performance judgments. It implies step summaries if `--step-summaries` was not otherwise provided.
     - `--live-agent-notes` enables advisory live notes from bounded tmux pane tails, using `claude_haiku_summary` by default. Provider-session transport may be used as a fallback when tmux pane capture is unavailable. It implies step summaries if `--step-summaries` was not otherwise provided.
@@ -483,8 +483,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   or run-reference effect (an agent turn: where a new attempt would be
   allocated, so a completed pending turn is still recovered), the run stops
   with `spend_cap_unmetered` when that call cannot be metered: its template
-  reports no usage (a built-in plain template; bind `<name>_metered`; an agent
-  turn or a `:delivery :two-turn` call is judged by the template's session
+  reports no usage (`<name>_plain`, `gemini`, an OMP template or a workflow-registered template; bind the
+  built-in name; an agent turn or a `:delivery :two-turn` call is judged by the template's session
   commands, which it launches), it is a
   phased provider step, its model (the step's `:model` or the template
   default) has no complete rates in the packaged price table, or it is a run
@@ -949,7 +949,7 @@ the `resume` command.
 | `resume_request_missing` | that the run has no rebuild recipe | none |
 | `resume_attempt_process_alive` | each unfinished attempt with the process ids still running under it; or that this platform cannot show which processes are running | `kill PIDS` (every pid named), then `resume`, which starts the next attempt, or after `invalidate` the same `invalidate` command; where the platform cannot show the processes, a fresh `run` |
 | `spend_cap_reached` | the spent and cap amounts (USD), and that no provider call started | `resume` with `--max-cost-usd` at twice the larger of the two; `resume` without a cap when both are 0 |
-| `spend_cap_unmetered` | why the next call cannot be metered (its template, phased step, unpriced model or run reference), or how many earlier provider attempts were cut off or have no complete priced usage (the first by attempt directory); then `cause <code>` and its fix: `template_unmetered` (bind the step to its `<name>_metered` template and start a new run with the cap), `model_unpriced` (an alias or missing model: set the step's `:model` to a model id the price table prices and start a new run with the cap), `step_uncapped` (a run reference or phased provider step cannot run under a cap), `attempt_unmetered` (an earlier attempt was cut off or has no complete priced usage) | `resume` without a cap |
+| `spend_cap_unmetered` | why the next call cannot be metered (its template, phased step, unpriced model or run reference), or how many earlier provider attempts were cut off or have no complete priced usage (the first by attempt directory); then `cause <code>` and its fix: `template_unmetered` (bind the built-in name and start a new run with the cap), `model_unpriced` (an alias or missing model: set the step's `:model` to a model id the price table prices and start a new run with the cap), `step_uncapped` (a run reference or phased provider step cannot run under a cap), `attempt_unmetered` (an earlier attempt was cut off or has no complete priced usage) | `resume` without a cap |
 | `provider_timeout_nonpositive` | the refused step and that it launched nothing; when the value depends on earlier steps' results, a supposition, not a statement: if it comes from the result of one of them (at most three named in journal order, else the first and "or a later step"; when the journal cannot be read, that their order is not known), correct what that step reads, then invalidate it and resume, since a value's dependencies also hold steps sequenced before it, such as a serial map's earlier items; then, and alone when it has no such dependency, that a value reaching the step through an input, its `:default` included, continues in a new run with it corrected, and one written at or before the step in the source and not an input's default after editing it, through the plan `resume` then prints (no plain `resume` alone is offered: it would reach the same value) | for a supposed result: `invalidate RUN_ID 'IDENTITY'` for each step named, then `resume`; a fresh `run` repeating the recorded inputs, to correct before running; none for the edit, whose `resume` prints `resume --accept-changes=TOKEN` |
 
 | Code | Raised by | Exit | Effect on evidence |
@@ -1216,7 +1216,7 @@ behavior and any evidence that public execution legitimately wrote.
 ```bash
 # Debug and observability
 --debug                 # Enable debug logging
---stream-output         # Stream provider stdout/stderr live without full debug side effects
+--stream-output         # Accepted, hidden from help; no effect (provider output streams by default; --quiet stops it)
 --progress              # Show real-time progress (post-MVP)
 --trace                 # Include trace IDs in logs (post-MVP)
 --dry-run               # Validate without execution

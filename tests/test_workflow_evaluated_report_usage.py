@@ -1,7 +1,7 @@
 """`orchestrator report` shows tokens and cost per provider step and for the run, read from `usage.json`.
 
-Runs go through `orchestrator run` with the metering tests' stand-in CLIs: a `<name>_metered` template
-reports fixed usage, a plain template records `unknown`. No provider is called.
+Runs go through `orchestrator run` with the metering tests' stand-in CLIs: a built-in name or its `<name>_metered`
+twin reports fixed usage, a `<name>_plain` template records `unknown`. No provider is called.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ STEPS = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
       second)))'''
 TOKENS = CLAUDE_USAGE["rows"][0]["tokens"]
 ONE_CALL = priced(CLAUDE_USAGE["rows"], load_price_table())     # the ordinary price, not the CLI's 0.25
+HAIKU = {"served": ["claude-haiku-5-5"], "requested": ["claude-haiku-5-5"]}
 
 
 def _steps_workspace(tmp_path: Path, first: str, second: str, model: str = "claude-haiku-5-5",
@@ -65,7 +66,7 @@ def test_report_shows_tokens_per_provider_step_and_a_run_total(tmp_path):
     assert _run(root).returncode == 0
     report = _report(root)
     step = {"tokens": TOKENS, "cost_usd": pytest.approx(ONE_CALL), "attempts": 1, "unknown_attempts": 0,
-            "partial": False, "upper_bound": False}
+            "partial": False, "upper_bound": False, "models": HAIKU}
     usage = _usage_by_step(report)
     assert (usage[FIRST], usage[SECOND]) == (step, step)
     total = report["run"]["usage"]
@@ -79,11 +80,12 @@ def test_report_shows_tokens_per_provider_step_and_a_run_total(tmp_path):
 
 
 def test_unmetered_step_shows_unknown_and_marks_the_total_partial(tmp_path):
-    root = _steps_workspace(tmp_path, "claude_metered", "claude")
+    root = _steps_workspace(tmp_path, "claude_metered", "claude_plain")
     assert _run(root).returncode == 0
     report = _report(root)
     assert _usage_by_step(report)[SECOND] == {"tokens": None, "cost_usd": None, "attempts": 1,
-                                              "unknown_attempts": 1, "partial": True, "upper_bound": False}
+                                              "unknown_attempts": 1, "partial": True,
+                                              "upper_bound": False, "models": {"served": [], "requested": ["claude-haiku-5-5"]}}
     total = report["run"]["usage"]
     assert (total["tokens"], total["cost_usd"], total["unknown_attempts"], total["partial"]) == (
         TOKENS, pytest.approx(ONE_CALL), 1, True)
@@ -114,7 +116,7 @@ def test_retried_step_sums_every_attempt(tmp_path):
     assert len(_attempts(root)) == 2
     (usage,) = _usage_by_step(_report(root)).values()
     assert usage == {"tokens": _times(TOKENS, 2), "cost_usd": pytest.approx(2 * ONE_CALL), "attempts": 2,
-                     "unknown_attempts": 0, "partial": False, "upper_bound": False}
+                     "unknown_attempts": 0, "partial": False, "upper_bound": False, "models": HAIKU}
 
 
 def test_unpriced_model_shows_tokens_and_no_cost(tmp_path):
@@ -231,3 +233,20 @@ def test_agent_turn_steps_carry_usage(tmp_path, monkeypatch):
     turns = [step["usage"] for step in json.loads(report.stdout)["steps"] if step["kind"] == "agent_turn"]
     # The shims print transport without usage counters: every turn attempt is unknown, none zero.
     assert (len(turns), {(usage["tokens"], usage["unknown_attempts"]) for usage in turns}) == (4, {(None, 1)})
+
+
+def _served_by_another_model(tmp_path: Path) -> Path:
+    """A run whose one call asks for `claude-sonnet-5-5`; the stand-in Claude answers as `claude-haiku-5-5`."""
+    root = _workspace(tmp_path / "w", "claude", "claude-sonnet-5-5")
+    assert _run_one(root).returncode == 0
+    return root
+
+
+def test_report_json_names_the_served_and_the_requested_model(tmp_path):
+    (usage,) = _usage_by_step(_report(_served_by_another_model(tmp_path))).values()
+    assert usage["models"] == {"served": ["claude-haiku-5-5"], "requested": ["claude-sonnet-5-5"]}
+
+
+def test_report_text_names_the_requested_model_beside_the_one_that_answered(tmp_path):
+    markdown = _report(_served_by_another_model(tmp_path), fmt="md")
+    assert markdown.count("- model: `claude-haiku-5-5 (requested claude-sonnet-5-5)`") == 2     # the step and the run

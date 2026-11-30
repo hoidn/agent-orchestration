@@ -87,8 +87,12 @@ and [CLI](../specs/cli.md#evaluated-execution-target-235).
 1) Build and bind, with no lock: build the closed program from source, roots, entry and
    the four manifests (publishing the same build directory `compile` writes under
    .orchestrate/build/<key>/), then bind the typed inputs (--input / --input-file).
-   --dry-run returns here: exit 0, no lock, no run root (exit 2 on a compile or binding
-   error)
+   A manifest flag that is absent takes commands.json, providers.json or prompts.json
+   beside the source, inputs.json is the input file when no input flag is given, and a
+   module that exports one workflow needs no --entry-workflow. Before any call, a
+   missing prompt file or unknown provider template refuses (exit 2, no run root).
+   --dry-run returns here: exit 0, no lock, no run root (exit 2 on a compile, binding
+   or extern-target error)
 2) Take the workspace lock, then the run writer lock; publish run authority durably
    before any effect, in this order: empty memo.jsonl, closed_program.json, run.json
    (program/input digests, bound inputs, representation, pinned interpreters, the
@@ -114,8 +118,12 @@ and [CLI](../specs/cli.md#evaluated-execution-target-235).
 - `memo.jsonl`: append-only journal of `started`, `committed`, `failed`, `settled`,
   `invalidated`, `suspended` and `terminal` rows (authority)
 - `effects/<sha256(identity)>/attempt-N/`: `result.json`, `stdout.txt`, `stderr.txt`,
-  `prompt.txt` (provider), `inputs.json` (typed external document); a run-reference
-  attempt holds only `result.json`
+  `prompt.txt` (provider), `activity.txt` (the readable stream of a call whose stdout
+  is a Claude, Codex or `agy` transport), `inputs.json` (typed external document); a
+  run-reference attempt holds only `result.json`. `stdout.txt`, `stderr.txt` and
+  `activity.txt` exist from launch and grow while the call runs
+  ([attempt directories](../specs/state.md#attempt-directories);
+  [watch a running run](workflow_monitoring.md#watch-a-running-run))
 - `state.json`: derived view, replaced after every synchronized row; never authority
 - `run.lock`, `run-ref-attempts.jsonl` (coordinator ledger)
 - `.orchestrate/build/<key>/manifest.json`: build metadata, not a resume recipe
@@ -132,8 +140,9 @@ can say `interrupted` after external host settlement, because settlement never
 executes continuation; otherwise readers reconstruct it from writer absence. Effect rows,
 keyed by identity in order of first `started`, are `running`, `completed`,
 `settling` (coordinator between `committed` and `settled`), `suspended`, `failed` or
-`invalidated`; `current_step` is the effect in flight, `workflow_outputs` the
-terminal value. A failed attempt is retried on the next resume with the next
+`invalidated`; `current_step` is the most recent start (every row `running`,
+`settling` or `suspended` is in flight, and `report` lists them all),
+`workflow_outputs` the terminal value. A failed attempt is retried on the next resume with the next
 ordinal, never by rewriting the old one.
 
 ### Resume
@@ -160,7 +169,9 @@ a run with the release tagged `v0.2.1`, or start a new run from
    binding publish nothing
 4) Load the stored artifact and pins (`interpreter_changed` is a warning; a missing pin
    refuses); read the complete memo prefix, ignoring a torn tail
-5) Replay the committed prefix in journal order, checking each resolved input
+5) Refuse `resume_attempt_process_alive` while a live process carries the result locator
+   of a pending attempt ([Interrupt a run](#interrupt-a-run)). Then replay the committed
+   prefix in journal order, checking each resolved input
    (`effect_input_diverged` at the first divergence; for a committed step it prints the plan,
    as in 3) before any launch, reconciliation or tail repair; a completed terminal that
    replay reaches returns without writing. With `--accept-changes=plan-TOKEN` steps 3 and 5
@@ -181,6 +192,46 @@ says that the change may be, or is, in force and that nothing was
 dispatched; `report --run-id RUN_ID` lists the run's programs and `resume`
 continues under the one in force.
 
+### Interrupt a run
+
+Each provider call and command runs in a process group of its own. Ctrl-C
+(SIGINT), SIGTERM or SIGHUP to a running `run` or `resume` ends every running
+call's process group, prints one `resume` line and an `ended interrupted`
+line, and exits `130` for SIGINT (`143` for SIGTERM, `129` for SIGHUP),
+without a traceback. The interrupted attempts stay pending and no terminal is
+recorded: readers show the run `interrupted`, and `resume` starts the next
+attempt of each. A second signal changes nothing; a third kills the calls'
+groups and exits at once. From a stand-in run of a two-item parallel map
+interrupted with Ctrl-C (exit status 130):
+
+```text
+run     20261130T085217Z-z0bs0p  /tmp/demo/ws/.orchestrate/runs/20261130T085217Z-z0bs0p
+start   workflow:main::run / reports / body / par-map:r[0] / then / #1  attempt 1
+start   workflow:main::run / reports / body / par-map:r[1] / else / else / #1  attempt 1
+resume  cd /tmp/demo/ws && orchestrator resume 20261130T085217Z-z0bs0p
+ended   interrupted  0:00:03  /tmp/demo/ws/.orchestrate/runs/20261130T085217Z-z0bs0p
+```
+
+A run that could not end its calls (killed with SIGKILL, for example) can
+leave a call running. `resume` then refuses
+to start a second attempt beside it, names the process ids and prints the
+command that stops them; it writes nothing and stops nothing itself:
+
+```text
+[resume_attempt_process_alive] a process of an unfinished attempt is still running; its next attempt is not started beside it: workflow:main::run / reports / body / par-map:r[0] / then / #1 attempt 1 (pids 2728043)
+step workflow:main::run / reports / body / par-map:r[0] / then / #1 attempt 1: processes 2728043 are still running
+stop them, then resume, which starts the next attempt:
+    cd /tmp/demo/ws && kill 2728043
+    cd /tmp/demo/ws && orchestrator resume 20261130T085222Z-w8bjs9
+```
+
+Run the two commands; `resume` then starts attempt 2. `invalidate` refuses
+the same way beside a pending attempt of the range it would retire. A pending
+phased provider attempt is not refused by `resume`: its own cleanup ends its
+terminal's processes first. A process that cleared its environment is outside
+the check. Rules: [CLI diagnostics](../specs/cli.md#diagnostics), resume
+preflight step 10, and [providers](../specs/providers.md), Timeouts.
+
 ### Invalidation
 
 `orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]` takes the writer
@@ -189,8 +240,11 @@ order, and appends one synchronized `invalidated` row (`from_commit` is the
 commit's byte offset); the next resume runs those effects again as new
 attempts, earlier commits stay. It never resumes, forces, cascades by value
 dependence or bypasses C4; a suffix containing a committed coordinator is
-refused whole; a chosen identity without an active commit refuses
-`invalidate_not_committed`.
+refused whole, and so is one holding another committed step that must not
+repeat (a `must_not_repeat` command, a `:continue-session` call;
+`invalidate_must_not_repeat_committed`), while invalidating such a step
+itself is the consent to run it once more ([CLI](../specs/cli.md)); a chosen
+identity without an active commit refuses `invalidate_not_committed`.
 
 ### Edit a prompt and continue
 
@@ -486,8 +540,12 @@ watchdog probe and the usage-limit watcher share one read-only projection,
 reconstructs the view from header, program and memo when `state.json` is
 missing, stale or unparseable. Readers never append, repair or rebuild; a
 preview or an explicit output of a reader is the reader's file, not a
-mutation of the observed run. `monitor --once --dry-run` reads and
-classifies; it is not an installed service and sends nothing.
+mutation of the observed run. `report` and the dashboard read the view
+described (each reached row gains `call`, from which its label is built); how
+to use them on a live run is in
+[Watch a running run](workflow_monitoring.md#watch-a-running-run).
+`monitor --once --dry-run` reads and classifies; it is not an installed
+service and sends nothing.
 
 The shared watchdog probe remains a reader. The watchdog workflow's executable
 route is retired; keeping its probe does not preserve that runtime.

@@ -491,6 +491,20 @@ class TestProviderExecutor:
         assert "Test prompt content" in command_str
         assert "test-model" in command_str
 
+    def _prepared(self, name: str):
+        invocation, error = self.executor.prepare_invocation(name, ProviderParams(params={"model": "m"}), {}, "p")
+        assert error is None
+        return invocation.command, invocation.metadata_mode
+
+    @pytest.mark.parametrize("name", ["claude", "codex", "agy"])
+    def test_a_builtin_plain_name_prepares_its_metered_command(self, name):
+        """Design M1: a call without a session launches the built-in's `<name>_metered` twin."""
+        assert self._prepared(name) == self._prepared(f"{name}_metered")
+
+    def test_a_template_registered_under_a_builtin_name_is_launched_as_registered(self):
+        self.registry.register(ProviderTemplate(name="claude", command=["tool", "${PROMPT}"]))
+        assert self._prepared("claude") == (["tool", "p"], None)
+
     def test_at9_stdin_mode_execution(self):
         """AT-9: Provider with stdin mode receives prompt via stdin."""
         params = ProviderParams(
@@ -620,7 +634,7 @@ class TestProviderExecutor:
 
     def test_runtime_delivery_policy_never_enters_native_params_or_argv(self):
         invocation, error = self.executor.prepare_invocation(
-            "codex",
+            "codex_plain",
             ProviderParams(),
             {},
             "prompt",

@@ -12,7 +12,7 @@ known navigation failures remain represented in its verification population.
 Header refusal or successful source selection does not waive those failures.
 
 - **Status:** current tooling contract through L0–L5; L6 remains an unselected
-  accepted utility design. Hover is designed and not built ([Hover](#hover)).
+  accepted utility design. Hover is built (H1, H2; [Hover](#hover)).
 - **Kind:** feature / developer tooling architecture decision
 - **Owner:** Workflow Lisp frontend (tooling consumer)
 - **Related docs / plans:**
@@ -87,7 +87,7 @@ unexpanded direct-retained `proc-ref` name tokens in authored non-generated,
 non-specialized owners.
 Capabilities P1, P2, P4 and P5 (multi-diagnostic error recovery, as-you-type
 checking, and incrementality) remain wholly deferred. Hover, with a narrowed
-P3, is designed and not built ([Hover](#hover)).
+P3, is built ([Hover](#hover)).
 
 ## L4 Shipped Amendment: Current Diagnostics And Compile Progress
 
@@ -411,7 +411,8 @@ Non-Goals (intentionally excluded from v1):
   publishes what the pipeline produces — usually one blocking diagnostic —
   and states so in its documentation.
 - **Rename, formatting, code actions, semantic tokens other than those for
-  prompts** (navigation index table below).
+  prompts** (navigation index table below; tokens for the other names are
+  designed and not built: [Highlighting](#highlighting)).
 - **Non-default editor lint/lowering configuration.** V1 fixes both values to
   unchanged `run --dry-run` production defaults; a shared CLI/workspace
   configuration surface is a separate design.
@@ -420,6 +421,8 @@ Non-Goals (intentionally excluded from v1):
   a null `entry_workflow`.
 - **A syntax-highlighting grammar** (TextMate/tree-sitter). Independent
   deliverable; usually wanted alongside an LSP but architecturally separate.
+  A generated Vim syntax file is designed and not built
+  ([Highlighting](#highlighting)).
 - **Editor extension packaging** (VS Code marketplace etc.). v1 documents
   generic client configuration; packaging is an open question.
 - **Multi-root workspaces and per-root caches.** V1 accepts exactly one
@@ -907,7 +910,7 @@ categories:
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
 | document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
 | completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
-| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current |
+| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current. The other names: [Highlighting](#highlighting) |
 | go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
 | go-to-definition | a compiler-kept `(type_name, span)` (parameters, results, prompt slots, record and union fields, `record`/`variant`/`:returns` in typed bodies) joined to its identifier, resolved by `linked_module_type_environment` to a type holding exactly one record, union, enum or path definition | that definition's span |
 | go-to-definition | a free `NameExpr` (or the root of a dotted access) in the scope of an authored parameter (a `let-proc` local's own included) or of a `let*`, `list/map`, `list/map-effect`, `loop/recur` (body and `:on-exhausted`, specification §13; the `:state` form's binder is its `(fn (name) …)`) or `match` binder, the scope taken from `expression_traversal.map_expr` and the binder joined by the form's span to its original binding name; a `let-proc` capture is not covered | the binding name |
@@ -1009,7 +1012,7 @@ The LSP neither parses the head nor approximates it with the whole-form span.
 
 ### Hover
 
-**Status: designed 2026-11-29, not built** (owner request "implement hover";
+**Status: designed 2026-11-29; H1 and H2 built 2026-11-29, H3 not selected** (owner request "implement hover";
 Neovim's `K` sends `textDocument/hover`). Slices, tasks and measurements are
 in the [plan](../plans/2026-11-29-lsp-hover-plan.md); the
 [capability matrix](../capability_status_matrix.md) says what is served. This
@@ -1074,6 +1077,20 @@ A type is shown only for the text the compiler typed:
 4. A node made by a macro expansion has no row, so text inside an expansion
    has no type.
 
+As built (2026-11-29), three refinements keep these rules from showing a
+wrong fact: a name node at a list's span is one the compiler made for the
+form (inside `list/map` a call is lowered to a generated argument name at the
+call's span), so it labels nothing; a type whose rendering holds a generated
+name (a `loop/recur` `:state` record) is not shown; a `done` or `continue`
+form has no type. A binding name answers with the type its name has at every
+use (the local-name links reversed), and an extern name with its binding.
+`recurse` is not the only typing path: record and variant field values and
+two other forms in `typecheck_dispatch`, and the operands `provider-result`
+types itself, call the typecheck directly and record nothing, so a field
+access written as a `record` field value shows only its root's type (the
+plan's known gap). Recording there too is a second recording point, which
+this design does not take.
+
 Rejected: types of `let*` bindings kept on the binding form (names only, and
 one change per binding form instead of one recording point); typechecking
 again on request (a second compile path); reading types off signatures in the
@@ -1096,9 +1113,162 @@ removed; `text` for decoded prompt text and compiler-rendered signatures).
 Everything authored sits in a fenced block or a code span whose delimiter is
 longer than any backtick run inside it, so nothing is escaped and prompt text
 is never read as Markdown. A block holds at most 12 lines and 800 characters;
-what is cut is replaced by a last line `… (+N lines)`. Lines are not cut at a
-column: the hover float wraps. A client that asks for plain text gets the
+what is cut is replaced by a last line `… (+N lines)`. A line is cut at a
+column only when it alone passes 800 characters (one long template line); it
+then ends in `…`. Otherwise the hover float wraps. A client that asks for plain text gets the
 same Markdown.
+
+### Highlighting
+
+**Status: designed 2026-11-30; the lexical layer (S1) and names (S2) built
+2026-11-30, the later slice (S3) not selected** (owner request: colour the
+whole language, not only prompts). Slices, tasks, measurements and the owner's
+editor lines are in the
+[plan](../plans/2026-11-30-lsp-whole-language-highlighting-plan.md); setup in
+the [setup guide](../workflow_lisp_language_server_setup.md#highlighting).
+
+An `.orc` file is coloured by two layers, each with its own kind of fact.
+
+| | Lexical layer | Semantic layer |
+| --- | --- | --- |
+| Knows | a token's spelling, whether it heads a list, the compiler's form registry | what a name is: the compiler's facts of the current compile |
+| Colours | comments, strings, escapes, placeholders, numbers, booleans, keyword operands, registered form heads by kind, two spelling conventions | names: definitions, calls, types, parameters, local names, externs, modules, prompts |
+| Present | always, at once, in a file that does not parse and in unsaved text | after a compile of saved text succeeds; kept by the editor, moved with the text, while the buffer is edited |
+| Delivered | a Vim syntax file in this repository, generated | `textDocument/semanticTokens/full` |
+
+The semantic layer sends no token for anything the lexical layer owns, so a
+form head, a literal or a keyword has one colour in every state of the file.
+Where both speak about one token (a type name, a binder spelled like a form
+head) the semantic token is drawn over the lexical colour.
+
+**Lexical layer.** One generated file, `editors/nvim/syntax/orc.vim`, for the
+filetype `orc`. `orchestrator/lsp/vim_syntax.py` renders it from
+`form_registry` (`python -m orchestrator.lsp.vim_syntax` prints it); a test
+fails when the committed file differs from the rendering by one byte, so a
+form added to the registry cannot be missing from the file. It is not package
+data and the server does not read it. Rules:
+
+| Group | Matches | Default link |
+| --- | --- | --- |
+| `orcDefine` | a head of registry kind `top_level_definition` (`defworkflow`, `defrecord`, `import`, …) | `Define` |
+| `orcSpecial` | a head of kind `core_special` without the `pure_expression_core` tag (`let*`, `if`, `match`, `bind-proc`, …) | `Statement` |
+| `orcBuiltin` | a head of kind `core_special` with that tag (`list/take`, `=`, `string/concat`, …) | `Function` |
+| `orcEffect` | a head of kind `core_effect` (`provider-result`, `command-result`, `request-input`, `agent`, `run-ref`, `list/map-effect`, the two live-provider forms) | `Exception` |
+| `orcMacro` | a head of kind `stdlib_extension` (`review-revise-loop`) | `Macro` |
+| `orcKeyword` | a keyword atom (`:who`, `:fills`, `:text`) | `PreProc` (out of the effect colour's family) |
+| `orcString`, `orcEscape`, `orcPlaceholder` | a string to its closing quote or the end of the line; the reader's four escapes; `{name}` inside a string, not after `{` | `String`, `SpecialChar`, `Special` |
+| `orcNumber`, `orcBoolean`, `orcComment` | as the reader reads them | `Number`, `Boolean`, `Comment` |
+| `orcParen` | `(` and `)`; `(` leads to the head groups | none: the normal text colour |
+| `orcType`, `orcConstant` | by spelling only: an atom that starts with a capital letter (with its brackets, `List[String]`); an atom of two or more capitals, digits and `_` | `Type`, `Constant` |
+
+A head is a registered name directly after `(` and before a delimiter, matched as a `contained` keyword that only the `(` rule's `nextgroup` reaches (the syntax's `iskeyword` is the atom characters), so a head costs one table lookup:
+`:max` and an argument named `max` are not heads. Every rule is line-local.
+The reader refuses a string that holds a line break, so an unclosed quote
+costs one line and an unbalanced parenthesis costs nothing. The two spelling
+rows are guesses and are named so; every other row is the reader's or the
+registry's own classification. Not coloured: retired heads (the compiler's
+diagnostic says so), compiler-private heads (`__…__`, `phase-target`), `->`,
+and any name the registry does not hold.
+
+**Semantic layer.** One more view of the navigation index, built with it and
+kept with it for the snapshot (the per-snapshot cache that comes with
+hover). The legend is append-only, so the prompt rows keep their numbers:
+types `macro`,
+`parameter`, `function`, `type`, `variable`, `namespace`, then `enumMember`,
+`property`; modifiers `declaration`, `definition`, `prompt`, `effect`,
+`readonly`. `effect` is custom, like `prompt`; a client that does not know a
+modifier ignores it.
+
+| Name | Token | Fact |
+| --- | --- | --- |
+| a `defproc` or `defworkflow` name; a `defrecord`, `defunion`, `defenum`, `defpath` or `defschema` name; a `defmodule` name | `function`; `type`; `namespace`; each with `declaration`, `definition` | the document symbol's name span |
+| a procedure or workflow call head, the name in `(proc-ref name)` | `function`; with `effect` when the procedure the call names (at a role call, its specialization; at a `let-proc` local's call, the local's generated procedure, joined by the call's exact span) has a non-empty inferred effect set, or is generic and some specialization of it in the program has one | the definition link; the callee's `transitive_effect_summary`; the specializations' `base_name` |
+| a `let*` name bound to a `bind-proc` or `proc-ref` value (a role) and its uses | `function`, `declaration`+`definition` at the binder | the binding's value node |
+| a written type (signature, field, `->`, `:returns`, constructor, slot) | `type` | the compiler-kept `(type name, span)` of the type links, without their one-definition filter |
+| a parameter and its uses; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder and its uses | `parameter`; `variable`; `declaration`+`definition` at the binder | the binders and scope traversal of the local-name links |
+| a provider or prompt extern name | `variable` with `readonly` | the extern rows hover reads |
+| a module path in `import`; an `:only` name | `namespace`; the type of what it names | the import links and the kind of their target |
+| prompts | unchanged | the prompt tokens |
+| later slice: a variant or enum member (declared, in a `match` arm, in `variant`); a record field or prompt slot name where declared; a macro call head and a `defmacro` name; an `export` name | `enumMember`; `property`; `macro`; the type of what it names | the definitions' and arms' spans; each expansion frame's call span; spans the compiler does not keep yet for `export` |
+
+A dotted access (`plan.steps`) is one reader token and gets its root's token.
+`readonly` marks an extern and nothing else: every binding is immutable, so
+on a local it would say nothing.
+
+Placement. A token is sent only for an identifier of the reader's original
+syntax whose exact span a compiler fact carries and whose text is the name
+that fact carries; nothing is found by searching text. An identifier of the
+original syntax is an item of a list the reader read, or a module name, an
+`import` module path or an `:only` name, whose spans the syntax layer keeps on
+the directive; none lies inside a `defmacro` form. Facts are read from
+authored owners only and from nodes with an empty expansion stack, and a
+record's or union's field types only from a definition whose original form
+is its own `defrecord` or `defunion`. So:
+
+- a specialization's body, which repeats the generic body's spans with one
+  caller's meaning, gives no token; the generic body is coloured as written,
+  and a call site takes only the callee's effect set from its specialization
+  (a call in the generic body: from any specialization of its callee);
+- a node a macro expansion made carries the template's spans and a stack, so
+  a `defmacro` template and the text passed to a macro call get no semantic
+  token (the lexical layer colours them); the call head is the one token an
+  expansion gives, read from the frame's call span;
+- a node the compiler made at a list's span (a lowered form, an inlined body
+  at its call site) names no identifier and gives no token.
+
+Sources are read in a fixed order (prompts, declaring names, call heads,
+roles and their uses, types, other binders and uses, externs, imports) and
+the first to name an identifier decides; when one source gives one identifier
+two answers it gets none. A role call is a call head, so it is `function` with
+`effect`, not the plain `function` of a role's other uses. An `:only` name
+takes only the token type of what it names: a prompt there is `macro` without
+`prompt`, so the prompt rows are those of the prompt view. Rows are lenient like the coverage rows: a fact that does not join is
+skipped and never fails the index.
+
+Without a current snapshot the answer stays `ContentModified` and the refresh
+after each compile stays as for prompts, so the lexical layer is what a
+broken or never-compiled file shows, and the names of the last good compile
+stay where the editor has them. `range` and `delta` are not served.
+
+Cost: the view is built once per snapshot, with the index; a request then
+encodes one UTF-16 range per token. A prototype of the first semantic slice
+over the present index took 11 ms for `ask_roles.orc` (47 tokens) and 50 ms
+for a 210-line entry with three modules (168 tokens), unoptimised, beside
+index builds of 19 and 123 ms.
+
+Editor defaults. A standard type is coloured by any theme. Two meanings have
+no standard type, so the syntax file also links, as defaults a user can
+override, `@lsp.typemod.function.effect.orc` to `orcEffect` (a role call
+looks like `provider-result`) and `@lsp.typemod.variable.readonly.orc` to
+`Constant`. In an editor without the file an effectful call is a `function`
+and an extern a `variable`.
+
+Rejected:
+
+- *A tree-sitter grammar.* It recovers from errors better than line rules,
+  but it is a second parser written by hand, and it needs a compiled parser
+  and query files installed in the editor. The line rules lose little: the
+  reader's lexical grammar is line-local.
+- *Lexical tokens computed by the server from the reader, with no compile.*
+  It needs no editor file and cannot drift. But the reader stops at the first
+  error, so a broken file needs a second, tolerant tokenizer in the server
+  (the parallel parser [Compiler Artifact Compatibility](#compiler-artifact-compatibility)
+  forbids); a full response replaces every mark the editor holds, so an
+  answer for unsaved text either drops the semantic colours on each edit or
+  is `ContentModified` and adds nothing; and it arrives after a round trip
+  where the syntax file is immediate.
+- *Sending the lexical classes as semantic tokens too* (`keyword`, `string`,
+  `number`). They would vanish and return with each compile; it is the route
+  for an editor without the file and is not built.
+- *Colouring text passed to a macro call from the expanded nodes.* One
+  argument can be expanded into two places with two meanings. It needs its
+  own measurement and is a later slice.
+
+[L6c](#l6c-standalone-textmate-grammar) stays accepted and unselected: it is
+the route for an editor that reads TextMate grammars. This section reverses
+one of its judgements for the Vim file: the file is generated from the form
+registry, and the byte-for-byte test is the synchronization contract L6c
+avoided.
 
 ### Deferred capabilities and their frontend prerequisites
 
@@ -2235,7 +2405,9 @@ Python regular-expression substitute.
 - **Generating the grammar from the live form registry:** rejected because
   the registry is Python runtime state while the grammar is a static editor
   asset. Generic list-head styling avoids a generated-artifact synchronization
-  contract.
+  contract. (The Vim syntax file of [Highlighting](#highlighting), designed
+  2026-11-30, takes the other side for itself: it is generated and a test
+  compares the committed bytes.)
 
 These choices make richer declaration bodies, prompt/macro hover, arbitrary
 expression hover, definition-anchored references, cross-entry/workspace-wide

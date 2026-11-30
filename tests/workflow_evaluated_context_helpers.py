@@ -160,8 +160,8 @@ def assert_public_producer_requests(root, authority, snapshot):
     providers = [entry for entry in snapshot.active_commits.values() if entry.data["effect_class"] == "provider"]
     expected = (("left", 1, 6, "low"), ("right", 2, 9, "high"))
     for entry, request, (side, increment, operand, effort) in zip(providers, requests, expected, strict=True):
-        argv = ["exec", "--model", side + "-model", "--config", "model_reasoning_effort=" + effort,
-                "--dangerously-bypass-approvals-and-sandbox"]
+        argv = ["exec", "--json", "--model", side + "-model", "--config", "model_reasoning_effort=" + effort,
+                "--dangerously-bypass-approvals-and-sandbox"]     # the metered command of `codex` (design M1)
         assert_selected_request(root, authority, entry, request,
                                 {"owner": side, "increment": increment}, operand, argv)
 
@@ -269,9 +269,10 @@ def assert_library_requests(root, authority, snapshot):
     assert len(requests) == 2
     providers = [entry for entry in snapshot.active_commits.values() if entry.data["effect_class"] == "provider"]
     assert_selected_request(root, authority, providers[0], requests[0], {"owner": "left", "increment": 1}, 6,
-        ["exec", "--model", "left-model", "--config", "model_reasoning_effort=low", "--dangerously-bypass-approvals-and-sandbox"])
+        ["exec", "--json", "--model", "left-model", "--config", "model_reasoning_effort=low",
+         "--dangerously-bypass-approvals-and-sandbox"])      # built-in names launch their metered commands (design M1)
     assert_selected_request(root, authority, providers[1], requests[1], {"owner": "right", "increment": 2}, 9,
-        ["exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+        ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
          "--model", "right-model", "--config", "model_reasoning_effort=high"])
 
 

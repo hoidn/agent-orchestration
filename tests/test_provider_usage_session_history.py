@@ -172,7 +172,10 @@ def wrap(bin_dir: Path, figures: dict, monkeypatch) -> None:
 
 
 def _usage(attempt: Path) -> dict:
-    return json.loads((attempt / "usage.json").read_text())
+    """The attempt's `usage.json` without `requested_model` (the call's policy model, not what this module pins)."""
+    usage = json.loads((attempt / "usage.json").read_text())
+    usage.pop("requested_model", None)
+    return usage
 
 
 def test_claude_fork_run_records_its_own_usage_and_the_cap_counts_only_it(tmp_path, monkeypatch):

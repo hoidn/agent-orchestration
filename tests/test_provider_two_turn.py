@@ -336,6 +336,15 @@ def test_template_without_resumable_sessions_is_refused_before_started(tmp_path,
         1, "provider_two_turn_unsupported", True, [], []), done.stderr
 
 
+def test_capability_is_refused_before_the_spend_cap(tmp_path):
+    """5. Under a cap, a two-turn call on a template without session support is refused for that, not as
+    unmetered: binding the built-in name a cap refusal would suggest cannot help a two-turn call."""
+    root = workspace(tmp_path / "w", TWO_TURN, "claude_plain")
+    done = run(root, "--max-cost-usd", "5")
+    assert (done.returncode, first_code(done), records(root), requests(root)) == (
+        1, "provider_two_turn_unsupported", [], []), done.stderr
+
+
 def test_capability_needs_a_resume_command_and_a_session_codec():
     """5. A workflow template's session support without `resume_command`, or with another codec, is not capable;
     every built-in the design names is."""
@@ -374,7 +383,9 @@ def test_two_launches_deliver_the_two_slices_of_the_composed_prompt(tmp_path, te
     assert done.returncode == 0, done.stderr
     task, contract = requests(root)
     (attempt,) = attempts(root)
-    twin = workspace(tmp_path / "twin", COMPOSED, template)
+    # The twin's one launch is the plain command: its built-in name would launch the metered command, which the
+    # stand-in cannot tell from a fresh session launch (it carries the same flags), so it would write no result.
+    twin = workspace(tmp_path / "twin", COMPOSED, f"{template}_plain")
     assert run(twin).returncode == 0
     (twin_attempt,) = attempts(twin)
     prompt = (attempt / "prompt.txt").read_text()
@@ -554,6 +565,24 @@ def test_capped_run_counts_a_session_once(tmp_path, template):
         [(6, 1010)], pytest.approx(SESSION_TOTALS[template]), True, [], cap_cost(usage, table))
 
 
+MERGED_TOKENS = {"claude_unrestricted_workspace": [(6, 1010)], "codex_unrestricted_workspace": [(6, 1010)],
+                 "agy": [(3, 1000), (3, 10)]}
+
+
+@pytest.mark.parametrize("suffix", ["", "_plain"], ids=["built-in-name", "plain-twin"])
+@pytest.mark.parametrize("template", sorted(MERGED_TOKENS))
+def test_a_two_turn_call_records_its_merged_usage_on_a_built_in_name_and_its_plain_twin(tmp_path, template, suffix):
+    """A two-turn call launches the template's session commands, whose stream is metered, whether the step names the
+    built-in or its `_plain` twin (which only changes the one-launch command): one usage for the call, merged by the
+    codec's rule (Claude and Codex `last`, agy `sum`), with the requested model beside it (design M2)."""
+    root = workspace(tmp_path / "w", TWO_TURN, template + suffix)
+    done = run(root, plan=[{"out": 1000}, {"out": 10}])
+    assert done.returncode == 0, done.stderr
+    usage = _call_usage(root)
+    assert (len(requests(root)), _tokens(usage), usage["requested_model"]) == (
+        2, MERGED_TOKENS[template], "claude-haiku-5-5")
+
+
 @pytest.mark.parametrize("template", sorted(SESSION_TOTALS))
 def test_correction_that_dies_keeps_the_last_reported_totals(tmp_path, template):
     """15 and 16. A Claude or Codex correction launch cut off before it reports usage: the call's usage falls back
@@ -611,8 +640,10 @@ COMPOSED_IN_WORKSPACE_SHA256 = "e6c72ad6fc699d14d8b0728f25080a35df5d0db77f67d627
 
 def test_launch_workspace_keeps_the_result_locator_out_of_the_task_launch(tmp_path):
     """17. In a map with `:workspace`, the task launch names neither the result path nor its variable, the
-    contract launch names both, and the two joined are `prompt.txt`; the composed call sends what it sent before."""
-    root = workspace(tmp_path / "w", MIXED, "claude_unrestricted_workspace")
+    contract launch names both, and the two joined are `prompt.txt`; the composed call sends what it sent before.
+    `_plain`: the composed calls launch the plain command, which prints no session (a metered one would), while the
+    two-turn calls still launch the session commands."""
+    root = workspace(tmp_path / "w", MIXED, "claude_unrestricted_workspace_plain")
     for item in ("a", "b"):
         (root / item / "w").mkdir(parents=True)
     done = run(root)

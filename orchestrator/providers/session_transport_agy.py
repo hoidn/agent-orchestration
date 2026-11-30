@@ -18,6 +18,7 @@ from .session_transport import (
     _TRANSPORT_ERROR_TYPE,
     SessionIdentitySnapshot,
     _freeze_snapshot_error,
+    provider_error_notice,
     tool_started_notice,
 )
 
@@ -170,7 +171,7 @@ class AgyStreamJsonAccumulator:
                 self._session_ids.add(candidate)
         if event["event"] == _TERMINAL_EVENT:
             self._terminal = payload
-            return []
+            return _failure_events(payload)
         if event["event"] != "step_update":
             return []
         return self._step_events(payload)
@@ -217,6 +218,12 @@ class AgyStreamJsonAccumulator:
     @staticmethod
     def _error(message: str, context: Mapping[str, Any]) -> dict[str, Any]:
         return {"type": _TRANSPORT_ERROR_TYPE, "message": message, "context": dict(context)}
+
+
+def _failure_events(result: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """A `result` whose `status` is not `SUCCESS`: one notice with its `error` text (none without one)."""
+    notice = provider_error_notice(result.get("error")) if result.get("status") != "SUCCESS" else None
+    return [("activity", notice)] if notice else []
 
 
 __all__ = ["AgyStreamJsonAccumulator"]

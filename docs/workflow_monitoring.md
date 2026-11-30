@@ -1,9 +1,95 @@
 # Workflow Monitoring
 
-`orchestrator monitor` watches one or more configured workspaces and sends
+This guide covers watching a run while it runs (the console, `report`, a
+call's readable stream and the dashboard) and `orchestrator monitor`, which
+watches one or more configured workspaces and sends
 headless email notifications when workflow runs suspend for host input, complete, fail, crash, or stall.
-It is an external observer: it does not mutate run state, resume workflows, kill
-processes, or depend on workflow-authored finalization steps.
+The monitor is an external observer: it does not mutate run state, resume workflows, kill
+processes, or depend on workflow-authored finalization steps. To stop a run
+and continue it, see the lifecycle guide's
+[Interrupt a run](runtime_execution_lifecycle.md#interrupt-a-run).
+
+## Watch A Running Run
+
+Every surface below is a read-only view; the run's memo is the only authority
+([CLI readers](../specs/cli.md#evaluated-readers)).
+
+- **The console.** `run` and `resume` stream each provider call's output to
+  the terminal by default (`--quiet` turns it off; `--stream-output` is
+  accepted and changes nothing). Inside a parallel map each line starts with
+  the item's label, `r[1] | `. On stderr, a `start` and a `commit` line per
+  step, and last `ended <outcome> <elapsed> <run root>`.
+- **`report`.** `orchestrator report` (the latest run; `--run-id` picks
+  another) labels each step by its place in the program and what it calls,
+  and prints its canonical identity, the text `invalidate` takes, in the
+  step's details, with its usage and a `model` line once it has run
+  ([tokens and cost](#tokens-and-cost-of-a-run)). Its `## In Flight` section
+  lists every running step with its elapsed time, its attempt and the path of
+  its readable stream.
+- **A call's readable stream.** Follow one call with `tail -f` on the path
+  `report` prints. A call of a built-in `claude*`, `codex*` or `agy`
+  template (launched through its metered command by default), an agent turn
+  and a `:delivery :two-turn` call write `activity.txt`: the assistant's text
+  and one line per tool call, `Tool started: <tool> — <summary>` (one line,
+  at most 120 characters), then `Tool completed: <tool>`, and one
+  `Provider error: <message>` line when the CLI reports a failure only in its
+  stream. For a plain, unmetered launch, bind `<name>_plain`
+  (`{"providers.review": "claude_plain"}`): its plain-text `stdout.txt` is the
+  stream, with no `activity.txt` and no usage, and `claude -p` prints nothing
+  until it ends. A command's stream is its `stdout.txt`. `stdout.txt` and
+  `stderr.txt` exist from launch and grow; a file's existence does not mean the attempt ended. The stream is
+  unmasked provider output: a tool summary can carry a secret the call was
+  given.
+- **The dashboard.** `orchestrator dashboard --workspace "$(pwd)"` serves a
+  run list, one row per run (status, workflow, `Now` with the running steps'
+  labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
+  status), and a run page: a summary bar, the steps (a parallel map folded
+  into one card), the `report` and `resume` commands, and the selected
+  step's panel with four tabs: Activity (the last 60 lines of its readable
+  stream), Prompt, Result and Errors (its error and the last 60 lines of its
+  `stderr.txt`). The pages of a running run reload every 5 seconds.
+
+From a stand-in run of a parallel map over two calls bound to the built-in
+names, `{"providers.claude": "claude_unrestricted_workspace", "providers.agy": "agy"}`
+(the kit in `tests/stand_in_kit.py`, on a closed `PATH`), `report` while both
+calls run:
+
+```text
+## In Flight
+- 1. reports — r[0] reviews/item0 — claude_unrestricted_workspace · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/9949…/attempt-1/activity.txt`
+- 2. reports — r[1] reviews/item1 — agy · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/ef38…/attempt-1/activity.txt`
+```
+
+The second call's `activity.txt`, and the same lines on the console:
+
+```text
+Tool started: write_file — /work/ws/note.txt
+Tool completed: write_file
+Tool started: run_command — cat note.txt
+Tool completed: run_command
+```
+
+```text
+r[1] | Tool started: write_file — /work/ws/note.txt
+r[1] | Tool completed: write_file
+```
+
+When it has finished, the same step's details in `report` (the stand-in's
+captured stream names the model that answered; the price table has no rates
+for it, so the cost is unknown and the figure a lower bound):
+
+```text
+- usage: `≥ input 16278, output 1860, cache_read 18328, cache_write 0; cost_usd unknown; attempts 1`
+- model: `gemini-3.8-flash-high (requested stand-in)`
+```
+
+Not yet available: `monitor` does not classify an evaluated run as stalled,
+and `report` shows no time of last output
+([design, Liveness](design/run_operator_visibility.md#liveness), not
+implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
+[report markdown](../specs/observability.md#report-markdown),
+[attempt directories](../specs/state.md#attempt-directories) and the
+[display contract](../specs/observability.md).
 
 ## Monitoring And Recovery Tools
 
@@ -35,14 +121,16 @@ output bundles, and live tmux targets do not enter persisted workflow state.
 Use `orchestrator report` and the run's derived `state.json` view for workflow
 state. Do not use raw tmux `send-keys` to steer provider panes.
 
-Claude and Codex session panes show assistant text plus short tool-activity
-notices when tools start and finish or report an error. With `--stream-output`,
-the same notices reach the workflow console. They identify the tool and status;
-arguments, command bodies, full results and thinking/reasoning content are not
-displayed. Tool-only work can therefore be visible without an assistant
-narration. Other event types can still be silent, so a quiet pane alone does not
-establish a stalled run. These notices do not change the provider's returned
-text or typed output. See the [display contract](../specs/observability.md).
+Claude, Codex and `agy` session panes show assistant text plus short
+tool-activity notices when tools start and finish or report an error, the
+same lines as the console and the call's `activity.txt`
+([above](#watch-a-running-run)). A notice names the tool, a one-line summary
+of what it works on and its status; full command bodies, results and
+thinking/reasoning content are not displayed. Tool-only work can therefore be
+visible without an assistant narration. Other event types can still be
+silent, so a quiet pane alone does not establish a stalled run. These notices
+do not change the provider's returned text or typed output. See the
+[display contract](../specs/observability.md).
 
 ## Configuration
 
@@ -183,16 +271,18 @@ a run and does not continue it. Finish it with the release tagged `v0.2.1`
 
 ## Tokens And Cost Of A Run
 
-To record what a run costs, bind its provider steps to metered templates in
-the provider manifest and, to stop a run before it overspends, give `run` or
-`resume` a cap:
+Every provider call bound to a built-in `claude*`, `codex*` or `agy` template
+records its usage: the name launches the template's metered command. To stop a
+run before it overspends, give `run` or `resume` a cap:
 
 ```bash
-# providers.json, beside the source: {"providers.review": "claude_metered"}
+# providers.json, beside the source: {"providers.review": "claude"}
 orchestrator run review.orc --max-cost-usd 2
 ```
 
-Under a cap, a provider step is refused before it starts
+`<name>_plain` (`claude_plain`, `codex_plain`, ...) launches the unmetered
+command instead: the console shows only the CLI's final message and the call
+records no usage. Under a cap, a provider step is refused before it starts
 (`spend_cap_unmetered`, with the cause and its fix) when its template is not
 a metered one, its `:model` is an alias or missing rather than a priced model
 id, or it is a phased step or a run reference. The cap is checked before each
@@ -203,12 +293,15 @@ call, so one running call can pass it; it is not stored with the run. Rules:
 `orchestrator report --run-id <run_id>` shows, for each provider step, the
 tokens its attempts reported and their list-price cost, and a `## Usage`
 section with the run total and the price table's source and date
-(`--format json`: each provider step's `usage` and `run.usage`). Only steps
-bound to a `<name>_metered` template report tokens
-([metered templates](../specs/providers.md#metered-templates-and-usage)); any
-other provider step shows `unknown`, never `0`. A total marked `≥` is a lower
-bound: some attempt reported nothing (a plain template, an attempt killed
-before it finished, or a run recorded before metering), only part of its
+(`--format json`: each provider step's `usage` and `run.usage`), and a
+`model` line naming the model that answered, with `(requested ...)` when the
+call asked for another. Steps bound to a built-in name or its
+`<name>_metered` twin report tokens
+([metered templates](../specs/providers.md#metered-templates-and-usage)); a
+`<name>_plain`, `gemini`, OMP or phased step shows `unknown`, never `0`. A
+total marked `≥` is a lower bound: some attempt reported nothing (a
+`<name>_plain` template, an attempt killed before it finished, or an attempt
+recorded without metering), only part of its
 usage, or used a model the price table has no rates for (its tokens are
 shown, its cost is left out of the total). `--price-table PATH` prices the
 same usage with another table. The cost is a list-price equivalent at the

@@ -536,19 +536,20 @@ NO_TRANSPORT_USAGE = {"status": "unknown", "reason": "no_transport"}
 def record_usage(attempt_files, launches, *, continued=False, baseline=None):
     """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), each launch's own
     stdout read on its own and merged by its codec's rule (`usage.MERGE_RULES`), or zero when preparation failed
-    and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty). `continued` (the session
+    and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty); with the call's policy model
+    as `requested_model` when it has one (design M2), beside the model ids the rows name. `continued` (the session
     has history from before the attempt) and `baseline` go to the reader for every launch; an attempt with history
     has one launch, since a two-turn call can neither fork nor append."""
+    model = getattr(launches[-1][0].prepared_provider_policy, "model", None) if launches else None
     try:
         usage = NOT_DISPATCHED_USAGE if not launches else merged_usage(
-            [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=getattr(
-                invocation.prepared_provider_policy, "model", None), continued=continued, baseline=baseline)
-             for invocation, raw_stdout in launches],
+            [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=model, continued=continued,
+                               baseline=baseline) for invocation, raw_stdout in launches],
             MERGE_RULES.get(launches[-1][0].metadata_mode, "sum"))
     except Exception as exc:  # the reader never raises; this keeps a reader bug from deciding an outcome
         usage = {"status": "unknown", "reason": "malformed"}
         logger.warning("[provider_usage_malformed] %s: %s", attempt_files.workspace, exc)
-    write_usage(attempt_files, usage)
+    write_usage(attempt_files, usage if model is None else {**usage, "requested_model": model})
 
 
 def write_usage(attempt_files, usage):
@@ -564,9 +565,9 @@ def write_usage(attempt_files, usage):
 
 
 def provider_transport(executor, node) -> str | None:
-    """The transport of the template a provider node names: its plain call's (`command_metadata_mode`), or its
-    session commands' for a two-turn node."""
-    template = executor.registry.get(node["provider"])
+    """The transport of the template a provider node launches (`plain_call`): its plain call's
+    (`command_metadata_mode`), or its session commands' for a two-turn node."""
+    template = executor.registry.plain_call(node["provider"])
     if template is None:
         return None
     return template.session_support.metadata_mode if two_turn_capable(template) and is_two_turn(node) \

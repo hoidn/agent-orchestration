@@ -1,7 +1,10 @@
 # Language Server: Go-To-Definition Coverage
 
 Status: implementation plan, written 2026-11-29 for the owner's report "lsp
-go to definition doesnt work" (Neovim, `gd` = `vim.lsp.buf.definition`). No
+go to definition doesnt work" (Neovim, `gd` = `vim.lsp.buf.definition`).
+Built, reviewed and merged on 2026-11-29 ([ledger](#ledger)); the
+[setup page](../workflow_lisp_language_server_setup.md#what-go-to-definition-covers)
+says what is covered. "What exists" below describes the server before this plan. No
 provider call.
 
 ## What exists

@@ -442,13 +442,14 @@ def test_builtin_codex_gpt55_unrestricted_workspace_is_defaulted_profile(
     assert provider.validate() == []
 
     executor = ProviderExecutor(tmp_path, registry)
+    plain = f"{provider.name}_plain"    # the built-in name itself launches its metered twin (design M1)
     default_invocation, default_error = executor.prepare_invocation(
-        provider.name,
+        plain,
         ProviderParams(),
         {},
     )
     locked_override_invocation, locked_override_error = executor.prepare_invocation(
-        provider.name,
+        plain,
         ProviderParams(),
         {},
         provider_call_policy={"model": "gpt-5.5", "effort": "high"},

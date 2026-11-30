@@ -34,14 +34,14 @@ def _spy(monkeypatch):
     return calls
 
 
-def _launch(root, monkeypatch, **extra):
+def _launch(root, monkeypatch, node=NODE, **extra):
     install_agent_shims(root / "bin", monkeypatch, codex_home=root / "codex", claude_home=root / "claude",
                         plan={"codex": [{"mode": "success", "result": {"ok": True}}]})
     (root / "attempt").mkdir()
     attempt_files = WorkspaceFiles(root / "attempt")
     workspace_files = WorkspaceFiles(root)
     try:
-        return launch_provider(NODE, _resolved(), "workflow:main::run / x",
+        return launch_provider(node, _resolved(), "workflow:main::run / x",
             executor=ProviderExecutor(root, ProviderRegistry(), provider_observation_enabled=False),
             attempt_files=attempt_files, workspace_files=workspace_files, result_path="attempt/result.json", **extra)
     finally:
@@ -50,8 +50,9 @@ def _launch(root, monkeypatch, **extra):
 
 
 def test_ordinary_launch_keeps_session_request_none_and_base_command(tmp_path, monkeypatch) -> None:
+    """`codex_plain`: a built-in name would launch its metered twin (design M1), which prints a transport."""
     calls = _spy(monkeypatch)
-    execution = _launch(tmp_path, monkeypatch)
+    execution = _launch(tmp_path, monkeypatch, node={**NODE, "provider": "codex_plain"})
     assert calls[0]["session_request"] is None and calls[0]["provider_session_dir"] is None
     assert execution.exit_code == 0 and execution.provider_session is None
     assert "--json" not in shim_requests(tmp_path)[0]["argv"]

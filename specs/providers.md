@@ -1187,15 +1187,20 @@ steps:
 | codex | `codex exec --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort}` (prompt via stdin) | stdin | Reads prompt from stdin; `${PROMPT}` must not appear in template. Built-in defaults are `model: gpt-5.5`, `reasoning_effort: high` (can be overridden in workflow/defaults/provider_params). Use only for trusted workflow workspaces because it disables Codex's own approval and sandbox layer. |
 | claude_unrestricted_workspace | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt via stdin) | stdin | Session-capable (`claude_stream_json_stdout`); used by agent sessions at 2.38. |
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
-| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
 
+The command rows above are template data. A built-in `claude*`/`codex*`/`agy` name is launched through its
+metered command (next section); `<name>_plain` launches the row's command as written.
+
 Every evaluated provider, agent-turn and phased attempt writes `usage.json` beside its `stdout.txt`
 in `effects/<sha>/attempt-<n>/`, failed attempts included, with two exceptions: an attempt whose
-process was killed before its evidence was written (it holds only `prompt.txt`), and one whose
+process was killed before its evidence was written (it holds `prompt.txt` and the output files written
+so far, [state](state.md#attempt-directories)), and one whose
 `usage.json` write failed (logged as `provider_usage_unrecorded`; the call's own outcome stands).
 Either reads as unmetered under a spend cap. The file is a view: no memo row, input part, effect
 identity or program digest refers to it, and a run recorded before it existed has none and resumes
@@ -1204,23 +1209,32 @@ what a spend cap counts; a `usage.json` that is not a regular file reads as unme
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
 (with a `reason` when `complete` is false for one of the reasons under
 [launches with history](#launches-with-history))
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`. Unknown usage
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`, plus
+`requested_model`, the call's policy model, when the call has one (a row's `model` is the model the
+stream says answered; Claude and `agy` streams name it, a Codex row repeats the requested one). Unknown usage
 is never zero, and `complete: false` marks a lower bound, not a total, except with `reason:
 "includes_session_history"`, which marks an upper bound. `report` sums these files per step and
 per run ([observability](observability.md#report-usage)).
 
-- Opt-in. Built-in plain templates (`claude`, `codex`, ... and `gemini`) print plain text and record
-  `unknown` / `no_transport`, as do OMP and phased providers. A workflow meters a provider step by
-  binding its provider extern to the metered template, e.g. `{"providers.review": "claude_metered"}`
-  in the `--provider-externs-file` manifest. Each `<name>_metered` is `<name>` with its CLI's
-  structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
+- By default. A provider call without a session that names a built-in plain `claude*`, `codex*` or
+  `agy` template is launched through its built-in `<name>_metered` twin
+  (`ProviderRegistry.plain_call`), so it records usage; the same resolution decides the spend cap's
+  meterability check and the transport usage is read with. Each `<name>_metered` is `<name>` with its
+  CLI's structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
   `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`); defaults, input mode and call-policy
-  bindings are unchanged. Agent-turn
-  attempts already use a transport and record usage from it.
+  bindings are unchanged, and binding a step to `<name>_metered` explicitly launches the same command.
+  Agent-turn attempts already use a transport and record usage from it.
+- Only built-ins are redirected: a template registered under a built-in's name is launched as
+  registered. Template data does not change, so program digests and agent-session pins do not; a run
+  recorded under plain templates resumes unchanged, and its new attempts are metered.
+- `<name>_plain` is the explicit unmetered call, e.g. `{"providers.review": "claude_plain"}` in the
+  `--provider-externs-file` manifest: it prints plain text and records `unknown` / `no_transport`, as
+  do `gemini`, OMP and phased providers, and a spend cap refuses it as `template_unmetered`.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
-  (`Tool started: <name> — <summary>`, then its status; see [observability](observability.md)), never
-  the transport lines; a plain template shows only the CLI's final message. The same text and lines
+  (`Tool started: <name> — <summary>`, then its status, and `Provider error: <message>` for a failure the
+  stream reports; see [observability](observability.md)), never
+  the transport lines; a `<name>_plain` template shows only the CLI's final message. The same text and lines
   are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
   whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.
 - Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to
@@ -1419,9 +1433,10 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   `fresh_command`, a `resume_command` and the metadata mode `claude_stream_json_stdout`,
   `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`. Built-ins that have it:
   `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`,
-  `codex`, `codex_gpt55`, `agy` and their `_metered` twins. Any other template (plain `claude*`,
-  `gemini`, OMP) is refused `provider_two_turn_unsupported`, naming it, before `started`: no memo row,
-  no launch, no one-turn fallback.
+  `codex`, `codex_gpt55`, `agy` and their `_metered` and `_plain` twins (a twin keeps its template's
+  session commands). Any other template (`claude`, `claude_sonnet_summary`, `claude_haiku_summary` and
+  their twins, `gemini`, OMP) is refused `provider_two_turn_unsupported`, naming it, before `started`:
+  no memo row, no launch, no one-turn fallback.
 - **Launches**, one attempt, one working directory and one environment
   (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` included). The canonical prompt `C` is cut into the task `T1`
   and the contract suffix `T2` (`T1 || T2 == C`, the bytes a composed call sends). Launch 1 runs the
@@ -1458,8 +1473,9 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   gave one, and it is `unknown` only when no launch reported. `last` is right because launch 1
   started the session; a fork or a resumed agent turn, whose session has earlier history, is read
   as a [launch with history](#launches-with-history) instead.
-- **Spend cap.** A two-turn call is judged by its template's session transport, so a plain template
-  with session support (such as `claude_unrestricted_workspace`) is metered. The cap is checked once,
+- **Spend cap.** A two-turn call is judged by its template's session transport, so it is metered on a
+  built-in name, its `_metered` twin and its `_plain` twin alike: `<name>_plain` selects the unmetered
+  plain command, which a two-turn call never launches. The cap is checked once,
   before `started`; later launches are not gated, so a capped run can overshoot by a whole call, and in
   a parallel map by every item running at once.
 - **Crash and `resume`.** The ordinary provider rule: an attempt interrupted before its commit, between

@@ -100,11 +100,11 @@ def test_cap_stops_before_the_next_provider_call_and_a_higher_cap_resumes(tmp_pa
 
 
 def test_cap_refuses_a_plain_template_before_its_first_call(tmp_path):
-    root = _capped(tmp_path, template="claude")
+    root = _capped(tmp_path, template="claude_plain")
     stopped = _run(root, "--max-cost-usd", "1")
     assert (stopped.returncode, _calls(root), _memo(root), "[spend_cap_unmetered]" in stopped.stderr) == (
         1, 0, [], True), stopped.stderr
-    assert ("claude_metered" in stopped.stderr,      # the refusal names the metered template to bind
+    assert ("bind the built-in name `claude`" in stopped.stderr,      # the refusal names the name to bind
             "cause template_unmetered" in stopped.stderr) == (True, True), stopped.stderr
 
 
@@ -133,7 +133,7 @@ def test_cap_refuses_an_unpriced_model_through_a_wrapper_before_launch(tmp_path)
 
 
 def test_cap_refuses_every_unmeterable_parallel_item(tmp_path):
-    root = _capped(tmp_path, template="claude", source=PARALLEL)
+    root = _capped(tmp_path, template="claude_plain", source=PARALLEL)
     for item in "abc":
         (root / item / "work").mkdir(parents=True)
     stopped = _run(root, "--max-cost-usd", "1")
@@ -195,8 +195,15 @@ def test_parallel_batch_overshoots_only_by_calls_already_started(tmp_path):
             "[spend_cap_reached]" in stopped.stderr) == (1, 2, 2, 2, True), stopped.stderr
 
 
-def test_run_without_cap_ignores_unknown_usage(tmp_path):
+def test_a_builtin_plain_name_runs_under_a_cap(tmp_path):
+    """The name launches its metered twin (design M1), so the cap can meter it."""
     root = _capped(tmp_path, template="claude")
+    result = _run(root, "--max-cost-usd", "1")
+    assert (result.returncode, _calls(root)) == (0, 2), result.stderr
+
+
+def test_run_without_cap_ignores_unknown_usage(tmp_path):
+    root = _capped(tmp_path, template="claude_plain")
     result = _run(root)
     assert (result.returncode, _calls(root)) == (0, 2), result.stderr
     assert all(json.loads((attempt / "usage.json").read_text())["status"] == "unknown" for attempt in _attempts(root))

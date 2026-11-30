@@ -112,7 +112,8 @@ def test_provider_run_placeholder_fails_reserved_attempt_without_dispatch(tmp_pa
 
     def templates(registry):
         providers = original(registry)
-        providers["codex"] = replace(providers["codex"], command=[*providers["codex"].command, "${run.id}"])
+        for name in ("codex", "codex_metered"):     # `codex` launches `codex_metered` (design M1)
+            providers[name] = replace(providers[name], command=[*providers[name].command, "${run.id}"])
         return providers
 
     monkeypatch.setattr(ProviderRegistry, "_load_builtin_providers", templates)

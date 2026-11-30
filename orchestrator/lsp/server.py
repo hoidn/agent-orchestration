@@ -33,7 +33,8 @@ from .navigation import (
     build_navigation_index,
     completion_for_document,
     definition_at_lsp_position,
-    prompt_tokens_for_document,
+    hover_at_lsp_position,
+    semantic_tokens_for_document,
     symbols_for_document,
 )
 from .progress import (
@@ -51,6 +52,7 @@ from .state import (
     classify_completion_recovery,
     close_entry,
     current_diagnostic_contributions,
+    hover_reason,
     initialize_lsp_state,
     open_entry,
     save_observed_entry,
@@ -79,15 +81,16 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
 }
 
 # Standard LSP types, so any theme colours them without editor configuration: a prompt is a
-# compile-time template (`macro`); a `Prompt[T]` parameter is a `parameter`. The custom modifier
-# `prompt`, on every token, lets a user style prompts apart; clients ignore modifiers they do not know.
+# compile-time template (`macro`); a `Prompt[T]` parameter is a `parameter`; the other names are
+# `function`, `type`, `variable` and `namespace` (design, "Highlighting"). The custom modifiers `prompt`
+# and `effect` let a user style prompts and effectful calls apart; clients ignore modifiers they do not
+# know. Append-only: clients and tests hold the numbers.
 SEMANTIC_TOKENS_LEGEND = types.SemanticTokensLegend(
-    token_types=["macro", "parameter"],
-    token_modifiers=["declaration", "definition", "prompt"],
+    token_types=["macro", "parameter", "function", "type", "variable", "namespace"],
+    token_modifiers=["declaration", "definition", "prompt", "effect", "readonly"],
 )
-_SEMANTIC_TOKEN_TYPE_BY_KIND = {"prompt": 0, "prompt-parameter": 1}
-_SEMANTIC_PROMPT_MODIFIER = 0b100
-_SEMANTIC_DEFINITION_MODIFIERS = 0b011
+_SEMANTIC_TOKEN_TYPES = {name: index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_types)}
+_SEMANTIC_MODIFIER_BITS = {name: 1 << index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_modifiers)}
 
 
 class _Utf16Protocol(LanguageServerProtocol):
@@ -126,6 +129,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         self.driver: LspCompileDriver | None = None
         self.semantic_tokens_refresh_supported = False
         self._token_snapshots: dict[Path, object] = {}
+        # The index of the last snapshot navigation read, kept by identity: one entry.
+        self._navigation_cache: tuple[AcceptedCompileSnapshot, NavigationIndex] | None = None
         self._build_in_memory = build_in_memory
         self._defer_compiles = _defer_compiles
         self._compile_task: asyncio.Task[None] | None = None
@@ -416,6 +421,37 @@ class WorkflowLispLanguageServer(LanguageServer):
             accepted_text_by_path=dict(snapshot.accepted_text_by_path),
         )
 
+    def hover(self, params: types.HoverParams) -> types.Hover | None:
+        """Show the compiler's facts at an exact reference; without a current compile, say why."""
+
+        uri = params.text_document.uri
+        navigation = self._current_navigation(uri)
+        if navigation is None:
+            reason = hover_reason(self._require_driver().state, document_uri=uri)
+            return types.Hover(contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=reason))
+        snapshot, index = navigation
+        source_path = _file_uri_path(uri)
+        texts = dict(snapshot.accepted_text_by_path)
+        state = self._require_driver().state
+        found = hover_at_lsp_position(
+            index,
+            source_path=source_path,
+            line=params.position.line,
+            character=params.position.character,
+            accepted_text_by_path=texts,
+            roots=(state.builtin_stdlib_source_root, state.workspace_root),
+        )
+        if found is None:
+            return None
+        value, token = found
+        try:
+            token_range = _lsp_range(source_span_to_lsp_range(token, texts[source_path]))
+        except CoordinateTranslationError:
+            return None
+        return types.Hover(
+            contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=value), range=token_range
+        )
+
     def document_symbols(
         self,
         params: types.DocumentSymbolParams,
@@ -467,7 +503,7 @@ class WorkflowLispLanguageServer(LanguageServer):
         self,
         params: types.SemanticTokensParams,
     ) -> types.SemanticTokens:
-        """Encode the prompt tokens of a current snapshot.
+        """Encode the coloured names, prompts included, of a current snapshot.
 
         Without one (unsaved edits, a compile in flight or failed, never compiled) the answer is
         `ContentModified`: clients keep the marks they have (VS Code clears them on `null`, Neovim on
@@ -485,20 +521,20 @@ class WorkflowLispLanguageServer(LanguageServer):
             raise JsonRpcContentModified("no current compile for this document")
         data: list[int] = []
         previous_line = previous_character = 0
-        for token in prompt_tokens_for_document(index, source_path=source_path):
+        for token in semantic_tokens_for_document(index, source_path=source_path):
             try:
                 token_range = source_span_to_lsp_range(token.span, accepted_text)
             except CoordinateTranslationError as error:
                 self.log_internal_error(error)
-                raise JsonRpcContentModified("prompt token outside the compiled text") from error
+                raise JsonRpcContentModified("semantic token outside the compiled text") from error
             start, end = token_range["start"], token_range["end"]
             line, character = start["line"], start["character"]
             data.extend((
                 line - previous_line,
                 character - previous_character if line == previous_line else character,
                 end["character"] - character,
-                _SEMANTIC_TOKEN_TYPE_BY_KIND[token.kind],
-                _SEMANTIC_PROMPT_MODIFIER | (_SEMANTIC_DEFINITION_MODIFIERS if token.definition else 0),
+                _SEMANTIC_TOKEN_TYPES[token.token_type],
+                sum(_SEMANTIC_MODIFIER_BITS[modifier] for modifier in token.modifiers),
             ))
             previous_line, previous_character = line, character
         return types.SemanticTokens(data=data)
@@ -662,6 +698,9 @@ class WorkflowLispLanguageServer(LanguageServer):
             else:
                 self._emit_transition_effects(driver.drain())
             return None
+        cached = self._navigation_cache
+        if cached is not None and cached[0] is snapshot:
+            return cached
         compile_result = getattr(snapshot.build_value, "compile_result", None)
         try:
             index = build_navigation_index(
@@ -671,7 +710,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         except (TypeError, ValueError) as error:
             self.log_internal_error(error)
             return None
-        return snapshot, index
+        self._navigation_cache = (snapshot, index)
+        return self._navigation_cache
 
     def _drain_and_publish(
         self,
@@ -982,6 +1022,10 @@ def create_server(
     @server.feature(types.TEXT_DOCUMENT_DEFINITION)
     def definition(params: types.DefinitionParams) -> types.Location | None:
         return server.definition(params)
+
+    @server.feature(types.TEXT_DOCUMENT_HOVER)
+    def hover(params: types.HoverParams) -> types.Hover | None:
+        return server.hover(params)
 
     @server.feature(types.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
     def document_symbol(
