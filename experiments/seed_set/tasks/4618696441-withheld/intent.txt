@@ -18,6 +18,5 @@ internal exception. Targets below 2.33 are unchanged.
 What the change must do, as tests kept out of the repository check it:
 At target 2.33, an inner let* that rebinds a name of the enclosing scope inside a match subject (also in nested match subjects), an if condition or a let* binding value no longer captures the outer name, whether the form is written directly or itself bound by let*: code after it still sees the outer value, and the workflow returns what its source says.
 An effectful if or match whose value is bound in a loop body is refused before anything runs: the run exits 2, logs the diagnostic compiler_defect_loop_control_value located at the line and column of that if or match in the source, and runs no command.
-When continue forms in two different case arms of a loop body generate the binding of the same loop-state field, each gets its own generated name, so the lowered workflow holds two distinct generated names for it.
 An authored identifier spelled exactly like the name the generator gives a loop-state field binding is not captured by that binding: the workflow still runs to exit 0 with the authored values and the expected command log.
 The existing tests must keep passing.

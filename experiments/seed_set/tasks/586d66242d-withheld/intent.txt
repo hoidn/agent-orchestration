@@ -13,7 +13,6 @@ The existing guard against Agent operands of pure operators refuses print, = and
 A command whose argv holds an Agent is refused with agent_transport_forbidden.
 A parallel worker that captures an Agent from the enclosing scope is refused with parallel_agent_boundary.
 An entry workflow parameter of Agent type, or a list, optional or map value holding one, is refused with agent_transport_forbidden.
-A definition with an Agent parameter is refused with agent_transport_forbidden when its key marks it as a workflow, when it captures an Agent, or when it gives the Agent parameter a default.
 A pure payload that constructs an Agent, as a literal or through a fixed binding, is refused with payload_invalid.
 A loop whose state or whose result is an Agent is refused with agent_transport_forbidden.
 A parallel map over a list of Agents is refused with parallel_agent_boundary even when the worker does not use the item.

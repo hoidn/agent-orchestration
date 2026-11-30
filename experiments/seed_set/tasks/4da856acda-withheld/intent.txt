@@ -6,8 +6,9 @@ An agent view that cannot open becomes a cached no-op handle: the executor opens
 pane for that agent's turns and the open is not retried each turn; the failure is logged.
 AgentViews moves to agent_views.py to keep agent_turns.py's line budget.
 
+The AgentViews class moves out of orchestrator/workflow/evaluated/agent_turns.py into a new module, orchestrator/workflow/evaluated/agent_views.py, and is imported from there.
+
 What the change must do, as tests kept out of the repository check it:
 Two observation managers on the same run root, as a resumed process opens one beside the earlier process's, give the view of the same agent two distinct display files, and both files exist.
 When an agent view cannot open because the observation backend refuses its pane, the agent gets a cached no-op handle: the same handle is returned for the agent's later turns without a new open attempt, so only one display file is created.
-Agent views built without an observation manager give no handle, as before, and the agent views class is importable from orchestrator/workflow/evaluated/agent_views.py.
 The existing tests must keep passing.
