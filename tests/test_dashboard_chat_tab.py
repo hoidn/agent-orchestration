@@ -500,3 +500,26 @@ def test_message_text_holding_markup_is_shown_escaped(chat_live):
     page = _tab(kit.ws, run_root, identity)
     assert ([item["text"] for item in messages(page)], "<b>bold" in page, "<script" in page.lower()) == (
         [MARKUP], False, False)
+
+
+def test_message_a_closed_that_is_a_dangling_symlink_reads_as_closed(chat_live):
+    kit, run_root, _process = chat_live
+    identity = _names(run_root)["item0"]
+    row = load_evaluated_view(run_root)["steps"][identity]
+    (run_root / om.attempt_directory(row["result_path"]) / "messages" / "closed").symlink_to(run_root / "nowhere")
+    assert chat(_tab(kit.ws, run_root, identity))["reasons"] == ["input_closed"]
+
+
+def test_message_a_run_page_whose_messages_directory_is_unreadable_still_renders_every_tab(chat_live):
+    kit, run_root, process = chat_live
+    identity = _names(run_root)["item0"]
+    _await_outcome(run_root, identity, _send_message(run_root, identity, "first"))
+    kit.release("item0")
+    process.communicate(timeout=120)
+    directory = run_root / om.attempt_directory(load_evaluated_view(run_root)["steps"][identity]["result_path"])
+    (directory / "messages").chmod(0)
+    try:
+        pages = [_tab(kit.ws, run_root, identity, tab) for tab in ("activity", "prompt", "result", "errors", "chat")]
+    finally:
+        (directory / "messages").chmod(0o700)
+    assert messages(pages[-1]) == []

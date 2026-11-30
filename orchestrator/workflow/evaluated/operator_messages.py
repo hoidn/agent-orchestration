@@ -13,7 +13,6 @@ at most 64 KiB, UTF-8 JSON of the schema, a text of at most 8,000 bytes without 
 
 from __future__ import annotations
 
-import errno
 import json
 import logging
 import os
@@ -56,14 +55,13 @@ def _now() -> str:
 
 def open_messages(run_root: Path, attempt: Path) -> WorkspaceFiles | None:
     """The `messages/` of the attempt directory `attempt` (relative to `run_root`), opened without following a
-    symlink below the run root; None when there is none, or it is not a directory."""
+    symlink below the run root; None when it cannot be opened: there is none, it is not a directory, or it is not
+    readable (the call's own agent can change its mode), so a reader shows no message and a sender refuses."""
     run = WorkspaceFiles(run_root)
     try:
         return run.subroot(Path(attempt) / "messages")
-    except OSError as exc:
-        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
-            return None
-        raise
+    except OSError:
+        return None
     finally:
         run.close()
 

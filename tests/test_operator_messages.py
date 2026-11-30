@@ -271,7 +271,7 @@ def test_deliver_an_outcome_that_cannot_be_written_cancels_the_call_and_never_de
     os.rename(directory / "staged" / "messages" / "0001.json", directory / "messages" / "0001.json")
     (directory / "messages").chmod(0o500)
     try:
-        _stdout, stderr = process.communicate(timeout=120)
+        _stdout, stderr = process.communicate(timeout=30)      # the cancel ends the call within seconds
     finally:
         (directory / "messages").chmod(0o700)
 
@@ -509,3 +509,44 @@ def test_report_of_a_row_without_message_files_is_unchanged(chat_kit):
     assert (with_directories, "operator messages" in with_directories) == (_report(kit), False)
     assert ("operator_messages" in json_form["run"], [step for step in json_form["steps"]
                                                      if "operator_messages" in step]) == (False, [])
+
+
+# Review rulings R1 to R5
+
+@pytest.fixture
+def messaged_run(chat_kit):
+    """A completed `--chat` run whose `item0` was offered one message."""
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    assert _state(kit, _deliver(kit, "first")) == ("offered", None)
+    kit.release("item0")
+    _stdout, stderr = process.communicate(timeout=120)
+    assert process.returncode == 0, stderr
+    return kit
+
+
+def test_report_of_a_run_whose_messages_directory_is_unreadable_succeeds_without_its_line(messaged_run):
+    kit = messaged_run
+    directory = kit.attempt_dir("item0") / "messages"
+    directory.chmod(0)
+    try:
+        markdown, snapshot = _report(kit), _report(kit, "json")
+    finally:
+        directory.chmod(0o700)
+    assert ("operator messages" in markdown, "operator_messages" in snapshot["run"]) == (False, False)
+
+
+def test_command_refuses_no_open_input_when_the_messages_directory_is_unreadable(chat_kit, monkeypatch, capsys):
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    directory = kit.attempt_dir("item0") / "messages"
+    directory.chmod(0)
+    try:
+        code, _out, err = _message(kit, monkeypatch, capsys, "hello", "--step", _identities(kit)["item0"])
+    finally:
+        directory.chmod(0o700)
+        kit.release("item0")
+        process.communicate(timeout=120)
+    assert (code, "[no_open_input]" in err) == (1, True), err

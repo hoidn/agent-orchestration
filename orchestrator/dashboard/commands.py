@@ -187,7 +187,7 @@ def _live_reason(call: Mapping, attempt: Path) -> Optional[str]:
         return "no_open_input"
     if not (attempt / "messages").is_dir():
         return "run_without_chat"
-    return "input_closed" if (attempt / "messages" / "closed").exists() else None
+    return "input_closed" if os.path.lexists(attempt / "messages" / "closed") else None     # as the runtime reads it
 
 
 def _from_session_or_two_turn(policy: Mapping) -> bool:
