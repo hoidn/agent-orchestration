@@ -18,6 +18,7 @@ from tests.test_workflow_lisp_lsp_stdio import _initialize_request, _LspProcess
 COVERAGE_ROOT = PROMPT_ROOT.parent / "lsp_definition_coverage"
 GD_ENTRY = "lsp_gd/entry.orc"
 GD_TYPES = "lsp_gd/types.orc"
+GD_TWINS = "lsp_gd/twins.orc"
 PROMPT_ENTRY = "lsp_prompt_tokens/entry.orc"
 PROMPT_LIB = "lsp_prompt_tokens/lib.orc"
 
@@ -63,6 +64,47 @@ COVERAGE_CASES = {
     "import-module-path": ((GD_ENTRY, 4, 10), (GD_TYPES, 0, 0)),
     "import-only-type": ((GD_ENTRY, 4, 40), (GD_TYPES, 6, 2)),
     "import-only-procedure": ((GD_ENTRY, 4, 53), (GD_TYPES, 12, 2)),
+    # export names
+    "export-workflow": ((GD_ENTRY, 5, 10), (GD_ENTRY, 25, 2)),
+    "export-type": ((GD_TYPES, 4, 10), (GD_TYPES, 6, 2)),
+    "export-procedure": ((GD_TYPES, 4, 28), (GD_TYPES, 12, 2)),
+    "export-head": ((GD_ENTRY, 5, 3), None),
+    # a definition's own name answers nothing
+    "record-own-name": ((GD_ENTRY, 7, 13), None),
+    "module-own-name": ((GD_ENTRY, 3, 13), None),
+    # fields: a segment after a dot, a `record` keyword; the root of a dotted name keeps its binder
+    "field-after-a-dot": ((GD_ENTRY, 12, 23), (GD_ENTRY, 7, 18)),
+    "field-after-a-dot-in-other-module": ((GD_TYPES, 13, 9), (GD_TYPES, 6, 18)),
+    "record-keyword": ((GD_ENTRY, 45, 17), (GD_TYPES, 6, 18)),
+    # a `record` written as a field value of another constructor has no typechecker row: not covered
+    "record-keyword-in-a-field-value": ((GD_ENTRY, 23, 45), None),
+    "field-declaration": ((GD_ENTRY, 7, 19), None),
+    # a part after a dot with no field link answers nothing (the root keeps its binder): the typechecker
+    # types a `match` binder as the whole union, and a `loop/recur` `:state` record is generated
+    "field-of-a-match-binder": ((GD_ENTRY, 19, 34), None),
+    "root-of-a-match-binder-field": ((GD_ENTRY, 19, 29), (GD_ENTRY, 19, 13)),
+    "field-of-a-loop-state": ((GD_ENTRY, 38, 31), None),
+    # argument keywords: `bind-proc` and a workflow `call`; a built-in form's keyword answers nothing
+    "bind-proc-keyword": ((GD_ENTRY, 51, 44), (GD_ENTRY, 47, 19)),
+    "workflow-call-keyword": ((GD_ENTRY, 55, 14), (GD_ENTRY, 25, 21)),
+    "builtin-form-keyword": ((GD_ENTRY, 29, 27), None),
+    # variant and enum members: in a `match` pattern, in a `variant` form, after the dot of `Enum.MEMBER`
+    "match-pattern-variant": ((GD_ENTRY, 19, 8), (GD_TYPES, 9, 4)),
+    "second-match-pattern-variant": ((GD_ENTRY, 20, 8), (GD_TYPES, 10, 4)),
+    "variant-form-member": ((GD_ENTRY, 23, 21), (GD_TYPES, 9, 4)),
+    "enum-member": ((GD_ENTRY, 60, 17), (GD_ENTRY, 57, 21)),
+    "enum-name-before-a-member": ((GD_ENTRY, 60, 12), None),
+    "variant-field-keyword": ((GD_ENTRY, 23, 26), None),
+    "member-declaration": ((GD_ENTRY, 57, 21), None),
+    # names written alike in two definitions keep their own targets (lsp_gd/twins.orc)
+    "field-of-the-local-record": ((GD_TWINS, 14, 24), (GD_TWINS, 8, 18)),
+    "field-of-the-imported-record": ((GD_TWINS, 14, 34), (GD_TYPES, 6, 18)),
+    "record-keyword-of-the-local-record": ((GD_TWINS, 17, 17), (GD_TWINS, 8, 18)),
+    "record-keyword-of-the-imported-record": ((GD_TWINS, 20, 17), (GD_TYPES, 6, 18)),
+    "variant-of-the-local-union": ((GD_TWINS, 24, 8), (GD_TWINS, 9, 19)),
+    "variant-of-the-imported-union": ((GD_TWINS, 29, 8), (GD_TYPES, 9, 4)),
+    "enum-value-named-like-a-variant": ((GD_TWINS, 33, 19), (GD_TWINS, 10, 17)),
+    "member-of-an-imported-enum": ((GD_TWINS, 36, 17), (GD_TYPES, 7, 16)),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }
@@ -82,6 +124,17 @@ PROMPT_CASES = {
     "prompt-parameter-use": ((PROMPT_LIB, 12, 33), (PROMPT_LIB, 11, 46)),
     "prompt-parameter-passed-on": ((PROMPT_LIB, 15, 15), (PROMPT_LIB, 14, 49)),
     "import-only-prompt": ((PROMPT_ENTRY, 4, 52), (PROMPT_LIB, 8, 2)),
+    "export-prompt": ((PROMPT_LIB, 4, 15), (PROMPT_LIB, 8, 2)),
+    "defprompt-own-name": ((PROMPT_ENTRY, 9, 13), None),
+    # fill keywords, wherever the application is written
+    "fill-in-provider-result": ((PROMPT_ENTRY, 23, 74), (PROMPT_ENTRY, 9, 31)),
+    "fill-alias-qualified": ((PROMPT_ENTRY, 24, 74), (PROMPT_LIB, 8, 28)),
+    "fill-at-a-role-call": ((PROMPT_ENTRY, 29, 38), (PROMPT_ENTRY, 9, 31)),
+    "fill-at-a-wrapper-call": ((PROMPT_ENTRY, 31, 52), (PROMPT_LIB, 8, 28)),
+    "fill-of-a-request-input-question": ((PROMPT_ENTRY, 19, 28), (PROMPT_ENTRY, 13, 29)),
+    "fill-in-a-let-proc-local": ((PROMPT_ENTRY, 37, 84), (PROMPT_ENTRY, 9, 31)),
+    "fill-passed-to-a-macro": ((PROMPT_ENTRY, 40, 77), None),
+    "provider-result-keyword": ((PROMPT_ENTRY, 23, 55), None),
     "returns-type-from-other-module": ((PROMPT_ENTRY, 35, 50), (PROMPT_LIB, 6, 2)),
     "inputs-name": ((PROMPT_ENTRY, 35, 32), (PROMPT_ENTRY, 21, 26)),
     # the index holds a let-proc local, a macro-made application and one passed to a macro, and every

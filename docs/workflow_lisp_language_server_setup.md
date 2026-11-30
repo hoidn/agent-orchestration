@@ -26,11 +26,12 @@ Then configure an LSP client to launch:
 python -m orchestrator.lsp
 ```
 
-The default install remains free of the LSP transport dependency. There is no
-bundled editor extension; for Vim and Neovim the checkout holds a generated
-syntax file, `editors/nvim/syntax/orc.vim` ([Highlighting](#highlighting)).
-Adapt the command and initialization fields below to the generic-LSP
-configuration shape used by your editor.
+The default install remains free of the LSP transport dependency. For Neovim
+the checkout holds a plugin, `editors/nvim`, that starts the server with the
+options below found for each file ([Neovim](#neovim)); its generated syntax
+file, `editors/nvim/syntax/orc.vim`, also serves Vim
+([Highlighting](#highlighting)). For another editor, adapt the command and
+initialization fields below to its generic-LSP configuration shape.
 
 ## Workspace And Initialization
 
@@ -124,6 +125,8 @@ The implemented v1 surface is:
 - go-to-definition for the names listed in
   [What go-to-definition covers](#what-go-to-definition-covers), across
   modules;
+- find-references (`textDocument/references`) for the same names, described
+  in [Find references](#find-references);
 - document symbols for directly authored `defmodule`, `defproc`,
   `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`,
   `defresource`, and `deftransition` definitions, with full-form ranges and
@@ -156,16 +159,27 @@ renamed definition) and the old answer would then be wrong.
 | `(proc-ref name)`'s name | the `defproc` |
 | a prompt application's head: in `:prompt`, a `request-input` question, passed to a role or a `Prompt[T]` parameter; local, `:only`, alias-qualified or canonical spelling | the `defprompt` form |
 | a type name written as a type: parameters, `->` results, prompt slot types, record and union fields, `record` and `variant` forms, `List[T]` and other type arguments | the `defrecord`, `defunion`, `defenum` or `defpath` form, when the type holds exactly one such definition (`List[Change]` goes to `Change`; `Map[A B]` with two answers `null`) |
-| a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; a dotted `plan.steps` goes to `plan`. Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
+| a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; in `plan.steps` only the root `plan` goes to `plan` (a part after the dot: the field row, or nothing). Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
 | the module path in `(import M …)` | the top of `M`'s file |
-| a name in `:only (…)` | the exported procedure, workflow, prompt or type |
+| a name in `:only (…)` or in `(export …)` | the exported procedure, workflow, prompt or type |
+| a field: a part after a dot (`steps` in `plan.steps`, each part of `a.b.c`), a keyword of `(record Plan :steps …)` | the field in its `defrecord`, when the compiler typed what comes before it (the root, the constructor) as an authored record |
+| a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
+| a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
+| a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
 
-Everything else answers `null`: a field after a dot, a provider or prompt
-extern (`providers.claude`, `prompts.review`: bound in the extern files, no
-source), a standard operator (`list/take`), a form head, a macro head, a
-`match` pattern's variant name, a name inside a macro's arguments or a macro's
-expansion, a name at its own binding or definition, and anything the compiler
-generated.
+Everything else answers `null`: a provider or prompt extern
+(`providers.claude`, `prompts.review`: bound in the extern files, no source),
+a standard operator (`list/take`), a form head, a macro head, a built-in
+form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
+kind (`:text`), a variant's field keyword (`:note` in `(variant U DONE :note
+…)`), the enum name of `Enum.MEMBER`, a name inside a macro's arguments or a
+macro's expansion, a name at its own binding or definition, and anything the
+compiler generated. A part after a dot answers `null` too when the compiler
+typed the part before it as no authored record: a `match` binder (the
+compiler types `done` in `done.note` as the whole union), a `loop/recur`
+`:state` record, and a record written as another constructor's field value
+(`:text note.text` inside a `variant`), which the compiler types without
+keeping a type for it. Its root still goes to the binder.
 
 The procedure, workflow, `proc-ref` and in-place prompt rows are exact: a
 failed or conflicting original-syntax/compiler-catalog join fails the whole
@@ -173,6 +187,27 @@ navigation index. The other rows are lenient: a compiler fact that does not
 join by span to the authored identifier is skipped, and a token that would get
 two different targets gets none. No row reads source text or resolves names
 in the server.
+
+### Find references
+
+Find-references (Neovim `gr` or `<leader>r` when mapped to
+`vim.lsp.buf.references`) answers from the same current compile as
+go-to-definition and is `null` without one. The cursor is on a name the table
+above links, or on a definition's own name: a `defproc`, `defworkflow`,
+`defprompt`, `defrecord`, `defunion`, `defenum`, `defpath` or `defmodule`
+name, a field, slot, variant or enum value where it is declared, or a binder.
+The answer is every name the table links to that same definition, in file and
+source order, with the definition's own name first when the request includes
+the declaration (Neovim's does); a use under a dotted name is its root's
+range (`plan` of `plan.steps`). Names are matched by the definition the
+compiler gave them, never by spelling: a shadowed local lists only its own
+uses, and a name the table does not link (inside a macro's arguments, a
+`let-proc` capture) is not listed. The uses come from the compiles of the
+files open on the same server: a use in a file that is not open, that is open
+without a current compile (unsaved, compiling, failing), or that another
+server holds (with the [Neovim plugin](#neovim), a file whose options
+differ, such as one in another directory with its own manifests) is not
+listed.
 
 ### Hover
 
@@ -190,20 +225,25 @@ characters is itself cut there and ends in `…`.
 | Cursor on | Hover shows |
 | --- | --- |
 | a prompt reference (a prompt application's head, a prompt passed to a role or wrapper, a `request-input` question) | the `defprompt` header as written, the decoded template text, file and line |
-| a procedure or workflow call head, `(proc-ref name)`'s name, the name in its own `defproc` or `defworkflow`, an `:only` procedure | the parameters, result and effects completion shows. At a role (`planner`) or wrapper call: the procedure it was made from, then a line `this call -> Plan …` with this call's result and inferred effects |
-| a type name where go-to-definition answers, an `:only` type | the `defrecord`, `defunion`, `defenum` or `defpath` form |
+| a procedure or workflow call head, `(proc-ref name)`'s name, the name in its own `defproc` or `defworkflow`, an `:only` or `export` procedure | the parameters, result and effects completion shows. At a role (`planner`) or wrapper call: the procedure it was made from, then a line `this call -> Plan …` with this call's result and inferred effects |
+| a type name where go-to-definition answers, an `:only` or `export` type, the name in its own `defrecord`, `defunion`, `defenum` or `defpath` | the `defrecord`, `defunion`, `defenum` or `defpath` form |
+| the name in its own `defprompt`, an `:only` or `export` prompt | what a prompt reference shows |
 | a use of a parameter or local name | its type (`task: String`) and the line that binds it |
-| a dotted access `plan.steps` | `plan.steps: List[String]` and `plan: Plan`, and the line that binds `plan` |
+| the root of a dotted access (`plan` in `plan.steps`) | `plan.steps: List[String]` and `plan: Plan`, and the line that binds `plan` |
+| a part after a dot with no field (`note` in `done.note` of a `match` binder) | the access's types only (`done.note: Note`, `done: Outcome`) |
+| a field where go-to-definition answers, or where it is declared | `Plan.steps: List[String]` (the type as the `defrecord` writes it) and the field's line |
+| a fill keyword, or a slot where it is declared | the slot's name, kind and type as written (`steps :value List[String]`) and its line |
+| a `bind-proc` or `call` keyword | the parameter's type (`task: String`, when its uses in the callee have one type) and the line that binds it |
+| a variant or enum member where go-to-definition answers, or where it is declared | `**member** Outcome.DONE` and the member's line with its fields |
 | a binding name | its type, when all its uses have the same one, and its line |
 | the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]` |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
-| the module path in `(import M …)` | `module M` and its file |
+| the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
 
 It answers nothing (`null`, which Neovim reports as "No information
-available") on a literal, a fill or argument keyword, a field's declaration,
-a variant name in a pattern, a macro head or anything inside a macro's
+available") on a literal, a macro head or anything inside a macro's
 arguments or expansion, and the meaning of a built-in form or of its keywords
-(`:max`): the compiler keeps no such fact. A type is not shown where the
+(`:max`) or of a slot's kind (`:text`): the compiler keeps no such fact. A type is not shown where the
 compiler typed the text twice with two results, where two procedures typing
 the same text disagree, or where the type has a compiler-generated name (a
 `loop/recur` `:state` record); a generic body shows its type parameters
@@ -339,54 +379,79 @@ prompt named in an `(import … :only (…))` list is a `macro` without `prompt`
 #### Neovim
 
 Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
-This `init.lua` is complete for a project with a `providers.json` and `.orc`
-files whose prompts are written inline with `defprompt`:
+The checkout's `editors/nvim` is a Neovim plugin: it gives `*.orc` files the
+filetype `orc`, sets `commentstring` to `; %s`, and starts the server for each
+`orc` buffer with the options the CLI would use for that file. It sets no key
+mapping and no colour, and needs Neovim 0.10 or later (checked on 0.12). In
+`init.lua`:
 
 ```lua
-vim.filetype.add({ extension = { orc = "orc" } })
-local REPO = "/path/to/agent-orchestration"
-vim.opt.runtimepath:prepend(REPO .. "/editors/nvim")  -- syntax/orc.vim
-vim.api.nvim_create_autocmd("FileType", { pattern = "orc", callback = function(args)
-  local root = vim.fs.root(args.buf, "providers.json")
-  vim.lsp.start({ name = "workflow-lisp", cmd = { "python", "-m", "orchestrator.lsp" },
-    cmd_env = { PYTHONPATH = REPO }, root_dir = root,
-    init_options = { source_roots = { root }, provider_externs_path = "providers.json" } })
-end })
+vim.opt.runtimepath:prepend("/path/to/agent-orchestration/editors/nvim")
+-- Optional: the interpreter (default { "python", "-m", "orchestrator.lsp" }).
+vim.g.workflow_lisp_cmd = { "/path/to/python", "-m", "orchestrator.lsp" }
+-- Optional: absolute source roots added after the file's own (default none).
+vim.g.workflow_lisp_source_roots = { "/path/to/project/lib" }
+-- Optional: prompts in their own colour.
 vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.orc", { link = "Special" })
 ```
 
-- `vim.filetype.add`: Neovim (0.12 checked) gives `.orc` files no filetype.
-  The filetype `orc` names the syntax file Neovim loads, the autocommand's
-  pattern, and the suffix of every highlight group below. (Configurations
-  copied from an earlier version of this page used `workflow-lisp`; rename it
-  in all three places.)
-- `runtimepath:prepend`: puts the repository's `editors/nvim` first, so
-  `syntax/orc.vim` is found there; with `syntax on` (Neovim's default) it is
-  loaded for each `orc` buffer. Do not also set `vim.bo.syntax` (for example
-  to `lisp`): that replaces it. An older `syntax/orc.vim` later on the path
-  (such as one in `~/.config/nvim/syntax/`) is passed over.
-- `vim.fs.root(args.buf, "providers.json")`: the nearest directory above the
-  file that holds `providers.json` becomes the one workspace root and the
-  source root. With none above the file, `root` is `nil`, the server refuses
-  to initialize (`lsp_workspace_root_count_invalid: initialization requires
-  exactly one distinct canonical workspace root`), Neovim shows that error,
-  and the file gets no diagnostics and no name colours (the syntax file still
-  colours it).
-- `cmd_env = { PYTHONPATH = REPO }`: needed only when the `orchestrator`
-  package is not installed from this checkout; set `REPO` to the checkout.
-- `python` must import `pygls`: `python -m pip install -e '.[lsp]'` from the
-  checkout installs both the package and `pygls` (then `PYTHONPATH` is not
-  needed); with only `PYTHONPATH`, install `python -m pip install
-  'pygls>=2.1.1,<3'` into that interpreter.
-- `provider_externs_path`: the project's provider bundle, as `--provider-externs-file`
-  gives it to the CLI. A project that also has a `prompts.json` (extern prompt
-  names such as `prompts.review`) adds `prompt_externs_path = "prompts.json"`
-  to `init_options`. Name only a file that exists: a named file that is
-  missing refuses initialization (`workflow_lisp_manifest_missing` with its
-  path), as the CLI refuses it, and Neovim shows that error.
+- `runtimepath:prepend`: the line must run while `init.lua` loads, before
+  Neovim reads the filetype rules (`ftdetect/orc.lua`). It also puts
+  `syntax/orc.vim` first, so with `syntax on` (Neovim's default) it is loaded
+  for each `orc` buffer; an older `syntax/orc.vim` later on the path (such as
+  one in `~/.config/nvim/syntax/`) is passed over. Do not also set
+  `vim.bo.syntax` (for example to `lisp`): that replaces it. The server starts
+  from `ftplugin/orc.lua`, so `filetype plugin on` (Neovim's default) is
+  needed.
+- `vim.g.workflow_lisp_cmd`: the server command. Its `python` must import
+  `pygls`: `python -m pip install -e '.[lsp]'` from the checkout, or `python
+  -m pip install 'pygls>=2.1.1,<3'` into that interpreter. `PYTHONPATH` is
+  set to the checkout that holds the plugin, so the `orchestrator` package
+  comes from that checkout whatever is installed.
 - `nvim_set_hl` (optional): gives prompts their own colour. Without it the
   theme's colour for `@lsp.type.macro` applies (in the default theme, linked
   to `Constant`).
+
+For the file of a buffer, the plugin finds the options in this order:
+
+1. **Source root.** The first `(defmodule a/b/c)` in the buffer: when the
+   file's path ends in `a/b/c.orc`, the source root is the path with that
+   suffix removed (`experiments/agent_chess/chess.orc`, module
+   `agent_chess/chess`, has the source root `experiments`); otherwise, and
+   without a `defmodule`, the file's directory.
+2. **Manifests.** For each of `providers.json`, `prompts.json` and
+   `commands.json` (the CLI's default names): the file of that name beside the
+   source, else `inputs/<stem>/<name>` beside it (for
+   `workflows/examples/improve_experiment_proposal.orc`, the `commands.json`
+   in `inputs/improve_experiment_proposal/`). They become `provider_externs_path`,
+   `prompt_externs_path` and `command_boundaries_path`; a file that does not
+   exist is not named.
+3. **Workspace root.** The nearest directory at or above the source root that
+   holds `.git`; else the source root.
+4. **Extra source roots.** Each path of `vim.g.workflow_lisp_source_roots`
+   that is inside the workspace root, after the file's own source root; a
+   path outside it is left out.
+5. **Command.** `vim.g.workflow_lisp_cmd`, with `PYTHONPATH` set to the
+   plugin's checkout.
+6. **One client per option set.** Buffers with equal workspace root and
+   options share one server; a buffer whose options differ starts another.
+   The client's name lists the source roots and manifests relative to the
+   workspace root (`:checkhealth vim.lsp` shows it), for example
+   `workflow-lisp (experiments, experiments/agent_chess/providers.json, …)`.
+
+When no manifest is found for a file that uses providers, prompts or commands
+(a manifest under another name, or one the workflow's README passes by flag),
+the server still starts, and a use the manifest would have declared gets a
+diagnostic, for example `` `command-result` `dev-check` is missing
+command boundary metadata. Add it to commands.json beside the source, or name
+the manifest with --command-boundaries-file ``. An import that the source root
+does not reach gets `unable to resolve imported module`; add its root to
+`vim.g.workflow_lisp_source_roots`. Options are fixed for a server's life:
+after adding or moving a manifest, stop the buffer's client
+(`:lua vim.lsp.stop_client(vim.lsp.get_clients({ bufnr = 0 }))`) and `:edit`
+the file, which starts it again with the options found now. When
+`cmp_nvim_lsp` is installed, the client announces its completion
+capabilities; otherwise Neovim's defaults.
 
 What to see, checked in headless Neovim 0.12 with seoul256 on
 `workflows/examples/ask_roles.orc`:
@@ -508,8 +573,9 @@ callables.
 
 The implemented surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
-compile cache or incrementality, find-references, rename, formatting, code
-actions, semantic tokens for members, fields, macros or `export` names, multi-root workspace support, or non-default compile
+compile cache or incrementality, workspace-wide references (find-references
+lists the uses the compiles of the open files hold), rename, formatting, code
+actions, semantic tokens for members, fields or macros, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4
 ships the
