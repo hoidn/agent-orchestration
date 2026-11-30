@@ -115,7 +115,9 @@ reply with the terminal's text and is answered by the next message.
 - **`agy` replies depend on an undocumented format.** The proxy decodes protobuf rows of `agy`'s
   conversation database. If a release changes them, replies end by the still-terminal rule and
   show the terminal instead of the stored text.
-- **Text only.** Images and files attached in the page are not passed to the agent; give it a path.
+- **An attachment reaches the agent as a path.** For an image or file attached to a message, the
+  agent is given the file's path in Open WebUI's uploads directory on this host and opens it
+  with its own tools. Nothing is copied into the workspace.
 - **Subscription limits are shared** with every other session of the same logins on this host.
 - **No service manager.** The page and the proxy live in tmux and do not return after a reboot;
   run `start` again. Chats resume their conversations.

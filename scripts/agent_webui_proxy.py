@@ -9,7 +9,8 @@ to its own session store, until the store marks the turn ended or the terminal s
 
 Depends on: `tmux` and the CLIs on PATH; each CLI's own login; the CLIs' session stores, read only
 (`$CLAUDE_CONFIG_DIR/projects`, `$CODEX_HOME/sessions` and `history.jsonl`,
-`~/.gemini/antigravity-cli/conversations`). The store shapes were read from claude 2.1.332,
+`~/.gemini/antigravity-cli/conversations`); Open WebUI's uploads directory, read only, for the paths
+of attached files. The store shapes were read from claude 2.1.332,
 codex-cli 0.172.0 and agy 1.5.20.
 State: `$AGENT_WEBUI_STATE` maps a chat's key to the CLI's session id, so a chat whose tmux session
 is gone resumes its conversation. Settings and their defaults are in `configure`.
@@ -47,6 +48,7 @@ STRIP = {
     "AGENT_WEBUI_TOKEN", "WEBUI_SECRET_KEY", "CLAUDECODE",
 }
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+_FILE_TAG = re.compile(r'<file [^>]*\bid="([0-9a-f-]{36})"')  # Open WebUI's tag for a file attached to a message
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # keeps \t and \n; drops ESC, so a paste cannot end early
 CFG: dict = {}
 
@@ -58,6 +60,7 @@ def configure(env=os.environ) -> dict:
         raise SystemExit("AGENT_WEBUI_TOKEN is not set (scripts/agent_webui.sh creates one)")
     CFG.update(
         socket=name, token=env["AGENT_WEBUI_TOKEN"],
+        uploads=env.get("AGENT_WEBUI_UPLOADS"),  # Open WebUI's uploads directory on this host; unset: no attachments
         root=Path(env.get("AGENT_WEBUI_WORKSPACE_ROOT", Path.home() / "agent-webui-workspaces")),  # one directory per user
         host=env.get("AGENT_WEBUI_HOST", "127.0.0.1"), port=int(env.get("AGENT_WEBUI_PORT", "8770")),
         state=Path(env.get("AGENT_WEBUI_STATE", Path.home() / ".local/state" / name / "sessions.json")),
@@ -203,7 +206,9 @@ def agy_read(path: str, pos: int | None) -> Read:
     except sqlite3.OperationalError:  # agy is writing, or has not created the table yet: read at the next poll
         return out, pos, False
     for idx, kind, status, payload in rows:
-        if status < 3:  # still running; its row is rewritten when it finishes
+        # Status 3 is a finished step. A last row in another status is being written (a reply is stored
+        # in a status above 3 while it is generated); one that later rows follow was abandoned.
+        if status != 3 and idx == rows[-1][0]:
             return out, pos, False
         pos, done = idx, False
         if kind == 15:
@@ -461,6 +466,18 @@ def last_user_text(body: dict) -> str:
     return ""
 
 
+def with_attachments(text: str) -> str:
+    """`text`, followed by the paths on this host of the files Open WebUI lists in it as attached.
+
+    Open WebUI names an attached file, image or not, by id in an `<attached_files>` block of the message
+    and stores it as `<uploads>/<id>_<name>`; the agent can open a path, not an id.
+    """
+    if not CFG["uploads"]:
+        return text
+    paths = [path for file_id in _FILE_TAG.findall(text) for path in sorted(glob.glob(f"{glob.escape(CFG['uploads'])}/{file_id}_*"))]
+    return text + "".join(f"\nAttached file: {path}" for path in paths)
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, body: dict) -> None:
         data = json.dumps(body).encode()
@@ -492,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": {"message": "not found, or no body"}})
         try:
             body = json.loads(self.rfile.read(length))
-            model, text = body.get("model"), last_user_text(body)
+            model, text = body.get("model"), with_attachments(last_user_text(body))
         except (ValueError, AttributeError):
             return self._json(400, {"error": {"message": "the body is not a chat completion request"}})
         if model not in MODELS or not text:

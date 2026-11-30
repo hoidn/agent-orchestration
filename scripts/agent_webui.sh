@@ -34,6 +34,7 @@ start)
   if "${T[@]}" has-session -t =service 2>/dev/null; then echo "$NAME is already running"; exit 0; fi
   # The windows get this shell's settings by name; the secrets are read from the file inside each window.
   mapfile -t SETTINGS < <(env | grep -E '^(AGENT_WEBUI|WEBUI)_[A-Z_]+=' | grep -v -E '^(AGENT_WEBUI_TOKEN|WEBUI_SECRET_KEY)=' | sed 's/^/-e\n/')
+  podman volume create --ignore "$NAME-data" >/dev/null  # the proxy reads attached files from it
   (secrets)  # create the file once here: the two windows start together and would each write their own
   # A window whose command fails stays open, with its output, until Enter.
   Q=$(printf %q "$SELF")
@@ -66,6 +67,8 @@ raise SystemExit(None if changed == 1 else "no account with that e-mail; nothing
   ;;
 _proxy)
   secrets
+  AGENT_WEBUI_UPLOADS=$(podman volume inspect "$NAME-data" --format '{{.Mountpoint}}')/uploads
+  export AGENT_WEBUI_UPLOADS
   exec python3 "$(dirname "$SELF")/agent_webui_proxy.py"
   ;;
 _webui)

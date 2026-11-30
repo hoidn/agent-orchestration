@@ -126,8 +126,14 @@ def test_agy_read_ends_at_a_finished_reply_without_a_tool_call(tmp_path):
 
 
 def test_agy_read_waits_for_a_step_that_is_still_running(tmp_path):
-    path = _agy_db(tmp_path / "c.db", [(15, 3, _agy_reply("first", "run_command")), (15, 2, _agy_reply("partial"))])
-    assert proxy.agy_read(path, None) == (["first", "> `run_command` {}"], 0, False)
+    for running in (2, 6):  # observed: a reply being generated is stored with status 6
+        path = _agy_db(tmp_path / f"c{running}.db", [(15, 3, _agy_reply("first", "run_command")), (15, running, _agy_reply("partial"))])
+        assert proxy.agy_read(path, None) == (["first", "> `run_command` {}"], 0, False)
+
+
+def test_agy_read_passes_an_abandoned_step_that_later_steps_follow(tmp_path):
+    path = _agy_db(tmp_path / "c.db", [(15, 6, _agy_reply("cut off")), (14, 3, b""), (15, 3, _agy_reply("answer"))])
+    assert proxy.agy_read(path, None) == (["cut off", "answer"], 2, True)
 
 
 def test_agy_find_matches_the_conversation_by_its_first_user_message(tmp_path, monkeypatch):
@@ -154,6 +160,16 @@ def test_a_stored_line_that_is_not_json_is_skipped_and_the_reply_continues(tmp_p
     path = tmp_path / "s.jsonl"
     path.write_text('{"type": "assis\n{"type": "assistant", "message": {"content": [{"type": "text", "text": "after"}]}}\n')
     assert proxy.claude_read(str(path), None)[0] == ["after"]
+
+
+def test_an_attached_file_is_given_to_the_agent_as_its_path_on_this_host(tmp_path, monkeypatch):
+    monkeypatch.setitem(proxy.CFG, "uploads", str(tmp_path))
+    mine, other = "18d5516f-4ac5-4917-abbd-948c9a3565cb", "1a63ecc1-0ce9-4db6-92f0-6db4f84f9232"
+    for name in (f"{mine}_plot.png", f"{other}_secret.png"):
+        (tmp_path / name).write_bytes(b"png")
+    text = f'<attached_files>\n<file type="file" id="{mine}" url="{mine}" content_type="image/png" name="plot.png"/>\n</attached_files>\n\nwhat is this?'
+    assert proxy.with_attachments(text) == f"{text}\nAttached file: {tmp_path}/{mine}_plot.png"
+    assert proxy.with_attachments("no attachment") == "no attachment"
 
 
 def test_last_user_text_joins_text_parts_and_drops_control_characters():
