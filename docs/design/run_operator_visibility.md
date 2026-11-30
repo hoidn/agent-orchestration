@@ -190,9 +190,12 @@ apart (coordinator's amendment of 2026-11-29, after the approved mock-up's
 by its identity. The canonical identity is always shown with the label (a details line in
 `report`, the title and the effect page in the dashboard), because `invalidate` takes it.
 
-**R3. In flight is a set.** `report` prints an "In Flight" section and the dashboard's
-cursor block lists every row whose status is running, settling or suspended, in start
-order, each with its elapsed time, attempt and the path of its readable stream (V3).
+**R3. In flight is a set.** `report` prints an "In Flight" section listing every row whose
+status is running, settling or suspended, in start order, each with its elapsed time,
+attempt and the path of its readable stream (V3). In the dashboard these rows are rows of
+the run page's steps column, each with its attempt and elapsed time, the first of them
+selected so that its readable stream shows in the Activity tab (D2, D3), and the run list's
+`Now` field names the first and how many more (D1); there is no separate cursor block.
 `current_step` stays in the view,
 documented as "the most recent start".
 
