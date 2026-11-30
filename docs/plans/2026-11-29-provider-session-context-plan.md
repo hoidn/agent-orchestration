@@ -274,25 +274,12 @@ P=$(mktemp -d /tmp/psc-probe.XXXXXX); mkdir -m 700 $P/A $P/B
 cp $T/experiments/provider_session_probe/* $P/A/; cp $P/A/* $P/B/
 ```
 
-The probe files land in T4's branch under `experiments/provider_session_probe/`, as written here:
-
-```lisp
-;; seed.orc
-(workflow-lisp (:language "0.1") (:target-dsl "2.40") (defmodule main) (export run)
-  (defrecord Ack (ok Bool))
-  (defprompt seed (:fills (word :text)) -> Ack
-    "Remember the code word {word}; you will be asked for it later. Change no files.")
-  (defworkflow run ((word String) (model String)) -> Ack
-    (provider-result providers.probe :prompt (seed :word word) :model model :effort "low" :returns Ack)))
-;; fork.orc: the same module with
-  (defrecord Recall (word String))
-  (defprompt recall (:fills (topic :text)) -> Recall
-    "Which {topic} were you asked to remember earlier in this conversation? Put it in `word`. Change no files.")
-  (defworkflow run ((source_session String) (model String)) -> Recall
-    (provider-result providers.probe :prompt (recall :topic "code word") :fork-session source_session
-      :model model :effort "low" :returns Recall))
-;; continue.orc: fork.orc with `:continue-session target_session` and the input renamed
-```
+The probe programs are the committed files
+[`experiments/provider_session_probe/`](../../experiments/provider_session_probe/): `seed.orc`
+(inputs `word`, `model`; returns `Ack`), `fork.orc` (inputs `source_session`, `model`; `:fork-session`;
+returns `Recall`, the remembered `word`) and `continue.orc` (inputs `target_session`, `model`;
+`:continue-session`). Each module is named for its file; the prompts are inline `defprompt`s, so the
+calls carry no `:returns`.
 
 `claude.json`, `codex.json` and `agy.json` are each `{"providers.probe": "<cli>_metered"}`. Below, `R`
 stands for `python -m orchestrator run` and `F` for `--source-root . --provider-externs-file
