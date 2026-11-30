@@ -213,6 +213,72 @@ helpers and bounded control. See [Section 13.3](#137-improve) for the exercised
 review/revise composition. Low-level state-file choreography, report parsing
 and pointer plumbing should not dominate authored Lisp.
 
+## Default Style: One File
+
+Write a workflow so that it reads top to bottom in one `.orc` file. This is
+the default for new workflows; step outside it only for a reason listed below.
+
+- **Prompts** are `defprompt` declarations in the source
+  ([Authoring Prompt Fragments](#authoring-prompt-fragments)), not prompt
+  externs with a `prompts.json` and a file per prompt.
+- **Fixed data** (the models of a panel, the documents every call reads, the
+  rules every prompt carries) is written as literals with `list` and `record`,
+  not loaded from an input file.
+- **Inputs** are only what changes from one run to the next, such as the
+  document under review or the output directory. Give `--input NAME=VALUE`
+  for each; no input file is needed.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule panel) (export run)
+  (defpath Report :kind relpath :under "reviews" :must-exist true)
+  (defrecord Reviewer (dir String) (model String))
+
+  (defprompt review (:fills (document :text) (dir :text)) -> Report
+    "Review the document at {document}. Write your report to review.md in your current directory. Your result is the path {dir}/review.md.")
+
+  (defprompt synthesize (:fills (reports :value List[Report])) -> Report
+    "Read the reviews at {reports} and write one synthesis to reviews/synthesis.md. Your result is that path.")
+
+  (defworkflow run ((document String)) -> Report
+    (let* ((reviewers (list
+             (record Reviewer :dir "reviews/r1" :model "claude-opus-5-5")
+             (record Reviewer :dir "reviews/r2" :model "claude-sonnet-5-5")))
+           (reports
+             (list/map-effect ((r reviewers)) :max 4 :parallel 2 :workspace r.dir
+               (provider-result providers.claude :model r.model :effort "high"
+                 :prompt (review :document document :dir r.dir)))))
+      (provider-result providers.claude :model "claude-opus-5-5" :effort "high"
+        :prompt (synthesize :reports reports)))))
+```
+
+```bash
+mkdir -p reviews/r1 reviews/r2
+python -m orchestrator run panel.orc --input document=/absolute/path/paper.pdf
+```
+
+What stays outside the file, and limits to know:
+
+- The provider binding. `providers.json` beside the source maps each
+  `providers.<name>` to a provider template
+  (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
+  without a flag ([CLI](../specs/cli.md)).
+- A string literal cannot span lines, so an inline prompt is one line of
+  source: write a paragraph break as `\n`.
+- A prompt fill is a name or a field (`round`, `r.dir`), not an expression.
+  Bind a computed value with `let*` first: `(next (+ s.round 1))`, then
+  `:next next`.
+- A directory named by `:workspace` must exist before the run starts.
+
+Use the other forms when one of these holds:
+
+| Reason | Form |
+| --- | --- |
+| The prompt is long enough that one line of source hides it, or several workflows share it | A [prompt extern](#prompt-externs) with an `asset_file` |
+| The prompt text is produced in the workspace or at run time | A prompt extern with an `input_file` |
+| The call needs its own `:inputs`, `:prompt-dependencies` or `:returns` | An extern-backed `provider-result` call |
+| The data is large, or changes between runs | A workflow input, given with `--input` or `--input-file` |
+
 ## Runtime-Native Authoring Direction
 
 For new high-level Workflow Lisp, pass typed domain values by default and let
@@ -249,6 +315,10 @@ and exact source provenance remain inspectable; historical flat IR projection
 is not part of current execution.
 
 ## Prompt Externs
+
+Write a prompt as an inline `defprompt` by default
+([Default Style: One File](#default-style-one-file)); use a prompt extern for the
+cases that section lists.
 
 Prompt externs are compile-time build bindings, not workflow-boundary inputs.
 They tell the Workflow Lisp frontend which shared provider prompt source field
@@ -1954,8 +2024,10 @@ Prompts should usually avoid:
 
 ### Authoring Prompt Fragments
 
-Use `defprompt` when one provider prompt should own its complete visible input
-contract and result contract:
+`defprompt` is the default way to write a provider prompt
+([Default Style: One File](#default-style-one-file)): the prompt sits in the
+workflow source and owns its complete visible input contract and result
+contract:
 
 ```lisp
 (defprompt review-design-doc
@@ -1996,6 +2068,14 @@ Choose slot kinds by delivery:
 | `:value T` | Insert canonical JSON for a uniquely supported static type. Includes recursively supported `List[T]`, such as `List[DesignDocPath]`. |
 | `:path PathType` | Insert one POSIX path reference line, not file content. |
 
+A `:doc` fill makes the file's bytes an input of the step, and `resume`
+compares a committed step's input with the workspace as it is now. For a
+document that a later step of the same run edits (a plan, notes, a memory
+file), pass the path (`:path`) or name the document in the prompt; use `:doc`
+only for documents nothing in the run writes, and never on a living document
+read by an agent turn. Otherwise `resume` finds that step's input changed,
+although only the run itself edited the file.
+
 Every `:text`, `:value`, and `:path` slot needs at least one `{slot-name}`
 placeholder. `{{` and `}}` produce literal braces. Placeholders do not support
 format operators, indexing, attribute access, whitespace, or expressions.
@@ -2006,9 +2086,14 @@ does not convert `T` to the Workflow Lisp `Value` type. Closed unions and
 eligible lists of unions use canonical JSON; optional, map, reference,
 resource and schema fragment rendering are not generally admitted.
 
-Do not partially apply a prompt, store it in a record, return it, pass it as a
-procedure reference, nest it in another fragment, or use it outside
-`provider-result :prompt`. Keep an existing extern-backed call when it needs
+A fully applied prompt is a value of type `Prompt[T]`, where `T` is its
+declared result, but only as an argument: write it as the `:prompt` of a call,
+or pass it to a procedure parameter of type `Prompt[T]` (see
+[Roles](#roles-bind-a-provider-once)). Do not bind it with `let*`, partially
+apply it, store it in a record or list, return it, pass it as a procedure
+reference or nest it in another fragment; each is refused, most with
+`prompt_value_escape` ([frontend specification §8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)).
+Keep an existing extern-backed call when it needs
 independent `:inputs`, authored `:prompt-dependencies`, or an authored
 `:returns`.
 
@@ -2017,6 +2102,72 @@ The compiler and runtime bind the fragment program with
 field. A changed declaration, result contract, or fill expression changes
 program identity and is ordinary resume drift. Runtime prompt snapshots are
 evidence views, not an authoring or recovery surface.
+
+### Roles: bind a provider once
+
+A workflow with a planner, a coder and a reviewer repeats the same provider,
+model, effort and timeout at every call of each. Bind each role once with
+`ask` from `std/ask` and call it with a prompt:
+
+```lisp
+(import std/ask :only (ask))
+...
+(defworkflow run ((task String)) -> Verdict
+  (let* ((planner (bind-proc (proc-ref ask) :who providers.claude :model "claude-opus-5-5" :effort "high" :timeout 1800))
+         (coder (bind-proc (proc-ref ask) :who providers.claude :model "claude-sonnet-5-5" :effort "medium" :timeout 1800))
+         (plan (planner (plan-steps :task task)))
+         (changes (list/map-effect ((step (list/take plan.steps 4))) :max 4
+                    (coder (do-step :task task :step step)))))
+    (planner (judge :task task :steps plan.steps :changes changes))))
+```
+
+`plan-steps`, `do-step` and `judge` are `defprompt` declarations with result
+types `Plan`, `Change` and `Verdict`: one role is called with prompts of
+several result types, and each call returns its prompt's type. The complete
+program is [`workflows/examples/ask_roles.orc`](../workflows/examples/ask_roles.orc);
+compile it with
+`python -m orchestrator compile workflows/examples/ask_roles.orc --provider-externs-file workflows/examples/inputs/ask_roles/providers.json`.
+It has been run with stand-in providers only.
+
+- **Prerequisites.** Target 2.40; the prompts declared with `defprompt` and a
+  result type; each provider extern named in the provider-externs file.
+- **Literals for fixed models, an input for one that changes per run**
+  ([Default Style: One File](#default-style-one-file)). A role whose model is
+  fixed has it written where the role is bound: `:model "claude-opus-5-5"`.
+  When a search or an operator varies the model from run to run, take it from
+  a workflow input, `((task String) (code_model String))`, and bind
+  `:model code_model`; the value is fixed for the run. A timeout below 1
+  refuses the call when it is reached (`provider_timeout_nonpositive`).
+- **Bind the role in a `let*`, call it by that name.** Its operands are
+  evaluated once, at the binding. Do not pass a role to a procedure, return
+  it or choose one with `if`: those are refused. Calling it through a second
+  name bound to it is refused when the role binds a name or an expression, as
+  one bound from inputs does; with only literals and extern names bound the
+  call builds. A role used inside a `let-proc` local is bound inside the
+  local. A workflow called with `call` binds its own roles.
+- **Your own wrapper** when `ask`'s four options do not fit, for example to
+  keep the provider template's default model: a generic `defproc` with a
+  `Provider` and a `Prompt[T]` parameter, bound the same way.
+
+  ```lisp
+  (defproc ask-default :forall (T) ((who Provider) (prompt Prompt[T])) -> T
+    (provider-result who :prompt prompt))
+  ```
+
+- **What a call's identity holds.** Each call has the identity of the same
+  call written in place, followed by the wrapper's frame, which names the
+  prompt and the extern (`std/ask::ask<ask_roles::do-step@providers.claude>`).
+  Editing a literal model, effort or timeout in a role's binding after a run
+  makes plain `resume` print a plan whose cut is that role's first committed
+  step; renaming a prompt or binding another extern moves the identities of
+  its calls.
+- **Not covered.** An agent turn is written in place, since `ask` makes fresh
+  calls; a phased call and a `request-input` question take a prompt written in
+  place.
+
+The rules are the [frontend specification's §8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)
+and [§7.8](design/workflow_lisp_frontend_specification.md#78-procedure-references);
+the API is in the [library reference](lisp_library_reference.md#roles-with-stdask).
 
 ### Authoring Prompt Output Positions
 
@@ -3027,6 +3178,27 @@ surface makes the value-carrying shape direct:
           :label state.label)))))
 ```
 
+The binder form names the state and its initial value, `(loop/recur ((name
+init)) :max n …)`, and the body reads `name` and gives `continue` the next
+value. A state that starts as an empty list states its item type with
+`(list :of T)`; no `loop-state` carrier is needed for one field. Here the
+review's reasons are the next round's notes:
+
+```lisp
+(loop/recur ((notes (list :of String))) :max 3
+  :on-exhausted (variant Outcome BLOCKED :reason "round limit reached")
+  (match (reviewer (review :task task :notes notes))
+    ((MET met) (done (variant Outcome DONE :summary met.evidence)))
+    ((NOT_MET gap) (continue gap.reasons))))
+```
+
+A bare `(list)` takes its type only where the position states it: a field, an
+argument, a result, a `loop-state` field or a `continue` value. A `let*`
+binding, an operand of a list operator and a loop's initial value state none,
+so there write `(list :of T)`; an arm of `if`, `cond` or `match` takes the type
+of the position the whole form stands in, never the other arm's
+([frontend specification §10.3](design/workflow_lisp_frontend_specification.md#103-target-218-bounded-list-traversal)).
+
 ### 17.1 `loop-state`
 
 Use `loop-state` when `loop/recur` needs a typed local carrier but the carrier
@@ -3060,15 +3232,32 @@ does not deserve a top-level reusable `defrecord`.
 ### 17.2 Bounded list traversal
 
 The total list operators are `list/empty?`, `list/head`, `list/rest`,
-`list/append` and `list/length`, with `(list ...)` construction, pure `list/map`
-and bounded serial `list/map-effect`. Transportable records and unions may be
-list elements; source-level variant field reads still require proof. Eligible
-lists can also be loop state. `path/join-under` constructs safe paths below a
-declared root.
+`list/append`, `list/length`, `list/take` (the first `n` items), and
+`list/all` and `list/any` (a `List[Bool]` reduced to `Bool`), with `(list ...)`
+and `(list :of T ...)` construction, pure `list/map` and bounded serial
+`list/map-effect`. Transportable records and unions may be list elements;
+source-level variant field reads still require proof. Eligible lists can also
+be loop state. `path/join-under` constructs safe paths below a declared root.
 
-`list/map-effect` requires an explicit `:max` and one admitted effect in its
-body; its source and body arguments remain pure. Pure `list/map` bodies remain
-effect-free. Indexing, filtering, folding, general ProcRef mapping and
+`list/map-effect` requires an explicit `:max`; in a program with no run
+reference its body is any expression, and beside a run reference it is one
+call with pure arguments
+([frontend specification §10.3](design/workflow_lisp_frontend_specification.md#103-target-218-bounded-list-traversal)).
+Pure `list/map` bodies remain effect-free. To ask whether every item passed,
+map to `Bool` and reduce:
+`(list/all (list/map ((v built)) (match v ((MET e) true) ((NOT_MET g) false))))`.
+
+**Meeting a map's cap.** A serial map over a list longer than `:max` runs the
+first `:max` items and then fails with `list_map_effect_cap_exceeded`; a
+parallel map refuses before any item. When a provider writes the list (a plan's
+milestones), choose what a long list means before the map:
+
+- take the first `n`: `(list/map-effect ((m (list/take plan.milestones 8))) :max 8 …)`;
+- refuse it, with a check of `(list/length xs)` before the map, and ask for a
+  shorter plan;
+- make its length the budget, `:max (list/length xs)` (a serial map only).
+
+Indexing, filtering, folding, general ProcRef mapping and
 unbounded traversal are outside the current surface; parallel `list/map-effect`
 is described in [Section 17.3](#173-parallel-map-target-237). Traversal does
 not grant prompt visibility: a provider input still needs an admitted renderer.

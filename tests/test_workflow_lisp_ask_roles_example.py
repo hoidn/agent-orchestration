@@ -48,10 +48,9 @@ def _world(tmp_path: Path, answers: list[dict]) -> Path:
     return world
 
 
-def _run(world: Path, *inputs: str) -> subprocess.CompletedProcess[str]:
+def _run(world: Path) -> subprocess.CompletedProcess[str]:
     return _orchestrator(world, "run", str(EXAMPLE), "--provider-externs-file", str(PROVIDERS),
-                         "--input", "task=write a.txt and b.txt", "--input", "timeout=60",
-                         *(flag for item in inputs for flag in ("--input", item)))
+                         "--input", "task=write a.txt and b.txt")
 
 
 def _memo(world: Path) -> list[dict]:
@@ -76,22 +75,37 @@ def test_documented_command_compiles_the_example_to_a_closed_program() -> None:
     assert (built["entry_workflow"], built["sites"]) == ("ask_roles::run", 3)
 
 
-def test_stand_in_run_ends_with_the_reviewers_verdict_and_each_role_launches_its_model(tmp_path):
+def test_stand_in_run_ends_with_the_reviewers_verdict(tmp_path):
     world = _world(tmp_path, [PLAN, change("a.txt"), change("b.txt"), VERDICT])
     done = _run(world)
 
     assert done.returncode == 0, done.stderr
-    assert (json.loads(done.stdout.splitlines()[-1]), _models(world)) == (VERDICT["result"], [
-        "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+    assert json.loads(done.stdout.splitlines()[-1]) == VERDICT["result"]
 
 
-def test_roles_take_their_models_from_the_inputs(tmp_path):
-    """Design §4.4: a workflow binds its roles from its inputs (review of P3 and P5, finding 4)."""
+def test_each_role_launches_the_model_the_source_names(tmp_path):
     world = _world(tmp_path, [PLAN, change("a.txt"), change("b.txt"), VERDICT])
-    done = _run(world, "plan_model=claude-sonnet-5-5", "code_model=claude-haiku-5-5")
+    assert _run(world).returncode == 0
+
+    assert _models(world) == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+
+
+def test_role_called_in_a_parallel_map_launches_once_per_item_in_its_directory(tmp_path):
+    """The example's map made parallel (closeout of the staged-authoring plan): each coder call runs in its item's
+    directory and the run ends with the reviewer's verdict."""
+    world = _world(tmp_path, [{"result": {"steps": ["wa", "wb"]}}, change("out.txt"), change("out.txt"), VERDICT])
+    serial = "(list/map-effect ((step (list/take plan.steps 4))) :max 4"
+    source = EXAMPLE.read_text(encoding="utf-8")
+    assert source.count(serial) == 1
+    (world / "ask_roles.orc").write_text(source.replace(serial, serial + " :parallel 2 :workspace step"), encoding="utf-8")
+    for item in ("wa", "wb"):
+        (world / "repo" / item).mkdir()
+    done = _orchestrator(world, "run", str(world / "ask_roles.orc"), "--provider-externs-file", str(PROVIDERS),
+                         "--input", "task=write out.txt")
 
     assert done.returncode == 0, done.stderr
-    assert _models(world) == ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
+    per_item = [len((world / "repo" / item / "requests.jsonl").read_text().splitlines()) for item in ("wa", "wb")]
+    assert (json.loads(done.stdout.splitlines()[-1]), per_item, len(_models(world))) == (VERDICT["result"], [1, 1], 2)
 
 
 def test_kill_inside_a_role_call_in_the_map_resumes_with_one_dispatch_of_that_call(tmp_path):
