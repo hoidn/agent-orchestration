@@ -6,7 +6,9 @@ change level 2 needs: a provider call whose input stays open, so that a person c
 message while it runs. A terminal in the tab (level 3) is not built by this design;
 [its section](#level-3-not-built-by-this-design) gives the reason and the owner's options.
 
-**Status.** `Designed`; not implemented. The owner asked on 2026-11-29: "could we have a 'chat' tab
+**Status.** `Designed`; not implemented; the
+[plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
+asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
 (if the step already completed this would be a noop or equiv to 'activity'". Statements about
 today's code name the file and symbol they rest on. Statements about a provider CLI rest on its
@@ -697,7 +699,8 @@ end of its input.
 
 ## Tranches
 
-Ordered. Each is mergeable alone, with its spec text and matrix row in the same change, the
+The [plan](../plans/2026-11-29-dashboard-chat-plan.md) splits each into tasks. Ordered. Each is
+mergeable alone, with its spec text and matrix row in the same change, the
 narrow selectors, the sampled suite and one end-to-end run through the public command line.
 
 1. **Level 1 (A1 to A5).** The tab, the reasons, the commands.
