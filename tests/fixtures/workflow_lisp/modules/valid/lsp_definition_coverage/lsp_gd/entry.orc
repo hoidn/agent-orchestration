@@ -44,4 +44,14 @@
 
   (defproc make-note ((text String)) -> Note
     (record Note :text text))
+
+  (defproc label ((prefix String) (note Note)) -> String
+    (string/concat prefix note.text))
+
+  (defproc labelled ((note Note)) -> String
+    (let* ((tag (bind-proc (proc-ref label) :prefix "- ")))
+      (tag note)))
+
+  (defworkflow again ((task String)) -> Plan
+    (call run :task task))
 )

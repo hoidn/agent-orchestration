@@ -21,6 +21,7 @@ from orchestrator.workflow_lisp.effects import render_effect_set
 from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
 from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
+    CallExpr,
     LetStarExpr,
     ListMapEffectExpr,
     ListMapExpr,
@@ -488,7 +489,9 @@ def _own_names(
             continue
         if directive is not None:
             names[compiled.module.span] = directive.name_span
-        names.update((declaration.span, name.span) for declaration, name in _prompt_names(compiled.prompt_catalog, syntax))
+        for declaration, name in _prompt_names(compiled.prompt_catalog, syntax):
+            names[declaration.span] = name.span
+            names.update(_list_names(declaration.slots, syntax))
         names.update(_member_names(compiled.module, syntax))
     owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
                    for owner in _authored_owners(compiled))
@@ -659,15 +662,30 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
             yield module.span, HoverTarget("module", module.module_name)
         yield from ((definition.span, HoverTarget(_TYPE_DEFINITION_KINDS[type(definition)], definition.name))
                     for definition in module.definitions if type(definition) in _TYPE_DEFINITION_KINDS)
-        yield from ((field.span, HoverTarget("field", f"{definition.name}.{field.name}",
-                                             f"{definition.name}.{field.name}: {field.type_name}"))
-                    for definition in module.definitions if type(definition) is RecordDef for field in definition.fields)
+        yield from _member_targets(module)
         catalog = compiled.prompt_catalog
         for prompt in catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ():
             declaration = prompt.declaration
             if not declaration.expansion_stack:
                 yield declaration.span, HoverTarget(
                     "prompt", prompt.qualified_name, declaration.template.text, declaration.template.span)
+                yield from ((slot.span, HoverTarget("slot", slot.name, _slot_line(slot))) for slot in declaration.slots)
+
+
+def _member_targets(module: object) -> Iterator[tuple[SourceSpan, HoverTarget]]:
+    """Each record field of a module, with its `Record.field: Type` line as written."""
+
+    for definition in module.definitions:
+        for field_def in definition.fields if type(definition) is RecordDef else ():
+            name = f"{definition.name}.{field_def.name}"
+            yield field_def.span, HoverTarget("field", name, f"{name}: {field_def.type_name}")
+
+
+def _slot_line(slot: object) -> str:
+    """A prompt slot's name, delivery kind and type, as written: `steps :value List[String]`."""
+
+    refinement = "" if slot.refinement_type_name is None else f" {slot.refinement_type_name}"
+    return f"{slot.name} :{slot.kind.value}{refinement}"
 
 
 def hover_at_lsp_position(
@@ -771,7 +789,7 @@ def _typed_subject(
 
 
 _EXTERN_KINDS = frozenset({"provider", "prompt file"})
-_SUMMARY_KINDS = frozenset({"field"})  # `text` is one `name: Type` line, shown first as the types are
+_SUMMARY_KINDS = frozenset({"field", "slot"})  # `text` is one line naming the type, shown first as types are
 
 
 def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None, source: str, roots: tuple[Path, ...]) -> str:
@@ -1182,13 +1200,19 @@ def _named_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, nam
 
 
 def _member_names(module: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, SourceSpan]]:
-    """Each record field's declaration with its name: the first identifier of the field's list."""
+    """Each record field's declaration with its name."""
 
     for definition in module.definitions:
-        for field_def in definition.fields if type(definition) is RecordDef else ():
-            name = _identifier_at(syntax.get(field_def.span), 0, field_def.name)
-            if name is not None:
-                yield field_def.span, name.span
+        yield from _list_names(definition.fields if type(definition) is RecordDef else (), syntax)
+
+
+def _list_names(items: Iterable[object], syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, SourceSpan]]:
+    """Each item declared as `(name …)` with the span of that first identifier."""
+
+    for item in items:
+        name = _identifier_at(syntax.get(item.span), 0, item.name)
+        if name is not None:
+            yield item.span, name.span
 
 
 def _prompt_definition_tokens(catalog: object, syntax: Mapping[SourceSpan, object]) -> tuple[PromptToken, ...]:
@@ -1213,12 +1237,7 @@ def _prompt_reference_token(
 ) -> PromptToken | None:
     """The head of an application, or an extern prompt name, held by `node`."""
 
-    if type(node) is ProviderResultExpr:
-        operand = node.prompt
-    elif type(node) is RequestInputExpr:
-        operand = node.question
-    else:
-        operand = node
+    operand = _prompt_operand(node)
     if getattr(operand, "expansion_stack", ()):
         return None
     target = None
@@ -1233,6 +1252,16 @@ def _prompt_reference_token(
     else:
         return None
     return None if head is None else PromptToken(head.span, "prompt", False, target)
+
+
+def _prompt_operand(node: object) -> object:
+    """The prompt a `provider-result` or a `request-input` question holds; any other node itself."""
+
+    if type(node) is ProviderResultExpr:
+        return node.prompt
+    if type(node) is RequestInputExpr:
+        return node.question
+    return node
 
 
 def _call_site_prompt_tokens(
@@ -1332,6 +1361,7 @@ def _coverage_links(
     candidates.extend(_import_links(compile_result))
     candidates.extend(_export_links(compile_result))
     candidates.extend(_field_links(compile_result, syntax))
+    candidates.extend(_keyword_links(compile_result, syntax))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
         targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
@@ -1421,6 +1451,97 @@ def _segments(identifier: SyntaxIdentifier) -> tuple[SourceSpan, ...]:
         ))
         column += len(part) + 1
     return tuple(spans)
+
+
+def _keyword_links(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """A prompt fill keyword to its slot; a `bind-proc` or workflow `call` keyword to the parameter it binds."""
+
+    keywords = _keywords_before(compile_result)
+    specializations = _prompt_specializations(compile_result)
+    callables = {**_procedure_definitions(compile_result), **{
+        name: definition for compiled in compile_result.compiled_results_by_name.values()
+        for name, definition in compiled.workflow_catalog.definitions_by_name.items()}}
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in _authored_owners(compiled):
+            for node in walk_expr(owner.typed_body.expr):
+                if getattr(node, "expansion_stack", ()):
+                    continue
+                for name, value_span, declaration in _fills(node, specializations):
+                    yield from _slot_links(name, keywords.get(value_span), declaration, syntax)
+                yield from _argument_links(node, keywords, callables, syntax)
+
+
+def _fills(node: object, specializations: Mapping[str, object]) -> Iterator[tuple[str, SourceSpan, object]]:
+    """`(fill name, value span, prompt declaration)` of a prompt application, or of the fill operands of a call.
+
+    A call of a prompt specialization passes the fill values of its prompt arguments last, in the order of
+    the bound prompts' fills (`prompt_values.bind_compile_time_arguments`).
+    """
+
+    operand = _prompt_operand(node)
+    if type(operand) is PromptApplicationExpr and not operand.expansion_stack:
+        yield from ((fill.name, fill.span, operand.prompt.declaration) for fill in operand.fills)
+    specialization = specializations.get(node.callee_name) if type(node) is ProcedureCallExpr else None
+    if specialization is None:
+        return
+    fills = [(fill.name, bound.prompt.declaration) for bound in specialization.prompt_bindings.values()
+             if hasattr(bound, "prompt") for fill in bound.fills]
+    if 0 < len(fills) <= len(node.args):
+        yield from ((name, value.span, declaration)
+                    for (name, declaration), value in zip(fills, node.args[len(node.args) - len(fills):]))
+
+
+def _slot_links(
+    name: str,
+    keyword: SyntaxKeyword | None,
+    declaration: object,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """The fill keyword written before a fill's value to the slot of that name in its `defprompt`."""
+
+    slot = next((slot for slot in declaration.slots if slot.name == name), None)
+    if keyword is None or keyword.value != f":{name}" or slot is None or declaration.expansion_stack \
+            or _identifier_at(syntax.get(slot.span), 0, name) is None:
+        return
+    yield DefinitionLink("fill-keyword", keyword.span, f"{declaration.name}:{name}", "slot", slot.span)
+
+
+def _argument_links(
+    node: object,
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
+    callables: Mapping[str, object],
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """Each keyword of `(bind-proc (proc-ref p) :name v)` or `(call w :name v)` to that parameter's binding name."""
+
+    callee, pairs = _argument_keywords(node, keywords)
+    params = {param.name: param for param in getattr(callables.get(callee), "params", ()) if not param.expansion_stack}
+    for name, span in pairs:
+        binder = _identifier_at(syntax.get(params[name].span), 0, name) if name in params else None
+        if binder is not None:
+            yield DefinitionLink("argument-keyword", span, name, "binding", binder.span)
+
+
+def _argument_keywords(
+    node: object,
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
+) -> tuple[str | None, list[tuple[str, SourceSpan]]]:
+    """The callee and `(parameter, keyword span)` pairs of a `bind-proc` of a `proc-ref` or a workflow `call`.
+
+    `bind-proc` keeps each keyword's span; a `call` keyword is joined by its value's exact span.
+    """
+
+    if type(node) is BindProcExpr and type(node.base_expr) is ProcRefLiteralExpr:
+        return node.base_expr.target_name, [(binding.name, binding.keyword_span) for binding in node.bindings
+                                            if not binding.keyword_expansion_stack]
+    if type(node) is CallExpr:
+        found = [(name, keywords.get(value.span)) for name, value in node.bindings]
+        return node.callee_name, [(name, keyword.span) for name, keyword in found
+                                  if keyword is not None and keyword.value == f":{name}"]
+    return None, []
 
 
 def _keywords_before(compile_result: LinkedStage3CompileResult) -> dict[SourceSpan, SyntaxKeyword]:
@@ -2286,9 +2407,11 @@ _REFERENCE_KINDS = frozenset(
         "import-name",
         "export-name",
         "field-name",
+        "fill-keyword",
+        "argument-keyword",
     }
 )
-_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field"})
+_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field", "slot"})
 
 
 def _procedure_completion(

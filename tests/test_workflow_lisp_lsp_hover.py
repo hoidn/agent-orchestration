@@ -91,6 +91,9 @@ MESSAGE = _hover(
 )
 NOTE = _hover("**record** `Note` · `lsp_prompt_tokens/lib.orc:7`", ("lisp", "(defrecord Note (text String))"))
 
+MESSAGE_SLOT = _typed(("message :text",), _hover(
+    "**slot** `message` · `lsp_prompt_tokens/entry.orc:10`", ("lisp", "(defprompt local-ask (:fills (message :text)) -> Note")))
+
 PROMPT_CASES = {
     # prompt references, by where the prompt is written
     "prompt-passed-to-role": ((ENTRY, 29, 28), ((29, 28, 29, 37), LOCAL_ASK)),
@@ -177,6 +180,12 @@ PROMPT_CASES = {
     ),
     # a definition's own name: a prompt
     "defprompt-name": ((ENTRY, 9, 13), ((9, 13, 9, 22), LOCAL_ASK)),
+    # a fill keyword and its slot's own name; an argument keyword of `bind-proc`
+    "fill-keyword": ((ENTRY, 23, 74), ((23, 74, 23, 82), MESSAGE_SLOT)),
+    "slot-declaration": ((ENTRY, 9, 32), ((9, 32, 9, 39), MESSAGE_SLOT)),
+    "bind-proc-keyword-into-the-stdlib": (
+        (ENTRY, 22, 47), ((22, 47, 22, 51), _hover("**binding** `who` · `std/ask.orc:8`", ("lisp", "((who Provider)"))),
+    ),
     # imports
     "module-path": ((ENTRY, 4, 10), ((4, 10, 4, 31), "**module** `lsp_prompt_tokens/lib` · `lsp_prompt_tokens/lib.orc:1`")),
     "stdlib-module-path": ((ENTRY, 5, 10), ((5, 10, 5, 17), "**module** `std/ask` · `std/ask.orc:1`")),
@@ -305,6 +314,10 @@ COVERAGE_CASES = {
         (GD_ENTRY, 45, 17),
         ((45, 17, 45, 22), _typed(("Note.text: String",), _hover(
             "**field** `Note.text` · `lsp_gd/types.orc:7`", ("lisp", "(defrecord Note (text String))")))),
+    ),
+    "workflow-call-keyword": (
+        (GD_ENTRY, 55, 14),
+        ((55, 14, 55, 19), _hover("**binding** `task` · `lsp_gd/entry.orc:26`", ("lisp", "(defworkflow run ((task String)) -> Plan"))),
     ),
     "defmodule-name": ((GD_ENTRY, 3, 13), ((3, 13, 3, 25), "**module** `lsp_gd/entry` · `lsp_gd/entry.orc:1`")),
 }

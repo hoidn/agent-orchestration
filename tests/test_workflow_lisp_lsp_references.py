@@ -27,7 +27,7 @@ COVERAGE_CASES = {
     "from-a-use-with-its-declaration": ((GD_ENTRY, 12, 18, True), [(GD_ENTRY, 11, 24), (GD_ENTRY, 12, 18)]),
     "from-a-record-name": (
         (GD_ENTRY, 7, 13, True),
-        [(GD_ENTRY, 7, 13), (GD_ENTRY, 8, 44), (GD_ENTRY, 11, 29), (GD_ENTRY, 25, 38)],
+        [(GD_ENTRY, 7, 13), (GD_ENTRY, 8, 44), (GD_ENTRY, 11, 29), (GD_ENTRY, 25, 38), (GD_ENTRY, 54, 40)],
     ),
     "from-a-procedure-name-in-another-file": (
         (GD_ENTRY, 14, 46, True),
@@ -37,16 +37,19 @@ COVERAGE_CASES = {
         (GD_ENTRY, 7, 30, True),
         [
             (GD_TYPES, 6, 13), (GD_ENTRY, 4, 40), (GD_ENTRY, 7, 25), (GD_ENTRY, 22, 23), (GD_ENTRY, 23, 40),
-            (GD_ENTRY, 44, 40), (GD_ENTRY, 45, 12),
+            (GD_ENTRY, 44, 40), (GD_ENTRY, 45, 12), (GD_ENTRY, 47, 40), (GD_ENTRY, 50, 27),
             (GD_TYPES, 4, 10), (GD_TYPES, 9, 16), (GD_TYPES, 12, 27),
         ],
     ),
     "shadowed-binding-lists-its-own-uses": ((GD_ENTRY, 12, 12, False), [(GD_ENTRY, 13, 31), (GD_ENTRY, 14, 37)]),
     "shadowing-binding-lists-its-own-uses": ((GD_ENTRY, 15, 28, True), [(GD_ENTRY, 14, 14), (GD_ENTRY, 15, 28)]),
-    "from-an-export-name": ((GD_ENTRY, 5, 10, False), [(GD_ENTRY, 5, 10)]),
+    "from-an-export-name": ((GD_ENTRY, 5, 10, False), [(GD_ENTRY, 5, 10), (GD_ENTRY, 55, 10)]),
     "from-a-field-declaration": ((GD_ENTRY, 7, 19, True), [(GD_ENTRY, 7, 19), (GD_ENTRY, 12, 23)]),
     "from-a-record-keyword": (
-        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 45, 17), (GD_TYPES, 13, 9)],
+        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 45, 17), (GD_ENTRY, 48, 31), (GD_TYPES, 13, 9)],
+    ),
+    "parameter-with-a-call-keyword": (
+        (GD_ENTRY, 25, 21, True), [(GD_ENTRY, 25, 21), (GD_ENTRY, 26, 59), (GD_ENTRY, 55, 14)],
     ),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
     "form-head": ((GD_ENTRY, 11, 3, True), None),
@@ -60,6 +63,11 @@ PROMPT_CASES = {
             (PROMPT_ENTRY, 9, 13), (PROMPT_ENTRY, 23, 64), (PROMPT_ENTRY, 29, 28), (PROMPT_ENTRY, 30, 29),
             (PROMPT_ENTRY, 33, 73), (PROMPT_ENTRY, 37, 74),
         ],
+    ),
+    "from-a-slot-declaration": (
+        (PROMPT_ENTRY, 9, 32, False),
+        [(PROMPT_ENTRY, 23, 74), (PROMPT_ENTRY, 29, 38), (PROMPT_ENTRY, 30, 39), (PROMPT_ENTRY, 33, 83),
+         (PROMPT_ENTRY, 37, 84)],
     ),
     "prompt-in-another-file": (
         (PROMPT_ENTRY, 26, 62, True),

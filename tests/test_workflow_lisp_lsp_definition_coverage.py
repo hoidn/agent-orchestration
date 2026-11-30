@@ -80,6 +80,10 @@ COVERAGE_CASES = {
     "field-declaration": ((GD_ENTRY, 7, 19), None),
     # the typechecker types a `match` binder as the whole union: its field keeps the binder's answer
     "field-of-a-match-binder-unchanged": ((GD_ENTRY, 19, 34), (GD_ENTRY, 19, 13)),
+    # argument keywords: `bind-proc` and a workflow `call`; a built-in form's keyword answers nothing
+    "bind-proc-keyword": ((GD_ENTRY, 51, 44), (GD_ENTRY, 47, 19)),
+    "workflow-call-keyword": ((GD_ENTRY, 55, 14), (GD_ENTRY, 25, 21)),
+    "builtin-form-keyword": ((GD_ENTRY, 29, 27), None),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }
@@ -101,6 +105,15 @@ PROMPT_CASES = {
     "import-only-prompt": ((PROMPT_ENTRY, 4, 52), (PROMPT_LIB, 8, 2)),
     "export-prompt": ((PROMPT_LIB, 4, 15), (PROMPT_LIB, 8, 2)),
     "defprompt-own-name": ((PROMPT_ENTRY, 9, 13), None),
+    # fill keywords, wherever the application is written
+    "fill-in-provider-result": ((PROMPT_ENTRY, 23, 74), (PROMPT_ENTRY, 9, 31)),
+    "fill-alias-qualified": ((PROMPT_ENTRY, 24, 74), (PROMPT_LIB, 8, 28)),
+    "fill-at-a-role-call": ((PROMPT_ENTRY, 29, 38), (PROMPT_ENTRY, 9, 31)),
+    "fill-at-a-wrapper-call": ((PROMPT_ENTRY, 31, 52), (PROMPT_LIB, 8, 28)),
+    "fill-of-a-request-input-question": ((PROMPT_ENTRY, 19, 28), (PROMPT_ENTRY, 13, 29)),
+    "fill-in-a-let-proc-local": ((PROMPT_ENTRY, 37, 84), (PROMPT_ENTRY, 9, 31)),
+    "fill-passed-to-a-macro": ((PROMPT_ENTRY, 40, 77), None),
+    "provider-result-keyword": ((PROMPT_ENTRY, 23, 55), None),
     "returns-type-from-other-module": ((PROMPT_ENTRY, 35, 50), (PROMPT_LIB, 6, 2)),
     "inputs-name": ((PROMPT_ENTRY, 35, 32), (PROMPT_ENTRY, 21, 26)),
     # the index holds a let-proc local, a macro-made application and one passed to a macro, and every

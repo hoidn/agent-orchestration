@@ -428,6 +428,16 @@ COVERAGE_ROWS = [
     (45, "make-note", "function", "d"), (45, "text", "parameter", "d"), (45, "String", "type", ""),
     (45, "Note", "type", ""),
     (46, "Note", "type", ""), (46, "text", "parameter", ""),
+    (48, "label", "function", "d"), (48, "prefix", "parameter", "d"), (48, "String", "type", ""),
+    (48, "note", "parameter", "d"), (48, "Note", "type", ""), (48, "String", "type", ""),
+    (49, "prefix", "parameter", ""), (49, "note.text", "parameter", ""),
+    (51, "labelled", "function", "d"), (51, "note", "parameter", "d"), (51, "Note", "type", ""),
+    (51, "String", "type", ""),
+    (52, "tag", "function", "d"), (52, "label", "function", ""),
+    (53, "note", "parameter", ""),
+    (55, "again", "function", "d"), (55, "task", "parameter", "d"), (55, "String", "type", ""),
+    (55, "Plan", "type", ""),
+    (56, "run", "function", "effect"), (56, "task", "parameter", ""),
 ]
 # fmt: on
 
