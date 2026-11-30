@@ -23,6 +23,7 @@ from tests.agent_session_shims import install_agent_shims
 from tests.dashboard_html import chat, panel
 from tests.stand_in_kit import REPO, RUN, build_kit, kill_call_processes, kill_processes_under, start_cli
 from tests.test_dashboard_server import _failing_run
+from tests.test_workflow_evaluated_invalidate import _tree_bytes
 from tests.test_workflow_evaluated_agent_turns import fixture as agent_fixture
 from tests.test_workflow_evaluated_dashboard_previews import _agent_turn_run
 from tests.workflow_evaluated_phased_helpers import (public_case, public_cli, public_events, public_phased_cleanup,  # noqa: F401
@@ -285,3 +286,41 @@ def test_omp_or_unknown_template_of_a_live_call_has_no_open_input(live, template
     payload = {**payload, "call": {**payload["call"], "provider": template}}
     reason, commands = chat_state(run.workspace.root, run_root, payload, live=True)
     assert (reason, [command.argv[:2] for command in commands]) == ("no_open_input", [["tail", "-f"]])
+
+
+# A5: level 1 changes no posture
+
+def _response(workspace: Path, target: str, method: str = "GET"):
+    return DashboardApp(RunScanner([workspace])).handle(method, target)
+
+
+def test_posture_chat_tab_headers_equal_the_activity_tab_s(ended):
+    kit, run_root = ended
+    identity = _names(run_root)["item2"]
+    base = f"/runs/w0/{run_root.name}?step={quote(identity, safe='')}&tab="
+    assert _response(kit.ws, base + "chat").headers == _response(kit.ws, base + "activity").headers
+
+
+def test_posture_no_tab_or_file_page_holds_a_script_a_form_or_a_frame(ended):
+    kit, run_root = ended
+    pages = [_tab(kit.ws, run_root, identity, tab) for identity in _names(run_root).values()
+             for tab in ("activity", "prompt", "result", "errors", "chat")]
+    files = [link for link in panel(pages[-1])["links"] if "/files/" in link]
+    pages.extend(_get(kit.ws, link) for link in files)
+    assert (len(files) > 0, [tag for page in pages for tag in ("<script", "<form", "<iframe") if tag in page.lower()]) == (
+        True, [])
+
+
+def test_posture_a_post_to_the_chat_tab_is_still_refused(ended):
+    kit, run_root = ended
+    identity = _names(run_root)["item0"]
+    target = f"/runs/w0/{run_root.name}?step={quote(identity, safe='')}&tab=chat"
+    assert _response(kit.ws, target, "POST").status == 405
+
+
+def test_posture_reading_every_chat_tab_changes_no_file(ended):
+    kit, run_root = ended
+    before = _tree_bytes(kit.root)
+    for identity in _names(run_root).values():
+        _tab(kit.ws, run_root, identity)
+    assert _tree_bytes(kit.root) == before

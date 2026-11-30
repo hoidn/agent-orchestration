@@ -1,7 +1,7 @@
 """Stdlib HTTP server for the local read-only workflow dashboard.
 
 Routes: `/runs` (run list; `?status=running|attention|completed` or a run status), `/runs/<workspace>/<run>` (run
-page; `?step=<identity>&tab=activity|prompt|result|errors`), `.../steps/<effect>` (effect page), `.../state`
+page; `?step=<identity>&tab=activity|prompt|result|errors|chat`), `.../steps/<effect>` (effect page), `.../state`
 (derived `state.json` preview) and `.../files/<workspace|run>/<path>` (escaped preview or `?raw=1`
 attachment). A retired run's routes below its run page return 404 with the refusal line. The run page
 is rendered by `run_page`, the run list by `run_list`, the file and state pages by `file_pages`.
