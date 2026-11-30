@@ -64,13 +64,27 @@ def _field_subject_refs(
     return (subject_ref,) if subject_ref is not None else ()
 
 
+MESSAGE_VALUE_CHARS = 120   # an offending value or path in a message is cut to this many characters
+
+
+def _message_fact(value: Any) -> str:
+    """One offending value or path as one line of JSON (a string is quoted), cut to MESSAGE_VALUE_CHARS."""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= MESSAGE_VALUE_CHARS else text[:MESSAGE_VALUE_CHARS - 3] + "..."
+
+
+def _violation_message(violation: ContractViolation) -> str:
+    """`<type>: <message>`, followed by the violation's offending `value` and `path`, when it has them."""
+    facts = [f"{key} {_message_fact(violation.context[key])}" for key in ("value", "path") if key in violation.context]
+    return f"{violation.type}: {violation.message}" + (f" ({', '.join(facts)})" if facts else "")
+
+
 class OutputContractError(Exception):
-    """Raised when expected output artifact validation fails."""
+    """Raised when expected output artifact validation fails; the message names each offending value or path."""
 
     def __init__(self, violations: List[ContractViolation]):
         self.violations = [violation.to_dict() for violation in violations]
-        messages = [f"{v.type}: {v.message}" for v in violations]
-        super().__init__("; ".join(messages))
+        super().__init__("; ".join(_violation_message(v) for v in violations))
 
 
 def validate_contract_value(

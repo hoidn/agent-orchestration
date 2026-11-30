@@ -883,6 +883,15 @@ the `resume` command.
 | `parallel_workspace_shared` | a parallel map whose items resolve to one working directory, before any item starts | 1 | No `started` row or dispatch; failed terminal |
 | `parallel_workspace_missing` | a parallel map item whose working directory does not exist or is not a directory, before any item starts; the message names the item's index and the directory | 1 | No `started` row or dispatch; failed terminal; `resume` runs the map once the directory exists |
 
+The message of a result that violates its contract (a provider's or command's
+`result.json` or output bundle, for example `provider_result_invalid`) has one
+part per violation, joined by `; `: `<type>: <message>`, followed by
+` (value <v>, path <p>)` with whichever of the two the violation records, so
+`missing_target: relpath target does not exist (value "reviews/x.md")`. Each
+of `<v>` and `<p>` is one line of JSON (a string is quoted), cut to 120
+characters ending in `...`. The `failed` row's `violations` are unchanged; the
+console's `[code]` line, `report` and the dashboard show this message.
+
 <a id="workflow-lisp-repl-targets-235-and-236"></a>
 
 ### Workflow Lisp REPL (targets 2.35–2.40)
