@@ -1,0 +1,21 @@
+{
+ "claude_version": "2.1.332",
+ "argv": [
+  "claude",
+  "-p",
+  "--model",
+  "claude-haiku-5-5",
+  "--effort",
+  "low",
+  "--permission-mode",
+  "bypassPermissions",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--input-format",
+  "stream-json",
+  "--replay-user-messages",
+  "--max-budget-usd",
+  "0.25"
+ ]
+}

@@ -16,9 +16,19 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   at most 60 s), then block as above;
 - `stubborn`: as `descendant`, with the leader and the descendant ignoring SIGTERM (only SIGKILL ends them);
 - `interrupt`: send SIGINT to its parent (the process running the orchestrator, for an in-process `main()`),
-  then block.
+  then block;
+- `converse`: Claude's stream input as gate G1a captured it (`tests/fixtures/providers/claude_stream_input/`): it
+  prints a `system/init` line, then for each input line, as a turn, re-emits it with `isReplay`, answers in one
+  `assistant` line and prints a `result` line (the fixture's key order) whose `user_message_uuids` list the lines the
+  turn took up. It appends each input line it receives to `kit/received-<name>.jsonl`; at end of input it writes
+  `kit/eof-<name>` (the number of `result` lines printed before it), the report and the result bundle, and exits 0.
+  Variants: `converse_block` (the first turn waits for `Kit.release(name)` and takes up the lines written meanwhile:
+  one `result` for all of them), `converse_ignore_later` (answers the first line only), `converse_garbled` (prints
+  an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
+  of input), `converse_exit_early` (exits 3 at its first input line, before any `result`).
 
-Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF and after starting its descendant, so `Kit.wait_started(name)` proves the
+Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF (a `converse` launch: after its
+`system/init` line) and after starting its descendant, so `Kit.wait_started(name)` proves the
 call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
 (the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses); `kill_processes_under(workspace)` ends
@@ -61,18 +71,83 @@ WORKFLOW = '''\
         :model "stand-in" :effort "low" :returns Report{timeout}))))
 '''
 
+CONVERSE = r'''
+import queue, threading, uuid
+SID = "00000000-0000-4000-8000-00000000c0de"
+def emit(event):
+    sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
+def answer(batch, turn):
+    for line in batch:
+        emit({"type": "user", "message": line["message"], "session_id": SID, "parent_tool_use_id": None,
+              "uuid": line["uuid"], "isReplay": True})
+    text = f"{name}: reply {turn}"
+    emit({"type": "assistant", "message": {"model": "stand-in", "id": f"msg_{turn}", "type": "message",
+          "role": "assistant", "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 1,
+          "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1}},
+          "parent_tool_use_id": None, "session_id": SID, "uuid": str(uuid.uuid4()),
+          "user_message_uuid": batch[0]["uuid"], "user_message_uuids": [line["uuid"] for line in batch]})
+    emit({"duration_api_ms": 1, "session_id": SID, "total_cost_usd": 0.0, "modelUsage": {"stand-in": {
+          "inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}},
+          "is_error": False, "subtype": "success", "result": text, "type": "result", "uuid": str(uuid.uuid4()),
+          "user_message_uuids": [line["uuid"] for line in batch]})
+def converse():
+    """Claude's stream input as G1a captured it, by `mode`: see the module docstring."""
+    lines, received = queue.Queue(), kit / f"received-{name}.jsonl"
+    def read():
+        for raw in iter(sys.stdin.buffer.readline, b""):
+            with received.open("ab") as log:
+                log.write(raw)
+            lines.put(raw)
+        lines.put(None)
+    threading.Thread(target=read, daemon=True).start()
+    (kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
+    emit({"type": "system", "subtype": "init", "session_id": SID, "uuid": str(uuid.uuid4())})
+    (kit / f"started-{name}").write_text(str(os.getpid()))
+    turns, answered, raw = 0, 0, lines.get()
+    while raw is not None:
+        if mode == "converse_exit_early":
+            os._exit(3)         # the reader thread still holds stdin
+        if mode == "converse_garbled":
+            print("not json", flush=True)
+        batch = [json.loads(raw)]
+        turns += 1
+        if mode == "converse_block" and turns == 1:     # the lines written meanwhile join this turn
+            wait_release(3600)
+            while not lines.empty():
+                more = lines.get()
+                if more is None:
+                    lines.put(None)
+                    break
+                batch.append(json.loads(more))
+        if not (mode == "converse_garbled" or (mode == "converse_ignore_later" and turns > 1)):
+            answer(batch, turns)
+            answered += 1
+        raw = lines.get()
+    (kit / f"eof-{name}").write_text(str(answered))     # the result lines printed before end of input
+    if mode == "converse_ignore_eof":
+        wait_release(3600)
+    report = Path("reviews") / f"{name}.md"
+    (root / report).write_text(f"{name} done\n")
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(str(report)))
+    sys.exit(0)
+'''
+
 STAND_IN = r'''import json, os, signal, subprocess, sys, time
 from pathlib import Path
 root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
-sys.stdin.read()
 release = kit / f"release-{name}"
 def wait_release(limit):
     deadline = time.monotonic() + limit
     while not release.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
+''' + CONVERSE + r'''
+if mode.startswith("converse"):
+    converse()
+sys.stdin.read()
 if mode == "stubborn":      # the leader and its descendant (which inherits the disposition) ignore SIGTERM
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = None

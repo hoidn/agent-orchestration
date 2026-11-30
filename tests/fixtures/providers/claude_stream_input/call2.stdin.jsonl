@@ -1,0 +1,2 @@
+{"type": "user", "message": {"role": "user", "content": "Run the shell command `sleep 20` with your Bash tool, then reply with the single word FIRST. Change no files."}, "parent_tool_use_id": null, "uuid": "07652d6f-a591-46bf-8fd3-2df169af1af4"}
+{"type": "user", "message": {"role": "user", "content": "Also reply with the single word SECOND. Use no tools for this."}, "parent_tool_use_id": null, "uuid": "48de412d-62b1-43a4-80a1-edf1accf2cf2"}
