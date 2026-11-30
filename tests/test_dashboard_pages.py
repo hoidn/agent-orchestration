@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -46,7 +47,6 @@ def held(tmp_path):
 
 
 def _wait_committed(run_root, count, process):
-    import time
     deadline = time.monotonic() + 60
     while sum(row["status"] == "completed" for row in load_evaluated_view(run_root)["steps"].values()) < count:
         assert process.poll() is None and time.monotonic() < deadline, "items did not commit"

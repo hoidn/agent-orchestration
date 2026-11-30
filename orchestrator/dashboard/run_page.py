@@ -27,7 +27,7 @@ LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
 TABS = ("activity", "prompt", "result", "errors")
 STREAM_LINES = 60
 OPEN_GROUP_LIMIT = 8
-_ICONS = {"completed": "✓", "running": "◔", "settling": "◔", "suspended": "◷", "failed": "✕", "invalidated": "⊘",
+_ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": "◷", "failed": "✕", "invalidated": "⊘",
           "waiting": "○"}
 
 
@@ -250,7 +250,7 @@ def _file_text(ref, read) -> list[str]:
     if status != "ok":
         return [f'<p class="muted">{e(Path(ref.route_path).name)}: {e(status)}</p>']
     note = ['<p class="muted">Shortened to fit the page.</p>'] if preview.truncated else []
-    return [*note, f"<pre>{preview.display_text}</pre>" if preview.display_text else '<p class="muted">Empty so far.</p>']
+    return [*note, f"<pre>{preview.display_text}</pre>" if preview.display_text else '<p class="muted">The file is empty.</p>']
 
 
 def _pending_host_input_section(row, pending_host_input) -> list[str]:

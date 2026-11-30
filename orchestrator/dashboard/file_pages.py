@@ -88,10 +88,11 @@ a.run dl div,.summary dl div{display:flex;flex-direction:column;gap:2px;min-widt
 section.steps{flex:1 1 500px;min-width:0;display:flex;flex-direction:column;gap:12px}
 section.panel{flex:1.25 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px}
 details.card{overflow:hidden}details.card>summary{padding:14px 18px;background:#FAFBFC;border-bottom:1px solid #DFE2E8;cursor:pointer;font-weight:600}
-.step{display:grid;grid-template-columns:28px minmax(0,1fr) 96px;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid #EDEFF3}
+.step{display:grid;grid-template-columns:28px minmax(0,1fr) 112px;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid #EDEFF3}
 .card.step{border-bottom:1px solid #DFE2E8}.card.next{border-style:dashed;border-color:#C9CEDA}
 .step.selected{background:#EEF3FD;box-shadow:inset 3px 0 0 #1F56C0}
-.what{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}.what>a{font-weight:500;color:#16181D}
+.what{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}.what>a{font-weight:500;color:#16181D;text-decoration:none}
+.what>a:hover{text-decoration:underline}.what>a[aria-current]{font-weight:600}
 .icon{font-size:16px;text-align:center;color:#4A5060}.is-running,.is-settling{color:#1F56C0}.is-failed{color:#8F3206}
 .time{text-align:right}
 .box{display:flex;flex-direction:column;gap:8px;padding:16px 18px}.box pre,.box ul{margin:0}
@@ -100,7 +101,7 @@ nav.tabs a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px
 nav.tabs a[aria-current]{background:#16181D;color:#FFF}
 nav.tabs .note{margin-left:auto;padding-right:8px;color:#4A5060;font-size:12px}
 section.panel .content{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
-section.panel ul{margin:0;padding-left:20px}
+section.panel ul{margin:0;padding-left:20px}li,code{overflow-wrap:anywhere}
 .markdown-preview{max-width:56rem}.markdown-preview code{background:#EDF0F5;padding:.08rem .2rem;border-radius:3px}
 .markdown-preview pre code{background:transparent;padding:0}
 @media (max-width:720px){
