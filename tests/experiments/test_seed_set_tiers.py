@@ -336,6 +336,20 @@ def test_the_anchors_score_each_hidden_test_under_the_studys_time_limit(tmp_path
     assert anchors.score(task, tmp_path / "out", runtime)["p-upstream"] == ["test_h.py::test_h"]
 
 
+def test_an_anchor_repetition_is_bounded_by_two_clones_hidden_set_backstops(tmp_path, monkeypatch):
+    from experiments.seed_set import anchors, host
+    _, task = toy_package(tmp_path)  # one hidden node
+    (task / "hidden_tests.txt").write_text("a.py::test_a\na.py::test_b\na.py::test_c\n")
+    bounds = []
+
+    def guarded(argv, timeout=host.CHECK_SEC, **_):
+        bounds.append(timeout)
+        return subprocess.CompletedProcess(argv, "timeout", "", ""), []
+    monkeypatch.setattr(host, "guarded", guarded)
+    entry = anchors.check(task, tmp_path / "work", reps=1)
+    assert (bounds, entry["runs"][0]["error"]) == ([2 * (host.CHECK_SEC + 3 * host.HIDDEN_TEST_SEC)], "exit timeout: ")
+
+
 def test_the_anchor_check_stops_without_an_entry_when_the_scoring_path_changes_during_a_package(tmp_path, monkeypatch):
     from experiments.seed_set import anchors
     root = kit_tree(tmp_path / "kit")
