@@ -145,11 +145,11 @@ MAP_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
 '''
 
 
-def command_kit(root: Path, workflow: str, cleanup):
+def command_kit(root: Path, workflow: str, cleanup, script: str = HOLD):
     kit = build_kit(root, ("claude", "codex"))
     cleanup(kit)
     hold = kit.root / "hold.py"
-    hold.write_text(HOLD, encoding="utf-8")
+    hold.write_text(script, encoding="utf-8")
     (kit.ws / "main.orc").write_text(workflow.replace("HOLD", json.dumps(str(hold))), encoding="utf-8")
     (kit.ws / "commands.json").write_text(json.dumps(
         {"hold": {"stable_command": ["python", str(hold)], "closure": []}}), encoding="utf-8")
@@ -205,6 +205,40 @@ def test_a_command_s_stderr_with_a_redaction_token_is_written_redacted_at_the_en
     finish(process)
 
     assert (running, (attempt / "stderr.txt").read_bytes()) == (False, b"serial: err [redacted]\n")
+
+
+# A command that exits at once and leaves a descendant: one that keeps the pipes and prints later, or one with its
+# output redirected that writes a marker file later. A command that exits on its own leaves its descendants alone.
+LEAVES_A_CHILD = r'''import os, subprocess, sys
+from pathlib import Path
+kit = Path(os.environ["STAND_IN_KIT"])
+print("early", flush=True)
+late = "import sys, time; time.sleep(0.5); print('late', flush=True)"
+marker = "import sys, time; from pathlib import Path; time.sleep(0.5); Path(sys.argv[1]).write_text('written')"
+subprocess.Popen([sys.executable, "-c", late])
+subprocess.Popen([sys.executable, "-c", marker, str(kit / "marker")], stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+(kit / "attempt-serial").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text("1")
+'''
+
+
+def test_output_a_command_s_descendant_prints_after_the_command_exits_is_kept(tmp_path: Path, cleanup) -> None:
+    kit = command_kit(tmp_path, SERIAL_COMMAND, cleanup, LEAVES_A_CHILD)
+    process = start_cli(kit, *RUN)
+    finish(process)
+
+    assert (process.returncode, (kit.attempt_dir("serial") / "stdout.txt").read_bytes()) == (0, b"early\nlate\n")
+
+
+def test_a_command_s_background_descendant_outlives_the_command(tmp_path: Path, cleanup) -> None:
+    kit = command_kit(tmp_path, SERIAL_COMMAND, cleanup, LEAVES_A_CHILD)
+    finish(start_cli(kit, *RUN))
+    deadline = time.monotonic() + 10
+    while not (kit.control / "marker").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert (kit.control / "marker").exists()
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM], ids=lambda s: s.name)

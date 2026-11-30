@@ -421,9 +421,11 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     the files, so a background descendant cannot write to them after the
     command ends); with a redaction token configured (`OMP_AUTH_BROKER_TOKEN`)
     `stderr.txt` is written when the command exits, after redaction. The
-    command runs in a process group of its own: a run-ending signal ends it as
-    it ends a provider call ([CLI](cli.md#diagnostics)), and the group is ended
-    when the command exits. A nonzero exit is `command_exit_nonzero` with
+    command runs in a process group of its own, which is ended only by a
+    run-ending signal, as a provider call's is ([CLI](cli.md#diagnostics)), or
+    by a timeout. A command that exits on its own leaves its descendants
+    running; the runtime keeps reading the pipes a descendant still holds, for
+    at most 5 seconds after the exit, so the files keep what it writes there. A nonzero exit is `command_exit_nonzero` with
     `exit_info {exit_code, error}` (no timeout is applied to an evaluated
     command, so `command_timeout` is not raised); an exit `0` with an absent
     or unreadable result file is `command_result_missing` or

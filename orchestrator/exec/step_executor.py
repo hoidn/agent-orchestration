@@ -342,8 +342,9 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
     The command runs in a process group of its own that the run's call registry ends on SIGINT, SIGTERM and
     SIGHUP (design P1); a timeout ends the group (exit 124). Two pump threads read its pipes and append each chunk
     to the `live` attempt streams as it arrives (design V1; `live` maps `stdout`/`stderr` to an `AttemptStream`,
-    or is empty). The group is ended when the leader exits. A run-ending signal raised on this thread ends the
-    group, closes the streams and propagates.
+    or is empty). A command that exits on its own leaves its descendants alone: the pumps read on until the pipes
+    close, for at most the finalization bound (5 s) after the exit, so output a descendant writes while it holds
+    them is kept. A run-ending signal raised on this thread ends the group, closes the streams and propagates.
     """
     try:
         process = subprocess.Popen(argv, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -360,14 +361,15 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
     with live_invocation(control):
         try:
             exit_code, timed_out = _wait(process, control, timeout_sec)
+            if control.cancellation_requested:      # a timeout or a run-ending signal on another thread
+                control.record_leader_reaped(exit_code)
         except BaseException:
             control.request_cancel(reason="interrupted")
-            _wait(process, control, None)
+            control.record_leader_reaped(_wait(process, control, None)[0])
             raise
         finally:
-            group_empty = control.record_leader_reaped(process.wait())
-            for pump in pumps:
-                pump.join(timeout=ProviderExecutionControl._FINALIZATION_TIMEOUT_SEC if group_empty else 0.2)
+            for pump in pumps:      # a descendant that holds the pipes may still write; bounded as for a provider
+                pump.join(timeout=ProviderExecutionControl._FINALIZATION_TIMEOUT_SEC)
             for name, stream in live.items():      # an interrupt included; `capture` closes them otherwise
                 stream.close(bytes(buffers[name]))
     if timed_out:
