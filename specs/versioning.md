@@ -1623,6 +1623,12 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   name. A call through such a reference with a provider extern bound, inside a `let-proc` local, is
   `compiler_defect` (record row let-proc-role-capture). Every program that compiled before keeps its
   closed program, digest and identities.
+- **P5, `std/ask`.** The packaged library gains the module `std/ask` (before: `module_not_found`),
+  which exports `ask`, `:forall (T) ((who Provider) (model String) (effort String) (timeout Int)
+  (prompt Prompt[T])) -> T`, one `provider-result` with those four options and that prompt. A role
+  is `(bind-proc (proc-ref ask) :who … :model … :effort … :timeout …)` bound by `let*`; each call's
+  specialization belongs to `std/ask` (`std/ask::ask<m::work@providers.coder>`). No module or
+  definition of a program that compiled before changes.
 
 ### Run-time corrections without a new target
 

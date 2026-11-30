@@ -70,6 +70,7 @@ EXPECTED = {
     "workflows/examples/design_review_execute.orc::run": Built(4),
     "workflows/examples/design_review_execute_agents.orc::run": Built(6),
     "workflows/examples/durable_host_input/approval.orc::recover": Built(7),
+    "workflows/examples/ask_roles.orc::run": Built(3),
     'tests/fixtures/workflow_lisp/retired_examples/review_revise_design_docs.orc::review-revise-design-docs': Refused("workflow_execution_target_retired"),
     'tests/fixtures/workflow_lisp/retired_examples/review_revise_design_docs_judgment_panel.orc::review-revise-design-docs-judgment-panel': Refused("workflow_execution_target_retired"),
     'tests/fixtures/workflow_lisp/retired_examples/review_revise_parametric_design_docs.orc::review-revise-parametric-design-docs': Refused("workflow_execution_target_retired"),
@@ -109,7 +110,7 @@ EXPECTED = {
     "workflows/library/verified_iteration_drain/drain.orc::drain": Built(9),
 }
 
-EXPECTED_PARTITION = {'Refused': 46, 'Built': 9}
+EXPECTED_PARTITION = {'Refused': 46, 'Built': 10}
 
 
 _CONTROL_ROUTES = ("direct", "same_module", "imported_source")
@@ -778,7 +779,7 @@ def test_phase_reference_variants_keep_their_exact_call_owners(tmp_path):
 def test_corpus_keys_and_pinned_partition_are_exact() -> None:
     workflows = corpus()
     keys = [workflow.key for workflow in workflows]
-    assert len(workflows) == 55
+    assert len(workflows) == 56
     assert len(set(keys)) == len(keys)
     assert set(keys) == set(EXPECTED)
 
@@ -786,7 +787,7 @@ def test_corpus_keys_and_pinned_partition_are_exact() -> None:
 def test_pinned_corpus_partition_is_exact() -> None:
     counts = Counter(type(outcome).__name__ for outcome in EXPECTED.values())
     assert counts == EXPECTED_PARTITION
-    assert sum(counts.values()) == 55
+    assert sum(counts.values()) == 56
 
 
 @pytest.mark.parametrize(
