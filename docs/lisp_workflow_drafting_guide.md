@@ -1699,6 +1699,68 @@ the admitted provider subset. The
 preserves the historical context/type contract and its coverage limits;
 its executable route is retired, with no evaluated capture port selected.
 
+### Provider Calls From An Existing Session
+
+A call can start from the conversation of a Claude Code or Codex session you
+name by its id: `:fork-session` forks it, answers your prompt with a typed
+result and leaves the session as it was
+([design](design/provider_call_fork_session.md),
+[providers](../specs/providers.md#provider-calls-from-an-existing-session)).
+Probed against the real CLIs on 2026-11-29; the
+[capability matrix](capability_status_matrix.md) says what ran.
+
+```lisp
+(defworkflow review-in-context ((source_session String) (task String)) -> Review
+  (provider-result providers.review
+    :prompt prompts.review :inputs (task)
+    :fork-session source_session
+    :returns Review))
+```
+
+Bind `providers.review` to `claude_unrestricted_workspace_metered` (or
+`codex_metered`) and pass the session's UUID: `--input source_session=<uuid>`.
+Under plain `claude_metered` the default permission mode can deny the write of
+the result file, and the step fails `provider_result_missing`. A Claude fork
+keeps the source's recorded system prompt. The source is looked up in
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`) before the step
+starts; a missing, malformed or unsupported one refuses before `started`, and
+`resume` continues once it is fixed. A committed fork is reused even after the
+session moved on; to fork its newer state, start a new run or `invalidate` the
+step.
+
+A role made by `bind-proc` over `std/ask`'s `ask` cannot fork: `ask` has no
+session parameter. Write your own wrapper, `ask` plus a `session` parameter;
+each call of a role bound from it is its own step with its own fork:
+
+```lisp
+(defproc ask-in-session :forall (T)
+    ((who Provider) (model String) (session String) (prompt Prompt[T])) -> T
+  (provider-result who :model model :fork-session session :prompt prompt))
+```
+
+`agy` cannot fork. `:continue-session conversation` with `agy_metered` appends
+your prompt and the reply to that conversation, so the step never repeats in a
+run: after a failed or interrupted attempt, `resume` refuses it
+(`lexical_restore_pending_effect_unsafe`); check the conversation and start a
+new run. `invalidate` of the step itself appends once more; `invalidate` of an
+earlier step is refused while the append is committed after it. A second
+`orchestrator run` appends again. An append is refused in a parallel-map worker.
+Run the append from the workspace the conversation was started in. From another
+directory the conversation's earlier paths can pull the model's writes back to
+the first workspace. The step then fails closed with a missing result, and files
+may have been written outside the run's workspace.
+
+- The call runs with the template's flags in the run's workspace, but the copied
+  conversation knows the source's paths: under a template that bypasses
+  permission prompts (`claude_unrestricted_workspace`, the Codex templates) it can
+  edit files outside the workspace.
+- Every call pays for the whole inherited context, and a spend cap is checked
+  before a call, not during it: use a `_metered` template under
+  `--max-cost-usd`, leave at least one long call of headroom, and prefer a short
+  or recently compacted session; a parallel map of forks pays per item.
+- An experiment arm uses these operands only when its plan declares the source
+  sessions and how the arms get equal context.
+
 ### Agent sessions (target 2.38)
 
 Status: allocation, turns, recovery, C8 guards and instance views are implemented.

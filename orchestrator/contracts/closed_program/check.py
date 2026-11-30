@@ -4512,8 +4512,9 @@ class _Checker:
                 self.fail("effect_shape", "provider effect has class-inappropriate fields", node)
             if not {"provider", "prompt", "inputs", "dependencies", "policy", "contract", "repeat"}.issubset(node):
                 self.fail("effect_shape", "provider effect is missing a required field", node)
-            if not isinstance(node.get("repeat"), str) or node["repeat"] != "rerun":
-                self.fail("effect_repeat", "provider repeat must be rerun", node)
+            appends = isinstance(node.get("policy"), Mapping) and "continue_session" in node["policy"]
+            if not isinstance(node.get("repeat"), str) or node["repeat"] != ("never" if appends else "rerun"):
+                self.fail("effect_repeat", "provider repeat must be never with continue_session, else rerun", node)
             if not isinstance(node.get("provider"), str) or not node["provider"].strip():
                 self.fail("effect_shape", "provider id must be a nonempty string", node)
             if not isinstance(node.get("contract"), Mapping) or set(node["contract"]) != {"kind", "payload"} or not isinstance(node["contract"]["kind"], str) or not isinstance(node["contract"]["payload"], Mapping):
@@ -4567,11 +4568,15 @@ class _Checker:
                         self.fail("effect_shape", "provider dependencies require relpath values", value)
             policy = node.get("policy")
             if policy is not None:
-                if not isinstance(policy, Mapping) or set(policy) - {"model", "effort", "delivery", "materialization_attempts", "timeout_sec"}:
+                if not isinstance(policy, Mapping) or set(policy) - {"model", "effort", "delivery", "materialization_attempts", "timeout_sec", "fork_session", "continue_session"}:
                     self.fail("effect_shape", "provider policy payload is malformed", node)
+                if {"fork_session", "continue_session"} <= set(policy):
+                    self.fail("effect_shape", "provider policy takes fork_session or continue_session, not both", node)
+                if effect_class == "provider_phased" and {"fork_session", "continue_session"} & set(policy):
+                    self.fail("effect_shape", "a phased provider cannot start from a session", node)
                 string_type = {"kind": "primitive", "name": "String"}
                 int_type = {"kind": "primitive", "name": "Int"}
-                for field_name in ("model", "effort"):
+                for field_name in ("model", "effort", "fork_session", "continue_session"):
                     if field_name in policy:
                         value = policy[field_name]
                         actual = self._value(value, env, owner=owner, loops=loops, scope=scope, allow_effect=False, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)

@@ -510,7 +510,7 @@ def _apply_hygiene(
             if not isinstance(keyword, SyntaxKeyword):
                 continue
             value_index = index + 1
-            if keyword.value in {":prompt", ":model", ":effort"}:
+            if keyword.value in {":prompt", ":model", ":effort", ":fork-session", ":continue-session"}:
                 updated[value_index] = _apply_hygiene(
                     updated[value_index],
                     macro_name=macro_name,

@@ -120,11 +120,9 @@ The implemented v1 surface is:
   document diagnostic;
 - visible ordered compiler notes and structured macro/helper expansion labels
   without changing diagnostic identity or aggregation;
-- go-to-definition only when the cursor is inside an exact compiler-provenanced
-  direct procedure/workflow call head, authored prompt-application head, or
-  final unexpanded direct-retained `proc-ref` name token in an authored
-  non-generated, non-specialized owner, including compiler-visible imported
-  targets;
+- go-to-definition for the names listed in
+  [What go-to-definition covers](#what-go-to-definition-covers), across
+  modules;
 - document symbols for directly authored `defmodule`, `defproc`,
   `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`,
   `defresource`, and `deftransition` definitions, with full-form ranges and
@@ -140,16 +138,43 @@ The implemented v1 surface is:
   generic hooks incomplete. Form completion omits private/compatibility heads
   under the versioned source-admission rules.
 
-Definition and document symbols are deliberately closed: they return null for
-dirty, compile-pending, dependency-invalidated, language-failed, server-failed,
-configuration-stale, superseded, closed, or unassociated documents. They also
-return null outside the exact admitted reference token and for generated or
-ambiguous calls, every macro head, macro-consumed/erased/expanded/
-generated-owner/specialized-owner proc-refs, proc-refs the compiler makes for a
-`let-proc` local, prompt applications a macro produces or receives as an
-argument, and unsupported definition kinds.
-A failed or conflicting original-syntax/compiler-catalog join fails the whole
-navigation index rather than yielding a best-effort row. Completion uses
+### What go-to-definition covers
+
+**Save first.** Go-to-definition (Neovim `gd` mapped to
+`vim.lsp.buf.definition`) answers only from the current successful compile of
+the saved file: in an unsaved buffer, in a file that does not compile, or
+while the compile runs, every request answers `null` and the editor does
+nothing. Answering from the last good compile is not done, because an edit on
+another line can change what a name means (a new binding that shadows it, a
+renamed definition) and the old answer would then be wrong.
+
+| Cursor on | Goes to |
+| --- | --- |
+| a procedure or workflow call head (also a role's head, e.g. `planner`) | the `defproc` or `defworkflow` called (for a role, the procedure it wraps, e.g. `std/ask`'s `ask`) |
+| `(proc-ref name)`'s name | the `defproc` |
+| a prompt application's head: in `:prompt`, a `request-input` question, passed to a role or a `Prompt[T]` parameter; local, `:only`, alias-qualified or canonical spelling | the `defprompt` form |
+| a type name written as a type: parameters, `->` results, prompt slot types, record and union fields, `record` and `variant` forms, `List[T]` and other type arguments | the `defrecord`, `defunion`, `defenum` or `defpath` form, when the type holds exactly one such definition (`List[Change]` goes to `Change`; `Map[A B]` with two answers `null`) |
+| a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; a dotted `plan.steps` goes to `plan`. Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
+| the module path in `(import M …)` | the top of `M`'s file |
+| a name in `:only (…)` | the exported procedure, workflow, prompt or type |
+
+Everything else answers `null`: a field after a dot, a provider or prompt
+extern (`providers.claude`, `prompts.review`: bound in the extern files, no
+source), a standard operator (`list/take`), a form head, a macro head, a
+`match` pattern's variant name, a name inside a macro's arguments or a macro's
+expansion, a name at its own binding or definition, and anything the compiler
+generated.
+
+The procedure, workflow, `proc-ref` and in-place prompt rows are exact: a
+failed or conflicting original-syntax/compiler-catalog join fails the whole
+navigation index. The other rows are lenient: a compiler fact that does not
+join by span to the authored identifier is skipped, and a token that would get
+two different targets gets none. No row reads source text or resolves names
+in the server.
+
+Document symbols are likewise closed: null for dirty, compile-pending,
+dependency-invalidated, language-failed, server-failed, configuration-stale,
+superseded, closed, or unassociated documents. Completion uses
 visibility and registry membership only; it does not impose or infer a nominal
 type taxonomy. Generated, expanded, specialized, or span-ambiguous definitions
 do not become best-effort symbols.

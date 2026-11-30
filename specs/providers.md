@@ -1182,6 +1182,7 @@ steps:
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
 | `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. |
+| any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
 
@@ -1288,3 +1289,85 @@ Exit code mapping:
 - 1 = Retryable API error
 - 2 = Invalid input (non-retryable)
 - 124 = Timeout (retryable)
+
+## Provider calls from an existing session
+
+A `provider-result` may start from the conversation of a session named by its id
+([design](../docs/design/provider_call_fork_session.md)). `:fork-session ID` forks a Claude Code or Codex
+session and leaves it as it was; `:continue-session ID` appends to an `agy` conversation. The two are
+mutually exclusive, take an inline `String` (a literal, a name or a field, so a workflow input works),
+and are refused at compile time on an agent turn, with `:delivery :phased`, and (`:continue-session`)
+in a parallel-map worker, also through called helpers and by the independent checker
+(`parallel_session_append_boundary`).
+
+- **Fork argv**, from the template's own command and its policy fragments, by `command[0]`
+  (`orchestrator/providers/registry.py`, `fork_argv`): `claude` appends `--resume ID --fork-session`;
+  `codex` with `command[1] == "exec"` becomes `codex exec fork ID <options> -`, the prompt on stdin.
+  No session request is made, so stdout parsing, usage, result delivery and failure handling are the
+  template's; the fork's stdout names its new session id.
+- **Codex options.** `codex exec fork` takes a subset of `codex exec`'s options. A template carrying any
+  other token is refused naming it: the allowlist is the options of `codex exec fork --help` in
+  `codex-cli 0.172.0` less `-i/--image` (it takes several values). `exec fork` has no `-s/--sandbox`,
+  and whether a sandbox passed by `-c`/`--config` (`sandbox_mode`, `sandbox_permissions`, ...) applies
+  to a fork is not verified, so a template that configures one is refused too. Every built-in Codex
+  template passes.
+- **agy append.** On a template whose `command[0]` is `agy` with a `resume_command` (`agy`,
+  `agy_metered`), `:continue-session C` sends the resume request (`--conversation C`), and the stream
+  must name conversation `C` or the call fails. The closed node is `repeat: never`: after any earlier
+  attempt of the step a retry or `resume` is refused `lexical_restore_pending_effect_unsafe` before
+  launch (an attempt cut off between launch and commit is not adopted either), an edited-program plan
+  may not cancel its commit, and `invalidate` of an earlier step whose range holds it is refused
+  `invalidate_must_not_repeat_committed` ([CLI](cli.md)). `invalidate` of the step itself lets the next
+  `resume` append exactly once more. A second `orchestrator run` is a new set of effects and appends
+  again. Two runs appending to one conversation at the same time can interleave their turns: nothing
+  serializes appends across runs.
+- **agy workspace.** Run a `:continue-session` step from the workspace the conversation was started
+  in. From another directory, the conversation's earlier paths can pull the model's writes back to
+  the first workspace. The step then fails closed with a missing result (`provider_result_missing`),
+  and files may have been written outside the run's workspace. The runtime cannot know a
+  conversation's first workspace, so nothing is refused before launch.
+- **Run references.** No run-reference child reaches such a call: a path child must be effect-free
+  and is compiled without provider externs (refused `trial_candidate_environment_not_admissible`
+  before its run starts, and again on a retry of the parent), and a confined child refuses every
+  provider effect before `started`.
+- **Preflight**, before `started` (no memo row; the run stays resumable), through the executor's
+  template lookup (`ProviderExecutor.session_preflight`):
+
+  | Condition | Code |
+  | --- | --- |
+  | a Claude or Codex id that is not a canonical lowercase UUID; an agy id not `[A-Za-z0-9][A-Za-z0-9_-]*` | `provider_session_id_invalid` |
+  | `:fork-session` on another CLI, or a Codex template with an option fork does not take | `provider_session_fork_unsupported` |
+  | `:continue-session` on a template that is not `agy` with a `resume_command` | `provider_session_continue_unsupported` |
+  | no session with that id in the store of `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`): unknown id, another provider's, another home; or its file cannot be read | `provider_session_not_found`, naming the CLI and the home |
+  | more than one file matches (a copied session file) | `provider_session_ambiguous` |
+
+  An agy id is checked for its form only: there is no agy store reader, and an unknown conversation
+  fails at launch with the ordinary launch failure code, never `provider_session_not_found` (not
+  verified against `agy 1.5.20`).
+- **Records.** The id is part of the node's `policy` and so of the step's input digest; the
+  transcript is not an input. A fork attempt writes `session_source.json` (`cli`, `session_id`, the
+  `home` searched, the source file's `size` and `sha256`, never its path) beside `prompt.txt`, read at launch; a source gone or unreadable by then fails the attempt with `provider_session_not_found`. A
+  committed fork is reused without reading its source; a failed fork attempt forks the source again,
+  as it is then.
+- **Paths.** The call runs in the run's workspace with the template's flags, but the copied
+  conversation names the source session's directory and paths. Under a template that bypasses
+  permission prompts (`claude_unrestricted_workspace`, every built-in Codex template) a fork can read
+  and edit files outside the run's workspace. `claude_metered` passes no bypass flag, so its
+  default permission mode can deny the model's write of the result file (it did in the probe's
+  scratch directory), and the call fails `provider_result_missing`; fork under `claude_unrestricted_workspace` (or its
+  `_metered` variant).
+- **Claude system prompt.** A fork runs under the source session's recorded system prompt (the
+  CLI's default `--system-prompt-snapshot on`), not the launch's. The runtime keeps that default.
+  `claude ... --resume ID --fork-session --system-prompt-snapshot off` makes the launch's prompt apply
+  instead (Claude Code `2.1.332`). Project instructions travel in the copied transcript whatever the
+  flag says.
+- **Metering.** Usage is read as for the template. The inherited context is billed on every call, and
+  the spend cap is checked before a call, not during it, so one call on a long session can overshoot
+  the cap by the price of that whole context.
+- **Probed** on 2026-11-29 against Claude Code `2.1.332`, `codex-cli 0.172.0` and `agy 1.5.20`:
+  - A Claude or Codex fork leaves the source file's size and digest unchanged, repeats no earlier turn
+    on stdout, and works from another directory than the source's.
+  - An agy append names the same conversation.
+  - An unknown agy id is not probed.
+
+  The [capability matrix](../docs/capability_status_matrix.md) row says what ran.

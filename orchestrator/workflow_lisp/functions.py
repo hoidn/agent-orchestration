@@ -719,6 +719,9 @@ def _normalize_expr(
                 if expr.effort is not None
                 else None
             ),
+            **{name: _normalize_expr(getattr(expr, name), typed_functions_by_name=typed_functions_by_name,
+                                     allocator=allocator)
+               for name in ("fork_session", "continue_session") if getattr(expr, name) is not None},
             prompt_dependencies=(
                 replace(
                     expr.prompt_dependencies,

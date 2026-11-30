@@ -546,6 +546,14 @@ def test_current_l5_authored_reference_navigation_is_read_only(
         "completed.target_doc",
         fill_keyword_start,
     )
+    # the root of the adjacent fill value is the procedure's parameter (go-to-definition coverage plan)
+    expected_parameter_definition = {
+        "uri": entry_path.as_uri(),
+        "range": {
+            "start": {"line": 12, "character": 6},
+            "end": {"line": 12, "character": 15},
+        },
+    }
     expected_prompt_definition = {
         "uri": entry_path.as_uri(),
         "range": {
@@ -611,7 +619,7 @@ def test_current_l5_authored_reference_navigation_is_read_only(
             (prompt_reference_start - 1, None),
             (prompt_reference_end, None),
             (fill_keyword_start + 1, None),
-            (adjacent_argument_start + 1, None),
+            (adjacent_argument_start + 1, expected_parameter_definition),
             (macro_reference_start + 1, None),
             (review_proc_ref_start + 1, None),
             (fix_proc_ref_start + 1, None),

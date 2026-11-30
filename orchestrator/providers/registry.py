@@ -29,6 +29,80 @@ _TRANSPORTS = {
     "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value),
     "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value),
 }
+# A call that forks a session named by its id (provider_call_fork_session design D2), by the template's CLI
+# (`command[0]`): the native-store mode its sessions are looked up in. Claude appends `--resume ${SESSION_ID}
+# --fork-session`; Codex turns `exec` into `exec fork ${SESSION_ID}` and appends `-` (fork reads stdin only for `-`).
+_FORKS = {"claude": ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
+          "codex": ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value}
+# The options `codex exec fork --help` lists in codex-cli 0.172.0 (it has no `-s/--sandbox`, `-C/--cd`, `--add-dir`,
+# `-p/--profile`), less `-i/--image`, which takes several values and could swallow the trailing `-`.
+_CODEX_FORK_FLAGS = frozenset({"--strict-config", "--dangerously-bypass-approvals-and-sandbox", "--json",
+                               "--dangerously-bypass-hook-trust", "--worktree", "--skip-git-repo-check", "--trust",
+                               "--ephemeral", "--ignore-user-config", "--ignore-rules"})
+_CODEX_FORK_VALUED = frozenset({"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
+                                "-m", "--model", "--thread-source", "--cyber-access-program", "--output-schema",
+                                "-o", "--output-last-message"})
+# Claude options that already name a session; a fork appends its own `--resume ID --fork-session`.
+_CLAUDE_SESSION_FLAGS = frozenset({"-r", "--resume", "-c", "--continue", "--session-id"})
+
+
+class ProviderSessionRefusal(ValueError):
+    """A call from an existing session refused before launch (design D5); `code` is its diagnostic code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+def _fork_unsupported(template: ProviderTemplate, why: str) -> ProviderSessionRefusal:
+    return ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {template.name!r} {why}")
+
+
+def fork_store(template: ProviderTemplate) -> str:
+    """The native-store mode of the CLI that forks `template`'s sessions; ProviderSessionRefusal if it cannot."""
+    cli = template.command[0] if template.command else None
+    if cli not in _FORKS or (cli == "codex" and template.command[1:2] != ["exec"]):
+        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude` and `codex exec` can")
+    if cli == "codex":
+        _check_codex_fork_options(template)
+    named = next((token for token in template.command if token.partition("=")[0] in _CLAUDE_SESSION_FLAGS), None)
+    if cli == "claude" and named is not None:
+        raise _fork_unsupported(template, f"already names a session ({named.partition('=')[0]!r}); a fork adds its own")
+    return _FORKS[cli]
+
+
+def _check_codex_fork_options(template: ProviderTemplate) -> None:
+    if template.input_mode != InputMode.STDIN:
+        raise _fork_unsupported(template, "passes its prompt in argv; `codex exec fork` reads it from stdin")
+    tokens = iter(template.command[2:])
+    for token in tokens:
+        option, _, inline = token.partition("=")
+        if option in _CODEX_FORK_VALUED:
+            value = inline if inline else next(tokens, "")
+            key = value.partition("=")[0].strip("'\" ")
+            if option in {"-c", "--config"} and (key.startswith("sandbox") or key == "profile"
+                                                 or key.startswith("profiles.")):
+                raise _fork_unsupported(template, f"configures a sandbox or a profile ({value!r}), which is not "
+                                        "verified to apply to `codex exec fork` (codex-cli 0.172.0)")
+        elif token not in _CODEX_FORK_FLAGS:
+            raise _fork_unsupported(template, f"passes {token!r}, which `codex exec fork` does not take "
+                                    "(codex-cli 0.172.0)")
+
+
+def fork_argv(template: ProviderTemplate, command: List[str]) -> List[str]:
+    """`command`, the template's command with its policy fragments, as a fork of the session `${SESSION_ID}`."""
+    fork_store(template)
+    if command[0] == "claude":
+        return [*command, "--resume", "${SESSION_ID}", "--fork-session"]
+    return [*command[:2], "fork", "${SESSION_ID}", *command[2:], "-"]
+
+
+def continues_sessions(template: ProviderTemplate) -> bool:
+    """Whether `:continue-session` may append through this template: agy with a `resume_command` (design D3)."""
+    session = template.session_support
+    return template.command[:1] == ["agy"] and session is not None and session.resume_command is not None
+
+
 # Key and cloud-credential variables the `agy` binary reads; a built-in `agy` call never hands the parent's to it.
 AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE",
                  "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION")

@@ -9,11 +9,13 @@ author asks for it in so many words.
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("i want to be able to
 start an agent / provider call with the llm context of a particular claude, codex or agy session
 (by session id)"), revised twice the same day after independent reviews ("accept after fixes" both times) and two
-owner answers: agy by "Opt-in append", scope "Provider calls first". Not implemented. Until the
-[plan](../plans/2026-11-29-provider-session-context-plan.md) lands, `provider-result` refuses both
-keywords below with `provider_result_keyword_invalid`, and a session is continued by id only
-outside a workflow (the CLIs themselves, or `prompt resume` for OMP sessions a run linked). Not
-copy-safe guidance.
+owner answers: agy by "Opt-in append", scope "Provider calls first". Implemented by the
+[plan](../plans/2026-11-29-provider-session-context-plan.md) with stand-in CLIs, then probed against
+the real CLIs on 2026-11-29 (the plan's two probe tranches; results under "What The CLIs Offer").
+Only agy's unknown-id behaviour is still unverified. The current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
+Two points were settled while implementing: no run-reference child can reach a provider call, so
+D3 adds no refusal of its own there; and a Codex sandbox or profile passed by `-c` is refused, not
+offered (D5). Not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
 operands, their per-CLI launch, their preflight diagnostics and their records. It consumes
@@ -48,6 +50,24 @@ not settle is listed for the [plan's probes](../plans/2026-11-29-provider-sessio
 | Codex `codex-cli 0.172.0` | `codex exec fork`: `Fork a previous session by id into a new session`, `Usage: codex exec fork [OPTIONS] <SESSION_ID> [PROMPT]`, `[PROMPT] Optional prompt to send after forking. If '-' is used, read from stdin`; its options are a subset of `codex exec`'s: it lacks `-s/--sandbox`, `-C/--cd`, `--add-dir`, `-p/--profile`, `--color`, `--oss`, `--local-provider`, `--approve-for-me`. `codex exec resume`: `[SESSION_ID] Conversation/session id (UUID) or thread name. UUIDs take precedence`, `--all  Show all sessions (disables cwd filtering)` | A non-interactive fork into a new session exists; `-` reads the prompt from stdin; `exec resume` appends | Source rollout unchanged; cwd filtering for an explicit id; replay on stdout |
 | Antigravity `agy 1.5.20` | `--conversation  Resume a previous conversation by ID` (aliases `-r`, `--resume`); `-c, --continue  Continue the most recent conversation`; `agy conversations` has `list`, `clean`, `compact`, no fork | No fork: a call by id appends | What an unknown id does (exit status, stream); that an append's stream names the same `conversation_id`; workspace or project binding |
 
+Probed on 2026-11-29 (the plan's ledger has every call):
+- **Claude.** Probe P1b ran under `claude_unrestricted_workspace_metered`. A fork:
+  - commits its typed result and gets a new session id;
+  - leaves the source file's size and SHA-256 unchanged;
+  - repeats no row of the source on stdout;
+  - takes tools, permission mode and cwd from the launch;
+  - works from a second directory as well.
+
+  The fork keeps the source's recorded system prompt; `--system-prompt-snapshot off` makes the
+  launch's prompt apply (D2). Under plain `claude_metered` the result file could not be written,
+  because the default permission mode denies the write.
+- **Codex.** Probe P2b ran under `codex_metered`. `codex exec fork ID … -` reads the prompt through
+  `-`, gets a new thread id, leaves the source rollout unchanged, repeats no event of the source,
+  and works from a second directory: no cwd filtering for an explicit id.
+- **agy.** Probe P3 ran under `agy_metered`. An append names the same `conversation_id`. It works
+  from the conversation's own workspace; from another directory, see D3. An unknown id was not
+  probed.
+
 Account and home: each CLI reads sessions from the home it is given (`~/.claude`, `~/.codex`,
 `~/.gemini/antigravity-cli`, or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) under that home's login, so a
 session of another account or another home is not found.
@@ -64,7 +84,8 @@ session of another account or another home is not found.
     :returns Review))
 ```
 
-Run with `providers.json` `{"providers.review": "claude_metered"}` (or `codex_metered`) and
+Run with `providers.json` `{"providers.review": "claude_unrestricted_workspace_metered"}` (or
+`codex_metered`; the template must be able to write the result file in the run's workspace) and
 `orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`. For agy the call
 names `:continue-session conversation` with `agy_metered` instead.
 
@@ -151,6 +172,10 @@ make the launch's prompt apply instead?
 - If the typed result failed under the inherited record and `off` does not help, the plan stops and
   returns to design.
 
+Probe answer (P1b, 2026-11-29): the fork reuses the record (the source's marker), its typed result
+committed under it, and `off` makes the launch's prompt apply (the launch's marker). That selects
+the second branch: the default stays, and the spec documents the flag's effect.
+
 An author-facing switch is out of scope until a use asks for it.
 
 Rejected: a `fork_command` field on `ProviderSessionSupport` (plain `claude` and `claude_metered`
@@ -190,25 +215,25 @@ twice:
   commit and every later active commit without reading `repeat`. `_retry_baseline` (`attempts.py`)
   then returns None for a cancelled commit, so the `never` refusal does not fire and a plain
   `resume` runs the step again. D8 closes that existing defect for every never-repeat step.
-- **Run references.** An unconfined `run-ref` child is not resumed when the parent's `run_ref`
-  attempt is retried. `prepare_run_ref_lifecycle_allocation` discards the incomplete attempt
-  (`discard_incomplete_attempt_and_rerun_fresh`) and selects the next ordinal. The child process
-  (`run_ref/child.py`, `_execute_closed_path`) then compiles the path program and starts a fresh
-  run with `execute_pure_run`. A `:continue-session` inside the child would have no memo of its
-  earlier append and would append again.
-
-  Slice 1 therefore refuses `:continue-session` in any run started as a run-reference child.
-  Before the child's authority is published, `_execute_closed_path` scans the compiled program's
-  provider nodes and refuses one with `continue_session` (`provider_session_continue_in_run_ref`).
-  No step of the child has run, so nothing was appended; the parent's attempt fails with that code,
-  and a retry is refused the same way. Confined children already refuse provider effects
-  (command-only confinement).
-
-  Rejected: marking the parent's `run_ref` node never-repeat. The parent cannot see the child's
-  program, which compiles in the child process, and the mark would forbid every harmless retry of a
-  child.
+- **Run references.** No run-reference child can reach a `:continue-session` call, so slice 1 adds
+  no refusal of its own. A path child's program must have no effect site
+  (`run_ref/closed_path._require_closed_effects`), checked when the child compiles, before its run
+  authority is published, on the first run and on every retry of the parent, and it is compiled
+  without provider externs. A confined child refuses every provider effect before `started`.
+  Bundle-mode children are retired. Calls of procedures and imported workflows run in the parent's
+  memo. Test 8(i) of the plan pins this. A future run-reference kind that admits provider effects
+  must add `provider_session_continue_in_run_ref`, or keep the child's memo across parent retries,
+  before it ships.
 - **A second `orchestrator run`** of the same program with the same conversation id appends again.
   That is by design: a new run is a new set of effects. The spec and the guide say so.
+- **Workspace.** Run a `:continue-session` step from the workspace the conversation was started in.
+  Probe P3 (2026-11-29) launched an append from another directory: the stream named the same
+  conversation, but the model wrote its result into the conversation's first workspace. Its earlier
+  paths had pulled the write there, outside the run's own workspace. The step then failed closed
+  with `provider_result_missing`. The runtime has no agy store reader and cannot know a
+  conversation's first workspace, so nothing is refused before launch. This is a documented limit
+  (coordinator's ruling, the plan's ledger): from another directory, files may be written outside
+  the run's workspace.
 - **Id not found.** There is no agy store reader, so existence is not checked before launch;
   only the id's form is. An unknown id fails at launch, from agy's own failure. If probe P3 shows a
   stable signature for it in `agy 1.5.20` (an exit status with a stream `result` status or a stderr
@@ -217,7 +242,8 @@ twice:
   way the attempt was started, so the step is not retried in that run and the operator starts a new
   run with the corrected id. A probe result showing that agy accepts an unknown id by starting a new
   conversation under it would make the identity check pass on a conversation the owner never had;
-  the plan stops there and returns to design.
+  the plan stops there and returns to design. P3 did not reach its unknown-id call, so the fallback
+  applies: the ordinary launch failure code, no `provider_session_not_found` for agy (not verified).
 
 Rejected: checking existence with `agy conversations list` (its output format is not a contract
 and it reads every conversation's metadata); copying an agy conversation to fake a fork (copies a
@@ -231,7 +257,7 @@ nothing was appended).
   the template. The transcript, its hash and the source's head are not inputs: the context is a
   hidden input. A program without the keywords builds the same closed program and digests as
   before.
-- **Evidence.** At preflight, for Claude and Codex, the runtime records the source file's size and
+- **Evidence.** At launch (the preflight only locates the source and checks it opens), for Claude and Codex, the runtime records the source file's size and
   SHA-256 in the attempt directory (`session_source.json`: CLI, id, size, digest) as evidence of
   what was forked, not as an input part. It names the home searched, never the located file's path.
   For agy only the id is known.
@@ -264,7 +290,7 @@ same function `prepare_invocation` uses, so it judges the template that will lau
 | `:continue-session` on a template that is not agy with a `resume_command` | `provider_session_continue_unsupported` |
 | Claude or Codex store has no session with that id: unknown id, a session of the other provider, another account, another `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, a run with a private home | `provider_session_not_found`, naming the CLI and the home searched |
 | More than one file matches. Defensive: an id is unique within one home, so this needs a copied session file (for example one moved between Claude project directories); tested with a seeded duplicate | `provider_session_ambiguous` |
-| (Claude, only if probe P1 shows `--resume` cannot cross directories) the session's project directory is not the launch directory's | `provider_session_cwd_mismatch` |
+| (Claude, only if probe P1 shows `--resume` cannot cross directories; P1b showed that it can, so this row does not apply) the session's project directory is not the launch directory's | `provider_session_cwd_mismatch` |
 
 The lookup is the adapter's existing `locate`: a filename glob for Claude; for Codex it also parses
 the matching file to confirm the id in its header. It reads nothing into the run except the size and
@@ -284,7 +310,9 @@ digest above.
   operand with such a template.
 
   When it is not wanted, use `claude_metered`. It passes no bypass flag, so its permission rules
-  come from the owner's Claude settings, and print mode denies an edit that needs approval. Codex
+  come from the owner's Claude settings, and print mode denies an edit that needs approval. That
+  includes the write of the call's own result file: probe P1 failed `provider_result_missing` under
+  this template, so it needs an allow rule for `Write` in the run's workspace. Codex
   has no built-in alternative: `codex exec fork` accepts no `-s/--sandbox`. A sandboxed Codex fork
   would need a workflow template passing the sandbox through `-c`, which is not verified. It inherits the source conversation, and on Claude
   possibly its recorded system prompt (D2), so instructions from the owner's session can pull

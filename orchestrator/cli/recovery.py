@@ -188,11 +188,14 @@ def _effect_diverged(exc, context: _Context) -> list[str]:
     parts = ", ".join(getattr(exc, "changed_parts", ())) or "unknown"
     shared = ([f"the change also affects {', '.join(unfinished)}, whose last attempt did not finish"
                + ("; resuming accepts its changed files" if unproven else "")] if unfinished else [])
+    plan = context.plan     # a committed never-repeat step later on refuses this invalidate (design D8)
+    blocked = isinstance(plan, Exception) and getattr(plan, "committed", False)
     return [f"step {identity} was committed with other inputs; changed: {parts}; files: {files}", *shared,
             *(_flag_accepts(context, unproven) if unproven else []), *_plan(context),
-            "to run this step and every later one again (workspace files are not rolled back):",
-            context.command("invalidate", context.run_id, identity),
-            context.resume("--accept-changes") if unproven else context.resume()]
+            *([] if blocked else [
+                "to run this step and every later one again (workspace files are not rolled back):",
+                context.command("invalidate", context.run_id, identity),
+                context.resume("--accept-changes") if unproven else context.resume()])]
 
 
 def _unfinished_step(identity: str, changed: list[str], files: str, context: _Context) -> list[str]:
@@ -246,6 +249,18 @@ def _coordinator_committed(exc, context: _Context) -> list[str]:
     names = ", ".join(getattr(exc, "coordinators", ())) or "unknown"
     return [f"the steps from this one on include a committed run reference or agent turn: {names}",
             *context.fresh_run("they cannot be invalidated; start a new run:")]
+
+
+def _never_repeat_committed(exc, context: _Context) -> list[str]:
+    steps = list(getattr(exc, "steps", ()))
+    lines = [f"the steps from this one on include a committed step that must not be repeated: {', '.join(steps)}"]
+    identity = getattr(exc, "identity", None)
+    if steps and identity:      # the latest one has no never-repeat commit after it, so its own invalidate is admitted
+        lines += ["to run them again, invalidate the latest of them explicitly:",
+                  context.command("invalidate", context.run_id, steps[-1]),
+                  "then repeat this invalidate (it names the next one, if any is left):",
+                  context.command("invalidate", context.run_id, identity)]
+    return lines + context.fresh_run("or start a new run, which performs every step again:")
 
 
 def _result_root_changed(exc, context: _Context) -> list[str]:
@@ -369,6 +384,7 @@ _RECOVERY = {
     "effect_input_diverged": _effect_diverged,
     "invalidate_not_committed": _not_committed,
     "invalidate_coordinator_committed": _coordinator_committed,
+    "invalidate_must_not_repeat_committed": _never_repeat_committed,
     "resume_result_root_changed": _result_root_changed,
     "resume_run_ref_root_changed": _run_ref_root_changed,
     "evaluated_execution_unavailable": _with_fresh_run("evaluated runs cannot be restarted in place"),
