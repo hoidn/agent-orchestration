@@ -1,7 +1,8 @@
 # Seed-Set Calibration: What Next After The Stop (Proposal)
 
-**Status: proposal for the owner, 2026-11-26. It changes nothing in the
-[seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), starts nothing and authorizes no spend.**
+**Status: decided on 2026-11-30 (section 6): Option 3, with its probe as a hard go/no-go and Option 1 as its exit. Written as a
+proposal for the owner on 2026-11-26; it changes nothing in the
+[seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), starts nothing and authorizes no spend by itself.**
 That plan, its frozen gates and its ledger stay the authority; its calibration ended in a stop, and under its
 2026-11-11 ruling there is no later redraw. Every option below that spends is a top-up after a null result and a
 change to frozen gates, so it needs the owner's approval (`AGENTS.md`, "Experiment rules", budget delegation).
@@ -192,3 +193,29 @@ reviewed independently; and a task family built from 25 or fewer tasks leaves no
 6. Sonnet runs per task in a new calibration: 1, 2 or 4?
 7. Keep both judges (the Haiku judge adds about USD 0.7 a calibration), or the Sonnet judge only?
 8. For Option 4: amend the experiment rule so hidden tests may be primary?
+
+## 6. Decisions (2026-11-30)
+
+Authority: owner, 2026-11-30, in the coordinating session: "i delegate decisions to you", said in reply to the coordinator's list of decisions waiting for the owner (this one among them). Coordinator's reading: it covers the decisions on that list; it changes no model rule (Haiku by default, Sonnet ceiling, no Fable), not the credential rule, and nothing that needs the owner's hands or the owner's knowledge of the account. The answers follow section 5's numbering; the coordinator decided them and the recommendation
+of section 4 is the reason for the first.
+
+1. **Option 3,** with Option 1 as its exit. The first study stays closed as its plan records: no redraw, no
+   re-judging of its 100 patches.
+2. **The arm-separation probe is approved in size only:** at most 16 `claude-haiku-5-5` and 16 `claude-sonnet-5-5`
+   calls, priced ceiling USD 6, no retry. It may not start until the new study has its own plan (the zero-spend
+   build of Option 3, the pass margin frozen before the probe, an independent review), its own paragraph in
+   `AGENTS.md`'s experiment rules, and a ledger row with these caps written before the first call. It also waits
+   for the weekly usage meters to reset (2026-12-04, 2 pm Pacific): on 2026-11-30 the account read 64% for all
+   models and 93% for the coordinating session's own model.
+3. **The calibration after a passing probe** (about 195 calls, priced ceiling USD 40) is approved by the
+   coordinating session under the delegation, after the probe's result has been reported to the owner. A probe that
+   does not meet its frozen margin ends the line with Option 1's report; there is no second probe.
+4. **Gate changes, for the new study only:** accepted as section 5 item 4 states them.
+5. **The hand fitness audit and the rewritten statements:** accepted, recorded per task, and checked by a reviewer
+   who did not do the audit.
+6. **Sonnet runs per task:** 2.
+7. **Judges:** both are kept.
+8. Not taken: the blind rubric stays primary and the experiment rule is unchanged.
+
+Next: the new study's plan, written at zero spend. The seed evaluation still needs its own approval after a
+calibration result.
