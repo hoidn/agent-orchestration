@@ -48,9 +48,10 @@ def _world(tmp_path: Path, answers: list[dict]) -> Path:
     return world
 
 
-def _run(world: Path) -> subprocess.CompletedProcess[str]:
+def _run(world: Path, *inputs: str) -> subprocess.CompletedProcess[str]:
     return _orchestrator(world, "run", str(EXAMPLE), "--provider-externs-file", str(PROVIDERS),
-                         "--input", "task=write a.txt and b.txt", "--input", "timeout=60")
+                         "--input", "task=write a.txt and b.txt", "--input", "timeout=60",
+                         *(flag for item in inputs for flag in ("--input", item)))
 
 
 def _memo(world: Path) -> list[dict]:
@@ -82,6 +83,15 @@ def test_stand_in_run_ends_with_the_reviewers_verdict_and_each_role_launches_its
     assert done.returncode == 0, done.stderr
     assert (json.loads(done.stdout.splitlines()[-1]), _models(world)) == (VERDICT["result"], [
         "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+
+
+def test_roles_take_their_models_from_the_inputs(tmp_path):
+    """Design §4.4: a workflow binds its roles from its inputs (review of P3 and P5, finding 4)."""
+    world = _world(tmp_path, [PLAN, change("a.txt"), change("b.txt"), VERDICT])
+    done = _run(world, "plan_model=claude-sonnet-5-5", "code_model=claude-haiku-5-5")
+
+    assert done.returncode == 0, done.stderr
+    assert _models(world) == ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
 
 
 def test_kill_inside_a_role_call_in_the_map_resumes_with_one_dispatch_of_that_call(tmp_path):
