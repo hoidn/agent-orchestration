@@ -1648,6 +1648,14 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   is `(bind-proc (proc-ref ask) :who … :model … :effort … :timeout …)` bound by `let*`; each call's
   specialization belongs to `std/ask` (`std/ask::ask<m::work@providers.coder>`). No module or
   definition of a program that compiled before changes.
+- **A loop state or `match` arm binder hides a bound argument of its name.** In a procedure
+  specialized for a `bind-proc` bound value or a `ProcRef` argument, a `loop/recur` state (binder
+  or `fn` form, a macro's included) or an arm binder that reuses that parameter's name now reads
+  its own value in its scope, as `let*` and the map binders already did: a program that compiled
+  to the bound value there (`9` where `2` is right, rows `bound-argument-*` of the
+  [defect backlog plan](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md)) now
+  computes the right value under a new digest, and one that crashed builds. It is a correction of
+  a silent wrong value; every other program keeps its closed program, digest and identities.
 
 ### Run-time corrections without a new target
 

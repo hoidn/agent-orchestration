@@ -204,10 +204,6 @@ KNOWN: dict[str, tuple] = {
     "E24": refused("path_join_under_type_invalid"),
     "E26": refused("procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
-    "bound-argument-loop-state": value(9),
-    "bound-argument-fn-state": value(9), "bound-argument-macro-loop-state": value(9),
-    "bound-argument-arm-binder": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._field_type"),
-    "proc-ref-parameter-loop-state": NO_ELABORATION,
 }
 
 # Frozen at T0, spelled out and never edited: the signature each known row had when it was entered. A row

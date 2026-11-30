@@ -2280,6 +2280,12 @@ def _bind_effectful_loop_state_fields(
     )
 
 
+def _under_binder(bindings: Mapping[str, object], name: str) -> dict[str, object]:
+    """The compile-time bindings in the scope of a runtime binder `name`: the binder hides an outer compile-time
+    value of its name (a specialization's bound argument or reference parameter), as any lexical binder does."""
+    return {key: value for key, value in bindings.items() if key != name}
+
+
 def _command_narrowed_bindings(bindings, value_env):
     context = bindings.get(_COMMAND_SCOPE_CONTEXT)
     if context is None:
@@ -2409,8 +2415,7 @@ def _elaborate_parallel_map_to_body(
         scope=source_scope, value_env=value_env, compile_time_bindings=compile_time_bindings)
     item_scope = scope.child_scope("parallel-item", authored_binding_name=expr.binder_name)
     item_env = {**value_env, expr.binder_name: expr.source_item_type_ref}
-    item_bindings = dict(compile_time_bindings)
-    item_bindings.pop(expr.binder_name, None)
+    item_bindings = _under_binder(compile_time_bindings, expr.binder_name)
     command_context = item_bindings.get(_COMMAND_SCOPE_CONTEXT)
     metadata = scope.body_metadata(role="parallel-map", type_ref=_infer_expr_type(expr,
         type_env=type_env, value_env=value_env, workflow_return_types=workflow_return_types,
@@ -2645,13 +2650,7 @@ def _elaborate_let_star(
         )
         next_env = dict(local_env)
         next_env[binding_name] = binding_type
-        runtime_tail_compile_time_bindings = dict(
-            local_compile_time_bindings
-        )
-        runtime_tail_compile_time_bindings.pop(
-            binding_name,
-            None,
-        )
+        runtime_tail_compile_time_bindings = _under_binder(local_compile_time_bindings, binding_name)
         def command_tail_bindings(owner_scope, role="let"):
             metadata = owner_scope.body_metadata(
                 role=f"{role}:{binding_name}", type_ref=result_type,
@@ -3382,8 +3381,7 @@ def _elaborate_loop_recur_to_body(
     )
     loop_env = dict(value_env)
     loop_env[expr.binding_name] = state_type
-    loop_bindings = compile_time_bindings
-    exhaustion_bindings = compile_time_bindings
+    loop_bindings = exhaustion_bindings = _under_binder(compile_time_bindings, expr.binding_name)
     command_context = compile_time_bindings.get(_COMMAND_SCOPE_CONTEXT)
     if command_context is not None:
         from ..closed.command_templates import binding_demand_key, command_loop_index_name, runtime_binding_value
@@ -3407,11 +3405,11 @@ def _elaborate_loop_recur_to_body(
                 source_span=expr.span, form_path=expr.form_path),
                 name=command_loop_index_name(loop_name))
             loop_context = replace(loop_context, command_index=index_operand)
-        loop_bindings = {**compile_time_bindings, _COMMAND_SCOPE_CONTEXT: loop_context}
+        loop_bindings = {**loop_bindings, _COMMAND_SCOPE_CONTEXT: loop_context}
         exhaustion_context = replace(loop_context, owner=command_context.owner,
             command_index=command_context.command_index,
             control=replace(control, iteration_scope=command_context.control.iteration_scope))
-        exhaustion_bindings = {**compile_time_bindings, _COMMAND_SCOPE_CONTEXT: exhaustion_context}
+        exhaustion_bindings = {**exhaustion_bindings, _COMMAND_SCOPE_CONTEXT: exhaustion_context}
     body = _retarget_loop_continue(
         _elaborate_expr_to_body(
             expr.body_expr,
@@ -3985,8 +3983,8 @@ def _elaborate_expr_to_value(
             type_env=type_env, value_env={**value_env, expr.binder_name: expr.source_item_type_ref},
             workflow_return_types=workflow_return_types, procedure_return_types=procedure_return_types,
             effect_summary=EMPTY_EFFECT_SUMMARY, procedure_edges_by_site=procedure_edges_by_site,
-            compile_time_bindings={name: value for name, value in compile_time_bindings.items()
-                if name != expr.binder_name}, active_phase_scope=active_phase_scope)
+            compile_time_bindings=_under_binder(compile_time_bindings, expr.binder_name),
+            active_phase_scope=active_phase_scope)
         return source_prefix, WccListMap(metadata=scope.atom_metadata(role="opaque:ListMapExpr", type_ref=result_type,
                 source_span=expr.span, form_path=expr.form_path, expansion_stack=expr.expansion_stack),
             source=source, binder_name=expr.binder_name, binder_type_ref=expr.source_item_type_ref,
@@ -5150,6 +5148,7 @@ def _elaborate_case_arm(
     arm_env = dict(value_env)
     arm_env[arm.binding_name] = binding_type_ref
     arm_body = _arm_body(match_expr, arm)
+    compile_time_bindings = _under_binder(compile_time_bindings, arm.binding_name)
     command_scope = None
     command_context = compile_time_bindings.get(_COMMAND_SCOPE_CONTEXT)
     if command_context is not None:
