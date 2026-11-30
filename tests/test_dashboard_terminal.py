@@ -373,8 +373,8 @@ def test_wrapper_y_and_enter_start_the_displayed_command_in_its_directory(ended,
     (shown,) = chat(_tab(kit.ws, run_root, identity))["commands"]
     _process, call = _start_after_y(kit, run_root, name, tmux_stand_in)
     session = terminal.session_name(kit.ws.resolve(), run_root.name, identity, shown[3:])
-    expected = ["-L", "orc-chat", "start-server", ";", "set-option", "-g", "remain-on-exit", "failed", ";",
-                "new-session", "-A", "-s", session, "--", "env", "-u", terminal.LOCATOR, *shown[3:]]
+    expected = ["-L", "orc-chat", "new-session", "-A", "-s", session, "--", "env", "-u", terminal.LOCATOR, "sh", "-c",
+                terminal.SESSION_TAIL, "sh", *shown[3:]]
     bypass = [word for word in call["argv"] if any(flag in word.lower() for flag in BYPASS)]
     assert (call["argv"], call["cwd"], "PYTHONPATH" in call["env"], bypass) == (expected, shown[1], False, [])
 
@@ -519,8 +519,6 @@ def test_session_survives_a_hangup_and_a_second_wrapper_attaches_without_a_launc
             len(_launches(control)), _tree_bytes(run_root) == before) == ((shown[4:], shown[1]), 0, False, 1, True)
 
 
-@pytest.mark.xfail(strict=False, reason="tmux 3.4 with remain-on-exit failed sometimes keeps the dead pane of a "
-                   "command that exited 0, its exit unreaped (an open question for design X6)")
 def test_session_is_gone_when_its_cli_exits_0_and_the_next_start_asks_again(ended, real_tmux):
     kit, run_root = ended
     _bin, control, _env, tmux_env = real_tmux
@@ -537,7 +535,17 @@ def test_session_is_gone_when_its_cli_exits_0_and_the_next_start_asks_again(ende
     assert (second.finish(), len(_launches(control))) == (1, 1)
 
 
-def test_session_of_a_failed_cli_keeps_its_error_until_it_is_killed(ended, real_tmux):
+def _screen(tmux_env, session: str) -> str:
+    return _tmux(tmux_env, "capture-pane", "-p", "-t", f"={session}:").stdout
+
+
+def _closes_on_enter(tmux_env, session: str) -> bool:
+    _tmux(tmux_env, "send-keys", "-t", f"={session}:", "Enter")
+    return bool(_until(lambda: _tmux(tmux_env, "has-session", "-t", f"={session}").returncode != 0,
+                       "the session's end", 10))
+
+
+def test_session_of_a_failed_cli_keeps_its_error_and_status_until_enter(ended, real_tmux):
     kit, run_root = ended
     _bin, control, _env, tmux_env = real_tmux
     (control / "fail").write_text("")
@@ -547,20 +555,45 @@ def test_session_of_a_failed_cli_keeps_its_error_until_it_is_killed(ended, real_
     _until(lambda: _launches(control), "the stand-in's launch")
     first.wait_for(b"stand-in ready")
     _tmux(tmux_env, "send-keys", "-t", f"={session}:", "Enter")
-    screen = _until(lambda: "stand-in error" in (text := _tmux(tmux_env, "capture-pane", "-p", "-t",
-                                                               f"={session}:").stdout) and text, "the error")
+    screen = _until(lambda: "exited with status 3" in (text := _screen(tmux_env, session)) and text, "the status")
     _hang_up(first)
     second = _real_wrapper(kit, run_root, identity, real_tmux)
-    second.wait_for(b"stand-in error")
+    second.wait_for(b"exited with status 3")
     asked = CLAUDE_ID.encode() in second.output
     _hang_up(second)
     kept = _tmux(tmux_env, "has-session", "-t", f"={session}").returncode
-    _tmux(tmux_env, "kill-session", "-t", f"={session}")
+    closed = _closes_on_enter(tmux_env, session)
     third = _real_wrapper(kit, run_root, identity, real_tmux)
     third.wait_for(CLAUDE_ID.encode())
     third.write(b"\x04")
     third.finish()
-    assert ("stand-in error" in screen, asked, kept, len(_launches(control))) == (True, False, 0, 1)
+    assert ("stand-in error" in screen, asked, kept, closed, len(_launches(control))) == (True, False, 0, True, 1)
+
+
+def test_session_of_a_cli_that_is_not_installed_shows_status_127_until_enter(ended, real_tmux):
+    import shutil
+    kit, run_root = ended
+    bin_dir, control, env, tmux_env = real_tmux
+    (bin_dir / "claude").unlink()
+    assert shutil.which("claude", path=_wrapper_env(bin_dir)["PATH"]) is None     # no real CLI is reachable
+    identity, _shown, session = _row(kit, run_root)
+    first = _real_wrapper(kit, run_root, identity, real_tmux)
+    _answer_yes(first, CLAUDE_ID)
+    screen = _until(lambda: "exited with status 127" in (text := _screen(tmux_env, session)) and text, "the status")
+    _hang_up(first)
+    assert ("exited with status 127" in screen, _closes_on_enter(tmux_env, session)) == (True, True)
+
+
+def test_session_tail_passes_a_hostile_word_as_one_argument_and_runs_nothing(real_tmux, tmp_path):
+    bin_dir, control, env, tmux_env = real_tmux
+    marker = tmp_path / "pwned"
+    word = f'a b "c" \'d\' $(touch {marker}) `touch {marker}` ; touch {marker} $HOME'
+    process = Pty(terminal.session_argv("orc-chat-0123456789abcdef", [str(bin_dir / "claude"), word]),
+                  env={**_wrapper_env(bin_dir), **env}, cwd=tmp_path)
+    (launch,) = _until(lambda: _launches(control), "the stand-in's launch")
+    process.wait_for(b"stand-in ready")
+    closed = _closes_on_enter(tmux_env, "orc-chat-0123456789abcdef")
+    assert (launch["argv"], marker.exists(), closed) == ([word], False, True)
 
 
 @pytest.mark.parametrize("holder", ["wrapper", "server"])

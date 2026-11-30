@@ -73,14 +73,14 @@ Every surface below is a read-only view; the run's memo is the only authority
   on the server `orc-chat`, named on the tab. To leave, close the browser tab
   or press Ctrl-b d: the session keeps running and the link opens it again.
   Quitting the CLI ends the session, and the link then asks again before it
-  starts a new one. A CLI that fails keeps its last screen and tmux's "Pane
-  is dead" line; the link reopens that screen and starts nothing until you
-  end the session. On tmux 3.4 a CLI that exits normally can also leave its
-  pane dead, with a blank screen; end such a session the same way. List the
+  starts a new one. A CLI that exits with an error (or cannot be started:
+  status 127) keeps its last screen and the line `[exited with status N;
+  press Enter to close]`; the link reopens that screen and starts nothing,
+  and Enter ends the session. List the
   sessions with `tmux -L orc-chat ls`, open one in your own terminal with
   `tmux -L orc-chat attach -t =<name>`, end one with
-  `tmux -L orc-chat kill-session -t =<name>` (or Ctrl-b x, then `y`, in its
-  pane) and all with `tmux -L orc-chat kill-server`; the dashboard prints
+  `tmux -L orc-chat kill-session -t =<name>` and all with
+  `tmux -L orc-chat kill-server`; the dashboard prints
   these when it stops on Ctrl-C, and its sessions outlive it. A link with a changed
   value shows one refusal line, `orc-chat: refused: <code>`.
 

@@ -146,11 +146,10 @@ edit lands with the code.
 - Level 3 is built: `dashboard --terminal` starts `ttyd` beside the server and ends it
   (`start`, `stop`, `orchestrator/dashboard/terminal.py`; `serve_dashboard`), the Chat tab of an
   ended call with a continue command links to it (`_terminal_lines`, `run_page.py`), and the same
-  module is the wrapper `ttyd` runs (`main`). Without the flag no page differs. On tmux 3.4, a
-  command that exits 0 under `remain-on-exit failed` often leaves its pane dead with no exit
-  status and its process unreaped, so its session stays instead of ending (X6); measured with a
-  stand-in CLI while a client is attached, and in about one trial in four with none
-  (`tests/test_dashboard_terminal.py`, the test of that rule, marked as an expected failure).
+  module is the wrapper `ttyd` runs (`main`). Without the flag no page differs. A session's
+  command runs under a fixed `sh -c` tail (X6) and not under tmux's `remain-on-exit failed`, which
+  on tmux 3.4 often left the pane of a command that exited 0 dead, with no exit status, so that
+  its session stayed (measured; [ledger](../plans/2026-11-29-dashboard-chat-plan.md#ledger)).
 
 **Records.**
 
@@ -246,7 +245,8 @@ its first turn. Each stream line was stored with its arrival time.
   model request, or runs hooks of the launch directory, when it starts. X6 starts none of them
   before the operator has answered.
 - **The exit status of a CLI the operator quits.** Whether each CLI's own exit command, and
-  Ctrl-C, end it with status 0. With another status its session stays as X6 describes.
+  Ctrl-C, end it with status 0. With another status its session shows that status until Enter, as
+  X6 describes.
 - **Other versions.** `ttyd` 1.7.4 and tmux 3.4 only. The manual page of `ttyd` on this machine
   names `-R` for a writable terminal where the program's help, and its behavior, say `-W`.
 
@@ -630,27 +630,30 @@ shell (*observed*).
   the command, its directory and what it means (a new fork of the call's conversation; for
   `agy`, the call's own conversation, appended to), and asks. `y` and Enter go on. Any other
   input, the end of input or a hangup ends the wrapper with nothing started.
-- In both cases it then replaces itself with tmux, each `;` an argument of its own:
+- In both cases it then replaces itself with tmux:
 
   ```text
-  tmux -L orc-chat start-server ; set-option -g remain-on-exit failed ;
-       new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH <command>
+  tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH
+       sh -c '"$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <command>
   ```
 
-  `new-session -A` attaches when the session exists, and the command's words are separate
-  arguments, so no shell reads them (*Man*, *observed*).
+  `new-session -A` attaches when the session exists. The command's words are separate
+  arguments: the fixed script runs them as `"$@"`, so no shell parses or joins them, and a word
+  holding spaces, quotes or `$(...)` reaches the CLI unchanged and runs nothing (*tested*).
 - **The question guards against a silent second fork.** Once the CLI has exited with status 0
-  its session is gone (*observed*), so a reconnect would fork the call's conversation a second
+  its session is gone (*tested*, 20 runs of 20), so a reconnect would fork the call's conversation a second
   time, and for `agy` append to it a second time. It does so only after the wrapper has said so
   and the operator has answered; keys typed ahead cannot answer. The earlier fork is a separate
   conversation in the provider's own store, and this link does not reopen it. The question is
   not what stops a hostile page: the path of X3 is.
-- **A CLI that fails leaves its error readable.** With `remain-on-exit failed`, a command that
-  exits with another status than 0 (a CLI that is not installed or refuses a flag, a crash, an
-  exit the operator forced) keeps its session, with its last screen and tmux's "Pane is dead"
-  line (*observed*). The link attaches to that screen and starts nothing. The session stays
-  until the operator kills it: Ctrl-b x, then `y`, at the terminal, or
-  `tmux -L orc-chat kill-session -t =<name>`. After that the link asks again.
+- **A CLI that fails leaves its error readable.** A command that exits with another status than
+  0 (a CLI that refuses a flag, a crash, an exit the operator forced, or 127 for a CLI that is not
+  installed) keeps its session, with its last screen and the line
+  `[exited with status N; press Enter to close]` (*tested*). The link attaches to that screen
+  and starts nothing. Enter ends the session, and the link then asks again. No tmux option is
+  set, and no session needs ending by hand in the ordinary case. tmux's own `remain-on-exit
+  failed` is not used: on tmux 3.4 it often kept the dead pane of a command that exited 0, with
+  no status, so the session stayed (measured, [ledger](../plans/2026-11-29-dashboard-chat-plan.md#ledger)).
 
 **X7. Leaving is closing the browser tab.**
 
@@ -661,7 +664,8 @@ shell (*observed*).
   (*observed*: `ttyd` hangs up the tmux client and the session stays). The link attaches to it
   again. The operator's `~/.tmux.conf` applies to the `orc-chat` server as to any tmux server
   they start (*Man*), so their prefix key and bindings replace the defaults named here.
-- Quitting the CLI ends the session. The page then shows `ttyd`'s "Press ⏎ to Reconnect", and a
+- Quitting the CLI ends the session; a CLI that exits with another status than 0 first shows
+  that status, and Enter ends it (X6). The page then shows `ttyd`'s "Press ⏎ to Reconnect", and a
   reconnect meets X6's question.
 
 ### Who Owns What
@@ -677,8 +681,8 @@ shell (*observed*).
 - *A session* is the operator's, like one started from the level 1 command. It survives the
   browser tab and the dashboard: the tmux server is not the dashboard's child. A later
   `dashboard --terminal` over the same workspace attaches to it, because its name depends on
-  neither the dashboard nor its port. It ends when its CLI exits with status 0 or when the
-  operator ends it (X6). The dashboard never ends a session and never runs tmux. Sessions nobody
+  neither the dashboard nor its port. It ends when its CLI exits with status 0, after Enter when
+  the CLI exited with another status, or when the operator ends it (X6). The dashboard never ends a session and never runs tmux. Sessions nobody
   quits accumulate, one idle CLI each.
 - *Finding and ending them.* `tmux -L orc-chat ls` lists them;
   `tmux -L orc-chat attach -t =<name>` opens one in the operator's own terminal;
@@ -791,7 +795,9 @@ tmux:
   line: a command that exits with status 3, 127 (not found) or 130 leaves its session with
   "Pane is dead (status N, ...)"; the same line again attaches to it and runs nothing; one that
   exits 0 leaves no session. `kill-session -t =<name>`, and Ctrl-b x then `y` in the dead pane,
-  end it.
+  end it. Measured again when T6 was built, the last of these does not hold reliably: a command
+  that exits 0 often leaves a dead pane with no status (ledger, 2026-11-30); X6 uses an `sh -c`
+  tail instead.
 - A session's process has the environment of the client that started the server, not of the
   client that created the session.
 - An argument that ends in `;` ends the tmux command, even after `--`:

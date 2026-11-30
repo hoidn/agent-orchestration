@@ -216,9 +216,21 @@ def main(argv: Sequence[str]) -> int:
     if not _has_session(name) and not _confirmed(command, directory):
         return 1
     os.chdir(directory)
-    os.execvp("tmux", ["tmux", "-L", SERVER, "start-server", ";", "set-option", "-g", "remain-on-exit", "failed", ";",
-                       "new-session", "-A", "-s", name, "--", "env", "-u", LOCATOR, *command.argv])
+    os.execvp("tmux", session_argv(name, command.argv))
     return 0        # not reached
+
+
+# The session's command: the CLI's words travel as "$@" and are never joined into a string. A CLI that exits 0 ends
+# its session; one that exits otherwise (127 when it cannot be started) leaves its error and its status on screen
+# until Enter, and then the session ends.
+SESSION_TAIL = '"$@" || { s=$?; printf "\\n[exited with status %s; press Enter to close] " "$s"; read -r _; }'
+
+
+def session_argv(name: str, words: Sequence[str]) -> list[str]:
+    """X6: the tmux command line that attaches to the session `name` or creates it running `words` through the tail,
+    without the result locator."""
+    return ["tmux", "-L", SERVER, "new-session", "-A", "-s", name, "--", "env", "-u", LOCATOR, "sh", "-c",
+            SESSION_TAIL, "sh", *words]
 
 
 def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str]:
