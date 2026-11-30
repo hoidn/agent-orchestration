@@ -841,7 +841,7 @@ def _semantic_tokens_by_path(
         _prompt_semantic_tokens(prompt_tokens),
         (SemanticToken(symbol.selection_span, _SYMBOL_TOKEN_TYPES.get(symbol.kind, "type"), _DECLARED)
          for _, rows in symbols for symbol in rows),
-        _call_semantic_tokens(owners, links, _effectful_callables(compile_result)),
+        _call_semantic_tokens(owners, links, _callees(compile_result)),
         _binding_semantic_tokens(links, kinds, roles=True),
         _type_semantic_tokens(compile_result, syntax),
         _binding_semantic_tokens(links, kinds, roles=False),
@@ -918,27 +918,53 @@ def _prompt_semantic_tokens(
             yield SemanticToken(token.span, "macro" if token.kind == "prompt" else "parameter", modifiers)
 
 
-def _effectful_callables(compile_result: LinkedStage3CompileResult) -> frozenset[str]:
-    """Each procedure (specializations included) and workflow whose inferred effect set is not empty."""
+@dataclass(frozen=True, slots=True)
+class _Callees:
+    """What a call head's token needs of the procedure called.
 
-    modules = compile_result.compiled_results_by_name.values()
-    return frozenset((
-        *(owner.definition.name for compiled in modules
-          for owner in compiled.typed_procedures if owner.transitive_effect_summary.transitive_effects),
-        *(owner.definition.name for compiled in modules
-          for owner in compiled.typed_workflows if owner.effect_summary.transitive_effects),
-    ))
+    `known` holds every typed procedure and workflow; `effectful` those with inferred effects, and each
+    generic procedure of which some specialization in the program has effects; `locals_by_call` the
+    generated procedure of a `let-proc` local, keyed by the exact span of each call of it.
+    """
+
+    known: frozenset[str]
+    effectful: frozenset[str]
+    locals_by_call: Mapping[_TokenKey, str]
+
+
+def _callees(compile_result: LinkedStage3CompileResult) -> _Callees:
+    known: set[str] = set()
+    effectful: set[str] = set()
+    locals_by_call: dict[_TokenKey, str] = {}
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in compiled.typed_procedures:
+            name = owner.definition.name
+            known.add(name)
+            if owner.transitive_effect_summary.transitive_effects:
+                effectful.update((name, getattr(owner.specialization, "base_name", name)))
+            local = owner.definition.generated_local_procedure
+            if local is not None and owner.specialization is None and local.generated_name == name:
+                locals_by_call.update((_span_key(span), name) for span in local.consumer_proc_ref_spans)
+        for owner in compiled.typed_workflows:
+            known.add(owner.definition.name)
+            if owner.effect_summary.transitive_effects:
+                effectful.add(owner.definition.name)
+    return _Callees(frozenset(known), frozenset(effectful), locals_by_call)
 
 
 def _call_semantic_tokens(
     owners: tuple[object, ...],
     links: tuple[DefinitionLink, ...],
-    effectful: frozenset[str],
+    callees: _Callees,
 ) -> Iterator[SemanticToken]:
-    """Call heads (with `effect` when the callee has effects; a role call names its specialization) and proc-refs."""
+    """Call heads (with `effect` when the callee has effects; a role call names its specialization) and proc-refs.
+
+    A call naming no typed procedure (a `let-proc` local's call names `%let-proc-call.NAME`) is joined to
+    the local by its exact span; without that join it gets no token.
+    """
 
     def call(span: SourceSpan, callee: str) -> SemanticToken:
-        return SemanticToken(span, "function", frozenset({"effect"}) if callee in effectful else frozenset())
+        return SemanticToken(span, "function", frozenset({"effect"}) if callee in callees.effectful else frozenset())
 
     for link in links:
         if link.reference_kind in ("procedure-call", "workflow-call"):
@@ -948,7 +974,9 @@ def _call_semantic_tokens(
     for owner in owners:
         for node in walk_expr(owner.typed_body.expr):
             if type(node) is ProcedureCallExpr and not node.expansion_stack and node.authored_callee_span is not None:
-                yield call(node.authored_callee_span, node.callee_name)
+                callee = callees.locals_by_call.get(_span_key(node.span), node.callee_name)
+                if callee in callees.known:
+                    yield call(node.authored_callee_span, callee)
 
 
 def _binder_kinds(owners: tuple[object, ...], syntax: Mapping[SourceSpan, object]) -> dict[SourceSpan, str]:

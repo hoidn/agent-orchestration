@@ -362,8 +362,8 @@ ASK_ROLES_ROWS = [
     (34, "plan.steps", "variable", ""), (34, "changes", "variable", ""),
 ]
 
-# A generic body: its parameters and types as written. The call of `relay` has no `effect`: the generic
-# `relay` has none of its own; its effect comes from each caller's provider, in a specialization.
+# A generic body: its parameters and types as written. The call of `relay` has `effect`: the generic `relay`
+# has none of its own, but a specialization of it in the program has (its caller's provider).
 LIB_ROWS = [
     (4, "lsp_prompt_tokens/lib", "namespace", "d"),
     (7, "Note", "type", "d"), (7, "String", "type", ""),
@@ -373,7 +373,7 @@ LIB_ROWS = [
     (13, "who", "parameter", ""), (13, "prompt", "parameter", "prompt"),
     (15, "relay-on", "function", "d"), (15, "who", "parameter", "d"), (15, "Provider", "type", ""),
     (15, "asked", "parameter", "d prompt"), (15, "Prompt[T]", "type", ""), (15, "T", "type", ""),
-    (16, "relay", "function", ""), (16, "who", "parameter", ""), (16, "asked", "parameter", "prompt"),
+    (16, "relay", "function", "effect"), (16, "who", "parameter", ""), (16, "asked", "parameter", "prompt"),
 ]
 
 # Each binder kind, a shadowed name, the import names.
@@ -547,3 +547,33 @@ def test_each_request_builds_the_line_table_of_a_text_at_most_once(
         counts[name] = builds.count
     # the parser view and the disk text of the entry, and of the file a definition or hover names
     assert all(count <= 4 for count in counts.values()), counts
+
+
+def test_a_let_proc_local_call_has_the_effects_of_the_local(index: object) -> None:
+    """`(g message)` names `%let-proc-call.g`; the local it calls is joined by the call's exact span."""
+
+    assert (39, "g", "function", "effect") in _name_rows(index, (ROOT / ENTRY).resolve())
+
+
+SOLO = """(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule solo)
+  (export run)
+  (defrecord Note (text String))
+  (defprompt ask (:fills (q :text)) -> Note
+    "Ask {q}")
+  (defproc relay :forall (T) ((who Provider) (prompt Prompt[T])) -> T
+    (provider-result who :prompt prompt))
+  (defproc relay-on :forall (T) ((who Provider) (asked Prompt[T])) -> T
+    (relay who asked))
+  (defworkflow run ((q String)) -> Note
+    (provider-result providers.review :prompt (ask :q q))))
+"""
+
+
+def test_a_generic_callee_never_specialized_in_the_program_is_plain(tmp_path: Path) -> None:
+    source = tmp_path / "solo.orc"
+    source.write_text(SOLO, encoding="utf-8")
+    index = _index_of(_compile(source, (tmp_path,), {"providers.review": "claude"}))
+    assert (12, "relay", "function", "") in _name_rows(index, source.resolve())
