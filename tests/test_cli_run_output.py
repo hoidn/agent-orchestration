@@ -232,6 +232,19 @@ def test_suspended_run_prints_the_input_command_and_no_result(tmp_path: Path) ->
     assert "request_id" in json.loads(request.stdout)
 
 
+def test_the_waiting_command_runs_from_another_directory(tmp_path: Path) -> None:
+    workspace, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    build_host_input(workspace)
+    result = cli(workspace, "run", "host/entry.orc", "--source-root", ".", "--command-boundaries-file", "commands.json")
+    (waiting,) = printed(result.stderr, "waiting")
+
+    request = shell(elsewhere, waiting.split("  ")[1])
+
+    assert "request_id" in json.loads(request.stdout or "{}"), request.stderr
+
+
 WARNED = '''\
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule warn) (export run)

@@ -161,12 +161,12 @@ active execution cursor into running call frames before falling back to root
 
 ## After An Email
 
-Use the suggested commands in the message:
+Use the suggested commands in the message; each starts with the workspace, so it
+runs from any directory:
 
 ```bash
-cd <workspace>
-python -m orchestrator report --run-id <run_id>
-python -m orchestrator resume <run_id>
+cd <workspace> && python -m orchestrator report --run-id <run_id>
+cd <workspace> && python -m orchestrator resume <run_id>
 ```
 
 Inspect `.orchestrate/runs/<run_id>/state.json` and run-local logs if the email

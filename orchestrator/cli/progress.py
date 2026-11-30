@@ -229,7 +229,7 @@ class TerminalReporter:
 
     def waiting(self, identities: Iterable[str]) -> None:
         self._announce_now()
-        command = f"{self.launcher} input get {self.run_id}{state_dir_flag(self.state_dir)}"
+        command = f"{in_workspace(self.workspace)}{self.launcher} input get {self.run_id}{state_dir_flag(self.state_dir)}"
         self._write("err", *(f"waiting {identity}  {command}" for identity in identities))
 
     def result(self, value: Any) -> None:

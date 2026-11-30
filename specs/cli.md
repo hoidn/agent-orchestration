@@ -484,7 +484,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   failed  <identity>  attempt <n>  [<code>]
           stderr: <path>
           | <last ten lines of that file>
-  waiting <identity>  <launcher> input get <run id> [--state-dir DIR]
+  waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
   resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   ```
 
@@ -492,8 +492,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the program was started as a module, where `<interpreter>` is the path of
   the running Python interpreter, quoted for the shell (`python` when that
   path is unknown). `<workspace>` is the run's workspace (the directory the
-  command ran in), absolute and quoted for the shell, so the `resume` line
-  runs from any directory. All of these lines go to stderr. The
+  command ran in), absolute and quoted for the shell, so the `resume` and
+  `waiting` commands run from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
   stays first. `start` and `commit` follow the journal; effects reused from
