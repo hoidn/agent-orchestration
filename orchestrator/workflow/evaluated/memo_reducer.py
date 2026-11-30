@@ -63,9 +63,8 @@ def is_coordinator_class(name: str) -> bool:
     return name in COORDINATOR_CLASSES
 
 
-def class_in(table: Mapping[str, Any], identity: str) -> Any:
-    """An identity's entry in a site table (its class, or its node in `machine.site_nodes`), a `[*]` site matching
-    its instantiated indices; None when neither is in the table."""
+def class_in(table: Mapping[str, str], identity: str) -> str | None:
+    """An identity's class in a site table, a `[*]` site matching its instantiated indices."""
     return table.get(identity) or table.get(_DYNAMIC_INDEX.sub("[*]", identity))
 
 

@@ -103,11 +103,16 @@ nav.tabs .note{margin-left:auto;padding-right:8px;color:#4A5060;font-size:12px}
 section.panel .content{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
 section.panel ul{margin:0;padding-left:20px}li,code{overflow-wrap:anywhere}
 .code{max-height:70vh;overflow:auto;padding:8px 0;background:#FAFBFC;border:1px solid #DFE2E8;border-radius:6px;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.code .line{position:relative;min-height:1.6em;padding:0 14px 0 calc(4.4em + (var(--i,0) + 2) * 1ch);text-indent:calc((var(--i,0) + 2) * -1ch);white-space:pre-wrap;overflow-wrap:anywhere}
+.code .line{position:relative;min-height:1.6em;padding:0 14px 0 calc(4.4em + (var(--i,0) + 2) * 1ch);text-indent:calc((var(--i,0) + 2) * -1ch);white-space:pre-wrap;overflow-wrap:anywhere;
+background:repeating-linear-gradient(transparent 0 .45em,#C3C9D4 .45em 1.15em,transparent 1.15em 1.6em) 3.85em 1.6em/2px calc(100% - 1.6em) no-repeat}
 .code .line::before{content:attr(data-n);position:absolute;left:0;width:3.4em;padding-right:.3em;text-indent:0;text-align:right;color:#636B78;user-select:none}
 .code .line:has(mark.selected)::before{color:#1F56C0;font-weight:600;box-shadow:inset -3px 0 0 #1F56C0}
 .columns:has(.code) section.steps{flex:1 1 440px}.columns:has(.code) section.panel{flex:2 1 660px}
-.code .line:target{background:#FFF7D1}
+.code .line:target{background-color:#FFF7D1}
+nav.walk{display:flex;align-items:center;gap:12px;font-size:13px}
+nav.walk a,nav.walk .off{flex:none;padding:5px 10px;border:1px solid #C9CEDA;border-radius:6px;text-decoration:none}
+nav.walk .off{color:#5F6674;border-style:dashed}
+nav.walk .where{flex:1;min-width:0;text-align:center;color:#4A5060;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .orcComment{color:#5B6472;font-style:italic}.orcString{color:#1C6B34}.orcEscape{color:#8A4B08;font-weight:600}
 .orcNumber{color:#0B6876}.orcKeyword{color:#7A4F00}.orcDefine{color:#1F56C0;font-weight:600}.orcSpecial{color:#8B2F8F}
 .orcBuiltin{color:#2F5A8A}.orcEffect{color:#9E3F06;font-weight:600}.orcMacro{color:#6A4BA0}
@@ -119,6 +124,20 @@ mark.form a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 #form{scroll-margin-top:6em}
 .markdown-preview{max-width:56rem}.markdown-preview code{background:#EDF0F5;padding:.08rem .2rem;border-radius:3px}
 .markdown-preview pre code{background:transparent;padding:0}
+@media (min-width:721px){
+body:has(.code){height:100vh;display:flex;flex-direction:column;overflow:hidden}
+body:has(.code) main{flex:1 1 0;min-height:0;width:100%;padding-top:20px;padding-bottom:20px;gap:16px}
+body:has(.code) .summary{padding:14px 20px;gap:8px 24px}body:has(.code) .summary dd{font-size:15px}
+body:has(.code) .columns{flex:1 1 0;min-height:0;flex-wrap:nowrap;align-items:stretch}
+body:has(.code) .columns~*{display:none}
+body:has(.code) section.steps,body:has(.code) section.panel{min-height:0;overflow:auto}
+body:has(.code) section.steps>*,body:has(.code) section.panel>*,body:has(.code) section.panel .content>*{flex-shrink:0}
+body:has(.code) section.panel>.body{flex:1 1 0;min-height:12em;display:flex;flex-direction:column}
+body:has(.code) section.panel .content{flex:1 1 0;min-height:0}
+body:has(.code) section.panel .content>.code{flex:1 1 0;min-height:4em;max-height:none}
+body:has(.code) section.panel>h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body:has(.code) section.panel>h3,body:has(.code) section.panel>ul{display:none}
+}
 @media (max-width:720px){
 header.bar,main{padding-left:16px;padding-right:16px}
 a.run,a.run dl,.summary dl{grid-template-columns:1fr}a.run dl,a.run .meta{grid-column:1;grid-row:auto}

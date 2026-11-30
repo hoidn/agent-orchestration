@@ -53,7 +53,7 @@ def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab
     lines.extend(warnings_section(list(detail.warnings) + list(commands.warnings)))
     selected = _selected(detail, step)
     tab = tab if tab in TABS else "activity"
-    source = source_view(detail, selected) if tab == "source" and selected is not None else None
+    source = source_view(detail, selected, page_order(detail.steps)) if tab == "source" and selected is not None else None
     lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab, source),
                   *_panel(detail, selected, tab, terminal, source), "</div>"])
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
@@ -153,6 +153,20 @@ def _steps_section(detail, commands, selected, tab: str, source=None) -> list[st
     return lines
 
 
+def page_order(steps) -> list:
+    """The rows in the order the step list shows them: a parallel map's items together, where its first item is."""
+    groups = map_groups(steps, lambda step: step.ref)
+    shown, order = set(), []
+    for step in steps:
+        group = map_group(step.ref)
+        if group is None:
+            order.append(step)
+        elif group not in shown:
+            shown.add(group)
+            order.extend(groups[group])
+    return order
+
+
 def _step_row(row, step, selected, tab: str, *, card: bool = False, site: str = "") -> str:
     """Status icon (its accessible name the status), the label linking the row's selection (identity as its title),
     the second line, and the time; `site` is its form's class on the Source tab."""
@@ -217,8 +231,11 @@ def _panel(detail, step, tab: str, terminal=None, source=None) -> list[str]:
     return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
             f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
             '<div class="body">',
-            f'<nav class="tabs" aria-label="Step output">{links}<span class="note">Unmasked provider output</span></nav>',
+            f'<nav class="tabs" aria-label="Step output">{links}{"" if tab == "source" else _UNMASKED}</nav>',
             '<div class="content">', *content, "</div></div>", *files, "</section>"]
+
+
+_UNMASKED = '<span class="note">Unmasked provider output</span>'     # the output tabs' label; the Source tab shows source
 
 
 def _activity(detail, step) -> list[str]:

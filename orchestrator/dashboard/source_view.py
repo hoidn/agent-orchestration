@@ -1,13 +1,15 @@
 """The run page's Source tab (plan docs/plans/2026-11-30-dashboard-source-tab-plan.md, decisions 1 to 10).
 
-Input is a `DashboardRunDetail` and its selected `DashboardStep`. The tab shows the `.orc` file holding the form
-that ran the step, coloured by `lex`, with that form marked (`selected`, id `form`) and every other effect site's
-form of the file marked by the status of its latest step, or as not run; a run site's head atom links to its latest
-step. A step is joined to its form by the runtime's own rule: its identity is looked up in `site_nodes` of the run's
-`closed_program.json` with `class_in` (a `[*]` site matching its indices), and the node's `@` span names the form's
-file, line and column. Reads the run's `closed_program.json` and the one source file, the latter only when its
-resolved path is inside the workspace root (`FileReferenceResolver`, symbolic links included) or the packaged
-standard library; nothing is compiled and nothing is written. Every text shown is escaped.
+Input is a `DashboardRunDetail`, its selected `DashboardStep` and the rows in the step list's order. The tab shows
+links to the previous and next row, then the `.orc` file holding the form that ran the step, coloured by `lex`, with
+that form marked (`selected`, id `form`) and every other effect site's form of the file marked by the status of its
+latest step, or as not run; a run site's head atom links to its latest step. A step is joined to its form by the
+runtime's own rule: its identity is looked up in `site_nodes` of the program that ran it (the row's `program` in the
+view's `programs`, `closed_program.json` for the first) with `class_in` (a `[*]` site matching its indices), and the
+node's `@` span names the form's file (relative to the workspace root when not absolute), line and column. Reads
+that program and the one source file, the latter only when its resolved path is inside the workspace root
+(`FileReferenceResolver`, symbolic links included) or the packaged standard library; nothing is compiled and nothing
+is written. Every text shown is escaped.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import FileReference
 from orchestrator.dashboard.preview import PreviewRenderer
 from orchestrator.lsp.vim_syntax import head_group
-from orchestrator.workflow.evaluated.authority import PROGRAM_FILENAME
+from orchestrator.workflow.evaluated.authority import PROGRAM_FILENAME, verified_program
 from orchestrator.workflow.evaluated.machine import site_nodes
 from orchestrator.workflow.evaluated.memo_reducer import class_in
 from orchestrator.workflow.evaluated.views import IN_FLIGHT
@@ -35,7 +37,7 @@ _TOKEN = re.compile(r'(?P<space>\s+)|(?P<comment>;[^\n]*)|(?P<string>"(?:[^"\\\n
                     r'|(?P<atom>[^\s()";]+)')
 _ESCAPE = re.compile(r'(\\[\\"nt])')
 _NUMBER = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-_SPAN = re.compile(r"(.+):([1-9][0-9]*):([1-9][0-9]*)")
+_SPAN = re.compile(r"([^\x00]+):([1-9][0-9]*):([1-9][0-9]*)")
 
 
 @dataclass(frozen=True)
@@ -72,47 +74,88 @@ def _atom_class(atom: str, *, head: bool) -> Optional[str]:
     return "orcNumber" if _NUMBER.fullmatch(atom) else None
 
 
-def source_view(detail, step) -> SourceView:
-    """The Source tab of `step`: the file its form's span names (the run's entry file without one), or the line
-    that says why it is not shown."""
+def source_view(detail, step, order: list) -> SourceView:
+    """The Source tab of `step`: the walk through `order` (the rows as the step list shows them), then the file its
+    form's span names (the run's entry file without one), or the line that says why it is not shown."""
+    view = _view(detail, step)
+    return SourceView([*_walk(detail.row, step, order), *view.lines], view.sites)
+
+
+_NO_POSITION = ('<p class="note">The program that ran this step records no source position for it; the run\'s entry '
+                "file is shown.</p>")
+_CURRENT = '<p class="note">The run records no checksum for this file; the text shown is the current file\'s.</p>'
+_CHANGED = ('<p class="note">This file changed after the run started; positions may not match, so no form is '
+            "marked.</p>")
+
+
+def _view(detail, step) -> SourceView:
     row = detail.row
-    nodes = site_nodes(_program(row))
-    span = _span(class_in(nodes, step.ref))
-    entry = Path(row.workspace_root, row.workflow_file or "")
-    notes = [] if span is not None else ['<p class="note">No source position is recorded for this step (a form a '
-                                         "macro produced, or a generated procedure); the run's entry file is shown.</p>"]
-    target = entry if span is None else span[0]
+    program, checksum = _program(detail, step)
+    nodes = site_nodes(program)
+    span = _span(class_in(nodes, step.ref), row.workspace_root)
+    notes = [] if span is not None else [_NO_POSITION]
+    target = Path(row.workspace_root, row.workflow_file or "") if span is None else span[0]
     ref = _confined(row, target)
     if ref is None:
         return SourceView([*notes, f'<p class="note">{e(target)} is outside the workspace and the standard '
                                    "library; it is not read.</p>"])
-    text, refusal = _read(row, ref)
-    if text is None:
+    data, refusal = _read(row, ref)
+    if data is None:
         return SourceView([*notes, refusal])
-    if ref.absolute_path != Path(entry).resolve():
-        notes.append('<p class="note">The run records no checksum for this file; the text shown is the current '
-                     "file's.</p>")
-    elif "sha256:" + hashlib.sha256(text).hexdigest() != detail.state.get("workflow_checksum"):
-        notes.append('<p class="note">This file changed after the run started; positions may not match, so no form '
-                     "is marked.</p>")
-        return SourceView([*notes, *_code(row, _decoded(text), {}, None)])
-    forms = _forms(detail, nodes, ref.absolute_path)
+    note, marked = _staleness(row, ref, data, checksum)
+    notes.extend([note] if note else [])
+    forms = _forms(detail, nodes, ref.absolute_path, row.workspace_root) if marked else {}
     selected = span[1:] if span is not None else None
     sites = {member.ref: f"s{number}" for number, steps in enumerate(forms.values(), 1) for member in steps}
-    return SourceView([*notes, *_code(row, _decoded(text), forms, selected)], sites)
+    return SourceView([*notes, *_code(row, _decoded(data), forms, selected)], sites)
 
 
-def _program(row) -> ClosedProgram:
-    """The run's checked program; the scanner has verified the same file before this page was built."""
-    ref = FileReferenceResolver(row.workspace_root, row.run_root).run_ref(PROGRAM_FILENAME)
-    return ClosedProgram.from_artifact(ref.absolute_path.read_text(encoding="utf-8"))
+def _program(detail, step) -> tuple[ClosedProgram, Optional[str]]:
+    """The program that ran `step` and the entry file's checksum recorded for it: the run's first program
+    (`closed_program.json`, which the scanner has verified) with the header's checksum, or the later program the row's
+    `program` index names, read and verified by its digest as the runtime reads it, for which none is recorded."""
+    resolver = FileReferenceResolver(detail.row.workspace_root, detail.row.run_root)
+
+    def read(name: str) -> bytes:
+        return resolver.run_ref(name).absolute_path.read_bytes()
+
+    index = step.program or 0
+    if index == 0:
+        return ClosedProgram.from_artifact(read(PROGRAM_FILENAME).decode("utf-8")), detail.state.get("workflow_checksum")
+    return verified_program(read, detail.state["programs"][index]["digest"]), None
 
 
-def _span(node) -> Optional[tuple[Path, int, int]]:
-    """(file, line, column) of a node's `@` span; None for a node without a well-formed one."""
+def _span(node, root) -> Optional[tuple[Path, int, int]]:
+    """(file, line, column) of a node's `@` span, its file joined to the workspace `root` when relative; None for a
+    node without a span this pattern accepts (a NUL in its path included)."""
     provenance = node.get("@") if isinstance(node, Mapping) else None
     match = _SPAN.fullmatch(str(provenance.get("span", ""))) if isinstance(provenance, Mapping) else None
-    return None if match is None else (Path(match[1]), int(match[2]), int(match[3]))
+    return None if match is None else (Path(root, match[1]), int(match[2]), int(match[3]))
+
+
+def _staleness(row, ref: FileReference, data: bytes, checksum: Optional[str]) -> tuple[Optional[str], bool]:
+    """The line about the file's text, and whether its forms are marked: the entry file is compared with the checksum
+    recorded for the program; another file, or the entry file of a program with none recorded, is shown as it is."""
+    if ref.absolute_path != Path(row.workspace_root, row.workflow_file or "").resolve() or checksum is None:
+        return _CURRENT, True
+    if "sha256:" + hashlib.sha256(data).hexdigest() != checksum:
+        return _CHANGED, False
+    return None, True
+
+
+def _walk(row, step, order: list) -> list[str]:
+    """Links to the previous and the next row in `order`, keeping the tab, with the position and the label between;
+    an end is plain text."""
+    at = [member.ref for member in order].index(step.ref)
+
+    def link(index: int, text: str, rel: str) -> str:
+        if 0 <= index < len(order):
+            return f'<a href="{select_href(row, order[index].ref, "source")}" rel="{rel}">{text}</a>'
+        return f'<span class="off">{text}</span>'
+
+    where = f'<span class="where">{at + 1} of {len(order)} · {e(step.label or step.name)}</span>'
+    return [f'<nav class="walk" aria-label="Walk the steps">{link(at - 1, "← Previous", "prev")}{where}'
+            f'{link(at + 1, "Next →", "next")}</nav>']
 
 
 def _confined(row, path: Path) -> Optional[FileReference]:
@@ -149,18 +192,18 @@ def _read(row, ref: FileReference) -> tuple[Optional[bytes], str]:
 
 
 def _decoded(data: bytes) -> str:
-    """The text the reader positions: UTF-8, line ends as `\\n`."""
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    """The text the reader positions: UTF-8, line ends as `\\n`, a NUL as U+FFFD."""
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "\ufffd")
 
 
-def _forms(detail, nodes, path: Path) -> dict[tuple[int, int], list]:
+def _forms(detail, nodes, path: Path, root) -> dict[tuple[int, int], list]:
     """Each effect site's form in `path`, by (line, column) in file order, with the steps that ran it in page
     order (none for a site no step has reached)."""
-    spans = [span for span in map(_span, nodes.values()) if span is not None]
+    spans = [span for span in (_span(node, root) for node in nodes.values()) if span is not None]
     here = {file for file in {span[0] for span in spans} if file.resolve() == path}
     forms: dict[tuple[int, int], list] = {span[1:]: [] for span in spans if span[0] in here}
     for step in detail.steps:
-        span = _span(class_in(nodes, step.ref))
+        span = _span(class_in(nodes, step.ref), root)
         if span is not None and span[0] in here:
             forms[span[1:]].append(step)
     return dict(sorted(forms.items()))

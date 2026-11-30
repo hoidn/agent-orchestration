@@ -178,3 +178,11 @@ def step_sites(body: str) -> dict[str, str]:
     rows = re.findall(r'<div class="([^"]*\bstep\b[^"]*)">.*?title="([^"]*)"', _section(body, "Steps"))
     return {html.unescape(identity): next((name for name in classes.split() if re.fullmatch(r"s\d+", name)), "")
             for classes, identity in rows}
+
+
+def walk(body: str) -> dict:
+    """The Source tab's walk through the steps: the previous and next links (None at an end) and the text between."""
+    nav = _section(body, "Selected step").split('aria-label="Walk the steps">', 1)[1].split("</nav>", 1)[0]
+    links = dict((rel, html.unescape(href)) for href, rel in re.findall(r'<a href="([^"]*)" rel="(prev|next)"', nav))
+    return {"previous": links.get("prev"), "next": links.get("next"),
+            "position": text(re.search(r'<span class="where">(.*?)</span>', nav)[1])}
