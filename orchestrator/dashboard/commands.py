@@ -170,29 +170,34 @@ def _template(name):
 
 
 def _live_reason(call: Mapping, attempt: Path) -> Optional[str]:
-    """A live plain call's reason, by its built-in template's CLI and input mode, whether the registry opens its input
-    under `--chat` (`ProviderRegistry.opens_input`), its call policy and its attempt's `messages/`. A call from a
-    session (`:fork-session`, `:continue-session`) or in two turns never opens its input (design dashboard_chat I1).
-    A workflow template registered under a built-in's name is judged as the built-in: the row does not say which."""
+    """A live plain or two-turn call's reason, by whether the registry opens its built-in template's input under
+    `--chat` (`ProviderRegistry.opens_input`), else by the template's CLI and input mode, then by its attempt's
+    `messages/`. A call from a session (`:fork-session`, `:continue-session`) never opens its input, nor does a
+    two-turn call of a template that does not (design dashboard_chat I1). A workflow template registered under a
+    built-in's name is judged as the built-in: the row does not say which."""
     template = _template(call.get("provider"))
     cli = template.command[0] if template is not None else None
     policy = call.get("policy", {})
-    if cli not in INTERACTIVE_CONTINUE or _from_session_or_two_turn(policy):
+    if cli not in INTERACTIVE_CONTINUE or _from_session(policy):
         return "no_open_input"
-    if template.input_mode == InputMode.ARGV:
-        return "prompt_in_argv"
-    if cli == "codex":
-        return "cli_reads_prompt_once"
     if not _builtins().opens_input(call.get("provider")):
-        return "no_open_input"
+        return _closed_reason(template, policy)
     if not (attempt / "messages").is_dir():
         return "run_without_chat"
     return "input_closed" if os.path.lexists(attempt / "messages" / "closed") else None     # as the runtime reads it
 
 
-def _from_session_or_two_turn(policy: Mapping) -> bool:
-    return (policy.get("fork_session") is not None or policy.get("continue_session") is not None
-            or policy.get("delivery") == "two-turn")
+def _closed_reason(template, policy: Mapping) -> str:
+    """Why a call of a template that never opens its input cannot be messaged."""
+    if policy.get("delivery") == "two-turn":
+        return "no_open_input"
+    if template.input_mode == InputMode.ARGV:
+        return "prompt_in_argv"
+    return "cli_reads_prompt_once" if template.command[0] == "codex" else "no_open_input"
+
+
+def _from_session(policy: Mapping) -> bool:
+    return policy.get("fork_session") is not None or policy.get("continue_session") is not None
 
 
 _STREAM_HEAD = 64 * 1024

@@ -618,3 +618,52 @@ def test_files_a_sender_refuses_a_messages_directory_it_can_list_but_not_search(
         directory.chmod(0o700)
         messages.close()
     assert (refused.value.code, sorted(path.name for path in directory.iterdir())) == ("input_closed", [])
+
+
+# `agy` (rulings A to F): `orchestrator message` reaches an `agy` call, and the task turn of a two-turn call
+
+def _agy_kit(tmp_path, *, two_turn: bool = False):
+    kit = build_kit(tmp_path, ("agy",))
+    if two_turn:
+        call = "(provider-result providers.agy :prompt prompts.item :inputs (task r.dir)"
+        (kit.ws / "main.orc").write_text((kit.ws / "main.orc").read_text().replace(call, f"{call} :delivery :two-turn"))
+    kit.plan({"item0": "converse_block", "serial": "converse"})
+    return kit
+
+
+@pytest.mark.parametrize("two_turn", [False, True])
+def test_command_a_message_to_an_agy_call_runs_as_its_own_turn_after_the_first(tmp_path, monkeypatch, capsys,
+                                                                               two_turn):
+    """A line written while the first turn runs is queued: the first turn's text, then the message's own turn."""
+    kit = _agy_kit(tmp_path, two_turn=two_turn)
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        kit.wait_started("item0", process=process)
+        code, out, _err = _message(kit, monkeypatch, capsys, TEXT, "--by", "ollie")
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        kill_call_processes(kit)
+    lines = (kit.attempt_dir("item0") / "activity.txt").read_text().splitlines()
+    replies = [index for index, line in enumerate(lines) if line.startswith("item0: reply")]
+    (operator,) = [index for index, line in enumerate(lines) if line.startswith("Operator (ollie): ")]
+
+    assert (code, out.split()[-1], process.returncode) == (0, "offered", 0), stderr
+    assert (_received(kit)[1:], len(replies) - two_turn, operator < replies[1]) == ([TEXT], 2, True)
+    assert "- operator messages: `1 offered, 0 offer_failed (attempt 1)`" in _report(kit).splitlines()
+
+
+def test_command_a_message_during_a_two_turn_agy_call_s_contract_turn_is_refused_input_closed(tmp_path, monkeypatch,
+                                                                                              capsys):
+    """`closed` exists when the contract launch starts, so the sender refuses (O3)."""
+    kit = _agy_kit(tmp_path, two_turn=True)
+    kit.plan({"item0": "converse", "serial": "converse"})
+    _cli(kit, *RUN, "--chat")
+    messages = om.open_messages(_run_root(kit), _attempt(kit))
+    try:
+        with pytest.raises(om.MessageRefused) as refused:
+            om.send(messages, "too late", by="ollie", via="cli")
+    finally:
+        messages.close()
+        kill_call_processes(kit)
+    assert ((kit.control / "closed-at-start-item0").read_text(), refused.value.code) == ("yes", "input_closed")
