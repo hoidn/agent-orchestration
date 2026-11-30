@@ -12,7 +12,7 @@ known navigation failures remain represented in its verification population.
 Header refusal or successful source selection does not waive those failures.
 
 - **Status:** current tooling contract through L0–L5; L6 remains an unselected
-  accepted utility design.
+  accepted utility design. Hover is designed and not built ([Hover](#hover)).
 - **Kind:** feature / developer tooling architecture decision
 - **Owner:** Workflow Lisp frontend (tooling consumer)
 - **Related docs / plans:**
@@ -85,8 +85,9 @@ compiler-owned authored-callee provenance, not LSP parsing. L5 extends the
 same read-only index to exact authored prompt-application heads and only final
 unexpanded direct-retained `proc-ref` name tokens in authored non-generated,
 non-specialized owners.
-Capabilities P1-P5 (hover types, multi-diagnostic error recovery,
-as-you-type checking, and incrementality) remain wholly deferred.
+Capabilities P1, P2, P4 and P5 (multi-diagnostic error recovery, as-you-type
+checking, and incrementality) remain wholly deferred. Hover, with a narrowed
+P3, is designed and not built ([Hover](#hover)).
 
 ## L4 Shipped Amendment: Current Diagnostics And Compile Progress
 
@@ -317,7 +318,8 @@ refreshed 2026-07-25):
   compile-phase registries require a module-global reset.
 - **Sub-expression types are not retained.** Typecheck persists `typed_body`
   roots on definitions but discards intermediate `TypedExpr` results during
-  dispatch; there is no span→type table to power hover.
+  dispatch; there is no span→type table to power hover (the
+  [hover design](#hover) adds one in its second slice).
 - **A source-map subsystem exists** (`source_map.py`, schema
   `workflow_lisp_source_map.v1`) mapping generated IR back to authored spans —
   v1 preserves that payload's existing build/IR provenance semantics
@@ -401,8 +403,9 @@ Non-Goals (intentionally excluded from v1):
   compile pipeline reads modules from disk. `didChange` only marks a document
   dirty; it never compiles. A path→text overlay through module resolution is
   deferred P4 work.
-- **Hover type information.** Requires a span→type sidecar collected during
-  typecheck dispatch (prerequisite P3).
+- **Hover** in v1 as shipped. It is designed in [Hover](#hover): the first
+  slice needs no compiler change; expression types need the type rows of its
+  second slice (a narrowed P3).
 - **Multi-diagnostic error recovery.** Requires diagnostic accumulation in
   the typecheck helpers and reader recovery (prerequisites P1/P2). v1
   publishes what the pipeline produces — usually one blocking diagnostic —
@@ -1004,6 +1007,99 @@ The LSP neither parses the head nor approximates it with the whole-form span.
   configuration-stale, or unassociated documents return null/no items. A last
   good snapshot is never served as stale navigation.
 
+### Hover
+
+**Status: designed 2026-11-29, not built** (owner request "implement hover";
+Neovim's `K` sends `textDocument/hover`). Slices, tasks and measurements are
+in the [plan](../plans/2026-11-29-lsp-hover-plan.md); the
+[capability matrix](../capability_status_matrix.md) says what is served. This
+section replaces [L6a](#l6a-exact-authored-symbol-and-callable-hover).
+
+Hover is one more view of the navigation index. It is built from the same
+current successful compile through the same `_current_navigation` preflight,
+and every answer joins a compiler fact to the reader's syntax by exact span.
+The server parses no text, resolves no name and infers no type. Its rows are
+lenient, like the coverage rows: a fact that does not join gives no answer
+and never fails the index.
+
+**What it shows.** The cursor must be inside an identifier of the reader's
+original syntax; the answer's `range` is that token.
+
+| Under the cursor | Hover shows | Slice |
+| --- | --- | --- |
+| a prompt reference (every head that gets a prompt token) | the `defprompt` header as written (the accepted text from the declaration's start to its template), the first lines of the decoded template text, file and line | H1 |
+| a procedure or workflow call head, `(proc-ref name)`, and the name in its own `defproc` or `defworkflow` | the compiler-rendered parameters, result and effects: the text completion shows, from the same renderer. At a call of a specialization (a role, a wrapper): the procedure it was made from, then this call's result type and inferred effects, read from the specialization the call names. A generated name is never shown | H1 |
+| a type name where go-to-definition answers | the definition form as written | H1 |
+| a use of a parameter or local name | the line that binds it; with H2 also `name: Type` | H1, H2 |
+| an `:only` name; a module path in `import` | what the exported definition shows above; `module M` and its file | H1 |
+| a dotted access (`plan.steps`) | `plan.steps: List[String]` and `plan: Plan` | H2 |
+| the head of a form or call | the type of the whole form | H2 |
+| a binding name (`let*`, parameter, `list/map`, `loop/recur`, `match`) | its type, when all its uses have one type | H2 |
+| a provider or prompt extern name | the provider template or the prompt file it is bound to | H2 |
+| a fill keyword (`:task`), an argument keyword (`:who`) | the slot's kind and type; the parameter's type | H3, not selected |
+| a record field's declaration, a variant name in a pattern, the meaning of a built-in form or of its operand keywords (`:max`), a macro head, a name inside `List[A B]`, a literal | nothing: the compiler keeps no such fact, and has no documentation table for built-in forms | not built |
+
+In H1 the target of a definition link decides the answer: a `defprompt`
+declaration, a procedure or workflow definition, a module, or any other span
+(its lines of the accepted text). Hover does not repeat diagnostics: the
+editor shows them, and a file that fails to compile has no snapshot (below).
+
+**Expression types (H2).** The compiler records one row `(node, type, mark)`
+at the one point every sub-expression's typecheck returns through (`recurse`
+in `typecheck_dispatch._typecheck`), for a node with an empty expansion
+stack. `mark` is the count of rows recorded when that node's typecheck
+began, so a row holds exactly the rows between its mark and itself.
+`typecheck_expression` returns the rows of its run on the typed body
+(`TypedExpr.expression_types`), a tooling-only field beside
+`binding_environment`: out of equality, hash, `repr`, build JSON and semantic
+identity. A typecheck that fails or is abandoned returns no body, so no rows.
+Recording is not optional: the command line and the server run one code path
+(the parity rule of this document). The frozen-digest invariant
+(`scripts/invariants/inv.sh`, base against tip, byte-identical outside new
+fixture files) is the gate that no program identity or compile outcome moved.
+
+A type is shown only for the text the compiler typed:
+
+1. Only the tables of authored owners are read (not specialized, not
+   expanded: the rule of the local-name links). A generic body shows `T`,
+   never one caller's type; the caller's own table types the call site.
+2. A row answers only when its node's span is an original list or identifier,
+   and a name answers only under the name its node carries: the root `plan`
+   of the token `plan.steps` is shown as `plan: Plan`, never as the token's
+   type.
+3. A lowered form reuses its span for the nodes it makes (`list/map-effect`:
+   eight types at one span). The row that holds all the others at that span
+   answers; when none does (the node was typed twice with different results)
+   or two owners disagree, no type is shown.
+4. A node made by a macro expansion has no row, so text inside an expansion
+   has no type.
+
+Rejected: types of `let*` bindings kept on the binding form (names only, and
+one change per binding form instead of one recording point); typechecking
+again on request (a second compile path); reading types off signatures in the
+server (a second type checker, which
+[Compiler Artifact Compatibility](#compiler-artifact-compatibility) forbids).
+
+**Without a compile, and with nothing to say.** A document with no current
+snapshot (unsaved changes, a compile in flight, saved text that does not
+compile, no compile at all) gets a one-line hover that says which, and for
+unsaved changes that saving refreshes it; it carries no range and no stale
+fact. Neovim prints "No information available" for `null` and for an error
+alike, which would not tell an author to save. With a current snapshot and
+no fact under the cursor the answer is `null`. The reason line costs noise in
+an editor that hovers on mouse rest.
+
+**Format and limits.** `contents` is Markdown: when types are known, a
+`text` block of `name: Type` lines; one line `**kind** name · file:line`; then
+one block of what is there (`lisp` for authored text, with common indentation
+removed; `text` for decoded prompt text and compiler-rendered signatures).
+Everything authored sits in a fenced block or a code span whose delimiter is
+longer than any backtick run inside it, so nothing is escaped and prompt text
+is never read as Markdown. A block holds at most 12 lines and 800 characters;
+what is cut is replaced by a last line `… (+N lines)`. Lines are not cut at a
+column: the hover float wraps. A client that asks for plain text gets the
+same Markdown.
+
 ### Deferred capabilities and their frontend prerequisites
 
 Each item below is a frontend change with its own blast radius; none is part
@@ -1020,7 +1116,9 @@ refactors, configuration placeholders, or ordering decisions for any of them:
   mid-keystroke analysis is meaningful.
 - **P3 — span→type sidecar.** Optional collection of per-subexpression
   `TypeRef`s during typecheck dispatch, keyed by span/form path, to power
-  hover.
+  hover. The [hover design](#hover) selects a narrowed form of it (rows
+  returned on each typed body, read for authored owners only) as its second
+  slice; nothing wider is selected.
 - **P4 — source overlay.** An optional path→text provider threaded through
   module resolution and the reader so unsaved editor buffers can shadow disk
   content; unlocks `didChange` checking.
@@ -1706,7 +1804,9 @@ compiler or navigation facts:
 
 - **L6a:** current-success signature and declared-header hover at exact L1
   authored definition-name tokens plus signature hover at exact already-shipped
-  L5 procedure/workflow/proc-ref reference tokens;
+  L5 procedure/workflow/proc-ref reference tokens (replaced by
+  [Hover](#hover), 2026-11-29; kept below as the record of the accepted
+  design);
 - **L6b:** `textDocument/references` as the exact reverse of the existing L5
   five-field definition-link rows; and
 - **L6c:** one standalone repository TextMate JSON grammar for `.orc` files.
@@ -1748,6 +1848,10 @@ existing navigation contract, not new compiler refusal paths under Principle
 28.
 
 ### L6a Exact Authored-Symbol And Callable Hover
+
+Replaced by [Hover](#hover) (2026-11-29) and not to be built: it predates
+prompts as values and the coverage rows, answers nothing for a prompt, a type
+or a local name, and returns plain text. L6b and L6c are unaffected.
 
 L6a implements `textDocument/hover` and advertises the corresponding server
 capability only when that unit is selected and shipped. It is deliberately
