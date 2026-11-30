@@ -26,6 +26,14 @@ usage it could not read, and never raises. Sources:
   the refused shape (no `init`, an empty `conversation_id`, a status other than `SUCCESS`, all-zero
   usage: the CLI refused the call before any request) is reported, with no rows.
 
+A launch with history (`continued`: a fork, an append, an agent turn's resume) reports session totals where a
+fresh one reports its own (specs/providers.md, "Launches with history"): Claude's `result.modelUsage` and
+`total_cost_usd` are the session's, so the row is `result.usage` (the launch's own) on the one model
+`modelUsage` names, with no cost (`source` `result.usage`), else the assistant-message lower bound; Codex's
+`turn.completed.usage` is the thread's, so the row is it minus the `baseline` stdout's (`source`
+`turn.completed.usage-baseline`), or `{"status": "unknown", "reason": "session_total"}` without a baseline or
+when the difference is negative. agy reads the launch's own steps either way.
+
 A cut final line (a killed writer) is ignored; any other undecodable line makes usage `malformed`.
 `usage_from_stdout` reads nothing but its arguments; `spent` and `run_usage` read a run's `usage.json` files.
 """
@@ -144,10 +152,11 @@ def _row(model, tokens) -> dict:
     return {"model": model, "tokens": {key: tokens[key] for key in ("input", "output", "cache_read", "cache_write")}}
 
 
-def _claude(events: list[dict], model: str | None) -> dict | None:
+def _claude(events: list[dict], model: str | None, continued: bool = False, baseline: bytes | None = None) -> dict | None:
     results = [event for event in events if event.get("type") == "result" and "modelUsage" in event]
-    if results and (results[-1]["modelUsage"] or _cost(results[-1]) is not None):
-        return _claude_result(results[-1])
+    usage = _claude_final(results[-1], continued) if results else None
+    if usage is not None:
+        return usage
     messages = claude_message_rows(events)
     if not messages:
         return None
@@ -172,22 +181,58 @@ def _claude_result(result: dict) -> dict:
     return _reported("result.modelUsage", rows, _cost(result))
 
 
+def _claude_final(result: dict, continued: bool) -> dict | None:
+    """The usage the last `result` line gives, or None when it gives none (the messages are then read)."""
+    if continued:
+        return _claude_own(result)
+    if result["modelUsage"] or _cost(result) is not None:
+        return _claude_result(result)
+    return None
+
+
+def _claude_own(result: dict) -> dict | None:
+    """A launch with history: `result.usage` is its own (`modelUsage` and the cost are the session's), on the one
+    model `modelUsage` names; None when it names another number of models or `result.usage` is not a dict."""
+    per_model, usage = result["modelUsage"], result.get("usage")
+    if not isinstance(per_model, dict) or len(per_model) != 1 or not isinstance(usage, dict):
+        return None
+    (name,) = per_model
+    return _reported("result.usage", [_row(name, charge_tokens("claude", usage, name))], None)
+
+
 def _cost(result: dict) -> float | None:
     cost = result.get("total_cost_usd")
     return cost if type(cost) in (int, float) else None
 
 
-def _codex(events: list[dict], model: str | None) -> dict | None:
+def _codex(events: list[dict], model: str | None, continued: bool = False, baseline: bytes | None = None) -> dict | None:
+    usage = _codex_total(events)
+    if usage is None:
+        return None
+    if not continued:
+        return _reported("turn.completed.usage", [_row(model, codex_charge_tokens(usage))], None)
+    try:
+        before = None if baseline is None else _codex_total(_events(baseline))
+    except _Malformed:
+        before = None
+    own = None if before is None else {key: usage[key] - before[key] for key in CODEX_FIELDS}
+    if own is None or any(value < 0 for value in own.values()):
+        return {"status": "unknown", "reason": "session_total"}
+    return _reported("turn.completed.usage-baseline", [_row(model, codex_charge_tokens(own))], None)
+
+
+def _codex_total(events: list[dict]) -> dict | None:
+    """The last `turn.completed` usage, the thread's total since its start (probe T-X2), or None without one."""
     completed = [event for event in events if event.get("type") == "turn.completed" and "usage" in event]
     if not completed:
         return None
     usage = completed[-1]["usage"]
     if not isinstance(usage, dict) or not all(_is_int(usage.get(key)) for key in CODEX_FIELDS):
         raise _Malformed
-    return _reported("turn.completed.usage", [_row(model, codex_charge_tokens(usage))], None)
+    return usage
 
 
-def _agy(events: list[dict], model: str | None) -> dict | None:
+def _agy(events: list[dict], model: str | None, continued: bool = False, baseline: bytes | None = None) -> dict | None:
     init = next((event.get("init") for event in events if event.get("event") == "init"), None)
     if isinstance(init, dict) and isinstance(init.get("model"), str):
         model = init["model"]
@@ -261,13 +306,19 @@ def _reported(source: str, rows: list[dict], cost: float | None, *, complete: bo
 _READERS = {_CLAUDE: _claude, _CODEX: _codex, _AGY: _agy}
 
 
-def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: str | None) -> dict:
-    """The usage one call's transport stdout reports (module docstring); never raises on bad input."""
+def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: str | None, continued: bool = False,
+                      baseline: bytes | None = None) -> dict:
+    """The usage one launch's transport stdout reports (module docstring); never raises on bad input.
+
+    `continued`: the launch starts from a session that already has history (a fork, an append, an agent turn's
+    resume), so a session-total figure is not its own. `baseline`: the transport stdout of the launch that last
+    ended that session, when the caller holds it (Codex only).
+    """
     reader = _READERS.get(metadata_mode)
     if reader is None:
         return {"status": "unknown", "reason": "no_transport"}
     try:
-        usage = reader(_events(raw_stdout), model)
+        usage = reader(_events(raw_stdout), model, continued, baseline)
     except _Malformed:
         return {"status": "unknown", "reason": "malformed"}
     return usage or {"status": "unknown", "reason": "no_usage_event"}
@@ -278,7 +329,8 @@ def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: st
 # provider_two_turn_contract_delivery.md, D6). Claude: `last`, since a resumed launch's `modelUsage` and
 # `total_cost_usd` are the session's totals (the plan's probe T-C, Claude Code 2.1.332). Codex: `last`, since a
 # resumed launch's `turn.completed.usage` is the thread's total (probe T-X2, codex-cli 0.172.0). agy: `sum`,
-# since the reader sums the launch's own steps (probe T-G).
+# since the reader sums the launch's own steps (probe T-G). `last` is right only because the attempt's first launch
+# started the session; a launch whose session has earlier history is read with `continued` instead.
 MERGE_RULES = {_CLAUDE: "last", _CODEX: "last", _AGY: "sum"}
 
 
