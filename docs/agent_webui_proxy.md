@@ -22,6 +22,7 @@ removes API-key and cloud-credential variables from each CLI's environment.
 scripts/agent_webui.sh start
 scripts/agent_webui.sh status      # proxy 401 and webui 200 mean both are up
 scripts/agent_webui.sh stop        # stops the page and the proxy; agent sessions stay
+scripts/agent_webui.sh passwd <email>   # set an account's password from a prompt (a lost one cannot be read)
 ```
 
 Open `http://127.0.0.1:8888`. The first visit creates the admin account; later sign-ups wait for
