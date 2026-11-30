@@ -16,6 +16,8 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from dataclasses import dataclass
 
+from ..workflow.workspace_files import AttemptStream
+
 if TYPE_CHECKING:
     from ..workflow.workspace_files import WorkspaceFiles
 
@@ -114,6 +116,25 @@ class OutputCapture:
             prefix = prefix[:-1]
         return self.logs_dir / f"{prefix}__{digest}.{suffix}"
 
+    def open_live(self, *, redact_token: Optional[str] = None) -> Dict[str, Any]:
+        """Create the attempt's `stdout.txt` and `stderr.txt` for appending while the command runs (design V1).
+
+        `stderr.txt` is left to `capture` when a redaction token is set: it is written at the end, redacted.
+        Without an attempt directory nothing is created and the result is empty.
+        """
+        if self.attempt_capture_files is None:
+            return {}
+        names = ("stdout",) if redact_token else ("stdout", "stderr")
+        return {name: AttemptStream(self.attempt_capture_files, f"{name}.txt") for name in names}
+
+    def _write_attempt_files(self, stdout: bytes, stderr: bytes, live: Dict[str, Any]) -> None:
+        """Close each live stream with its final bytes; create the file of a stream that was not live."""
+        for name, content in (("stdout", stdout), ("stderr", stderr)):
+            if name in live:
+                live[name].close(content)
+            else:
+                self.attempt_capture_files.create(f"{name}.txt", content, exclusive=True, mode=0o600)
+
     def capture(
         self,
         stdout: bytes,
@@ -125,6 +146,7 @@ class OutputCapture:
         exit_code: int = 0,
         redact_token: Optional[str] = None,
         workspace_files: Any | None = None,
+        live: Optional[Dict[str, Any]] = None,
     ) -> CaptureResult:
         """
         Process captured output according to mode and limits.
@@ -139,6 +161,8 @@ class OutputCapture:
             exit_code: Process exit code
             redact_token: Exact secret token bytes to redact from captured
                 stderr before it is persisted (credential hygiene).
+            live: The attempt streams `open_live` returned: each is closed with
+                its final bytes instead of creating the file.
 
         Returns:
             CaptureResult with processed output
@@ -150,12 +174,7 @@ class OutputCapture:
         if stderr and redact_token:
             stderr = stderr.replace(redact_token.encode("utf-8"), b"[redacted]")
         if self.attempt_capture_files is not None:
-            self.attempt_capture_files.create(
-                "stdout.txt", stdout, exclusive=True, mode=0o600
-            )
-            self.attempt_capture_files.create(
-                "stderr.txt", stderr, exclusive=True, mode=0o600
-            )
+            self._write_attempt_files(stdout, stderr, live or {})
         elif stderr:
             stderr_file = self._log_file(step_name, "stderr")
             stderr_file.parent.mkdir(parents=True, exist_ok=True)

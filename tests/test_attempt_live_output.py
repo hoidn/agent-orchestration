@@ -4,6 +4,7 @@ Everything runs through the public command line with the stand-in kit (`tests/st
 """
 from __future__ import annotations
 
+import json
 import signal
 import subprocess
 import time
@@ -22,6 +23,8 @@ def cleanup():
     yield kits.append
     for kit in kits:
         kill_call_processes(kit)
+        for name in ("serial", "item0", "item1", "item2"):     # a command test's held commands
+            kit.release(name)
 
 
 def wait_for(path: Path, expected: bytes, process: subprocess.Popen, timeout: float = 30) -> bytes:
@@ -104,3 +107,120 @@ def test_a_killed_attempt_keeps_its_partial_files_and_resume_commits_attempt_two
 
     assert ((first / "stdout.txt").read_bytes(), resumed.returncode, kit.attempt_dir("item0").name) == (
         LINES, 0, "attempt-2")
+
+
+# Commands: a command `hold` that prints one line to each stream, starts a descendant that keeps its pipes, then
+# waits for the kit's release of its name (`serial`, or its item's directory name inside the map).
+HOLD = r'''import os, subprocess, sys, time
+from pathlib import Path
+root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
+name = "serial" if Path.cwd() == root else Path.cwd().name
+kit = Path(os.environ["STAND_IN_KIT"])
+release = kit / f"release-{name}"
+child = subprocess.Popen([sys.executable, "-c", "import sys, time\nfrom pathlib import Path\n"
+    "deadline = time.monotonic() + 60\n"
+    "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)])
+print(f"{name}: out", flush=True)
+print(f"{name}: err {os.environ.get('OMP_AUTH_BROKER_TOKEN', '')}", file=sys.stderr, flush=True)
+(kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
+(kit / f"started-{name}").write_text(f"{os.getpid()} {child.pid}")
+deadline = time.monotonic() + 60
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+child.wait()
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text("1")
+'''
+SERIAL_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Item (dir String) (cli String))
+  (defworkflow run ((task String) (items List[Item])) -> Int
+    (command-result hold :argv ("python" HOLD) :returns Int)))
+'''
+MAP_COMMAND = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Item (dir String) (cli String))
+  (defworkflow run ((task String) (items List[Item])) -> List[Int]
+    (list/map-effect ((r items)) :max 8 :parallel 4 :workspace r.dir
+      (command-result hold :argv ("python" HOLD) :returns Int))))
+'''
+
+
+def command_kit(root: Path, workflow: str, cleanup):
+    kit = build_kit(root, ("claude", "codex"))
+    cleanup(kit)
+    hold = kit.root / "hold.py"
+    hold.write_text(HOLD, encoding="utf-8")
+    (kit.ws / "main.orc").write_text(workflow.replace("HOLD", json.dumps(str(hold))), encoding="utf-8")
+    (kit.ws / "commands.json").write_text(json.dumps(
+        {"hold": {"stable_command": ["python", str(hold)], "closure": []}}), encoding="utf-8")
+    return kit
+
+
+def alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+def command_pids(kit, *names: str) -> list[int]:
+    return [int(pid) for name in names for pid in (kit.control / f"started-{name}").read_text().split()]
+
+
+def test_a_blocked_command_s_files_already_hold_what_it_printed(tmp_path: Path, cleanup) -> None:
+    kit = command_kit(tmp_path, SERIAL_COMMAND, cleanup)
+    process = start_cli(kit, *RUN)
+    kit.wait_started("serial", process=process)
+    attempt = kit.attempt_dir("serial")
+
+    seen = (wait_for(attempt / "stdout.txt", b"serial: out\n", process),
+            wait_for(attempt / "stderr.txt", b"serial: err \n", process))
+    kit.release("serial")
+    finish(process)
+
+    assert seen == (b"serial: out\n", b"serial: err \n")
+
+
+def test_a_finished_command_s_files_hold_exactly_what_it_printed(tmp_path: Path, cleanup) -> None:
+    kit = command_kit(tmp_path, SERIAL_COMMAND, cleanup)
+    kit.release("serial")
+    process = start_cli(kit, *RUN)
+    finish(process)
+    attempt = kit.attempt_dir("serial")
+
+    assert (process.returncode, (attempt / "stdout.txt").read_bytes(), (attempt / "stderr.txt").read_bytes()) == (
+        0, b"serial: out\n", b"serial: err \n")
+
+
+def test_a_command_s_stderr_with_a_redaction_token_is_written_redacted_at_the_end(tmp_path: Path, cleanup,
+                                                                                    monkeypatch) -> None:
+    monkeypatch.setenv("OMP_AUTH_BROKER_TOKEN", "tok-123")
+    kit = command_kit(tmp_path, SERIAL_COMMAND, cleanup)
+    process = start_cli(kit, *RUN)
+    kit.wait_started("serial", process=process)
+    attempt = kit.attempt_dir("serial")
+    wait_for(attempt / "stdout.txt", b"serial: out\n", process)
+    running = (attempt / "stderr.txt").exists()
+    kit.release("serial")
+    finish(process)
+
+    assert (running, (attempt / "stderr.txt").read_bytes()) == (False, b"serial: err [redacted]\n")
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM], ids=lambda s: s.name)
+@pytest.mark.parametrize("where", ["serial", "map"])
+def test_a_signal_ends_a_blocked_command_and_its_descendant(tmp_path: Path, cleanup, where, signum) -> None:
+    kit = command_kit(tmp_path, SERIAL_COMMAND if where == "serial" else MAP_COMMAND, cleanup)
+    names = ("serial",) if where == "serial" else ("item0", "item1")
+    process = start_cli(kit, *RUN)
+    kit.wait_started(*names, process=process)
+    pids = command_pids(kit, *names)
+
+    process.send_signal(signum)
+    finish(process, timeout=30)
+    deadline = time.monotonic() + 5
+    while any(map(alive, pids)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert (process.returncode, [pid for pid in pids if alive(pid)]) == (128 + signum, [])
+

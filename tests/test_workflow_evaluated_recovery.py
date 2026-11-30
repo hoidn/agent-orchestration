@@ -148,7 +148,8 @@ def _expected_held(run: Baseline, cell: Cell, marker: dict) -> dict:
     window = WINDOWS.index(cell.window)
     prior = [data["identity"] for data in run.commits[: cell.ordinal - 1]]
     previous = ("committed", prior[-1]) if prior else (None, None)
-    launched = ["prompt.txt"] if cell.effect_class == "provider" else []  # a command's streams wait for its exit
+    streams = ["stderr.txt", "stdout.txt"]     # created at launch and growing while the call runs (design V1)
+    launched = sorted(["prompt.txt", *streams] if cell.effect_class == "provider" else streams)
     finished = _listing((run.run_root / run.commits[cell.ordinal - 1]["result_path"]).parent)
     directories = [None] * 4 + [[], [], launched, sorted([*launched, "result.json"]), finished, finished]
     return {"terminal": None, "commits": prior + [cell.identity] * (window == 9),
