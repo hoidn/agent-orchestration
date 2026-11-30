@@ -1306,7 +1306,8 @@ in a parallel-map worker, also through called helpers and by the independent che
   may not cancel its commit, and `invalidate` of an earlier step whose range holds it is refused
   `invalidate_must_not_repeat_committed` ([CLI](cli.md)). `invalidate` of the step itself lets the next
   `resume` append exactly once more. A second `orchestrator run` is a new set of effects and appends
-  again.
+  again. Two runs appending to one conversation at the same time can interleave their turns: nothing
+  serializes appends across runs.
 - **Run references.** No run-reference child reaches such a call: a path child must be effect-free
   and is compiled without provider externs (refused `trial_candidate_environment_not_admissible`
   before its run starts, and again on a retry of the parent), and a confined child refuses every
@@ -1319,14 +1320,14 @@ in a parallel-map worker, also through called helpers and by the independent che
   | a Claude or Codex id that is not a canonical lowercase UUID; an agy id not `[A-Za-z0-9][A-Za-z0-9_-]*` | `provider_session_id_invalid` |
   | `:fork-session` on another CLI, or a Codex template with an option fork does not take | `provider_session_fork_unsupported` |
   | `:continue-session` on a template that is not `agy` with a `resume_command` | `provider_session_continue_unsupported` |
-  | no session with that id in the store of `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`): unknown id, another provider's, another home | `provider_session_not_found`, naming the CLI and the home |
+  | no session with that id in the store of `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`): unknown id, another provider's, another home; or its file cannot be read | `provider_session_not_found`, naming the CLI and the home |
   | more than one file matches (a copied session file) | `provider_session_ambiguous` |
 
   An agy id is checked for its form only: there is no agy store reader, and an unknown conversation
   fails at launch with agy's own failure.
 - **Records.** The id is part of the node's `policy` and so of the step's input digest; the
   transcript is not an input. A fork attempt writes `session_source.json` (`cli`, `session_id`, the
-  `home` searched, the source file's `size` and `sha256`, never its path) beside `prompt.txt`. A
+  `home` searched, the source file's `size` and `sha256`, never its path) beside `prompt.txt`, read at launch; a source gone or unreadable by then fails the attempt with `provider_session_not_found`. A
   committed fork is reused without reading its source; a failed fork attempt forks the source again,
   as it is then.
 - **Paths.** The call runs in the run's workspace with the template's flags, but the copied

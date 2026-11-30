@@ -13,11 +13,9 @@ owner answers: agy by "Opt-in append", scope "Provider calls first". Implemented
 [plan](../plans/2026-11-29-provider-session-context-plan.md) with stand-in CLIs; not yet run against
 the real CLIs (the plan's probe tranche), so the "to be verified" items below stay open. The
 current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
-Two points of this design differ in the code: no run-reference child can reach a provider call
-today, so the `provider_session_continue_in_run_ref` refusal of D3 was not added, pending the
-coordinator's decision (the plan's ledger, 2026-11-29); and a Codex sandbox passed by `-c` is
-refused, not offered (D5). Not
-copy-safe guidance.
+Two points were settled while implementing: no run-reference child can reach a provider call, so
+D3 adds no refusal of its own there; and a Codex sandbox or profile passed by `-c` is refused, not
+offered (D5). Not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
 operands, their per-CLI launch, their preflight diagnostics and their records. It consumes
@@ -194,23 +192,15 @@ twice:
   commit and every later active commit without reading `repeat`. `_retry_baseline` (`attempts.py`)
   then returns None for a cancelled commit, so the `never` refusal does not fire and a plain
   `resume` runs the step again. D8 closes that existing defect for every never-repeat step.
-- **Run references.** An unconfined `run-ref` child is not resumed when the parent's `run_ref`
-  attempt is retried. `prepare_run_ref_lifecycle_allocation` discards the incomplete attempt
-  (`discard_incomplete_attempt_and_rerun_fresh`) and selects the next ordinal. The child process
-  (`run_ref/child.py`, `_execute_closed_path`) then compiles the path program and starts a fresh
-  run with `execute_pure_run`. A `:continue-session` inside the child would have no memo of its
-  earlier append and would append again.
-
-  Slice 1 therefore refuses `:continue-session` in any run started as a run-reference child.
-  Before the child's authority is published, `_execute_closed_path` scans the compiled program's
-  provider nodes and refuses one with `continue_session` (`provider_session_continue_in_run_ref`).
-  No step of the child has run, so nothing was appended; the parent's attempt fails with that code,
-  and a retry is refused the same way. Confined children already refuse provider effects
-  (command-only confinement).
-
-  Rejected: marking the parent's `run_ref` node never-repeat. The parent cannot see the child's
-  program, which compiles in the child process, and the mark would forbid every harmless retry of a
-  child.
+- **Run references.** No run-reference child can reach a `:continue-session` call, so slice 1 adds
+  no refusal of its own. A path child's program must have no effect site
+  (`run_ref/closed_path._require_closed_effects`), checked when the child compiles, before its run
+  authority is published, on the first run and on every retry of the parent, and it is compiled
+  without provider externs. A confined child refuses every provider effect before `started`.
+  Bundle-mode children are retired. Calls of procedures and imported workflows run in the parent's
+  memo. Test 8(i) of the plan pins this. A future run-reference kind that admits provider effects
+  must add `provider_session_continue_in_run_ref`, or keep the child's memo across parent retries,
+  before it ships.
 - **A second `orchestrator run`** of the same program with the same conversation id appends again.
   That is by design: a new run is a new set of effects. The spec and the guide say so.
 - **Id not found.** There is no agy store reader, so existence is not checked before launch;
@@ -235,7 +225,7 @@ nothing was appended).
   the template. The transcript, its hash and the source's head are not inputs: the context is a
   hidden input. A program without the keywords builds the same closed program and digests as
   before.
-- **Evidence.** At preflight, for Claude and Codex, the runtime records the source file's size and
+- **Evidence.** At launch (the preflight only locates the source and checks it opens), for Claude and Codex, the runtime records the source file's size and
   SHA-256 in the attempt directory (`session_source.json`: CLI, id, size, digest) as evidence of
   what was forked, not as an input part. It names the home searched, never the located file's path.
   For agy only the id is known.
