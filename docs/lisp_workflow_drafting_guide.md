@@ -2403,9 +2403,16 @@ To write the keyword once per role, carry it in your own role procedure and bind
 
 A run interrupted between the launches runs the whole call again on `resume`, task included, over
 files the task may already have edited. A capped parallel map can overshoot its cap by every item
-running at once, each making up to three launches. Not yet run against the real CLIs (see the
-[capability matrix](capability_status_matrix.md)); a task whose work depends on the result's shape
+running at once, each making up to three launches. A task whose work depends on the result's shape
 should say what the result means, or stay composed.
+
+What ran against the real CLIs (2026-11-30, one probe run each; the
+[capability matrix](capability_status_matrix.md) row has the detail): `claude_unrestricted_workspace`
+(Claude Code `2.1.332`), `codex_unrestricted_workspace` (`codex-cli 0.172.0`) and `agy` (`agy
+1.5.20`) each ran the task and contract launches in one session and committed a word only the task
+launch was given. Not run live: the correction launch, a kill between launches, a parallel map, the
+`_metered` and built-in `codex` templates. A Claude two-turn call's recorded usage over-counts (a
+resumed launch reports the session's totals); Codex metering is unverified; agy's is per launch.
 
 ## 8A. Bounded Live Provider Supervision
 

@@ -1407,11 +1407,14 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   and every launch appends to them, so `stdout.txt` is each launch's raw stream in order. `usage.json`
   reads each launch's stdout on its own and merges them by the codec's rule
   (`orchestrator/providers/usage.py`, `MERGE_RULES`): `sum` keeps the rows of every launch that
-  reported, in order; `last` keeps the last reporting launch's. Every codec is `sum` until the plan's
-  probe shows a resumed launch reports the session's total. The usage is `complete` only when every
-  launch reported complete usage, its `reported_cost_usd` is set only when every launch gave one, and
-  it is `unknown` only when no launch reported. Whether Claude and Codex report a resumed launch's own
-  usage is not established; a wrong `sum` over-counts.
+  reported, in order; `last` keeps the last reporting launch's. Every codec is `sum` today. The usage
+  is `complete` only when every launch reported complete usage, its `reported_cost_usd` is set only
+  when every launch gave one, and it is `unknown` only when no launch reported. A resumed Claude
+  launch's `result.modelUsage` and `total_cost_usd`, which the reader takes, are the session's totals
+  (probe T-C, Claude Code `2.1.332`), so a Claude two-turn call's usage over-counts under `sum`
+  (about 1.8 times in the probe) until its rule changes; agy's step sums are per launch, so `sum` is
+  right for agy; for Codex the probe did not decide. A wrong `sum` over-counts, the safe direction
+  under a cap.
 - **Spend cap.** A two-turn call is judged by its template's session transport, so a plain template
   with session support (such as `claude_unrestricted_workspace`) is metered. The cap is checked once,
   before `started`; later launches are not gated, so a capped run can overshoot by a whole call, and in
@@ -1420,6 +1423,10 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   launches included, is rerun on `resume` (`effect_rerun`) at the next ordinal, in a fresh session,
   with the task again, over the workspace as the first attempt left it. A committed step is reused
   without a launch. Re-sending only the contract to the old session is not done.
-- **Not run against the real CLIs.** The capability matrix row says so until the plan's probe passes;
-  until then two-turn metering is unverified. Codex's `exec resume ... -` reading stdin is promised by
-  its help and has not been run.
+- **Probed** on 2026-11-30, one run per CLI, no correction launch (plan ledger): Claude Code
+  `2.1.332` under `claude_unrestricted_workspace`, `codex-cli 0.172.0` under
+  `codex_unrestricted_workspace` (the resumed launch read its prompt through `-`) and `agy 1.5.20`
+  under `agy`. Each committed a code word only the task launch was given, with both launches naming
+  one session. Not run against the real CLIs: a correction launch, a kill between launches, a
+  parallel map, the `_metered` and built-in `codex` templates, and agent turns on the two
+  unrestricted Codex templates.

@@ -11,10 +11,11 @@ templates the owner's one-file workflows bind (`codex_unrestricted_workspace`,
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("feature request for us
 to be able to use it", about the "second turn for reaction to the output contract"). Reviewed once
 ("accept after fixes", applied). Implemented on its branch the same day with stand-in CLIs only
-([providers](../../specs/providers.md#two-turn-contract-delivery)); not run against the real CLIs,
-metering unverified, not merged. The [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work,
+([providers](../../specs/providers.md#two-turn-contract-delivery)), reviewed, and probed against
+the three CLIs on 2026-11-30 (one run each, checks 1 to 5 passed; a resumed Claude launch reports
+the session's usage totals, so D6's `sum` over-counts for Claude; Codex undecided); not merged. The [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work,
 the probe tranche and the questions that are the owner's to answer. Not copy-safe guidance until
-the probe passes. Besides it, a second turn exists only as
+it merges. Besides it, a second turn exists only as
 [phased delivery](workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration),
 which needs the built-in interactive `codex` template.
 
