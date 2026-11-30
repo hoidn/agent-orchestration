@@ -4,18 +4,29 @@ commands by their argv, never by a sentence's wording."""
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 import pytest
 
+from orchestrator.dashboard.commands import chat_state
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp
 from orchestrator.workflow.evaluated.attempts import map_item
 from orchestrator.workflow.evaluated.views import load_evaluated_view, report_snapshot
+from tests.agent_session_shims import install_agent_shims
 from tests.dashboard_html import chat, panel
-from tests.stand_in_kit import REPO, RUN, build_kit, kill_call_processes, start_cli
+from tests.stand_in_kit import REPO, RUN, build_kit, kill_call_processes, kill_processes_under, start_cli
 from tests.test_dashboard_server import _failing_run
+from tests.test_workflow_evaluated_agent_turns import fixture as agent_fixture
+from tests.test_workflow_evaluated_dashboard_previews import _agent_turn_run
+from tests.workflow_evaluated_phased_helpers import (public_case, public_cli, public_events, public_phased_cleanup,  # noqa: F401
+                                                     public_run_root)
 
 
 def _get(workspace: Path, target: str) -> str:
@@ -158,3 +169,119 @@ def test_continue_commands_carry_no_permission_bypass_flag(ended):
     words = [word for identity in _names(run_root).values()
              for command in chat(_tab(kit.ws, run_root, identity))["commands"] for word in command]
     assert (len(words) > 0, [word for word in words if any(flag in word.lower() for flag in BYPASS)]) == (True, [])
+
+
+# The rest of the reach table: phased calls, agent turns, OMP and unknown templates
+
+def _rows_of(run_root: Path, effect_class: str) -> list[str]:
+    return [identity for identity, row in load_evaluated_view(run_root)["steps"].items()
+            if row["effect_class"] == effect_class]
+
+
+def _wait(predicate, process: subprocess.Popen, what: str, timeout: float = 60):
+    deadline = time.monotonic() + timeout
+    while not (found := predicate()):
+        assert process.poll() is None and time.monotonic() < deadline, f"{what} not reached"
+        time.sleep(0.05)
+    return found
+
+
+@pytest.fixture
+def phased_live(tmp_path):
+    """A public phased run held after its first materialization, before it submits; killed afterwards (the
+    autouse `public_phased_cleanup` reaps its reservation)."""
+    args, env, root = public_case(tmp_path)
+    process = subprocess.Popen([sys.executable, "-m", "orchestrator", *args], cwd=root,
+                               env={**env, "ORC_FAKE_HOLD_BEFORE_SUBMIT": "1"}, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        _wait(lambda: any(row["event"] == "candidates" for row in public_events(root)), process, "materialization")
+        run_root = public_run_root(root)
+        (identity,) = _rows_of(run_root, "provider_phased")
+        yield root, run_root, identity
+    finally:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+
+
+def _receipt(run_root: Path, identity: str) -> Path:
+    return (run_root / load_evaluated_view(run_root)["steps"][identity]["result_path"]).with_name("phased-attempt.json")
+
+
+def test_phased_live_row_shows_the_read_only_attach_line_of_its_reservation(phased_live):
+    root, run_root, identity = phased_live
+    namespace = json.loads(_receipt(run_root, identity).read_text())["transport"]["namespace"]
+    facts = chat(_tab(root, run_root, identity))
+    assert (facts["reasons"], facts["commands"][-1:]) == (["phased"], [
+        ["tmux", "-S", f"/tmp/{namespace}/tmux.sock", "attach", "-r", "-t", f"{namespace}:provider-interactive"]])
+
+
+@pytest.mark.parametrize("forged", [
+    {"adapter_token": "../" + "a" * 29, "namespace": "orc-peer-../" + "a" * 29},
+    {"namespace": "orc-peer-" + "b" * 32},
+    {"boot_id": "00000000-0000-0000-0000-000000000000"}])
+def test_phased_reservation_that_from_dict_refuses_shows_no_attach_line(phased_live, forged):
+    root, run_root, identity = phased_live
+    receipt = _receipt(run_root, identity)
+    original = receipt.read_bytes()
+    record = json.loads(original)
+    receipt.write_text(json.dumps({**record, "transport": {**record["transport"], **forged}}))
+    try:
+        facts = chat(_tab(root, run_root, identity))
+    finally:
+        receipt.write_bytes(original)
+    assert (facts["reasons"], [command for command in facts["commands"] if command[0] == "tmux"]) == (["phased"], [])
+
+
+def test_phased_row_that_ended_shows_no_session_id(tmp_path):
+    case = public_case(tmp_path)
+    result = public_cli(case, case[0])
+    assert result.returncode == 0, result.stdout + result.stderr
+    run_root = public_run_root(tmp_path)
+    (identity,) = _rows_of(run_root, "provider_phased")
+    facts = chat(_tab(tmp_path, run_root, identity))
+    assert (facts["reasons"], facts["commands"]) == (["no_session_id"], [])
+
+
+def test_agent_turns_that_ended_show_agent_turn_and_allocations_not_a_provider_call(tmp_path, monkeypatch):
+    run_root = _agent_turn_run(tmp_path, monkeypatch)
+    rows = load_evaluated_view(run_root)["steps"]
+    pages = {identity: chat(_tab(tmp_path, run_root, identity)) for identity, row in rows.items()
+             if row["effect_class"] in ("agent_turn", "agent")}
+    expected = {identity: {"reasons": ["agent_turn" if rows[identity]["effect_class"] == "agent_turn"
+                                       else "not_a_provider_call"], "commands": [], "notes": []} for identity in pages}
+    assert (len(_rows_of(run_root, "agent_turn")), pages) == (4, expected)
+
+
+def test_agent_turn_in_flight_shows_agent_turn_and_no_continue_command(tmp_path, monkeypatch):
+    install_agent_shims(tmp_path / "bin", monkeypatch, codex_home=tmp_path / "codex", claude_home=tmp_path / "claude",
+                        plan={"claude": [{"mode": "timeout", "result": {"text": "d1"}}]})
+    process = subprocess.Popen([sys.executable, "-m", "orchestrator", "run", *agent_fixture(tmp_path)], cwd=tmp_path,
+                               env={**os.environ, "PYTHONPATH": str(REPO)}, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        _wait(lambda: (tmp_path / "bin" / ".claude.calls").exists(), process, "the claude shim")
+        (run_root,) = (tmp_path / ".orchestrate" / "runs").glob("*")
+        identity = _wait(lambda: next((identity for identity, row in load_evaluated_view(run_root)["steps"].items()
+                                       if row["effect_class"] == "agent_turn" and row["status"] == "running"), None),
+                         process, "a running agent turn")
+        facts = chat(_tab(tmp_path, run_root, identity))
+    finally:   # end the call only: the run then fails and tears down its own observation server
+        kill_processes_under(tmp_path)
+        try:
+            process.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=10)
+    assert (facts["reasons"], [command[:2] for command in facts["commands"]]) == (
+        ["agent_turn"], [["tail", "-f"]] * len(facts["commands"]))
+
+
+@pytest.mark.parametrize("template", ["omp_unrestricted_workspace", "no_such_template"])
+def test_omp_or_unknown_template_of_a_live_call_has_no_open_input(live, template):
+    kit, run_root = live
+    (run,) = RunScanner([kit.ws]).scan().runs
+    payload = run.state["steps"][_names(run_root)["item0"]]
+    payload = {**payload, "call": {**payload["call"], "provider": template}}
+    reason, commands = chat_state(run.workspace.root, run_root, payload, live=True)
+    assert (reason, [command.argv[:2] for command in commands]) == ("no_open_input", [["tail", "-f"]])

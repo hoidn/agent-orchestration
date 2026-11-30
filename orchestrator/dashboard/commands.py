@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Mapping, Optional
 
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
+from orchestrator.providers._interactive_terminal_lifecycle import InteractiveTerminalReservation, OwnershipError
 from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
@@ -126,8 +128,10 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     if not live:
         continued = _continue(workspace_root, run_root, payload) if kind == "provider" else None
         return ("call_ended", [continued]) if continued else ("no_session_id", [])
-    attempt = Path(run_root) / Path(payload["result_path"]).parent
-    return _live_reason(payload.get("call", {}).get("provider"), attempt), commands
+    attempt = Path(payload["result_path"]).parent
+    if kind == "provider_phased":
+        return "phased", commands + _attach(workspace_root, run_root, attempt)
+    return _live_reason(payload.get("call", {}).get("provider"), Path(run_root) / attempt), commands
 
 
 def _follow(run_root: Path, payload: Mapping) -> list[CommandModel]:
@@ -210,3 +214,19 @@ def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
     codec.feed(head[:head.rfind(b"\n") + 1])
     snapshot = codec.snapshot()
     return snapshot.session_ids[0] if snapshot.status == "unique" else None
+
+
+_PHASED_TRANSPORT_ROOT = Path("/tmp")      # the root a phased attempt reserves its tmux namespace under (effect_execution)
+
+
+def _attach(workspace_root: Path, run_root: Path, attempt: Path) -> list[CommandModel]:
+    """A3: the read-only `tmux attach` of a live phased attempt's pane, built only from a reservation in its
+    `phased-attempt.json` (a file the agent can write) that `InteractiveTerminalReservation.from_dict` accepts."""
+    head = _head(workspace_root, run_root, attempt / "phased-attempt.json", 1024 * 1024)
+    try:
+        reservation = InteractiveTerminalReservation.from_dict(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
+    except (TypeError, ValueError, KeyError, OwnershipError):
+        return []
+    argv = ["tmux", "-S", str(reservation.path / "tmux.sock"), "attach", "-r",
+            "-t", f"{reservation.session}:provider-interactive"]
+    return [CommandModel(cwd=reservation.path, argv=argv, shell_text=shlex.join(argv))]
