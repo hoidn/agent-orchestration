@@ -2047,8 +2047,10 @@ It has been run with stand-in providers only.
   (`provider_timeout_nonpositive`).
 - **Bind the role in a `let*`, call it by that name.** Its operands are
   evaluated once, at the binding. Do not pass a role to a procedure, return
-  it, choose one with `if` or call it through a second name bound to it: those
-  are refused. A role used inside a `let-proc` local is bound inside the
+  it or choose one with `if`: those are refused. Calling it through a second
+  name bound to it is refused when the role binds a name or an expression, as
+  one bound from inputs does; with only literals and extern names bound the
+  call builds. A role used inside a `let-proc` local is bound inside the
   local. A workflow called with `call` binds its own roles from its inputs.
 - **Your own wrapper** when `ask`'s four options do not fit, for example to
   keep the provider template's default model: a generic `defproc` with a

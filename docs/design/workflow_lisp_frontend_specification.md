@@ -1902,9 +1902,10 @@ definition forms. Diagnostics: `macro_arity_error`, `macro_reserved_name`,
   the parameter is given to `:prompt` or passed on to another such parameter.
   A parameter of the built-in type `Provider` takes the name of a provider
   extern or a `Provider` parameter passed on, and is given as the provider of
-  `provider-result` or passed on; a provider bound by `let*`, put in a field or
-  a list, chosen by `if` or returned, or a `String` in its place, refuses with
-  `prompt_value_escape`. Each call of such a procedure builds one procedure per
+  `provider-result` or passed on. In code the entry reaches, a provider bound
+  by `let*`, put in a field, chosen by `if` or returned, or a `String` in its
+  place, refuses with `prompt_value_escape`; in a list it is
+  `list_collection_contract_unsupported`, reached or not. Each call of such a procedure builds one procedure per
   procedure, type arguments, prompt declaration (with its fill types) and
   provider extern, in the called procedure's module. Its parameters are the
   value parameters and one per fill, and its declared name carries the

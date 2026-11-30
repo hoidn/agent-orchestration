@@ -1,5 +1,7 @@
 # Workflow Lisp Staged-Workflow Authoring: Prompt Values, Roles, Timeouts, Lists
 
+Status: **Historical — archived in place** (2026-11-29). Every change of §13 is on `main`, and the rules this page designed are stated, with their diagnostic codes, in the frontend specification; it supplies no current rule, work selection or copy-safe recipe. Current authority: [frontend specification §7.8](workflow_lisp_frontend_specification.md#78-procedure-references) (a called reference over a generic procedure, roles), [§8.7.1](workflow_lisp_frontend_specification.md#871-defprompt-target-220) (prompt values, `Prompt[T]` and `Provider` parameters), [§10.2](workflow_lisp_frontend_specification.md#102-closed-pure-expression-surface) (the list operators), [§10.3](workflow_lisp_frontend_specification.md#103-target-218-bounded-list-traversal) (the typed list literal) and [§22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy) (the timeout operand); `specs/versioning.md` ("Source admitted without a new target") for what changed. §8 (deferred designs) and §15 (the owner's decisions) are kept as the record. The original record below is preserved.
+
 - **Status:** Accepted 2026-11-13 by the coordinator, after an independent review (accept after
   fixes: 0 blockers, 8 majors, 11 minors) and the coordinator's rulings on it. Implemented: every
   change of §13 is on `main`, and the receiving entries of §14 state the rules. Where this page
@@ -11,9 +13,9 @@
   first-class value and a role is a generic procedure wrapping
   `provider-result`, partially applied with `bind-proc`; no `role` form. This
   document designs that and reports what it costs (§4.8, §15).
-- **Owns, until retired (§14):** what a prompt application denotes outside
-  `:prompt`; `Prompt[T]` and `Provider` as parameter types; a call through a
-  reference bound over a generic procedure; the `:timeout-sec` operand; the
+- **Records** (the rules are owned by the specification entries of §14): the design of
+  what a prompt application denotes outside `:prompt`; `Prompt[T]` and `Provider` as parameter types;
+  a call through a reference bound over a generic procedure; the `:timeout-sec` operand; the
   typed list literal; three list operators.
 - **Records, as deferred and not as rules (§8):** a snapshot fill for living
   documents; an `Agent` bound into a role; prompt values bound by `let*`.

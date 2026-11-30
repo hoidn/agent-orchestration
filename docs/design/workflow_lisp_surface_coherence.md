@@ -106,9 +106,8 @@ the arguments of
 - *A bound reference is a literal or a forwarded one:* a `let*` binding of a
   reference chosen by `if`, `cond` or `match`, or returned by a procedure, is
   refused at the binding, also in a procedure that nothing calls (§6).
-- *A reference bound over a generic procedure is called where it is bound:*
-  called by its `let*` name, it infers the type parameters at each call; it is
-  not passed on (the role idiom; frontend specification §7.8).
+- *A reference bound over a generic procedure is called where it is bound*
+  (frontend specification §7.8).
 - *A `defun`* takes no procedure parameter and is not a `proc-ref` target.
 - *No recursion:* no function or procedure may reach itself, nor may a
   workflow that the entry reaches.
