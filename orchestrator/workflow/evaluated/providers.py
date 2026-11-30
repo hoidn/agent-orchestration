@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
 import logging
+import sys
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
@@ -24,6 +25,7 @@ from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.observation import LabelledLines
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.usage import usage_from_stdout
 from orchestrator.providers.types import LiveOutput, ProviderParams, ProviderSessionMetadataMode
@@ -32,6 +34,7 @@ from orchestrator.contracts.output_contract import (
     validate_prompt_output_position_destinations,
 )
 
+from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
 from .prompts import assemble_provider_prompt_with_cut, provider_expected_outputs
@@ -303,11 +306,12 @@ def launch_provider(
     `stream_output` tees the provider's stdout/stderr to this process's streams
     while it runs. `stdout.txt` and `stderr.txt` are created before the call and grow as its pipes deliver
     bytes (design V1); when it ends they hold the execution's stdout (its raw transport when it has one) and
-    stderr. `session_request` selects the template's session command variant; `observation_handle`
+    stderr. Inside a parallel map each console line carries the item's label (design V2). `session_request` selects the template's session command variant; `observation_handle`
     (owned and finalized by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
+    consoles = _labelled_consoles(identity) if stream_output else ()
     stdout, stderr, invocation = b"", b"", None
     try:
         invocation, error = _prepare_provider_invocation(
@@ -318,7 +322,7 @@ def launch_provider(
                 "provider_preparation_failed", str(error or "provider invocation missing"),
                 exit_info={"error": error},
             )
-        invocation.live_output = LiveOutput(stdout=streams[0].append, stderr=streams[1].append)
+        invocation.live_output = LiveOutput(streams[0].append, streams[1].append, *consoles)
         execution = executor.execute(
             invocation, cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
             **{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
@@ -335,6 +339,8 @@ def launch_provider(
             raise _provider_execution_failure(execution)
     finally:
         with ExitStack() as closing:        # every stream is closed even when one close fails
+            for console in consoles:
+                closing.callback(console.close)
             for stream, final in zip(streams, (stdout, stderr)):
                 closing.callback(stream.close, final)
         record_usage(attempt_files, invocation, stdout)
@@ -346,6 +352,12 @@ def launch_provider(
             )
         attempt_files.create("result.json", execution.normalized_stdout, exclusive=True)
     return execution
+
+
+def _labelled_consoles(identity: str) -> tuple[LabelledLines, ...]:
+    """The call's labelled stdout and stderr inside a parallel map (`r[1] | ...`, design V2); none outside one."""
+    label = map_item(identity)
+    return () if label is None else (LabelledLines(sys.stdout, label), LabelledLines(sys.stderr, label))
 
 
 def _provider_execution_failure(execution):

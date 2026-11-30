@@ -71,6 +71,46 @@ def terminal_safe_line(text: str) -> str:
     return terminal_safe_text(text).replace("\n", r"\n").replace("\t", r"\t")
 
 
+class LabelledLines:
+    """One call's console stream inside a parallel map: each whole line is written as `<label> | <line>` (design V2).
+
+    `write` takes display bytes (already terminal-safe) and holds a partial line until its newline, so the lines of
+    concurrent calls never mix within a line; `close` writes a held partial line, ended by a newline. `flush`
+    writes nothing, since the readers flush after every chunk. `buffer` is the writer itself, as for a text stream.
+    """
+
+    def __init__(self, stream, label: str) -> None:
+        self._output = getattr(stream, "buffer", stream)
+        self._prefix = f"{label} | ".encode("utf-8")
+        self._held = bytearray()
+        self._lock = threading.Lock()
+
+    @property
+    def buffer(self) -> "LabelledLines":
+        return self
+
+    def write(self, data: bytes) -> None:
+        with self._lock:
+            self._held.extend(data)
+            end = self._held.rfind(b"\n") + 1
+            lines, self._held[:end] = bytes(self._held[:end]), b""
+        if lines:
+            self._emit(lines.split(b"\n")[:-1])
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        with self._lock:
+            held, self._held = bytes(self._held), bytearray()
+        if held:
+            self._emit([held])
+
+    def _emit(self, lines: list[bytes]) -> None:
+        self._output.write(b"".join(self._prefix + line + b"\n" for line in lines))
+        self._output.flush()
+
+
 class TerminalSafeWriter:
     """Incrementally project one byte stream through the shared projection."""
 

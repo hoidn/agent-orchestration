@@ -1396,7 +1396,7 @@ class ProviderExecutor:
             ):
                 return
             if stream_output:
-                self._emit_session_assistant_text(assistant_text)
+                self._emit_session_assistant_text(assistant_text, self._console(invocation, "stdout"))
             self._append_observation_display(
                 observation_handle,
                 assistant_text.encode("utf-8"),
@@ -1413,6 +1413,7 @@ class ProviderExecutor:
                 activity,
                 stream_output=stream_output,
                 observation_handle=observation_handle,
+                console=self._console(invocation, "stdout"),
             )
 
         try:
@@ -1806,7 +1807,7 @@ class ProviderExecutor:
                 "control": control,
                 "session_accumulator": accumulator if controlled else None,
                 "out_stream": (
-                    sys.stdout
+                    self._console(invocation, "stdout")
                     if stream_output and not session_enabled
                     else None
                 ),
@@ -1823,7 +1824,7 @@ class ProviderExecutor:
                 "capture_outcomes": capture_outcomes,
                 "capture_outcome_lock": capture_outcome_lock,
                 "control": control,
-                "out_stream": sys.stderr if stream_output else None,
+                "out_stream": self._console(invocation, "stderr") if stream_output else None,
                 "chunk_callback": self._live_output_first(invocation, "stderr", None),
             },
             daemon=True,
@@ -2795,6 +2796,7 @@ class ProviderExecutor:
                     activity,
                     stream_output=stream_output,
                     observation_handle=observation_handle,
+                    console=self._console(invocation, "stdout"),
                 )
 
             accumulator = create_session_transport_accumulator(
@@ -3171,8 +3173,14 @@ class ProviderExecutor:
         return None
 
     @staticmethod
-    def _emit_session_assistant_text(assistant_text: str) -> None:
-        output = sys.stdout.buffer if hasattr(sys.stdout, "buffer") else sys.stdout
+    def _console(invocation: ProviderInvocation, stream_name: str) -> Any:
+        """The call's console stream: the caller's labelled writer inside a parallel map (design V2), else `sys`'s."""
+        return getattr(invocation.live_output, f"console_{stream_name}", None) or getattr(sys, stream_name)
+
+    @staticmethod
+    def _emit_session_assistant_text(assistant_text: str, console: Any = None) -> None:
+        stream = sys.stdout if console is None else console
+        output = stream.buffer if hasattr(stream, "buffer") else stream
         output.write(terminal_safe_text(assistant_text).encode("utf-8"))
         output.flush()
 
@@ -3182,13 +3190,14 @@ class ProviderExecutor:
         *,
         stream_output: bool,
         observation_handle: Optional[ProviderObservationHandle],
+        console: Any = None,
     ) -> None:
         if not isinstance(activity, str):
             return
         display = (terminal_safe_line(activity[:160]) + "\n").encode("utf-8")
         if stream_output:
             try:
-                self._emit_session_assistant_text(display.decode("utf-8"))
+                self._emit_session_assistant_text(display.decode("utf-8"), console)
             except Exception:
                 pass
         self._append_observation_display(observation_handle, display)

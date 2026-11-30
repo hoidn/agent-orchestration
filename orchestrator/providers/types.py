@@ -845,10 +845,14 @@ class LiveOutput:
     """Where a call's output also goes while it runs, set by the caller on its invocation (design V1).
 
     `stdout` and `stderr` receive each chunk of the pipe as it arrives, before any other reader of the chunk.
+    `console_stdout` and `console_stderr`, when set, replace `sys.stdout` and `sys.stderr` for the call's console
+    output (a labelling writer inside a parallel map, design V2); the caller closes them.
     """
 
     stdout: Optional[Callable[[bytes], None]] = None
     stderr: Optional[Callable[[bytes], None]] = None
+    console_stdout: Any = None
+    console_stderr: Any = None
 
 
 @dataclass

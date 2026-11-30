@@ -224,3 +224,28 @@ def test_a_signal_ends_a_blocked_command_and_its_descendant(tmp_path: Path, clea
 
     assert (process.returncode, [pid for pid in pids if alive(pid)]) == (128 + signum, [])
 
+# V2: console lines of provider output inside a parallel map carry their item's label.
+
+def test_each_console_line_of_a_map_item_carries_its_label(tmp_path: Path, cleanup) -> None:
+    kit = build_kit(tmp_path, ("agy", "agy"))
+    cleanup(kit)
+    kit.plan({"item0": "lines", "item1": "lines"})
+    kit.release("item0")
+    kit.release("item1")
+    process = start_cli(kit, *RUN)
+    stdout, _ = process.communicate(timeout=120)
+    item_lines = sorted(line for line in stdout.splitlines() if ": line " in line and "serial" not in line)
+
+    assert item_lines == ["r[0] | item0: line one", "r[0] | item0: line two",
+                          "r[1] | item1: line one", "r[1] | item1: line two"]
+
+
+def test_a_serial_call_s_console_lines_are_unchanged(tmp_path: Path, cleanup) -> None:
+    kit = build_kit(tmp_path, ("agy",))
+    cleanup(kit)
+    kit.plan({"serial": "lines"})
+    kit.release("serial")
+    process = start_cli(kit, *RUN)
+    stdout, _ = process.communicate(timeout=120)
+
+    assert "\nserial: line one\nserial: line two\n" in "\n" + stdout
