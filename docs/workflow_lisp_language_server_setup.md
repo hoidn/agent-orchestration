@@ -465,19 +465,19 @@ unlatch it; restart the language server.
 
 ## Current Limits
 
-Evaluated-entry availability is narrower than the legacy LSP surface. For
-the demonstrated W3 sources, CLI and LSP select the same source graph and
-builtin helper, but the LSP still terminates with
-`evaluated_execution_unavailable` after graph
-compilation. Selection/root/hash/read-trace parity does not establish a
-successful evaluated snapshot, semantic navigation or terminal diagnostic
-parity. Evaluated F2 remains **OPEN_NOT_WAIVED**; the existing F2 acceptance
-contract and legacy checks remain unchanged. L2 may supply its existing frozen
-static-form recovery response, never stale callables.
+Every admitted source targets 2.40, and the features on this page answer on
+such sources: their tests run a real server on 2.40 fixtures and on
+`workflows/examples/ask_roles.orc`. What stays open is the F2 qualification
+of the [tooling contract](design/workflow_lisp_language_server.md), CLI and
+LSP diagnostic parity for these sources, recorded **OPEN_NOT_WAIVED**: the
+same source graph, roots and hashes do not establish terminal diagnostic
+parity, and the F2 acceptance contract and its checks are unchanged. L2 may
+supply its existing frozen static-form recovery response, never stale
+callables.
 
-The implemented v1/L0/L1/L2/L3/L4/L5 surface intentionally has no unsaved-buffer
+The implemented surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
-compile cache or incrementality, rename, formatting, code
+compile cache or incrementality, find-references, rename, formatting, code
 actions, semantic tokens for members, fields, macros or `export` names, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4

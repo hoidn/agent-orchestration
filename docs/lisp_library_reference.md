@@ -681,7 +681,10 @@ result type:
   passed to a procedure, returned or stored, and no role crosses `call`, so a
   workflow binds its own roles, with literal models or, when a model
   changes per run, from its inputs. An agent turn is written in
-  place. A role bound outside a `let-proc` local and called inside it is
+  place. `ask` makes composed calls from a fresh session: for
+  [two-turn delivery](lisp_workflow_drafting_guide.md#two-turn-contract-delivery)
+  or a [forked session](lisp_workflow_drafting_guide.md#provider-calls-from-an-existing-session)
+  bind the role from the wrapper those recipes show. A role bound outside a `let-proc` local and called inside it is
   refused; bind it inside the local.
 
 The rules are the frontend specification's
