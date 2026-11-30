@@ -1,0 +1,189 @@
+# Language Server: Utility In Neovim
+
+Status: implementation plan, written 2026-11-30 for the owner's goal "improve
+the LSP and its utility in nvim (via syntax go to definition, hover text
+etc)". No provider call. The rules of what each request answers stay in the
+[language-server design](../design/workflow_lisp_language_server.md); this
+plan holds the measurement, the slices, the decisions taken and the ledger.
+
+## What was measured
+
+A probe started a real server the way the owner's `init.lua` starts it and
+asked `textDocument/definition` and `textDocument/hover` at the first
+character of every atom in eight files: the five `workflows/examples/*.orc`,
+`experiments/long_horizon_seed/designed.orc`,
+`experiments/agent_chess/chess.orc` and
+`experiments/adversarial_daq/adversarial.orc`.
+
+Four of the eight never compile in the editor, so every request on them
+answers nothing:
+
+| File | Diagnostic in the editor | Cause |
+| --- | --- | --- |
+| `improve_experiment_proposal.orc` | `launch_experiment` is missing command boundary metadata | the editor lines pass no `command_boundaries_path`; the file is in `inputs/improve_experiment_proposal/commands.json` |
+| `designed.orc` | `dev-check` is missing command boundary metadata | the same; `commands.json` is beside the source, where the CLI finds it by default (`orchestrator/cli/defaults.py`) |
+| `chess.orc` | module `agent_chess/chess` must live at `…/agent_chess/agent_chess/chess.orc` | the source root is taken to be the directory that holds `providers.json`; the CLI is given `--source-root experiments` |
+| `adversarial.orc` | unsupported target DSL `2.39` | correct: the source is old |
+
+On the four that compile (569 atoms):
+
+| Atom | Count | Definition answers | Hover answers |
+| --- | --- | --- | --- |
+| keyword (`:task`, `:steps`, `:model`) | 157 | 0% | 0% |
+| form head or the first atom of a list (`defprompt`, `let*`, a field name `steps` in its declaration, a call) | 177 | 11% | 38% |
+| capitalised atom (`Plan`, `List[String]`, `String`) | 98 | 33% | 33% |
+| other name (`run`, `draft-design`, `task`) | 70 | 44% | 50% |
+| dotted (`plan.steps`, `providers.claude`) | 31 | 58% | 100% |
+
+The names that answer nothing, by kind: every name in an `export` list; a
+`defprompt`, type or module name at its own definition; a field (after a dot,
+as a `record` keyword, where declared); a prompt fill keyword and a call's
+argument keyword; a variant or enum member; built-in types, built-in form
+heads and their keywords (the compiler holds no text about these).
+
+The owner's `init.lua` maps `gr` and `<leader>r` to find-references; the
+server has no such handler, so both do nothing in an `.orc` buffer.
+
+## Approach
+
+Three slices, one sentence each:
+
+- **A, the editor lines move into the repository.** `editors/nvim` gains the
+  filetype, a file-type plugin and one Lua module that starts the server with
+  the options the CLI would use for that file, so the owner's `init.lua`
+  needs the `runtimepath` line and nothing that restates discovery rules.
+- **B, find-references.** `textDocument/references` is the navigation index
+  read backwards: the links that share the definition under the cursor.
+- **C, names that answered nothing.** New rows in the same index for export
+  names, own names, fields, fill and argument keywords, and variant and enum
+  members, each joined by exact span like the existing lenient rows.
+
+What this makes harder:
+
+- The repository now owns editor behaviour: a change to the CLI's default
+  manifest names (`orchestrator/cli/defaults.py`) has a second place to
+  change, in Lua. The Neovim test of slice A is the guard.
+- One server per distinct option set: opening files from several directories
+  starts several servers, each with its own compile. The owner's lines
+  already did this for the examples.
+- References come from one entry's compile: a use in a file that the open
+  entry does not import is not listed. A workspace-wide answer would need a
+  compile of every entry.
+- Sub-token answers (`plan.steps` with the cursor on `steps`) make the
+  answer depend on the column inside one identifier; the setup page's rule
+  "a dotted `plan.steps` goes to `plan`" changes to "the root goes to the
+  binder, a field to its declaration".
+- More lenient rows: a compiler change that drops a span loses an answer
+  silently. Literal targets in the tests are the guard, as before.
+
+## Slice A: `editors/nvim`
+
+Files: `editors/nvim/ftdetect/orc.lua` (the filetype),
+`editors/nvim/ftplugin/orc.lua` (`commentstring`, start the server),
+`editors/nvim/lua/workflow_lisp.lua` (discovery and `vim.lsp.start`).
+`editors/nvim/syntax/orc.vim` is unchanged.
+
+Discovery, for the file of a buffer:
+
+1. **Source root.** The first `(defmodule a/b/c)` in the buffer: when the
+   file's path ends in `a/b/c.orc`, the source root is the path with that
+   suffix removed; otherwise, and without a `defmodule`, the file's
+   directory.
+2. **Manifests**, each of `providers.json`, `prompts.json`, `commands.json`
+   (the names of `orchestrator/cli/defaults.py`): the file of that name
+   beside the source; else `inputs/<stem>/<name>` beside the source (this
+   repository's examples). A file that does not exist is not named.
+3. **Workspace root.** The nearest directory at or above the source root
+   that holds `.git`; else the source root.
+4. **Extra source roots.** `vim.g.workflow_lisp_source_roots`, a list of
+   absolute paths, each added when it is inside the workspace root. Default
+   empty.
+5. **Command.** `vim.g.workflow_lisp_cmd`, default
+   `{ "python", "-m", "orchestrator.lsp" }`; `PYTHONPATH` is set to the
+   checkout that holds the plugin, found from the module's own path.
+6. **One client per option set.** Two buffers whose workspace root and
+   options are equal share a server; the client's name carries what
+   distinguishes them.
+
+No key mapping and no colour is set by the plugin.
+
+Tests (headless Neovim, `--clean`, only `editors/nvim` on the path, a copy of
+fixtures in a temporary directory): a source with `commands.json` beside it
+compiles without diagnostics; a source whose module is `pkg/name` under
+`…/pkg/name.orc` compiles and `gd` on a call lands on its `defproc`; two
+buffers of one directory share one client. Check by hand (recorded in the
+ledger): the seven current files of the probe open without diagnostics under
+the plugin.
+
+Afterwards the coordinator replaces the block in the owner's
+`~/.config/nvim/init.lua` (a copy of the old file is kept beside it).
+
+## Slice B: find-references
+
+`textDocument/references` in `orchestrator/lsp/navigation.py` and
+`server.py`; the capability is announced. The subject is the definition of
+the link under the cursor, or the definition whose own name is under the
+cursor (a `defproc`, `defworkflow`, `defprompt` or type name, a binder). The
+answer is every link in the index with that definition, in file and source
+order, and the definition's name first when the request asks for the
+declaration. Without a current compile the answer is `null`, like
+definition. Nothing is matched by name.
+
+Tests: a real stdio server over `lsp_definition_coverage/` and
+`lsp_prompt_tokens/`, literal locations: from a use, from the definition's
+own name, across two files, a shadowed name listing only its own uses, an
+unsaved buffer answering `null`.
+
+## Slice C: names that answered nothing
+
+Each row adds definition and hover; rows are lenient (a fact that does not
+join by span is skipped). Order is by count in the probe.
+
+| Row | Cursor on | Definition | Hover |
+| --- | --- | --- | --- |
+| C1 | a name in `(export …)` | the exported definition | as an `:only` name |
+| C2 | the name in its own `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath`, `defmodule` | unchanged (`null`) | as a reference to it shows |
+| C3 | a field: a segment after a dot in `plan.steps`; a keyword of `(record Plan :steps …)` | the field in its `defrecord` | `Plan.steps: List[String]` |
+| C4 | a prompt fill keyword `(plan-steps :task task)`; a call's argument keyword | the slot in the `defprompt`; the parameter | the slot's kind and type; the parameter's type |
+| C5 | a variant or enum member: in a `match` pattern, in `(variant U MEMBER …)`, as an enum value | the member in its `defunion` or `defenum` | the union or enum and the member's fields |
+
+In `plan.steps` the cursor on `plan` keeps its answer (the binder); only a
+segment after a dot changes. Segment columns are computed from the
+identifier's own text and span; the record a segment belongs to comes from
+the typechecker's rows, never from a name lookup in the server. Where the
+compiler drops a span the row needs (a field's or a member's declaration), the
+compiler change is limited to keeping that span, as `ImportDirective` keeps
+two (it must leave build output and program identity unchanged).
+
+A row whose fact the compiler does not hold is reported, not approximated.
+
+Tests: `tests/test_workflow_lisp_lsp_definition_coverage.py` and
+`tests/test_workflow_lisp_lsp_hover.py` gain literal cases per row over the
+existing fixtures (extended where a row has no instance). Semantic tokens are
+unchanged unless a row gives one for free (an `export` name takes the token
+of what it names).
+
+## Not selected
+
+- Answers in an unsaved buffer (definition, hover, completion of callables
+  from the last good compile). The coverage plan's owner question 4 stands:
+  default no. This is the largest remaining limit on use while typing, and
+  signature help depends on it.
+- Hover for built-in forms, their keywords and built-in types: the compiler
+  holds no text about them; it needs an authored table.
+- A provider or prompt extern to its entry in the manifest file.
+- `textDocument/documentHighlight`, rename, workspace symbols.
+
+## Verification
+
+Narrow: `tests/test_workflow_lisp_lsp_*.py` and
+`tests/test_workflow_lisp_vim_syntax.py`. Broad: the sampled suite after each
+merge into the work branch, the whole suite before `main`. End to end: the
+Neovim tests, and the probe run again on the same files with the plugin's
+options; the ledger records both tables.
+
+## Ledger
+
+| Date | Entry |
+| --- | --- |
+| 2026-11-30 | Plan written from the probe above. Slices A, B, C selected by the coordinator under the owner's goal; the "not selected" list is the default taken. Branch `lsp-nvim-utility`; A on `lsp-nvim-plugin`, B then C on `lsp-references-coverage`. |
