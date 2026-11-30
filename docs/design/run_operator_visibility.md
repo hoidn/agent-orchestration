@@ -311,6 +311,20 @@ and binds its inputs by flags does not change.
 **E5. A quiet provider does not inherit the orchestrator's stdin.** With `--quiet`, an
 argv-mode provider gets a null stdin, as the streaming path already gives it.
 
+## Dashboard Presentation
+
+The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a mock-up of the run list and the run page the same day (a private design artifact; its two source files are kept with the plan's task files). These contracts restyle the two existing pages; they add no route except query parameters.
+
+**D1. The run list is one readable row per run.** A status chip, the workflow as its directory and file name, the workspace and the local start time, what is happening now in words (the in-flight rows' labels, the failing row and its error code, or the result), step counts and elapsed time. The row links to the run page. Filter links narrow the list by status. Raw run ids and ISO timestamps are not on this page.
+
+**D2. The run page shows the run at a glance.** A summary bar (status, workflow, workspace, run id, start, elapsed, steps done, usage), and the steps as cards: a parallel map is one card with its count line and one row per item, each row with a status icon, its label (R2), its produced file or attempt number, and its time.
+
+**D3. The selected step's output sits beside the steps.** One panel with four tabs (Activity, Prompt, Result, Errors), chosen by query parameters. Activity shows the tail of the step's readable stream (V3), labelled as unmasked provider output. The default selection is the first in-flight row, else the last failed row, else the last row.
+
+**D4. A running run's pages refresh themselves.** A page whose run is running reloads every 5 seconds and keeps its selection; a page whose run has ended does not. There is no client framework and no build step. A reload of the whole page is the accepted first form.
+
+**D5. The dashboard stays what it was in every other respect.** It is read-only and executes nothing; every value from a run is escaped; no page makes an external request; path safety, the file route and the link policy are unchanged.
+
 ## What This Makes Harder
 
 - The view has two shapes: a described view has `call`, the published `state.json` does
@@ -399,8 +413,8 @@ not. That is provider spend and is gated in the plan.
 
 ## Non-Goals
 
-- No new dashboard page, no summary written by a model, no control action from the
-  dashboard, no persistent index.
+- No new dashboard route beyond the two restyled pages of "Dashboard Presentation", no
+  summary written by a model, no control action from the dashboard, no persistent index.
 - No default call deadline and no `:timeout-sec` on `command-result`. Both are reasonable
   and are left as an open question.
 - No token cap as a second kind of cap, and no `--price-table` on `run`.
