@@ -69,6 +69,8 @@ def _assert_provider_preview(workspace, run_root, attempt):
 
 def test_provider_retry_previews_keep_latest_error_and_older_attempts(tmp_path, monkeypatch):
     fixture = _fixture(tmp_path)
+    # `codex_plain`: a metered call's raw `stdout.txt` is not linked (design V3), and this stand-in prints plain text.
+    fixture[1].write_text(json.dumps({"providers.review": "codex_plain"}), encoding="utf-8")
     binary = tmp_path / "bin" / "codex"
     binary.write_text(binary.read_text().replace('b"complete stderr\\n"', '("stderr-" + mode + "<script>\\n").encode()'))
     assert _provider_cli(tmp_path, fixture, mode="nonzero").returncode == 1
