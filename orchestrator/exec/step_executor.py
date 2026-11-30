@@ -343,8 +343,9 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
     SIGHUP (design P1); a timeout ends the group (exit 124). Two pump threads read its pipes and append each chunk
     to the `live` attempt streams as it arrives (design V1; `live` maps `stdout`/`stderr` to an `AttemptStream`,
     or is empty). A command that exits on its own leaves its descendants alone: the pumps read on until the pipes
-    close, for at most the finalization bound (5 s) after the exit, so output a descendant writes while it holds
-    them is kept. A run-ending signal raised on this thread ends the group, closes the streams and propagates.
+    close, with no bound but the timeout (`_drain`), so every byte a descendant writes while it holds them is kept.
+    A run-ending signal raised on this thread ends the group, closes the streams and propagates; one latched by
+    the registry for this call on another thread ends the group, before or after the leader's exit.
     """
     try:
         process = subprocess.Popen(argv, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -358,9 +359,11 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
                               name=f"command-{name}-{process.pid}", daemon=True) for name in buffers]
     for pump in pumps:
         pump.start()
+    deadline = None if timeout_sec is None else time.monotonic() + timeout_sec
     with live_invocation(control):
         try:
-            exit_code, timed_out = _wait(process, control, timeout_sec)
+            exit_code, timed_out = _wait(process, control, deadline)
+            timed_out = _drain(pumps, control, deadline) or timed_out
             if control.cancellation_requested:      # a timeout or a run-ending signal on another thread
                 control.record_leader_reaped(exit_code)
         except BaseException:
@@ -368,7 +371,7 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
             control.record_leader_reaped(_wait(process, control, None)[0])
             raise
         finally:
-            for pump in pumps:      # a descendant that holds the pipes may still write; bounded as for a provider
+            for pump in pumps:      # the group has ended (or the pipes closed): its pipes close at once
                 pump.join(timeout=ProviderExecutionControl._FINALIZATION_TIMEOUT_SEC)
             for name, stream in live.items():      # an interrupt included; `capture` closes them otherwise
                 stream.close(bytes(buffers[name]))
@@ -379,9 +382,9 @@ def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, 
     return exit_code, bytes(buffers["stdout"]), bytes(buffers["stderr"]), None
 
 
-def _wait(process, control: ProviderExecutionControl, timeout_sec) -> tuple[int, bool]:
-    """Wait for the leader, applying a requested cancellation (SIGTERM, then SIGKILL after its grace)."""
-    deadline = None if timeout_sec is None else time.monotonic() + timeout_sec
+def _wait(process, control: ProviderExecutionControl, deadline) -> tuple[int, bool]:
+    """Wait for the leader, applying a requested cancellation (SIGTERM, then SIGKILL after its grace); `deadline`
+    (a monotonic time, or None) requests the timeout's cancellation."""
     timed_out = False
     while True:
         try:
@@ -392,6 +395,19 @@ def _wait(process, control: ProviderExecutionControl, timeout_sec) -> tuple[int,
             timed_out = True
             control.request_cancel(reason="timeout", grace=_TIMEOUT_GRACE_SEC)
         control.apply_pending_cancellation_after_incomplete_probe()
+
+
+def _drain(pumps, control: ProviderExecutionControl, deadline) -> bool:
+    """After the leader's exit, wait with no bound for the pumps to reach end of file, as `communicate` did (a
+    descendant may hold the pipes); stop at a requested cancellation, or at `deadline`, which requests the timeout's
+    cancellation and returns True."""
+    while any(pump.is_alive() for pump in pumps) and not control.cancellation_requested:
+        if deadline is not None and time.monotonic() >= deadline:
+            control.request_cancel(reason="timeout", grace=_TIMEOUT_GRACE_SEC)
+            return True
+        for pump in pumps:
+            pump.join(timeout=_WAIT_SLICE_SEC)
+    return False
 
 
 def _pump(pipe, buffer: bytearray, stream) -> None:

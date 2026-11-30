@@ -7,11 +7,13 @@ from __future__ import annotations
 import json
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from orchestrator.exec.step_executor import StepExecutor
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 
 LINES = b"item0: line one\nitem0: line two\n"
@@ -213,9 +215,10 @@ LEAVES_A_CHILD = r'''import os, subprocess, sys
 from pathlib import Path
 kit = Path(os.environ["STAND_IN_KIT"])
 print("early", flush=True)
-late = "import sys, time; time.sleep(0.5); print('late', flush=True)"
+delay = (kit / "delay").read_text() if (kit / "delay").exists() else "0.5"
+late = f"import sys, time; time.sleep({delay}); print('late', flush=True)"
 marker = "import sys, time; from pathlib import Path; time.sleep(0.5); Path(sys.argv[1]).write_text('written')"
-subprocess.Popen([sys.executable, "-c", late])
+subprocess.Popen([sys.executable, "-c", late], stderr=subprocess.DEVNULL)     # holds stdout only
 subprocess.Popen([sys.executable, "-c", marker, str(kit / "marker")], stdin=subprocess.DEVNULL,
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 (kit / "attempt-serial").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
@@ -223,8 +226,11 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text("1")
 '''
 
 
-def test_output_a_command_s_descendant_prints_after_the_command_exits_is_kept(tmp_path: Path, cleanup) -> None:
+@pytest.mark.parametrize("delay", ["0.5", "5.5"])      # 5.5 s: past the 5 s bound of a reader's join
+def test_output_a_command_s_descendant_prints_after_the_command_exits_is_kept(tmp_path: Path, cleanup,
+                                                                               delay: str) -> None:
     kit = command_kit(tmp_path, SERIAL_COMMAND, cleanup, LEAVES_A_CHILD)
+    (kit.control / "delay").write_text(delay)
     process = start_cli(kit, *RUN)
     finish(process)
 
@@ -239,6 +245,65 @@ def test_a_command_s_background_descendant_outlives_the_command(tmp_path: Path, 
         time.sleep(0.05)
 
     assert (kit.control / "marker").exists()
+
+
+# A command whose leader exits at once while its descendant keeps both pipes until the kit releases it: the
+# runtime is draining the pipes when the signal arrives.
+DRAINED = r'''import os, subprocess, sys
+from pathlib import Path
+root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
+name = "serial" if Path.cwd() == root else Path.cwd().name
+kit = Path(os.environ["STAND_IN_KIT"])
+child = subprocess.Popen([sys.executable, "-c", "import sys, time\nfrom pathlib import Path\n"
+    "deadline = time.monotonic() + 60\n"
+    "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)",
+    str(kit / f"release-{name}")])
+print(f"{name}: out", flush=True)
+print(f"{name}: err {os.environ.get('OMP_AUTH_BROKER_TOKEN', '')}", file=sys.stderr, flush=True)
+(kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text("1")
+(kit / f"started-{name}").write_text(f"{os.getpid()} {child.pid}")
+'''
+
+
+@pytest.mark.parametrize("where", ["serial", "map"])
+def test_sigint_while_a_descendant_holds_an_exited_command_s_pipes_ends_it_and_closes_the_files(
+        tmp_path: Path, cleanup, monkeypatch, where) -> None:
+    monkeypatch.setenv("OMP_AUTH_BROKER_TOKEN", "tok-123")      # stderr.txt is written when the files close
+    kit = command_kit(tmp_path, SERIAL_COMMAND if where == "serial" else MAP_COMMAND, cleanup, DRAINED)
+    names = ("serial",) if where == "serial" else ("item0", "item1")
+    process = start_cli(kit, *RUN)
+    kit.wait_started(*names, process=process)
+    leaders, descendants = (command_pids(kit, *names)[index::2] for index in (0, 1))
+    deadline = time.monotonic() + 10
+    while any(map(alive, leaders)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.3)
+
+    process.send_signal(signal.SIGINT)
+    finish(process, timeout=30)
+    deadline = time.monotonic() + 5
+    while any(map(alive, descendants)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert (process.returncode, [pid for pid in descendants if alive(pid)],
+            [(kit.attempt_dir(name) / "stderr.txt").read_bytes() for name in names]) == (
+        130, [], [f"{name}: err [redacted]\n".encode() for name in names])
+
+
+def test_a_drain_that_outlasts_the_timeout_returns_124_and_ends_the_descendant(tmp_path: Path) -> None:
+    script = ("import subprocess, sys\n"
+              "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              "print(child.pid, flush=True)\n")
+    started = time.monotonic()
+
+    result = StepExecutor(tmp_path).execute_command("drain", [sys.executable, "-c", script], timeout_sec=1)
+    descendant = int(result.capture_result.output.split()[0])
+    deadline = time.monotonic() + 5
+    while alive(descendant) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert (result.exit_code, time.monotonic() - started < 10, alive(descendant)) == (124, True, False)
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM], ids=lambda s: s.name)

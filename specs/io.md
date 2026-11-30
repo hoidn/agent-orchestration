@@ -424,8 +424,11 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     command runs in a process group of its own, which is ended only by a
     run-ending signal, as a provider call's is ([CLI](cli.md#diagnostics)), or
     by a timeout. A command that exits on its own leaves its descendants
-    running; the runtime keeps reading the pipes a descendant still holds, for
-    at most 5 seconds after the exit, so the files keep what it writes there. A nonzero exit is `command_exit_nonzero` with
+    running; the runtime keeps reading the pipes a descendant still holds
+    until they close, so the files keep everything it writes there. A
+    configured timeout also covers that wait (exit `124`, the group ended), and
+    a run-ending signal during it ends the group; on every path the attempt's
+    files are closed, `stderr.txt` included under a redaction token. A nonzero exit is `command_exit_nonzero` with
     `exit_info {exit_code, error}` (no timeout is applied to an evaluated
     command, so `command_timeout` is not raised); an exit `0` with an absent
     or unreadable result file is `command_result_missing` or

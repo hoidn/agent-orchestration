@@ -124,6 +124,8 @@ class ActivityStream:
         self._lock = threading.Lock()
 
     def text(self, text: str) -> None:
+        if not text:
+            return
         data = terminal_safe_text(text).encode("utf-8")
         with self._lock:
             self._write_locked(data if self._at_line_start or not self._whole_messages else b"\n" + data)

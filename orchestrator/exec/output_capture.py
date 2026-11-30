@@ -68,6 +68,23 @@ class CaptureResult:
         return result
 
 
+class _RedactedAtClose:
+    """A command's `stderr.txt` under a redaction token: nothing while it runs; created, redacted, at the first
+    `close` (design V1's exception)."""
+
+    def __init__(self, files: "WorkspaceFiles", token: str) -> None:
+        self._files: "WorkspaceFiles | None" = files
+        self._token = token.encode("utf-8")
+
+    def append(self, chunk: bytes) -> None:
+        pass
+
+    def close(self, final: bytes = b"") -> None:
+        files, self._files = self._files, None
+        if files is not None:
+            files.create("stderr.txt", final.replace(self._token, b"[redacted]"), exclusive=True, mode=0o600)
+
+
 class OutputCapture:
     """
     Handles output capture with mode-specific processing and truncation.
@@ -117,15 +134,17 @@ class OutputCapture:
         return self.logs_dir / f"{prefix}__{digest}.{suffix}"
 
     def open_live(self, *, redact_token: Optional[str] = None) -> Dict[str, Any]:
-        """Create the attempt's `stdout.txt` and `stderr.txt` for appending while the command runs (design V1).
+        """The attempt's `stdout.txt` and `stderr.txt`, created for appending while the command runs (design V1).
 
-        `stderr.txt` is left to `capture` when a redaction token is set: it is written at the end, redacted.
-        Without an attempt directory nothing is created and the result is empty.
+        With a redaction token, `stderr.txt` is written only when its stream is closed, redacted. Closing a stream
+        twice does nothing, so an interrupted command's files are closed with what it printed. Without an attempt
+        directory nothing is created and the result is empty.
         """
         if self.attempt_capture_files is None:
             return {}
-        names = ("stdout",) if redact_token else ("stdout", "stderr")
-        return {name: AttemptStream(self.attempt_capture_files, f"{name}.txt") for name in names}
+        stderr = (_RedactedAtClose(self.attempt_capture_files, redact_token) if redact_token
+                  else AttemptStream(self.attempt_capture_files, "stderr.txt"))
+        return {"stdout": AttemptStream(self.attempt_capture_files, "stdout.txt"), "stderr": stderr}
 
     def _write_attempt_files(self, stdout: bytes, stderr: bytes, live: Dict[str, Any]) -> None:
         """Close each live stream with its final bytes; create the file of a stream that was not live."""
