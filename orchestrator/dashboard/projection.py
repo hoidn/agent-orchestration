@@ -45,9 +45,6 @@ class RunProjector:
         return DashboardRunDetail(row=self._row(run, "unreadable", f"{failure}: {reason}", warnings),
                                   warnings=warnings)
 
-    def project_index(self, runs: list[RunRecord]) -> list[DashboardIndexRow]:
-        return [self.project_detail(run, attempt_files=False).row for run in runs]
-
     def _project_evaluated_detail(self, run: RunRecord, attempt_files: bool) -> DashboardRunDetail:
         state = dict(run.state)
         resolver = FileReferenceResolver(run.workspace.root, run.run_root)

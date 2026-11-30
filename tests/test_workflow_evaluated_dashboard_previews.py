@@ -356,7 +356,8 @@ def test_run_list_and_file_routes_do_not_list_attempt_directories(tmp_path):
         index = app.handle("GET", "/runs")
         memo = app.handle("GET", f"/runs/w0/{run_root.name}/files/run/memo.jsonl")
         page = app.handle("GET", f"/runs/w0/{run_root.name}")
-        rows = RunProjector().project_index(RunScanner([tmp_path]).scan().runs)
+        rows = [RunProjector().project_detail(run, attempt_files=False).row   # as the run list projects
+                for run in RunScanner([tmp_path]).scan().runs]
     finally:
         attempt.chmod(0o700)
     assert index.status == memo.status == page.status == 200
