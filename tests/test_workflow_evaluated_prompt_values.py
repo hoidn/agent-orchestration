@@ -17,6 +17,7 @@ import sys
 import time
 
 from tests.test_workflow_evaluated_provider_usage import _env, _memo, _orchestrator, _workspace
+from tests.stand_in_kit import kill_processes_under
 
 LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule lib) (export wrap)
@@ -200,6 +201,7 @@ def test_kill_inside_a_wrapper_call_resumes_with_one_dispatch(tmp_path):
     finally:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
+        assert kill_processes_under(root) == []     # the call runs in its own process group
     (run,) = (root / ".orchestrate" / "runs").iterdir()
     killed = _memo(root)[-1]
     assert (_launches(root), killed["record"]) == (1, "started")

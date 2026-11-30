@@ -675,9 +675,15 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   committed row's value). Evaluated argv is never included. A row the replay
   does not reach (a dependent of an invalidated effect, a row of a superseded
   program) has no `call`. Both label a row by one function:
-  `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the map item and
-  launch directory inside a parallel map, then the provider template, model
-  and effort, or the command name; a row without `call`, or whose `call`
+  `round 2 · carbon — agy · gemini-4-carbon · high` or
+  `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the row's place
+  in the program (the identity's segments after its `workflow:` entry, less
+  `then`, `else`, `body`, `#<n>` and the parallel-map items, with
+  `loop:<name>[N]` read as `round N` and other segments as written, joined
+  with ` · `, less its last segment when that is the first name of the part
+  that follows; left out when none remains), then the map item and launch
+  directory inside a parallel map, then the provider template, model and
+  effort, or the command name, the parts joined with ` — `; a row without `call`, or whose `call`
   names neither a provider nor a command, is labelled by its identity. The canonical
   identity, which `invalidate` takes, is always shown with the label.
   Durations read `61 ms`, `45s`, `8m 32s` or `2h 5m`, and a row in flight
@@ -690,22 +696,62 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `activity.txt`, never a recipe, prompt, stdout or result file. Each row in
   flight names its readable stream as the snapshot's `stream`: the absolute
   path of its attempt's `activity.txt` when there is one, else of its
-  `stdout.txt` (a plain-text call or a command), to follow with `tail -f`. The
-  dashboard shows each effect's label (the link to its effect page, with the
-  identity as its title), status, class, attempt, start, completion and
-  duration or elapsed time, and links the row's `files` through the
-  workspace file route. Its cursor block lists the set in flight (label,
-  status, attempt, elapsed time), or else the next effect; the run list's
-  cursor column names the one row in flight, `N in flight`, or the next
-  effect. The rows of one parallel map (outermost) fold into one `<details>`
-  element headed `map <name> over <binder>: <n> items — <count> <status>,
-  ...`, open up to 8 items and closed above; `loop:` iterations are not
-  grouped. The effect page prints the label, the identity, the source
-  position and, for a completed effect of a run that has a `resume` command,
-  a copyable `invalidate` command line built from it. The dashboard
-  links each failed effect with its error code, and links the files of the
-  row's attempt directory (on the effect page only for a row inside a
-  parallel map): the `result_path` file first, then the other
+  `stdout.txt` (a plain-text call or a command), to follow with `tail -f`.
+  The dashboard's run list (`/runs`) is one row per run, the whole row one
+  link to the run page: a status chip (running, settling, completed, failed,
+  interrupted, waiting for a suspended run, retired, unreadable), the
+  workflow as `<parent directory>/<file name>`, the workspace name and the
+  local start time (`HH:MM`, with the date when it is not today), what
+  happens now in words (`Now`: the label of the first row in flight and
+  `+N more`, or the next effect; `Stopped at` for an interrupted run and
+  `Waiting at` for a suspended one; `Failed at`: the last failed row's label
+  and error code, or the run's error code; `Result`: the run's value, a
+  record as `key: value · key: value` (a path-like string by its file name, other
+  values cut at 40 characters, the line at 160), a string as itself and other values as JSON, cut at 80
+  characters; `Note`:
+  the refusal line of a run without a view), step counts by status
+  (`2 done · 1 running`) and the elapsed time (`unknown` for an interrupted run: its
+  last record does not say when its process ended). In both pages a row still in flight
+  in an interrupted run is shown `interrupted`, without a time. Filter links with counts
+  narrow it: `?status=running` (running and settling), `?status=attention`
+  (failed, interrupted, suspended), `?status=completed`, or any one status;
+  `workspace`, `workflow`, `search` and `recency` filter as before. The run
+  list shows no run id and no ISO timestamp. The run page has a summary bar
+  (status, workflow, workspace, run id, start time, elapsed, `N of M done`,
+  and usage: the run's tokens and cost as `report` sums them, `unknown`
+  when no attempt reported, `no provider calls` without provider-class
+  steps), then the steps: each row has a status icon whose accessible name
+  is its status, its label (the link selecting it, with the identity as its
+  title), a second line (a completed row's `files` linked through the
+  workspace file route, a failed row's error code, else its attempt; and its
+  program in a run with several) and its duration or elapsed time. The rows
+  of one parallel map (outermost) fold into one `<details>` card headed
+  `map <name> over <binder>: <n> items — <count> <status>, ...`, open up to 8
+  items and closed above; `loop:` iterations are not grouped. The next
+  effect, when the view names one that has no row, follows as a waiting row.
+  A commands block holds the `report` and `resume` lines (with their `cd`)
+  as selectable text; the content-security policy forbids scripts, so there
+  is no copy button. Beside the steps, the selected row's panel
+  (`?step=<identity>&tab=activity|prompt|result|errors`; by default the
+  first row in flight, else the last failed row, else the last row) shows
+  its label, identity and a link to its effect page, and four tabs:
+  Activity, the last 60 lines of its readable stream (its linked
+  `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
+  Result, its committed value and produced-file links; Errors, its error and
+  the last 60 lines of its `stderr.txt`. The panel is labelled unmasked
+  provider output and lists the row's attempt files (each by its file name, with its label
+  after it when that differs and its `run:` locator as the link's title). The run page reads the
+  attempt files it shows and the `usage.json` files `report` reads, nothing
+  else under `effects/`. A run list with a run running or settling, and the
+  page of a running or settling run, carry `<meta http-equiv="refresh"
+  content="5">`, which reloads the same URL and so keeps the selection; a
+  page whose run has ended carries none. The effect page prints the label,
+  the identity, the source position and, for a completed effect of a run
+  that has a `resume` command, a copyable `invalidate` command line built
+  from it. Every page shares one header bar and one inline stylesheet with a
+  system font stack, and makes no external request. The dashboard links
+  the files of a row's attempt directory on its effect page and in the
+  run page's panel when the row is selected: the `result_path` file first, then the other
   top-level regular files by name, at most 50, never following symlinks;
   `receipt.json`, the `stdout.txt` of an `agent_turn`, and the `stdout.txt` of
   any attempt that has an `activity.txt` (its stdout is a raw transport stream,
@@ -781,7 +827,7 @@ authority, memo, attempts or views, in this order:
    stored command without argv transport, which step 7 normally refuses
    first with `resume_program_changed`) and interpreter pins (equal to the first program's bare interpreters, a superset of every later program's; `resume_interpreter_missing`; `interpreter_changed` is
    logged and execution continues on the recorded path).
-10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the result locator of a pending attempt (an `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
+10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the result locator of a pending attempt (an `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, or a phased provider call, whose exact-attempt cleanup ends its terminal's processes before the rerun ([state](state.md#evaluated-phased-provider-attempts-target-239)), refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
     (`effect_input_diverged` at the first divergence, and for a committed
     effect the plan is printed with it; `result_root_missing`
     at a reached result-path form of a header without `result_root`;

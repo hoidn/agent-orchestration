@@ -128,7 +128,9 @@ The implemented v1 surface is:
 - document symbols for directly authored `defmodule`, `defproc`,
   `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`,
   `defresource`, and `deftransition` definitions, with full-form ranges and
-  exact name-token selection ranges; and
+  exact name-token selection ranges;
+- semantic tokens (`textDocument/semanticTokens/full`) for prompts, described
+  in [Prompt highlighting](#prompt-highlighting); and
 - deterministic, namespace-preserving completion for compiler-visible
   local/imported procedure and workflow names plus registered form heads.
   Procedure/workflow rows remain distinct even at the same label and show
@@ -143,7 +145,9 @@ dirty, compile-pending, dependency-invalidated, language-failed, server-failed,
 configuration-stale, superseded, closed, or unassociated documents. They also
 return null outside the exact admitted reference token and for generated or
 ambiguous calls, every macro head, macro-consumed/erased/expanded/
-generated-owner/specialized-owner proc-refs, and unsupported definition kinds.
+generated-owner/specialized-owner proc-refs, proc-refs the compiler makes for a
+`let-proc` local, prompt applications a macro produces or receives as an
+argument, and unsupported definition kinds.
 A failed or conflicting original-syntax/compiler-catalog join fails the whole
 navigation index rather than yielding a best-effort row. Completion uses
 visibility and registry membership only; it does not impose or infer a nominal
@@ -158,6 +162,109 @@ language-failed, or server-failed open entries receive only the
 callable** rows. Configuration-stale, unavailable, closed, unassociated,
 malformed, and index-failed entries remain empty. Definition and document
 symbols stay closed outside current success.
+
+### Prompt highlighting
+
+The server colours prompts through standard semantic tokens, so a client that
+supports them needs no extension or grammar. The legend is
+`tokenTypes = [macro, parameter]`,
+`tokenModifiers = [declaration, definition, prompt]`; `prompt` is a custom
+modifier on every token below, which clients that do not know it ignore:
+
+| Source | Token |
+| --- | --- |
+| the name in `(defprompt NAME …)` | `macro` with `declaration`, `definition`, `prompt` |
+| a prompt application head, local, `:only`, alias-qualified (`lib.shared`) or canonical, written in `:prompt` (phased or not), as a `request-input` question, inside a `let-proc` local, or as the argument of a `Prompt[T]` parameter at each call (a role from `std/ask`, any wrapper) | `macro` with `prompt` |
+| an extern prompt name in `:prompt` (`prompts.review`) | `macro` with `prompt` |
+| a `Prompt[T]` parameter in a `defproc` parameter list | `parameter` with `declaration`, `definition`, `prompt` |
+| that parameter's uses in the procedure's body | `parameter` with `prompt` |
+
+Every token joins a node the compiler kept to its original syntax by exact
+span; nothing is matched by name. Slot names, fill keywords, names in an
+`(import … :only (…))` list, and an application that a macro produces or
+receives as an argument get no token.
+
+Tokens come from the current successful compile, like definition. Without one
+(unsaved edits, a compile still running, a syntax error, a file never
+compiled) the server answers the request with the `ContentModified` error, so
+the editor keeps the colours it has, moved with the text, and the server never
+sends tokens of an older text. After each compile that makes a document
+current, the server sends `workspace/semanticTokens/refresh` to a client that
+advertises `workspace.semanticTokens.refreshSupport`, and the editor asks
+again: colours appear when the first compile after opening finishes and are
+renewed after each save. The server announces `positionEncoding: "utf-16"`
+whatever the client offers; every range it sends is in UTF-16 units.
+
+#### Neovim
+
+Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
+This `init.lua` is complete for a project with a `providers.json` and `.orc`
+files whose prompts are written inline with `defprompt`:
+
+```lua
+vim.filetype.add({ extension = { orc = "workflow-lisp" } })
+local REPO = "/path/to/agent-orchestration"
+vim.api.nvim_create_autocmd("FileType", { pattern = "workflow-lisp", callback = function(args)
+  local root = vim.fs.root(args.buf, "providers.json")
+  vim.lsp.start({ name = "workflow-lisp", cmd = { "python", "-m", "orchestrator.lsp" },
+    cmd_env = { PYTHONPATH = REPO }, root_dir = root,
+    init_options = { source_roots = { root }, provider_externs_path = "providers.json" } })
+end })
+vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.workflow-lisp", { link = "Special" })
+```
+
+- `vim.filetype.add`: Neovim (0.12 checked) gives `.orc` files no filetype.
+  The filetype names the autocommand's pattern and is the suffix of every
+  highlight group below.
+- `vim.fs.root(args.buf, "providers.json")`: the nearest directory above the
+  file that holds `providers.json` becomes the one workspace root and the
+  source root. With none above the file, `root` is `nil`, the server refuses
+  to initialize (`lsp_workspace_root_count_invalid: initialization requires
+  exactly one distinct canonical workspace root`), Neovim shows that error,
+  and the file gets no diagnostics and no colours.
+- `cmd_env = { PYTHONPATH = REPO }`: needed only when the `orchestrator`
+  package is not installed from this checkout; set `REPO` to the checkout.
+- `python` must import `pygls`: `python -m pip install -e '.[lsp]'` from the
+  checkout installs both the package and `pygls` (then `PYTHONPATH` is not
+  needed); with only `PYTHONPATH`, install `python -m pip install
+  'pygls>=2.1.1,<3'` into that interpreter.
+- `provider_externs_path`: the project's provider bundle, as `--provider-externs-file`
+  gives it to the CLI. A project that also has a `prompts.json` (extern prompt
+  names such as `prompts.review`) adds `prompt_externs_path = "prompts.json"`
+  to `init_options`. Name only a file that exists: a named file that is
+  missing refuses initialization (`workflow_lisp_manifest_missing` with its
+  path), as the CLI refuses it, and Neovim shows that error.
+- `nvim_set_hl` (optional): gives prompts their own colour. Without it the
+  theme's colour for `@lsp.type.macro` applies (in the default theme, linked
+  to `Constant`).
+
+What to see: a few seconds after the file opens (one compile), prompt names
+are coloured, and they stay through unsaved edits and are renewed after each
+save. To check, put the cursor on a prompt name and run `:Inspect`; under
+"Semantic Tokens" it lists `@lsp.type.macro.workflow-lisp` and
+`@lsp.typemod.macro.prompt.workflow-lisp`, plus
+`@lsp.typemod.macro.declaration.workflow-lisp` and
+`@lsp.typemod.macro.definition.workflow-lisp` on a `defprompt` name; a
+`Prompt[T]` parameter shows `@lsp.type.parameter.workflow-lisp`. "No items
+found" means no compile has succeeded yet: check `:LspInfo` (or
+`:checkhealth vim.lsp`) and the file's diagnostics.
+
+No VS Code client extension is documented here; the server works with any
+extension that starts a generic stdio language server. With semantic
+highlighting on (`"editor.semanticHighlighting.enabled": true`), the theme's
+`macro` colour applies, and settings rules select a type, a type with a
+modifier, or any type with a modifier (this has not been checked in VS Code
+here):
+
+```json
+"editor.semanticTokenColorCustomizations": {
+  "rules": {
+    "macro": "#c586c0",
+    "macro.definition": { "foreground": "#c586c0", "bold": true },
+    "*.prompt": { "italic": true }
+  }
+}
+```
 
 ## Freshness And Restart Rules
 
@@ -192,7 +299,7 @@ static-form recovery response, never stale callables.
 The implemented v1/L0/L1/L2/L3/L4/L5 surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
 hover/type sidecar, compile cache or incrementality, rename, formatting, code
-actions, semantic tokens, multi-root workspace support, or non-default compile
+actions, semantic tokens beyond prompts, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4
 ships the

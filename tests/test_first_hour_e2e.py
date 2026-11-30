@@ -25,6 +25,7 @@ import sys
 
 import pytest
 from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import kill_processes_under
 
 REPO = Path(__file__).resolve().parents[1]
 TUTORIAL = REPO / "docs" / "tutorial_first_pipeline.md"
@@ -267,6 +268,7 @@ def test_killed_step_with_an_edited_script_refuses_until_accepted(installed: dic
         time.sleep(0.05)
     os.killpg(process.pid, signal.SIGKILL)
     process.wait(timeout=TIMEOUT)
+    assert kill_processes_under(workspace) == []     # each command runs in its own process group
     fix_s3(workspace)
     (run_root,) = (workspace / ".orchestrate" / "runs").iterdir()
 

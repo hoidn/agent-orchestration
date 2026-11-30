@@ -89,7 +89,11 @@ in `loop/recur`.
 parameter are called by name with positional arguments; a workflow, which can
 also be run from the command line, is called as the command line calls it,
 `(call w :input value)`; a procedure reference is a compile-time name, so it
-can be passed and bound but not stored, chosen at run time or returned.
+can be passed and bound but not stored, chosen at run time or returned. A
+prompt value and a provider are compile-time names too, and are only passed, as
+the arguments of
+`Prompt[T]` and `Provider` parameters (amended by
+[staged-workflow authoring](workflow_lisp_staged_workflow_authoring.md) §10).
 
 - *Locals do not see each other:* a `let-proc` local is called from the
   `let-proc` body, not from another local or itself; `let-proc` does not nest.
@@ -102,6 +106,8 @@ can be passed and bound but not stored, chosen at run time or returned.
 - *A bound reference is a literal or a forwarded one:* a `let*` binding of a
   reference chosen by `if`, `cond` or `match`, or returned by a procedure, is
   refused at the binding, also in a procedure that nothing calls (§6).
+- *A reference bound over a generic procedure is called where it is bound*
+  (frontend specification §7.8).
 - *A `defun`* takes no procedure parameter and is not a `proc-ref` target.
 - *No recursion:* no function or procedure may reach itself, nor may a
   workflow that the entry reaches.

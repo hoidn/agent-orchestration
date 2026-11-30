@@ -14,6 +14,7 @@ import sys
 import pytest
 
 from tests.test_cli_run_output import cli, effect_rows, env
+from tests.stand_in_kit import kill_processes_under
 
 PIPELINE = '''\
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -298,6 +299,7 @@ def kill_when_started(root: Path, markers: list[Path], arguments: list[str]) -> 
         time.sleep(0.05)
     os.killpg(process.pid, signal.SIGKILL)
     process.wait(timeout=60)
+    assert kill_processes_under(root) == []     # each command runs in its own process group
 
 
 def test_killed_parallel_items_refuse_until_accepted(tmp_path: Path) -> None:
