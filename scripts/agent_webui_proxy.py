@@ -368,6 +368,11 @@ def _ensure(key: str, name: str, model_args: list[str], cwd: str, session: Sessi
     if started.returncode != 0:
         raise RuntimeError(f"tmux could not start {key}: {started.stderr.strip()}")
     _settle(key, command)
+    if "trust this folder" in (_screen(key) or ""):
+        # Claude Code asks once about a directory it has not seen, and Enter alone answers "No, exit".
+        # The directory is the user's workspace, which this proxy made: choose the second option, yes.
+        _tmux("send-keys", "-t", f"={key}:", "Down", "Enter")
+        _settle(key, command)
 
 
 def _send(key: str, text: str) -> None:

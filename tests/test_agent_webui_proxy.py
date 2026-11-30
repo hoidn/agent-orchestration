@@ -37,6 +37,10 @@ flag = "--resume" if "--resume" in args else "--session-id"
 store = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "p" / (args[args.index(flag) + 1] + ".jsonl")
 store.parent.mkdir(parents=True, exist_ok=True)
 turns = store.read_text().count('"turn_duration"') if store.exists() else 0
+if "--trust-dialog" in args:  # like Claude Code in a new directory: Enter alone exits, Down then Enter goes on
+    print("> No, exit\n  Yes, I trust this folder", flush=True)
+    if not input():
+        sys.exit(0)
 print("fake tui ready", flush=True)
 for line in sys.stdin:
     turns += 1
@@ -218,6 +222,12 @@ def test_every_chat_of_a_user_runs_in_that_users_one_workspace(served, tmp_path)
         "fable-5_2-chat-b": str(tmp_path / "ws" / "ann_example_org"),
         "fable-5_2-chat-c": str(tmp_path / "ws" / "bob_example_org"),
     }
+
+
+def test_a_trust_dialog_at_startup_is_answered_yes_before_the_message_is_sent(served, monkeypatch):
+    base, _ = served
+    monkeypatch.setitem(proxy.CFG["cmd"], "claude-code", proxy.CFG["cmd"]["claude-code"] + " --trust-dialog")
+    assert _chat(base, "hello", "chat-a").strip() == "reply 1 to: hello"
 
 
 def test_the_model_list_is_the_four_named_models(served):
