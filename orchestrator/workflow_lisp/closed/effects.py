@@ -288,7 +288,8 @@ def _translate_provider_result(
         "k": "perform",
         "class": "provider_phased" if phased else "provider",
         "result": builder.desc(perform.metadata.type_ref, d),
-        "repeat": "rerun",
+        # An append to an outside conversation must never be sent twice (provider_call_fork_session design D3).
+        "repeat": "never" if payload.get("continue_session") is not None else "rerun",
         "provider": provider_row["provider_id"],
         **core,
     }
@@ -354,7 +355,7 @@ def _provider_effect_core(builder, perform, d, env, inputs):
         input_rows.append([name, renderer_id, builder.value(value, d, env)])
 
     policy: dict[str, Any] = {}
-    for field_name in ("model", "effort", "timeout_sec"):
+    for field_name in ("model", "effort", "timeout_sec", "fork_session", "continue_session"):
         value = payload.get(field_name)
         if value is not None:
             policy[field_name] = builder.value(value, d, env)

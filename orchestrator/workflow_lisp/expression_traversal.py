@@ -232,6 +232,7 @@ def iter_child_exprs(expr: ExprNode) -> tuple[ExprNode, ...]:
             children.append(expr.model)
         if expr.effort is not None:
             children.append(expr.effort)
+        children.extend(each for each in (expr.fork_session, expr.continue_session) if each is not None)
         if expr.context_expr is not None:
             children.append(expr.context_expr)
         return tuple(children)

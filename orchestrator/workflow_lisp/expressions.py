@@ -908,6 +908,9 @@ class ProviderResultExpr:
         default=None,
         metadata={"json_omit_if_none": True},
     )
+    # A call from an existing session by its id (provider_call_fork_session design D1): at most one of them.
+    fork_session: "ExprNode | None" = field(default=None, metadata={"json_omit_if_none": True})
+    continue_session: "ExprNode | None" = field(default=None, metadata={"json_omit_if_none": True})
     delivery: "LiteralExpr | None" = field(
         default=None,
         metadata={"json_omit_if_none": True},
@@ -4799,6 +4802,8 @@ def _elaborate_provider_result(
         ":model",
         ":effort",
         ":timeout-sec",
+        ":fork-session",
+        ":continue-session",
         ":delivery",
         ":materialization-attempts",
         ":session-artifact",
@@ -4819,6 +4824,14 @@ def _elaborate_provider_result(
             span=keyword_node.span,
             form_path=form_path,
             expansion_stack=keyword_node.expansion_stack,
+        )
+    if ":fork-session" in sections and ":continue-session" in sections:
+        _raise_error(
+            "`provider-result` takes `:fork-session` or `:continue-session`, not both",
+            code="provider_result_session_operands_exclusive",
+            span=sections[":continue-session"].span,
+            form_path=form_path,
+            expansion_stack=sections[":continue-session"].expansion_stack,
         )
     prompt_node = sections.get(":prompt")
     inputs_node = sections.get(":inputs")
@@ -5217,6 +5230,10 @@ def _elaborate_provider_result(
             if ":timeout-sec" in sections
             else None
         ),
+        **{field_name: _elaborate(sections[keyword], form_path=form_path, bound_names=bound_names,
+                                  procedure_names=procedure_names, session_state=session_state)
+           for keyword, field_name in ((":fork-session", "fork_session"), (":continue-session", "continue_session"))
+           if keyword in sections},
         delivery=(
             LiteralExpr(
                 value=delivery_value,
