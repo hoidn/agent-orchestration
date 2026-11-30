@@ -72,17 +72,8 @@ def provider_executor_for_run(workspace, run_root, *, agents_present: bool):
                             observation_manager=manager), manager
 
 
-def execute_pure_run(authority: RunAuthority, inputs: Mapping[str, Any], **kwargs: Any) -> tuple[int, Any]:
-    """Evaluate the checked table and persist its terminal outcome under its writer lock.
-
-    SIGINT, SIGTERM and SIGHUP end every running call's process group and raise `RunSignal` (a
-    `KeyboardInterrupt`) out of this function; the interrupted attempts stay pending for `resume`.
-    """
-    with signals_end_calls():
-        return _execute_pure_run(authority, inputs, **kwargs)
-
-
-def _execute_pure_run(
+@signals_end_calls()
+def execute_pure_run(
     authority: RunAuthority,
     inputs: Mapping[str, Any],
     *,
@@ -94,8 +85,12 @@ def _execute_pure_run(
     expire_host_input: bool = False,
     on_error: Callable[[Exception], None] | None = None,
 ) -> tuple[int, Any]:
-    """`confined` is a confined run-ref child's session (`run_ref.confined_session`): its
+    """Evaluate the checked table and persist its terminal outcome under its writer lock.
+
+    `confined` is a confined run-ref child's session (`run_ref.confined_session`): its
     command attempts dispatch only through the session's holder (no host route).
+    SIGINT, SIGTERM and SIGHUP end every running call's process group and raise `RunSignal` (a
+    `KeyboardInterrupt`) out of this function; the interrupted attempts stay pending for `resume`.
     """
     if not isinstance(authority, RunAuthority):
         raise TypeError("authority must be a checked RunAuthority")
