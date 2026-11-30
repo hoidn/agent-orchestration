@@ -17,6 +17,7 @@ from orchestrator.providers.pricing import load_price_table
 from orchestrator.providers.usage import run_usage
 from orchestrator.run_lock import ReservedRunRootError, run_writer_active
 from orchestrator.workflow.evaluated.attempts import map_group, map_item
+from orchestrator.workflow.evaluated.operator_messages import counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthorityError,
     load_run_authority_from_bytes, _require_retained_root,
@@ -431,7 +432,8 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
 
     Provider-class steps gain `usage` and, when there is one, the run `run.usage`, read from the attempts' `usage.json`
     (`run_usage`) and priced with `table` (default: the packaged price table); a step in flight gains `stream`, the
-    absolute path of its readable stream (`readable_stream`); the view stays memo-only.
+    absolute path of its readable stream (`readable_stream`); a provider-class step with operator message files gains
+    their counts (`_operator_message_counts`); the view stays memo-only.
     """
     table = load_price_table() if table is None else table
     run = {key: value for key, value in view.items() if key != "steps"}
@@ -446,7 +448,22 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
         step["usage"] = per_step[step["identity"]]
     if metered:     # a run without provider-class steps has no `run.usage`
         run["usage"] = {**total, "price_table": {"source": table["source"], "date": table["date"]}}
+    _operator_message_counts(run, metered, run_root)
     progress = {status: sum(row["status"] == status for row in steps)
                 for status in ("completed", "running", "failed", "pending", "skipped", "settling", "suspended", "invalidated")}
     progress["total"] = len(steps)
     return {"run": run, "progress": progress, "steps": steps}
+
+
+def _operator_message_counts(run: dict[str, Any], steps: list[dict[str, Any]], run_root: Path) -> None:
+    """O6: `operator_messages`, `[{"attempt", "offered", "offer_failed", "recorded"}]` for each attempt with message
+    files, on each provider-class step that has one, and the totals on `run`; neither key without a message file."""
+    total = Counter()
+    for step in steps:
+        found = [{"attempt": attempt, **counts(rows)}
+                 for attempt, rows in row_messages(run_root, step, run["status"]) if rows]
+        if found:
+            step["operator_messages"] = found
+            total.update({key: value for entry in found for key, value in entry.items() if key != "attempt"})
+    if total:
+        run["operator_messages"] = {key: total[key] for key in ("offered", "offer_failed", "recorded")}

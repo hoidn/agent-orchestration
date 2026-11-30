@@ -420,3 +420,92 @@ def test_command_a_killed_run_answers_call_not_running_and_its_left_message_read
     assert (code, "[call_not_running]" in err) == (1, True), err
     assert (attempt, [(row["text"], row["state"], row["reason"]) for row in rows]) == (
         1, [("left behind", "offer_failed", "call_ended")])
+
+
+# T3.4: the record (O5, O6)
+
+def _cli(kit, *arguments: str, code: int = 0) -> str:
+    process = start_cli(kit, *arguments)
+    stdout, stderr = process.communicate(timeout=120)
+    assert process.returncode == code, stderr
+    return stdout
+
+
+def _report(kit, form: str = "md"):
+    out = _cli(kit, "report", "--run-id", _run_root(kit).name, "--format", form)
+    return json.loads(out) if form == "json" else out
+
+
+@pytest.fixture
+def steered(chat_kit):
+    """Attempt 1 of `item0` offered one message, then its run was killed and a second message left behind;
+    `resume --chat` then ran attempt 2, which nobody messaged, and the run completed."""
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    assert _state(kit, _deliver(kit, "first")) == ("offered", None)
+    process.kill()
+    process.communicate(timeout=30)
+    kill_call_processes(kit)
+    _deliver(kit, "left behind")
+    (kit.control / "received-item0.jsonl").unlink()
+    kit.plan({"item0": "converse", "serial": "converse"})
+    _cli(kit, "resume", _run_root(kit).name, "--chat")
+    return kit
+
+
+def test_resume_attempt_2_receives_nothing_from_attempt_1_and_commits(steered):
+    kit = steered
+    attempt = kit.attempt_dir("item0")
+    assert (attempt.name, _received(kit)) == ("attempt-2", [(attempt / "prompt.txt").read_text()])
+    assert sorted(os.listdir(attempt / "messages")) == ["closed"]
+    assert _report(kit, "json")["run"]["status"] == "completed"
+
+
+def test_report_prints_the_counts_of_each_attempt_with_messages(steered):
+    lines = [line for line in _report(steered).splitlines() if "operator messages" in line]
+    assert lines == ["- operator messages: `1 offered, 1 offer_failed (attempt 1)`"]
+
+
+def test_report_json_carries_the_counts_per_step_and_for_the_run(steered):
+    snapshot = _report(steered, "json")
+    steps = {step["identity"]: step.get("operator_messages") for step in snapshot["steps"]}
+    item0 = _identities(steered)["item0"]
+    assert steps == {**{identity: None for identity in steps},
+                     item0: [{"attempt": 1, "offered": 1, "offer_failed": 1, "recorded": 0}]}
+    assert snapshot["run"]["operator_messages"] == {"offered": 1, "offer_failed": 1, "recorded": 0}
+
+
+def test_resume_after_invalidate_reruns_the_step_without_the_messages(chat_kit):
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    assert _state(kit, _deliver(kit, "first")) == ("offered", None)
+    kit.release("item0")
+    _stdout, stderr = process.communicate(timeout=120)
+    assert process.returncode == 0, stderr
+    (kit.control / "received-item0.jsonl").unlink()
+    kit.plan({"item0": "converse", "serial": "converse"})
+
+    _cli(kit, "invalidate", _run_root(kit).name, _identities(kit)["item0"])
+    _cli(kit, "resume", _run_root(kit).name, "--chat")
+
+    attempt = kit.attempt_dir("item0")
+    assert (attempt.name, _received(kit), sorted(os.listdir(attempt / "messages"))) == (
+        "attempt-2", [(attempt / "prompt.txt").read_text()], ["closed"])
+
+
+def test_report_of_a_row_without_message_files_is_unchanged(chat_kit):
+    """A `--chat` run nobody messaged reports as it does once its `messages/` directories are removed, which is
+    how a run recorded before operator messages reads; neither form names them."""
+    import shutil
+
+    kit = chat_kit
+    kit.plan({"item0": "converse", "serial": "converse"})
+    _cli(kit, *RUN, "--chat")
+    with_directories, json_form = _report(kit), _report(kit, "json")
+    for directory in _run_root(kit).rglob("messages"):
+        shutil.rmtree(directory)
+    assert (with_directories, "operator messages" in with_directories) == (_report(kit), False)
+    assert ("operator_messages" in json_form["run"], [step for step in json_form["steps"]
+                                                     if "operator_messages" in step]) == (False, [])
