@@ -527,13 +527,15 @@ in any case before the attempt's `committed` or `failed` row (an attempt killed 
 lack it). The directory is written partly by a process that is not the run writer: `orchestrator
 message` ([CLI](cli.md)) creates `messages/NNNN.json` atomically and exclusively, numbered from
 `0001` to at most `0100` (`{"schema_version": "operator_message.v1", "text", "by", "via", "sent_at"}`,
-mode `0600`), and refuses once `closed` exists. The run's own process offers each new file once, in
+mode `0600`; ASCII digits only; a number whose outcome file exists already is skipped), and refuses once
+`closed` exists. The run's own process offers each new file once, in
 number order, as one input line of the call, and then creates `messages/NNNN.outcome.json`
 exclusively (`{"status": "offered" or "offer_failed", "reason", "at"}`); it decides from the
 numbers it has handled, kept in memory, never from outcome files. When an `offered` outcome cannot
 be written the call is cancelled, so a steered result is never committed beside a record that
 denies it. Readers treat everything there as untrusted (the call's own agent can write it): only
-regular files of those names, never through a symlink, of at most 64 KiB, are read. The messages
+regular files of those names, never through a symlink, of at most 64 KiB, are read, and a `messages/`
+that cannot be opened (for one, its mode was changed) reads as one with no messages. The messages
 are evidence beside the attempt, like `usage.json`: they are not part of the step's input digest
 and the memo has no record of them, so `resume` reuses a committed step that was steered like any
 commit, an attempt killed before its commit is run again in a new attempt that receives none of

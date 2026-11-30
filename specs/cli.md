@@ -191,9 +191,14 @@ this locking rule does not retain workflow supervision or watchdog execution.
       nothing says it was read), `offer_failed (<reason>)` with the reason `input_closed`, `stream_unreadable`,
       `write_failed` or `call_ended`, or `recorded (the run has not answered yet)`. It exits 0 for `offered`
       and 1 otherwise.
+    - A known limit: the command checks `messages/closed` before it creates the file, so a message created
+      after the run's last look at the directory gets no outcome. The command prints `recorded` and exits 1,
+      and readers (`report`, the Chat tab) show it as `offer_failed (call_ended)` once the attempt has ended.
+      Such a message is never shown as `offered`, and no message is delivered more than once.
     - A refusal writes nothing, prints one stderr line `message: [<code>] <detail>` and exits 1:
       `unknown_run`; `call_not_running` (the run's writer does not hold the run lock, or the step is not in
-      flight); `unknown_step`; `no_open_input` (the step's attempt has no `messages/`); `input_closed` (its
+      flight); `unknown_step`; `no_open_input` (the step's attempt has no `messages/`, or one the command cannot
+      open, such as one whose mode was changed); `input_closed` (its
       `messages/closed` exists); `no_call_accepts_messages` and `several_calls_accept_messages` (which names
       every such step) without `--step`; `message_invalid` (a text or name over its limit, not UTF-8 or
       holding NUL); `too_many_messages`.
