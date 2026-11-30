@@ -263,7 +263,8 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
 def _predecessor_stdout(attempt, resolved: ResolvedTurn) -> bytes | None:
     """The committed predecessor turn's transport stdout: where the session stood when this turn resumes it (the
     native head is checked equal to that turn's position first, D1), the baseline of a session-total usage figure.
-    None for a first turn, or when the file is gone or unreadable (the usage is then unknown, never cumulative)."""
+    None for a first turn, or when the file is gone or unreadable: a Codex turn then records the thread's total as an
+    upper bound (`usage.usage_from_stdout`), never as its own figure."""
     if resolved.predecessor is None:
         return None
     run_files = attempt.authority.run_files or WorkspaceFiles(attempt.authority.run_root)

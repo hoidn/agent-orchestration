@@ -447,7 +447,7 @@ def accepted_lines(plan) -> list[str]:
 
 
 def _plan_body(plan) -> list[str]:
-    costs = dict(plan.costs)
+    costs = {identity: (cost, mark) for identity, cost, mark in plan.costs}
     return [*_plan_section("kept     ", [_id(entry) for entry in plan.kept], ""),
             *_plan_section("cancelled", [_id(entry) + _cost(costs, _id(entry)) for entry in plan.cancelled],
                            ", which run again when reached"),
@@ -462,10 +462,12 @@ def _plan_body(plan) -> list[str]:
             *(["  files that cancelled steps wrote in the workspace are not rolled back"] if plan.cancelled else [])]
 
 
-def _cost(costs: Mapping[str, float | None], identity: str) -> str:
+def _cost(costs: Mapping[str, tuple[float | None, str]], identity: str) -> str:
+    """A cancelled step's cost, marked as `report` marks it (`usage.usage_bound`)."""
     if identity not in costs:
         return ""
-    return "   (provider cost unknown)" if costs[identity] is None else f"   (provider cost USD {costs[identity]:.6g})"
+    cost, mark = costs[identity]
+    return "   (provider cost unknown)" if cost is None else f"   (provider cost USD {mark}{cost:.6g})"
 
 
 def _retried(plan) -> list[str]:

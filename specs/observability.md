@@ -236,9 +236,11 @@ derives solely from the validated `.orc` executable and `state.json`.
     - Markdown prints a step's `usage` line and a `## Usage` section with the
       run total and the table's source and date: `unknown` when no attempt
       reported, `cost_usd unknown` when nothing could be priced, a leading `≥`
-      on partial figures, a leading `≤` on upper-bound ones (neither when both)
-      with a note that they include a session's earlier history, and never `0`
-      for an unmetered step. A `model` line
+      on partial figures, a leading `≤` on upper-bound ones and `~` when both
+      (`usage.usage_bound`), the last two with a note that they include a
+      session's earlier history, and never `0` for an unmetered step. The
+      dashboard's usage figure and the edit plan's cost of a cancelled step
+      carry the same mark (and the dashboard the same note). A `model` line
       follows each `usage` line and the total: the served ids (`unknown` when
       none was reported), then `(requested ...)` when a requested id is not
       among them; no line when neither is known.

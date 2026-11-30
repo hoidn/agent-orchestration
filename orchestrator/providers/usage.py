@@ -5,7 +5,8 @@
     {"status": "reported", "source": str, "reported_cost_usd": float | None, "complete": bool, ["reason": str,]
      "rows": [{"model": str | None, "tokens": {"input", "output", "cache_read", "cache_write"}}]}
 
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`; never zero for
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed" | "baseline_above_total"}`;
+never zero for
 usage it could not read, and never raises. Sources:
 
 - Claude `--output-format stream-json`: the last `result` line's `modelUsage`, one row per model, and
@@ -32,9 +33,9 @@ fresh one reports its own (specs/providers.md, "Launches with history"): Claude'
 `modelUsage` names, with no cost (`source` `result.usage`), else the assistant-message lower bound; Codex's
 `turn.completed.usage` is the thread's, so the row is it minus the `baseline` stdout's (`source`
 `turn.completed.usage-baseline`). With no own figure (a Codex launch without a baseline, a Claude launch with
-neither `result.usage` nor message usage) the session total is recorded as an upper bound: `complete: false`,
-`reason: "includes_session_history"` (`pricing.UPPER_BOUND`), counted by the spend cap. A Codex total below its
-baseline is recorded as reported, `complete: false`, `reason: "baseline_above_total"` (unmetered under a cap).
+neither `result.usage` nor message usage, or one that ran a subagent) the session total is recorded as an upper
+bound: `complete: false`, `reason: "includes_session_history"` (`pricing.UPPER_BOUND`), counted by the spend cap.
+A Codex total below its baseline is `{"status": "unknown", "reason": "baseline_above_total"}` (unmetered).
 agy reads the launch's own steps either way.
 
 A cut final line (a killed writer) is ignored; any other undecodable line makes usage `malformed`.
@@ -157,7 +158,7 @@ def _row(model, tokens) -> dict:
 
 def _claude(events: list[dict], model: str | None, continued: bool = False, baseline: bytes | None = None) -> dict | None:
     results = [event for event in events if event.get("type") == "result" and "modelUsage" in event]
-    usage = _claude_final(results[-1], continued) if results else None
+    usage = _claude_final(results[-1], continued, events) if results else None
     if usage is not None:
         return usage
     messages = claude_message_rows(events)
@@ -184,22 +185,30 @@ def _claude_result(result: dict) -> dict:
     return _reported("result.modelUsage", rows, _cost(result))
 
 
-def _claude_final(result: dict, continued: bool) -> dict | None:
+def _claude_final(result: dict, continued: bool, events: list[dict]) -> dict | None:
     """The usage the last `result` line gives, or None when it gives none (the messages are then read)."""
     if continued:
-        return _claude_own(result)
+        return _claude_own(result, events)
     if result["modelUsage"] or _cost(result) is not None:
         return _claude_result(result)
     return None
 
 
-def _claude_own(result: dict) -> dict | None:
+def _claude_own(result: dict, events: list[dict]) -> dict | None:
     """A launch with history: `result.usage` is its own (`modelUsage` and the cost are the session's), on the one
-    model `modelUsage` names; None when it names another number of models or `result.usage` is not a dict."""
+    model that answered: the one `modelUsage` names, or else the one every assistant message of the launch names.
+    None (the messages are then read) without one such model or a dict `result.usage`. A launch that ran a subagent
+    (an event with a `parent_tool_use_id`) records the session total as an upper bound instead: whether
+    `result.usage` covers a subagent's requests is not measured."""
+    if any(event.get("parent_tool_use_id") is not None for event in events):
+        return _upper_bound(_claude_result(result))
     per_model, usage = result["modelUsage"], result.get("usage")
-    if not isinstance(per_model, dict) or len(per_model) != 1 or not isinstance(usage, dict):
+    if not isinstance(per_model, dict) or not isinstance(usage, dict):
         return None
-    (name,) = per_model
+    names = set(per_model) if len(per_model) == 1 else {row["model"] for row in claude_message_rows(events)}
+    if len(names) != 1 or not names <= set(per_model):
+        return None
+    (name,) = names
     return _reported("result.usage", [_row(name, charge_tokens("claude", usage, name))], None)
 
 
@@ -223,7 +232,7 @@ def _codex(events: list[dict], model: str | None, continued: bool = False, basel
         return _upper_bound(total)
     own = {key: usage[key] - before[key] for key in CODEX_FIELDS}
     if any(value < 0 for value in own.values()):
-        return {**total, "complete": False, "reason": "baseline_above_total"}
+        return {"status": "unknown", "reason": "baseline_above_total"}
     return _reported("turn.completed.usage-baseline", [_row(model, codex_charge_tokens(own))], None)
 
 
@@ -449,6 +458,16 @@ def _models(usages: list) -> dict:
     requested = {usage.get("requested_model") for usage in usages if isinstance(usage, dict)}
     return {"served": sorted(model for model in served if isinstance(model, str)),
             "requested": sorted(model for model in requested if isinstance(model, str))}
+
+
+HISTORY_NOTE = "includes a forked or resumed session's earlier history"
+
+
+def usage_bound(usage: dict) -> str:
+    """The mark a `summed_usage` figure is shown with: `≥ ` a lower bound, `≤ ` an upper bound (`HISTORY_NOTE`),
+    `~ ` both (some attempts under, some over), `` exact. `report`, the dashboard and the edit plan use it."""
+    return {(False, False): "", (True, False): "≥ ", (False, True): "≤ ", (True, True): "~ "}[
+        (bool(usage["partial"]), bool(usage.get("upper_bound")))]
 
 
 def _added(tokens: dict | None, rows: list[dict]) -> dict:

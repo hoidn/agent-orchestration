@@ -1207,9 +1207,9 @@ identity or program digest refers to it, and a run recorded before it existed ha
 unchanged. Like the rest of the run tree it is trusted as found: a hand-edited `usage.json` changes
 what a spend cap counts; a `usage.json` that is not a regular file reads as unmetered. It holds either
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
-(with a `reason` when `complete` is false for one of the reasons under
+(with `reason: "includes_session_history"` when it is an upper bound: see
 [launches with history](#launches-with-history))
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`, plus
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed" | "baseline_above_total"}`, plus
 `requested_model`, the call's policy model, when the call has one (a row's `model` is the model the
 stream says answered; Claude and `agy` streams name it, a Codex row repeats the requested one). Unknown usage
 is never zero, and `complete: false` marks a lower bound, not a total, except with `reason:
@@ -1287,20 +1287,25 @@ per run ([observability](observability.md#report-usage)).
   | agy | `step_update` usages are the launch's; `result.usage` too when `num_turns` is 1 | not read: the reader sums the launch's own `step_update` usages; `result.usage` is cumulative | `:fork-session` is not admitted for agy | agy has no agent turns |
 
   Per-model attribution: Claude's `modelUsage` is per model and `result.usage` is not, so a Claude
-  launch with history records `result.usage` on the one model `modelUsage` names, with no
-  `reported_cost_usd` (the cost is the session's); when `modelUsage` names more than one model, the
-  split is unknown and the launch's own assistant lines are read instead (`assistant.message.usage`,
-  `complete: false`). Codex: the launch's own figure is its `turn.completed.usage` minus a baseline,
+  launch with history records `result.usage` on the one model that answered, with no
+  `reported_cost_usd` (the cost is the session's): the one model `modelUsage` names, or, when it
+  names more (the session's earlier models), the one model every assistant message of this launch
+  names. Otherwise the split is unknown and the launch's own assistant lines are read instead
+  (`assistant.message.usage`, `complete: false`). Whether `result.usage` covers a subagent's
+  requests is not measured live, so a Claude launch with history whose stream shows a subagent (any
+  event with a non-null `parent_tool_use_id`) records the session total as an upper bound (below).
+  Codex: the launch's own figure is its `turn.completed.usage` minus a baseline,
   the `turn.completed.usage` of the launch that last ended the session. The runtime holds one only
   for an agent turn: its committed predecessor turn's `stdout.txt`, the session's position being
   checked equal to that turn's before the launch. Without an own figure (a Codex launch without a
   baseline: a fork, a predecessor whose stream is gone or has no `turn.completed`; a Claude launch
-  with neither `result.usage` nor assistant usage) the session total the CLI reported is recorded as
+  that ran a subagent, or has neither `result.usage` nor assistant usage) the session total the CLI reported is recorded as
   an upper bound: `complete: false` and `reason: "includes_session_history"`. The spend cap counts
   it (over-counting is its safe side, and the run goes on); `report` marks it (`upper_bound: true`,
-  a leading `≤`, and a note), never as the call's own cost. A Codex total with a field below its
-  baseline's is recorded as reported, `complete: false`, `reason: "baseline_above_total"`, with the
-  launch's own reported figures: unmetered under a spend cap (`spend_cap_unmetered`). The Codex
+  a leading `≤`, or `~` beside a lower bound, and a note), never as the call's own cost. A Codex
+  total with a field below its baseline's is `{"status": "unknown", "reason": "baseline_above_total"}`,
+  with no token or cost figure (it is no bound at all): unmetered under a spend cap
+  (`spend_cap_unmetered`). The Codex
   baseline rule assumes the thread total on resume continues from the predecessor's exactly; that is
   not measured.
 - `agy` and `agy_metered` calls run with the Google key and cloud-credential variables removed from
@@ -1406,7 +1411,8 @@ in a parallel-map worker, also through called helpers and by the independent che
   instead (Claude Code `2.1.332`). Project instructions travel in the copied transcript whatever the
   flag says.
 - **Metering.** Only the call's own usage is recorded, never the source session's
-  ([launches with history](#launches-with-history)): a Claude fork's `result.usage`; a Codex fork
+  ([launches with history](#launches-with-history)): a Claude fork's `result.usage` (the session
+  total as an upper bound when it ran a subagent); a Codex fork
   has no baseline, so it records the thread's total as an upper bound (`reason:
   "includes_session_history"`), which the spend cap counts. The inherited context is billed on every call, and the spend cap
   is checked before a call, not during it, so one call on a long session can overshoot the cap by

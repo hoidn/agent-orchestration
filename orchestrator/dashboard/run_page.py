@@ -20,7 +20,7 @@ from orchestrator.dashboard.effect_html import step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
-from orchestrator.observability.report import usage_bound
+from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.views import duration_text, map_groups, map_summary, report_snapshot
 
@@ -92,13 +92,17 @@ def _usage(detail) -> str:
     if not isinstance(detail.state, Mapping):
         return "unknown"
     usage = report_snapshot(detail.state, detail.row.run_root)["run"].get("usage")
-    if usage is None:
-        return "no provider calls"
+    return "no provider calls" if usage is None else usage_line(usage)
+
+
+def usage_line(usage: Mapping) -> str:
+    """One `report` usage summary as the dashboard shows it, marked as `report` marks it (`usage.usage_bound`)."""
     if usage["tokens"] is None:
         return "unknown"
     bound = usage_bound(usage)
     cost = "cost unknown" if usage["cost_usd"] is None else f"USD {usage['cost_usd']:.4g}"
-    return f"{bound}{sum(usage['tokens'].values()):,} tokens · {cost}"
+    history = f" · {HISTORY_NOTE}" if usage.get("upper_bound") else ""
+    return f"{bound}{sum(usage['tokens'].values()):,} tokens · {cost}{history}"
 
 
 def _selected(detail, ref: Optional[str]):
