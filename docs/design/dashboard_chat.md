@@ -10,9 +10,11 @@ message while it runs. A terminal in the tab (level 3) is not built by this desi
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
 (if the step already completed this would be a noop or equiv to 'activity'". Statements about
 today's code name the file and symbol they rest on. Statements about a provider CLI rest on its
-`--help`, read on this machine (`claude` 2.1.332, `codex-cli` 0.172.0, `agy` 1.5.20). What help
-does not say is under [Not Established](#not-established), and no contract assumes it. No
-provider was called. Until a tranche lands, the dashboard is read-only and a running call cannot
+`--help`, read on this machine (`claude` 2.1.332, `codex-cli` 0.172.0, `agy` 1.5.20). Statements
+about Claude's stream input rest on two captured calls of that `claude`
+([Claude Stream Input, As Captured](#claude-stream-input-as-captured)). What neither says is under
+[Not Established](#not-established), and no contract assumes it. `codex` and `agy` were not
+called. Until a tranche lands, the dashboard is read-only and a running call cannot
 be sent anything; a person follows it with `tail -f` on the path `report` prints. This page is
 not copy-safe guidance.
 
@@ -22,8 +24,8 @@ without changing them: effect identity, the memo, resume and the read model of
 and metering by default of [run visibility](run_operator_visibility.md) (V3, R1 to R3, D3, D4,
 M1); the native-session rules of [Agent Sessions](workflow_lisp_agent_sessions.md); and the
 session-id rule, the fork probes and the per-CLI fork table of
-`docs/design/provider_call_fork_session.md` ("the fork design"; it is on `main` and not yet on
-this branch, so it is named by path), to whose table A4 adds one column. Each contract that
+[Provider Calls From An Existing Session](provider_call_fork_session.md) ("the fork design"), to
+whose table A4 adds one column. Each contract that
 changes specified behavior names its spec section under [Spec Impact](#spec-impact); the spec
 edit lands with the code.
 
@@ -122,9 +124,9 @@ edit lands with the code.
   `report`, tmux, provider CLIs, shell commands, or child processes".
 - `CommandSet.tmux` exists and `CommandBuilder.build` always leaves it empty
   (`orchestrator/dashboard/commands.py`).
-- The newest run page is on branch `opvis/next`: four tabs (`TABS`,
-  `orchestrator/dashboard/run_page.py`) and a reload of a live run's page every 5 seconds
-  (`page`, `orchestrator/dashboard/file_pages.py`), which would discard text being typed.
+- The run page has four tabs (`TABS`, `orchestrator/dashboard/run_page.py`) and reloads a live
+  run's page every 5 seconds (`page`, `orchestrator/dashboard/file_pages.py`), which would
+  discard text being typed.
 
 **Records.**
 
@@ -153,23 +155,53 @@ their delivery states: `recorded`, `offered`, `offer_failed`.
 | `codex` | None in `codex exec --help`: the prompt is an argument or is "read from stdin". `codex queue --thread <id> --message <text>` queues "a message for an existing session" | *Help:* `codex resume`, `codex fork [SESSION_ID]`, `codex exec fork <SESSION_ID>` |
 | `agy` | *Help:* `--input-format stream-json` "reads one NDJSON message per line from stdin and runs a turn for each; it requires --output-format stream-json" | *Help:* `--conversation`: "Resume a previous conversation by ID". No fork |
 
-**Beyond help, for Claude only.** The installed `claude` 2.1.332 binary carries its message
-schemas as text. A byte search shows, as a hypothesis for gate G1a and not as a contract:
+### Claude Stream Input, As Captured
 
-- an input line is `{"type":"user","message":{"role":"user","content":...},"parent_tool_use_id":null}`
-  with an optional client `uuid`;
-- a re-emitted line is the same object with `isReplay: true` and `session_id`;
-- a `result` event may carry `user_message_uuids`, "Client uuids of every user message whose
-  prompt this turn consumed", including "any queued user message folded into the running turn
-  between tool rounds".
+Two calls of `claude` 2.1.332 were captured with the [G1a](#g1a-claude-stream-input-scripted)
+script: `claude -p --output-format stream-json --verbose --input-format stream-json
+--replay-user-messages`, with `--model claude-haiku-5-5 --effort low --permission-mode
+bypassPermissions --max-budget-usd 0.25`, all of which the CLI accepted under a subscription
+login. Call 1 sent one line. Call 2 sent a second line 3 seconds into a 20-second tool call of
+its first turn. Each stream line was stored with its arrival time.
+
+- **Input line.** `{"type":"user","message":{"role":"user","content":"<text>"},"parent_tool_use_id":null,"uuid":"<uuid>"}`,
+  one JSON object per line, is accepted: each call ran its turn and ended with a `result` line
+  with `"subtype":"success"` and an empty stderr.
+- **Re-emission.** Every line sent, the prompt line included, comes back as a `user` line with
+  the same `uuid`, the same `message`, `isReplay: true`, and `session_id` and `timestamp` added.
+  It comes back when a turn takes the line up, not when the line is read: the prompt line just
+  before the first reply, the second line 50 ms after the tool result. A `user` line that
+  carries a tool result has another `uuid` and no `isReplay`.
+- **Acknowledgment.** Each `result` line carries `user_message_uuids`, the uuids of the sent
+  lines its turn consumed: one in call 1, both in call 2.
+- **A line written while a tool runs joins the running turn.** Call 2 has one `result` line, with
+  `num_turns` 2, and one reply that answers both lines. The second line did not wait for a turn
+  of its own.
+- **Exit.** The process does not exit while its input is open: after its `result` line it
+  printed one more line and then nothing until its input was closed, 120 seconds later in call 1
+  and 103 in call 2. It exits with status 0 about 0.3 seconds after the close.
+- **Usage.** The `usage`, `modelUsage` and `total_cost_usd` of call 2's `result` line are the
+  sums over both model requests of its turn, the request that consumed the second line included
+  (`usage.iterations` lists the last request only).
+- **Line syntax.** A line is a JSON object whose key order is not fixed: the first key of a
+  `result` line is `duration_api_ms`, not `type`. A consumer parses each line; a match on a
+  line's first bytes misses the `result` line.
+- **Other lines.** The stream opens with `system` hook lines and a `system/init` line, 27 kB
+  before the first reply in the captures, each carrying `session_id`. A `command_lifecycle` line
+  with the sent line's uuid as `command_uuid` reports `queued` (26 ms after the second line was
+  written), `started` and `completed`; the prompt line's `completed` follows the `result` line.
+  No contract uses these lines.
 
 ### Not Established
 
-- **Claude input**, settled by [G1a](#g1a-claude-stream-input-scripted): whether the line shape
-  above is accepted; the shape of a re-emitted line; whether a line written during a turn joins
-  that turn or waits; whether the process exits at end of input; whether a later `result` line's
-  usage covers the earlier turns. The schema's optional `priority` (`now`, `next`, `later`) is not
-  established and no contract uses it.
+- **Claude input: a second `result` line in one process.** No captured call has one. Not
+  established: what happens to a line written after the last tool round of a turn (whether it
+  runs as a turn of its own, with its own `result` line), and whether a later `result` line's
+  usage covers the earlier turns. The captured `result` lines carry `result_index` 0,
+  `queued_turn_count` 0 and a `model_usage_since_last_result` equal to `modelUsage`; what these
+  read on a second `result` line is not known. I3.2 and I6 hold either way. The input schema's
+  optional `priority` (`now`, `next`, `later`), read from the binary's text, is not established
+  and no contract uses it.
 - **`agy` input** (G2): how `--print`, which takes the prompt as its value, combines with stream
   input; the line shape; exit at end of input.
 - **Codex** (G3): whether `codex queue` reaches a running `codex exec`.
@@ -199,20 +231,23 @@ invocation without `--chat`, launches as today.
 
 **I2. The prompt is the first input line.** The runtime writes the composed prompt as one user
 message with a `uuid` of its own, then keeps the pipe. `prompt.txt` holds the same bytes as
-today. The line format is pinned from G1a's capture.
+today. The line is the captured input line: one JSON object, `type` `user`, the text as
+`message.content`, `parent_tool_use_id` null, and the `uuid`.
 
 **I3. The input closes at the end of a turn and never waits without limit.**
 
 1. *No message was written.* The runtime closes the input at the first `result` event, whatever
-   else the stream shows.
+   else the stream shows. The process does not end the call by itself: it stays alive while its
+   input is open.
 2. *Messages were written.* It closes the input at a `result` event once every written line has
-   been acknowledged: the line's `uuid` is in a `result`'s `user_message_uuids`, or the line was
-   re-emitted before that `result` (G1a shows which the wire carries). If a `result` has been
-   seen and no stream event arrives for 30 seconds, it closes the input anyway; lines not
-   acknowledged keep the outcome `offered`.
-3. *After the close.* The process exits by itself, and its exit code and `result.json` decide the
-   outcome as today. If it has not exited 10 seconds after its input closed, the runtime ends its
-   process group as a timeout does and the call fails.
+   been acknowledged. A line is acknowledged when its `uuid` is in a `result`'s
+   `user_message_uuids`. A line written while a turn runs joins that turn, so one `result` can
+   acknowledge several lines. If a `result` has been seen and no stream event arrives for 30
+   seconds, it closes the input anyway; lines not acknowledged keep the outcome `offered`.
+3. *After the close.* The process exits by itself (in the captures, 0.3 seconds after the
+   close, with status 0), and its exit code and `result.json` decide the outcome as today. If it
+   has not exited 10 seconds after its input closed, the runtime ends its process group as a
+   timeout does and the call fails.
 
 **I4. A call nobody messages behaves as before.** By I3.1 it ends when its first turn ends. It
 commits the same value and leaves the same files, plus `messages/` and its `closed` marker (O2).
@@ -223,9 +258,12 @@ messages not yet written are `offer_failed`.
 **I6. The limits of a call are unchanged.** One `:timeout-sec`, when the author set one, bounds
 the whole call, operator turns included; a timeout or a signal ends the call's process tree; a
 spend cap is checked before the call. `usage.json` is read as today, from the last `result`
-line (`_claude`, `orchestrator/providers/usage.py`). Whether that line covers the operator turns
-is G1a's question: if it does not, the reader sums the stream's `result` lines, and until then a
-messaged call's usage is a lower bound (`complete: false`).
+line (`_claude`, `orchestrator/providers/usage.py`). A `result` line covers every model request
+of its turn, a message that joined the turn included, so a call whose stream has one `result`
+line reports its whole usage. A stream with more than one `result` line has not been captured
+([Not Established](#not-established)): its usage is read from the last one and is a lower bound
+(`complete: false`) until a capture shows whether that line covers the earlier ones; if it does
+not, the reader sums the stream's `result` lines.
 
 **Why not the terminal mode.** An author can already select it; nothing is missing to reach it.
 It cannot carry messages: its submit turn is offered at start, so a later message would run
@@ -476,7 +514,7 @@ provider's home directory on this machine, and is shown only in its CLI's own sh
 | Framing a user line; reading an acknowledgment | The Claude transport codec, `session_transport_claude.py` |
 | `--chat` on `run` and `resume`; the `message` command | `orchestrator/cli/main.py`, carried like `stream_output` |
 | Message files: send, scan, outcome, counts | One new module beside `attempts.py` in `orchestrator/workflow/evaluated/`, used by the launch, the command, `report` and the dashboard |
-| The tab, the reasons, the commands | `run_page.py` and `commands.py` (the `tmux` slot) on the page of `opvis/next` |
+| The tab, the reasons, the commands | `run_page.py` and `commands.py` (the `tmux` slot) |
 | Credential, POST, the frame | `orchestrator/dashboard/server.py`, `preview.py` |
 
 ## What This Makes Harder
@@ -525,9 +563,11 @@ compute `Origin` as a browser does.
 
 ## Gated Live Checks
 
-Each is provider spend on a subscription login; no API key is used. Only G1a is approved. Every
-other check needs its own approval and a ledger entry in the plan before its first call. A check
-that fails stops its tranche and returns the finding to design.
+Each is provider spend on a subscription login; no API key is used. Each needs its own approval
+and a ledger entry in the plan before its first call. A check that fails stops its tranche and
+returns the finding to design. What G1a's script showed for `claude` 2.1.332 is under
+[Claude Stream Input, As Captured](#claude-stream-input-as-captured); running it again, for
+another `claude` version, is spend like any other check.
 
 | Gate | Establishes | Model, calls, cap, credential | Needed by |
 | --- | --- | --- | --- |
@@ -537,16 +577,16 @@ that fails stops its tranche and returns the finding to design.
 | G3 | Whether `codex queue` reaches a running `codex exec` | `gpt-6-luna`, effort `low`; 2 calls; USD 0.10 priced; the Codex CLI's ChatGPT login (`codex login status` first) | Any level 2 reach for Codex |
 
 The fork checks are not this page's: they are probes P1 and P2 of the fork design's plan
-(`docs/plans/2026-11-29-provider-session-context-plan.md` on `main`, "Probe Tranche"), with A4's
+([Probe Tranche](../plans/2026-11-29-provider-session-context-plan.md#probe-tranche)), with A4's
 check that makes no model request.
 
 ### G1a: Claude Stream Input, Scripted
 
-It runs before any open-input code is written, in `bash`, in a new directory outside any
-checkout. No retry. A start that the CLI refuses for a flag, or that the vendor refuses for a
-usage limit, made no model request and is not a call; a usage limit ends the gate unanswered. If
-`--max-budget-usd` is refused, drop it and start again. Stop after call 1 if its last `result`
-line states a `total_cost_usd` above 0.25.
+It runs in `bash`, in a new directory outside any checkout. No retry. A start that the CLI
+refuses for a flag, or that the vendor refuses for a usage limit, made no model request and is
+not a call; a usage limit ends the gate unanswered. If `--max-budget-usd` is refused, drop it
+and start again. Stop after call 1 if its last `result` line states a `total_cost_usd` above
+0.25.
 
 ```sh
 cd "$(mktemp -d /tmp/chat-g1a.XXXXXX)" && claude --version > version.txt
@@ -568,7 +608,7 @@ Call 1, the unattended case: one line, and the input closed at the first `result
 ```sh
 start 1
 line 'Reply with the single word FIRST. Use no tools.' | tee sent1.jsonl >&3
-await 1 $'\t{"type":"result"' 120
+await 1 '"type":"result"' 120
 finish 1
 ```
 
@@ -580,9 +620,13 @@ start 2
 line 'Run the shell command `sleep 20` with your Bash tool, then reply with the single word FIRST. Change no files.' | tee sent2.jsonl >&3
 await 2 '"type":"tool_use"' 60; sleep 3; now > second2
 line 'Also reply with the single word SECOND. Use no tools for this.' | tee -a sent2.jsonl >&3
-await 2 $'\t{"type":"result"' 120; quiet 2 20
+await 2 '"type":"result"' 120; quiet 2 20
 finish 2
 ```
+
+`await` matches its pattern anywhere in a stream line, because a line's key order is not fixed;
+`"type":"result"` occurs only in a `result` line (a tool result is `"type":"tool_result"`, and a
+quoted occurrence inside message text is escaped).
 
 Keep the whole directory. Per call `n` it holds `sent<n>.jsonl` (the lines written),
 `out<n>.tsv` (each stream line after its arrival time), `err<n>.txt`, `exit<n>` (exit status and
@@ -598,7 +642,7 @@ time), `closed<n>` (when the input was closed), `second2` (when the second line 
 | Does the process exit at end of input, and only then? | `exit<n>` against `closed<n>`: the status, the delay, and whether the exit came before the close; `hung<n>` |
 | Is usage cumulative across turns? | Call 2: `total_cost_usd`, `usage` and `modelUsage` of each `result` line, against the `usage` of the `assistant` lines of each turn |
 
-The gate fails, and the finding returns to design before any code, if call 1 runs no turn (the
+The gate fails, and the finding returns to design, if call 1 runs no turn (the
 line shape is wrong: do not run call 2), or if a process does not exit within 30 seconds of the
 end of its input.
 
@@ -656,25 +700,23 @@ end of its input.
 Ordered. Each is mergeable alone, with its spec text and matrix row in the same change, the
 narrow selectors, the sampled suite and one end-to-end run through the public command line.
 
-1. **Level 1 (A1 to A5).** The tab, the reasons, the commands, on the page of `opvis/next`.
+1. **Level 1 (A1 to A5).** The tab, the reasons, the commands.
    - *Works without M1:* the tab and its reasons; the follow command of every live row; the
      phased attach command; the continue command of a call that ran with a transport, which
      today is a call bound to a `<name>_metered` template.
    - *Needs M1:* the continue command on plain calls of plain template names, which record no
      session id until M1 has landed.
    - *Needs the fork probes:* the continue command on agent turns (A4).
-   - The message list of A1 appears with tranche 4.
+   - The message list of A1 appears with tranche 3.
    - *Gate:* the A tests; no response differs in headers from today's.
-2. **G1a.** The scripted capture above. *Gate:* its questions answered; the captures kept as the
-   stand-in's stream.
-3. **Open input (I1 to I6).** After M1 and G1a. One argument of `plain_call`, the kept-open
-   input, the Claude line codec and close rule, `--chat`. *Gate:* the I tests with the `converse`
-   stand-in; an unattended `--chat` run equals a plain one.
-4. **Operator messages (O1 to O6).** The message module, delivery in the launch, the `message`
+2. **Open input (I1 to I6).** After M1. One argument of `plain_call`, the kept-open input, the
+   Claude line codec and close rule, `--chat`. *Gate:* the I tests with the `converse` stand-in,
+   whose stream is the captured one; an unattended `--chat` run equals a plain one.
+3. **Operator messages (O1 to O6).** The message module, delivery in the launch, the `message`
    command, the stream entry, `report`. *Gate:* the O tests through `main()`; kill and `resume`;
    then *G1b*.
-5. **The web form and the write path (B1 to B4, S1 to S9).** After tranche 4 has shown
+4. **The web form and the write path (B1 to B4, S1 to S9).** After tranche 3 has shown
    `orchestrator message` working from a terminal. *Gate:* the B and S tests against a real
    server; the check by hand in a browser; an independent security review of the diff.
-6. **`agy` and Codex reach.** `agy` open input after *G2*; a Codex route only if *G3* shows one.
+5. **`agy` and Codex reach.** `agy` open input after *G2*; a Codex route only if *G3* shows one.
    Each returns to this page for its contract lines first.
