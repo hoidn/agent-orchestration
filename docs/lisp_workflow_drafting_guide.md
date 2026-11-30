@@ -3341,7 +3341,7 @@ What to rely on:
 - **Invalidate.** `invalidate` cancels the whole journal suffix from its
   anchor, across items; a committed run-reference suffix refuses.
 - **Spend cap.** Under `--max-cost-usd` each provider step needs a
-  `<name>_metered` template and a priced model
+  metered template (a built-in name, not `<name>_plain`) and a priced model
   ([metered templates](../specs/providers.md#metered-templates-and-usage));
   every item is checked before it starts, so a batch overshoots the cap by at
   most the metered calls already running.

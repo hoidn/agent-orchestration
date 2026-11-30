@@ -183,16 +183,18 @@ a run and does not continue it. Finish it with the release tagged `v0.2.1`
 
 ## Tokens And Cost Of A Run
 
-To record what a run costs, bind its provider steps to metered templates in
-the provider manifest and, to stop a run before it overspends, give `run` or
-`resume` a cap:
+Every provider call bound to a built-in `claude*`, `codex*` or `agy` template
+records its usage: the name launches the template's metered command. To stop a
+run before it overspends, give `run` or `resume` a cap:
 
 ```bash
-# providers.json, beside the source: {"providers.review": "claude_metered"}
+# providers.json, beside the source: {"providers.review": "claude"}
 orchestrator run review.orc --max-cost-usd 2
 ```
 
-Under a cap, a provider step is refused before it starts
+`<name>_plain` (`claude_plain`, `codex_plain`, ...) launches the unmetered
+command instead: the console shows only the CLI's final message and the call
+records no usage. Under a cap, a provider step is refused before it starts
 (`spend_cap_unmetered`, with the cause and its fix) when its template is not
 a metered one, its `:model` is an alias or missing rather than a priced model
 id, or it is a phased step or a run reference. The cap is checked before each
@@ -203,12 +205,15 @@ call, so one running call can pass it; it is not stored with the run. Rules:
 `orchestrator report --run-id <run_id>` shows, for each provider step, the
 tokens its attempts reported and their list-price cost, and a `## Usage`
 section with the run total and the price table's source and date
-(`--format json`: each provider step's `usage` and `run.usage`). Only steps
-bound to a `<name>_metered` template report tokens
-([metered templates](../specs/providers.md#metered-templates-and-usage)); any
-other provider step shows `unknown`, never `0`. A total marked `≥` is a lower
-bound: some attempt reported nothing (a plain template, an attempt killed
-before it finished, or a run recorded before metering), only part of its
+(`--format json`: each provider step's `usage` and `run.usage`), and a
+`model` line naming the model that answered, with `(requested ...)` when the
+call asked for another. Steps bound to a built-in name or its
+`<name>_metered` twin report tokens
+([metered templates](../specs/providers.md#metered-templates-and-usage)); a
+`<name>_plain`, `gemini`, OMP or phased step shows `unknown`, never `0`. A
+total marked `≥` is a lower bound: some attempt reported nothing (a
+`<name>_plain` template, an attempt killed before it finished, or an attempt
+recorded without metering), only part of its
 usage, or used a model the price table has no rates for (its tokens are
 shown, its cost is left out of the total). `--price-table PATH` prices the
 same usage with another table. The cost is a list-price equivalent at the

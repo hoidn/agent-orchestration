@@ -195,7 +195,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     its latest class, so a cut refunds nothing:
     `{"tokens": {"input", "output", "cache_read", "cache_write"} | null,
     "cost_usd": float | null, "attempts": n, "unknown_attempts": k,
-    "partial": bool}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
+    "partial": bool, "models": {"served": [...], "requested": [...]}}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
     provider-class step has no `run.usage` key and its markdown no `## Usage`
     section.
     - Unknown attempts: an attempt whose `usage.json` is absent (killed before
@@ -220,10 +220,16 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `partial` is true when the figures are a lower bound: some attempt is
       unknown, unpriced, priced from `reported_cost_usd` alone, or its usage
       is `complete: false`.
+    - `models` lists, sorted, the model ids the attempts' reported rows name
+      (`served`; a Codex row names the requested model, since its stream does
+      not name one) and the attempts' `requested_model` values (`requested`).
     - Markdown prints a step's `usage` line and a `## Usage` section with the
       run total and the table's source and date: `unknown` when no attempt
       reported, `cost_usd unknown` when nothing could be priced, a leading `≥`
-      on partial figures, and never `0` for an unmetered step.
+      on partial figures, and never `0` for an unmetered step. A `model` line
+      follows each `usage` line and the total: the served ids (`unknown` when
+      none was reported), then `(requested ...)` when a requested id is not
+      among them; no line when neither is known.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
   - The executor-session accounting fields (`run.active_runtime_ms` and its

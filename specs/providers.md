@@ -1180,9 +1180,13 @@ steps:
 | codex | `codex exec --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort}` (prompt via stdin) | stdin | Reads prompt from stdin; `${PROMPT}` must not appear in template. Built-in defaults are `model: gpt-5.5`, `reasoning_effort: high` (can be overridden in workflow/defaults/provider_params). Use only for trusted workflow workspaces because it disables Codex's own approval and sandbox layer. |
 | claude_unrestricted_workspace | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt via stdin) | stdin | Session-capable (`claude_stream_json_stdout`); used by agent sessions at 2.38. |
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
-| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. |
 
 ## Metered templates and usage
+
+The command rows above are template data. A built-in `claude*`/`codex*`/`agy` name is launched through its
+metered command (next section); `<name>_plain` launches the row's command as written.
 
 Every evaluated provider, agent-turn and phased attempt writes `usage.json` beside its `stdout.txt`
 in `effects/<sha>/attempt-<n>/`, failed attempts included, with two exceptions: an attempt whose
@@ -1193,22 +1197,30 @@ identity or program digest refers to it, and a run recorded before it existed ha
 unchanged. Like the rest of the run tree it is trusted as found: a hand-edited `usage.json` changes
 what a spend cap counts; a `usage.json` that is not a regular file reads as unmetered. It holds either
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`. Unknown usage
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`, plus
+`requested_model`, the call's policy model, when the call has one (a row's `model` is the model the
+stream says answered; Claude and `agy` streams name it, a Codex row repeats the requested one). Unknown usage
 is never zero, and `complete: false` marks a lower bound, not a total. `report` sums these files per step and
 per run ([observability](observability.md#report-usage)).
 
-- Opt-in. Built-in plain templates (`claude`, `codex`, ... and `gemini`) print plain text and record
-  `unknown` / `no_transport`, as do OMP and phased providers. A workflow meters a provider step by
-  binding its provider extern to the metered template, e.g. `{"providers.review": "claude_metered"}`
-  in the `--provider-externs-file` manifest. Each `<name>_metered` is `<name>` with its CLI's
-  structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
+- By default. A provider call without a session that names a built-in plain `claude*`, `codex*` or
+  `agy` template is launched through its built-in `<name>_metered` twin
+  (`ProviderRegistry.plain_call`), so it records usage; the same resolution decides the spend cap's
+  meterability check and the transport usage is read with. Each `<name>_metered` is `<name>` with its
+  CLI's structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
   `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`); defaults, input mode and call-policy
-  bindings are unchanged. Agent-turn
-  attempts already use a transport and record usage from it.
+  bindings are unchanged, and binding a step to `<name>_metered` explicitly launches the same command.
+  Agent-turn attempts already use a transport and record usage from it.
+- Only built-ins are redirected: a template registered under a built-in's name is launched as
+  registered. Template data does not change, so program digests and agent-session pins do not; a run
+  recorded under plain templates resumes unchanged, and its new attempts are metered.
+- `<name>_plain` is the explicit unmetered call, e.g. `{"providers.review": "claude_plain"}` in the
+  `--provider-externs-file` manifest: it prints plain text and records `unknown` / `no_transport`, as
+  do `gemini`, OMP and phased providers, and a spend cap refuses it as `template_unmetered`.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
   (`Tool started: <name> — <summary>`, then its status; see [observability](observability.md)), never
-  the transport lines; a plain template shows only the CLI's final message. The same text and lines
+  the transport lines; a `<name>_plain` template shows only the CLI's final message. The same text and lines
   are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
   whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.
 - Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to

@@ -483,7 +483,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   or run-reference effect (an agent turn: where a new attempt would be
   allocated, so a completed pending turn is still recovered), the run stops
   with `spend_cap_unmetered` when that call cannot be metered: its template
-  reports no usage (a built-in plain template; bind `<name>_metered`), it is a
+  reports no usage (a `<name>_plain` or workflow-registered template; bind the built-in name), it is a
   phased provider step, its model (the step's `:model` or the template
   default) has no complete rates in the packaged price table, or it is a run
   reference, whose child run is not capped. Otherwise the run sums the spend
