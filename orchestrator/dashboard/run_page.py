@@ -7,7 +7,8 @@ selected step's panel with five tabs; a running or settling run's page reloads e
 holds the summary and its refusal line only. Every value shown is escaped; every file link is a
 `FileReferenceResolver` reference rendered through `file_href`; the panel reads the selected row's linked attempt
 files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files; the Chat tab also
-reads what `chat_state` reads (design A5). Nothing else.
+reads what `chat_state` reads (design A5). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
+with a continue command links to the browser terminal (design dashboard_chat X10).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from orchestrator.dashboard.effect_html import step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
+from orchestrator.dashboard.terminal import session_name
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.views import IN_FLIGHT, duration_text, map_groups, map_summary, report_snapshot
@@ -34,7 +36,9 @@ _ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": 
           "waiting": "○"}
 
 
-def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab: Optional[str] = None) -> str:
+def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab: Optional[str] = None,
+             terminal=None) -> str:
+    """The run page; `terminal` is the dashboard's `Terminal` under `--terminal`, else None."""
     row = detail.row
     crumbs = (workflow_name(row),)
     lines = _summary(detail, now)
@@ -47,7 +51,7 @@ def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab
     selected = _selected(detail, step)
     tab = tab if tab in TABS else "activity"
     lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab),
-                  *_panel(detail, selected, tab), "</div>"])
+                  *_panel(detail, selected, tab, terminal), "</div>"])
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
         lines.extend(_programs_section(detail.state["programs"]))
     lines.extend(_values_section(detail))
@@ -197,7 +201,7 @@ def _commands_block(commands) -> list[str]:
             *([] if shown else ["<p>Commands unavailable for this run.</p>"]), "</div>"]
 
 
-def _panel(detail, step, tab: str) -> list[str]:
+def _panel(detail, step, tab: str, terminal=None) -> list[str]:
     """D3: the selected row's label and identity, the five tabs as links, the selected tab and the row's files."""
     if step is None:
         return []
@@ -205,11 +209,12 @@ def _panel(detail, step, tab: str) -> list[str]:
     current = {name: ' aria-current="page"' if name == tab else "" for name in TABS}
     links = "".join(f'<a href="{_select_href(row, step.ref, name)}"{current[name]}>{name.capitalize()}</a>' for name in TABS)
     files = ["<h3>Files</h3>", *file_links(row, step.file_refs)] if step.file_refs else []
+    content = _chat(detail, step, terminal) if tab == "chat" else _TAB_CONTENT[tab](detail, step)
     return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
             f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
             '<div class="body">',
             f'<nav class="tabs" aria-label="Step output">{links}<span class="note">Unmasked provider output</span></nav>',
-            '<div class="content">', *_TAB_CONTENT[tab](detail, step), "</div></div>", *files, "</section>"]
+            '<div class="content">', *content, "</div></div>", *files, "</section>"]
 
 
 def _activity(detail, step) -> list[str]:
@@ -246,17 +251,44 @@ def _errors(detail, step) -> list[str]:
     return lines or ["<p>No errors.</p>"]
 
 
-def _chat(detail, step) -> list[str]:
+def _chat(detail, step, terminal=None) -> list[str]:
     """A1: the state line with its reason (A2), the readable stream as Activity shows it, then the commands (A3, A4),
-    each with its notes."""
+    each with its notes; before them the terminal's link and its line (X10)."""
     row = detail.row
     reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
                                   live=step.status in IN_FLIGHT)
-    state = (f'<p class="state" data-reason="{e(reason)}">{e(CHAT_REASONS[reason])}</p>' if reason
+    linked, sentence = _terminal_lines(row, step, reason, commands, terminal)
+    state = (f'<p class="state" data-reason="{e(reason)}">{e(sentence or CHAT_REASONS[reason])}</p>' if reason
              else '<p class="state">This call accepts messages.</p>')
     shown = [line for command in commands for line in
              (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
-    return [state, *_activity(detail, step), '<div role="group" aria-label="Chat commands">', *shown, "</div>"]
+    return [state, *_activity(detail, step), '<div role="group" aria-label="Chat commands">', *linked, *shown,
+            "</div>"]
+
+
+_LINKED = ("This call has ended; continue its conversation in a browser terminal with the link below, or in your own "
+           "terminal with the command.")
+
+
+def _terminal_lines(row, step, reason, commands, terminal) -> tuple[list[str], Optional[str]]:
+    """X10: for an ended row with a continue command under a running terminal, the link (a plain anchor that opens a
+    new browser tab) and the line on how to leave, with the state sentence that names both ways; when `ttyd` has
+    ended, the line that says so. Nothing without a terminal, for another row, or for a run directory name outside
+    the link's pattern."""
+    if terminal is None or reason != "call_ended":
+        return [], None
+    if not terminal.alive():
+        return ['<p class="terminal" data-terminal="stopped">The browser terminal has stopped; restart the dashboard '
+                'with --terminal to open it again.</p>'], None
+    href = terminal.link(row.workspace_id, row.run_dir_id, step.ref)
+    if href is None:
+        return [], None
+    name = session_name(row.workspace_root, row.run_dir_id, step.ref, commands[0].argv)
+    return [f'<p><a href="{e(href)}" target="_blank" rel="noopener noreferrer">Open this conversation in a browser '
+            "terminal</a></p>",
+            f'<p class="leave" data-session="{e(name)}">It runs in the tmux session <code>{e(name)}</code>: closing '
+            "the browser tab, or Ctrl-b d, keeps it; quitting the CLI ends it, and the link then asks before it "
+            "starts a new one.</p>"], _LINKED
 
 
 _TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors, "chat": _chat}

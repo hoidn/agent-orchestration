@@ -22,7 +22,7 @@ from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests.dashboard_html import chat
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 from tests.test_dashboard_chat_tab import (BYPASS, CLAUDE_ID, CLAUDE_STREAM, _names, _tab, ended,  # noqa: F401
-                                           live)
+                                           live, phased_live)
 from tests.test_workflow_evaluated_dashboard_previews import _agent_turn_run
 from tests.workflow_evaluated_phased_helpers import (public_case, public_cli, public_phased_cleanup,  # noqa: F401
                                                      public_run_root)
@@ -1001,3 +1001,139 @@ def test_stop_ends_ttyd_and_closes_its_port_on_every_way_the_dashboard_ends(dash
     gone = _until(lambda: _gone(call["pid"]) and _port_closed(port), "the stand-in's end", 10)
     printed = all(command in dashboard.stdout() for command in ("tmux -L orc-chat ls", "tmux -L orc-chat kill-server"))
     assert (gone, printed) == (True, signal_name == "SIGINT")
+
+
+# T6.5: the Chat tab's link and its line (X7, X10), through `DashboardApp.handle`
+
+LINK = re.compile(r'<a href="([^"]*)"([^>]*)>')
+
+
+def _app(workspace: Path, started=None):
+    from orchestrator.dashboard.scanner import RunScanner
+    from orchestrator.dashboard.server import DashboardApp
+    return DashboardApp(RunScanner([workspace]), now="2026-12-01T00:00:00Z", terminal=started)
+
+
+def _running(alive: bool = True):
+    return terminal.Terminal(4321, PATH, lambda: alive)
+
+
+def _chat_group(body: str) -> str:
+    return body.split('aria-label="Chat commands">', 1)[1].split("</div>", 1)[0]
+
+
+def _chat_page(workspace: Path, run_root: Path, identity: str, started) -> str:
+    response = _app(workspace, started).handle("GET", f"/runs/w0/{run_root.name}?step={quote(identity, safe='')}&tab=chat")
+    assert response.status == 200
+    return response.body.decode()
+
+
+def _terminal_facts(body: str) -> dict:
+    """The links of the Chat commands group (href, attributes), the session its leave line names, and whether it says
+    that the terminal has stopped."""
+    import html
+    group = _chat_group(body)
+    return {"links": [(html.unescape(href), attributes) for href, attributes in LINK.findall(group)],
+            "sessions": re.findall(r'data-session="([^"]*)"', group),
+            "stopped": 'data-terminal="stopped"' in group,
+            "link_first": group.find("<a ") < group.find("<pre>") if "<a " in group else None}
+
+
+@pytest.mark.parametrize("name", ["item0", "item1", "item2"])
+def test_tab_of_an_ended_call_links_its_terminal_before_the_command(ended, name):
+    kit, run_root = ended
+    identity = _names(run_root)[name]
+    with_terminal = _chat_page(kit.ws, run_root, identity, _running())
+    facts = _terminal_facts(with_terminal)
+    (href, attributes), = facts["links"]
+    rel = re.search(r'rel="([^"]*)"', attributes)[1].split()
+    (command,) = chat(with_terminal)["commands"]
+    session = terminal.session_name(kit.ws.resolve(), run_root.name, identity, command[3:])
+    assert (href, 'target="_blank"' in attributes, {"noopener", "noreferrer"} <= set(rel), facts["link_first"],
+            facts["sessions"]) == (terminal.link(4321, PATH, "w0", run_root.name, identity), True, True, True, [session])
+
+
+@pytest.mark.parametrize("name", ["item0", "item1", "item2"])
+def test_tab_with_a_terminal_keeps_the_command_text_and_agy_s_note(ended, name):
+    kit, run_root = ended
+    identity = _names(run_root)[name]
+    pages = [chat(_chat_page(kit.ws, run_root, identity, started)) for started in (None, _running())]
+    assert pages[0] == pages[1]
+
+
+def test_tab_with_a_link_changes_the_ended_row_s_state_sentence_and_keeps_its_reason(ended):
+    kit, run_root = ended
+    identity = _names(run_root)["item0"]
+    states = [re.search(r'<p class="state"[^>]*>(.*?)</p>', _chat_page(kit.ws, run_root, identity, started))[0]
+              for started in (None, _running())]
+    assert (states[0] != states[1], [re.findall(r'data-reason="([^"]*)"', state) for state in states]) == (
+        True, [["call_ended"], ["call_ended"]])
+
+
+@pytest.mark.parametrize("name", ["item3", "item4", "item5", "item6", "item7", "serial"])
+def test_tab_of_a_row_without_a_continue_command_has_no_link(ended, name):
+    kit, run_root = ended
+    facts = _terminal_facts(_chat_page(kit.ws, run_root, _names(run_root)[name], _running()))
+    assert (facts["links"], facts["sessions"], facts["stopped"]) == ([], [], False)
+
+
+def test_tab_of_a_live_phased_row_keeps_its_attach_line_and_has_no_link(phased_live):
+    root, run_root, identity = phased_live
+    body = _chat_page(root, run_root, identity, _running())
+    assert (_terminal_facts(body)["links"], chat(body)["commands"][-1][:2], chat(body)["reasons"]) == (
+        [], ["tmux", "-S"], ["phased"])
+
+
+def test_tab_of_a_run_directory_outside_the_pattern_has_no_link_and_keeps_the_command(ended):
+    """A run directory renamed outside the pattern is no longer a readable run, so the case is built on the run's
+    real read model with only the row's directory name changed, and rendered by `run_page`."""
+    from dataclasses import replace
+    from datetime import datetime, timezone
+    from orchestrator.dashboard.commands import CommandBuilder
+    from orchestrator.dashboard.projection import RunProjector
+    from orchestrator.dashboard.run_page import run_page
+    from orchestrator.dashboard.scanner import RunScanner
+    kit, run_root = ended
+    identity = _names(run_root)["item0"]
+    (run,) = RunScanner([kit.ws]).scan().runs
+    detail = RunProjector().project_detail(run)
+    detail = replace(detail, row=replace(detail.row, run_dir_id="run x"))
+    body = run_page(detail, CommandBuilder().build(run), now=datetime.now(timezone.utc), step=identity, tab="chat",
+                    terminal=_running())
+    assert (_terminal_facts(body)["links"], [command[3] for command in chat(body)["commands"]]) == ([], ["claude"])
+
+
+def test_tab_after_ttyd_has_ended_shows_no_link_and_says_the_terminal_stopped(ended):
+    kit, run_root = ended
+    facts = _terminal_facts(_chat_page(kit.ws, run_root, _names(run_root)["item0"], _running(alive=False)))
+    assert (facts["links"], facts["sessions"], facts["stopped"]) == ([], [], True)
+
+
+def _every_route(workspace: Path, run_root: Path) -> list[str]:
+    routes = ["/", "/runs", f"/runs/w0/{run_root.name}", f"/runs/w0/{run_root.name}/state"]
+    for identity in load_evaluated_view(run_root)["steps"]:
+        routes += [f"/runs/w0/{run_root.name}?step={quote(identity, safe='')}&tab={tab}"
+                   for tab in ("activity", "prompt", "result", "errors", "chat")]
+        routes.append(f"/runs/w0/{run_root.name}/steps/{quote(identity, safe='')}")
+    return routes
+
+
+def test_tab_a_terminal_changes_only_the_chat_tab_of_rows_with_a_continue_command(ended):
+    kit, run_root = ended
+    plain, linked = _app(kit.ws), _app(kit.ws, _running())
+    changed = [route for route in _every_route(kit.ws, run_root)
+               if plain.handle("GET", route).body != linked.handle("GET", route).body]
+    expected = [f"/runs/w0/{run_root.name}?step={quote(_names(run_root)[name], safe='')}&tab=chat"
+                for name in ("item0", "item1", "item2")]
+    assert sorted(changed) == sorted(expected)
+
+
+def test_tab_posture_with_a_terminal_headers_are_unchanged_no_script_form_or_frame_and_post_is_405(ended):
+    kit, run_root = ended
+    plain, linked = _app(kit.ws), _app(kit.ws, _running())
+    routes = _every_route(kit.ws, run_root)
+    responses = [(plain.handle("GET", route), linked.handle("GET", route)) for route in routes]
+    tags = [tag for _, response in responses for tag in ("<script", "<form", "<iframe")
+            if tag in response.body.decode().lower()]
+    assert ([route for route, (a, b) in zip(routes, responses) if (a.status, a.headers) != (b.status, b.headers)],
+            tags, linked.handle("POST", routes[2]).status) == ([], [], 405)

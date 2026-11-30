@@ -76,7 +76,8 @@ class DashboardApp:
         if not rest:
             commands = CommandBuilder().build(self._run_record_for_detail(detail))
             step = query.get("step", [None])[0]     # parse_qs has decoded it once; an identity may hold `%`
-            return html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab")))
+            return html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab"),
+                                          terminal=self.terminal))
         if detail.row.display_status == "retired":
             return error_response(404, detail.row.failure_summary)
         if rest == ["state"]:

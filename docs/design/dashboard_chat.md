@@ -8,8 +8,11 @@ continued conversation, which level 1 gives as a command; a live call still has 
 ([its section](#level-3-a-terminal-in-the-browser)).
 
 **Status.** `Partially implemented`: level 1 (the Chat tab with its one reason and the commands
-to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the open
-input, operator messages, the message box and the browser terminal are designed, not built. The
+to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
+browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
+[`specs/security.md`](../../specs/security.md), tested with stand-ins and with the real tmux and
+`ttyd`, and awaits its attack review and its check in a browser (plan T6.6, T6.7); the open
+input, operator messages and the message box are designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
@@ -140,6 +143,14 @@ edit lands with the code.
   level 1 of this design: one reason and the commands to copy, and it sends nothing. The page reloads a live
   run's page every 5 seconds (`page`, `orchestrator/dashboard/file_pages.py`), which would
   discard text being typed.
+- Level 3 is built: `dashboard --terminal` starts `ttyd` beside the server and ends it
+  (`start`, `stop`, `orchestrator/dashboard/terminal.py`; `serve_dashboard`), the Chat tab of an
+  ended call with a continue command links to it (`_terminal_lines`, `run_page.py`), and the same
+  module is the wrapper `ttyd` runs (`main`). Without the flag no page differs. On tmux 3.4, a
+  command that exits 0 under `remain-on-exit failed` often leaves its pane dead with no exit
+  status and its process unreaped, so its session stays instead of ending (X6); measured with a
+  stand-in CLI while a client is attached, and in about one trial in four with none
+  (`tests/test_dashboard_terminal.py`, the test of that rule, marked as an expected failure).
 
 **Records.**
 
