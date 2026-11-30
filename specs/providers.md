@@ -1197,8 +1197,10 @@ per run ([observability](observability.md#report-usage)).
   attempts already use a transport and record usage from it.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
-  (`Tool started: <name>`), never the transport lines; a plain template shows only the CLI's final
-  message. A missing-result diagnostic quotes the decoded assistant text.
+  (`Tool started: <name> — <summary>`, then its status; see [observability](observability.md)), never
+  the transport lines; a plain template shows only the CLI's final message. The same text and lines
+  are appended to the attempt's `activity.txt`, each tool line on a line of its own, with or without
+  `--quiet`. A missing-result diagnostic quotes the decoded assistant text.
 - Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to
   decode, a failed turn marker) never fails a metered call that exited 0 and wrote its result; its
   usage is `malformed`. The exit code and the result file decide.

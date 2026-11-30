@@ -23,14 +23,34 @@
     and teardown failures are best-effort observability failures and cannot
     change provider transport, timeout, metadata, bundle, or result semantics.
   - Session-aware panes mirror normalized assistant text, never raw session
-    JSONL. Claude and Codex session transports additionally display bounded
-    tool-activity notices (tool name/kind and started, completed or error status)
-    as events arrive. The same notices appear on the parent console when
-    `--stream-output` is enabled. Raw arguments, command bodies, tool results
-    and thinking/reasoning payloads are omitted. Notices use the same session
-    identity eligibility and terminal sanitization as assistant text; an
-    unknown/malformed activity payload or display callback failure does not
-    change transport validation. Activity is separate from normalized assistant
+    JSONL. Claude, Codex and `agy` transports additionally display bounded
+    tool-activity notices as events arrive: `Tool started: <tool> — <summary>`
+    when the call starts, then `Tool completed: <tool>` (`failed` on an error
+    status; Codex also `finished` without one). The summary is one line naming
+    what the call works on: the first non-empty string argument under
+    `command`, `commandline`, `cmd`, `file_path`, `filepath`, `path`,
+    `pattern`, `query`, `url` or `description` (keys compared
+    case-insensitively, in that order), else the first non-empty string
+    argument, with newlines, tabs and control characters escaped as for the
+    terminal and cut to 120 characters; it is omitted when the call offers no
+    string argument. Tool results, update bodies, full command bodies beyond
+    the cut and thinking/reasoning payloads are omitted. The summary
+    supersedes, by owner decision of 2026-11-29 (design
+    [run visibility](../docs/design/run_operator_visibility.md#live-output),
+    V3), the omission of arguments this contract had; a summary can carry a
+    secret, so the stream is labelled as unmasked provider output wherever
+    the dashboard links it. The same text and notices appear on the parent
+    console unless `--quiet` is given (labelled per item inside a parallel
+    map, see [the CLI contract](cli.md)), and in the attempt's `activity.txt`
+    for every provider call and agent turn whose stdout is a Claude, Codex or
+    `agy` transport, whether or not the console is quiet: the readable stream
+    of the call ([state](state.md#attempt-directories)). A call with a
+    plain-text stdout has no second file: its `stdout.txt` is its readable
+    stream. OMP calls, phased providers and confined run-reference leaves have
+    no `activity.txt`. Notices use the same session identity eligibility and
+    terminal sanitization as assistant text; an unknown/malformed activity
+    payload or display callback failure does not change transport
+    validation. Activity is separate from normalized assistant
     stdout and never enters a workflow result. Pane bytes and transcripts remain
     display evidence; parsers and result validation continue to consume the
     authoritative provider transport and declared output bundle.
@@ -111,8 +131,8 @@ derives solely from the validated `.orc` executable and `state.json`.
     the dashboard's Programs section) and each row's `program`. The view reads nothing under
     `effects/`; `report` additionally reads only `attempt-<n>/usage.json` of
     provider-class steps, or of the attempts a row's `metered_attempts` lists
-    ([usage](#report-usage)), never a recipe, prompt,
-    stdout or result file. A run directory with a
+    ([usage](#report-usage)), and whether a row in flight has an
+    `activity.txt`, never a recipe, prompt, stdout or result file. A run directory with a
     `state.json` entry and no evaluated authority was written by the retired
     runtime; both refuse it with `workflow_execution_profile_retired` and the
     git tag `archive/retired-run-readers-2026-11-11` that keeps the old readers (see
@@ -121,7 +141,9 @@ derives solely from the validated `.orc` executable and `state.json`.
   - <a id="report-markdown"></a>`report` markdown prints the inputs as fenced
     JSON; an `## In Flight` section lists every step running, settling or
     suspended, in start order, each with its number in `## Steps`, label,
-    elapsed time so far and attempt; `## Steps` has one count line per
+    elapsed time so far, attempt and the path of its readable stream
+    (after the word `stream`, in backticks: its `activity.txt`, else its
+    `stdout.txt`); `## Steps` has one count line per
     parallel map (`map <name> over <binder>: <n> items — <count> <status>,
     ...`), then one table row per effect (number, label, status, duration or
     elapsed time, produced files), then each effect's details, which carry
