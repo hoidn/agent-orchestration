@@ -222,10 +222,12 @@ its first turn. Each stream line was stored with its arrival time.
   (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`, `claude` 2.1.327) has three `result` lines, with `result_index` 0, 1 and 2, from
   turns the session started on its own, and each later line's `modelUsage` and `total_cost_usd`
   are running totals (output tokens 10,922, 11,113, 11,204; cost USD 0.0305, 0.0314, 0.0323),
-  while `model_usage_since_last_result` holds the increment. Not established: what happens to a
-  line written after the last tool round of a turn (whether it runs as a turn of its own, with
-  its own `result` line), and whether the totals also accumulate across turns started by input
-  lines in stream-input mode; gate G1b checks it. I3.2 and I6 hold either way. The input schema's
+  while `model_usage_since_last_result` holds the increment. Established with `claude` 2.1.332
+  through `run --chat` (gate G1b): a line written mid-turn joins the running turn, and the stream
+  then has one `result` line that acknowledges both lines and whose usage covers the whole call.
+  Not established: what a line written after a `result` line does (whether it runs as a turn of
+  its own, with a second `result` line), and whether the totals then accumulate across it. I3.2
+  and I6 hold either way. The input schema's
   optional `priority` (`now`, `next`, `later`), read from the binary's text, is not established
   and no contract uses it.
 - **`agy` input** (G2): how `--print`, which takes the prompt as its value, combines with stream
@@ -310,9 +312,10 @@ line reports its whole usage. A stream with more than one `result` line reports 
 usage, complete, as the reader does for any Claude stream: in a recorded one-shot call with three
 `result` lines each later line's `modelUsage` and `total_cost_usd` are running totals over the
 call (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`, pinned by
-`tests/experiments/test_seed_set_real_cli.py`). That the totals also run across turns started by
-input lines is not established ([Not Established](#not-established)); G1b checks it, and if it
-fails the reader is revised then.
+`tests/experiments/test_seed_set_real_cli.py`). A message written mid-turn joins the running
+turn, whose one `result` line covers the whole call (gate G1b). That the totals also run across a
+turn started by a line written after a `result` line is not established
+([Not Established](#not-established)); if they do not, the reader is revised then.
 
 **Why not the terminal mode.** An author can already select it; nothing is missing to reach it.
 It cannot carry messages: its submit turn is offered at start, so a later message would run
@@ -999,7 +1002,7 @@ another `claude` version, is spend like any other check.
 | Gate | Establishes | Model, calls, cap, credential | Needed by |
 | --- | --- | --- | --- |
 | G1a | Claude stream input, by a direct scripted call (below) | `claude-haiku-5-5`, effort `low`; 2 calls; USD 0.50 priced; the owner's Claude subscription login | Any open-input code (I1 to I6) |
-| G1b | The same through `orchestrator run --chat` and `orchestrator message` | `claude-haiku-5-5`, effort `low`; 2 calls, one more on an infrastructure failure; USD 0.50 priced; the Claude subscription login | Calling I and O `Implemented` for Claude |
+| G1b | The same through `orchestrator run --chat` and `orchestrator message`. **Run, passed** (2026-11-30): 3 calls, the third the one allowed for an infrastructure failure, USD 0.018 priced ([ledger](../plans/2026-11-29-dashboard-chat-plan.md#ledger)) | `claude-haiku-5-5`, effort `low`; 2 calls, one more on an infrastructure failure; USD 0.50 priced; the Claude subscription login | Calling I and O `Implemented` for Claude |
 | G2 | `agy` stream input: how print mode takes the first prompt, the line shape, exit at end of input | `gemini-3.8-flash`, effort `low`; 2 calls; 60,000 input tokens, since Gemini has no price row, and USD 0.25 if a priced model serves it; the owner's Google login of `agy`, key variables unset. The credential rule names the Claude and ChatGPT subscriptions only, so this needs the owner's word | Extending I1 to `agy` |
 | G3 | Whether `codex queue` reaches a running `codex exec` | `gpt-6-luna`, effort `low`; 2 calls; USD 0.10 priced; the Codex CLI's ChatGPT login (`codex login status` first) | Any level 2 reach for Codex |
 
@@ -1111,13 +1114,13 @@ end of its input.
 2. **Codex live messaging through `codex app-server`**, which its help marks experimental: a
    second transport for Codex calls, as its own design. Recommended: not now; decide after G3 and
    once level 2 is in use for Claude.
-3. **Spend for G1b, G2 and G3**, each approved when its tranche is reached. G2 also needs the
-   owner's word for the Google login.
+3. **Spend for G2 and G3**, each approved when its tranche is reached. G2 also needs the
+   owner's word for the Google login. G1b was approved, run and passed.
 
 ## Open Questions
 
-1. Should open input become the default, with a `--no-chat` for unattended launches, once G1b has
-   passed? This page assumes opt-in.
+1. Should open input become the default, with a `--no-chat` for unattended launches, now that G1b
+   has passed? This page assumes opt-in.
 2. Should the tab list the messages of earlier attempts of a row, or only of the latest? This
    page assumes all, grouped by attempt.
 
@@ -1151,7 +1154,7 @@ narrow selectors, the sampled suite and one end-to-end run through the public co
    whose stream is the captured one; an unattended `--chat` run equals a plain one.
 3. **Operator messages (O1 to O6).** The message module, delivery in the launch, the `message`
    command, the stream entry, `report`. *Gate:* the O tests through `main()`; kill and `resume`;
-   then *G1b*.
+   then *G1b*, run and passed.
 4. **The web form and the write path (B1 to B4, S1 to S9).** After tranche 3 has shown
    `orchestrator message` working from a terminal. *Gate:* the B and S tests against a real
    server; the check by hand in a browser; an independent security review of the diff.
