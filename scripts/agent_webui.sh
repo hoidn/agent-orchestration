@@ -4,9 +4,10 @@
 # The agents' own tmux sessions live on the same socket. Guide: docs/agent_webui_proxy.md.
 #
 # usage: scripts/agent_webui.sh start|stop|status
-# Settings (environment, read at start): AGENT_WEBUI_NAME (agent-webui), AGENT_WEBUI_WORKSPACES
-# (colon-separated directories; $HOME), AGENT_WEBUI_PORT (8770), WEBUI_HOST (127.0.0.1), WEBUI_PORT (3000),
-# AGENT_WEBUI_IMAGE, and the proxy's own settings (see `configure` in the proxy).
+# Settings (environment, read at start): AGENT_WEBUI_NAME (agent-webui), AGENT_WEBUI_WORKSPACE_ROOT
+# ($HOME/agent-webui-workspaces; each Open WebUI user gets one directory in it), AGENT_WEBUI_PORT (8770),
+# WEBUI_HOST (127.0.0.1), WEBUI_PORT (3000), AGENT_WEBUI_IMAGE, and the proxy's own settings (see
+# `configure` in the proxy).
 # Secrets: created once in $AGENT_WEBUI_CONF/env (mode 600): the proxy token and Open WebUI's secret key.
 set -euo pipefail
 

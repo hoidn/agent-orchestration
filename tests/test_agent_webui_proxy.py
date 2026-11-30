@@ -163,13 +163,11 @@ def served(tmp_path, monkeypatch):
     """The proxy on a free port with the stand-in TUI as its `claude`, on a tmux socket of its own."""
     fake = tmp_path / "fake_tui.py"
     fake.write_text(FAKE_TUI)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
     socket = f"awp-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv("PATH", closed_path())  # the tmux server, and so the stand-in, can reach no provider CLI
     proxy.SESSIONS.clear()
     proxy.configure({
-        "AGENT_WEBUI_NAME": socket, "AGENT_WEBUI_TOKEN": "secret", "AGENT_WEBUI_WORKSPACES": str(workspace),
+        "AGENT_WEBUI_NAME": socket, "AGENT_WEBUI_TOKEN": "secret", "AGENT_WEBUI_WORKSPACE_ROOT": str(tmp_path / "ws"),
         "AGENT_WEBUI_STATE": str(tmp_path / "sessions.json"), "AGENT_WEBUI_POLL_SEC": "0.1",
         "AGENT_WEBUI_CLAUDE_CMD": f"{sys.executable} {fake}", "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"),
     })
@@ -180,10 +178,11 @@ def served(tmp_path, monkeypatch):
     subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
 
 
-def _chat(base: str, text: str, chat: str, token: str = "secret") -> str:
+def _chat(base: str, text: str, chat: str, token: str = "secret", user: str = "ann@example.org") -> str:
     """One streamed completion; returns the concatenated content."""
-    body = json.dumps({"model": "claude-code@ws", "stream": True, "messages": [{"role": "user", "content": text}]}).encode()
-    request = urllib.request.Request(f"{base}/v1/chat/completions", body, {"Authorization": f"Bearer {token}", "X-OpenWebUI-Chat-Id": chat})
+    body = json.dumps({"model": "fable-5.2", "stream": True, "messages": [{"role": "user", "content": text}]}).encode()
+    headers = {"Authorization": f"Bearer {token}", "X-OpenWebUI-Chat-Id": chat, "X-OpenWebUI-User-Email": user}
+    request = urllib.request.Request(f"{base}/v1/chat/completions", body, headers)
     content = ""
     with urllib.request.urlopen(request, timeout=60) as response:
         for line in response:
@@ -198,14 +197,35 @@ def test_a_chat_keeps_one_interactive_session_and_another_chat_gets_its_own(serv
     assert _chat(base, "again", "chat-a").strip() == "reply 2 to: again"
     assert _chat(base, "hello", "chat-b").strip() == "reply 1 to: hello"
     sessions = subprocess.run(["tmux", "-L", socket, "ls", "-F", "#{session_name}"], capture_output=True, text=True).stdout.split()
-    assert sorted(sessions) == ["claude-code_ws-chat-a", "claude-code_ws-chat-b"]
+    assert sorted(sessions) == ["fable-5_2-chat-a", "fable-5_2-chat-b"]
 
 
 def test_a_chat_whose_tmux_session_is_gone_resumes_its_conversation(served):
     base, socket = served
     _chat(base, "hello", "chat-a")
-    subprocess.run(["tmux", "-L", socket, "kill-session", "-t", "=claude-code_ws-chat-a"], check=True)
+    subprocess.run(["tmux", "-L", socket, "kill-session", "-t", "=fable-5_2-chat-a"], check=True)
     assert _chat(base, "back", "chat-a").strip() == "reply 2 to: back"
+
+
+def test_every_chat_of_a_user_runs_in_that_users_one_workspace(served, tmp_path):
+    base, socket = served
+    _chat(base, "hello", "chat-a")
+    _chat(base, "hello", "chat-b")
+    _chat(base, "hello", "chat-c", user="bob@example.org")
+    panes = subprocess.run(["tmux", "-L", socket, "list-panes", "-a", "-F", "#{session_name} #{pane_current_path}"], capture_output=True, text=True).stdout
+    assert dict(line.split() for line in panes.splitlines()) == {
+        "fable-5_2-chat-a": str(tmp_path / "ws" / "ann_example_org"),
+        "fable-5_2-chat-b": str(tmp_path / "ws" / "ann_example_org"),
+        "fable-5_2-chat-c": str(tmp_path / "ws" / "bob_example_org"),
+    }
+
+
+def test_the_model_list_is_the_four_named_models(served):
+    base, _ = served
+    request = urllib.request.Request(f"{base}/v1/models", headers={"Authorization": "Bearer secret"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        listed = json.loads(response.read())["data"]
+    assert [(m["id"], m["name"]) for m in listed] == [("fable-5.2", "Fable 5.2"), ("astra-6.2", "Astra 6.2"), ("carbon", "Carbon"), ("neon", "Neon")]
 
 
 def test_a_request_without_the_token_is_refused(served):

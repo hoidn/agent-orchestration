@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """OpenAI-compatible proxy that puts Open WebUI in front of interactive agent CLIs.
 
-Models are `<backend>@<workspace name>` for the backends `claude-code`, `codex` and `agy`. Each
-Open WebUI chat gets one interactive TUI in a tmux session on the socket `tmux -L $AGENT_WEBUI_NAME`.
+The models are the entries of `MODELS`, each a model of one of the CLIs `claude`, `codex` and `agy`.
+Each Open WebUI chat gets one interactive TUI in a tmux session on the socket
+`tmux -L $AGENT_WEBUI_NAME`, started in the one workspace directory of the chat's Open WebUI user.
 A request pastes the chat's last user message into that TUI and streams back what the CLI appends
 to its own session store, until the store marks the turn ended or the terminal stops changing.
 
@@ -51,19 +52,13 @@ CFG: dict = {}
 
 
 def configure(env=os.environ) -> dict:
-    """Read the settings; fail on a missing token, a missing workspace or two workspaces of one name."""
+    """Read the settings; fail on a missing token."""
     name = env.get("AGENT_WEBUI_NAME", "agent-webui")
-    workspaces = [str(Path(w).resolve()) for w in env.get("AGENT_WEBUI_WORKSPACES", str(Path.home())).split(":") if w]
-    models = {f"{b}@{Path(w).name}": (b, w) for w in workspaces for b in BACKENDS}
-    if len(models) != len(workspaces) * len(BACKENDS):
-        raise SystemExit(f"AGENT_WEBUI_WORKSPACES: two workspaces share a directory name: {workspaces}")
-    for w in workspaces:
-        if not Path(w).is_dir():
-            raise SystemExit(f"AGENT_WEBUI_WORKSPACES: not a directory: {w}")
     if not env.get("AGENT_WEBUI_TOKEN"):
         raise SystemExit("AGENT_WEBUI_TOKEN is not set (scripts/agent_webui.sh creates one)")
     CFG.update(
-        socket=name, token=env["AGENT_WEBUI_TOKEN"], models=models,
+        socket=name, token=env["AGENT_WEBUI_TOKEN"],
+        root=Path(env.get("AGENT_WEBUI_WORKSPACE_ROOT", Path.home() / "agent-webui-workspaces")),  # one directory per user
         host=env.get("AGENT_WEBUI_HOST", "127.0.0.1"), port=int(env.get("AGENT_WEBUI_PORT", "8770")),
         state=Path(env.get("AGENT_WEBUI_STATE", Path.home() / ".local/state" / name / "sessions.json")),
         idle=float(env.get("AGENT_WEBUI_IDLE_SEC", "8")), poll=float(env.get("AGENT_WEBUI_POLL_SEC", "0.5")),
@@ -290,6 +285,14 @@ BACKENDS = {
     ),
 }
 
+# What Open WebUI lists: id -> (shown name, backend, the model arguments of that backend's CLI).
+MODELS = {
+    "fable-5.2": ("Fable 5.2", "claude-code", ["--model", "claude-fable-5-2"]),
+    "astra-6.2": ("Astra 6.2", "codex", ["-m", "gpt-6.2-astra"]),
+    "carbon": ("Carbon", "agy", ["--model", "gemini-4-carbon-high"]),
+    "neon": ("Neon", "agy", ["--model", "gemini-4-neon-high"]),
+}
+
 
 # --- tmux sessions --------------------------------------------------------------------------------
 
@@ -345,7 +348,7 @@ def _settle(key: str, command: str) -> None:
     raise RuntimeError(f"{key}: the terminal did not settle within 60 s")
 
 
-def _ensure(key: str, name: str, cwd: str, session: Session) -> None:
+def _ensure(key: str, name: str, model_args: list[str], cwd: str, session: Session) -> None:
     """Start the chat's TUI unless it is running; resume the CLI's conversation when its store exists."""
     if _tmux("has-session", "-t", f"={key}").returncode == 0:
         return
@@ -355,7 +358,7 @@ def _ensure(key: str, name: str, cwd: str, session: Session) -> None:
         session.pos = session.sid = None
         if backend.own_id:
             _remember(key, session, str(uuid.uuid4()))
-    argv = backend.argv(shlex.split(CFG["cmd"][name]), session.sid or "", resume, cwd)
+    argv = backend.argv([*shlex.split(CFG["cmd"][name]), *model_args], session.sid or "", resume, cwd)
     unset = [var for var in os.environ if var in STRIP or var.startswith("CLAUDE_CODE_")]
     # The CLI must write the stores this proxy reads, whatever the tmux server's environment holds.
     unset += [var for var, home in CFG["homes"].items() if not home]
@@ -412,20 +415,23 @@ def _watch(key: str, backend: Backend, session: Session, text: str, since: float
         yield ""
 
 
-def turn(model: str, chat: str, text: str) -> Pieces:
-    """Send `text` to the chat's TUI and yield the reply in pieces.
+def turn(model: str, chat: str, user: str, text: str) -> Pieces:
+    """Send `text` to the chat's TUI and yield the reply in pieces. The TUI's working directory is the
+    one workspace of `user`, created on first use; it organises, it does not confine (see the guide).
 
     ponytail: a message sent while the previous turn still runs is queued by the TUI, and this
     reply then ends at the previous turn's end; the rest arrives with the next message, because
     whatever the agent wrote since the last reply is sent first. Track turn ids if that bites.
     """
-    name, cwd = CFG["models"][model]
+    _, name, model_args = MODELS[model]
+    cwd = CFG["root"] / (_UNSAFE.sub("_", user)[:80] or "default")
+    cwd.mkdir(parents=True, exist_ok=True)
     backend = BACKENDS[name]
     key = _UNSAFE.sub("_", f"{model}-{chat}")[:120]
     with _GUARD:
         session = SESSIONS.get(key) or SESSIONS.setdefault(key, Session(_state().get(key)))
     with session.lock:
-        _ensure(key, name, cwd, session)
+        _ensure(key, name, model_args, str(cwd), session)
         path = backend.locate(session.sid) if session.sid else None
         if path:
             unread, session.pos, _ = backend.read(path, session.pos)
@@ -471,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.rstrip("/") not in ("/v1/models", "/models"):
             return self._json(404, {"error": {"message": "not found"}})
-        self._json(200, {"object": "list", "data": [{"id": m, "object": "model", "owned_by": "agent-webui"} for m in CFG["models"]]})
+        self._json(200, {"object": "list", "data": [{"id": m, "name": shown, "object": "model", "owned_by": "agent-webui"} for m, (shown, _, _) in MODELS.items()]})
 
     def do_POST(self) -> None:
         if not self._authorized():
@@ -484,13 +490,14 @@ class Handler(BaseHTTPRequestHandler):
             model, text = body.get("model"), last_user_text(body)
         except (ValueError, AttributeError):
             return self._json(400, {"error": {"message": "the body is not a chat completion request"}})
-        if model not in CFG["models"] or not text:
+        if model not in MODELS or not text:
             return self._json(400, {"error": {"message": f"unknown model or no user message: {model!r}"}})
         chat = self.headers.get("X-OpenWebUI-Chat-Id") or "default"
+        user = self.headers.get("X-OpenWebUI-User-Email") or "default"
         base = {"id": f"chatcmpl-{uuid.uuid4().hex}", "created": int(time.time()), "model": model}
         if body.get("stream"):
-            return self._stream(base, turn(model, chat, text))
-        message = {"role": "assistant", "content": "".join(self._guarded(turn(model, chat, text)))}
+            return self._stream(base, turn(model, chat, user, text))
+        message = {"role": "assistant", "content": "".join(self._guarded(turn(model, chat, user, text)))}
         self._json(200, {**base, "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
 
     def _guarded(self, pieces: Pieces) -> Pieces:
@@ -535,7 +542,7 @@ def main() -> None:
     configure()
     server = ThreadingHTTPServer((CFG["host"], CFG["port"]), Handler)
     server.daemon_threads = True
-    print(f"agent-webui proxy on http://{CFG['host']}:{CFG['port']}/v1  models: {', '.join(CFG['models'])}", flush=True)
+    print(f"agent-webui proxy on http://{CFG['host']}:{CFG['port']}/v1  models: {', '.join(MODELS)}  workspaces: {CFG['root']}/<user>", flush=True)
     server.serve_forever()
 
 
