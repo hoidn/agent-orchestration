@@ -340,6 +340,7 @@ def _name_rows(index: object, path: Path) -> list[tuple[int, str, str, str]]:
 ASK_ROLES_ROWS = [
     (4, "ask_roles", "namespace", "d"),
     (5, "std/ask", "namespace", ""), (5, "ask", "function", ""),
+    (6, "run", "function", ""),
     (16, "Plan", "type", "d"), (16, "List[String]", "type", ""),
     (17, "Change", "type", "d"), (17, "String", "type", ""),
     (18, "Verdict", "type", "d"), (18, "Bool", "type", ""), (18, "List[String]", "type", ""),
@@ -366,6 +367,7 @@ ASK_ROLES_ROWS = [
 # has none of its own, but a specialization of it in the program has (its caller's provider).
 LIB_ROWS = [
     (4, "lsp_prompt_tokens/lib", "namespace", "d"),
+    (5, "Note", "type", ""), (5, "shared", "macro", ""), (5, "relay", "function", ""), (5, "relay-on", "function", ""),
     (7, "Note", "type", "d"), (7, "String", "type", ""),
     (9, "shared", "macro", "d prompt"), (9, "Note", "type", ""),
     (12, "relay", "function", "d"), (12, "who", "parameter", "d"), (12, "Provider", "type", ""),
@@ -381,6 +383,7 @@ COVERAGE_ROWS = [
     (4, "lsp_gd/entry", "namespace", "d"),
     (5, "lsp_gd/types", "namespace", ""), (5, "Note", "type", ""), (5, "Outcome", "type", ""),
     (5, "describe", "function", ""),
+    (6, "run", "function", ""),
     (8, "Plan", "type", "d"), (8, "List[Note]", "type", ""), (8, "types.Mood", "type", ""),
     (9, "split", "macro", "d prompt"), (9, "Plan", "type", ""),
     (12, "first-text", "function", "d"), (12, "plan", "parameter", "d"), (12, "Plan", "type", ""),
@@ -422,6 +425,22 @@ COVERAGE_ROWS = [
     (41, "local-add", "function", "d"), (41, "n", "parameter", "d"), (41, "Int", "type", ""),
     (41, "Int", "type", ""),
     (42, "x", "parameter", "d"), (42, "Int", "type", ""), (42, "Int", "type", ""), (42, "x", "parameter", ""),
+    (45, "make-note", "function", "d"), (45, "text", "parameter", "d"), (45, "String", "type", ""),
+    (45, "Note", "type", ""),
+    (46, "Note", "type", ""), (46, "text", "parameter", ""),
+    (48, "label", "function", "d"), (48, "prefix", "parameter", "d"), (48, "String", "type", ""),
+    (48, "note", "parameter", "d"), (48, "Note", "type", ""), (48, "String", "type", ""),
+    (49, "prefix", "parameter", ""), (49, "note.text", "parameter", ""),
+    (51, "labelled", "function", "d"), (51, "note", "parameter", "d"), (51, "Note", "type", ""),
+    (51, "String", "type", ""),
+    (52, "tag", "function", "d"), (52, "label", "function", ""),
+    (53, "note", "parameter", ""),
+    (55, "again", "function", "d"), (55, "task", "parameter", "d"), (55, "String", "type", ""),
+    (55, "Plan", "type", ""),
+    (56, "run", "function", "effect"), (56, "task", "parameter", ""),
+    (58, "Pace", "type", "d"),
+    (60, "fast?", "function", "d"), (60, "pace", "parameter", "d"), (60, "Pace", "type", ""), (60, "Bool", "type", ""),
+    (61, "pace", "parameter", ""),
 ]
 # fmt: on
 

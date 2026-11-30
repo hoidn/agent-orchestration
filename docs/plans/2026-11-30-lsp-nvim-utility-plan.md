@@ -1,0 +1,202 @@
+# Language Server: Utility In Neovim
+
+Status: executed 2026-11-30 (slices A, B and C built and on `main`; see the
+ledger). Implementation plan, written 2026-11-30 for the owner's goal "improve
+the LSP and its utility in nvim (via syntax go to definition, hover text
+etc)". No provider call. The rules of what each request answers stay in the
+[language-server design](../design/workflow_lisp_language_server.md); this
+plan holds the measurement, the slices, the decisions taken and the ledger.
+
+## What was measured
+
+A probe started a real server the way the owner's `init.lua` starts it and
+asked `textDocument/definition` and `textDocument/hover` at the first
+character of every atom in eight files: the five `workflows/examples/*.orc`,
+`experiments/long_horizon_seed/designed.orc`,
+`experiments/agent_chess/chess.orc` and
+`experiments/adversarial_daq/adversarial.orc`.
+
+Four of the eight never compile in the editor, so every request on them
+answers nothing:
+
+| File | Diagnostic in the editor | Cause |
+| --- | --- | --- |
+| `improve_experiment_proposal.orc` | `launch_experiment` is missing command boundary metadata | the editor lines pass no `command_boundaries_path`; the file is in `inputs/improve_experiment_proposal/commands.json` |
+| `designed.orc` | `dev-check` is missing command boundary metadata | the same; `commands.json` is beside the source, where the CLI finds it by default (`orchestrator/cli/defaults.py`) |
+| `chess.orc` | module `agent_chess/chess` must live at `…/agent_chess/agent_chess/chess.orc` | the source root is taken to be the directory that holds `providers.json`; the CLI is given `--source-root experiments` |
+| `adversarial.orc` | unsupported target DSL `2.39` | correct: the source is old |
+
+On the four that compile (569 atoms):
+
+| Atom | Count | Definition answers | Hover answers |
+| --- | --- | --- | --- |
+| keyword (`:task`, `:steps`, `:model`) | 157 | 0% | 0% |
+| form head or the first atom of a list (`defprompt`, `let*`, a field name `steps` in its declaration, a call) | 177 | 11% | 38% |
+| capitalised atom (`Plan`, `List[String]`, `String`) | 98 | 33% | 33% |
+| other name (`run`, `draft-design`, `task`) | 70 | 44% | 50% |
+| dotted (`plan.steps`, `providers.claude`) | 31 | 58% | 100% |
+
+The names that answer nothing, by kind: every name in an `export` list; a
+`defprompt`, type or module name at its own definition; a field (after a dot,
+as a `record` keyword, where declared); a prompt fill keyword and a call's
+argument keyword; a variant or enum member; built-in types, built-in form
+heads and their keywords (the compiler holds no text about these).
+
+The owner's `init.lua` maps `gr` and `<leader>r` to find-references; the
+server has no such handler, so both do nothing in an `.orc` buffer.
+
+## Approach
+
+Three slices, one sentence each:
+
+- **A, the editor lines move into the repository.** `editors/nvim` gains the
+  filetype, a file-type plugin and one Lua module that starts the server with
+  the options the CLI would use for that file, so the owner's `init.lua`
+  needs the `runtimepath` line and nothing that restates discovery rules.
+- **B, find-references.** `textDocument/references` is the navigation index
+  read backwards: the links that share the definition under the cursor.
+- **C, names that answered nothing.** New rows in the same index for export
+  names, own names, fields, fill and argument keywords, and variant and enum
+  members, each joined by exact span like the existing lenient rows.
+
+What this makes harder:
+
+- The repository now owns editor behaviour: a change to the CLI's default
+  manifest names (`orchestrator/cli/defaults.py`) has a second place to
+  change, in Lua. The Neovim test of slice A is the guard.
+- One server per distinct option set: opening files from several directories
+  starts several servers, each with its own compile. The owner's lines
+  already did this for the examples.
+- References come from the compiles of the open files: a use in a file that
+  is not open, or open without a current compile, is not listed. A
+  workspace-wide answer would need a compile of every entry. The server keeps
+  one built index per open document.
+- Sub-token answers (`plan.steps` with the cursor on `steps`) make the
+  answer depend on the column inside one identifier; the setup page's rule
+  "a dotted `plan.steps` goes to `plan`" changes to "the root goes to the
+  binder, a field to its declaration".
+- More lenient rows: a compiler change that drops a span loses an answer
+  silently. Literal targets in the tests are the guard, as before.
+
+## Slice A: `editors/nvim`
+
+Files: `editors/nvim/ftdetect/orc.lua` (the filetype),
+`editors/nvim/ftplugin/orc.lua` (`commentstring`, start the server),
+`editors/nvim/lua/workflow_lisp.lua` (discovery and `vim.lsp.start`).
+`editors/nvim/syntax/orc.vim` is unchanged.
+
+Discovery, for the file of a buffer:
+
+1. **Source root.** The first `(defmodule a/b/c)` in the buffer: when the
+   file's path ends in `a/b/c.orc`, the source root is the path with that
+   suffix removed; otherwise, and without a `defmodule`, the file's
+   directory.
+2. **Manifests**, each of `providers.json`, `prompts.json`, `commands.json`
+   (the names of `orchestrator/cli/defaults.py`): the file of that name
+   beside the source; else `inputs/<stem>/<name>` beside the source (this
+   repository's examples). A file that does not exist is not named.
+3. **Workspace root.** The nearest directory at or above the source root
+   that holds `.git`; else the source root.
+4. **Extra source roots.** `vim.g.workflow_lisp_source_roots`, a list of
+   absolute paths, each added when it is inside the workspace root. Default
+   empty.
+5. **Command.** `vim.g.workflow_lisp_cmd`, default
+   `{ "python", "-m", "orchestrator.lsp" }`; `PYTHONPATH` is set to the
+   checkout that holds the plugin, found from the module's own path.
+6. **One client per option set.** Two buffers whose workspace root and
+   options are equal share a server; the client's name carries what
+   distinguishes them.
+
+No key mapping and no colour is set by the plugin.
+
+Tests (headless Neovim, `--clean`, only `editors/nvim` on the path, a copy of
+fixtures in a temporary directory): a source with `commands.json` beside it
+compiles without diagnostics; a source whose module is `pkg/name` under
+`…/pkg/name.orc` compiles and `gd` on a call lands on its `defproc`; two
+buffers of one directory share one client. Check by hand (recorded in the
+ledger): the seven current files of the probe open without diagnostics under
+the plugin.
+
+Afterwards the coordinator replaces the block in the owner's
+`~/.config/nvim/init.lua` (a copy of the old file is kept beside it).
+
+## Slice B: find-references
+
+`textDocument/references` in `orchestrator/lsp/navigation.py` and
+`server.py`; the capability is announced. The subject is the definition of
+the link under the cursor, or the definition whose own name is under the
+cursor (a `defproc`, `defworkflow`, `defprompt` or type name, a binder). The
+answer is every link in the index with that definition, in file and source
+order, and the definition's name first when the request asks for the
+declaration. Without a current compile the answer is `null`, like
+definition. Nothing is matched by name.
+
+Tests: a real stdio server over `lsp_definition_coverage/` and
+`lsp_prompt_tokens/`, literal locations: from a use, from the definition's
+own name, across two files, a shadowed name listing only its own uses, an
+unsaved buffer answering `null`.
+
+## Slice C: names that answered nothing
+
+Each row adds definition and hover; rows are lenient (a fact that does not
+join by span is skipped). Order is by count in the probe.
+
+| Row | Cursor on | Definition | Hover |
+| --- | --- | --- | --- |
+| C1 | a name in `(export …)` | the exported definition | as an `:only` name |
+| C2 | the name in its own `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath`, `defmodule` | unchanged (`null`) | as a reference to it shows |
+| C3 | a field: a segment after a dot in `plan.steps`; a keyword of `(record Plan :steps …)` | the field in its `defrecord` | `Plan.steps: List[String]` |
+| C4 | a prompt fill keyword `(plan-steps :task task)`; a call's argument keyword | the slot in the `defprompt`; the parameter | the slot's kind and type; the parameter's type when its uses in the callee are typed (`std/ask`'s parameters are used only as `provider-result` operands, which have no type row: their binding line only) |
+| C5 | a variant or enum member: in a `match` pattern, in `(variant U MEMBER …)`, as an enum value | the member in its `defunion` or `defenum` | the union or enum and the member's fields |
+
+In `plan.steps` the cursor on `plan` keeps its answer (the binder); only a
+segment after a dot changes. Segment columns are computed from the
+identifier's own text and span; the record a segment belongs to comes from
+the typechecker's rows, never from a name lookup in the server. Where the
+compiler drops a span the row needs (a field's or a member's declaration), the
+compiler change is limited to keeping that span, as `ImportDirective` keeps
+two (it must leave build output and program identity unchanged).
+
+A row whose fact the compiler does not hold is reported, not approximated.
+
+Tests: `tests/test_workflow_lisp_lsp_definition_coverage.py` and
+`tests/test_workflow_lisp_lsp_hover.py` gain literal cases per row over the
+existing fixtures (extended where a row has no instance). Semantic tokens are
+unchanged unless a row gives one for free (an `export` name takes the token
+of what it names).
+
+## Not selected
+
+- Answers in an unsaved buffer (definition, hover, completion of callables
+  from the last good compile). The coverage plan's owner question 4 stands:
+  default no. This is the largest remaining limit on use while typing, and
+  signature help depends on it.
+- Hover for built-in forms, their keywords and built-in types: the compiler
+  holds no text about them; it needs an authored table.
+- A provider or prompt extern to its entry in the manifest file.
+- `textDocument/documentHighlight`, rename, workspace symbols.
+
+## Verification
+
+Narrow: `tests/test_workflow_lisp_lsp_*.py` and
+`tests/test_workflow_lisp_vim_syntax.py`. Broad: the sampled suite after each
+merge into the work branch, the whole suite before `main`. End to end: the
+Neovim tests, and the probe run again on the same files with the plugin's
+options; the ledger records both tables.
+
+## Ledger
+
+| Date | Entry |
+| --- | --- |
+| 2026-11-30 | Plan written from the probe above. Slices A, B, C selected by the coordinator under the owner's goal; the "not selected" list is the default taken. Branch `lsp-nvim-utility`; A on `lsp-nvim-plugin`, B then C on `lsp-references-coverage`. |
+| 2026-11-30 | Slice A built on `lsp-nvim-plugin`: `editors/nvim/ftdetect/orc.lua`, `editors/nvim/ftplugin/orc.lua` (`commentstring`, `b:undo_ftplugin` so `:edit` restarts the client), `editors/nvim/lua/workflow_lisp.lua` (rules 1 to 6; the client name lists source roots and manifests relative to the workspace root); `cmp_nvim_lsp` capabilities when installed. Tests `tests/test_workflow_lisp_nvim_plugin.py` (commands beside the source, `defmodule` source root and cross-file definition, client sharing, `inputs/<stem>/` fallback); each fails when its rule is removed. Hand check, headless Neovim 0.12, real files in place: `ask_roles`, `design_review_execute`, `design_review_execute_agents`, `improve_experiment_proposal`, `plan_review_execute`, `designed.orc`, `chess.orc` each open with 0 diagnostics. Setup page's Neovim subsection rewritten to the plugin. |
+| 2026-11-30 | Slice B built: `textDocument/references` in `navigation.py` and `server.py`, capability announced. The subject is the innermost link under the cursor or a definition whose own name is under the cursor, from a new `NavigationIndex.own_names` (definition span to its name span: authored symbols, `defprompt` and module names, binders, and with C the fields, slots, variants and enum values). Go-to-definition and hover take the innermost link too, so a field segment wins over its dotted name. Tests: `tests/test_workflow_lisp_lsp_references.py`. |
+| 2026-11-30 | C1 built: `export` names link to the exported definition (go-to-definition, hover, references) and take its semantic token. Compiler change: `ExportDirective.name_spans`, tooling-only like the import spans; `ask_roles.orc` and `design_review_execute.orc` compile to byte-identical stdout, `closed_program.json` and `manifest.json` before and after. |
+| 2026-11-30 | C2 built: hover at the name in its own `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath`, `defmodule` (through `own_names`); go-to-definition there stays `null`. |
+| 2026-11-30 | C3 built for records: a part after a dot, the record from the row of the base and then `RecordTypeRef.field_types`; a `record` keyword joined by its value's span, the record from the constructor's row. Hover `Record.field: Type` as written. Not covered, because the compiler holds no record type for them: a field whose base is a `match` binder (the row types it as the whole union, the narrowing is not recorded), a `record` written as another constructor's field value (typed without a row, the H2 gap), a `loop/recur` `:state` record (generated). These answer what the root answers. |
+| 2026-11-30 | C4 built: fill keywords to the slot, joined by the fill value's span, at applications and, for prompts passed to roles and wrappers, from the call's trailing fill operands paired with the specialization's bound fills; `bind-proc` keywords (by `BindProcBinding.keyword_span`) and workflow `call` keywords to the parameter's binding name. Hover: the slot's `name :kind Type`; for a parameter the binding line. No compiler change. |
+| 2026-11-30 | C5 built: variant names in `match` patterns (union from the subject's row) and `variant` forms (the form's row), and the member part of `Enum.MEMBER` (row type matched to the type environment's own entry for the enum, which keys ownership by its own objects). Hover `**member** Union.MEMBER` and its line. Not built: a variant's field keyword (`:note` in `(variant U DONE :note …)`), which is in no row of the table. |
+| 2026-11-30 | Probe rerun on the four files that compile (the five `workflows/examples/*.orc` minus `improve_experiment_proposal.orc`), first character of each atom, definition / hover answer rates before → after: keyword (157) 0% / 0% → 29.3% / 29.3%; head (177) 10.7% / 37.9% → 10.7% / 70.1%; Capital (98) 32.7% / 32.7% → 44.9% / 63.3%; name (70) 44.3% / 50.0% → 61.4% / 94.3%; dotted (31) 58.1% / 100% → 58.1% / 100%; literal (36) 0% / 0% → 0% / 0%. What still answers nothing: built-in form keywords and slot kinds, form heads, built-in types (`String`, `List[String]`), `relpath`. Second pass at the first character after each dot (31 positions): 58.1% / 100% before and after; before, the 18 field parts answered the root's binder, after they answer the field (definition and `**field**` hover); the other 13 are extern names (`providers.claude`), unchanged. |
+| 2026-11-30 | Review of B and C: merge after fixes. Revision: (1) a module's own name belongs only to its file span, the target of `import` links (the `defmodule` symbol no longer claims it), and a test holds that no own name has two definitions over the fixtures; through the server this was not visible, since each open file is its own entry and a module's own compile holds no import of it; (2) a local name's link covers only the root part of a dotted name: a later part goes to its field or answers `null` (a `match` binder's or a `:state` record's field), its hover shows the access's type lines without the binder's line, a reference to a binder has the root's range; semantic tokens unchanged; (3) an `Enum.MEMBER` of an imported enum answers: the type environment's entry is looked up under the row type's own name (canonical when imported), which also replaces the lookup by the node's enum name for local enums; (4) a `bind-proc` or `call` keyword's hover leads with the parameter's type lines from its binding name, when its uses in the callee are typed (`std/ask`'s parameters are used only as `provider-result` operands, which have no row, so they show none); (5) fixture `lsp_gd/twins.orc`: a second record with `text`, a second union with `DONE`, an enum value `DONE`, an imported enum member, a `defpath`, each with definition, hover and whole-range references cases; (6) `export` spans zipped strictly, the original syntax and keyword map built once per index. Probe on the four example files, both passes: unchanged from the row above (their field parts all link; none of the uncovered cases occurs in them). |
+| 2026-11-30 | Find-references from every open file: the definition is read from the requesting document's index as before; its links are gathered from the index of every open document whose compile is current, each through `_current_navigation`, without duplicates, in file and source order. An open document without a current compile adds nothing; the requesting document without one still answers `null`. The navigation cache holds one `(snapshot, index)` per open document and drops a document's pair when it closes or its snapshot is no longer the entry's current one. `gr` on a `defproc` or `defmodule` name in a library now lists its uses in an open caller. Tests: both files open, one open, the caller unsaved, the module name, a saved change in the caller read from its new compile. |
+| 2026-11-30 | On `main` (`34ed492aa`). Independent review of B and C: "merge after fixes"; the fixes and find-references across open files are the rows above. Whole suite on the branch: 26,331 passed, 6 failed, none in the language server (four `nanoBragg` harness tests that need a checkout beside the repository and fail the same way in any worktree, the base included; two provider timing tests that pass alone; load average about 60). After merging `main`: 835 language-server and Neovim tests passed; sampled tenth 2,628 passed, 1 failed (`test_host_work_is_charged_to_the_wall_budget`, passes alone three times). Probe with the Neovim files' options on the seven current files (all seven compile; before, four of seven), definition / hover answer rates at the first character of each atom: name (168) 60% / 92%; capitalised (225) 56% / 68%; dotted (94) 64% / 100%; keyword (332) 26% / 26%; first atom of a list (432) 12% / 65%. What answers nothing is built-in types, form heads and form keywords ("Not selected"). The owner's `init.lua` block is replaced by the `runtimepath` line, `vim.g.workflow_lisp_cmd` and the two highlight lines (owner: "you decide"); the old file is kept beside it. Checked in the owner's Neovim configuration on `main`: `gd` on a field, a fill keyword, an export name and a `bind-proc` keyword, `gr` from a binder and from a field's declaration, hover on a field; `chess.orc`, `improve_experiment_proposal.orc` and `designed.orc` open without diagnostics. |
