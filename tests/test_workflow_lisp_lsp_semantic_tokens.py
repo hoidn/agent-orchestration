@@ -12,6 +12,7 @@ import pytest
 from lsprotocol import types
 
 from orchestrator.lsp import compile_driver as lsp_compile_driver
+from orchestrator.lsp import coordinates as lsp_coordinates
 from orchestrator.lsp import server as server_module
 from orchestrator.lsp import state as lsp_state
 from orchestrator.lsp.navigation import (
@@ -475,7 +476,9 @@ def test_no_name_inside_a_macro_call_is_coloured() -> None:
     assert inside == []
 
 
-def test_a_token_request_and_a_hover_share_one_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _in_process_server(tmp_path: Path) -> tuple[WorkflowLispLanguageServer, Path]:
+    """A server over a copy of the coverage fixture, its entry compiled and current."""
+
     root = tmp_path / "workspace"
     shutil.copytree(COVERAGE_ROOT, root)
     entry = root / "lsp_gd" / "entry.orc"
@@ -496,6 +499,11 @@ def test_a_token_request_and_a_hover_share_one_index(tmp_path: Path, monkeypatch
     driver.drain()
     server = WorkflowLispLanguageServer()
     server.driver = driver
+    return server, entry
+
+
+def test_a_token_request_and_a_hover_share_one_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, entry = _in_process_server(tmp_path)
     builds = SimpleNamespace(count=0)
     build = server_module.build_navigation_index
 
@@ -509,3 +517,33 @@ def test_a_token_request_and_a_hover_share_one_index(tmp_path: Path, monkeypatch
     position = types.Position(line=14, character=46)
     assert server.hover(types.HoverParams(text_document=document, position=position)) is not None
     assert builds.count == 1
+
+
+def test_each_request_builds_the_line_table_of_a_text_at_most_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Translating a span used to split the whole text into lines again for every token or link tried."""
+
+    server, entry = _in_process_server(tmp_path)
+    builds = SimpleNamespace(count=0)
+    line_bounds = lsp_coordinates._line_bounds
+
+    def counting(text: str) -> object:
+        builds.count += 1
+        return line_bounds(text)
+
+    monkeypatch.setattr(lsp_coordinates, "_line_bounds", counting)
+    document = types.TextDocumentIdentifier(uri=entry.as_uri())
+    position = types.Position(line=14, character=46)
+    requests = {
+        "tokens": lambda: server.semantic_tokens(types.SemanticTokensParams(text_document=document)),
+        "hover": lambda: server.hover(types.HoverParams(text_document=document, position=position)),
+        "definition": lambda: server.definition(types.DefinitionParams(text_document=document, position=position)),
+    }
+    counts = {}
+    for name, request in requests.items():
+        builds.count = 0
+        assert request() is not None
+        counts[name] = builds.count
+    # the parser view and the disk text of the entry, and of the file a definition or hover names
+    assert all(count <= 4 for count in counts.values()), counts
