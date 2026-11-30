@@ -1362,17 +1362,24 @@ and phased calls never open their input under `--chat`.
   handled as the one-shot prompt's. The runtime then keeps the pipe.
 - The input closes at the first `result` line of the stream when nothing but the prompt was written; at a `result`
   line once every written line is acknowledged (Claude: its `uuid` has appeared in a `result` line's
-  `user_message_uuids`; `agy`, whose lines run one turn each: the n-th `result` line acknowledges the n-th line
-  written, so the input closes when the counts are equal), after the last look for messages found nothing new; 30
-  seconds after
+  `user_message_uuids`; `agy`, whose lines run one turn each, each beginning with a `user_input` step: at a
+  `result` line the first `k` lines written are acknowledged, `k` the `user_input` steps seen in the launch, so a
+  turn the CLI started by itself acknowledges none), after the last look for messages found nothing new; for
+  Claude only, 30 seconds after
   the last stream line once a `result` line has been seen, and at once when the stream becomes unreadable (the
   call then ends as a one-shot call: its exit code and result file decide). The attempt's `messages/closed` is
   created before the input closes ([state](state.md#attempt-directories)). The lines written after the prompt
   are operator messages (`orchestrator message`, [CLI](cli.md)): the runtime looks for new message files twice a
   second while the input is open and once more after creating `closed`, writes each as one user line of the same
-  shape, and a line written at that last look keeps the input open until it is acknowledged or the stream is
-  quiet. A failure to write an operator line never fails the call (its outcome is `offer_failed`,
+  shape, and a line written at that last look keeps the input open until it is acknowledged or (Claude) the
+  stream is quiet. A failure to write an operator line never fails the call (its outcome is `offer_failed`,
   `write_failed`); an `offered` outcome that cannot be recorded cancels it.
+- `agy` has no quiet close while a written line is unacknowledged: that line's own turn is still to end in a
+  `result`, and a tool in it may be silent for longer than 30 seconds (G2 saw 15). The unreadable-stream close,
+  `:timeout-sec` and the process's own exit still bound the call. For `agy`, `offered` means the line was written
+  to the input; it runs as a turn of its own after the running one. On a path that ends the launch first (an
+  unreadable stream, an error `result` that ends the launch, the call's timeout) an offered line may never have
+  run.
 - After the close the CLI exits by itself, and its exit code and result file decide the outcome as for any call.
   The CLI may go on printing after the close (turns it starts on its own); the 10-second grace counts from the
   later of the close and the last stream line. A process still alive and silent for 10 seconds after its input
@@ -1392,7 +1399,7 @@ and phased calls never open their input under `--chat`.
   `result` line) and a call that received `orchestrator message` mid-turn and acted on it. Verified against
   `agy` 1.5.20 by a scripted launch (gate G2) only: `-p ""` with the input flags, the line shape, a turn and a
   `result` per line (a line written mid-turn queued), cumulative `result` usage, exit at end of input. The
-  `agy` open input through `run --chat`, its close rule by count, `orchestrator message` to it and every
+  `agy` open input through `run --chat`, its close rule by `user_input` steps, `orchestrator message` to it and every
   two-turn task launch are covered by stand-ins only.
 
 Exit code mapping:
@@ -1522,7 +1529,9 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   first input line, and the attempt has `messages/`. `messages/closed` is created when launch 1 ends,
   before launch 2, so an operator message reaches the task turn only and one sent later is refused
   `input_closed`. Launch 2 resumes the session id launch 1 printed (for `agy`, its `conversation_id`).
-  Launches 2 and 3 never open their input. Covered by stand-ins only.
+  Launches 2 and 3 never open their input. Launch 1 is judged by its last `result`, so an operator's turn
+  that ends in an error fails launch 1, and the attempt, even when the first turn succeeded. Covered by
+  stand-ins only.
 - **A launch workspace.** In a parallel-map item with `:workspace`, the sentences saying where
   relative paths resolve stay in `T1`; the sentence naming `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the
   result's destination ends `T2` instead. Such a call's `C` differs from its composed twin's in that

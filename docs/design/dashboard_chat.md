@@ -11,8 +11,11 @@ continued conversation, which level 1 gives as a command; a live call still has 
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
 browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
 [`specs/security.md`](../../specs/security.md), tested with stand-ins and with the real tmux and
-`ttyd`, and awaits its attack review and its check in a browser (plan T6.6, T6.7); the open
-input, operator messages and the message box are designed, not built. The
+`ttyd`, and awaits its attack review and its check in a browser (plan T6.6, T6.7); open input
+(I1 to I6) and operator messages (O1 to O6) are built, stated in the specs and verified once
+against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
+gate G2, covered by stand-ins only and not yet confirmed live; the message box (B1 to B4, plan
+T4) is designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
@@ -71,8 +74,8 @@ edit lands with the code.
   in its help, `codex queue`, speaks of resuming "the thread on the local daemon or selected
   --remote server", which points at app-server threads and not at `codex exec`: gate G3 will
   probably fail. What remains is `codex app-server`, an [owner decision](#owner-decisions).
-- **`agy` takes messages since gate G2.** A message to it always runs as a turn of its own after
-  the running one, where Claude folds it into the running turn.
+- **`agy` messages: built after G2; covered by stand-ins only.** A message to it always runs as
+  a turn of its own after the running one, where Claude folds it into the running turn.
 
 ## What Is True Today
 
@@ -252,8 +255,8 @@ The reduced captures are `tests/fixtures/providers/agy_stream_input/`.
   and I6 hold either way. The input schema's
   optional `priority` (`now`, `next`, `later`), read from the binary's text, is not established
   and no contract uses it.
-- **`agy` input beyond G2.** A turn `agy` starts on its own, with a `result` line no input line
-  asked for, would acknowledge a line early under I3's count; G2 saw none. Whether a line still
+- **`agy` input beyond G2.** Whether `agy` starts turns on its own, and so prints a `result` with
+  no `user_input` step (I3 counts such a turn as acknowledging no line); G2 saw none. Whether a line still
   queued at end of input runs before the process exits. Everything `run --chat` builds for `agy`
   (I1 to I6, O1 to O6, two-turn task launches) is covered by stand-ins only.
 - **Codex** (G3): whether `codex queue` reaches a running `codex exec`.
@@ -314,10 +317,14 @@ captured input line of the call's CLI. Claude: one JSON object, `type` `user`, t
    been acknowledged, after the last look for messages found nothing new. Claude: a line is
    acknowledged when its `uuid` is in a `result`'s `user_message_uuids`; a line written while a
    turn runs joins that turn, so one `result` can acknowledge several lines. `agy`: a line has no
-   id and runs its own turn, so the n-th `result` of the launch acknowledges the n-th line written
-   (a count), and the input closes when the number of `result` events equals the number of lines
-   written. If a `result` has been seen and no stream event arrives for 30
-   seconds, it closes the input anyway; lines not acknowledged keep the outcome `offered`.
+   id and runs a turn of its own, which begins with a `user_input` step; at each `result` the first
+   `k` lines written are acknowledged, `k` being the number of `user_input` steps seen in the
+   launch, so a turn the CLI started by itself acknowledges nothing new. For Claude, if a `result`
+   has been seen and no stream event arrives for 30 seconds, it closes the input anyway; lines not
+   acknowledged keep the outcome `offered`. For `agy` this quiet close does not apply while a
+   written line is unacknowledged: its own turn is still to end in a `result`, and a tool in it
+   may be silent for longer than 30 seconds (G2 saw 15). The unreadable-stream close (I5),
+   `:timeout-sec` and the process's own exit still bound such a call.
 3. *After the close.* The process exits by itself (in the captures, 0.3 seconds after the
    close, with status 0), and its exit code and `result.json` decide the outcome as today. A
    process may go on after the close: a recorded one-shot call ran two more turns of its own,
@@ -401,7 +408,7 @@ call's attempt directory has a subdirectory `messages/`, created by the runtime 
 | State | Meaning |
 | --- | --- |
 | `recorded` | the message file exists and has no outcome yet |
-| `offered` | the runtime wrote it to the call's input. Nothing is named seen or understood |
+| `offered` | the runtime wrote it to the call's input. Nothing is named seen or understood. For `agy`, `offered` means the line was written to the input; it runs as a turn of its own after the running one. On a path that ends the launch first (an unreadable stream, an error `result` that ends the launch, the call's timeout) an offered line may never have run. |
 | `offer_failed` | it was not written; `reason` is `input_closed`, `stream_unreadable`, `write_failed` or `call_ended`. A reader shows a message without an outcome as `offer_failed`, `call_ended`, when its attempt has a terminal record or its run is not live |
 
 The text is data. It is JSON-encoded into one input line and cannot add a line, a flag or an
@@ -426,6 +433,9 @@ attempt, like `usage.json`:
 - **A later turn.** An `agy` message runs a further turn after the turn that wrote the typed
   result, and that turn may rewrite the result bundle. The result is read after the process exits,
   so the last write is the one validated and committed.
+- **A two-turn call's task launch** is judged by its last `result` (`is_error`). An operator's turn
+  that ends in an error therefore fails the task launch, and the attempt, even when the first turn
+  succeeded.
 
 **O6. `report` and the dashboard say that a step was steered.** For a provider-class row with
 message files, `report` prints `operator messages: 2 offered, 1 offer_failed (attempt 1)`, and
