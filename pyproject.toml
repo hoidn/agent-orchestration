@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-orchestrator = "orchestrator.cli.main:main"
+orchestrator = "orchestrator.cli.main:entry"
 
 [project.optional-dependencies]
 dev = [

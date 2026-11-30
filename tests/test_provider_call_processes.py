@@ -3,6 +3,7 @@ interrupt is reported as one (design P1, P3, E5). Everything runs through the pu
 kit; a call's processes are found by its result locator in `/proc/*/environ`."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import signal
@@ -11,6 +12,8 @@ import time
 
 import pytest
 
+from orchestrator.cli.main import main
+from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import (RUN, build_kit, call_processes, kill_call_processes, resume_args, resume_lines,
                                 start_cli, wait_no_call_processes)
 
@@ -113,6 +116,62 @@ def test_a_second_ctrl_c_still_ends_the_run_with_130_and_no_survivor(tmp_path: P
 
     assert (process.returncode, wait_no_call_processes(kit, timeout=5), len(resume_lines(stderr)),
             "Traceback" in stderr) == (130, [], 1, False), stderr
+
+
+COMMAND_MAP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Item (dir String) (cli String))
+  (defworkflow run ((task String) (items List[Item])) -> List[Int]
+    (list/map-effect ((r items)) :max 8 :parallel 4 :workspace r.dir
+      (command-result hold :argv ("python" HOLD) :returns Int))))
+'''
+HOLD = '''import os, time
+from pathlib import Path
+Path(os.environ["STAND_IN_KIT"], "started-" + Path.cwd().name).write_text(str(os.getpid()))
+time.sleep(60)
+'''
+
+
+def test_a_third_signal_ends_a_map_of_blocked_commands_at_once(tmp_path: Path, cleanup) -> None:
+    kit = build_kit(tmp_path, ("claude", "codex"))
+    cleanup(kit)
+    hold = kit.root / "hold.py"
+    hold.write_text(HOLD, encoding="utf-8")
+    (kit.ws / "main.orc").write_text(COMMAND_MAP.replace("HOLD", json.dumps(str(hold))), encoding="utf-8")
+    (kit.ws / "commands.json").write_text(json.dumps(
+        {"hold": {"stable_command": ["python", str(hold)], "closure": []}}), encoding="utf-8")
+    process = start_cli(kit, *RUN)
+    kit.wait_started("item0", "item1", process=process)
+
+    for _ in range(3):              # to the orchestrator only: the commands keep running
+        process.send_signal(signal.SIGTERM)
+        time.sleep(1)
+    finish(process, timeout=10)
+
+    assert process.returncode == 128 + signal.SIGTERM
+
+
+def _dispositions() -> list:
+    return [signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)]
+
+
+@pytest.mark.parametrize("ending", ["completed", "interrupted"])
+def test_an_in_process_main_restores_the_signals_and_the_next_run_is_not_cancelled(tmp_path: Path, cleanup,
+                                                                                    monkeypatch, ending) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    cleanup(kit)
+    monkeypatch.chdir(kit.ws)
+    monkeypatch.setenv("PATH", closed_path(kit.bin))
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    kit.plan({"serial": "ok" if ending == "completed" else "interrupt"})
+    before = _dispositions()
+
+    first = main(list(RUN))
+    after = _dispositions()
+    kit.plan({})
+    second = main(list(RUN))
+
+    assert (first, after == before, second) == (0 if ending == "completed" else 130, True, 0)
 
 
 def test_ctrl_c_in_a_serial_call_is_resumed_as_attempt_two(tmp_path: Path, cleanup) -> None:

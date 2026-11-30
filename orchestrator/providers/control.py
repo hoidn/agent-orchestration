@@ -999,8 +999,10 @@ class ProviderExecutionControl:
 # main thread, which may be registering at that moment, and single dict operations are atomic under the GIL.
 RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 _live_invocations: dict[ProviderExecutionControl, int] = {}
-_run_ending = False
+_signals_received = 0       # run-ending signals since the outermost `signals_end_calls` entered
+_first_signum = 0
 _handler_depth = 0
+_process_entry = False      # set by the command line's process entry point (`mark_process_entry`)
 
 
 class RunSignal(KeyboardInterrupt):
@@ -1009,6 +1011,15 @@ class RunSignal(KeyboardInterrupt):
     def __init__(self, signum: int) -> None:
         super().__init__(signal.Signals(signum).name)
         self.signum = signum
+
+
+def mark_process_entry() -> None:
+    """Called once by the process entry point: after a run has ended by a signal, the run's signals stay ignored
+    until the process exits (Python's finalization resets Python-level handlers, not an ignored disposition), so a
+    signal arriving while the process exits cannot change its status. An in-process caller of `main()` never
+    calls this and gets its previous handlers back."""
+    global _process_entry
+    _process_entry = True
 
 
 def _cancel(control: ProviderExecutionControl) -> None:
@@ -1021,7 +1032,7 @@ def live_invocation(control: ProviderExecutionControl):
     already ending (the handler may have read the registry before this registration)."""
     _live_invocations[control] = threading.get_ident()
     try:
-        if _run_ending:
+        if _signals_received:
             _cancel(control)
         yield
     finally:
@@ -1029,31 +1040,33 @@ def live_invocation(control: ProviderExecutionControl):
 
 
 def _end_run(signum: int, _frame: Any) -> None:
-    """The first signal latches cancellation on every invocation another thread runs and raises `RunSignal` in the
-    main thread; the main thread's own invocation is ended by the executor's cleanup as the exception passes
-    through it. A later signal raises nothing, so it cannot cut that cleanup short or escape it: it kills the
-    other threads' invocations at once (no grace) and returns."""
-    global _run_ending
-    first = not _run_ending
-    _run_ending = True
+    """First signal: latch cancellation on every invocation another thread runs and raise `RunSignal` in the main
+    thread; the main thread's own invocation is ended by the executor's cleanup as the exception passes through
+    it. Second: raise nothing, so that cleanup is neither cut short nor escaped; kill the other threads'
+    invocations at once (no grace). Third: exit at once with the first signal's status, without cleanup, for
+    work no registry ends (a command step, a run-reference child)."""
+    global _signals_received, _first_signum
+    _signals_received += 1
+    if _signals_received == 1:
+        _first_signum = signum
+    elif _signals_received >= 3:
+        os._exit(128 + _first_signum)
     main = threading.main_thread().ident
     for control, thread in list(_live_invocations.items()):
         if thread != main:
-            _cancel(control) if first else control.force_kill()
-    if first:
+            _cancel(control) if _signals_received == 1 else control.force_kill()
+    if _signals_received == 1:
         raise RunSignal(signum)
 
 
 @contextmanager
-def signals_end_calls(*, process_ends: bool = False):
-    """While the body runs on the main thread, SIGINT, SIGTERM and SIGHUP end every running invocation and raise
-    `RunSignal` once (see `_end_run`). A signal the process ignores (`nohup`, a background job) stays ignored.
-    The outermost entry installs the handlers and restores the previous ones on exit, unless `process_ends` (the
-    command line) and a signal has ended the run: then the three signals are ignored from there on, so one that
-    arrives while the process exits (Python's finalization resets Python-level handlers, not an ignored
-    disposition) cannot change its exit status. Off the main thread this does nothing (Python installs handlers only there): a program that
-    evaluates a run from another thread does its own signal handling."""
-    global _run_ending, _handler_depth
+def signals_end_calls():
+    """While the body runs on the main thread, SIGINT, SIGTERM and SIGHUP end every running invocation (see
+    `_end_run`). A signal the process ignores (`nohup`, a background job) stays ignored. The outermost entry
+    installs the handlers and restores the previous ones on exit, except in the command line's own process
+    after a signal ended the run (`mark_process_entry`). Off the main thread this does nothing (Python installs
+    handlers only there): a program that evaluates a run from another thread does its own signal handling."""
+    global _signals_received, _handler_depth
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -1067,10 +1080,11 @@ def signals_end_calls(*, process_ends: bool = False):
     finally:
         _handler_depth -= 1
         if previous is not None:
-            exiting = process_ends and _run_ending
+            exiting = _process_entry and _signals_received > 0
             for sig, handler in previous.items():
                 signal.signal(sig, signal.SIG_IGN if exiting else handler)
-            _run_ending = exiting
+            if not exiting:
+                _signals_received = 0
 
 
 __all__ = [
@@ -1078,5 +1092,6 @@ __all__ = [
     "ProviderExecutionControl",
     "RunSignal",
     "live_invocation",
+    "mark_process_entry",
     "signals_end_calls",
 ]

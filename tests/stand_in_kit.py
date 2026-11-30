@@ -12,7 +12,9 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 - `lines`: print two stdout lines, then block as above;
 - `descendant`: start a child that inherits stdout and stderr and outlives the leader (it waits for the same release,
   at most 60 s), then block as above;
-- `stubborn`: as `descendant`, with the leader and the descendant ignoring SIGTERM (only SIGKILL ends them).
+- `stubborn`: as `descendant`, with the leader and the descendant ignoring SIGTERM (only SIGKILL ends them);
+- `interrupt`: send SIGINT to its parent (the process running the orchestrator, for an in-process `main()`),
+  then block.
 
 Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF and after starting its descendant, so `Kit.wait_started(name)` proves the
 call is running. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
@@ -77,13 +79,15 @@ if mode in {"descendant", "stubborn"}:
         "deadline = time.monotonic() + 60\n"
         "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)])
 (kit / f"started-{name}").write_text(str(os.getpid()))      # after the descendant exists
+if mode == "interrupt":     # an in-process caller's Ctrl-C: SIGINT to the process that runs the orchestrator
+    os.kill(os.getppid(), signal.SIGINT)
 if mode == "fail":
     print(f"{name}: stand-in failure", file=sys.stderr, flush=True)
     sys.exit(3)
 if mode == "lines":
     print(f"{name}: line one", flush=True)
     print(f"{name}: line two", flush=True)
-if mode in {"block", "lines", "descendant", "stubborn"}:
+if mode in {"block", "lines", "descendant", "stubborn", "interrupt"}:
     wait_release(3600)
 if child is not None:
     child.wait()

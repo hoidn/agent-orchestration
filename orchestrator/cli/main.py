@@ -2,7 +2,6 @@
 
 import argparse
 import math
-import signal
 import sys
 from typing import Optional
 
@@ -739,15 +738,20 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def main(args: Optional[list] = None) -> int:
-    """Main entry point for the CLI. Ctrl-C (SIGINT) exits 130 and SIGTERM or SIGHUP exits 128 plus its number,
-    without a traceback; a run has ended its calls and printed its `resume` line by then. The first such signal
-    decides the status: the handlers stay installed until the process exits, and a later signal raises nothing."""
-    from orchestrator.providers.control import signals_end_calls
+    """Main entry point for the CLI. A run or resume ended by Ctrl-C (SIGINT), SIGTERM or SIGHUP returns
+    128 plus the signal number without a traceback; the run has ended its calls and printed its `resume` line."""
+    from orchestrator.providers.control import RunSignal
     try:
-        with signals_end_calls(process_ends=True):
-            return _main(args)
-    except KeyboardInterrupt as interrupt:
-        return 128 + getattr(interrupt, "signum", signal.SIGINT)
+        return _main(args)
+    except RunSignal as interrupt:
+        return 128 + interrupt.signum
+
+
+def entry() -> None:
+    """The process entry point (`python -m orchestrator` and the `orchestrator` script)."""
+    from orchestrator.providers.control import mark_process_entry
+    mark_process_entry()
+    sys.exit(main())
 
 
 def _main(args: Optional[list]) -> int:
@@ -841,4 +845,4 @@ def _main(args: Optional[list]) -> int:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    entry()

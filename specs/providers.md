@@ -942,12 +942,14 @@ schema notation, not authored workflow files.
     group with graceful termination and then a hard kill after the short
     grace, and raises in the run's main thread; an invocation the main thread
     itself runs is ended by the executor's cleanup as the interrupt passes
-    through it. A later signal raises nothing: it hard-kills the remaining
-    invocations of other threads at once and lets that cleanup finish. A
-    signal the process ignores (for example under `nohup`) stays ignored. An
-    embedding program gets its previous handlers back when the run returns;
-    the command line instead ignores the three signals from then until it
-    exits. An interrupted attempt keeps its pending `started` row, exactly as
+    through it. A second signal raises nothing: it hard-kills the remaining
+    invocations of other threads at once and lets that cleanup finish; a
+    third exits the process at once (see [CLI](cli.md#diagnostics)). A
+    signal the process ignores (for example under `nohup`) stays ignored. A
+    caller in the same process, an in-process `main()` included, gets its
+    previous handlers back when the run returns; only the command line's own
+    process (`python -m orchestrator`, the `orchestrator` script), once a
+    signal has ended a run, ignores the three signals until it exits. An interrupted attempt keeps its pending `started` row, exactly as
     an interrupt of a call that shared the terminal's group did, so `resume`
     starts its next attempt.
   - Limit: this holds for a run evaluated on the main thread of its process
