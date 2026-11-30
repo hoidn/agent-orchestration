@@ -156,15 +156,12 @@ def _decoded(data: bytes) -> str:
 def _forms(detail, nodes, path: Path) -> dict[tuple[int, int], list]:
     """Each effect site's form in `path`, by (line, column) in file order, with the steps that ran it in page
     order (none for a site no step has reached)."""
-    resolved: dict[Path, Path] = {}
-    forms: dict[tuple[int, int], list] = {}
-    for node in nodes.values():
-        span = _span(node)
-        if span is not None and resolved.setdefault(span[0], span[0].resolve()) == path:
-            forms.setdefault(span[1:], [])
+    spans = [span for span in map(_span, nodes.values()) if span is not None]
+    here = {file for file in {span[0] for span in spans} if file.resolve() == path}
+    forms: dict[tuple[int, int], list] = {span[1:]: [] for span in spans if span[0] in here}
     for step in detail.steps:
         span = _span(class_in(nodes, step.ref))
-        if span is not None and span[1:] in forms and resolved.get(span[0]) == path:
+        if span is not None and span[0] in here:
             forms[span[1:]].append(step)
     return dict(sorted(forms.items()))
 
