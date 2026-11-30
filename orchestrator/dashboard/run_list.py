@@ -9,8 +9,10 @@ run is running or settling. Every value is escaped.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Optional
 from urllib.parse import quote
 
@@ -24,6 +26,7 @@ _FILTER_LINKS = (("All", None), ("Running", "running"), ("Needs attention", "att
 _COUNT_ORDER = ("completed", "running", "settling", "suspended", "failed", "interrupted", "invalidated")
 _CURSOR_HEADINGS = {"interrupted": "Stopped at", "suspended": "Waiting at"}
 SHORT_VALUE = 80
+_PATH_LIKE = re.compile(r"\S*/\S*|\S+\.[A-Za-z]\w{0,7}")    # `reviews/r1/review.md`, `notes.md`
 
 
 def run_list(shown, every, *, status: Optional[str], errors: list[str], now: datetime) -> str:
@@ -65,7 +68,7 @@ def now_line(detail) -> tuple[str, str]:
     if status == "failed":
         return "Failed at", _failure(detail)
     if status == "completed":
-        return "Result", _short(detail.workflow_outputs)
+        return "Result", _result(detail.workflow_outputs)
     if detail.cursor is None:       # retired or unreadable
         return "Note", detail.row.failure_summary
     names = [node.name for node in detail.cursor.nodes]
@@ -80,9 +83,26 @@ def _failure(detail) -> str:
     return f"{failed[-1].label or failed[-1].name} — {error_code(failed[-1].error)}"
 
 
-def _short(value) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return text if len(text) <= SHORT_VALUE else text[:SHORT_VALUE - 1] + "…"
+def _result(value) -> str:
+    """A record as `key: value · key: value` (a path-like string by its file name); any other value short."""
+    if not isinstance(value, dict):
+        return _short(value)
+    return _cut(" · ".join(f"{key}: {_field(item)}" for key, item in value.items()), 2 * SHORT_VALUE)
+
+
+def _field(value) -> str:
+    if isinstance(value, str) and _PATH_LIKE.fullmatch(value):
+        return PurePosixPath(value).name
+    return _short(value, SHORT_VALUE // 2)
+
+
+def _short(value, limit: int = SHORT_VALUE) -> str:
+    """A string as itself, any other value as JSON, cut at `limit` characters."""
+    return _cut(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), limit)
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def step_counts(steps) -> str:

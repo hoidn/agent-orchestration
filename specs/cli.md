@@ -705,7 +705,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `+N more`, or the next effect; `Stopped at` for an interrupted run and
   `Waiting at` for a suspended one; `Failed at`: the last failed row's label
   and error code, or the run's error code; `Result`: the run's value, a
-  string as itself and other values as JSON, cut at 80 characters; `Note`:
+  record as `key: value · key: value` (a path-like string by its file name, other
+  values short), a string as itself and other values as JSON, cut at 80 characters; `Note`:
   the refusal line of a run without a view), step counts by status
   (`2 done · 1 running`) and the elapsed time (`unknown` for an interrupted run: its
   last record does not say when its process ended). In both pages a row still in flight

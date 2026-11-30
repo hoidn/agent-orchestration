@@ -249,3 +249,18 @@ def test_an_interrupted_run_shows_its_unfinished_row_interrupted_and_no_elapsed_
     step = step_rows(page)[-1]
     assert (row["status"], row["Steps"], row["Elapsed"], summary(page)["Elapsed"], step["status"], step["time"]) == (
         "Interrupted", "1 done · 1 interrupted", "unknown", "unknown", "interrupted", "")
+
+
+_RECORD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule record_result) (export run)
+  (defrecord Out (report String) (rounds Int) (ok Bool))
+  (defworkflow run () -> Out (record Out :report "reviews/r1/review.md" :rounds 2 :ok true)))
+'''
+
+
+def test_a_completed_record_result_reads_as_its_fields_with_paths_by_file_name(tmp_path):
+    (tmp_path / "record_result.orc").write_text(_RECORD)
+    assert cli_inprocess(tmp_path, "run", "record_result.orc").returncode == 0
+    (run_root,) = (tmp_path / ".orchestrate" / "runs").iterdir()
+    row = list_rows(_get(tmp_path, "/runs"))[f"/runs/w0/{run_root.name}"]
+    assert row["Result"] == "ok: true · report: review.md · rounds: 2"
