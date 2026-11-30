@@ -306,12 +306,12 @@ def launch_provider(
     (owned and finalized by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
-    if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
-        source = executor.session_preflight(node["provider"], fork_session=resolved.policy["fork_session"])
-        attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode("utf-8"),
-                             exclusive=True)
     stdout, stderr, invocation = b"", b"", None
     try:
+        if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
+            source = executor.session_preflight(node["provider"], fork_session=resolved.policy["fork_session"])
+            attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
+                                 exclusive=True)
         invocation, error = _prepare_provider_invocation(
             node, resolved, str(attempt_files.workspace / "result.json"), executor,
             session_request=session_request)
