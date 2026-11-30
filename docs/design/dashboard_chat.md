@@ -128,7 +128,8 @@ edit lands with the code.
   `report`, tmux, provider CLIs, shell commands, or child processes".
 - `CommandSet.tmux` exists and `CommandBuilder.build` always leaves it empty
   (`orchestrator/dashboard/commands.py`).
-- The run page has four tabs (`TABS`, `orchestrator/dashboard/run_page.py`) and reloads a live
+- The run page has five tabs (`TABS`, `orchestrator/dashboard/run_page.py`); the fifth, Chat, is
+  level 1 of this design: one reason and the commands to copy, and it sends nothing. The page reloads a live
   run's page every 5 seconds (`page`, `orchestrator/dashboard/file_pages.py`), which would
   discard text being typed.
 
