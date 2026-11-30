@@ -347,6 +347,22 @@ def _timeout_nonpositive(exc, context: _Context) -> list[str]:
             "resume then prints the plan and its --accept-changes command"]
 
 
+def _attempt_process_alive(exc, context: _Context) -> list[str]:
+    """Design P2: the processes of each unfinished attempt, the command that stops them, then `resume`; where the
+    platform cannot show them, a fresh run."""
+    attempts = getattr(exc, "attempts", ())
+    if any(pids is None for _identity, _attempt, pids in attempts):
+        return ["this platform cannot show which processes of the run are still running, so resume cannot rule "
+                "them out", *context.fresh_run("start a new run instead:")]
+    every = [pid for _identity, _attempt, pids in attempts for pid in pids]
+    then = getattr(exc, "then", ())
+    return [*(f"step {identity} attempt {attempt}: processes {' '.join(map(str, pids))} are still running"
+              for identity, attempt, pids in attempts),
+            "stop them, then run the command again:" if then else "stop them, then resume, which starts the next attempt:",
+            COMMAND_INDENT + in_workspace(context.workspace) + "kill " + " ".join(map(str, every)),
+            context.command(*then) if then else context.resume()]
+
+
 _RECOVERY = {
     "resume_program_changed": _program_changed,
     "resume_inputs_changed": _inputs_changed,
@@ -363,6 +379,7 @@ _RECOVERY = {
     "spend_cap_reached": _spend_cap_reached,
     "spend_cap_unmetered": _spend_cap_unmetered,
     "provider_timeout_nonpositive": _timeout_nonpositive,
+    "resume_attempt_process_alive": _attempt_process_alive,
 }
 REFUSAL_CODES: tuple[str, ...] = tuple(_RECOVERY)
 

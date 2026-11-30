@@ -19,7 +19,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF and after starting its descendant, so `Kit.wait_started(name)` proves the
 call is running. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
-(the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses).
+(the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses); `kill_processes_under(workspace)` ends
+those a killed run left under any workspace.
 """
 from __future__ import annotations
 
@@ -183,7 +184,12 @@ def resume_args(stderr: str) -> list[str]:
 
 def call_processes(kit: Kit) -> list[int]:
     """Live pids (not zombies) whose ORCHESTRATOR_OUTPUT_BUNDLE_PATH lies under the kit's workspace."""
-    needle = b"ORCHESTRATOR_OUTPUT_BUNDLE_PATH=" + str(kit.ws).encode()
+    return processes_under(kit.ws)
+
+
+def processes_under(workspace: Path) -> list[int]:
+    """Live pids (not zombies) whose ORCHESTRATOR_OUTPUT_BUNDLE_PATH lies under `workspace`."""
+    needle = b"ORCHESTRATOR_OUTPUT_BUNDLE_PATH=" + str(workspace).encode() + b"/"
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -197,13 +203,23 @@ def call_processes(kit: Kit) -> list[int]:
     return found
 
 
-def kill_call_processes(kit: Kit) -> None:
-    """Test teardown: SIGKILL whatever a failed test left running."""
-    for pid in call_processes(kit):
+def kill_processes_under(workspace: Path, timeout: float = 10) -> list[int]:
+    """SIGKILL the calls a killed run under `workspace` left running (a call runs in its own process group, so
+    killing the run's group does not reach it); the pids still alive after `timeout` seconds (empty once ended)."""
+    for pid in processes_under(workspace):
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+    deadline = time.monotonic() + timeout
+    while (alive := processes_under(workspace)) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return alive
+
+
+def kill_call_processes(kit: Kit) -> None:
+    """Test teardown: SIGKILL whatever a failed test left running."""
+    kill_processes_under(kit.ws, timeout=0)
 
 
 def wait_no_call_processes(kit: Kit, timeout: float = 10) -> list[int]:

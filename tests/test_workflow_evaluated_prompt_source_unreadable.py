@@ -19,6 +19,7 @@ import time
 import pytest
 
 from tests.agent_session_shims import closed_path, install_agent_shims
+from tests.stand_in_kit import kill_processes_under
 
 SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run)
@@ -157,6 +158,7 @@ def _kill_while_the_provider_runs(root: Path) -> None:
     finally:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=10)
+        assert kill_processes_under(root) == []
 
 
 def test_resume_at_a_pending_start_with_the_prompt_file_deleted_refuses_in_preflight(tmp_path):

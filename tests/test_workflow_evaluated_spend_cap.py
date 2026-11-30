@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from tests.stand_in_kit import kill_processes_under
 from tests.test_workflow_evaluated_provider_usage import _attempts, _env, _memo, _orchestrator, _workspace
 
 # One stand-in Claude call reports 0.25 USD (above its highest-tier price); a cap of 5e-6 is reached after one call.
@@ -152,6 +153,7 @@ def test_killed_call_stops_its_own_retry_under_a_cap(tmp_path, shift):
     finally:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
+        assert kill_processes_under(root) == []     # the call runs in its own process group
     assert _calls(root) == 1
     _shift_last_start(root, shift)
     resumed = _orchestrator(root, "resume", _run_id(root), "--max-cost-usd", "1")

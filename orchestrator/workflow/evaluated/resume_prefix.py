@@ -8,10 +8,12 @@ hook is unaffected. `runtime` imports them back under the same names.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 
 from . import agent_guards, effect_inputs
+from .attempt_processes import attempt_processes
 from .attempts import accepted_attempt_lines, unproven_command_retries
 from .closure import resolve_command_evidence
 from .memo import MemoError, read_memo
@@ -49,12 +51,40 @@ def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
 
 
 def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, site_classes, confined=None):
+    snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
+    refuse_live_attempts(authority.run_root.name, snapshot)
     snapshot, prefix = checked_resume_prefix(authority, inputs, run_id=run_id, workspace=workspace,
-        provider_io=provider_io, site_classes=site_classes, confined=confined)
+        provider_io=provider_io, site_classes=site_classes, confined=confined, snapshot=snapshot)
     if authority.accept_changes and not authority.plan_accepted:
         _require_changes_to_accept(snapshot, prefix, workspace)
     commits = sorted(snapshot.active_commits.values(), key=lambda entry: entry.offset)
     return snapshot, commits, len(prefix.commits), prefix.value, not prefix.halted
+
+
+def refuse_live_attempts(run_id: str, snapshot, *, since: int = 0, then: tuple[str, ...] = ()) -> None:
+    """Design P2: refuse `resume_attempt_process_alive` when a live process carries the result locator of a pending
+    attempt started at or after journal offset `since`, which resume (or `invalidate`, from its anchor) would
+    otherwise supersede; it names every such attempt and its pids, and stops and writes nothing. `then` is the
+    command the recovery lines print after the stop command (empty: `resume`). Where process environments cannot be
+    read, every such pending attempt counts (as `run_process_alive`). An agent turn is left to its own recovery,
+    which quiesces its recorded process group."""
+    pending = [start for start in sorted(snapshot.pending_starts.values(), key=lambda entry: entry.offset)
+               if start.offset >= since and start.data.get("result_path")
+               and snapshot.lineage.class_at(start.offset, start.data["identity"]) != "agent_turn"]
+    directories = [Path(start.data["result_path"]).parent.as_posix() for start in pending]
+    found = attempt_processes(run_id, directories) if pending else {}
+    attempts = [(start.data["identity"], start.data["attempt"], None if found is None else found[directory])
+                for start, directory in zip(pending, directories) if found is None or found[directory]]
+    if not attempts:
+        return
+    named = "; ".join(f"{identity} attempt {attempt}" + ("" if pids is None else f" (pids {' '.join(map(str, pids))})")
+                      for identity, attempt, pids in attempts)
+    reason = ("process environments cannot be read on this platform, so a process of an unfinished attempt may "
+              "still be running" if found is None else "a process of an unfinished attempt is still running")
+    refusal = effect_inputs._PreflightRefusal("resume_attempt_process_alive",
+                                              f"{reason}; its next attempt is not started beside it: {named}")
+    refusal.attempts, refusal.then = attempts, then
+    raise refusal
 
 
 def _require_changes_to_accept(snapshot, prefix, workspace) -> None:

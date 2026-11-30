@@ -22,6 +22,7 @@ from orchestrator.workflow.evaluated.authority import (
 )
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 from orchestrator.workflow.evaluated.machine import site_classes
+from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.memo import MemoError, invalidate_suffix, memo_writer_lock
 from orchestrator.workflow.evaluated.views import has_evaluated_authority
 from orchestrator.state import DERIVED_PURE_REPLAY_PROFILE
@@ -112,7 +113,7 @@ def invalidate_command(
     """Run public invalidation and print its one-row JSON result or refusal diagnostic."""
     try:
         record = invalidate_run(run_id, identity, state_dir=state_dir)
-    except (OSError, UnicodeError, ValueError, ReservedRunRootError) as exc:
+    except (OSError, UnicodeError, ValueError, ReservedRunRootError, _PreflightRefusal) as exc:
         code = getattr(exc, "code", "memo_inconsistent")
         detail = getattr(exc, "detail", str(exc))
         print(f"[{code}] {detail}", file=sys.stderr)
