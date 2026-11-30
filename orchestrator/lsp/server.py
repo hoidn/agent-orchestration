@@ -31,6 +31,7 @@ from .navigation import (
     build_navigation_index,
     completion_for_document,
     definition_at_lsp_position,
+    prompt_tokens_for_document,
     symbols_for_document,
 )
 from .progress import (
@@ -74,6 +75,15 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
     "workflow": types.CompletionItemKind.Function,
     "form": types.CompletionItemKind.Keyword,
 }
+
+# Standard LSP types, so any theme colours them without editor configuration: a prompt is a
+# compile-time template (`macro`); a `Prompt[T]` parameter is a `parameter`.
+SEMANTIC_TOKENS_LEGEND = types.SemanticTokensLegend(
+    token_types=["macro", "parameter"],
+    token_modifiers=["declaration", "definition"],
+)
+_SEMANTIC_TOKEN_TYPE_BY_KIND = {"prompt": 0, "prompt-parameter": 1}
+_SEMANTIC_DEFINITION_MODIFIERS = 0b11
 
 
 class WorkflowLispLanguageServer(LanguageServer):
@@ -419,6 +429,41 @@ class WorkflowLispLanguageServer(LanguageServer):
                 )
             )
         return tuple(result)
+
+    def semantic_tokens(
+        self,
+        params: types.SemanticTokensParams,
+    ) -> types.SemanticTokens:
+        """Encode prompt tokens of a current snapshot; empty data otherwise."""
+
+        uri = params.text_document.uri
+        navigation = self._current_navigation(uri)
+        if navigation is None:
+            return types.SemanticTokens(data=[])
+        snapshot, index = navigation
+        source_path = _file_uri_path(uri)
+        accepted_text = dict(snapshot.accepted_text_by_path).get(source_path)
+        if accepted_text is None:
+            return types.SemanticTokens(data=[])
+        data: list[int] = []
+        previous_line = previous_character = 0
+        for token in prompt_tokens_for_document(index, source_path=source_path):
+            try:
+                token_range = source_span_to_lsp_range(token.span, accepted_text)
+            except CoordinateTranslationError as error:
+                self.log_internal_error(error)
+                return types.SemanticTokens(data=[])
+            start, end = token_range["start"], token_range["end"]
+            line, character = start["line"], start["character"]
+            data.extend((
+                line - previous_line,
+                character - previous_character if line == previous_line else character,
+                end["character"] - character,
+                _SEMANTIC_TOKEN_TYPE_BY_KIND[token.kind],
+                _SEMANTIC_DEFINITION_MODIFIERS if token.definition else 0,
+            ))
+            previous_line, previous_character = line, character
+        return types.SemanticTokens(data=data)
 
     def completion(
         self,
@@ -887,6 +932,10 @@ def create_server(
     @server.feature(types.TEXT_DOCUMENT_COMPLETION)
     def completion(params: types.CompletionParams) -> types.CompletionList:
         return server.completion(params)
+
+    @server.feature(types.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, SEMANTIC_TOKENS_LEGEND)
+    def semantic_tokens_full(params: types.SemanticTokensParams) -> types.SemanticTokens:
+        return server.semantic_tokens(params)
 
     return server
 

@@ -11,15 +11,18 @@ from orchestrator.workflow_lisp.authored_symbols import (
 )
 from orchestrator.workflow_lisp.compiler import LinkedStage3CompileResult
 from orchestrator.workflow_lisp.effects import render_effect_set
-from orchestrator.workflow_lisp.expression_traversal import walk_expr
+from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
 from orchestrator.workflow_lisp.expressions import (
+    NameExpr,
     ProcRefLiteralExpr,
     ProviderResultExpr,
+    RequestInputExpr,
 )
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
     ProcedureDef,
     ProcedureSignature,
+    TypedProcedureDef,
     procedure_effect_inspection,
 )
 from orchestrator.workflow_lisp.prompts import (
@@ -33,8 +36,12 @@ from orchestrator.workflow_lisp.syntax import (
     WorkflowLispSyntaxModule,
     ensure_syntax_datum,
 )
-from orchestrator.workflow_lisp.type_env import TypeRef, render_type_ref
-from orchestrator.workflow_lisp.workflows import AuthoredDirectCall, WorkflowSignature
+from orchestrator.workflow_lisp.type_env import PromptTypeRef, TypeRef, render_type_ref
+from orchestrator.workflow_lisp.workflows import (
+    AuthoredDirectCall,
+    PromptExtern,
+    WorkflowSignature,
+)
 
 from .coordinates import CoordinateTranslationError, source_span_to_lsp_range
 
@@ -82,6 +89,19 @@ class NavigationCompletion:
 
 
 @dataclass(frozen=True, slots=True)
+class PromptToken:
+    """One authored prompt name or `Prompt[T]` parameter name, for semantic tokens.
+
+    `kind` is `prompt` (a `defprompt` name, an application head or an extern
+    prompt name) or `prompt-parameter`; `definition` marks the declaring name.
+    """
+
+    span: SourceSpan
+    kind: str
+    definition: bool
+
+
+@dataclass(frozen=True, slots=True)
 class NavigationIndex:
     """Immutable compiler-derived navigation views for one build result."""
 
@@ -91,6 +111,7 @@ class NavigationIndex:
         tuple[Path, tuple[NavigationCompletion, ...]],
         ...,
     ]
+    prompt_tokens_by_path: tuple[tuple[Path, tuple[PromptToken, ...]], ...] = ()
 
 
 def project_form_completion_rows(
@@ -361,7 +382,144 @@ def build_navigation_index(
         ),
         symbols_by_path=normalized_symbols,
         completions_by_path=normalized_completions,
+        prompt_tokens_by_path=_prompt_tokens_by_path(compile_result),
     )
+
+
+def prompt_tokens_for_document(
+    index: NavigationIndex,
+    *,
+    source_path: str | Path,
+) -> tuple[PromptToken, ...]:
+    """Return the prompt tokens of one source path in source order."""
+
+    path = Path(source_path).resolve(strict=False)
+    return dict(index.prompt_tokens_by_path).get(path, ())
+
+
+def _prompt_tokens_by_path(
+    compile_result: LinkedStage3CompileResult,
+) -> tuple[tuple[Path, tuple[PromptToken, ...]], ...]:
+    """Join retained prompt facts to original syntax by exact span.
+
+    A fact without an exact original-syntax match is skipped, never raised:
+    tokens are presentation and must not fail the navigation index.
+    """
+
+    syntax = _original_syntax_by_span(compile_result)
+    tokens: set[PromptToken] = set()
+    for compiled in compile_result.compiled_results_by_name.values():
+        tokens.update(_prompt_definition_tokens(compiled.prompt_catalog, syntax))
+        externs = compiled.extern_environment.bindings_by_name
+        for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
+            for node in walk_expr(owner.typed_body.expr):
+                token = _prompt_reference_token(node, syntax, externs)
+                if token is not None:
+                    tokens.add(token)
+            if type(owner) is TypedProcedureDef:
+                tokens.update(_prompt_parameter_tokens(owner, syntax))
+    by_path: dict[Path, list[PromptToken]] = {}
+    for token in tokens:
+        path = Path(token.span.start.path).resolve(strict=False)
+        by_path.setdefault(path, []).append(token)
+    return tuple(
+        (path, tuple(sorted(rows, key=lambda row: row.span.start.offset)))
+        for path, rows in sorted(by_path.items(), key=lambda item: item[0].as_posix())
+    )
+
+
+def _original_syntax_by_span(
+    compile_result: LinkedStage3CompileResult,
+) -> dict[SourceSpan, object]:
+    rows: dict[SourceSpan, object] = {}
+    for source in compile_result.graph.modules_by_name.values():
+        for syntax_list in _original_syntax_lists(source.syntax_module):
+            rows[syntax_list.span] = syntax_list
+            rows.update(
+                (item.span, item)
+                for item in syntax_list.items
+                if type(item) is SyntaxIdentifier
+            )
+    return rows
+
+
+def _identifier_at(form: object, position: int, name: str | None = None) -> SyntaxIdentifier | None:
+    """Item `position` of an original list, if it is an identifier (named `name` when given)."""
+
+    if type(form) is not SyntaxList or len(form.items) <= position:
+        return None
+    item = form.items[position]
+    if type(item) is SyntaxIdentifier and name in (None, item.resolved_name):
+        return item
+    return None
+
+
+def _named_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, name: str) -> SyntaxIdentifier | None:
+    item = syntax.get(span)
+    return item if type(item) is SyntaxIdentifier and item.resolved_name == name else None
+
+
+def _prompt_definition_tokens(catalog: object, syntax: Mapping[SourceSpan, object]) -> tuple[PromptToken, ...]:
+    if not isinstance(catalog, PromptCatalog):
+        return ()
+    tokens = []
+    for definition in catalog.definitions_by_name.values():
+        declaration = definition.declaration
+        form = syntax.get(declaration.span)
+        name = _identifier_at(form, 1, declaration.name)
+        if not declaration.expansion_stack and _identifier_at(form, 0, "defprompt") and name is not None:
+            tokens.append(PromptToken(name.span, "prompt", True))
+    return tuple(tokens)
+
+
+def _prompt_reference_token(
+    node: object,
+    syntax: Mapping[SourceSpan, object],
+    externs: Mapping[str, object],
+) -> PromptToken | None:
+    """The head of an application, or an extern prompt name, held by `node`."""
+
+    if type(node) is ProviderResultExpr:
+        operand = node.prompt
+    elif type(node) is RequestInputExpr:
+        operand = node.question
+    else:
+        operand = node
+    if getattr(operand, "expansion_stack", ()):
+        return None
+    if type(operand) is PromptApplicationExpr:
+        head = _identifier_at(syntax.get(operand.span), 0)
+    elif type(operand) is NameExpr and operand is not node and isinstance(
+        externs.get(operand.name), PromptExtern
+    ):
+        head = _named_identifier(syntax, operand.span, operand.name)
+    else:
+        return None
+    return None if head is None else PromptToken(head.span, "prompt", False)
+
+
+def _prompt_parameter_tokens(
+    procedure: TypedProcedureDef,
+    syntax: Mapping[SourceSpan, object],
+) -> tuple[PromptToken, ...]:
+    """A `Prompt[T]` parameter of an authored generic body: its name and free uses."""
+
+    definition = procedure.definition
+    names = {name for name, type_ref in procedure.signature.params if isinstance(type_ref, PromptTypeRef)}
+    if not names or procedure.specialization is not None or definition.expansion_stack \
+            or definition.generated_local_procedure is not None:
+        return ()
+    found = [(_identifier_at(syntax.get(param.span), 0, param.name), True)
+             for param in definition.params if param.name in names and not param.expansion_stack]
+
+    def on_name(expr: NameExpr) -> NameExpr:
+        if expr.name in names and not expr.expansion_stack:
+            found.append((_named_identifier(syntax, expr.span, expr.name), False))
+        return expr
+
+    map_expr(procedure.typed_body.expr, on_name)
+    return tuple(PromptToken(identifier.span, "prompt-parameter", is_definition)
+                 for identifier, is_definition in found if identifier is not None)
 
 
 def definition_at_lsp_position(
