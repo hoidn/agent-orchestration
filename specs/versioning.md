@@ -1461,6 +1461,15 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   unchanged. Every program that compiled before keeps its closed program, digest and identities,
   and its recorded runs resume.
 
+- **Provider calls from an existing session.** `provider-result` accepts `:fork-session` and
+  `:continue-session` (before: `provider_result_keyword_invalid`), each a `String` lowered to the
+  node's `policy` as `fork_session` or `continue_session`; a node with `continue_session` is
+  `repeat: never` ([providers](providers.md#provider-calls-from-an-existing-session)). A program
+  without them builds the same closed program, digest and effect identities. At run time,
+  `invalidate` now refuses `invalidate_must_not_repeat_committed` where the range it would cancel
+  holds another committed never-repeat step; such a run used to repeat a `must_not_repeat` command
+  on the next `resume` (defect backlog row `E28`).
+
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
   may hold an effect when every part of the value is simple, and a `continue` value and a `match`

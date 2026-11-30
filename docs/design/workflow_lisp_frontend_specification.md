@@ -3564,15 +3564,28 @@ accepts exactly three optional call-policy keywords in its ordinary keyword sect
   [:model <String expr>]
   [:effort <String expr>]
   [:timeout-sec <positive Int literal | Int name or field>]
+  [:fork-session <String expr> | :continue-session <String expr>]
   :returns <return-spec>)
 ```
 
 The complete allowed-key set remains explicit: `:prompt`, `:inputs`, `:returns`,
-`:prompt-dependencies`, `:model`, `:effort`, and `:timeout-sec`. Each key occurs
+`:prompt-dependencies`, `:model`, `:effort`, `:timeout-sec`, `:fork-session` and
+`:continue-session`. Each key occurs
 at most once. Model and effort accept exact `String` values from the effect-free
 inline-lowerable scalar and template subset; procedure edges alone do not count
 as runtime effects. Timeout accepts a positive exact-`Int` literal or, except for phased delivery, an effect-free `Int` name or field; a value below 1 from a name or field refuses the step before `started` (`provider_timeout_nonpositive`).
 Diagnostics for type errors precede the inline-subset diagnostic.
+
+`:fork-session` and `:continue-session` name an existing provider session by its
+id ([design](provider_call_fork_session.md)); they take a `String` from the same
+inline subset as `:model` and lower to the policy keys `fork_session` and
+`continue_session`. They are mutually exclusive
+(`provider_result_session_operands_exclusive`), refused on an agent turn
+(`agent_turn_option_unsupported`) and with `:delivery :phased`
+(`provider_result_session_phased_unsupported`). A node with `continue_session` is
+`repeat: never`, and no parallel-map worker may reach one, including through
+called helpers (`parallel_session_append_boundary`). Which templates take which
+operand is decided before launch ([providers](../../specs/providers.md#provider-calls-from-an-existing-session)).
 
 At target 2.38, the first operand may instead be a run-local `Agent` under
 [Agent Sessions](workflow_lisp_agent_sessions.md#authoring-and-composition).

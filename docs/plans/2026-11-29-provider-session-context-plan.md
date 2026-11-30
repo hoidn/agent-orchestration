@@ -6,8 +6,9 @@ Claude Code or Codex call from a session named by its id without modifying it, a
 `:continue-session` appends an agy call to a conversation, by explicit opt-in. It owns the order of
 work, the tests, the documents that change, the probe tranche and its ledger. The design owns the
 behavior; `specs/` describe the checkout until each task lands. Status: written 2026-11-29, revised
-twice the same day after independent reviews and two owner answers; not selected for execution,
-nothing implemented, nothing spent. Not copy-safe guidance.
+twice the same day after independent reviews and two owner answers; T1 to T5 and T7 implemented
+on 2026-11-29 with stand-ins (ledger), the probe tranche not run, nothing spent. Not copy-safe
+guidance.
 
 ## Owner Questions
 

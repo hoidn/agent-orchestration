@@ -9,10 +9,14 @@ author asks for it in so many words.
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("i want to be able to
 start an agent / provider call with the llm context of a particular claude, codex or agy session
 (by session id)"), revised twice the same day after independent reviews ("accept after fixes" both times) and two
-owner answers: agy by "Opt-in append", scope "Provider calls first". Not implemented. Until the
-[plan](../plans/2026-11-29-provider-session-context-plan.md) lands, `provider-result` refuses both
-keywords below with `provider_result_keyword_invalid`, and a session is continued by id only
-outside a workflow (the CLIs themselves, or `prompt resume` for OMP sessions a run linked). Not
+owner answers: agy by "Opt-in append", scope "Provider calls first". Implemented by the
+[plan](../plans/2026-11-29-provider-session-context-plan.md) with stand-in CLIs; not yet run against
+the real CLIs (the plan's probe tranche), so the "to be verified" items below stay open. The
+current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
+Two points of this design differ in the code: no run-reference child can reach a provider call
+today, so the `provider_session_continue_in_run_ref` refusal of D3 was not added, pending the
+coordinator's decision (the plan's ledger, 2026-11-29); and a Codex sandbox passed by `-c` is
+refused, not offered (D5). Not
 copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
