@@ -139,6 +139,13 @@ def test_quiet_drops_the_summary_line(tmp_path: Path) -> None:
     assert not any(line.startswith("ended") for line in stderr.splitlines()), stderr
 
 
+def test_an_offending_value_with_unicode_line_separators_stays_one_line_and_readable() -> None:
+    message = str(OutputContractError([ContractViolation("missing_target", "relpath target does not exist",
+                                                         {"value": "café\u2028a\u0085b\u2029c"})]))
+
+    assert (len(message.splitlines()), "café" in message) == (1, True), message
+
+
 def _broken_kit(tmp_path: Path, broken: str):
     """The kit with `prompts.item`'s asset file removed (`prompt`) or made a directory (`prompt-directory`), or
     `providers.codex` bound to no template (`template`)."""

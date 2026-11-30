@@ -65,11 +65,14 @@ def _field_subject_refs(
 
 
 MESSAGE_VALUE_CHARS = 120   # an offending value or path in a message is cut to this many characters
+# Line breaks to `str.splitlines()` that JSON leaves as they are; escaped so the message stays one line.
+_LINE_SEPARATORS = str.maketrans({"\u0085": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"})
 
 
 def _message_fact(value: Any) -> str:
-    """One offending value or path as one line of JSON (a string is quoted), cut to MESSAGE_VALUE_CHARS."""
-    text = json.dumps(value, ensure_ascii=False, default=str)
+    """One offending value or path as one line of JSON (a string is quoted; other non-ASCII text stays readable),
+    cut to MESSAGE_VALUE_CHARS."""
+    text = json.dumps(value, ensure_ascii=False, default=str).translate(_LINE_SEPARATORS)
     return text if len(text) <= MESSAGE_VALUE_CHARS else text[:MESSAGE_VALUE_CHARS - 3] + "..."
 
 

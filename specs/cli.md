@@ -930,7 +930,8 @@ The message of a result that violates its contract (a provider's or command's
 part per violation, joined by `; `: `<type>: <message>`, followed by
 ` (value <v>, path <p>)` with whichever of the two the violation records, so
 `missing_target: relpath target does not exist (value "reviews/x.md")`. Each
-of `<v>` and `<p>` is one line of JSON (a string is quoted), cut to 120
+of `<v>` and `<p>` is one line of JSON (a string is quoted; U+0085, U+2028
+and U+2029 are escaped as `\u` sequences, other non-ASCII text is kept), cut to 120
 characters ending in `...`. The `failed` row's `violations` are unchanged; the
 console's `[code]` line, `report` and the dashboard show this message.
 
