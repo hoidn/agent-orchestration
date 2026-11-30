@@ -232,6 +232,10 @@ schema notation, not authored workflow files.
   - `provider_session` command selection changes only the provider command template. It preserves the applicable runtime-owned `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` binding on the prepared invocation; OMP JSON transport uses the parent-materialization exception above.
   - The v2.13 `managed_jobs` step modifier and its guard were removed on 2026-11-12 (local git tag `archive/old-ir-stack-2026-11-12`).
   - In argv mode, `${PROMPT}` is replaced by the composed prompt (see below).
+  - An argv-mode call's stdin is the null device, with or without `--quiet`: it never inherits the
+    orchestrator's stdin, so a launch whose stdin is an open pipe or a terminal cannot hold the call.
+    With `--quiet` the call runs exactly as it streams, minus the console copy: the bytes stored in
+    `stdout.txt` and `stderr.txt` and the result are the same.
   - In stdin mode, the composed prompt is piped to the child stdin; provider templates MUST NOT include `${PROMPT}`.
   - Provider prompt sources are distinct from workflow-boundary `inputs` / `outputs`, runtime dependencies (`depends_on`, `consumes`), and artifact storage / lineage (`artifacts`, `expected_outputs`, `output_bundle`, `publishes`).
   - Reusable-workflow prompt assets:
@@ -923,16 +927,40 @@ schema notation, not authored workflow files.
 
 - Timeouts
   - When `timeout_sec` is set, the orchestrator enforces its deadline and
-    records exit code `124` and timeout context. Invocation-owned groups
-    receive graceful termination followed by hard-kill escalation after a
-    short grace period. Ordinary ungrouped invocations retain their existing
-    leader-only termination behavior.
-  - Ordinary `ProviderInvocation.terminate_process_tree` defaults to `False`.
-    Only an ordinary invocation explicitly setting it to `True` owns a new
-    session/process group. Controlled and session-enabled invocations retain
-    their existing explicit group-creation profiles. Sharing cleanup code does
-    not change these defaults, inherited terminal/signal behavior or stdin
-    delivery, and never authorizes signalling the caller's inherited group.
+    records exit code `124` and timeout context. The invocation's group
+    receives graceful termination followed by hard-kill escalation after a
+    short grace period.
+  - Every invocation owns a new session/process group: plain (streaming,
+    `--quiet` and observed), metered, session-enabled and controlled calls
+    alike. `ProviderInvocation.terminate_process_tree` is retained in the
+    prepared invocation's shape and no longer selects anything. Cleanup never
+    signals the caller's inherited group.
+  - A process group of its own is not reached by the terminal's SIGINT or
+    SIGHUP, so the run forwards them. While an evaluated run executes on the
+    process's main thread (`execute_pure_run`), the first SIGINT, SIGTERM or
+    SIGHUP latches cancellation on every running invocation, which ends its
+    group with graceful termination and then a hard kill after the short
+    grace, and raises in the run's main thread; an invocation the main thread
+    itself runs is ended by the executor's cleanup as the interrupt passes
+    through it. A second signal raises nothing: it hard-kills the remaining
+    invocations of other threads at once and lets that cleanup finish; a
+    third SIGKILLs every running invocation's group, the main thread's own
+    included, and exits the process at once (see [CLI](cli.md#diagnostics)). A
+    signal the process ignores (for example under `nohup`) stays ignored. A
+    caller in the same process, an in-process `main()` included, gets its
+    previous handlers back when the run returns; only the command line's own
+    process (`python -m orchestrator`, the `orchestrator` script), once a
+    signal has ended a run, ignores the three signals until it exits. An interrupted attempt keeps its pending `started` row, exactly as
+    an interrupt of a call that shared the terminal's group did, so `resume`
+    starts its next attempt.
+  - Limit: this holds for a run evaluated on the main thread of its process
+    (the command line, the REPL, the Python SDK called from the main thread,
+    and run-reference children), because Python installs signal handlers only
+    there. A program that evaluates a run from another thread must do its own
+    signal handling: a signal to the process does not end that run's calls,
+    which still run in their own groups. A run-reference child is a separate
+    run with its own handlers; a signal sent only to the parent process is not
+    forwarded to it.
   - For an invocation-owned group, teardown succeeds only after the leader has
     been reaped, the owned group is observed empty, and every started stdin and
     stdout/stderr capture worker has joined. Leader exit alone proves none of

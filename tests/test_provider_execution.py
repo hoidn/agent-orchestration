@@ -14,7 +14,7 @@ import os
 import signal
 import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 import subprocess
 
 from orchestrator.providers import (
@@ -1256,65 +1256,29 @@ class TestProviderExecutor:
         assert invocation is not None
         assert invocation.command == ["tool", "resume", "${SESSION_ID}", "sess-123"]
 
-    @patch('subprocess.run')
-    def test_provider_execution_success(self, mock_run):
-        """Test successful provider execution."""
-        # Mock successful execution
-        mock_run.return_value = MagicMock(
-            returncode=0,
-            stdout=b"Success output",
-            stderr=b""
+    def test_provider_execution_success(self):
+        """A call that exits 0 returns what it printed."""
+        invocation = ProviderInvocation(
+            command=[sys.executable, "-c", "import sys; sys.stdout.write('Success output')"],
+            input_mode=InputMode.ARGV,
         )
 
-        params = ProviderParams()
-        context = {}
-
-        invocation, error = self.executor.prepare_invocation(
-            "claude",
-            params,
-            context,
-            "Test prompt"
-        )
-
-        assert error is None
-
-        # Execute
         result = self.executor.execute(invocation)
 
-        assert result.exit_code == 0
-        assert result.stdout == b"Success output"
-        assert result.error is None
+        assert (result.exit_code, result.stdout, result.error) == (0, b"Success output", None)
 
-    @patch('subprocess.run')
-    def test_provider_timeout(self, mock_run):
-        """Test provider timeout handling (exit 124)."""
-        # Mock timeout
-        mock_run.side_effect = subprocess.TimeoutExpired(
-            cmd=["claude"],
-            timeout=30,
-            output=b"Partial output",
-            stderr=b"Timeout"
+    def test_provider_timeout(self):
+        """A call past its timeout exits 124 with what it printed before (exit 124)."""
+        invocation = ProviderInvocation(
+            command=[sys.executable, "-c",
+                     "import sys, time; sys.stdout.write('Partial output'); sys.stdout.flush(); time.sleep(30)"],
+            input_mode=InputMode.ARGV,
+            timeout_sec=1,
         )
 
-        params = ProviderParams()
-        context = {}
-
-        invocation, error = self.executor.prepare_invocation(
-            "claude",
-            params,
-            context,
-            "Test prompt",
-            timeout_sec=30
-        )
-
-        assert error is None
-
-        # Execute with timeout
         result = self.executor.execute(invocation)
 
-        assert result.exit_code == 124  # Timeout exit code
-        assert result.stdout == b"Partial output"
-        assert result.error["type"] == "timeout"
+        assert (result.exit_code, result.stdout, result.error["type"]) == (124, b"Partial output", "timeout")
 
     def test_session_execution_normalizes_codex_jsonl_stdout(self):
         """Session-enabled Codex transport is parsed into normalized assistant stdout."""
@@ -1633,26 +1597,13 @@ class TestProviderExecutor:
             timeout_sec=10,
         )
 
-        def _slow_stream_pipe(pipe, buffer, out_stream):
-            if pipe is None:
-                return
-            output = out_stream.buffer if hasattr(out_stream, "buffer") else out_stream
-            try:
-                while True:
-                    chunk = pipe.read(4096)
-                    if not chunk:
-                        break
-                    buffer.extend(chunk)
-                    time.sleep(1.2)
-                    try:
-                        output.write(chunk)
-                        output.flush()
-                    except Exception:
-                        pass
-            finally:
-                pipe.close()
+        real_capture = self.executor._capture_pipe
 
-        with patch.object(self.executor, "_stream_pipe", side_effect=_slow_stream_pipe):
+        def _late_capture(*args, **kwargs):
+            time.sleep(1.2)       # the readers start after the leader has exited
+            real_capture(*args, **kwargs)
+
+        with patch.object(self.executor, "_capture_pipe", side_effect=_late_capture):
             result = self.executor.execute(invocation, stream_output=True)
 
         assert result.exit_code == 0

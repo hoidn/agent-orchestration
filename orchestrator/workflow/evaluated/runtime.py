@@ -24,6 +24,7 @@ from orchestrator.workflow.evaluated.values import EvaluatedValue, coerce_evalua
 from orchestrator.workflow.run_ref.contracts import canonical_sha256, canonical_json_bytes
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
+from orchestrator.providers.control import signals_end_calls
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
@@ -71,6 +72,7 @@ def provider_executor_for_run(workspace, run_root, *, agents_present: bool):
                             observation_manager=manager), manager
 
 
+@signals_end_calls()
 def execute_pure_run(
     authority: RunAuthority,
     inputs: Mapping[str, Any],
@@ -87,6 +89,8 @@ def execute_pure_run(
 
     `confined` is a confined run-ref child's session (`run_ref.confined_session`): its
     command attempts dispatch only through the session's holder (no host route).
+    SIGINT, SIGTERM and SIGHUP end every running call's process group and raise `RunSignal` (a
+    `KeyboardInterrupt`) out of this function; the interrupted attempts stay pending for `resume`.
     """
     if not isinstance(authority, RunAuthority):
         raise TypeError("authority must be a checked RunAuthority")

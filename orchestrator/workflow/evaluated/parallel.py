@@ -226,6 +226,8 @@ class ParallelCoordinator:
         self._grant_deferred()
 
     def _fatal_request(self, kind, args, exc):
+        if not isinstance(exc, Exception):     # an interrupt or a run-ending signal: no new item may start
+            return True
         if kind == 'event' or isinstance(exc, (ParallelPublicationError, ViewPublicationError)) or getattr(exc, 'code', '') == 'reserved_run_root_changed':
             return True
         if kind == 'finish':
@@ -239,7 +241,9 @@ class ParallelCoordinator:
         return isinstance(exc, (OSError, MemoError, ViewPublicationError))
 
     def _stop(self, exc):
-        self.fatal = exc if isinstance(exc, ParallelPublicationError) else ParallelPublicationError(exc)
+        """Fail every later request; an interrupt stays an interrupt, so the run ends as interrupted (design P3)."""
+        kept = not isinstance(exc, Exception) or isinstance(exc, ParallelPublicationError)
+        self.fatal = exc if kept else ParallelPublicationError(exc)
         while self.deferred:
             self.deferred.popleft()[2].set_exception(self.fatal)
 

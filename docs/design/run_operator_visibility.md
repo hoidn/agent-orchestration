@@ -262,7 +262,14 @@ SIGINT, SIGTERM or SIGHUP, the runtime ends the whole process tree of each runni
 on the plain and the metered path alike. The plain path gets the process-group handling
 the session path already has, together with the signal handling that makes a call in its
 own group reachable: a call must never be moved into its own group before the run can
-signal that group.
+signal that group. This holds for a run evaluated on the main thread of its process (the
+command line, the REPL, the Python SDK called from the main thread, and run-reference
+children). Python can install signal handlers only there; a program that evaluates a run
+from another thread must do its own signal handling, and its calls are not ended by a
+signal to the process.
+
+A run-reference child is a separate run with its own handlers; a signal sent only to the
+parent process is not forwarded to it.
 
 **P2. `resume` does not start an attempt beside a live one.** The runtime can already
 tell whether a live process carries a result locator of a run: it scans process
