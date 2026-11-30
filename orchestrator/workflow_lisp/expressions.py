@@ -4921,7 +4921,7 @@ def _elaborate_provider_result(
     if delivery_node is not None:
         if not isinstance(delivery_node, SyntaxKeyword):
             _raise_error(
-                "`provider-result :delivery` must be `:composed` or `:phased`",
+                "`provider-result :delivery` must be `:composed`, `:phased` or `:two-turn`",
                 code="provider_phased_delivery_policy_invalid",
                 span=delivery_node.span,
                 form_path=form_path,
@@ -4937,9 +4937,9 @@ def _elaborate_provider_result(
                     )
                 ),
             )
-        if delivery_node.value not in {":composed", ":phased"}:
+        if delivery_node.value not in {":composed", ":phased", ":two-turn"}:
             _raise_error(
-                "`provider-result :delivery` must be `:composed` or `:phased`",
+                "`provider-result :delivery` must be `:composed`, `:phased` or `:two-turn`",
                 code="provider_phased_delivery_policy_invalid",
                 span=delivery_node.span,
                 form_path=form_path,
