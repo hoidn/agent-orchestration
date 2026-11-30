@@ -905,7 +905,7 @@ class Dashboard:
     """`python -P -m orchestrator dashboard --port 0 ...` on a PATH of `path_dirs` and the interpreter's directory;
     its standard output and error in files under `capture/`."""
 
-    def __init__(self, kit, *arguments, path_dirs=None, cwd=None, workspace=None, tag="d"):
+    def __init__(self, kit, *arguments, path_dirs=None, cwd=None, workspace=None, tag="d", extra=None):
         import subprocess
         from tests.stand_in_kit import REPO
         self.kit = kit
@@ -914,7 +914,7 @@ class Dashboard:
         self.env = {**{name: value for name, value in os.environ.items() if name != terminal.LOCATOR},
                     "PATH": os.pathsep.join([*map(str, dirs), os.path.dirname(sys.executable)]),
                     "PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1", "STAND_IN_TTYD": str(kit["capture"]),
-                    terminal.LOCATOR: "/run/out.json"}
+                    terminal.LOCATOR: "/run/out.json", **(extra or {})}
         with self.out.open("wb") as out, self.err.open("wb") as err:
             self.process = subprocess.Popen(
                 [sys.executable, "-P", "-m", "orchestrator", "dashboard", "--workspace", str(workspace or kit["ws"]),
@@ -1243,3 +1243,71 @@ def test_tab_posture_with_a_terminal_headers_are_unchanged_no_script_form_or_fra
             if tag in response.body.decode().lower()]
     assert ([route for route, (a, b) in zip(routes, responses) if (a.status, a.headers) != (b.status, b.headers)],
             tags, linked.handle("POST", routes[2]).status) == ([], [], 405)
+
+
+# T6.6 F5: the whole path with the real programs: the dashboard starts the real `ttyd`, the link reaches the wrapper,
+# `y` starts the stand-in CLI in a tmux session on a private server, and the dashboard's end ends `ttyd` and its
+# wrapper and leaves the session.
+
+def _children(pid: int) -> list[int]:
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit() and int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1]) == pid:
+                found.append(int(entry.name))
+        except OSError:
+            continue
+    return found
+
+
+def _receive_until(connection, needle: bytes, timeout: float = 30) -> bytes:
+    import socket
+    import time
+    seen, deadline = b"", time.monotonic() + timeout
+    connection.settimeout(0.5)
+    while needle not in seen:
+        assert time.monotonic() < deadline, f"{needle!r} not seen"
+        try:
+            chunk = connection.recv(65536)
+        except socket.timeout:
+            continue
+        assert chunk, "the terminal closed its websocket"
+        seen += chunk
+    return seen
+
+
+def test_ttyd_end_to_end_the_link_starts_the_session_and_the_dashboard_s_end_leaves_it(ended, dashboard_kit,
+                                                                                       real_tmux):
+    import html
+    import shutil
+    import signal
+    if shutil.which("ttyd") is None:
+        pytest.skip("ttyd is not installed")
+    kit, run_root = ended
+    claude_bin, control, env, tmux_env = real_tmux
+    dashboard = Dashboard(dashboard_kit, "--terminal", path_dirs=[claude_bin, "/usr/bin", "/bin"], workspace=kit.ws,
+                          extra=env)
+    port = dashboard.wait_serving()
+    password = _password(dashboard.stdout())
+    identity, _shown, session = _row(kit, run_root)
+    page = _http(port, f"/runs/w0/{run_root.name}?step={quote(identity, safe='')}&tab=chat")[2].decode()
+    link = html.unescape(re.search(r'href="(http://127\.0\.0\.1:\d+/[0-9a-f]{32}/\?arg=[^"]*)"', page)[1])
+    parts = urlsplit(link)
+    token = json.loads(_http(parts.port, f"{parts.path}token", _basic(password))[2])["token"]
+    status, connection = _handshake(parts.port, f"{parts.path}ws?{parts.query}", origin=f"http://127.0.0.1:{parts.port}",
+                                    authorization=_basic(password))
+    try:
+        _send_frame(connection, json.dumps({"AuthToken": token, "columns": 80, "rows": 24}).encode())
+        _receive_until(connection, CLAUDE_ID.encode())          # the wrapper's question
+        _send_frame(connection, b"0y\r")
+        (launch,) = _until(lambda: _launches(control), "the stand-in CLI's launch")
+        (ttyd,) = [pid for pid in _children(dashboard.process.pid)
+                   if Path(f"/proc/{pid}/comm").read_text().strip() == "ttyd"]
+        clients = _children(ttyd)
+        dashboard.end(signal.SIGTERM)
+        ended_all = _until(lambda: all(_gone(pid) for pid in (ttyd, *clients)) and _port_closed(parts.port),
+                           "the end of ttyd and its wrapper", 10)
+    finally:
+        connection.close()
+    assert (status, launch["argv"][0], len(clients), ended_all,
+            _tmux(tmux_env, "has-session", "-t", f"={session}").returncode) == (101, "--resume", 1, True, 0)
