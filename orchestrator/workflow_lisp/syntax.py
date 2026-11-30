@@ -204,6 +204,8 @@ class ExportDirective:
     names: tuple[str, ...]
     span: SourceSpan
     form_path: tuple[str, ...]
+    # Each name's span, for the language server's go-to-definition only.
+    name_spans: tuple[SourceSpan, ...] = field(default=(), compare=False, repr=False, metadata=_TOOLING_ONLY)
 
 
 @dataclass(frozen=True)
@@ -703,7 +705,12 @@ def _parse_export_directive(node: SyntaxNode, datum: SyntaxDatum) -> ExportDirec
         if identifier is None:
             _raise_error("`export` requires symbolic member names", span=item.span)
         names.append(identifier.resolved_name)
-    return ExportDirective(names=tuple(names), span=node.span, form_path=node.form_path)
+    return ExportDirective(
+        names=tuple(names),
+        span=node.span,
+        form_path=node.form_path,
+        name_spans=tuple(item.span for item in datum.items[1:]),
+    )
 
 
 def _admit_decimal_literals(datum: SyntaxDatum) -> SyntaxDatum:

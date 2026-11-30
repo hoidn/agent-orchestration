@@ -586,9 +586,10 @@ def test_prompt_application_navigation_is_exactly_head_token_bounded(
         accepted_text_by_path=accepted_texts,
     ) is None
     assert lookup_offset(link.reference_span.end.offset) is None
+    # a fill keyword goes to its slot (language server utility plan, row C4)
     assert lookup_offset(
         entry_text.index(":message", application.span.start.offset)
-    ) is None
+    ) == next(slot.span for slot in application.prompt.declaration.slots if slot.name == "message")
     # the fill's value goes to the workflow parameter `message` (go-to-definition coverage plan)
     parameter = entry_text.index("((message String))") + len("((")
     fill_value = lookup_offset(
