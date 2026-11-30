@@ -11,6 +11,7 @@ import pytest
 
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp
+from orchestrator.workflow.evaluated.attempts import map_item
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests.dashboard_html import filters, list_rows, panel, refreshes, step_rows, summary
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
@@ -67,7 +68,7 @@ def test_a_running_run_s_row_says_what_runs_now(held):
 def test_a_failed_run_s_row_names_the_failing_row_and_its_code(tmp_path):
     run_root = _failing_run(tmp_path)
     row = list_rows(_get(tmp_path, "/runs"))[f"/runs/w0/{run_root.name}"]
-    assert (row["status"], row["Failed at"], row["Steps"]) == ("Failed", "fail — command_exit_nonzero", "1 done · 1 failed")
+    assert (row["status"], row["Failed at"], row["Steps"]) == ("Failed", "fail — fail — command_exit_nonzero", "1 done · 1 failed")
 
 
 def test_a_completed_run_s_row_shows_its_result(tmp_path):
@@ -127,7 +128,7 @@ def test_a_finished_item_s_row_links_its_produced_file(held):
     kit, run_root = held
     rows = step_rows(_get(kit.ws, f"/runs/w0/{run_root.name}"))
     finished = [row for row in rows if row["status"] == "completed"]
-    assert all(row["files"] and row["files"][0].endswith(f"/files/workspace/reviews/item{row['label'][2]}.md")
+    assert all(row["files"] and row["files"][0].endswith(f"/files/workspace/reviews/item{map_item(row['name'])[2]}.md")
                for row in finished)
 
 

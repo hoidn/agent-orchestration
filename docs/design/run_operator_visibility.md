@@ -174,11 +174,19 @@ Rules:
 the dashboard; its map-item part is the function V2 uses:
 
 ```text
+round 2 · carbon — agy · gemini-4-carbon · high
 r[3] reviews/r4 — agy · gemini-4-carbon · high
 ```
 
-The parts are the map item and its launch directory when the row is inside a map, then the
-provider template, model and effort, or the command name. A row with no `call` is labelled
+The parts are the row's place in the program, when its identity has one; the map item and
+its launch directory when the row is inside a map; then the provider template, model and
+effort, or the command name. The place is the identity's segments after its `workflow:`
+entry, without the structural segments (`then`, `else`, `body`, `#<n>`) and without the map
+items the second part shows; `loop:<name>[N]` reads `round N`, and every other segment (a
+binding name, a call frame `name=callee`, a case variant, `block`, `exhausted`) stays as
+written, joined with ` · `. Two calls with the same provider, model and effort then read
+apart (coordinator's amendment of 2026-11-29, after the approved mock-up's
+`round 1 · carbon — ...` rows). A row with no `call` is labelled
 by its identity. The canonical identity is always shown with the label (a details line in
 `report`, the title and the effect page in the dashboard), because `invalidate` takes it.
 

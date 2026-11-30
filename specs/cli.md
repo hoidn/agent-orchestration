@@ -675,9 +675,14 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   committed row's value). Evaluated argv is never included. A row the replay
   does not reach (a dependent of an invalidated effect, a row of a superseded
   program) has no `call`. Both label a row by one function:
-  `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the map item and
-  launch directory inside a parallel map, then the provider template, model
-  and effort, or the command name; a row without `call`, or whose `call`
+  `round 2 · carbon — agy · gemini-4-carbon · high` or
+  `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the row's place
+  in the program (the identity's segments after its `workflow:` entry, less
+  `then`, `else`, `body`, `#<n>` and the parallel-map items, with
+  `loop:<name>[N]` read as `round N` and other segments as written, joined
+  with ` · `; left out when none remains), then the map item and launch
+  directory inside a parallel map, then the provider template, model and
+  effort, or the command name, the parts joined with ` — `; a row without `call`, or whose `call`
   names neither a provider nor a command, is labelled by its identity. The canonical
   identity, which `invalidate` takes, is always shown with the label.
   Durations read `61 ms`, `45s`, `8m 32s` or `2h 5m`, and a row in flight

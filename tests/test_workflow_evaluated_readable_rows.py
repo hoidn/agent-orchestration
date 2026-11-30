@@ -158,6 +158,20 @@ def test_a_label_names_the_item_its_directory_and_what_runs(tmp_path):
     assert effect_label(row) == "repo[1] i1 — codex · chosen-model · low"
 
 
+_AGY = {"provider": "agy", "policy": {"model": "gemini-4-carbon", "effort": "high"}}
+
+
+@pytest.mark.parametrize("identity,label", [
+    ("workflow:main::run / loop:s[2] / carbon", "round 2 · carbon — agy · gemini-4-carbon · high"),
+    ("workflow:main::run / loop:s[1] / else / #1", "round 1 — agy · gemini-4-carbon · high"),
+    ("workflow:main::run / reviews / body / par-map:r[3] / then / #1", "reviews — r[3] — agy · gemini-4-carbon · high"),
+    ("workflow:main::run / #2", "agy · gemini-4-carbon · high"),
+    ("workflow:main::run / plan=draft / loop:l / exhausted / ok", "plan=draft · loop:l · exhausted · ok — agy · gemini-4-carbon · high"),
+])
+def test_a_label_starts_with_the_row_s_place_in_the_program(identity, label):
+    assert effect_label({"identity": identity, "call": _AGY}) == label
+
+
 def test_a_row_without_call_is_labelled_by_its_identity(tmp_path):
     _root, run_root = _completed(tmp_path)
     assert effect_label(load_evaluated_view(run_root)["steps"][identity(0)]) == identity(0)
