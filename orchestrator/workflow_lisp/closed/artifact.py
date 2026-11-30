@@ -102,10 +102,13 @@ SEARCHED_DIRECTORIES_SHOWN = 5     # a refusal lists at most this many of the di
 
 
 def _source_directories(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list[Path]:
-    """The directories of every source file of the build: the entry program's and every program it imports."""
-    directories = {request.source_path.parent}
+    """The directories of every source file of the build: the entry program's and every program it imports, each
+    resolved as a run's asset reader resolves it (`WorkflowAssetResolver`: links followed, `/proc/self/fd` kept)."""
+    from orchestrator._common.safe_tree import resolve_path_preserving_fd
+
+    directories = {resolve_path_preserving_fd(request.source_path).parent}
     for program in built.builder._programs():
-        directories.update(Path(path).parent for path in program._io_source_paths.values())
+        directories.update(resolve_path_preserving_fd(path).parent for path in program._io_source_paths.values())
     return sorted(directories)
 
 

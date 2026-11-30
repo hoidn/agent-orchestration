@@ -249,7 +249,8 @@ def test_a_bundle_whose_prompt_is_missing_is_refused_at_launch_naming_the_extern
     _, stderr = process.communicate(timeout=120)
 
     # the bundle's directory is among the directories searched
-    assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib") in stderr) == (2, True, True), stderr
+    assert (process.returncode, "[prompt_asset_missing]" in stderr, "prompts.serial" in stderr,
+            str(kit.ws / "lib") in stderr) == (2, True, True, True), stderr
 
 
 def test_an_invalid_default_input_file_is_named_under_quiet(tmp_path: Path) -> None:
@@ -317,3 +318,27 @@ def test_a_prompt_beside_no_source_is_refused_naming_the_extern_and_the_searched
     _, stderr = process.communicate(timeout=120)
 
     assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib") in stderr) == (2, True, True), stderr
+
+
+LINKED_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (import lib/util :as util :only (Report ask)) (export run)
+  (defworkflow run ((task String)) -> Report
+    (call util.ask :task task)))
+'''
+
+
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+def test_a_module_whose_file_is_a_symbolic_link_finds_its_prompt_beside_the_target(tmp_path: Path, flags) -> None:
+    kit = _procedure_kit(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    # `lib/util` holds a workflow, whose site reads its prompt beside its own (link-resolved) source
+    (elsewhere / "util.orc").write_text(PROCEDURE_LIBRARY.replace("(defproc ask", "(defworkflow ask"), encoding="utf-8")
+    (kit.ws / "lib" / "util.orc").unlink()
+    (kit.ws / "lib" / "util.orc").symlink_to(elsewhere / "util.orc")
+    (kit.ws / "main.orc").write_text(LINKED_ENTRY, encoding="utf-8")
+    (kit.ws / "serial.md").rename(elsewhere / "serial.md")      # only beside the link's target
+    process = start_cli(kit, "run", "main.orc", "--source-root", ".", *flags)
+    _, stderr = process.communicate(timeout=120)
+
+    assert process.returncode == 0, stderr
