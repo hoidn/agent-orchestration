@@ -26,11 +26,12 @@ Then configure an LSP client to launch:
 python -m orchestrator.lsp
 ```
 
-The default install remains free of the LSP transport dependency. There is no
-bundled editor extension; for Vim and Neovim the checkout holds a generated
-syntax file, `editors/nvim/syntax/orc.vim` ([Highlighting](#highlighting)).
-Adapt the command and initialization fields below to the generic-LSP
-configuration shape used by your editor.
+The default install remains free of the LSP transport dependency. For Neovim
+the checkout holds a plugin, `editors/nvim`, that starts the server with the
+options below found for each file ([Neovim](#neovim)); its generated syntax
+file, `editors/nvim/syntax/orc.vim`, also serves Vim
+([Highlighting](#highlighting)). For another editor, adapt the command and
+initialization fields below to its generic-LSP configuration shape.
 
 ## Workspace And Initialization
 
