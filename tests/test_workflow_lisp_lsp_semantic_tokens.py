@@ -425,6 +425,9 @@ COVERAGE_ROWS = [
     (41, "local-add", "function", "d"), (41, "n", "parameter", "d"), (41, "Int", "type", ""),
     (41, "Int", "type", ""),
     (42, "x", "parameter", "d"), (42, "Int", "type", ""), (42, "Int", "type", ""), (42, "x", "parameter", ""),
+    (45, "make-note", "function", "d"), (45, "text", "parameter", "d"), (45, "String", "type", ""),
+    (45, "Note", "type", ""),
+    (46, "Note", "type", ""), (46, "text", "parameter", ""),
 ]
 # fmt: on
 

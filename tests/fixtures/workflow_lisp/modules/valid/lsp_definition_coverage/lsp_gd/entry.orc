@@ -41,4 +41,7 @@
   (defproc local-add ((n Int)) -> Int
     (let-proc ((add ((x Int)) -> Int (+ x n)))
       (add 1)))
+
+  (defproc make-note ((text String)) -> Note
+    (record Note :text text))
 )

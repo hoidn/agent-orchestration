@@ -30,6 +30,7 @@ from orchestrator.workflow_lisp.expressions import (
     ProcedureCallExpr,
     ProcRefLiteralExpr,
     ProviderResultExpr,
+    RecordExpr,
     RequestInputExpr,
     FieldAccessExpr,
 )
@@ -46,9 +47,10 @@ from orchestrator.workflow_lisp.prompts import (
     PromptApplicationExpr,
     PromptCatalog,
 )
-from orchestrator.workflow_lisp.spans import SourceSpan
+from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 from orchestrator.workflow_lisp.syntax import (
     SyntaxIdentifier,
+    SyntaxKeyword,
     SyntaxList,
     WorkflowLispSyntaxModule,
     ensure_syntax_datum,
@@ -487,6 +489,7 @@ def _own_names(
         if directive is not None:
             names[compiled.module.span] = directive.name_span
         names.update((declaration.span, name.span) for declaration, name in _prompt_names(compiled.prompt_catalog, syntax))
+        names.update(_member_names(compiled.module, syntax))
     owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
                    for owner in _authored_owners(compiled))
     names.update((span, span) for span in _binder_kinds(owners, syntax))
@@ -656,6 +659,9 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
             yield module.span, HoverTarget("module", module.module_name)
         yield from ((definition.span, HoverTarget(_TYPE_DEFINITION_KINDS[type(definition)], definition.name))
                     for definition in module.definitions if type(definition) in _TYPE_DEFINITION_KINDS)
+        yield from ((field.span, HoverTarget("field", f"{definition.name}.{field.name}",
+                                             f"{definition.name}.{field.name}: {field.type_name}"))
+                    for definition in module.definitions if type(definition) is RecordDef for field in definition.fields)
         catalog = compiled.prompt_catalog
         for prompt in catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ():
             declaration = prompt.declaration
@@ -765,6 +771,7 @@ def _typed_subject(
 
 
 _EXTERN_KINDS = frozenset({"provider", "prompt file"})
+_SUMMARY_KINDS = frozenset({"field"})  # `text` is one `name: Type` line, shown first as the types are
 
 
 def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None, source: str, roots: tuple[Path, ...]) -> str:
@@ -772,7 +779,8 @@ def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None,
 
     if target.kind in _EXTERN_KINDS:  # bound in the extern files: no source span
         return f"**{target.kind}** {_code_span(target.name)}\n\n{_fence('text', target.text)}"
-    parts = [f"**{target.kind}** {_code_span(target.name)} · "
+    parts = [_fence("text", target.text)] if target.kind in _SUMMARY_KINDS else []
+    parts += [f"**{target.kind}** {_code_span(target.name)} · "
              f"{_code_span(f'{_display_path(definition, roots)}:{definition.start.line}')}"]
     if target.kind == "prompt" and target.template_span is not None:
         parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, target.template_span.start.offset)))
@@ -1064,17 +1072,20 @@ def _type_semantic_tokens(
 ) -> Iterator[SemanticToken]:
     """Each written type, built-in ones included; fields only of a record or union written as itself."""
 
-    def authored(definition: object) -> bool:
-        head = {RecordDef: "defrecord", UnionDef: "defunion"}.get(type(definition))
-        form = syntax.get(definition.span)
-        return head is None or (_identifier_at(form, 0, head) is not None
-                                and _identifier_at(form, 1, definition.name) is not None)
-
     for compiled in compile_result.compiled_results_by_name.values():
-        for type_name, span, _ in _written_types(compiled, keep=authored):
+        for type_name, span, _ in _written_types(compiled, keep=lambda definition: _authored_type(definition, syntax)):
             identifier = _type_identifier(syntax, span, type_name)
             if identifier is not None:
                 yield SemanticToken(identifier.span, "type")
+
+
+def _authored_type(definition: object, syntax: Mapping[SourceSpan, object]) -> bool:
+    """A record or union written as itself: its span is an original `defrecord`/`defunion` list naming it."""
+
+    head = {RecordDef: "defrecord", UnionDef: "defunion"}.get(type(definition))
+    form = syntax.get(definition.span)
+    return head is None or (_identifier_at(form, 0, head) is not None
+                            and _identifier_at(form, 1, definition.name) is not None)
 
 
 def _import_semantic_tokens(
@@ -1168,6 +1179,16 @@ def _identifier_at(form: object, position: int, name: str | None = None) -> Synt
 def _named_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, name: str) -> SyntaxIdentifier | None:
     item = syntax.get(span)
     return item if type(item) is SyntaxIdentifier and item.resolved_name == name else None
+
+
+def _member_names(module: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, SourceSpan]]:
+    """Each record field's declaration with its name: the first identifier of the field's list."""
+
+    for definition in module.definitions:
+        for field_def in definition.fields if type(definition) is RecordDef else ():
+            name = _identifier_at(syntax.get(field_def.span), 0, field_def.name)
+            if name is not None:
+                yield field_def.span, name.span
 
 
 def _prompt_definition_tokens(catalog: object, syntax: Mapping[SourceSpan, object]) -> tuple[PromptToken, ...]:
@@ -1310,6 +1331,7 @@ def _coverage_links(
     candidates.extend(_local_name_links(compile_result, syntax))
     candidates.extend(_import_links(compile_result))
     candidates.extend(_export_links(compile_result))
+    candidates.extend(_field_links(compile_result, syntax))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
         targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
@@ -1318,6 +1340,98 @@ def _coverage_links(
         if len(targets[_span_key(link.reference_span)]) == 1:
             unique.setdefault(_span_key(link.reference_span), link)
     return tuple(unique.values())
+
+
+def _field_links(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """A field after a dot or as a `record` keyword to its declaration; the record is the type of the row.
+
+    For `plan.steps` the row of the base `plan` gives the record of `steps`, and each record type the next.
+    """
+
+    keywords = _keywords_before(compile_result)
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in _authored_owners(compiled):
+            rows = owner.typed_body.expression_types
+            typed = {id(node): type_ref for node, type_ref, _ in rows}
+            for node, type_ref, _ in rows:
+                if type(node) is FieldAccessExpr:
+                    yield from _segment_links(node, typed.get(id(node.base)), syntax)
+                elif type(node) is RecordExpr and isinstance(type_ref, RecordTypeRef):
+                    yield from _keyword_field_links(node.fields, type_ref.definition, keywords, syntax)
+
+
+def _segment_links(
+    node: FieldAccessExpr,
+    record: object,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """Each field segment of a dotted identifier, while the type it is read from is an authored record."""
+
+    item = syntax.get(node.span)
+    if type(item) is not SyntaxIdentifier or item.resolved_name != ".".join((node.base.name, *node.fields)):
+        return
+    for name, span in zip(node.fields, _segments(item)[1:]):
+        if not isinstance(record, RecordTypeRef):
+            return
+        link = _field_link(span, record.definition, name, syntax)
+        if link is not None:
+            yield link
+        record = record.field_types.get(name)
+
+
+def _keyword_field_links(
+    values: tuple[tuple[str, object], ...],
+    record: object,
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """Each `:name value` of a constructor to the field `name`, the keyword joined by its value's exact span."""
+
+    for name, value in values:
+        keyword = keywords.get(value.span)
+        link = None if keyword is None or keyword.value != f":{name}" else _field_link(keyword.span, record, name, syntax)
+        if link is not None:
+            yield link
+
+
+def _field_link(span: SourceSpan, record: object, name: str, syntax: Mapping[SourceSpan, object]) -> DefinitionLink | None:
+    """A link to field `name` of an authored record, when the field's own name joins the reader's syntax."""
+
+    field_def = next((item for item in getattr(record, "fields", ()) if item.name == name), None)
+    if field_def is None or not _authored_type(record, syntax) \
+            or _identifier_at(syntax.get(field_def.span), 0, name) is None:
+        return None
+    return DefinitionLink("field-name", span, f"{record.name}.{name}", "field", field_def.span)
+
+
+def _segments(identifier: SyntaxIdentifier) -> tuple[SourceSpan, ...]:
+    """The span of each dot-separated part of an identifier, from its own text and span."""
+
+    text, start = identifier.display_name, identifier.span.start
+    if identifier.span.end.offset - start.offset != len(text) or identifier.span.end.line != start.line:
+        return ()
+    spans, column = [], 0
+    for part in text.split("."):
+        spans.append(SourceSpan(
+            SourcePosition(start.path, start.line, start.column + column, start.offset + column),
+            SourcePosition(start.path, start.line, start.column + column + len(part), start.offset + column + len(part)),
+        ))
+        column += len(part) + 1
+    return tuple(spans)
+
+
+def _keywords_before(compile_result: LinkedStage3CompileResult) -> dict[SourceSpan, SyntaxKeyword]:
+    """The keyword written just before each item of an original list, keyed by that item's span."""
+
+    found: dict[SourceSpan, SyntaxKeyword] = {}
+    for source in compile_result.graph.modules_by_name.values():
+        for form in _original_syntax_lists(source.syntax_module):
+            found.update((item.span, keyword) for keyword, item in zip(form.items, form.items[1:])
+                         if type(keyword) is SyntaxKeyword)
+    return found
 
 
 def _span_key(span: SourceSpan) -> tuple[str, int, int]:
@@ -2171,9 +2285,10 @@ _REFERENCE_KINDS = frozenset(
         "local-name",
         "import-name",
         "export-name",
+        "field-name",
     }
 )
-_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export"})
+_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field"})
 
 
 def _procedure_completion(

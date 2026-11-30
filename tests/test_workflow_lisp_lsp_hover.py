@@ -231,6 +231,9 @@ PROMPT_CASES = {
     "form-head": ((ENTRY, 22, 5), ((22, 5, 22, 9), _types("(let* …): lsp_prompt_tokens/lib::Note"))),
 }
 
+PLAN_STEPS = _typed(("Plan.steps: List[Note]",), _hover(
+    "**field** `Plan.steps` · `lsp_gd/entry.orc:8`", ("lisp", "(defrecord Plan (steps List[Note]) (mood types.Mood))")))
+
 COVERAGE_CASES = {
     "shadowed-name-in-its-own-binding": (
         (GD_ENTRY, 14, 37),
@@ -294,6 +297,14 @@ COVERAGE_CASES = {
     "defenum-name": (
         (GD_TYPES, 7, 11),
         ((7, 11, 7, 15), _hover("**enum** `Mood` · `lsp_gd/types.orc:8`", ("lisp", "(defenum Mood CALM ANGRY)"))),
+    ),
+    # fields
+    "field-after-a-dot": ((GD_ENTRY, 12, 23), ((12, 23, 12, 28), PLAN_STEPS)),
+    "field-declaration": ((GD_ENTRY, 7, 19), ((7, 19, 7, 24), PLAN_STEPS)),
+    "record-keyword": (
+        (GD_ENTRY, 45, 17),
+        ((45, 17, 45, 22), _typed(("Note.text: String",), _hover(
+            "**field** `Note.text` · `lsp_gd/types.orc:7`", ("lisp", "(defrecord Note (text String))")))),
     ),
     "defmodule-name": ((GD_ENTRY, 3, 13), ((3, 13, 3, 25), "**module** `lsp_gd/entry` · `lsp_gd/entry.orc:1`")),
 }

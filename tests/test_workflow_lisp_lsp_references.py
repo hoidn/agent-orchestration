@@ -37,12 +37,17 @@ COVERAGE_CASES = {
         (GD_ENTRY, 7, 30, True),
         [
             (GD_TYPES, 6, 13), (GD_ENTRY, 4, 40), (GD_ENTRY, 7, 25), (GD_ENTRY, 22, 23), (GD_ENTRY, 23, 40),
+            (GD_ENTRY, 44, 40), (GD_ENTRY, 45, 12),
             (GD_TYPES, 4, 10), (GD_TYPES, 9, 16), (GD_TYPES, 12, 27),
         ],
     ),
     "shadowed-binding-lists-its-own-uses": ((GD_ENTRY, 12, 12, False), [(GD_ENTRY, 13, 31), (GD_ENTRY, 14, 37)]),
     "shadowing-binding-lists-its-own-uses": ((GD_ENTRY, 15, 28, True), [(GD_ENTRY, 14, 14), (GD_ENTRY, 15, 28)]),
     "from-an-export-name": ((GD_ENTRY, 5, 10, False), [(GD_ENTRY, 5, 10)]),
+    "from-a-field-declaration": ((GD_ENTRY, 7, 19, True), [(GD_ENTRY, 7, 19), (GD_ENTRY, 12, 23)]),
+    "from-a-record-keyword": (
+        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 45, 17), (GD_TYPES, 13, 9)],
+    ),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
     "form-head": ((GD_ENTRY, 11, 3, True), None),
     "builtin-type": ((GD_ENTRY, 11, 39, True), None),

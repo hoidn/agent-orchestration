@@ -71,6 +71,15 @@ COVERAGE_CASES = {
     # a definition's own name answers nothing
     "record-own-name": ((GD_ENTRY, 7, 13), None),
     "module-own-name": ((GD_ENTRY, 3, 13), None),
+    # fields: a segment after a dot, a `record` keyword; the root of a dotted name keeps its binder
+    "field-after-a-dot": ((GD_ENTRY, 12, 23), (GD_ENTRY, 7, 18)),
+    "field-after-a-dot-in-other-module": ((GD_TYPES, 13, 9), (GD_TYPES, 6, 18)),
+    "record-keyword": ((GD_ENTRY, 45, 17), (GD_TYPES, 6, 18)),
+    # a `record` written as a field value of another constructor has no typechecker row: not covered
+    "record-keyword-in-a-field-value": ((GD_ENTRY, 23, 45), None),
+    "field-declaration": ((GD_ENTRY, 7, 19), None),
+    # the typechecker types a `match` binder as the whole union: its field keeps the binder's answer
+    "field-of-a-match-binder-unchanged": ((GD_ENTRY, 19, 34), (GD_ENTRY, 19, 13)),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }
