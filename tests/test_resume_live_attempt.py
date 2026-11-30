@@ -3,7 +3,6 @@ handle, while stand-in calls are blocked; their processes survive it and carry t
 Everything runs through the public command line with the stand-in kit; the test kills only pids its run started."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import signal
 import subprocess
@@ -12,7 +11,7 @@ import time
 import pytest
 
 from orchestrator.workflow.evaluated import attempt_processes
-from tests.stand_in_kit import RUN, Kit, build_kit, call_processes, kill_call_processes, start_cli, wait_no_call_processes
+from tests.stand_in_kit import RUN, Kit, build_kit, call_processes, kill_call_processes, kill_processes_under, start_cli
 
 CODE = "[resume_attempt_process_alive]"
 ITEMS = ("item0", "item1", "item2")
@@ -72,14 +71,6 @@ def tree(root: Path) -> dict[str, bytes]:
     return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
 
 
-def kill(pids) -> None:
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-
 def test_resume_beside_a_surviving_call_refuses_with_exit_2(tmp_path: Path, cleanup) -> None:
     kit, run_root, _ = killed_run(tmp_path, cleanup, {"item0": "descendant"})
 
@@ -120,8 +111,7 @@ def test_the_refusal_leaves_the_memo_and_the_effects_tree_unchanged(tmp_path: Pa
 def test_resume_proceeds_once_the_survivors_are_killed_and_attempt_two_commits(tmp_path: Path, cleanup) -> None:
     kit, run_root, _ = killed_run(tmp_path, cleanup, {"item0": "descendant"})
     resume(kit, run_root)
-    kill(call_processes(kit))
-    assert wait_no_call_processes(kit) == []
+    assert kill_processes_under(kit.ws) == []
 
     status, stderr = resume(kit, run_root)
 
@@ -129,9 +119,8 @@ def test_resume_proceeds_once_the_survivors_are_killed_and_attempt_two_commits(t
 
 
 def test_a_pending_attempt_whose_processes_ended_resumes_as_today(tmp_path: Path, cleanup) -> None:
-    kit, run_root, leaders = killed_run(tmp_path, cleanup, {"item0": "block"})
-    kill(leaders)
-    assert wait_no_call_processes(kit) == []
+    kit, run_root, _ = killed_run(tmp_path, cleanup, {"item0": "block"})
+    assert kill_processes_under(kit.ws) == []
 
     status, stderr = resume(kit, run_root)
 
