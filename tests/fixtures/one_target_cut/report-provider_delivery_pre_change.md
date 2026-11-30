@@ -10,7 +10,11 @@
 - next_effect: `workflow:main::run / second`
 
 ## Inputs
-- message: `typed input`
+```json
+{
+  "message": "typed input"
+}
+```
 
 ## Usage
 - total: `unknown; attempts 1, 1 unknown`
@@ -28,7 +32,14 @@
 - total: `1`
 
 ## Steps
-### workflow:main::run / first (completed)
+
+| # | step | status | time | produced |
+| --- | --- | --- | --- | --- |
+| 1 | codex · chosen-model · low | completed | 25 ms |  |
+
+### 1. codex · chosen-model · low (completed)
+- identity: `workflow:main::run / first`
+- source: `/tmp/delivery-task0/interrupted/main.orc:5:19`
 - kind: `provider`
 - attempt: `1`
 - result_path: `effects/e1695efa7c4db07a261f8cc92dca6333bf6f861662f3f910cc8495344fea998b/attempt-1/result.json`
