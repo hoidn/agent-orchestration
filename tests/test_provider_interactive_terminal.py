@@ -2504,3 +2504,157 @@ def test_interactive_adapter_never_uses_v1_control_or_observation_surfaces(
     proof = adapter.join(handle, deadline=104.0)
 
     assert proof.proof_complete is True
+
+
+# A start that declares no turn queue, and `hang_up` (interactive provider calls design N7, plan T1.2).
+
+
+def _queueless_invocation(cwd: Path, command: Sequence[str], env: dict[str, str]) -> InteractiveMemberInvocation:
+    return InteractiveMemberInvocation(
+        invocation_id="invocation-1", member_id="task", attempt_scope_key="scope-1", attempt_ordinal=0,
+        resolved_command=tuple(command), cwd=cwd, env=env, support=None)
+
+
+def test_interactive_adapter_without_a_turn_queue_refuses_offers(tmp_path: Path) -> None:
+    backend = _FakeInteractiveBackend()
+    adapter = _interactive_adapter(tmp_path, backend)
+    handle = _started_handle(adapter, _queueless_invocation(tmp_path, ("client", "task"), {}), deadline=101.0)
+
+    for offer in (lambda: adapter.offer(handle, "more", deadline=103.0),
+                  lambda: adapter.offer_close(handle, deadline=103.0)):
+        with pytest.raises(InteractiveTerminalError) as refused:
+            offer()
+        assert refused.value.code == "turn_queue_not_declared"
+    assert (backend.literal_offers, backend.key_offers) == ([], [])
+
+
+class _HangUp:
+    """The kit's Claude TUI started through the adapter in a private tmux server under a short private directory."""
+
+    def __init__(self, tmp_path: Path, short: Path, mode: str) -> None:
+        from tests.agent_session_shims import closed_path
+        from tests.stand_in_kit import build_kit
+
+        self.kit = build_kit(tmp_path)
+        self.kit.plan({"serial": mode})
+        self.home = tmp_path / "home" / ".claude"
+        env = {"PATH": closed_path(self.kit.bin), "HOME": str(self.home.parent), "CLAUDE_CONFIG_DIR": str(self.home),
+               "STAND_IN_KIT": str(self.kit.control), "LANG": "C.UTF-8"}
+        command = ("claude", "--model", "m", "--effort", "e", "--permission-mode", "bypassPermissions",
+                   "--session-id", "00000000-0000-4000-8000-000000000001", "the task")
+        self.adapter = InteractiveTerminalTurnQueueAdapter(tmp_path / "runtime", socket_root=short)
+        outcome = self.adapter.start(_queueless_invocation(self.kit.ws, command, env),
+                                     deadline=time.monotonic() + 20)
+        assert outcome.status == "started", outcome
+        self.handle = outcome.handle
+        self.namespace = short / self.adapter._ensure_reservation().namespace
+        self.pid = self._client_pid()
+
+    def _client_pid(self) -> int:
+        """The TUI's pid, from its registry file once it is at its prompt."""
+        deadline = time.monotonic() + 10
+        while not (found := list((self.home / "sessions").glob("*.json"))):
+            assert time.monotonic() < deadline, "the stand-in never reached its prompt"
+            time.sleep(0.05)
+        return int(found[0].stem)
+
+    def wait_turn_ended(self) -> None:
+        """Until the transcript holds the task turn's `turn_duration` and the client waits at its prompt."""
+        deadline = time.monotonic() + 10
+        while b'"turn_duration"' not in b"".join(path.read_bytes() for path in self.home.glob("projects/*/*.jsonl")):
+            assert time.monotonic() < deadline, "the task turn never ended"
+            time.sleep(0.05)
+        time.sleep(0.5)
+
+    def server_absent(self) -> bool:
+        listed = subprocess.run(["tmux", "-S", str(self.handle.socket_path), "list-sessions"], capture_output=True,
+                                timeout=10)
+        return listed.returncode != 0
+
+    def close(self) -> None:
+        for pid in (self.pid,):
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+        subprocess.run(["tmux", "-S", str(self.handle.socket_path), "kill-server"], capture_output=True, timeout=10)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.fixture
+def hang_up_client(tmp_path):
+    started: list[_HangUp] = []
+    short = Path(tempfile.mkdtemp(prefix="hup-"))
+
+    def start(mode: str) -> _HangUp:
+        started.append(_HangUp(tmp_path / mode, short, mode))
+        return started[-1]
+
+    yield start
+    for each in started:
+        each.close()
+    shutil.rmtree(short, ignore_errors=True)
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is unavailable")
+@pytest.mark.parametrize("ended", [False, True], ids=["mid_turn", "at_prompt"])
+def test_interactive_adapter_hang_up_ends_the_client_within_the_grace(hang_up_client, ended) -> None:
+    client = hang_up_client("ok")
+    if ended:
+        client.wait_turn_ended()
+    began = time.monotonic()
+
+    proof = client.adapter.hang_up(client.handle, 5.0, time.monotonic() + 20)
+
+    assert type(proof) is FailedCleanupProof and proof.cleanup_complete, proof
+    assert time.monotonic() - began < 5.0 and not _alive(client.pid)
+    assert not list((client.home / "sessions").glob("*.json")), "ended by the hang-up, not by the cleanup's signals"
+    assert client.server_absent()
+    assert not (client.namespace / "provider.exit-status").exists()
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is unavailable")
+def test_interactive_adapter_hang_up_cleanup_ends_a_client_that_ignores_sighup(hang_up_client) -> None:
+    client = hang_up_client("ignore_hup")
+
+    proof = client.adapter.hang_up(client.handle, 1.0, time.monotonic() + 20)
+
+    assert proof.cleanup_complete, proof
+    assert not _alive(client.pid) and client.server_absent()
+    assert not (client.namespace / "provider.exit-status").exists()
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is unavailable")
+def test_interactive_adapter_hang_up_is_not_stopped_by_an_attached_read_write_client(hang_up_client) -> None:
+    import pty
+
+    client = hang_up_client("ok")
+    socket = str(client.handle.socket_path)
+    primary, secondary = pty.openpty()
+    attached = subprocess.Popen(["tmux", "-S", socket, "attach", "-t", client.handle.target],
+                                stdin=secondary, stdout=secondary, stderr=secondary,
+                                env={**os.environ, "TERM": "xterm"}, start_new_session=True)
+    os.close(secondary)
+    try:
+        deadline = time.monotonic() + 10
+        while subprocess.run(["tmux", "-S", socket, "list-clients", "-F", "#{client_readonly}"], capture_output=True,
+                             text=True, timeout=10).stdout.split() != ["0"]:
+            assert time.monotonic() < deadline, "the read-write client never attached"
+            time.sleep(0.05)
+
+        proof = client.adapter.hang_up(client.handle, 5.0, time.monotonic() + 20)
+
+        assert proof.cleanup_complete, proof
+        assert not _alive(client.pid) and client.server_absent()
+        assert attached.wait(timeout=10) is not None
+    finally:
+        attached.kill()
+        attached.wait(timeout=10)
+        os.close(primary)
