@@ -1395,13 +1395,13 @@ class ProviderExecutor:
                 expected_session_id=expected_session_id,
             ):
                 return
+            self._append_activity_text(invocation, assistant_text)      # first: a failed console write skips the rest
             if stream_output:
                 self._emit_session_assistant_text(assistant_text, self._console(invocation, "stdout"))
             self._append_observation_display(
                 observation_handle,
                 assistant_text.encode("utf-8"),
             )
-            self._append_activity_text(invocation, assistant_text)
 
         def _emit_tool_activity(activity: str) -> None:
             if accumulator is None:

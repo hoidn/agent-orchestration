@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -19,6 +20,10 @@ import pytest
 
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp
+from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.observation import ActivityStream
+from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers.types import InputMode, LiveOutput, ProviderInvocation, ProviderSessionMetadataMode
 from tests.agent_session_shims import install_agent_shims
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 from tests.test_workflow_evaluated_agent_turns import PLAN, fixture as agent_fixture
@@ -76,7 +81,8 @@ def _expected(cli: str) -> dict:
 
 def _facts(activity: str, expected: dict) -> dict:
     """The readable stream's facts: one started notice per call, each on one line with a summary of at most 120
-    characters, the assistant text in order, and no result body."""
+    characters, the assistant text in order, each whole message (an agy reply is one, joined from its deltas)
+    starting a line, and no result body."""
     started = [line for line in activity.splitlines() if line.startswith("Tool started: ")]
     summaries = [line.split(" — ", 1)[1] for line in started if " — " in line]
     position, in_order = 0, True
@@ -84,7 +90,9 @@ def _facts(activity: str, expected: dict) -> dict:
         found = activity.find(text, position)
         in_order, position = in_order and found >= 0, max(found, position)
     return {"notices": len(started), "summarized": len(summaries), "longest": max(map(len, summaries), default=0) <= 120,
-            "texts in order": in_order, "result bodies": [body for body in expected["results"] if body and body[:60] in activity]}
+            "texts in order": in_order,
+            "messages start lines": all("\n" + text in "\n" + activity for text in expected["texts"]),
+            "result bodies": [body for body in expected["results"] if body and body[:60] in activity]}
 
 
 def _wait_for_text(path: Path, text: str, process: subprocess.Popen, timeout: float = 30) -> str:
@@ -123,7 +131,8 @@ def test_a_running_metered_call_s_activity_holds_text_and_one_summarized_notice_
     _finish(kit, process, "item0")
 
     assert _facts(activity, expected) == {"notices": expected["calls"], "summarized": expected["calls"],
-                                          "longest": True, "texts in order": True, "result bodies": []}
+                                          "longest": True, "texts in order": True, "messages start lines": True,
+                                          "result bodies": []}
 
 
 def test_two_parallel_items_write_separate_activity_files(tmp_path: Path, cleanup) -> None:
@@ -204,3 +213,33 @@ def test_agent_turns_write_their_readable_stream(tmp_path: Path, monkeypatch) ->
     assert (len(activities), sorted(text for text in activities if "Tool " in text)) == (sum(map(len, PLAN.values())), [
         "Tool started: Bash — PRIVATE SHIM COMMAND\nTool completed: Bash\nok",
         "Tool started: command execution — PRIVATE SHIM COMMAND\nTool completed: command execution\ndone"])
+
+
+class _BrokenConsole:
+    """A console whose every write fails, as a closed pipe does."""
+
+    @property
+    def buffer(self):
+        return self
+
+    def write(self, _data):
+        raise BrokenPipeError("console closed")
+
+    def flush(self):
+        pass
+
+
+def test_a_failed_console_write_keeps_the_text_in_the_readable_stream(tmp_path: Path, monkeypatch) -> None:
+    events = [{"type": "system", "subtype": "init", "session_id": "s-1"},
+              {"type": "assistant", "session_id": "s-1", "message": {"content": [{"type": "text", "text": "hello"}]}}]
+    raw = b"".join(json.dumps(event).encode() + b"\n" for event in events)
+    received: list[bytes] = []
+    invocation = ProviderInvocation(
+        command=[sys.executable, "-c", f"import sys; sys.stdout.buffer.write({raw!r}); sys.stdout.flush()"],
+        input_mode=InputMode.STDIN, metadata_mode=ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
+        live_output=LiveOutput(activity=ActivityStream(received.append, whole_messages=True)))
+    monkeypatch.setattr(sys, "stdout", _BrokenConsole())
+
+    ProviderExecutor(tmp_path, ProviderRegistry()).execute(invocation, stream_output=True)
+
+    assert b"".join(received) == b"hello"

@@ -44,7 +44,10 @@
     map, see [the CLI contract](cli.md)), and in the attempt's `activity.txt`
     for every provider call and agent turn whose stdout is a Claude, Codex or
     `agy` transport, whether or not the console is quiet: the readable stream
-    of the call ([state](state.md#attempt-directories)). A call with a
+    of the call ([state](state.md#attempt-directories)). In that file each
+    notice and each whole Claude or Codex message starts a line of its own
+    (the deltas of an `agy` reply stay joined), and it is written before the
+    console, so a failed console write never drops it. A call with a
     plain-text stdout has no second file: its `stdout.txt` is its readable
     stream. OMP calls, phased providers and confined run-reference leaves have
     no `activity.txt`. Notices use the same session identity eligibility and

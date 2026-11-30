@@ -357,6 +357,7 @@ def launch_provider(
     return execution
 
 
+_AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
 _READABLE_TRANSPORTS = frozenset(mode.value for mode in (
     ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
     ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
@@ -368,7 +369,7 @@ def _activity_stream(invocation, attempt_files: WorkspaceFiles, streams: list) -
     if invocation.metadata_mode not in _READABLE_TRANSPORTS:
         return None
     streams.append(AttemptStream(attempt_files, "activity.txt"))
-    return ActivityStream(streams[-1].append)
+    return ActivityStream(streams[-1].append, whole_messages=invocation.metadata_mode != _AGY)
 
 
 def _labelled_consoles(identity: str) -> tuple[LabelledLines, ...]:

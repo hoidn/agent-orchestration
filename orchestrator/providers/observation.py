@@ -113,24 +113,25 @@ class LabelledLines:
 
 class ActivityStream:
     """The readable stream of one call (design V3): its assistant text as the console shows it, and each tool
-    notice on a line of its own, appended through `append` (the attempt's `activity.txt`)."""
+    notice on a line of its own, appended through `append` (the attempt's `activity.txt`). With `whole_messages`
+    (Claude, Codex: each text is a whole message) every message also starts a line; without it (`agy`: each text
+    is a delta of one reply) the texts stay joined."""
 
-    def __init__(self, append: Callable[[bytes], None]) -> None:
+    def __init__(self, append: Callable[[bytes], None], *, whole_messages: bool) -> None:
         self._append = append
+        self._whole_messages = whole_messages
         self._at_line_start = True
         self._lock = threading.Lock()
 
     def text(self, text: str) -> None:
-        self._write(terminal_safe_text(text).encode("utf-8"))
+        data = terminal_safe_text(text).encode("utf-8")
+        with self._lock:
+            self._write_locked(data if self._at_line_start or not self._whole_messages else b"\n" + data)
 
     def notice(self, line: bytes) -> None:
         """`line` is one display line, ended by a newline."""
         with self._lock:
             self._write_locked(line if self._at_line_start else b"\n" + line)
-
-    def _write(self, data: bytes) -> None:
-        with self._lock:
-            self._write_locked(data)
 
     def _write_locked(self, data: bytes) -> None:
         if data:

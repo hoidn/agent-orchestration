@@ -1199,8 +1199,8 @@ per run ([observability](observability.md#report-usage)).
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
   (`Tool started: <name> — <summary>`, then its status; see [observability](observability.md)), never
   the transport lines; a plain template shows only the CLI's final message. The same text and lines
-  are appended to the attempt's `activity.txt`, each tool line on a line of its own, with or without
-  `--quiet`. A missing-result diagnostic quotes the decoded assistant text.
+  are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
+  whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.
 - Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to
   decode, a failed turn marker) never fails a metered call that exited 0 and wrote its result; its
   usage is `malformed`. The exit code and the result file decide.
