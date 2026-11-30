@@ -237,3 +237,14 @@ def test_pages_read_without_changing_the_run(tmp_path):
                    f"/runs/w0/{run_root.name}?tab=errors"):
         _get(tmp_path, target)
     assert _tree_bytes(tmp_path) == before
+
+
+def test_an_interrupted_run_shows_its_unfinished_row_interrupted_and_no_elapsed_time(tmp_path):
+    run_root = _completed_run(tmp_path)
+    memo = run_root / "memo.jsonl"
+    memo.write_bytes(b"".join(memo.read_bytes().splitlines(keepends=True)[:3]))   # killed while `writer` ran
+    listing, page = _get(tmp_path, "/runs"), _get(tmp_path, f"/runs/w0/{run_root.name}")
+    row = list_rows(listing)[f"/runs/w0/{run_root.name}"]
+    step = step_rows(page)[-1]
+    assert (row["status"], row["Steps"], row["Elapsed"], summary(page)["Elapsed"], step["status"], step["time"]) == (
+        "Interrupted", "1 done · 1 interrupted", "unknown", "unknown", "interrupted", "")

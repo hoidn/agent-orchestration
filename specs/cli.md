@@ -702,7 +702,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   and error code, or the run's error code; `Result`: the run's value, a
   string as itself and other values as JSON, cut at 80 characters; `Note`:
   the refusal line of a run without a view), step counts by status
-  (`2 done · 1 running`) and the elapsed time. Filter links with counts
+  (`2 done · 1 running`) and the elapsed time (`unknown` for an interrupted run: its
+  last record does not say when its process ended). In both pages a row still in flight
+  in an interrupted run is shown `interrupted`, without a time. Filter links with counts
   narrow it: `?status=running` (running and settling), `?status=attention`
   (failed, interrupted, suspended), `?status=completed`, or any one status;
   `workspace`, `workflow`, `search` and `recency` filter as before. The run

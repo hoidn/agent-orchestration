@@ -21,7 +21,7 @@ from orchestrator.workflow.evaluated.views import duration_text
 STATUS_FILTERS = {"running": ("running", "settling"), "attention": ("failed", "interrupted", "suspended"),
                   "completed": ("completed",)}
 _FILTER_LINKS = (("All", None), ("Running", "running"), ("Needs attention", "attention"), ("Completed", "completed"))
-_COUNT_ORDER = ("completed", "running", "settling", "suspended", "failed", "invalidated")
+_COUNT_ORDER = ("completed", "running", "settling", "suspended", "failed", "interrupted", "invalidated")
 _CURSOR_HEADINGS = {"interrupted": "Stopped at", "suspended": "Waiting at"}
 SHORT_VALUE = 80
 
@@ -50,7 +50,7 @@ def _run_row(detail, now: datetime) -> str:
     heading, text = now_line(detail)
     started = start_time(row.started_at, now)
     fields = [(heading, text), ("Steps", step_counts(detail.steps)),
-              ("Elapsed", "" if row.elapsed_seconds is None else duration_text(row.elapsed_seconds))]
+              ("Elapsed", "unknown" if row.elapsed_seconds is None else duration_text(row.elapsed_seconds))]
     meta = e(row.workspace_label) + (f" · started {e(started)}" if started else "")
     href = f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}"
     return (f'<a class="run" href="{href}"><span class="head">{chip(row.display_status)} '

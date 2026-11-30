@@ -27,7 +27,7 @@ LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
 TABS = ("activity", "prompt", "result", "errors")
 STREAM_LINES = 60
 OPEN_GROUP_LIMIT = 8
-_ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": "◷", "failed": "✕", "invalidated": "⊘",
+_ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": "◷", "failed": "✕", "interrupted": "■", "invalidated": "⊘",
           "waiting": "○"}
 
 
@@ -78,7 +78,7 @@ def _summary(detail, now: datetime) -> list[str]:
     if started := start_time(row.started_at, now):
         meta.append(f'started <time datetime="{e(row.started_at)}" title="{e(row.started_at)}">{e(started)}</time>')
     done = sum(step.status == "completed" for step in detail.steps)
-    figures = [("Elapsed", "" if row.elapsed_seconds is None else duration_text(row.elapsed_seconds)),
+    figures = [("Elapsed", "unknown" if row.elapsed_seconds is None else duration_text(row.elapsed_seconds)),
                ("Steps", f"{done} of {len(detail.steps)} done"), ("Usage", _usage(detail))]
     return ['<section class="summary" aria-label="Run summary">',
             f'<div><div class="title">{chip(row.display_status)}<h1>{e(workflow_name(row))}</h1></div>',

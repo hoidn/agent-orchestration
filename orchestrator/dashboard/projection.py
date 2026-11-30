@@ -8,6 +8,7 @@ unreadable candidate (read or parse error), or a retired run (no evaluated autho
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
@@ -21,7 +22,7 @@ from orchestrator.dashboard.models import (
     RunRecord,
 )
 from orchestrator.workflow.evaluated.authority import PROFILE
-from orchestrator.workflow.evaluated.views import effect_label, retired_run_refusal, row_time
+from orchestrator.workflow.evaluated.views import IN_FLIGHT, effect_label, retired_run_refusal, row_time
 
 
 class RunProjector:
@@ -53,6 +54,9 @@ class RunProjector:
         warnings = list(run.warnings)
         steps = [self._evaluated_step(identity, payload, resolver, warnings, attempt_files)
                  for identity, payload in state["steps"].items()]
+        if state["status"] == "interrupted":    # its process is gone: no row is still running, no time still runs
+            steps = [replace(step, status="interrupted", time_text="") if step.status in IN_FLIGHT else step
+                     for step in steps]
         cursor = self.cursor_projector.project(state)
         row = DashboardIndexRow(
             workspace_id=run.workspace.id, workspace_label=run.workspace.label,
@@ -103,7 +107,10 @@ class RunProjector:
         return ""
 
     def _elapsed_seconds(self, state: Mapping[str, Any]) -> Optional[float]:
-        """From `started_at` to `updated_at` (the last memo record), or to now while the run is running."""
+        """From `started_at` to `updated_at` (the last memo record), or to now while the run is running; None for an
+        interrupted run, whose last record says nothing about when its process ended."""
+        if state.get("status") == "interrupted":
+            return None
         start = self._parse_datetime(state.get("started_at"))
         end = self.now if state.get("status") == "running" else self._parse_datetime(state.get("updated_at"))
         if start is None or end is None:

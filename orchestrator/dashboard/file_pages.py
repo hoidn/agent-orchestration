@@ -93,7 +93,7 @@ details.card{overflow:hidden}details.card>summary{padding:14px 18px;background:#
 .step.selected{background:#EEF3FD;box-shadow:inset 3px 0 0 #1F56C0}
 .what{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}.what>a{font-weight:500;color:#16181D;text-decoration:none}
 .what>a:hover{text-decoration:underline}.what>a[aria-current]{font-weight:600}
-.icon{font-size:16px;text-align:center;color:#4A5060}.is-running,.is-settling{color:#1F56C0}.is-failed{color:#8F3206}
+.icon{font-size:16px;text-align:center;color:#4A5060}.is-running,.is-settling{color:#1F56C0}.is-failed,.is-interrupted{color:#8F3206}
 .time{text-align:right}
 .box{display:flex;flex-direction:column;gap:8px;padding:16px 18px}.box pre,.box ul{margin:0}
 nav.tabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid #DFE2E8}
