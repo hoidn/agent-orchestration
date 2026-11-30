@@ -491,6 +491,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
           | <last ten lines of that file>
   waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
   resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
+  ended   <outcome>  <elapsed>  <run root>
   ```
 
   `<launcher>` is `orchestrator`, or `<interpreter> -m orchestrator` when
@@ -523,7 +524,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   and `commit` lines and warnings; the failure block, the `[code]` line,
   recovery lines, the `resume` and `waiting` lines and the result are always
   printed, so a failed or interrupted quiet run still names its `resume`
-  command. A write error on stderr (for example a closed pipe) stops the
+  command. The `ended` line is the last stderr line of a `run` or `resume`
+  that evaluated the program (not of a refusal before evaluation, such as a
+  compile, binding or preflight error, nor of `--dry-run`): `<outcome>` is
+  `completed` (it printed its result), `waiting` (it suspended on a host
+  request), `failed` (any other non-zero exit) or `interrupted` (Ctrl-C,
+  SIGTERM or SIGHUP, after the `resume` line), `<elapsed>` is this
+  invocation's time as `H:MM:SS`, counted for `run` from the publication of
+  its run root and for `resume` from the start of its preflight, and `<run root>` is the
+  one the `run` line names. It recaps the run and reports no error (the
+  failure block and the `[code]` line do), so it is non-error output in the
+  sense of `--quiet` ("Suppress non-error output"), which drops it; the
+  result stays alone on stdout. A write error on stderr (for example a closed pipe) stops the
   stderr lines only (only a dead descriptor, `EPIPE`, `EBADF` or `EIO`, is
   pointed at `/dev/null`), and a process started without stderr prints none
   of them; the stdout result is still printed, and neither changes the run or

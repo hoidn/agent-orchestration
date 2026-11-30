@@ -2,6 +2,8 @@
 with stand-in providers on a closed PATH."""
 from __future__ import annotations
 
+import re
+import signal
 from pathlib import Path
 
 import pytest
@@ -89,3 +91,48 @@ def test_an_input_flag_leaves_inputs_json_beside_the_source_unread(tmp_path: Pat
 
     # `items` is missing: a binding error naming it, not the JSON error that reading inputs.json would give
     assert (process.returncode, "items" in stderr) == (2, True), stderr
+
+
+def _summary(stderr: str) -> tuple[str, str, bool]:
+    """The first two columns of the last stderr line, and whether its last column is the run root of the `run`
+    line."""
+    (run_line,) = [line for line in stderr.splitlines() if line.startswith("run ")]
+    columns = stderr.splitlines()[-1].split(None, 3)
+    return columns[0], (columns + [""])[1], columns[-1] == run_line.split("  ")[-1]
+
+
+def test_a_completed_run_ends_with_its_outcome_and_run_root(tmp_path: Path) -> None:
+    _, stderr = start_cli(build_kit(tmp_path, ("claude",)), *RUN).communicate(timeout=120)
+
+    assert _summary(stderr) == ("ended", "completed", True), stderr
+
+
+def test_a_failed_run_ends_with_its_outcome_after_the_resume_line(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "fail"})
+    _, stderr = start_cli(kit, *RUN).communicate(timeout=120)
+
+    assert _summary(stderr) == ("ended", "failed", True), stderr
+
+
+def test_an_interrupted_run_ends_with_its_outcome(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "block"})
+    process = start_cli(kit, *RUN)
+    kit.wait_started("item0", process=process)
+    process.send_signal(signal.SIGINT)
+    _, stderr = process.communicate(timeout=120)
+
+    assert _summary(stderr) == ("ended", "interrupted", True), stderr
+
+
+def test_the_summary_line_reads_its_elapsed_time_as_hours_minutes_seconds(tmp_path: Path) -> None:
+    _, stderr = start_cli(build_kit(tmp_path, ("claude",)), *RUN).communicate(timeout=120)
+
+    assert re.fullmatch(r"\d+:\d\d:\d\d", (stderr.splitlines()[-1].split(None, 3) + ["", "", ""])[2]), stderr
+
+
+def test_quiet_drops_the_summary_line(tmp_path: Path) -> None:
+    _, stderr = start_cli(build_kit(tmp_path, ("claude",)), *RUN, "--quiet").communicate(timeout=120)
+
+    assert not any(line.startswith("ended") for line in stderr.splitlines()), stderr

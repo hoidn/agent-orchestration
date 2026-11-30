@@ -17,7 +17,9 @@ import json
 import os
 import shlex
 import sys
+import time
 from collections.abc import Iterable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -139,6 +141,7 @@ class TerminalReporter:
         self.error_code: str | None = None
         self._announce_pending = False
         self._failure_shown = False
+        self._started = time.monotonic()
 
     def _write(self, name: str, *lines: str) -> None:
         stream = getattr(self, name)
@@ -231,6 +234,12 @@ class TerminalReporter:
         self._announce_now()
         command = f"{in_workspace(self.workspace)}{self.launcher} input get {self.run_id}{state_dir_flag(self.state_dir)}"
         self._write("err", *(f"waiting {identity}  {command}" for identity in identities))
+
+    def ended(self, outcome: str) -> None:
+        """The last stderr line: `completed`, `waiting`, `failed` or `interrupted`, this invocation's elapsed time
+        (H:MM:SS) and the run root. A recap, not an error report, so `--quiet` drops it."""
+        elapsed = timedelta(seconds=round(time.monotonic() - self._started))
+        self._progress(f"ended   {outcome}  {elapsed}  {self.run_root}")
 
     def result(self, value: Any) -> None:
         """One line of compact JSON that starts a line of its own, after streamed output that did not end one.

@@ -525,8 +525,9 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
                                            cut_off_attempts=cut_off), inputs, on_error=on_error, **kwargs)
     except KeyboardInterrupt:
         reporter.run_failed()
+        reporter.ended("interrupted")
         raise
-    _report_outcome(reporter, authority, exit_code, value)
+    reporter.ended(_report_outcome(reporter, authority, exit_code, value))
     return exit_code, value
 
 
@@ -546,17 +547,18 @@ def _memo_or_none(authority):
         return None
 
 
-def _report_outcome(reporter: TerminalReporter, authority, exit_code: int, value: Any) -> None:
-    """The resume line after a failure; the result, or the waiting line of a suspended run."""
+def _report_outcome(reporter: TerminalReporter, authority, exit_code: int, value: Any) -> str:
+    """The resume line after a failure; the result, or the waiting line of a suspended run. Returns the outcome."""
     if exit_code != 0:
         if reporter.resumable(exit_code):
             reporter.run_failed()
-        return
+        return "failed"
     snapshot = _memo_or_none(authority)
     if snapshot is not None and snapshot.terminal is None:
         reporter.waiting(snapshot.suspensions)
-    else:
-        reporter.result(value)
+        return "waiting"
+    reporter.result(value)
+    return "completed"
 
 
 def _stored_context(exc, run_root, run_files) -> dict[str, Any]:
