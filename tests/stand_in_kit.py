@@ -150,10 +150,10 @@ class Kit:
             marker.unlink()
 
 
-def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False,
+def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False, plain: bool = False,
               timeout_sec: int | None = None) -> Kit:
-    """The kit under `root`; `metered` binds every extern to its `<template>_metered` twin, else to `<template>_plain`
-    (the unmetered command; a built-in name alone would launch its metered twin, design M1)."""
+    """The kit under `root`. Every extern binds the bare built-in name, which launches its metered twin (design M1);
+    `metered` binds the explicit `<template>_metered` name, `plain` the unmetered `<template>_plain`."""
     kit = Kit(root)
     for directory in (kit.bin, kit.control, kit.ws / "reviews"):
         directory.mkdir(parents=True, exist_ok=True)
@@ -165,7 +165,7 @@ def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False
         (kit.ws / item["dir"]).mkdir()
     timeout = "" if timeout_sec is None else f" :timeout-sec {timeout_sec}"
     (kit.ws / "main.orc").write_text(WORKFLOW.replace("{timeout}", timeout), encoding="utf-8")
-    suffix = "_metered" if metered else "_plain"
+    suffix = "_metered" if metered else "_plain" if plain else ""
     (kit.ws / "providers.json").write_text(json.dumps(
         {f"providers.{cli}": TEMPLATES[cli] + suffix for cli in CLIS}), encoding="utf-8")
     (kit.ws / "prompts.json").write_text(json.dumps(

@@ -157,7 +157,7 @@ def test_a_map_item_s_decoded_text_and_notices_are_labelled_on_the_console(tmp_p
 
 
 def test_a_plain_call_has_no_activity_file(tmp_path: Path, cleanup) -> None:
-    kit = build_kit(tmp_path, ("claude",))
+    kit = build_kit(tmp_path, ("claude",), plain=True)
     cleanup(kit)
     kit.plan({"item0": "lines"})
     _finish(kit, start_cli(kit, *RUN), "item0")
@@ -168,7 +168,7 @@ def test_a_plain_call_has_no_activity_file(tmp_path: Path, cleanup) -> None:
 
 @pytest.mark.parametrize("metered", [True, False], ids=["metered", "plain"])
 def test_report_names_the_readable_stream_of_each_call_in_flight(tmp_path: Path, cleanup, metered) -> None:
-    kit = build_kit(tmp_path, ("claude",), metered=metered)
+    kit = build_kit(tmp_path, ("claude",), metered=metered, plain=not metered)
     cleanup(kit)
     kit.stream("item0", CLAUDE)
     kit.plan({"item0": "replay" if metered else "block"})

@@ -326,7 +326,7 @@ def test_a_signal_ends_a_blocked_command_and_its_descendant(tmp_path: Path, clea
 # V2: console lines of provider output inside a parallel map carry their item's label.
 
 def test_each_console_line_of_a_map_item_carries_its_label(tmp_path: Path, cleanup) -> None:
-    kit = build_kit(tmp_path, ("agy", "agy"))
+    kit = build_kit(tmp_path, ("agy", "agy"), plain=True)
     cleanup(kit)
     kit.plan({"item0": "lines", "item1": "lines"})
     kit.release("item0")
@@ -340,7 +340,7 @@ def test_each_console_line_of_a_map_item_carries_its_label(tmp_path: Path, clean
 
 
 def test_a_serial_call_s_console_lines_are_unchanged(tmp_path: Path, cleanup) -> None:
-    kit = build_kit(tmp_path, ("agy",))
+    kit = build_kit(tmp_path, ("agy",), plain=True)
     cleanup(kit)
     kit.plan({"serial": "lines"})
     kit.release("serial")
