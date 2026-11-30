@@ -145,7 +145,9 @@ dirty, compile-pending, dependency-invalidated, language-failed, server-failed,
 configuration-stale, superseded, closed, or unassociated documents. They also
 return null outside the exact admitted reference token and for generated or
 ambiguous calls, every macro head, macro-consumed/erased/expanded/
-generated-owner/specialized-owner proc-refs, and unsupported definition kinds.
+generated-owner/specialized-owner proc-refs, proc-refs the compiler makes for a
+`let-proc` local, prompt applications a macro produces or receives as an
+argument, and unsupported definition kinds.
 A failed or conflicting original-syntax/compiler-catalog join fails the whole
 navigation index rather than yielding a best-effort row. Completion uses
 visibility and registry membership only; it does not impose or infer a nominal
@@ -165,35 +167,65 @@ symbols stay closed outside current success.
 
 The server colours prompts through standard semantic tokens, so a client that
 supports them needs no extension or grammar. The legend is
-`tokenTypes = [macro, parameter]`, `tokenModifiers = [declaration, definition]`:
+`tokenTypes = [macro, parameter]`,
+`tokenModifiers = [declaration, definition, prompt]`; `prompt` is a custom
+modifier on every token below, which clients that do not know it ignore:
 
 | Source | Token |
 | --- | --- |
-| the name in `(defprompt NAME …)` | `macro`, `declaration` and `definition` |
-| a prompt application head, local, `:only`, alias-qualified (`lib.shared`) or canonical, written in `:prompt` (phased or not), as a `request-input` question, or as the argument of a `Prompt[T]` parameter (a role from `std/ask`, any wrapper) | `macro` |
-| an extern prompt name in `:prompt` (`prompts.review`) | `macro` |
-| a `Prompt[T]` parameter in a `defproc` parameter list | `parameter`, `declaration` and `definition` |
-| that parameter's uses in the procedure's body | `parameter` |
+| the name in `(defprompt NAME …)` | `macro` with `declaration`, `definition`, `prompt` |
+| a prompt application head, local, `:only`, alias-qualified (`lib.shared`) or canonical, written in `:prompt` (phased or not), as a `request-input` question, inside a `let-proc` local, or as the argument of a `Prompt[T]` parameter at each call (a role from `std/ask`, any wrapper) | `macro` with `prompt` |
+| an extern prompt name in `:prompt` (`prompts.review`) | `macro` with `prompt` |
+| a `Prompt[T]` parameter in a `defproc` parameter list | `parameter` with `declaration`, `definition`, `prompt` |
+| that parameter's uses in the procedure's body | `parameter` with `prompt` |
 
 Every token joins a node the compiler kept to its original syntax by exact
-span; nothing is matched by name. Tokens come from the current successful
-compile, like definition: a dirty, pending or failed document (a syntax error
-included) answers `{"data": []}`, so highlighting returns on save. Slot names,
-fill keywords and names in an `(import … :only (…))` list get no token.
+span; nothing is matched by name. Slot names, fill keywords, names in an
+`(import … :only (…))` list, and an application that a macro produces or
+receives as an argument get no token.
 
-Neovim (0.9 and later) applies the tokens as soon as the client attaches; the
-groups are `@lsp.type.macro`, `@lsp.typemod.macro.definition` and
-`@lsp.type.parameter`, and `:Inspect` on a prompt name shows them. To give
-prompts their own colour, for example:
+Tokens come from the current successful compile, like definition. Without one
+(unsaved edits, a compile still running, a syntax error, a file never
+compiled) the server answers the request with the `ContentModified` error, so
+the editor keeps the colours it has, moved with the text, and the server never
+sends tokens of an older text. After each compile that makes a document
+current, the server sends `workspace/semanticTokens/refresh` to a client that
+advertises `workspace.semanticTokens.refreshSupport`, and the editor asks
+again: colours appear when the first compile after opening finishes and are
+renewed after each save. The server announces `positionEncoding: "utf-16"`
+whatever the client offers; every range it sends is in UTF-16 units.
+
+Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
+Neovim (0.12 checked) gives `.orc` files no filetype; the suffix of the
+highlight groups is the buffer's `filetype`, so set it to the name you use in
+the client configuration, for example
+`vim.filetype.add({ extension = { orc = "workflow-lisp" } })`. The groups are
+then `@lsp.type.macro.workflow-lisp`, `@lsp.typemod.macro.definition.workflow-lisp`,
+`@lsp.typemod.macro.prompt.workflow-lisp` and
+`@lsp.type.parameter.workflow-lisp`; `:Inspect` on a prompt name shows them.
+To give prompts their own colour, for example:
 
 ```lua
-vim.api.nvim_set_hl(0, "@lsp.type.macro.workflow-lisp", { link = "Special" })
+vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.workflow-lisp", { link = "Special" })
 vim.api.nvim_set_hl(0, "@lsp.typemod.macro.definition.workflow-lisp", { link = "Function", bold = true })
 ```
 
-In VS Code, a generic LSP client extension shows them with the theme's
-`macro` colour; `editor.semanticTokenColorCustomizations` with the rule
-`"macro"` changes it.
+No VS Code client extension is documented here; the server works with any
+extension that starts a generic stdio language server. With semantic
+highlighting on (`"editor.semanticHighlighting.enabled": true`), the theme's
+`macro` colour applies, and settings rules select a type, a type with a
+modifier, or any type with a modifier (this has not been checked in VS Code
+here):
+
+```json
+"editor.semanticTokenColorCustomizations": {
+  "rules": {
+    "macro": "#c586c0",
+    "macro.definition": { "foreground": "#c586c0", "bold": true },
+    "*.prompt": { "italic": true }
+  }
+}
+```
 
 ## Freshness And Restart Rules
 

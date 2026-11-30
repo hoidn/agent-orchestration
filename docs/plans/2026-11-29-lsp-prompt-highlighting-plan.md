@@ -65,16 +65,29 @@ and must not fail the navigation index. Rows are deduplicated (one
 application can sit in several specializations).
 
 The server advertises the legend `tokenTypes = [macro, parameter]`,
-`tokenModifiers = [declaration, definition]`, `full: true`, and encodes the
-rows of the requested path with the existing UTF-16 `source_span_to_lsp_range`.
-A prompt is `macro`: it is a compile-time template and its application
+`tokenModifiers = [declaration, definition, prompt]`, `full: true`, and encodes
+the rows of the requested path with the existing UTF-16
+`source_span_to_lsp_range`; it announces `positionEncoding: "utf-16"` to every
+client. A prompt is `macro`: it is a compile-time template and its application
 evaluates nothing (design §4.1), `macro` is a standard type every theme
-colours, and no other construct is tokenized yet, so nothing collides. A
-custom `prompt` type would need per-editor configuration. Definitions carry
-both modifiers. Slots and fill keywords get no token. No current snapshot
-(dirty, pending, failed, a syntax error) returns `{"data": []}`, never an
-error and never tokens of an earlier text. `range` and `delta` are not
-served: they would be a second handler for no gain at this size.
+colours, and no other construct is tokenized yet, so nothing collides. The
+custom modifier `prompt`, on every token, lets a user style prompts apart;
+clients ignore modifiers they do not know. Definitions also carry
+`declaration` and `definition`. Slots and fill keywords get no token. Calls
+with one prompt share one specialization, which retains one call's spans, so
+each call of a prompt specialization also gives the head of its own argument
+list that holds the call's fill operands.
+
+Without a current snapshot (unsaved, pending, failed, never compiled) the
+answer is the `ContentModified` error. The specification allows `null` or an
+error. VS Code clears its tokens on `null` and keeps them on an error, and its
+client library turns `ContentModified` on semantic-token requests into a
+silent cancellation; Neovim keeps its marks on either and deletes them on
+empty data. So `ContentModified` is the one answer that keeps the colours in
+both. After each compile that makes a document current, the server sends
+`workspace/semanticTokens/refresh` to a client that supports it. `range` and
+`delta` are not served: they would be a second handler for no gain at this
+size.
 
 ## Tasks, files, tests, estimate
 
@@ -82,7 +95,8 @@ served: they would be a second handler for no gain at this size.
    with a two-module fixture `tests/fixtures/workflow_lisp/modules/valid/lsp_prompt_tokens/`
    (every reference kind above); the index rows per file; a real stdio
    server: legend in `initialize`, decoded tokens of both files, a file with
-   a syntax error and a dirty buffer answering empty data.
+   a syntax error and a dirty buffer answering `ContentModified` (revised
+   after review).
 2. Code: `orchestrator/lsp/navigation.py` (about 90 lines),
    `orchestrator/lsp/server.py` (about 45 lines).
 3. Documents: the setup guide (what is coloured, Neovim groups), the design's
@@ -103,8 +117,9 @@ walk inside `definition_links`, not a second index.
 
 1. Go-to-definition and find-references for prompts passed to a `Prompt[T]`
    parameter (roles)? Default: not built here; L5 and L6b own them.
-2. Tokens while a buffer is unsaved? Default: no; highlighting follows the
-   save, like diagnostics.
+2. Tokens while a buffer is unsaved? Default: no new ones: the server answers
+   `ContentModified`, the editor keeps the colours it has (moved with the
+   text), and the refresh after the next compile renews them.
 3. Slot names and fill keywords as `property` tokens, and the name in an
    `(import … :only (…))` list? Default: no.
 4. A custom `prompt` token type instead of `macro`? Default: no.
@@ -115,3 +130,4 @@ walk inside `definition_links`, not a second index.
 | --- | --- |
 | 2026-11-29 | Plan written after tracing the server and the prompt nodes on `main` at `837bb7fc`. Production footprint under 200 lines in two existing modules; implementation follows. |
 | 2026-11-29 | Built at `43e3d53b`: 178 non-blank production lines (`navigation.py`, `server.py`). Failing first: the new module failed to collect (no `prompt_tokens_for_document`), then with the index built the stdio test failed on the missing `semanticTokensProvider`. Fresh: the new module 3 passed; all `tests/test_workflow_lisp_lsp_*.py` 575 passed (Neovim end-to-end included). A one-off headless Neovim 0.12 run on the fixture showed `@lsp.type.macro` and `@lsp.typemod.macro.definition` on prompt names. Documents: setup guide section, design navigation table and non-goals, capability matrix row. |
+| 2026-11-29 | Review of `964c6712` ("do not merge"), all findings accepted; revised at `8c996569` after merging `main` (`27e05a22`). 1: Neovim lost the colours (empty data before the first compile and on unsaved edits, no refresh); now `ContentModified` without a current compile and `workspace/semanticTokens/refresh` after each compile that makes a document current. Failing first: the new Neovim case timed out waiting for tokens after attach with only `server.py` unchanged; the stdio test failed on the legend. 2: the second call of a role or wrapper with one prompt lost its token; now taken at each call site; failing first: the entry rows missed lines 28 and 32. 3: the stdio test waited for a progress end the server need not send; it now settles on the refresh request and, for the broken file, on its diagnostics; 5 runs in a row passed at load average 67 beside the whole LSP suite. 4: a `let-proc` local or a macro-made application made the navigation index raise, blanking every navigation answer; such proc-refs and applications are now excluded, as L5 excludes other generated or expanded shapes (6 lines); failing first: `ValueError` in the index fixture. 5: Neovim negotiated UTF-8 while the server sent UTF-16; the server now announces UTF-16 to every client (a protocol subclass, 9 lines); failing first: `positionEncoding` was `utf-8`. Low: literal wire rows with a non-ASCII line, the custom `prompt` modifier, setup page, matrix rows. Fresh: the new module 4 passed; all `tests/test_workflow_lisp_lsp_*.py` 577 passed. |

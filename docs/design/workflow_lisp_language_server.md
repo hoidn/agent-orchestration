@@ -262,7 +262,9 @@ refreshed 2026-07-25):
   (`definitions.py`, `procedures.py`, `workflows.py`), and every typed root
   (`TypedExpr`, `typecheck_context.py:30`) records its span. Positions are
   1-based lines/columns; LSP requires 0-based UTF-16 positions, so the server
-  owns a coordinate translation layer.
+  owns a coordinate translation layer. The server announces
+  `positionEncoding: "utf-16"` whatever encodings the client offers, so every
+  range it sends and reads is in UTF-16 units.
 - **Direct call heads carry one metadata refinement.** `CallExpr` and
   `ProcedureCallExpr` retain both their whole-form `span` and the optional
   exact authored callee syntax-datum span. V1 uses the metadata-only
@@ -902,7 +904,7 @@ categories:
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
 | document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
 | completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
-| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens, `declaration`+`definition` at a declaring name; empty data without a current snapshot |
+| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current |
 | any other node, identifier, definition kind, field, variant, type, macro head, erased/expanded/generated-owner/specialized-owner `proc-ref`, extern, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
