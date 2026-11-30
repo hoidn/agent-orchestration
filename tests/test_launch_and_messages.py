@@ -48,3 +48,44 @@ def test_the_sdk_refuses_a_spend_cap_the_flag_refuses(tmp_path: Path, cap: float
 
     with pytest.raises(ValueError, match="max_cost_usd"):
         run(tmp_path / "absent.py", max_cost_usd=cap)
+
+
+def test_a_run_without_input_flags_binds_inputs_json_beside_the_source(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    process = start_cli(kit, "run", "main.orc")
+    stdout, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, stdout.splitlines()[-1:]) == (0, ['"reviews/serial.md"']), stderr
+
+
+def test_the_using_line_names_the_default_input_file(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    process = start_cli(kit, "run", "main.orc", "--dry-run")
+    _, stderr = process.communicate(timeout=120)
+
+    assert "using inputs.json beside main.orc" in stderr.splitlines(), stderr
+
+
+def _kit_with_unreadable_default_inputs(tmp_path: Path):
+    """The kit with its inputs moved to `other.json` and `inputs.json` beside the source made invalid JSON."""
+    kit = build_kit(tmp_path, ("claude",))
+    (kit.ws / "other.json").write_text((kit.ws / "inputs.json").read_text())
+    (kit.ws / "inputs.json").write_text("not json")
+    return kit
+
+
+def test_an_input_file_flag_leaves_inputs_json_beside_the_source_unread(tmp_path: Path) -> None:
+    kit = _kit_with_unreadable_default_inputs(tmp_path)
+    process = start_cli(kit, "run", "main.orc", "--dry-run", "--input-file", "other.json")
+    _, stderr = process.communicate(timeout=120)
+
+    assert process.returncode == 0, stderr
+
+
+def test_an_input_flag_leaves_inputs_json_beside_the_source_unread(tmp_path: Path) -> None:
+    kit = _kit_with_unreadable_default_inputs(tmp_path)
+    process = start_cli(kit, "run", "main.orc", "--dry-run", "--input", "task=only")
+    _, stderr = process.communicate(timeout=120)
+
+    # `items` is missing: a binding error naming it, not the JSON error that reading inputs.json would give
+    assert (process.returncode, "items" in stderr) == (2, True), stderr

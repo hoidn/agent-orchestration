@@ -389,7 +389,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--quiet`). This applies to `run`, `compile`, `repl` and `py build`,
   `py check` and `py run`; an explicit flag wins. The chosen path is recorded
   in the resume recipe like an explicit flag; `resume` never looks for
-  defaults. `compile` and `run` print each compile warning on stderr as a
+  defaults. Likewise, for `run` and `py run`, a file named `inputs.json` beside
+  the source is used as the input file only when the command line gives
+  neither `--input-file` nor `--input`, with the same `using` line; it is
+  recorded in the resume recipe as the input file. A launch that passes any
+  input flag never reads it, and the Python SDK `orchestrator.py.run()`
+  applies no default. `compile` and `run` print each compile warning on stderr as a
   rendered diagnostic (`run` not under `--quiet`, `--log-level error`, or
   any level above warnings); `compile` still exits `0` with its JSON on
   stdout, and `--diagnostics-json` output is unchanged.
