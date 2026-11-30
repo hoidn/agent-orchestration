@@ -37,7 +37,8 @@ from .types import (
     validate_turn_boundary_resume_capability,
 )
 from .interactive_terminal import InteractiveMemberInvocation
-from .registry import ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv, fork_store
+from .registry import (ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv, fork_store,
+                       open_input_argv)
 from .control import ProviderExecutionControl, live_invocation
 from .observation import (
     ProviderObservationHandle,
@@ -470,8 +471,9 @@ class ProviderExecutor:
 
         `fork_session` launches the call as a fork of that session (`registry.fork_argv`); the caller has
         judged it with `session_preflight` first. `open_input` launches a plain call by its open-input command
-        (`registry.plain_call(..., open_input=True)`) with the prompt on standard input and the input kept open;
-        the caller passes it only for a plain call of a template that `opens_input`.
+        (`registry.plain_call(..., open_input=True)`), or a fresh-session launch by its fresh command with the
+        input flags (`registry.open_input_argv`), with the prompt on standard input and the input kept open; the
+        caller passes it only for such a launch of a template that `opens_input`.
 
         Args:
             provider_name: Name of the provider to invoke
@@ -579,6 +581,8 @@ class ProviderExecutor:
             metadata_mode = provider.session_support.metadata_mode
             if session_request.mode == ProviderSessionMode.FRESH:
                 command_template = provider.session_support.fresh_command
+                if open_input is not None:      # a two-turn call's task launch (design dashboard_chat I1)
+                    command_template = open_input_argv(command_template)
                 command_variant = "fresh_command"
             else:
                 if provider.session_support.resume_command is None:

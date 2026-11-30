@@ -32,8 +32,9 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   (`tests/fixtures/providers/agy_stream_input/`): an `init` line, then each input line runs a turn of its own (a
   `user_input` step, the reply as an `agent_response` step with its usage, a `result` whose `num_turns` and usage are
   cumulative over the launch), so a line written while `converse_block`'s first turn waits runs as the next turn
-  with a `result` of its own. A launch with a non-empty `-p` value (a resumed `agy` launch) takes that value as its
-  first line. Under input flags (`--input-format`), `ok` behaves as `converse`.
+  with a `result` of its own. A launch without input flags (a two-turn call's resumed launch) answers its one
+  prompt (`agy`'s `-p` value, else stdin) in the session it resumes (`--resume`, `--conversation`), and writes
+  `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
@@ -81,9 +82,11 @@ WORKFLOW = '''\
 
 CONVERSE = r'''
 import queue, threading, uuid
-SID = "00000000-0000-4000-8000-00000000c0de"
 CLI = Path(sys.argv[0]).name
-CID = "stand-in-conversation-c0de"         # `agy`'s conversation id
+def resumed(flag, default):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
+SID = resumed("--resume", "00000000-0000-4000-8000-00000000c0de")
+CID = resumed("--conversation", "stand-in-conversation-c0de")         # `agy`'s conversation id
 USAGE = {"input_tokens": 3, "output_tokens": 1, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 4}
 printed = []        # the result lines printed so far
 def emit(event):
@@ -132,10 +135,15 @@ def converse():
         closed = Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent / "messages" / "closed"
         (kit / f"closed-at-eof-{name}").write_text("yes" if closed.exists() else "no")
         lines.put(None)
-    argv_prompt = sys.argv[sys.argv.index("-p") + 1] if CLI == "agy" and "-p" in sys.argv else ""
-    if argv_prompt:
-        lines.put(json.dumps({"event": "user", "message": {"content": argv_prompt}}).encode())
-    threading.Thread(target=read, daemon=True).start()
+    if "--input-format" in sys.argv:
+        threading.Thread(target=read, daemon=True).start()
+    else:       # a one-shot launch (a two-turn call's resumed launch): its prompt, from argv or stdin, is one line
+        closed = Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent / "messages" / "closed"
+        (kit / f"closed-at-start-{name}").write_text("yes" if closed.exists() else "no")
+        text = resumed("-p", "") if CLI == "agy" else sys.stdin.read()
+        lines.put(json.dumps({"type": "user", "message": {"role": "user", "content": text},
+                              "uuid": str(uuid.uuid4())}).encode())
+        lines.put(None)
     (kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
     if CLI == "agy":
         emit({"event": "init", "conversation_id": CID, "init": {"model": "stand-in", "permission_mode": "always-proceed"}})

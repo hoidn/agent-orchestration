@@ -88,12 +88,12 @@ def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
 def _dispatch_provider(attempt, logical_root):
     """One provider attempt, in one launch or in two turns (`:delivery :two-turn`); its workspace-relative result."""
     path = workspace_relative_path(attempt.workspace, attempt.authority.run_root / attempt.result_path)
-    launch = launch_two_turn if is_two_turn(attempt.node) else partial(launch_provider, chat=attempt.chat)
+    launch = launch_two_turn if is_two_turn(attempt.node) else launch_provider
     launch(attempt.node, attempt.resolved, attempt.identity,
         executor=attempt.provider_executor, attempt_files=attempt.attempt_files,
         workspace_files=attempt.workspace_files, result_path=path,
         stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
-        logical_workspace_root=logical_root)
+        logical_workspace_root=logical_root, chat=attempt.chat)
     return path
 
 

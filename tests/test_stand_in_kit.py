@@ -64,7 +64,7 @@ class _Conversation:
         self.kit, self.lines, self.cli = kit, queue.Queue(), cli
         env = {**os.environ, "PATH": closed_path(kit.bin), "STAND_IN_KIT": str(kit.control),
                "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.root / "result.json")}
-        argv = [str(kit.bin / cli), *(["--input-format", "stream-json", "-p", ""] if cli == "agy" else [])]
+        argv = [str(kit.bin / cli), "--input-format", "stream-json", *(["-p", ""] if cli == "agy" else [])]
         self.process = subprocess.Popen(argv, cwd=kit.ws, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         self.seen: list[dict | str] = []

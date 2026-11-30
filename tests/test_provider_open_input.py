@@ -34,7 +34,7 @@ def _execute(kit, mode: str, *, messages=None, quiet: float = 30.0, grace: float
     kit.plan({"serial": mode})
     agy = cli == "agy"
     invocation = ProviderInvocation(
-        command=[str(kit.bin / cli), *(["--input-format", "stream-json", "-p", ""] if agy else [])],
+        command=[str(kit.bin / cli), "--input-format", "stream-json", *(["-p", ""] if agy else [])],
         input_mode=InputMode.STDIN, prompt=PROMPT, timeout_sec=timeout,
         env={"PATH": closed_path(kit.bin), "STAND_IN_KIT": str(kit.control),
              "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.ws / "result.json")},

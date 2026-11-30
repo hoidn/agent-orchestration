@@ -183,3 +183,44 @@ def test_a_failure_to_create_closed_after_a_failed_call_does_not_replace_its_err
     failed = [json.loads(line) for line in (run / "memo.jsonl").read_text().splitlines()
               if json.loads(line)["record"] == "failed"]
     assert (len(calls), [row["code"] for row in failed]) == (2, ["provider_exit_nonzero"])
+
+
+# Two-turn calls (ruling F): under `--chat` the task launch keeps its input open; the contract launch does not.
+
+TWO_TURN_IDS = {"claude": ("--resume", "00000000-0000-4000-8000-00000000c0de"),
+                "agy": ("--conversation", "stand-in-conversation-c0de")}
+
+
+def _two_turn_kit(tmp_path, cli: str):
+    """The kit with one map item, `cli`, delivered in two turns; its stand-in converses."""
+    kit = build_kit(tmp_path, (cli,))
+    call = f"(provider-result providers.{cli} :prompt prompts.item :inputs (task r.dir)"
+    (kit.ws / "main.orc").write_text((kit.ws / "main.orc").read_text().replace(call, f"{call} :delivery :two-turn"))
+    kit.plan({"item0": "converse", "serial": "converse"})
+    return kit
+
+
+@pytest.mark.parametrize("cli", ["claude", "agy"])
+def test_chat_opens_the_task_launch_of_a_two_turn_call_and_the_contract_launch_resumes_its_session(tmp_path, cli):
+    kit = _two_turn_kit(tmp_path, cli)
+    try:
+        _run(kit, *RUN, "--chat")
+        contract = json.loads((kit.control / "argv-item0.json").read_text())
+        flag, printed = TWO_TURN_IDS[cli]
+
+        assert len((kit.control / "received-item0.jsonl").read_text().splitlines()) == 1
+        assert ((_messages(kit, "item0") / "closed").is_file(),
+                (kit.control / "closed-at-start-item0").read_text()) == (True, "yes")
+        assert (contract[contract.index(flag) + 1], "--input-format" in contract) == (printed, False)
+    finally:
+        kill_call_processes(kit)
+
+
+@pytest.mark.parametrize("cli", ["claude", "agy"])
+def test_a_two_turn_call_without_chat_opens_no_input(tmp_path, cli):
+    kit = _two_turn_kit(tmp_path, cli)
+    try:
+        _run(kit, *RUN)
+        assert (_messages(kit, "item0").exists(), (kit.control / "received-item0.jsonl").exists()) == (False, False)
+    finally:
+        kill_call_processes(kit)
