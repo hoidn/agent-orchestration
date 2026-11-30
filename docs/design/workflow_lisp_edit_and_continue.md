@@ -541,7 +541,7 @@ if accepted, this run continues under the edited program:
   unfinished steps retried: none
   runs first: workflow:four::run / x
   files that cancelled steps wrote in the workspace are not rolled back
-    orchestrator resume RUN_ID --accept-changes=plan-d4c8d05d-d53925b1-e032a8fe-1831ac40
+    cd <workspace> && orchestrator resume RUN_ID --accept-changes=plan-d4c8d05d-d53925b1-e032a8fe-1831ac40
 ```
 
 Cost is the cancelled attempts' `usage.json`, priced as `report` prices it,
