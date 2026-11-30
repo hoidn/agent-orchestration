@@ -738,7 +738,10 @@ _HOVER_BLOCK_CHARACTERS = 800
 
 
 def _fence(info: str, text: str) -> str:
-    """A fenced block longer than any backtick run in `text`, cut to the block limits."""
+    """A fenced block longer than any backtick run in `text`, cut to the block limits.
+
+    Whole lines are dropped first; a first line longer than the block itself is cut at the limit and ends in `…`.
+    """
 
     lines = text.split("\n")
     if len(lines) > _HOVER_BLOCK_LINES or len(text) > _HOVER_BLOCK_CHARACTERS:
@@ -746,9 +749,9 @@ def _fence(info: str, text: str) -> str:
         for item in lines[: _HOVER_BLOCK_LINES - 1]:
             if kept and sum(len(row) + 1 for row in (*kept, item)) > _HOVER_BLOCK_CHARACTERS:
                 break
-            kept.append(item)
-        if len(kept) < len(lines):
-            text = "\n".join((*kept, f"… (+{len(lines) - len(kept)} lines)"))
+            kept.append(item if len(item) <= _HOVER_BLOCK_CHARACTERS else f"{item[:_HOVER_BLOCK_CHARACTERS]}…")
+        dropped = len(lines) - len(kept)
+        text = "\n".join((*kept, f"… (+{dropped} lines)") if dropped else kept)
     ticks = "`" * max(3, _longest_backtick_run(text) + 1)
     return f"{ticks}{info}\n{text}\n{ticks}"
 
