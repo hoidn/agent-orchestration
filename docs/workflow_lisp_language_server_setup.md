@@ -195,20 +195,59 @@ again: colours appear when the first compile after opening finishes and are
 renewed after each save. The server announces `positionEncoding: "utf-16"`
 whatever the client offers; every range it sends is in UTF-16 units.
 
+#### Neovim
+
 Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
-Neovim (0.12 checked) gives `.orc` files no filetype; the suffix of the
-highlight groups is the buffer's `filetype`, so set it to the name you use in
-the client configuration, for example
-`vim.filetype.add({ extension = { orc = "workflow-lisp" } })`. The groups are
-then `@lsp.type.macro.workflow-lisp`, `@lsp.typemod.macro.definition.workflow-lisp`,
-`@lsp.typemod.macro.prompt.workflow-lisp` and
-`@lsp.type.parameter.workflow-lisp`; `:Inspect` on a prompt name shows them.
-To give prompts their own colour, for example:
+This `init.lua` is complete for a project with a `providers.json` and `.orc`
+files whose prompts are written inline with `defprompt`:
 
 ```lua
+vim.filetype.add({ extension = { orc = "workflow-lisp" } })
+local REPO = "/path/to/agent-orchestration"
+vim.api.nvim_create_autocmd("FileType", { pattern = "workflow-lisp", callback = function(args)
+  local root = vim.fs.root(args.buf, "providers.json")
+  vim.lsp.start({ name = "workflow-lisp", cmd = { "python", "-m", "orchestrator.lsp" },
+    cmd_env = { PYTHONPATH = REPO }, root_dir = root,
+    init_options = { source_roots = { root }, provider_externs_path = "providers.json" } })
+end })
 vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.workflow-lisp", { link = "Special" })
-vim.api.nvim_set_hl(0, "@lsp.typemod.macro.definition.workflow-lisp", { link = "Function", bold = true })
 ```
+
+- `vim.filetype.add`: Neovim (0.12 checked) gives `.orc` files no filetype.
+  The filetype names the autocommand's pattern and is the suffix of every
+  highlight group below.
+- `vim.fs.root(args.buf, "providers.json")`: the nearest directory above the
+  file that holds `providers.json` becomes the one workspace root and the
+  source root. With none above the file, `root` is `nil`, the server refuses
+  to initialize (`lsp_workspace_root_count_invalid: initialization requires
+  exactly one distinct canonical workspace root`), Neovim shows that error,
+  and the file gets no diagnostics and no colours.
+- `cmd_env = { PYTHONPATH = REPO }`: needed only when the `orchestrator`
+  package is not installed from this checkout; set `REPO` to the checkout.
+- `python` must import `pygls`: `python -m pip install -e '.[lsp]'` from the
+  checkout installs both the package and `pygls` (then `PYTHONPATH` is not
+  needed); with only `PYTHONPATH`, install `python -m pip install
+  'pygls>=2.1.1,<3'` into that interpreter.
+- `provider_externs_path`: the project's provider bundle, as `--provider-externs-file`
+  gives it to the CLI. A project that also has a `prompts.json` (extern prompt
+  names such as `prompts.review`) adds `prompt_externs_path = "prompts.json"`
+  to `init_options`. Name only a file that exists: a named file that is
+  missing refuses initialization (`workflow_lisp_manifest_missing` with its
+  path), as the CLI refuses it, and Neovim shows that error.
+- `nvim_set_hl` (optional): gives prompts their own colour. Without it the
+  theme's colour for `@lsp.type.macro` applies (in the default theme, linked
+  to `Constant`).
+
+What to see: a few seconds after the file opens (one compile), prompt names
+are coloured, and they stay through unsaved edits and are renewed after each
+save. To check, put the cursor on a prompt name and run `:Inspect`; under
+"Semantic Tokens" it lists `@lsp.type.macro.workflow-lisp` and
+`@lsp.typemod.macro.prompt.workflow-lisp`, plus
+`@lsp.typemod.macro.declaration.workflow-lisp` and
+`@lsp.typemod.macro.definition.workflow-lisp` on a `defprompt` name; a
+`Prompt[T]` parameter shows `@lsp.type.parameter.workflow-lisp`. "No items
+found" means no compile has succeeded yet: check `:LspInfo` (or
+`:checkhealth vim.lsp`) and the file's diagnostics.
 
 No VS Code client extension is documented here; the server works with any
 extension that starts a generic stdio language server. With semantic
