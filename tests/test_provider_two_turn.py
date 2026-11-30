@@ -226,11 +226,12 @@ def provider_nodes(tree) -> list[dict]:
 def test_keyword_compiles_into_a_provider_node_with_the_delivery_literal(tmp_path):
     """1. `:delivery :two-turn` builds an ordinary `provider` node whose policy carries the delivery literal."""
     (node,) = provider_nodes(build(tmp_path / "w", TWO_TURN).program.tree)
-    assert (node["class"], node["policy"]["delivery"]) == ("provider", {"k": "lit", "v": "two-turn"})
+    delivery = node["policy"]["delivery"]
+    assert (node["class"], delivery["k"], delivery["v"]) == ("provider", "lit", "two-turn")
 
 
 PARALLEL = HEAD + f'''  (defworkflow run ((task String)) -> List[Result]
-    (list/map-effect ((item (list "a" "b"))) :max 2 :parallel 2
+    (list/map-effect ((item (list "a" "b"))) :max 2 :parallel 2 :workspace (string/concat item "/w")
       (provider-result providers.review :prompt (work :task item) {POLICY} :delivery :two-turn))))'''
 ROLE = HEAD + '''  (defproc ask2 :forall (T)
       ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
@@ -298,7 +299,10 @@ def test_checker_refuses_a_hand_edited_two_turn_node(tmp_path, case):
     if case == "phased":
         artifact = _edited(tmp_path, PHASED, lambda node: node["policy"]["delivery"].update(v="two-turn"))
     else:
-        artifact = _edited(tmp_path, TWO_TURN, lambda node: node["policy"].update({case: {"k": "lit", "v": CLAUDE_ID}}))
+        def edit(node):
+            node["policy"][case] = {**node["policy"]["delivery"], "v": CLAUDE_ID}
+            node["repeat"] = "never" if case == "continue_session" else node["repeat"]
+        artifact = _edited(tmp_path, TWO_TURN, edit)
     with pytest.raises(ClosedProgramInvalid, match="delivery"):
         ClosedProgram.from_artifact(artifact)
 
@@ -495,6 +499,8 @@ def test_each_call_is_its_own_step_with_its_own_session(tmp_path, case):
     """13 and 14. Two map items, or two calls of a role procedure: each its own commit, its own session, resumed
     once by its contract launch."""
     root = workspace(tmp_path / "w", ADMITTED[case], "claude_unrestricted_workspace")
+    for item in ("a", "b"):
+        (root / item / "w").mkdir(parents=True)
     done = run(root)
     assert done.returncode == 0, done.stderr
     sessions = _sessions(requests(root))

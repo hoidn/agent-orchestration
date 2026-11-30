@@ -148,6 +148,7 @@ def typecheck_agent_turn(expr, *, context, recurse) -> tuple[str, ...] | None:
         ("capture-context", expr.capture_context), ("materialization-attempts", expr.materialization_attempts),
         ("fork-session", expr.fork_session), ("continue-session", expr.continue_session),
         ("delivery :phased", getattr(expr.delivery, "value", None) == "phased" or None),
+        ("delivery :two-turn", getattr(expr.delivery, "value", None) == "two-turn" or None),
     ) if value is not None]
     if unsupported:
         raise_error(
