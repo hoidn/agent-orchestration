@@ -128,7 +128,8 @@ The implemented v1 surface is:
   `defresource`, and `deftransition` definitions, with full-form ranges and
   exact name-token selection ranges;
 - semantic tokens (`textDocument/semanticTokens/full`) for prompts, described
-  in [Prompt highlighting](#prompt-highlighting); and
+  in [Prompt highlighting](#prompt-highlighting);
+- hover (`textDocument/hover`), described in [Hover](#hover); and
 - deterministic, namespace-preserving completion for compiler-visible
   local/imported procedure and workflow names plus registered form heads.
   Procedure/workflow rows remain distinct even at the same label and show
@@ -171,6 +172,50 @@ navigation index. The other rows are lenient: a compiler fact that does not
 join by span to the authored identifier is skipped, and a token that would get
 two different targets gets none. No row reads source text or resolves names
 in the server.
+
+### Hover
+
+In Neovim, `K` on a name (the default mapping to `vim.lsp.buf.hover` once
+the server is attached; no configuration needed) opens a float with what the
+current compile of the saved file knows about it. The answer is Markdown:
+first, when the compiler typed the name or the form it heads, a block of
+`name: Type` lines; then a line `**kind** name · file:line` (files relative
+to the standard-library root or the workspace); then what is there, authored
+text as a `lisp` block (common indentation removed) and compiler text as a
+`text` block. A block holds at most 12 lines and 800 characters; what is cut
+becomes a last line `… (+N lines)`.
+
+| Cursor on | Hover shows |
+| --- | --- |
+| a prompt reference (a prompt application's head, a prompt passed to a role or wrapper, a `request-input` question) | the `defprompt` header as written, the decoded template text, file and line |
+| a procedure or workflow call head, `(proc-ref name)`'s name, the name in its own `defproc` or `defworkflow`, an `:only` procedure | the parameters, result and effects completion shows. At a role (`planner`) or wrapper call: the procedure it was made from, then a line `this call -> Plan …` with this call's result and inferred effects |
+| a type name where go-to-definition answers, an `:only` type | the `defrecord`, `defunion`, `defenum` or `defpath` form |
+| a use of a parameter or local name | its type (`task: String`) and the line that binds it |
+| a dotted access `plan.steps` | `plan.steps: List[String]` and `plan: Plan`, and the line that binds `plan` |
+| a binding name | its type, when all its uses have the same one, and its line |
+| the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]` |
+| a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
+| the module path in `(import M …)` | `module M` and its file |
+
+It answers nothing (`null`, which Neovim reports as "No information
+available") on a literal, a fill or argument keyword, a field's declaration,
+a variant name in a pattern, a macro head or anything inside a macro's
+arguments or expansion, and the meaning of a built-in form or of its keywords
+(`:max`): the compiler keeps no such fact. A type is not shown where the
+compiler typed the text twice with two results, where two procedures typing
+the same text disagree, or where the type has a compiler-generated name (a
+`loop/recur` `:state` record); a generic body shows its type parameters
+(`T`), a call site the caller's types. Known gaps: a field access written as a
+`record` field value (`:text note.text`) shows only its root's type, and a
+call lowered inside `list/map` has no type; neither shows a wrong one.
+
+Without a current compile, hover answers one line that says why, with no
+range and no older fact: "No hover: unsaved changes. Save to compile and
+refresh it.", "No hover yet: the saved text is compiling.", "No hover: the
+saved text does not compile; see the diagnostics.", "No hover: the compile
+failed inside the server; see its log.", or "No hover: the server
+configuration changed; restart the language server." An editor that hovers
+on mouse rest shows these lines often.
 
 Document symbols are likewise closed: null for dirty, compile-pending,
 dependency-invalidated, language-failed, server-failed, configuration-stale,
@@ -323,7 +368,7 @@ static-form recovery response, never stale callables.
 
 The implemented v1/L0/L1/L2/L3/L4/L5 surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
-hover/type sidecar, compile cache or incrementality, rename, formatting, code
+compile cache or incrementality, rename, formatting, code
 actions, semantic tokens beyond prompts, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4

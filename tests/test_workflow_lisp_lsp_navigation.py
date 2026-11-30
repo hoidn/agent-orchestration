@@ -3239,6 +3239,7 @@ def test_l5_definition_rows_share_the_complete_current_snapshot_preflight(
             "build_navigation_index",
             fail_index,
         )
+        server._navigation_cache = None  # the index of this snapshot was kept by the first requests
 
     assert {
         reference_kind: server.definition(params)
