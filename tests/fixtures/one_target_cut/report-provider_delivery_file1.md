@@ -35,9 +35,9 @@
 
 | # | step | status | time | produced |
 | --- | --- | --- | --- | --- |
-| 1 | codex · chosen-model · low | completed | 25 ms |  |
+| 1 | first — codex · chosen-model · low | completed | 25 ms |  |
 
-### 1. codex · chosen-model · low (completed)
+### 1. first — codex · chosen-model · low (completed)
 - identity: `workflow:main::run / first`
 - source: `/tmp/provider-file1-capture-i8b7ak3e/workspace/main.orc:5:19`
 - kind: `provider`
