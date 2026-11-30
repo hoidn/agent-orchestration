@@ -496,7 +496,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   when this invocation began (the invocation records that set once, at its
   start, and reads no clock). Any counted attempt whose usage is unknown,
   `complete: false` (a lower bound, e.g. a killed, timed-out or terminated
-  turn), unpriced or not a regular file, and any attempt without a
+  turn; an upper bound, `reason: "includes_session_history"`, is counted
+  instead: [launches with history](providers.md#launches-with-history)),
+  unpriced or not a regular file, and any attempt without a
   `usage.json` that is not in flight (a call cut off by a kill: its own retry
   stops), stops the run with `spend_cap_unmetered`. Spend at or over the cap stops it with
   `spend_cap_reached`. The cap prices conservatively: an attempt's figure is

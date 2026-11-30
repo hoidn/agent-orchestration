@@ -195,7 +195,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     its latest class, so a cut refunds nothing:
     `{"tokens": {"input", "output", "cache_read", "cache_write"} | null,
     "cost_usd": float | null, "attempts": n, "unknown_attempts": k,
-    "partial": bool}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
+    "partial": bool, "upper_bound": bool}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
     provider-class step has no `run.usage` key and its markdown no `## Usage`
     section.
     - Unknown attempts: an attempt whose `usage.json` is absent (killed before
@@ -219,11 +219,17 @@ derives solely from the validated `.orc` executable and `state.json`.
       so the two figures differ by design.
     - `partial` is true when the figures are a lower bound: some attempt is
       unknown, unpriced, priced from `reported_cost_usd` alone, or its usage
-      is `complete: false`.
+      is `complete: false` for a reason other than an upper bound.
+    - `upper_bound` is true when some attempt's figures overstate its own
+      usage: `reason: "includes_session_history"`, a session total that
+      includes a forked or resumed session's earlier history
+      ([providers](providers.md#launches-with-history)).
     - Markdown prints a step's `usage` line and a `## Usage` section with the
       run total and the table's source and date: `unknown` when no attempt
       reported, `cost_usd unknown` when nothing could be priced, a leading `≥`
-      on partial figures, and never `0` for an unmetered step.
+      on partial figures, a leading `≤` on upper-bound ones (neither when both)
+      with a note that they include a session's earlier history, and never `0`
+      for an unmetered step.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
   - The executor-session accounting fields (`run.active_runtime_ms` and its

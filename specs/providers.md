@@ -1202,8 +1202,11 @@ identity or program digest refers to it, and a run recorded before it existed ha
 unchanged. Like the rest of the run tree it is trusted as found: a hand-edited `usage.json` changes
 what a spend cap counts; a `usage.json` that is not a regular file reads as unmetered. It holds either
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed" | "session_total"}`. Unknown usage
-is never zero, and `complete: false` marks a lower bound, not a total. `report` sums these files per step and
+(with a `reason` when `complete` is false for one of the reasons under
+[launches with history](#launches-with-history))
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`. Unknown usage
+is never zero, and `complete: false` marks a lower bound, not a total, except with `reason:
+"includes_session_history"`, which marks an upper bound. `report` sums these files per step and
 per run ([observability](observability.md#report-usage)).
 
 - Opt-in. Built-in plain templates (`claude`, `codex`, ... and `gemini`) print plain text and record
@@ -1276,11 +1279,16 @@ per run ([observability](observability.md#report-usage)).
   `complete: false`). Codex: the launch's own figure is its `turn.completed.usage` minus a baseline,
   the `turn.completed.usage` of the launch that last ended the session. The runtime holds one only
   for an agent turn: its committed predecessor turn's `stdout.txt`, the session's position being
-  checked equal to that turn's before the launch. Without a baseline (a fork, a predecessor whose
-  stream is gone or has no `turn.completed`) or with a field below the baseline's, the usage is
-  `unknown` / `session_total`: never the cumulative figure, unmetered under a spend cap (the next
-  capped attempt is refused `spend_cap_unmetered`). The Codex baseline rule assumes the thread total
-  on resume continues from the predecessor's exactly; that is not measured.
+  checked equal to that turn's before the launch. Without an own figure (a Codex launch without a
+  baseline: a fork, a predecessor whose stream is gone or has no `turn.completed`; a Claude launch
+  with neither `result.usage` nor assistant usage) the session total the CLI reported is recorded as
+  an upper bound: `complete: false` and `reason: "includes_session_history"`. The spend cap counts
+  it (over-counting is its safe side, and the run goes on); `report` marks it (`upper_bound: true`,
+  a leading `≤`, and a note), never as the call's own cost. A Codex total with a field below its
+  baseline's is recorded as reported, `complete: false`, `reason: "baseline_above_total"`, with the
+  launch's own reported figures: unmetered under a spend cap (`spend_cap_unmetered`). The Codex
+  baseline rule assumes the thread total on resume continues from the predecessor's exactly; that is
+  not measured.
 - `agy` and `agy_metered` calls run with the Google key and cloud-credential variables removed from
   the child environment (see the `agy` profile above). Their prompt travels as one argv string, which
   Linux caps at about 128 KB (`MAX_ARG_STRLEN`): a longer prompt fails at launch. `agy --input-format
@@ -1385,8 +1393,8 @@ in a parallel-map worker, also through called helpers and by the independent che
   flag says.
 - **Metering.** Only the call's own usage is recorded, never the source session's
   ([launches with history](#launches-with-history)): a Claude fork's `result.usage`; a Codex fork
-  has no baseline, so its usage is `unknown` / `session_total`, and under a spend cap the next
-  attempt is refused as unmetered. The inherited context is billed on every call, and the spend cap
+  has no baseline, so it records the thread's total as an upper bound (`reason:
+  "includes_session_history"`), which the spend cap counts. The inherited context is billed on every call, and the spend cap
   is checked before a call, not during it, so one call on a long session can overshoot the cap by
   the price of that whole context.
 - **Probed** on 2026-11-29 against Claude Code `2.1.332`, `codex-cli 0.172.0` and `agy 1.5.20`:
