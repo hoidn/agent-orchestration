@@ -943,7 +943,7 @@ def _callees(compile_result: LinkedStage3CompileResult) -> _Callees:
             if owner.transitive_effect_summary.transitive_effects:
                 effectful.update((name, getattr(owner.specialization, "base_name", name)))
             local = owner.definition.generated_local_procedure
-            if local is not None and owner.specialization is None and local.generated_name == name:
+            if owner.specialization is None and getattr(local, "generated_name", None) == name:  # lenient join
                 locals_by_call.update((_span_key(span), name) for span in local.consumer_proc_ref_spans)
         for owner in compiled.typed_workflows:
             known.add(owner.definition.name)
