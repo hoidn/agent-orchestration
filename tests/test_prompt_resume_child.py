@@ -8,6 +8,7 @@ continuation record after any started child.
 """
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -61,16 +62,22 @@ def _launcher() -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     tag = hashlib.sha256(str(FAKE_INTERACTIVE.resolve()).encode("utf-8")).hexdigest()[:10]
     launcher = cache / f"fake_launcher_{tag}"
+    # Workers share this file, and a resume re-checks its inode, links and st_ctime around hashing it: it is built
+    # under a name of this process, made 0o500, and moved into place whole, once, under a lock; never touched again.
     if not launcher.exists():
-        subprocess.run(
-            ["cc", "-O1", "-o", str(launcher), str(src),
-             f'-DOMP_FAKE_SCRIPT="{FAKE_INTERACTIVE}"'],
-            check=True,
-            capture_output=True,
-            env={**os.environ, "TMPDIR": str(cache)},
-        )
-    if launcher.stat().st_mode & 0o777 != 0o500:   # a chmod changes st_ctime, which a resume running in another
-        launcher.chmod(0o500)                       # worker re-checks around hashing this shared file
+        with open(cache / f"{launcher.name}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not launcher.exists():
+                staged = cache / f"{launcher.name}.{os.getpid()}"
+                subprocess.run(
+                    ["cc", "-O1", "-o", str(staged), str(src),
+                     f'-DOMP_FAKE_SCRIPT="{FAKE_INTERACTIVE}"'],
+                    check=True,
+                    capture_output=True,
+                    env={**os.environ, "TMPDIR": str(cache)},
+                )
+                staged.chmod(0o500)
+                os.replace(staged, launcher)
     return launcher
 
 
