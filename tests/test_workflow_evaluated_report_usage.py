@@ -65,7 +65,7 @@ def test_report_shows_tokens_per_provider_step_and_a_run_total(tmp_path):
     assert _run(root).returncode == 0
     report = _report(root)
     step = {"tokens": TOKENS, "cost_usd": pytest.approx(ONE_CALL), "attempts": 1, "unknown_attempts": 0,
-            "partial": False}
+            "partial": False, "upper_bound": False}
     usage = _usage_by_step(report)
     assert (usage[FIRST], usage[SECOND]) == (step, step)
     total = report["run"]["usage"]
@@ -83,7 +83,7 @@ def test_unmetered_step_shows_unknown_and_marks_the_total_partial(tmp_path):
     assert _run(root).returncode == 0
     report = _report(root)
     assert _usage_by_step(report)[SECOND] == {"tokens": None, "cost_usd": None, "attempts": 1,
-                                              "unknown_attempts": 1, "partial": True}
+                                              "unknown_attempts": 1, "partial": True, "upper_bound": False}
     total = report["run"]["usage"]
     assert (total["tokens"], total["cost_usd"], total["unknown_attempts"], total["partial"]) == (
         TOKENS, pytest.approx(ONE_CALL), 1, True)
@@ -114,7 +114,7 @@ def test_retried_step_sums_every_attempt(tmp_path):
     assert len(_attempts(root)) == 2
     (usage,) = _usage_by_step(_report(root)).values()
     assert usage == {"tokens": _times(TOKENS, 2), "cost_usd": pytest.approx(2 * ONE_CALL), "attempts": 2,
-                     "unknown_attempts": 0, "partial": False}
+                     "unknown_attempts": 0, "partial": False, "upper_bound": False}
 
 
 def test_unpriced_model_shows_tokens_and_no_cost(tmp_path):

@@ -2,7 +2,7 @@
 
 `usage_from_stdout(metadata_mode, raw_stdout, *, model)` returns
 
-    {"status": "reported", "source": str, "reported_cost_usd": float | None, "complete": bool,
+    {"status": "reported", "source": str, "reported_cost_usd": float | None, "complete": bool, ["reason": str,]
      "rows": [{"model": str | None, "tokens": {"input", "output", "cache_read", "cache_write"}}]}
 
 or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`; never zero for
@@ -31,8 +31,11 @@ fresh one reports its own (specs/providers.md, "Launches with history"): Claude'
 `total_cost_usd` are the session's, so the row is `result.usage` (the launch's own) on the one model
 `modelUsage` names, with no cost (`source` `result.usage`), else the assistant-message lower bound; Codex's
 `turn.completed.usage` is the thread's, so the row is it minus the `baseline` stdout's (`source`
-`turn.completed.usage-baseline`), or `{"status": "unknown", "reason": "session_total"}` without a baseline or
-when the difference is negative. agy reads the launch's own steps either way.
+`turn.completed.usage-baseline`). With no own figure (a Codex launch without a baseline, a Claude launch with
+neither `result.usage` nor message usage) the session total is recorded as an upper bound: `complete: false`,
+`reason: "includes_session_history"` (`pricing.UPPER_BOUND`), counted by the spend cap. A Codex total below its
+baseline is recorded as reported, `complete: false`, `reason: "baseline_above_total"` (unmetered under a cap).
+agy reads the launch's own steps either way.
 
 A cut final line (a killed writer) is ignored; any other undecodable line makes usage `malformed`.
 `usage_from_stdout` reads nothing but its arguments; `spent` and `run_usage` read a run's `usage.json` files.
@@ -47,7 +50,7 @@ from pathlib import Path
 import stat
 from typing import Any, Iterable
 
-from .pricing import FIELDS, cap_cost, number, priced, valid_tokens
+from .pricing import FIELDS, UPPER_BOUND, cap_cost, number, priced, valid_tokens
 from .types import ProviderSessionMetadataMode
 
 UNAVAILABLE = "unavailable"
@@ -159,7 +162,7 @@ def _claude(events: list[dict], model: str | None, continued: bool = False, base
         return usage
     messages = claude_message_rows(events)
     if not messages:
-        return None
+        return _upper_bound(_claude_result(results[-1])) if continued and results else None
     totals: dict[str, dict] = {}
     for message in messages:
         row = _row(message["model"], charge_tokens("claude", message, message["model"]))
@@ -215,9 +218,12 @@ def _codex(events: list[dict], model: str | None, continued: bool = False, basel
         before = None if baseline is None else _codex_total(_events(baseline))
     except _Malformed:
         before = None
-    own = None if before is None else {key: usage[key] - before[key] for key in CODEX_FIELDS}
-    if own is None or any(value < 0 for value in own.values()):
-        return {"status": "unknown", "reason": "session_total"}
+    total = _reported("turn.completed.usage", [_row(model, codex_charge_tokens(usage))], None)
+    if before is None:
+        return _upper_bound(total)
+    own = {key: usage[key] - before[key] for key in CODEX_FIELDS}
+    if any(value < 0 for value in own.values()):
+        return {**total, "complete": False, "reason": "baseline_above_total"}
     return _reported("turn.completed.usage-baseline", [_row(model, codex_charge_tokens(own))], None)
 
 
@@ -297,6 +303,11 @@ def _agy_tokens(usage: Any) -> dict:
         raise _Malformed
     return {"input": usage["input_tokens"], "output": usage["output_tokens"],
             "cache_read": usage["cache_read_tokens"], "cache_write": 0}
+
+
+def _upper_bound(usage: dict) -> dict:
+    """`usage`, a session total that includes the session's history from before the launch, as an upper bound."""
+    return {**usage, "complete": False, "reason": UPPER_BOUND}
 
 
 def _reported(source: str, rows: list[dict], cost: float | None, *, complete: bool = True) -> dict:
@@ -402,15 +413,17 @@ def run_usage(run_root: Path, steps: Iterable[dict], table: dict) -> tuple[dict[
 
 
 def summed_usage(usages: list, table: dict) -> dict:
-    """`{"tokens", "cost_usd", "attempts", "unknown_attempts", "partial"}` summed over attempts' `usage.json`.
+    """`{"tokens", "cost_usd", "attempts", "unknown_attempts", "partial", "upper_bound"}` summed over attempts'
+    `usage.json`.
 
     An attempt without readable `reported` usage (absent: killed, still running, or recorded before
     metering) is unknown, never zero. `tokens` is None when no attempt reported. `cost_usd` sums the
     attempts that can be priced (`_attempt_price`) and is None when none can, or when the sum leaves the
     float range. `partial` (the figures are a lower bound) is true when an attempt is unknown, unpriced,
-    `complete: false`, or priced from the CLI's cost alone.
+    `complete: false` (not an upper bound), or priced from the CLI's cost alone. `upper_bound` (the figures include
+    a session's earlier history, so they overstate) is true when an attempt's `reason` is `pricing.UPPER_BOUND`.
     """
-    tokens, cost, unknown, partial = None, None, 0, False
+    tokens, cost, unknown, partial, upper = None, None, 0, False, False
     for usage in usages:
         rows = _reported_rows(usage)
         if rows is None:
@@ -419,11 +432,13 @@ def summed_usage(usages: list, table: dict) -> dict:
         tokens = _added(tokens, rows)
         price, exact = _attempt_price(usage, rows, table)
         cost = cost if price is None else (cost or 0.0) + price
-        partial = partial or not exact or usage.get("complete") is not True
+        bound = usage.get("reason") == UPPER_BOUND
+        upper = upper or bound
+        partial = partial or not exact or (usage.get("complete") is not True and not bound)
     if cost is not None and not math.isfinite(cost):
         cost, partial = None, True
     return {"tokens": tokens, "cost_usd": cost, "attempts": len(usages), "unknown_attempts": unknown,
-            "partial": partial or unknown > 0}
+            "partial": partial or unknown > 0, "upper_bound": upper}
 
 
 def _added(tokens: dict | None, rows: list[dict]) -> dict:

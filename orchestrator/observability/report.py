@@ -26,16 +26,23 @@ def _render_json_fence(value: Any) -> str:
 _TOKEN_FIELDS = ("input", "output", "cache_read", "cache_write")
 
 
+def usage_bound(usage: Mapping[str, Any]) -> str:
+    """`≥ ` on a lower bound, `≤ ` on an upper bound (a session's earlier history included), else (or both) ``."""
+    return {(True, False): "≥ ", (False, True): "≤ "}.get((usage["partial"], usage.get("upper_bound", False)), "")
+
+
 def _usage_text(usage: Mapping[str, Any]) -> str:
-    """Tokens and cost, `unknown` when no attempt reported (never 0); a leading `≥` marks a lower bound."""
+    """Tokens and cost, `unknown` when no attempt reported (never 0); a leading `≥` marks a lower bound, `≤` an
+    upper bound, and a note says when some attempt's figures include a session's earlier history."""
     unknown = usage["unknown_attempts"]
     attempts = f"attempts {usage['attempts']}" + (f", {unknown} unknown" if unknown else "")
     if usage["tokens"] is None:
         return f"unknown; {attempts}"
-    bound = "≥ " if usage["partial"] else ""
+    bound = usage_bound(usage)
     tokens = ", ".join(f"{key} {usage['tokens'][key]}" for key in _TOKEN_FIELDS)
     cost = "unknown" if usage["cost_usd"] is None else f"{bound}{usage['cost_usd']:.6g}"
-    return f"{bound}{tokens}; cost_usd {cost}; {attempts}"
+    history = "; includes a forked or resumed session's earlier history" if usage.get("upper_bound") else ""
+    return f"{bound}{tokens}; cost_usd {cost}; {attempts}{history}"
 
 
 def _render_run_usage(usage: Mapping[str, Any] | None) -> list[str]:

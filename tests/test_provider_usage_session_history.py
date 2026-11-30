@@ -216,8 +216,8 @@ def test_capped_codex_fork_run_counts_the_session_total_as_an_upper_bound(tmp_pa
     usages = [_usage(attempt) for attempt in attempts(root)]
     fork = next(usage for usage in usages if usage["complete"] is False)
     table = load_price_table()
-    report = cli(root, "report", run_root(root).name, "--format", "json")
-    text = cli(root, "report", run_root(root).name)
+    report = cli(root, "report", "--format", "json")
+    text = cli(root, "report")
     assert (len(usages), fork, spent(run_root(root), table),
             json.loads(report.stdout)["run"]["usage"]["upper_bound"], "≤" in text.stdout) == (
         2, CODEX_FORK_UPPER, (sum(cap_cost(usage, table) for usage in usages), []), True, True)

@@ -20,6 +20,7 @@ from orchestrator.dashboard.effect_html import step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
+from orchestrator.observability.report import usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.views import duration_text, map_groups, map_summary, report_snapshot
 
@@ -95,7 +96,7 @@ def _usage(detail) -> str:
         return "no provider calls"
     if usage["tokens"] is None:
         return "unknown"
-    bound = "≥ " if usage["partial"] else ""
+    bound = usage_bound(usage)
     cost = "cost unknown" if usage["cost_usd"] is None else f"USD {usage['cost_usd']:.4g}"
     return f"{bound}{sum(usage['tokens'].values()):,} tokens · {cost}"
 
