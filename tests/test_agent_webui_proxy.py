@@ -225,7 +225,7 @@ def test_the_model_list_is_the_four_named_models(served):
     request = urllib.request.Request(f"{base}/v1/models", headers={"Authorization": "Bearer secret"})
     with urllib.request.urlopen(request, timeout=10) as response:
         listed = json.loads(response.read())["data"]
-    assert [(m["id"], m["name"]) for m in listed] == [("fable-5.2", "Fable 5.2"), ("astra-6.2", "Astra 6.2"), ("carbon", "Carbon"), ("neon", "Neon")]
+    assert [(m["id"], m["name"]) for m in listed] == [("fable-5.2", "Fable 5.2"), ("astra-6.2", "Astra 6.2"), ("carbon", "Gemini Carbon"), ("neon", "Gemini Neon")]
 
 
 def test_a_request_without_the_token_is_refused(served):

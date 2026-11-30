@@ -34,8 +34,8 @@ The model list has four entries (`MODELS` in the proxy):
 | --- | --- | --- |
 | Fable 5.2 | Claude Code | `claude-fable-5-2` |
 | Astra 6.2 | Codex | `gpt-6.2-astra` |
-| Carbon | `agy` | `gemini-4-carbon-high` |
-| Neon | `agy` | `gemini-4-neon-high` |
+| Gemini Carbon | `agy` | `gemini-4-carbon-high` |
+| Gemini Neon | `agy` | `gemini-4-neon-high` |
 
 **One workspace per user.** Every chat of an Open WebUI user, whatever its model, runs in one
 directory: `~/agent-webui-workspaces/<the user's e-mail, with other characters as _>`, created at

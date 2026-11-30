@@ -289,8 +289,8 @@ BACKENDS = {
 MODELS = {
     "fable-5.2": ("Fable 5.2", "claude-code", ["--model", "claude-fable-5-2"]),
     "astra-6.2": ("Astra 6.2", "codex", ["-m", "gpt-6.2-astra"]),
-    "carbon": ("Carbon", "agy", ["--model", "gemini-4-carbon-high"]),
-    "neon": ("Neon", "agy", ["--model", "gemini-4-neon-high"]),
+    "carbon": ("Gemini Carbon", "agy", ["--model", "gemini-4-carbon-high"]),
+    "neon": ("Gemini Neon", "agy", ["--model", "gemini-4-neon-high"]),
 }
 
 
