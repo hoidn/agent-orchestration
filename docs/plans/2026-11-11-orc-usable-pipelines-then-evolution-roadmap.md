@@ -928,7 +928,7 @@ After them come the [parked work](#parked-work), the
 - Lane D, authoring revisions for staged workflows (stage 6):
   [design](../design/workflow_lisp_staged_workflow_authoring.md) and
   [plan](2026-11-13-staged-workflow-authoring-revisions-plan.md), reviewed and accepted
-  2026-11-13. On `main` (2026-11-14): the baselines and the kit, the timeout operand, the three list operators, the typed list literal and the defects the seeds meet (Tasks 0, T, O, L and 0b). P1, a prompt as an argument, is on `main` since 2026-11-18 (`fe5ee92b`; ledger row `eff3fcc0`), so 41 of the plan's 79 hours are done. P1's last rework had no independent review, and the ledger records neither its merge nor a whole-suite result. P2 is next and has no ledger row. What is left (P2, P3, P5, the documents task P6 and the closeout; 38 hours) runs at high priority ([decision 19](#owner-decisions)). Direction fixed by owner decision 15: roles by partial application over
+  2026-11-13. Done: every task of the plan is on `main`: the baselines and the kit, the timeout operand, the three list operators, the typed list literal and the defects the seeds meet (Tasks 0, T, O, L and 0b, 2026-11-14); a prompt as an argument (P1, `fe5ee92b`, 2026-11-18); `Prompt[T]` and `Provider` parameters (P2, `051c034d`), a called reference over a generic procedure and `std/ask` (P3 and P5, `b1d998f1`), each independently reviewed; the documents (P6) and the closeout (F), 2026-11-29. The three seeds compile as written with the packaged `std/ask` and pass the 14 stand-in scenarios of their demo. Left, each with its record: a role or a provider-bound reference bound outside a `let-proc` local and called in it is refused or fails (defect rows `let-proc-role-capture` and `let-proc-provider-capture`); the language server, the REPL and source-site inspection are not updated for prompt values ([capability matrix](../capability_status_matrix.md#prompt-values-in-tools)); `_typecheck_parametric_procedure_call` and `specialize_typed_procedure` stay above the complexity limit, as before the lane; nothing has run against a real provider; the design meets its own retirement condition and is not yet retired to Historical. Direction fixed by owner decision 15: roles by partial application over
   first-class prompts.
 - Lane D, design corpus consolidation (the documentation half of stage 5):
   [plan](2026-11-13-workflow-lisp-design-corpus-consolidation-plan.md). On `main`: wave 1 (2026-11-13),
@@ -1017,7 +1017,7 @@ commands, tasks outside the 16, the disk) stay in that plan.
 ### Progress by the weight table
 
 Done weeks over the [whole-roadmap weights](#effort), with `main` at
-`31f1d908` (2026-11-29). The weights are unchanged. A share is hours on
+`31f1d908` (2026-11-29), and Lane D's stage 6 at the closeout of its plan. The weights are unchanged. A share is hours on
 `main` over the plan's hours where a plan has hours, and the coordinator's
 judgment where it has none (marked).
 
@@ -1028,12 +1028,12 @@ judgment where it has none (marked).
 | Phase 2 | 4 | 0.95 | 3.8 | Every task of its plan is merged and the headline exit test passes; the live smoke's frozen verdict is a fail on a criterion defect and the plan has no closing row, so "closed" is not confirmed (judgment) |
 | Phase 3 | 6 | 0.90 | 5.4 | 3a and 3b are done and the lane stopped (decision 13); the H-G3 measurement is not done and was never sized (judgment) |
 | Phase 4 | 4 | 0 | 0 | Not started; waits for the consumer |
-| Lane D | 17 | 0.94 | 15.9 | As first scoped, 9 of 9 (stages 1 to 4, the dashboard, the test removal). Stage 5, 2.7 of 3 (all but I2b; judgment). Stage 6, 1.0 of 2 (41 of 79 hours: P1 added). Documentation consolidation, 2.0 of 3 (75 of 112.5 hours). Defect backlog and the cut's changes, 1.2 of 2 (46 of the backlog's 48 hours; the nine cut changes not taken and unsized; judgment) |
+| Lane D | 17 | 0.99 | 16.9 | As first scoped, 9 of 9 (stages 1 to 4, the dashboard, the test removal). Stage 5, 2.7 of 3 (all but I2b; judgment). Stage 6, 2.0 of 2 (79 of 79 hours: every task, the documents and the closeout). Documentation consolidation, 2.0 of 3 (75 of 112.5 hours). Defect backlog and the cut's changes, 1.2 of 2 (46 of the backlog's 48 hours; the nine cut changes not taken and unsized; judgment) |
 | Consumer thread | 3 | 0 | 0 | Not started; the consumer is named (decision 3) and has no plan |
 | Phase 5, seed set | 4 | 0.70 | 2.8 | The kit, the three smokes, the ladder probe, the calibration and its readout (a stop) are done, and the seed evaluation's offline apparatus A1 to B4; the seed evaluation is not run and cannot run on the stopped ledger (judgment) |
 | Phase 5b, long-horizon | 6 | 0.61 | 3.7 | The ladder and the freeze, 2.7 of 3.5 (about 104 of 133 hours: all before the freeze; left the freeze 1, the smoke and pilot 4, the run 12, the readout and step 7 12). The staged comparison, 0.45 of 1.5 (the seeds are frozen; step 9 is not requested; judgment). MLE-bench steps 10 to 12, 0.5 of 1 (78 of the plan's about 156 hours: Tasks 1 to 9, 73, and Task 10a, 5) |
 | Phase 6, program evolution | 8 | 0.10 | 0.8 | The mutant generator's 18 of 23 hours and the checkpoint controller's accepted design; no digest work, no search harness, no run (judgment) |
-| **Total** | **55.25** | **0.65** | **35.65** | **About 36 of about 55 engineer-weeks: about 65 percent** |
+| **Total** | **55.25** | **0.66** | **36.65** | **About 37 of about 55 engineer-weeks: about 66 percent** |
 
 The MLE-bench family's weight is the 1 week inside Phase 5b's 6, set when its
 basis was about 45 hours and the screen; its plan now estimates about 155 to
