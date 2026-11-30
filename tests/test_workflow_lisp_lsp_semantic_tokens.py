@@ -46,6 +46,9 @@ ENTRY_TOKENS = (
     (33, "local-ask", "prompt", False),  # after non-ASCII text
     (34, "prompts.review", "prompt", False),  # extern prompt name
     (37, "local-ask", "prompt", False),  # inside a let-proc local
+    (41, "bare", "prompt", False),  # a prompt without fills passed to a wrapper ...
+    (42, "bare", "prompt", False),  # ... twice
+    (46, "bare", "prompt", True),
 )
 LIB_TOKENS = (
     (8, "shared", "prompt", True),
@@ -72,6 +75,9 @@ ENTRY_WIRE = (
     (33, 73, 9, 0, 4),  # `"😀é"` before it is 4 UTF-16 units, 7 UTF-8 bytes
     (34, 63, 14, 0, 4),
     (37, 74, 9, 0, 4),
+    (41, 43, 4, 0, 4),
+    (42, 43, 4, 0, 4),
+    (46, 13, 4, 0, 7),
 )
 LIB_WIRE = (
     (8, 13, 6, 0, 7),

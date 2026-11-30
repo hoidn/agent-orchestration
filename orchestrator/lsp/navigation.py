@@ -522,21 +522,33 @@ def _call_site_prompt_tokens(
     """The head of each prompt application written as an argument of a call of a prompt specialization.
 
     Calls with the same prompt share one specialization, which retains the application of one of them only,
-    so each call's own head is taken from its original list: the argument list that holds the call's fill
-    operands, which follow its value arguments (`prompt_values.bind_compile_time_arguments`).
+    so each call's own head is taken from its original list. A role call omits the arguments its reference
+    binds, so the generic's parameter positions do not index the call; instead, a prompt argument is the
+    argument list that holds none of the call's value arguments, which precede its fill operands
+    (`prompt_values.bind_compile_time_arguments`). Provider arguments are names, not lists. When the count
+    of such lists is not the count of bound prompts, nothing is claimed.
     """
 
     specialization = specializations.get(call.callee_name)
     form = syntax.get(call.span)
     if specialization is None or call.expansion_stack or type(form) is not SyntaxList:
         return ()
-    fill_count = sum(len(getattr(bound, "fills", ())) for bound in specialization.prompt_bindings.values())
-    operands = call.args[len(call.args) - fill_count:] if fill_count else ()
-    return tuple(
-        PromptToken(head.span, "prompt", False)
-        for argument, head in ((item, _identifier_at(item, 0)) for item in form.items[1:])
-        if head is not None and any(_holds(argument.span, operand.span) for operand in operands)
-    )
+    prompts = [bound for bound in specialization.prompt_bindings.values() if hasattr(bound, "prompt")]
+    values = call.args[: len(call.args) - sum(len(bound.fills) for bound in prompts)]
+    heads = _heads_of_lists_without(form, values)
+    if len(heads) != len(prompts) or None in heads:
+        return ()
+    return tuple(PromptToken(head.span, "prompt", False) for head in heads)
+
+
+def _heads_of_lists_without(form: SyntaxList, values: tuple) -> list[SyntaxIdentifier | None]:
+    """The head of each argument list of `form` that holds none of `values`."""
+
+    return [
+        _identifier_at(item, 0)
+        for item in form.items[1:]
+        if type(item) is SyntaxList and not any(_holds(item.span, value.span) for value in values)
+    ]
 
 
 def _holds(outer: SourceSpan, inner: SourceSpan) -> bool:

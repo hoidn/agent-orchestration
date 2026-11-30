@@ -39,6 +39,11 @@
                     (g message)))
            (expanded (provider-result providers.review :prompt (ask-it message)))
            (through (provider-result providers.review :prompt (pass (approve :message message))))
+           (bare1 (relay providers.review (bare)))
+           (bare2 (relay providers.review (bare)))
            (reply (confirm message)))
       role))
+
+  (defprompt bare (:fills) -> Note
+    "Say something.")
 )
