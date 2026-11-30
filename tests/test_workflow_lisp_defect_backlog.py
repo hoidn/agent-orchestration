@@ -67,6 +67,9 @@ capturing the result of a procedure with an effect and calling one) and D20-subj
 an `if` on a variant test) by its review, and D20-let-proc-branch (an `if` on an `and` or `or` with a `let-proc`
 branch, in a subject that lowers typed) by its re-review. Row request-input-subject (a `request-input` with a
 prompt question as a `match` subject) was found by the review of that plan's Task P1.
+Rows let-proc-provider-capture (a `let-proc` local calling a reference with a provider extern bound) and
+let-proc-role-capture (the same through a reference over a generic procedure, the role idiom) were found by
+that plan's Task P3.
 Row D18 (a provider extern used as a value in reached code, design D7 of the staged-authoring design) was listed
 without a program until that plan's Task P1 gave it one and fixed it.
 Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let-pure and D10-rebound-*
@@ -184,6 +187,8 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
+    "let-proc-provider-capture": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-role-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder._bound_name_capture"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -314,6 +319,8 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "E7-local": ("refused", "proc_ref_unknown"),
     "let-proc-generic-capture": ("refused", "procedure_call_unknown"),
     "let-proc-effect-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Builder.call"),
+    "let-proc-provider-capture": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-role-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Builder._bound_name_capture"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -487,6 +494,8 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "E7-local": ("value", 2),
     "let-proc-generic-capture": ("value", 6, "g"),
     "let-proc-effect-capture": ("value", 6, "q", "q"),
+    "let-proc-provider-capture": ("ran", 0, 0, 0),
+    "let-proc-role-capture": ("ran", 0, 1, 0),
     "E8": ("value", 3),
     "E9": ("value", 1),
     "E9-local": ("value", 5),
@@ -1217,6 +1226,22 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defworkflow run ((message String)) -> Result
     (let* ((p providers.review)) (provider-result providers.review :prompt prompts.base :inputs (message) :returns Result))))'''),
+    # Found by Task P3 of the staged-authoring plan (2026-11-29): a `let-proc` local that calls a reference with a
+    # provider extern bound. Not caused by P3: a plain reference fails so on the base; the role idiom of P3 reaches
+    # the same path when its role is called in a local.
+    "let-proc-provider-capture": ProviderRow(("ran", 0, 0, 0), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defproc take ((w Provider) (k Int)) -> Int k)
+  (defworkflow run ((message String)) -> Int
+    (let* ((f (bind-proc (proc-ref take) :w providers.review))) (let-proc ((g ((q Int)) -> Int (f q))) (g 1)))))'''),
+    "let-proc-role-capture": ProviderRow(COMMITTED, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
+    (provider-result who :model model :prompt prompt))
+  (defworkflow run ((message String)) -> Result
+    (let* ((r (bind-proc (proc-ref role) :who providers.review :model "chosen-model")))
+      (let-proc ((g ((t String)) -> Result (r (work :task t)))) (g message)))))'''),
 }
 
 # E27 (tenth batch): `resume` of a run whose committed step has other inputs prints two commands "to run this

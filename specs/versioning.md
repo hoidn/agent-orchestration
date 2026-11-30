@@ -1606,6 +1606,23 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   spelled like the extern elsewhere in the program no longer turns that refusal into
   `compiler_defect`. Every program that compiled before keeps its closed program, digest and
   identities.
+- **P3, a reference over a generic procedure is called where it is bound.** In a `let*`,
+  `(name (bind-proc (proc-ref g) :x operand …))` with `g` a generic procedure may be called by name in
+  the scope of that `let*` (before: `type_mismatch`, or `prompt_value_escape` for a prompt argument):
+  the call is the direct call of `g` with the bound operands and the call's arguments, and infers
+  `g`'s type parameters from them, so one role binding over `ask`-like wrappers is called with
+  prompts of several result types. The `let*` first binds each operand that is not a literal, a
+  provider extern's name or a `Prompt[T]` or `Provider` parameter once, under a compiler name, just
+  before the reference: an operand with an effect runs once, at the binding, and a name rebound
+  before a call does not change what the call reads. Only a reference that is called is rewritten.
+  Passing such a reference to a `ProcRef` parameter stays `proc_ref_signature_invalid`, binding an
+  argument whose type is a type parameter `proc_ref_binding_type_invalid`, and a prompt (in reached
+  code, a provider) as a type parameter's argument `prompt_value_escape`. A `match` subject that calls through such a
+  reference builds. `proc_lowering_cycle` and `procedure_return_type_invalid` name a procedure
+  specialized for a prompt or provider as declared (`m::rw<m::ask@providers.a>`), not by an internal
+  name. A call through such a reference with a provider extern bound, inside a `let-proc` local, is
+  `compiler_defect` (record row let-proc-role-capture). Every program that compiled before keeps its
+  closed program, digest and identities.
 
 ### Run-time corrections without a new target
 

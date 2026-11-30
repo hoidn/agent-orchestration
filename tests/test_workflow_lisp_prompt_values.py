@@ -650,3 +650,26 @@ def test_effect_ceiling_refusal_through_a_wrapper_names_the_specialization_as_de
     message = refusal(tmp_path, f"(wrap providers.a model {ASK})", wrapper, result="Pair")
 
     assert ("`m::wrap<m::ask@providers.a>`" in message, "%" in message) == (True, False)
+
+
+# Carried to P3 by the reviews of P2: a diagnostic names a specialization as declared, never by its internal name.
+NAMES_THE_SPECIALIZATION = {
+    "proc_lowering_cycle": (f"(rw providers.a {ASK} model)", "Pair",
+                            "(defproc rw ((w Provider) (p Prompt[Pair]) (model String)) -> Pair (rw w p model))"),
+    "procedure_return_type_invalid": (
+        f"(w2 providers.a {ASK} 1)", "Int",
+        "(defproc w2 ((who Provider) (p Prompt[Pair]) (%prompt__1__0 Int)) -> Int\n"
+        "    (let* ((r (provider-result who :prompt p))) %prompt__1__0))"),
+}
+
+
+@pytest.mark.parametrize("code", sorted(NAMES_THE_SPECIALIZATION))
+def test_diagnostic_names_a_specialization_as_declared(tmp_path, code):
+    body, result, definition = NAMES_THE_SPECIALIZATION[code]
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, body, definition, result=result)
+    (diagnostic,) = stopped.value.diagnostics
+    declared = re.search(r"`m::\w+<m::ask@providers\.a>`", diagnostic.message)
+
+    assert (diagnostic.code, declared is not None, "%" in diagnostic.message) == (code, True, False), (
+        diagnostic.message)

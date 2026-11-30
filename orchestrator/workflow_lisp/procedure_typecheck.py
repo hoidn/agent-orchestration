@@ -69,7 +69,9 @@ from .prompt_values import (
     compile_time_kind,
     compile_time_specialization_name,
     binds,
+    generic_reference_call,
     has_unbound_argument,
+    shown_name,
     takes_compile_time_arguments,
     type_compile_time_argument,
 )
@@ -321,7 +323,7 @@ def typecheck_procedure_definitions(
                     LispFrontendDiagnostic(
                         code="procedure_return_type_invalid",
                         message=(
-                            f"procedure `{procedure_def.name}` declared return type "
+                            f"procedure `{shown_name(procedure_def.name, specialization)}` declared return type "
                             f"`{procedure_def.return_type_name}` but body returned a different type"
                         ),
                         span=procedure_def.body.span,
@@ -542,44 +544,23 @@ def typecheck_procedure_call_expr(
     if context.procedure_catalog is None:
         raise TypeError("procedure_catalog is required for ProcedureCallExpr typechecking")
     bound_proc_ref = context.active_proc_ref_value_env.get(expr.callee_name)
+    direct_call = generic_reference_call(expr, bound_proc_ref, context)
+    if direct_call is not None:  # through a reference over a generic procedure (staged-authoring Task P3)
+        return _typecheck_parametric_procedure_call(
+            direct_call,
+            signature=context.procedure_catalog.signatures_by_name[direct_call.callee_name],
+            context=context,
+            recurse=recurse,
+            typecheck_workflow_ref_argument=typecheck_workflow_ref_argument,
+            typecheck_proc_ref_argument=typecheck_proc_ref_argument,
+            typed_factory=typed_factory,
+            raise_error=raise_error,
+            type_label=type_label,
+        )
     if bound_proc_ref is not None:
-        if len(expr.args) != len(bound_proc_ref.residual_params):
-            raise_error(
-                f"procedure `{expr.callee_name.removeprefix(LOCAL_CALL_ALIAS_PREFIX)}` expected "
-                f"{len(bound_proc_ref.residual_params)} positional arguments but got {len(expr.args)}",
-                code="procedure_arity_mismatch",
-                span=expr.span,
-                form_path=expr.form_path,
-            )
-        arg_summaries: list[EffectSummary] = []
-        rewritten_args: list[ExprNode] = []
-        for arg_expr, (param_name, expected_type) in zip(expr.args, bound_proc_ref.residual_params, strict=True):
-            typed_arg = recurse(arg_expr, expected_type=expected_type)
-            arg_summaries.append(typed_arg.effect_summary)
-            rewritten_args.append(typed_arg.expr)
-            if not type_refs_compatible(expected_type, typed_arg.type_ref):
-                raise_error(
-                    f"procedure argument `{param_name}` expected `{type_label(expected_type)}`"
-                    f" but got `{type_label(typed_arg.type_ref)}`",
-                    code="type_mismatch",
-                    span=arg_expr.span,
-                    form_path=arg_expr.form_path,
-                )
-        callee_summary = context.procedure_effects_by_name.get(bound_proc_ref.call_target_name, EMPTY_EFFECT_SUMMARY)
-        procedure_summary = effect_summary_from_procedure_call(
-            callee_effects=callee_summary.transitive_effects,
-            edge=ProcedureCallEdge(
-                callee_name=bound_proc_ref.call_target_name,
-                span=expr.span,
-                form_path=expr.form_path,
-                expansion_stack=expr.expansion_stack,
-            ),
-        )
-        return typed_factory(
-            expr=replace(expr, args=tuple(rewritten_args)),
-            type_ref=bound_proc_ref.return_type_ref,
-            effect=merge_effect_summaries(*arg_summaries, procedure_summary),
-        )
+        return _typecheck_bound_reference_call(expr, bound_proc_ref, context=context, recurse=recurse,
+                                               typed_factory=typed_factory, raise_error=raise_error,
+                                               type_label=type_label)
     generic_proc_ref_type = context.value_env.get(expr.callee_name)
     if isinstance(generic_proc_ref_type, ProcRefTypeRef):
         if len(expr.args) != len(generic_proc_ref_type.param_type_refs):
@@ -702,6 +683,49 @@ def typecheck_procedure_call_expr(
     return typed_factory(
         expr=replace(expr, args=tuple(rewritten_args)),
         type_ref=signature.return_type_ref,
+        effect=merge_effect_summaries(*arg_summaries, procedure_summary),
+    )
+
+
+def _typecheck_bound_reference_call(expr: ProcedureCallExpr, bound_proc_ref: ResolvedProcRefValue, *, context,
+                                    recurse, typed_factory, raise_error, type_label):
+    """A call through a reference bound in scope: its arguments against the reference's residual parameters."""
+
+    if len(expr.args) != len(bound_proc_ref.residual_params):
+        raise_error(
+            f"procedure `{expr.callee_name.removeprefix(LOCAL_CALL_ALIAS_PREFIX)}` expected "
+            f"{len(bound_proc_ref.residual_params)} positional arguments but got {len(expr.args)}",
+            code="procedure_arity_mismatch",
+            span=expr.span,
+            form_path=expr.form_path,
+        )
+    arg_summaries: list[EffectSummary] = []
+    rewritten_args: list[ExprNode] = []
+    for arg_expr, (param_name, expected_type) in zip(expr.args, bound_proc_ref.residual_params, strict=True):
+        typed_arg = recurse(arg_expr, expected_type=expected_type)
+        arg_summaries.append(typed_arg.effect_summary)
+        rewritten_args.append(typed_arg.expr)
+        if not type_refs_compatible(expected_type, typed_arg.type_ref):
+            raise_error(
+                f"procedure argument `{param_name}` expected `{type_label(expected_type)}`"
+                f" but got `{type_label(typed_arg.type_ref)}`",
+                code="type_mismatch",
+                span=arg_expr.span,
+                form_path=arg_expr.form_path,
+            )
+    callee_summary = context.procedure_effects_by_name.get(bound_proc_ref.call_target_name, EMPTY_EFFECT_SUMMARY)
+    procedure_summary = effect_summary_from_procedure_call(
+        callee_effects=callee_summary.transitive_effects,
+        edge=ProcedureCallEdge(
+            callee_name=bound_proc_ref.call_target_name,
+            span=expr.span,
+            form_path=expr.form_path,
+            expansion_stack=expr.expansion_stack,
+        ),
+    )
+    return typed_factory(
+        expr=replace(expr, args=tuple(rewritten_args)),
+        type_ref=bound_proc_ref.return_type_ref,
         effect=merge_effect_summaries(*arg_summaries, procedure_summary),
     )
 

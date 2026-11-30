@@ -1,0 +1,158 @@
+"""Task P3 of the staged-workflow authoring plan: a reference over a generic procedure is called where it is bound.
+
+Design: `docs/design/workflow_lisp_staged_workflow_authoring.md` §4.4. `(name (bind-proc (proc-ref g) :x operand …))`
+in a `let*`, with `g` generic, may be called by name in the scope of that `let*`; each call infers `g`'s type
+parameters from its arguments, as a direct call does, and its operands are evaluated once, at the binding.
+Otherwise the reference follows the rules of every reference.
+
+The compile tests build workflow `run` of module `m` with the helpers of `tests/test_workflow_lisp_prompt_values.py`
+(inputs `n Int` and `model String`; records `Pair` and `Note`, prompts `ask` and `jot`). Digests named "recorded by
+the base build" were read from builds of these sources on `main` at `b6f5ca70`, before this change. The run tests
+go through `orchestrator run` with the stand-in CLIs of the provider usage tests; no provider is reached.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.test_workflow_evaluated_provider_usage import _orchestrator, _workspace
+from tests.test_workflow_lisp_prompt_values import ASK, build, outcome, specializations
+from tests.workflow_lisp_cli_run_helpers import COMMAND, command_log
+
+PICK = "(defproc pick :forall (T) ((n Int) (x T)) -> T x)"
+KEEP = "(defproc keep :forall (T) ((x T)) -> T x)"
+ADD = "(defproc add ((k Int) (m Int)) -> Int (+ k m))"
+ROLE = ("(defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T\n"
+        "    (provider-result who :model model :prompt prompt))")
+BIND_ROLE = "(bind-proc (proc-ref role) :who providers.a :model model)"
+TALLY = ("(defrecord Count (k Int))", '(defprompt tally (:fills (q :text)) -> Count "Count {q}.")')
+
+
+def test_bound_generic_procedure_is_called_at_two_types(tmp_path):
+    """Each call is the direct call of `pick` with the bound operand: the program of the direct spelling."""
+    (tmp_path / "bound").mkdir()
+    (tmp_path / "direct").mkdir()
+    through = '(let* ((f (bind-proc (proc-ref pick) :n 1)) (a (f 2)) (b (f "s"))) a)'
+    direct = '(let* ((f (bind-proc (proc-ref pick) :n 1)) (a (pick 1 2)) (b (pick 1 "s"))) a)'
+
+    built = outcome(tmp_path / "direct", direct, PICK)
+
+    assert (outcome(tmp_path / "bound", through, PICK), built[0]) == (built, "builds")
+
+
+def test_role_bound_once_is_called_with_prompts_of_three_result_types(tmp_path):
+    body = f'(let* ((r {BIND_ROLE}) (a (r {ASK})) (b (r (jot :q "y"))) (c (r (tally :q "z")))) (+ a.a c.k))'
+
+    assert set(specializations(build(tmp_path, body, ROLE, *TALLY), module="m")) == {
+        "role<m::ask@providers.a>", "role<m::jot@providers.a>", "role<m::tally@providers.a>"}
+
+
+RUN_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :timeout-sec timeout :prompt prompt))
+  (defworkflow run ((message String)) -> Result
+    BODY))'''
+
+
+def _run(tmp_path: Path, body: str) -> Path:
+    """`orchestrator run` of `body` beside the stand-in `claude` and the stand-in command `c LABEL VALUE`."""
+    root = _workspace(tmp_path / "w", "claude")
+    (root / "main.orc").write_text(RUN_HEAD.replace("BODY", body), encoding="utf-8")
+    (root / "c.py").write_text(COMMAND, encoding="utf-8")
+    (root / "commands.json").write_text(json.dumps({"c": {"stable_command": ["python", "c.py"], "closure": ["c.py"]}}))
+    done = _orchestrator(root, "run", "main.orc", "--source-root", ".", "--provider-externs-file", "providers.json",
+                         "--command-boundaries-file", "commands.json", "--input", "message=hi")
+    assert done.returncode == 0, done.stderr
+    return root
+
+
+def _launched_models(root: Path) -> list[str]:
+    calls = [json.loads(line)["argv"] for line in (root / "argv.jsonl").read_text(encoding="utf-8").splitlines()]
+    return [argv[argv.index("--model") + 1] for argv in calls]
+
+
+def test_name_bound_into_a_reference_and_rebound_before_the_call_keeps_its_binding_site_value(tmp_path):
+    body = ('(let* ((m "claude-haiku-5-5") (r (bind-proc (proc-ref role) :who providers.review :model m :timeout 60)))'
+            ' (let* ((m "claude-sonnet-5-5")) (r (work :task m))))')
+
+    assert _launched_models(_run(tmp_path, body)) == ["claude-haiku-5-5"]
+
+
+def test_operand_with_an_effect_runs_once_at_the_binding(tmp_path):
+    body = ('(let* ((r (bind-proc (proc-ref role) :who providers.review :model "claude-haiku-5-5"'
+            ' :timeout (command-result c :argv ("python" "c.py" "t" "60") :returns Int)))'
+            ' (a (r (work :task "a")))) (r (work :task "b")))')
+    root = _run(tmp_path, body)
+
+    assert (command_log(root), len(_launched_models(root))) == (["t"], 2)
+
+
+UNCALLED = {
+    "a reference over a generic procedure with a name operand": (
+        "(let* ((f (bind-proc (proc-ref pick) :n n))) n)", (PICK,),
+        "sha256:b1a55001d85fe2f7b0dcba0c7d39f45302f98a712836589209bfab32c7764b31"),
+    "a role": (f"(let* ((r {BIND_ROLE})) n)", (ROLE,),
+               "sha256:e15dd283e5fba3afc20b4bda4c997e87f3b9cc2eeaee80e416c68cd32720b1b4"),
+    "a role shadowed by a reference of the same name that is called": (
+        f"(let* ((r {BIND_ROLE})) (let* ((r (bind-proc (proc-ref add) :k n))) (r 1)))", (ROLE, ADD),
+        "sha256:3e3978649d2f9169416d97c1fb6e6169de26e916b8b9552f4136b85e4a101a72"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNCALLED))
+def test_uncalled_reference_over_a_generic_procedure_keeps_its_digest(tmp_path, case):
+    """Recorded by the base build: only a reference that is called is rewritten."""
+    body, definitions, recorded = UNCALLED[case]
+
+    assert outcome(tmp_path, body, *definitions) == ("builds", recorded)
+
+
+USE = "(defproc use ((f ProcRef[(Int) -> Int])) -> Int (f 1))"
+
+
+@pytest.mark.parametrize("body", [
+    "(let* ((f (bind-proc (proc-ref pick) :n 1))) (use f))",
+    "(let* ((f (bind-proc (proc-ref pick) :n 1)) (a (f 2))) (use f))",
+], ids=["uncalled", "also called"])
+def test_bound_generic_reference_passed_to_a_procref_parameter_stays_refused(tmp_path, body):
+    assert outcome(tmp_path, body, PICK, USE) == ("refused", "proc_ref_signature_invalid")
+
+
+def test_binding_an_argument_whose_type_is_a_type_parameter_stays_refused(tmp_path):
+    assert outcome(tmp_path, "(let* ((f (bind-proc (proc-ref pick) :x 1))) (f 2))", PICK) == (
+        "refused", "proc_ref_binding_type_invalid")
+
+
+@pytest.mark.parametrize("call", [
+    f"(keep {ASK})", f"(let* ((k (bind-proc (proc-ref pick) :n 1))) (k {ASK}))",
+    "(let* ((k (bind-proc (proc-ref pick) :n 1)) (p (k providers.a))) n)",
+], ids=["a prompt, direct", "a prompt, through a reference", "a provider, through a reference"])
+def test_type_parameter_is_never_a_prompt_or_a_provider(tmp_path, call):
+    assert outcome(tmp_path, f"(let* ((v {call})) n)", PICK, KEEP) == ("refused", "prompt_value_escape")
+
+
+def test_role_bound_inside_a_procedure_from_its_parameter(tmp_path):
+    stage = ("(defproc stage ((w Provider) (model String)) -> Pair\n"
+             f"    (let* ((r (bind-proc (proc-ref role) :who w :model model))) (r {ASK})))")
+    built = build(tmp_path, "(stage providers.b model)", ROLE, stage, result="Pair")
+
+    assert "role<m::ask@providers.b>" in specializations(built, module="m")
+
+
+V = ("(defunion V (A (k Int)) (B (j Int)))", '(defprompt pv (:fills (q :text)) -> V "V {q}.")')
+
+
+@pytest.mark.parametrize("body", [
+    f'(let* ((r {BIND_ROLE})) (match (r (pv :q "x")) ((A a) a.k) ((B b) b.j)))',
+    f'(match (let* ((r {BIND_ROLE})) (r (pv :q "x"))) ((A a) a.k) ((B b) b.j))',
+], ids=["bound outside the subject", "bound in the subject"])
+def test_role_call_as_a_match_subject_builds(tmp_path, body):
+    """Item c carried from the reviews of P2: a subject kept as written lowers the call through the reference,
+    which only its typed form names (`typecheck_proofs._kept_match_subject`)."""
+    assert outcome(tmp_path, body, ROLE, *V)[0] == "builds"

@@ -7,11 +7,12 @@ as the argument of a `Prompt[T]` parameter; every other position refuses with `p
 nothing else. A provider is not a value: an extern or a `Provider` parameter is written as the provider of a
 call or as the argument of a `Provider` parameter; where the closed build's lowering looks one up as a value,
 which on the base was a `compiler_defect`, it refuses with the same code at the name (`refuse_provider_value`).
-A procedure with `Prompt[T]` or `Provider` parameters is specialized for their arguments (the second part).
+A procedure with `Prompt[T]` or `Provider` parameters is specialized for their arguments (the second part). A
+reference bound over a generic procedure, a role, is called where it is bound (the third part).
 
 Dependencies: the prompt catalog and syntax of the elaborator (`is_prompt_application`), the fill typecheck of
-`prompts.py`, the typecheck session's `compile_time_arguments`, and the procedure catalog
-(`lowers_only_typed`). Every function here either returns a fact or raises one
+`prompts.py`, the typecheck session's `compile_time_arguments` and `proc_ref_value_env`, the procedure catalog
+(`lowers_only_typed`, the third part), and the scoped traversal `expression_traversal.map_expr`. Every function here either returns a fact or raises one
 `LispFrontendCompileError`.
 """
 
@@ -425,8 +426,9 @@ def refuse_prompt_question(question: object, value_env: Mapping[str, TypeRef]) -
 
 
 def lowers_only_typed(subject: Any, context: Any) -> bool:
-    """`subject` holds a call of a procedure with compile-time parameters, or a provider call whose provider or
-    `:prompt` names one: each lowers only as typecheck rewrote it (the specialization's call, the argument)."""
+    """`subject` holds a call of a procedure with compile-time parameters, a provider call whose provider or
+    `:prompt` names one, or a call through a reference over a generic procedure (`_calls_a_generic_reference`):
+    each lowers only as typecheck rewrote it (the specialization's call, the argument)."""
 
     from .expression_traversal import walk_expr
     from .expressions import NameExpr, ProcedureCallExpr, ProviderResultExpr
@@ -440,4 +442,131 @@ def lowers_only_typed(subject: Any, context: Any) -> bool:
     return any((isinstance(node, ProcedureCallExpr) and node.callee_name in signatures
                 and has_compile_time_params(signatures[node.callee_name]))
                or (isinstance(node, ProviderResultExpr) and (names_parameter(node.provider) or names_parameter(node.prompt)))
+               or _calls_a_generic_reference(node, context)
                for node in walk_expr(subject))
+
+
+# ---------------------------------------------------------------------------------------------
+# A reference over a generic procedure, called where it is bound (Task P3, design §4.4). In a `let*`,
+# `(name (bind-proc (proc-ref g) :x operand …))` with `g` generic may be called by name in the `let*`'s scope:
+# the `let*` first binds each operand that is not written into the call as it is under a compiler name
+# (`prebind_called_references`), and a call through the reference is then the direct call of `g` with those
+# names and the call's own arguments (`generic_reference_call`), which infers `g`'s type parameters as any direct
+# call does. A reference that is never called is left as written: a call through one was refused before, so no
+# program that built before changes.
+
+_BOUND_OPERAND = "%bound__"
+
+
+def _generic_reference(value: object, procedure_catalog: Any) -> bool:
+    """`value` is `(bind-proc (proc-ref g) …)` with `g` a generic procedure."""
+
+    from .expressions import BindProcExpr, ProcRefLiteralExpr
+
+    if not isinstance(value, BindProcExpr) or not isinstance(value.base_expr, ProcRefLiteralExpr):
+        return False
+    signature = getattr(procedure_catalog, "signatures_by_name", {}).get(value.base_expr.target_name)
+    return signature is not None and bool(signature.type_params)
+
+
+def _called_later(expr: Any, index: int, name: str) -> bool:
+    """`name`, bound by binding `index` of the `let*` `expr`, is the callee of a call in a later binding or the body
+    that no inner binder shadows."""
+
+    from .expression_traversal import map_expr
+    from .expressions import LetStarExpr
+
+    callees: set[str] = set()
+    rest = LetStarExpr(bindings=expr.bindings[index + 1:], body=expr.body, span=expr.span, form_path=expr.form_path)
+    map_expr(rest, lambda node: node, on_free_callee=callees.add)
+    return name in callees
+
+
+def _operand_kept(operand: object, context: Any) -> bool:
+    """An operand written into a call through the reference as it is: a literal, a provider extern's name, a
+    compile-time parameter (a `let*` alias of either would be a provider or prompt value), or a compiler name."""
+
+    from .expressions import LiteralExpr, NameExpr
+
+    return isinstance(operand, LiteralExpr) or (isinstance(operand, NameExpr) and (
+        operand.name.startswith(_BOUND_OPERAND) or operand.name in context.session_state.compile_time_arguments
+        or _is_provider_extern(operand, context)))
+
+
+def prebind_called_references(expr: Any, context: Any) -> Any:
+    """`expr`, a `let*`, with each operand of a called reference over a generic procedure that is not kept as
+    written (`_operand_kept`) bound once, under a compiler name, just before the reference, which then reads that
+    name: the operand is evaluated once, at the binding and in its scope, and a name rebound before a call does
+    not change what the call reads. Applying it again changes nothing (a serial map's body is typed twice)."""
+
+    from dataclasses import replace
+
+    bindings: list[tuple[str, object]] = []
+    inserted: set[int] = set()
+    for index, (name, value) in enumerate(expr.bindings):
+        if _generic_reference(value, context.procedure_catalog) and _called_later(expr, index, name):
+            value = _prebind_operands(name, value, context, bindings, inserted)
+        bindings.append((name, value))
+    if not inserted:
+        return expr
+
+    def spread(parallel: tuple) -> tuple:  # the fields parallel to `bindings`, None for each compiler binding
+        values = iter(parallel)
+        return parallel and tuple(None if at in inserted else next(values, None) for at in range(len(bindings)))
+
+    return replace(expr, bindings=tuple(bindings), binding_labels=spread(expr.binding_labels),
+                   binding_identities=spread(expr.binding_identities),
+                   binding_capture_sources=spread(expr.binding_capture_sources))
+
+
+def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inserted: set[int]) -> Any:
+    from dataclasses import replace
+
+    from .expressions import NameExpr
+
+    operands = []
+    for operand in value.bindings:
+        kept = operand.value_expr
+        if not _operand_kept(kept, context):
+            hidden = f"{_BOUND_OPERAND}{name}__{operand.name}"
+            inserted.add(len(bindings))
+            bindings.append((hidden, kept))
+            kept = NameExpr(name=hidden, span=kept.span, form_path=kept.form_path,
+                            expansion_stack=getattr(kept, "expansion_stack", ()))
+        operands.append(replace(operand, value_expr=kept))
+    return replace(value, bindings=tuple(operands))
+
+
+def generic_reference_call(expr: Any, reference: Any, context: Any) -> Any:
+    """The direct call of the generic procedure `reference` is bound over, with its bound operands and the call's
+    arguments in parameter order, when `expr` calls through such a reference whose operands are kept as written
+    (pre-bound where they were not); None for any other call, which is typed as before."""
+
+    from dataclasses import replace
+
+    signatures = context.procedure_catalog.signatures_by_name
+    signature = None if reference is None else signatures.get(reference.procedure_name)
+    if signature is None or not signature.type_params or len(expr.args) != len(reference.residual_params):
+        return None
+    bound = {binding.name: binding.value_expr for binding in reference.bound_args}
+    if not all(_operand_kept(operand, context) for operand in bound.values()):
+        return None
+    residual = iter(expr.args)
+    return replace(expr, callee_name=signature.name,
+                   args=tuple(bound[name] if name in bound else next(residual) for name, _type in signature.params))
+
+
+def _calls_a_generic_reference(node: object, context: Any) -> bool:
+    """`node` calls through a reference over a generic procedure, or is a `let*` that binds one it calls."""
+
+    from .expressions import LetStarExpr, ProcedureCallExpr
+
+    catalog = context.procedure_catalog
+    if isinstance(node, ProcedureCallExpr):
+        reference = context.session_state.proc_ref_value_env.get(node.callee_name)
+        signature = None if reference is None else getattr(catalog, "signatures_by_name", {}).get(
+            reference.procedure_name)
+        return signature is not None and bool(signature.type_params)
+    return isinstance(node, LetStarExpr) and any(
+        _generic_reference(value, catalog) and _called_later(node, index, name)
+        for index, (name, value) in enumerate(node.bindings))

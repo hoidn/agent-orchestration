@@ -111,6 +111,7 @@ from .procedures import (
     validate_procedure_effects,
     with_call_graph,
 )
+from .prompt_values import shown_name
 from .prompts import (
     PromptCatalog,
     ResolvedPromptDef,
@@ -4439,7 +4440,8 @@ def _validate_procedure_effects_and_cycles(
                             else "recursive procedure specialization cycle detected for "
                             f"`{_cycle_diagnostic_label(typed_by_name[cycle_name], proc_ref_cycle=proc_ref_cycle)}`"
                             if proc_ref_cycle
-                            else f"recursive procedure lowering cycle detected for `{cycle_name}`"
+                            else "recursive procedure lowering cycle detected for "
+                            f"`{shown_name(cycle_name, typed_by_name[cycle_name].specialization)}`"
                         ),
                         span=_cycle_diagnostic_source(
                             cycle_name,

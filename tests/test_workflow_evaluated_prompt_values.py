@@ -124,6 +124,35 @@ def test_each_prompt_argument_reads_its_own_fills_whatever_the_parameter_and_slo
     assert texts["wrapped"] == texts["in-place"] and len(texts["wrapped"]) == 2
 
 
+ROLES = '''(let* ((planner (bind-proc (proc-ref wrap) :who providers.review :model "claude-haiku-5-5" :effort "high"
+                      :timeout 60))
+           (coder (bind-proc (proc-ref wrap) :who providers.review :model "claude-haiku-5-5" :effort "EFFORT"
+                    :timeout 60))
+           (a (planner (work :task "a"))) (b (coder (work :task "b"))) (c (planner (work :task "c"))))
+      1)'''
+
+
+def test_edited_role_literal_plans_a_cut_at_that_roles_first_step(tmp_path):
+    """Task P3 (design §4.2, the last rows of "Measured on the prototype"): an edited role literal moves no identity;
+    plain `resume` prints a plan whose cut is that role's first committed step, keeping the commits before it."""
+    root = _workspace(tmp_path / "w", "claude_metered")
+    (root / "lib.orc").write_text(LIB, encoding="utf-8")
+    (root / "main.orc").write_text(MAIN.replace("BODY", ROLES.replace("EFFORT", "high")), encoding="utf-8")
+    assert _run(root).returncode == 0
+    first, second, third = (row["identity"] for row in _committed(root))
+    (run,) = (root / ".orchestrate" / "runs").iterdir()
+    (root / "main.orc").write_text(MAIN.replace("BODY", ROLES.replace("EFFORT", "low")), encoding="utf-8")
+
+    resumed = _orchestrator(root, "resume", run.name)
+
+    lines = [line.strip() for line in resumed.stderr.splitlines()]
+    kept, cancelled = lines.index("kept      1 committed step:"), lines.index(
+        "cancelled 2 committed steps, which run again when reached:")
+    assert (resumed.returncode, lines[kept + 1:cancelled], [line.split("   (")[0] for line in lines[cancelled + 1:][:2]]) == (
+        2, [first], [second, third]), resumed.stderr
+    assert f"the cut is at {second}: its input changed (parts: policy, values; files: none)" in lines
+
+
 def _launches(root: Path) -> int:
     path = root / "argv.jsonl"
     return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
