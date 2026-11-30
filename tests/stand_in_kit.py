@@ -29,6 +29,10 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   of input), `converse_no_uuids` (its `result` lines carry no `user_message_uuids`), `converse_after_eof` (prints a line every 0.25 s for 2 s after end of input, then exits 0),
   `converse_exit_early` (exits 3 at its first input line, before any `result`).
 
+`claude` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
+that module's docstring) with the call's name and mode. With `-p` and `--resume ID`, a launch prints a `system/init`
+line naming ID before its mode's behavior, as a resumed headless launch's stream does.
+
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
 `Kit.wait_started(name)` proves the call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
@@ -50,6 +54,7 @@ from pathlib import Path
 from tests.agent_session_shims import closed_path
 
 REPO = Path(__file__).parents[1]
+TUI = REPO / "tests/fixtures/providers/fake_interactive_claude.py"
 CLIS = ("claude", "codex", "agy")
 TEMPLATES = {"claude": "claude_unrestricted_workspace", "codex": "codex_unrestricted_workspace", "agy": "agy"}
 
@@ -161,7 +166,13 @@ def wait_release(limit):
 ''' + CONVERSE + r'''
 if mode.startswith("converse"):
     converse()
+if Path(sys.argv[0]).name == "claude" and "-p" not in sys.argv[1:]:     # Claude's TUI
+    os.environ.update(STAND_IN_NAME=name, STAND_IN_MODE=mode)
+    os.execv(sys.executable, [sys.executable, TUI, *sys.argv[1:]])
 sys.stdin.read()
+if "--resume" in sys.argv:      # a resumed launch's stream names the session it resumed
+    print(json.dumps({"type": "system", "subtype": "init", "session_id": sys.argv[sys.argv.index("--resume") + 1]}),
+          flush=True)
 if mode == "stubborn":      # the leader and its descendant (which inherits the disposition) ignore SIGTERM
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = None
@@ -247,7 +258,7 @@ def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False
     for directory in (kit.bin, kit.control, kit.ws / "reviews"):
         directory.mkdir(parents=True, exist_ok=True)
     for cli in CLIS:
-        (kit.bin / cli).write_text(f"#!{sys.executable}\n" + STAND_IN, encoding="utf-8")
+        (kit.bin / cli).write_text(f"#!{sys.executable}\nTUI = {str(TUI)!r}\n" + STAND_IN, encoding="utf-8")
         (kit.bin / cli).chmod(0o700)
     items = [{"dir": f"reviews/item{index}", "cli": cli} for index, cli in enumerate(clis)]
     for item in items:
