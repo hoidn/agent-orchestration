@@ -126,8 +126,9 @@ class _OpenInputWriter:
     """The standard input of an open-input call (design dashboard_chat I2, I3, I5), the stdin worker of its launch.
 
     It writes the prompt as the first input line, under the one-shot writer's failure rule, and keeps the pipe.
-    The Claude codec reports each `result` event's acknowledged uuids, or an unreadable stream, through
-    `acknowledge`. The input closes at once on an unreadable stream; else, once a `result` was seen, when only the
+    The codec reports each `result` event's acknowledged uuids, or an unreadable stream, through `acknowledge`; for
+    an input acknowledged `by_count` (`agy`), the n-th `result` acknowledges the n-th line written. The input
+    closes at once on an unreadable stream; else, once a `result` was seen, when only the
     prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event.
     Before closing, the message source looks once more; a line it writes then keeps the input open until that line
     is acknowledged or the stream is quiet again. The worker returns when the process ends; a process still alive
@@ -141,7 +142,7 @@ class _OpenInputWriter:
     def __init__(self, open_input: OpenInput) -> None:
         self._input = open_input
         self._condition = threading.Condition()
-        self._written: set[str] = set()
+        self._written: list[str] = []         # in the order written
         self._acknowledged: set[str] = set()
         self._results = 0
         self._unreadable = False
@@ -159,7 +160,8 @@ class _OpenInputWriter:
                 self._unreadable = True
             else:
                 self._results += 1
-                self._acknowledged.update(uuids)
+                self._acknowledged.update(self._written[self._results - 1:self._results] if self._input.by_count
+                                          else uuids)
             self._condition.notify_all()
 
     def run(self, process: subprocess.Popen, accumulator: Any, pipe: Any, stdin_input: bytes, *,
@@ -191,7 +193,7 @@ class _OpenInputWriter:
         line_id = str(uuid.uuid4())
         data = memoryview(self._input.frame(text, line_id))
         with self._condition:
-            self._written.add(line_id)      # first: its `result` can arrive before the write returns
+            self._written.append(line_id)   # first: its `result` can arrive before the write returns
         try:
             while data:
                 written = pipe.write(data)
@@ -200,7 +202,7 @@ class _OpenInputWriter:
                 data = data[written:]
         except BaseException:
             with self._condition:
-                self._written.discard(line_id)
+                self._written.remove(line_id)
             raise
 
     def _hold(self, pipe: Any, process: subprocess.Popen, accumulator: Any) -> None:
@@ -224,7 +226,7 @@ class _OpenInputWriter:
         with self._condition:
             if self._unreadable:
                 return True
-            return self._results > 0 and (len(self._written) == 1 or self._written <= self._acknowledged
+            return self._results > 0 and (len(self._written) == 1 or self._acknowledged.issuperset(self._written)
                                           or quiet_for >= self._input.quiet_sec)
 
     def _look(self, pipe: Any, *, closing: bool) -> bool:
