@@ -20,7 +20,8 @@ from orchestrator.dashboard.server import DashboardApp
 from orchestrator.workflow.evaluated.attempts import map_item
 from orchestrator.workflow.evaluated.views import load_evaluated_view, report_snapshot
 from tests.agent_session_shims import install_agent_shims
-from tests.dashboard_html import chat, panel
+from orchestrator.workflow.evaluated import operator_messages as om
+from tests.dashboard_html import chat, messages, panel
 from tests.stand_in_kit import REPO, RUN, build_kit, kill_call_processes, kill_processes_under, start_cli
 from tests.test_dashboard_server import _failing_run
 from tests.test_workflow_evaluated_invalidate import _tree_bytes
@@ -419,3 +420,83 @@ def test_posture_reading_every_chat_tab_changes_no_file(ended):
     for identity in _names(run_root).values():
         _tab(kit.ws, run_root, identity)
     assert _tree_bytes(kit.root) == before
+
+
+# T3.5: the messages of a row and the `orchestrator message` line (A1, A3)
+
+MARKUP = '<b>bold</b> & <script>x</script> "q"'
+
+
+def _send_message(run_root: Path, identity: str, text: str) -> int:
+    row = load_evaluated_view(run_root)["steps"][identity]
+    messages = om.open_messages(run_root, om.attempt_directory(row["result_path"]))
+    try:
+        return om.send(messages, text, by="ollie", via="cli")
+    finally:
+        messages.close()
+
+
+def _await_outcome(run_root: Path, identity: str, number: int, timeout: float = 10) -> None:
+    row = load_evaluated_view(run_root)["steps"][identity]
+    outcome = run_root / om.attempt_directory(row["result_path"]) / "messages" / f"{number:04d}.outcome.json"
+    deadline = time.monotonic() + timeout
+    while not outcome.exists():
+        assert time.monotonic() < deadline, "the run did not answer"
+        time.sleep(0.05)
+
+
+@pytest.fixture
+def chat_live(tmp_path):
+    """A `--chat` kit run whose one `claude` item blocks in its first turn."""
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "converse_block", "serial": "converse"})
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        kit.wait_started("item0", process=process)
+        (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+        yield kit, run_root, process
+    finally:
+        for name in ("item0", "serial"):
+            kit.release(name)
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+
+
+def test_message_a_live_open_input_row_shows_the_message_line_and_no_reason(chat_live):
+    kit, run_root, _process = chat_live
+    identity = _names(run_root)["item0"]
+    facts = chat(_tab(kit.ws, run_root, identity))
+    assert (facts["reasons"], facts["commands"][-1]) == ([], [
+        "cd", str(kit.ws.resolve()), "&&", "orchestrator", "message", run_root.name, "--step", identity,
+        "<your message>"])
+
+
+def test_message_the_same_row_after_its_input_closed_shows_input_closed_and_no_message_line(chat_live):
+    kit, run_root, _process = chat_live
+    identity = _names(run_root)["item0"]
+    row = load_evaluated_view(run_root)["steps"][identity]
+    (run_root / om.attempt_directory(row["result_path"]) / "messages" / "closed").touch()
+    facts = chat(_tab(kit.ws, run_root, identity))
+    assert (facts["reasons"], [command[3:5] for command in facts["commands"]]) == (["input_closed"], [[]])
+
+
+def test_message_an_ended_row_lists_its_messages_with_their_states(chat_live):
+    kit, run_root, process = chat_live
+    identity = _names(run_root)["item0"]
+    _await_outcome(run_root, identity, _send_message(run_root, identity, "first"))
+    kit.release("item0")
+    process.communicate(timeout=120)
+    directory = run_root / om.attempt_directory(load_evaluated_view(run_root)["steps"][identity]["result_path"])
+    (directory / "messages" / "0002.json").write_bytes((directory / "messages" / "0001.json").read_bytes())
+    listed = [(item["attempt"], item["number"], item["state"], item["reason"], item["text"])
+              for item in messages(_tab(kit.ws, run_root, identity))]
+    assert listed == [(1, 1, "offered", None, "first"), (1, 2, "offer_failed", "call_ended", "first")]
+
+
+def test_message_text_holding_markup_is_shown_escaped(chat_live):
+    kit, run_root, _process = chat_live
+    identity = _names(run_root)["item0"]
+    _await_outcome(run_root, identity, _send_message(run_root, identity, MARKUP))
+    page = _tab(kit.ws, run_root, identity)
+    assert ([item["text"] for item in messages(page)], "<b>bold" in page, "<script" in page.lower()) == (
+        [MARKUP], False, False)

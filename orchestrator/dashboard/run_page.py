@@ -7,7 +7,7 @@ selected step's panel with five tabs; a running or settling run's page reloads e
 holds the summary and its refusal line only. Every value shown is escaped; every file link is a
 `FileReferenceResolver` reference rendered through `file_href`; the panel reads the selected row's linked attempt
 files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files; the Chat tab also
-reads what `chat_state` reads (design A5). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
+reads what `chat_state` reads and the row's operator messages (design A5). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
 with a continue command links to the browser terminal (design dashboard_chat X10).
 """
 
@@ -26,6 +26,7 @@ from orchestrator.dashboard.preview import PreviewRenderer
 from orchestrator.dashboard.terminal import session_name
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
+from orchestrator.workflow.evaluated.operator_messages import row_messages
 from orchestrator.workflow.evaluated.views import IN_FLIGHT, duration_text, map_groups, map_summary, report_snapshot
 
 LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
@@ -262,8 +263,30 @@ def _chat(detail, step, terminal=None) -> list[str]:
              else '<p class="state">This call accepts messages.</p>')
     shown = [line for command in commands for line in
              (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
-    return [state, *_activity(detail, step), '<div role="group" aria-label="Chat commands">', *linked, *shown,
-            "</div>"]
+    return [state, *_activity(detail, step), *_messages(detail, step),
+            '<div role="group" aria-label="Chat commands">', *linked, *shown, "</div>"]
+
+
+def _messages(detail, step) -> list[str]:
+    """A1: the operator messages of the row's attempts, grouped by attempt, each with its sender, its text and its
+    state (`offer_failed` with its reason); nothing for a row without message files (O3, O6)."""
+    found = [(attempt, rows) for attempt, rows in row_messages(detail.row.run_root, detail.state["steps"][step.ref],
+                                                               detail.state.get("status", "")) if rows]
+    if not found:
+        return []
+    lines = ["<h3>Messages</h3>"]
+    for attempt, rows in found:
+        lines.append(f'<h4>Attempt {e(attempt)}</h4><ol class="messages" aria-label="Messages of attempt {e(attempt)}">')
+        lines.extend(f'<li data-number="{e(row["number"])}" data-state="{e(row["state"])}" '
+                     f'data-why="{e(row["reason"] or "")}"><span class="by">{e(row["by"])}</span>: '
+                     f'<span class="text">{e(row["text"])}</span> <span class="muted">{e(_state_text(row))}</span></li>'
+                     for row in rows)
+        lines.append("</ol>")
+    return lines
+
+
+def _state_text(row) -> str:
+    return row["state"] if row["reason"] is None else f"{row['state']} ({row['reason']})"
 
 
 _LINKED = ("This call has ended; continue its conversation in a browser terminal with the link below, or in your own "

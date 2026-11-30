@@ -121,7 +121,8 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
 
     One reason, the first that applies: `not_a_provider_call`; `agent_turn`; for an ended row `call_ended` with its
     continue command, else `no_session_id`; for a live row `phased`, then the reason of its template; None for a live
-    call that accepts messages. A live row whose readable stream exists has the follow command first (A3).
+    call that accepts messages, which has the `orchestrator message` line last. A live row whose readable stream
+    exists has the follow command first (A3).
     """
     commands = _follow(run_root, payload) if live else []
     kind = payload["effect_class"]
@@ -135,7 +136,18 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     attempt = Path(payload["result_path"]).parent
     if kind == "provider_phased":
         return "phased", commands + _attach(workspace_root, run_root, attempt)
-    return _live_reason(payload.get("call", {}), Path(run_root) / attempt), commands
+    reason = _live_reason(payload.get("call", {}), Path(run_root) / attempt)
+    return reason, commands + ([_message(workspace_root, run_root, payload)] if reason is None else [])
+
+
+def _message(workspace_root: Path, run_root: Path, payload: Mapping) -> CommandModel:
+    """A3: the `orchestrator message` line of a row that accepts messages, its run and step filled in and a
+    placeholder for the text, from the workspace root (`--state-dir` when the runs root is not the default)."""
+    builder, workspace_root, run_root = CommandBuilder(), Path(workspace_root), Path(run_root)
+    argv = ["orchestrator", "message", run_root.name, "--step", payload["identity"]]
+    state_dir = builder._runs_root_arg(run_root.parent, workspace_root / ".orchestrate" / "runs", workspace_root)
+    argv += [] if state_dir is None else ["--state-dir", state_dir]
+    return builder._command(workspace_root, [*argv, "<your message>"], warnings=[])
 
 
 def _follow(run_root: Path, payload: Mapping) -> list[CommandModel]:
