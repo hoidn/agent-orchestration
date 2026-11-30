@@ -336,6 +336,15 @@ def test_template_without_resumable_sessions_is_refused_before_started(tmp_path,
         1, "provider_two_turn_unsupported", True, [], []), done.stderr
 
 
+def test_capability_is_refused_before_the_spend_cap(tmp_path):
+    """5. Under a cap, a two-turn call on a template without session support is refused for that, not as
+    unmetered: binding the built-in name a cap refusal would suggest cannot help a two-turn call."""
+    root = workspace(tmp_path / "w", TWO_TURN, "claude_plain")
+    done = run(root, "--max-cost-usd", "5")
+    assert (done.returncode, first_code(done), records(root), requests(root)) == (
+        1, "provider_two_turn_unsupported", [], []), done.stderr
+
+
 def test_capability_needs_a_resume_command_and_a_session_codec():
     """5. A workflow template's session support without `resume_command`, or with another codec, is not capable;
     every built-in the design names is."""

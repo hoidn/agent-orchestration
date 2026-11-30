@@ -396,13 +396,13 @@ def prepare_effect(
             implementation_files=implementation_files, dependencies=dependencies, context=dict(run_files=run_files,
             workspace=workspace, workspace_files=workspace_files, site_classes=site_classes, reader=reader,
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views))
+    _check_two_turn(provider_executor, node, identity)     # before the cap: its refusal names the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
     if baseline is not None and node.get("repeat") == "never":
         raise effect_inputs._PreflightRefusal("lexical_restore_pending_effect_unsafe",
             f"{identity}: effect declares that it must not be repeated", identity=identity)
     if node['class'] == 'provider':
         _check_session_source(provider_executor, node, resolved.policy, identity)
-        _check_two_turn(provider_executor, node, identity)
     if node['class'] == 'run_ref':
         validate_evaluated_run_ref_start(authority, resolved, identity, ordinal, workspace)
     leaf_context = None if confined is None else confined.leaf_context()  # after the snapshot copy (R3)
