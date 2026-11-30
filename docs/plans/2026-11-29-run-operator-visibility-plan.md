@@ -2,16 +2,20 @@
 
 **Status: Plan, proposed 2026-11-29; revised the same day after an independent review
 (accept after fixes: no blocker, six majors) and the coordinator's rulings on it, recorded
-in the [ledger](#ledger). In execution: Tranches 0, 1, 2, 5 and 7 are on `main`; Tranche 3
-is reviewed on its branch and not merged; Tranche 4 is not started; Tranche 6 is partly
-done (see the ledger's last row).** The owner approved the direction on 2026-11-29 ("yes; write up
+in the [ledger](#ledger).** The owner approved the direction on 2026-11-29 ("yes; write up
 the design and plan"), in answer to a proposal that carried five recommendations; the
 ledger records how each is read. It plans the contracts of the
 [design](../design/run_operator_visibility.md). It is a plan, not a contract and not
 copy-safe guidance. Behavior is owned by `specs/` and by
 [evaluated execution](../design/workflow_lisp_evaluated_execution.md). Probed on `main` at
 `d81f36da`. No task except the [live call](#gate-the-live-codex-call) makes a provider
-call; every other run uses stand-ins on a closed `PATH`.
+call; every other run uses stand-ins on a closed `PATH`. In execution. On `main`:
+Tranche 0 (`eefb5538`, `47260f38`, and D5 to D9), Tranche 1 (`f769e634`), Tranche 2
+(`ee57d5c7`), Tranche 5 (`f66adbf8`), Tranche 7 (`08ec0774`) and the fixes of the
+whole-suite gate (`43f09610`). Tranche 3 is reviewed on branch `opvis/t3` and not merged;
+its live Codex call was made on 2026-11-29 and is recorded in that branch's copy of the
+ledger. Tranche 4 is not started; Tranche 6 is partly done. The ledger's row of 2026-11-30
+has the detail.
 
 **Goal:** an operator can tell, from the console, `report`, the dashboard and `monitor`,
 whether a running call is alive, what it is doing, which step and model it is, what it has

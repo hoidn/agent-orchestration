@@ -5,10 +5,11 @@
 Claude Code or Codex call from a session named by its id without modifying it, and
 `:continue-session` appends an agy call to a conversation, by explicit opt-in. It owns the order of
 work, the tests, the documents that change, the probe tranche and its ledger. The design owns the
-behavior; `specs/` describe the checkout until each task lands. Status: written 2026-11-29, revised
-twice the same day after independent reviews and two owner answers; T1 to T5 and T7 implemented
-on 2026-11-29 with stand-ins (ledger), the probe tranche not run, nothing spent. Not copy-safe
-guidance.
+behavior, and [Providers](../../specs/providers.md#provider-calls-from-an-existing-session) states
+it as built. Status: executed. Written 2026-11-29, revised twice the same day after independent
+reviews and two owner answers; T1 to T5 and T7 implemented with stand-ins, reviewed, probed against
+the three CLIs in two tranches (P1, P2, P3, P1b, P2b; calls and priced spend in the
+[ledger](#ledger)) and merged to `main` on 2026-11-29 (`d0d006b2`). Not copy-safe guidance.
 
 ## Owner Questions
 

@@ -26,7 +26,8 @@ Every surface below is a read-only view; the run's memo is the only authority
   its elapsed time, its attempt and the path of its readable stream.
 - **A call's readable stream.** Follow one call with `tail -f` on the path
   `report` prints. A call whose stdout is a Claude, Codex or `agy` transport
-  stream (a `<name>_metered` template, an agent turn) writes `activity.txt`:
+  stream (a `<name>_metered` template, an agent turn, a `:delivery :two-turn`
+  call) writes `activity.txt`:
   the assistant's text and one line per tool call,
   `Tool started: <tool> — <summary>` (one line, at most 120 characters),
   then `Tool completed: <tool>`. A call whose stdout is plain text (a

@@ -10,13 +10,15 @@ templates the owner's one-file workflows bind (`codex_unrestricted_workspace`,
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("feature request for us
 to be able to use it", about the "second turn for reaction to the output contract"). Reviewed once
-("accept after fixes", applied). Implemented on its branch the same day with stand-in CLIs only
-([providers](../../specs/providers.md#two-turn-contract-delivery)), reviewed, and probed against
-the three CLIs on 2026-11-30 (one run each, checks 1 to 5 passed; a resumed Claude launch reports
-the session's usage totals, and so does Codex (second probe), so D6's merge is `last` for both and
-`sum` for agy); not merged. The [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work,
-the probe tranche and the questions that are the owner's to answer. Not copy-safe guidance until
-it merges. Besides it, a second turn exists only as
+("accept after fixes", applied). Implemented the same day with stand-in CLIs, reviewed, probed
+against the three CLIs on 2026-11-30 (one run each, checks 1 to 5 passed; a resumed Claude launch
+reports the session's usage totals, and so does Codex (second probe), so D6's merge is `last` for
+both and `sum` for agy) and merged to `main` (`dad222ff`). The current contract is
+[Providers](../../specs/providers.md#two-turn-contract-delivery), and the guide's
+[recipe](../lisp_workflow_drafting_guide.md#two-turn-contract-delivery) is the copy-safe form; this
+page keeps the decisions and their reasons. The
+[plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) holds the work, the probe tranche
+and the owner's questions. Besides it, a second turn exists only as
 [phased delivery](workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration),
 which needs the built-in interactive `codex` template.
 
@@ -267,7 +269,10 @@ The attempt directory keeps what every provider attempt keeps, and no new file:
   only if a resumed launch reports its own usage and not the session's total. For agy it does: the
   reader sums the steps of the launch's own stream and never reads the cumulative `result.usage`,
   and the fork probe's append reported less input than its seed (4,964 against 12,906), which a
-  total could not. For Claude and Codex it is not established. The fork branch's Codex probe
+  total could not. For Claude and Codex it was not established when this was written; the probes
+  of 2026-11-30 (T-C, T-X2) showed both report the session's totals, so both are `last`
+  ([Providers](../../specs/providers.md#two-turn-contract-delivery) states the rules as built).
+  The reasoning before the probes: the fork branch's Codex probe
   printed input 8,240, output 407, cache read 49,408 for a seed call and 16,683 / 654 / 80,640 for
   a fork of it, which is consistent with a `turn.completed.usage` that is cumulative over the
   thread and does not settle it. The default is `sum`; a CLI the probe shows to be cumulative gets

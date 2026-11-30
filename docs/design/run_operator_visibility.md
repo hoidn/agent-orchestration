@@ -7,17 +7,22 @@ stall signal, and the messages and exit behavior around failure and interruption
 no new view. It makes the four existing surfaces (the `run` console, `report`, the
 dashboard, `monitor`) answer five questions from data the runtime already has.
 
-**Status.** `Partially implemented`. Implemented: P1 to P3, V1 to V3, R1 to R6, E1 to E5
-and D1 to D5. Designed, not implemented: M1 to M3 ([Usage By Default](#usage-by-default))
-and L1, L2 ([Liveness](#liveness)). The owner agreed to the direction ("yes; write up the
-design and plan"); an independent review returned "accept after fixes", which this text
-carries. The [plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger)
-records the review, the rulings and what landed. For the implemented contracts the rules
-are [specs/cli.md](../../specs/cli.md), [specs/observability.md](../../specs/observability.md),
+**Status.** `Partially implemented`. Implemented on `main`:
+[processes and interruption](#processes-and-interruption) (P1 to P3),
+[live output](#live-output) (V1 to V3), [readable rows](#readable-rows) (R1 to R6, R2 and
+R3 as amended), [messages and launch](#messages-and-launch) (E1 to E5) and the
+[dashboard's presentation](#dashboard-presentation) (D1 to D5). Designed, not built:
+[usage by default](#usage-by-default) (M1 to M3) and [liveness](#liveness) (L1, L2). The
+owner agreed to the direction ("yes; write up the design and plan"); an independent review
+returned "accept after fixes" (no blocker, six majors), which this text carries. The
+[plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger) records the
+review, the rulings and what landed. For the implemented contracts the rules are
+[specs/cli.md](../../specs/cli.md), [specs/observability.md](../../specs/observability.md),
 [specs/state.md](../../specs/state.md), [specs/io.md](../../specs/io.md) and
-[specs/providers.md](../../specs/providers.md), which win where this page differs; the
-operator's guides are [Watch a running run](../workflow_monitoring.md#watch-a-running-run)
-and [Interrupt a run](../runtime_execution_lifecycle.md#interrupt-a-run). This page is not
+[specs/providers.md](../../specs/providers.md); where this page and they differ, they state
+what runs. "What Is True Today" below describes `main` as it is. The operator's guides are
+[Watch a running run](../workflow_monitoring.md#watch-a-running-run) and
+[Interrupt a run](../runtime_execution_lifecycle.md#interrupt-a-run). This page is not
 copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the contracts numbered below. It consumes,

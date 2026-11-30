@@ -262,8 +262,9 @@ python -m orchestrator resume <run_id>
 ```
 
 A read-only language server over the same compiler gives editors diagnostics,
-definitions and symbols: install the `[lsp]` extra and run
-`python -m orchestrator.lsp`.
+go-to-definition, hover, prompt highlighting and symbols: install the `[lsp]`
+extra and run `python -m orchestrator.lsp`
+([setup](docs/workflow_lisp_language_server_setup.md)).
 
 Inspect a run:
 
