@@ -98,7 +98,19 @@ def closure_after_failure(attempt) -> str | None:
 
 
 # The compiler's item segment `par-map:<label>[<n>]`; user labels escape `[` and `]` (sites.py `_escape_label`).
-_PARALLEL_ITEM = re.compile(r"(?:^| / )par-map:[^ ]*\[\d+\](?: / |$)")
+_PARALLEL_ITEM = re.compile(r"(?:^| / )par-map:(?P<item>(?P<binder>[^ ]*)\[\d+\])(?= / |$)")
+
+
+def map_item(identity: str) -> str | None:
+    """The item label of a row inside a parallel map, `r[3]` (each enclosing map's, outermost first), or None."""
+    items = [match["item"] for match in _PARALLEL_ITEM.finditer(identity)]
+    return " ".join(items) or None
+
+
+def map_group(identity: str) -> str | None:
+    """The outermost parallel map holding the row, as `<map site> / par-map:<binder>`, or None."""
+    match = _PARALLEL_ITEM.search(identity)
+    return None if match is None else identity[:match.end("binder")]
 
 
 def proven_unchanged(snapshot: MemoSnapshot, start: JournalEntry) -> bool:

@@ -607,14 +607,48 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 - <a id="evaluated-readers"></a>Readers: `report`, `dashboard` and `monitor` recognize an evaluated run
   root and render its [derived view](state.md#derived-view-statejson)
   (`steps` keyed by identity, `current_step`, `next_effect`, `error`,
-  `workflow_outputs`, and `interrupted` from writer-lock liveness). `report`
+  `workflow_outputs`, and `interrupted` from writer-lock liveness).
+  `current_step` is the most recent start; the set in flight is every row
+  whose status is `running`, `settling` or `suspended`, in start order.
+  `report` and the dashboard read the view described
+  (`load_evaluated_view(..., describe=True)`): each row the replay reaches
+  gains `call`, computed on the read path only and never written to
+  `state.json` or the journal. Its fields, each present only when it applies:
+  `source` (the checked node's source position), `provider` (the template id)
+  and `prompt` (the prompt asset) of a provider row, `policy` (those of
+  `model`, `effort` and `timeout_sec` the call sets), `command` (the boundary
+  name) of a command row, `workspace` (the launch directory of a row launched
+  outside the run workspace), and `files` (the path-typed leaves of a
+  committed row's value). Evaluated argv is never included. A row the replay
+  does not reach (a dependent of an invalidated effect, a row of a superseded
+  program) has no `call`. Both label a row by one function:
+  `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the map item and
+  launch directory inside a parallel map, then the provider template, model
+  and effort, or the command name; a row without `call`, or whose `call`
+  names neither a provider nor a command, is labelled by its identity. The canonical
+  identity, which `invalidate` takes, is always shown with the label.
+  Durations read `61 ms`, `45s`, `8m 32s` or `2h 5m`, and a row in flight
+  shows its elapsed time so far. `report` markdown is specified in
+  [observability](observability.md#report-markdown). `report`
   previews a row as the `repr` of its committed value from the view; the view
   reads nothing under `effects/`, and `report` additionally reads only
   `attempt-<n>/usage.json` of provider-class steps, or of the attempts a row's
   `metered_attempts` lists, never a recipe, prompt, stdout or result file. The
-  dashboard shows each effect's attempt, start, completion and duration,
+  dashboard shows each effect's label (the link to its effect page, with the
+  identity as its title), status, class, attempt, start, completion and
+  duration or elapsed time, and links the row's `files` through the
+  workspace file route. Its cursor block lists the set in flight (label,
+  status, attempt, elapsed time), or else the next effect; the run list's
+  cursor column names the one row in flight, `N in flight`, or the next
+  effect. The rows of one parallel map (outermost) fold into one `<details>`
+  element headed `map <name> over <binder>: <n> items — <count> <status>,
+  ...`, open up to 8 items and closed above; `loop:` iterations are not
+  grouped. The effect page prints the label, the identity, the source
+  position and, for a completed effect of a run that has a `resume` command,
+  a copyable `invalidate` command line built from it. The dashboard
   links each failed effect with its error code, and links the files of the
-  row's attempt directory: the `result_path` file first, then the other
+  row's attempt directory (on the effect page only for a row inside a
+  parallel map): the `result_path` file first, then the other
   top-level regular files by name, at most 50, never following symlinks;
   `receipt.json`, and `stdout.txt` of an `agent_turn`, are served by path but
   not linked, and every skipped entry is a page warning. `monitor` locates

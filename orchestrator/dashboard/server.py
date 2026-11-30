@@ -8,6 +8,7 @@ is rendered by `run_page`, the file and state pages by `file_pages`.
 
 from __future__ import annotations
 
+import shlex
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -73,7 +74,8 @@ class DashboardApp:
         if rest == ["state"]:
             return state_preview(detail)
         if len(rest) >= 2 and rest[0] == "steps":
-            return self._step_detail(detail, "/".join(rest[1:]))
+            commands = CommandBuilder().build(self._run_record_for_detail(detail))
+            return self._step_detail(detail, "/".join(rest[1:]), commands)
         if len(rest) >= 3 and rest[0] == "files":
             return file_route(detail, scope=rest[1], route_path="/".join(rest[2:]),
                               raw=self._first(query, "raw") == "1")
@@ -131,7 +133,7 @@ class DashboardApp:
                 return RunProjector(now=now).project_detail(run, attempt_files=attempt_files)
         return None
 
-    def _step_detail(self, detail, step_ref: str) -> DashboardResponse:
+    def _step_detail(self, detail, step_ref: str, commands) -> DashboardResponse:
         row = detail.row
         step = next(
             (
@@ -146,11 +148,13 @@ class DashboardApp:
         lines = [
             "<!doctype html>",
             "<html><head><meta charset=\"utf-8\"><title>Step Detail</title></head><body><main>",
-            f"<h1>{e(step.name)}</h1>",
+            f"<h1>{e(step.label or step.name)}</h1>",
+            f"<p>Identity: <code>{e(step.ref)}</code></p>",
+            f"<p>Source: {e(step.source or '')}</p>",
+            *invalidate_line(commands.resume, step),
             f"<p>Status: {e(step.status)}</p>",
             f"<p>Kind: {e(step.kind)}</p>",
-            f"<p>Step id: {e(step.step_id or '')}</p>",
-            f"<p>Duration: {e(str(step.duration_ms) + ' ms' if step.duration_ms is not None else '')}</p>",
+            f"<p>Duration: {e(step.time_text)}</p>",
             f"<p>Attempt: {e(step.attempt if step.attempt is not None else '')}</p>",
             f"<p>Started: {e(step.started_at or '')}</p>",
             f"<p>Completed: {e(step.completed_at or '')}</p>",
@@ -300,6 +304,17 @@ class DashboardApp:
             return f"{minutes}m {seconds}s"
         hours, minutes = divmod(minutes, 60)
         return f"{hours}h {minutes}m"
+
+
+def invalidate_line(resume, step) -> list[str]:
+    """A copyable `invalidate` of a completed effect, built from the run's `resume` command (same program, run
+    and state directory); none for another status (`invalidate` takes an active commit) or without `resume`."""
+    if resume is None or step.status != "completed":
+        return []
+    program, _verb, run, *state_dir = resume.argv
+    argv = [program, "invalidate", run, step.ref, *state_dir]
+    text = f"cd {shlex.quote(str(resume.cwd))} && {shlex.join(argv)}"
+    return [f"<p>Invalidate this effect and every later one:</p><pre>{e(text)}</pre>"]
 
 
 SCAN_ERROR_LIMIT = 50

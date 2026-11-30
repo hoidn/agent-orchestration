@@ -99,7 +99,7 @@ def test_invalidate_retry_previews_use_new_attempt_and_preserve_old_files(tmp_pa
     before = _tree_bytes(tmp_path)
     invalid = _detail(tmp_path, run_root)
     assert [step.status for step in invalid.steps] == ["completed", "invalidated", "invalidated"]
-    assert invalid.cursor.summary == identities[1] and invalid.workflow_outputs is None
+    assert [node.step_id for node in invalid.cursor.nodes] == [identities[1]] and invalid.workflow_outputs is None
     assert _tree_bytes(tmp_path) == before
     result = _cli(tmp_path, "resume", run_root.name)
     assert result.returncode == 0, result.stderr
@@ -189,7 +189,7 @@ def test_report_dashboard_and_invalidate_share_escaped_loop_identity(tmp_path, m
     _forbid_legacy(monkeypatch)
     before = _tree_bytes(tmp_path)
     invalid = _detail(tmp_path, run_root)
-    assert invalid.cursor.summary == identities[1]
+    assert [node.step_id for node in invalid.cursor.nodes] == [identities[1]]
     assert [step.status for step in invalid.steps] == ["completed", "invalidated"]
     assert _tree_bytes(tmp_path) == before
 

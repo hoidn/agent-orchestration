@@ -87,7 +87,7 @@ class RunScanner:
 
     def _read_evaluated_run(self, workspace, run_dir_id, run_root, state_path):
         try:
-            state = load_evaluated_view(run_root)
+            state = load_evaluated_view(run_root, describe=True)
         except (OSError, ValueError) as exc:
             return RunRecord(workspace, run_dir_id, run_root, state_path,
                              parse_error=f"{getattr(exc, 'code', 'memo_inconsistent')}: {exc}")

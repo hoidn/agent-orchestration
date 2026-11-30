@@ -119,7 +119,7 @@ def test_report_markdown_preserves_direct_json_outputs(tmp_path, capsys, returns
     rendered = capsys.readouterr().out
 
     assert "## Outputs" in rendered
-    encoded = rendered.split("```json\n", 1)[1].split("\n```", 1)[0]
+    encoded = rendered.split("## Outputs", 1)[1].split("```json\n", 1)[1].split("\n```", 1)[0]
     assert json.loads(encoded) == value
     assert "## Prompt context" not in rendered
     assert "## Judgment views" not in rendered

@@ -5,6 +5,7 @@ a `state.json` entry and no evaluated authority was written by the retired runti
 with one stderr line and exit 2, and never opens its `state.json` beyond the view-hint check in
 `has_evaluated_authority`. Without `--run-id`, the latest evaluated run by directory name is reported.
 Reads the packaged price table, or the `--price-table` file, to price the attempts' `usage.json`.
+The view is described (`describe=True`): each reached row carries `call`, which the markdown labels and links.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ def report_workflow(
         print(f"Error: {retired_run_refusal(run_dir.name)}", file=sys.stderr)
         return 2
     try:
-        snapshot = report_snapshot(load_evaluated_view(run_dir), run_dir, table)
+        snapshot = report_snapshot(load_evaluated_view(run_dir, describe=True), run_dir, table)
     except (OSError, ValueError) as exc:
         print(f"Error: memo_inconsistent: {exc}", file=sys.stderr)
         return 1

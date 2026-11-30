@@ -118,6 +118,17 @@ derives solely from the validated `.orc` executable and `state.json`.
     git tag `archive/retired-run-readers-2026-11-11` that keeps the old readers (see
     [the CLI contract](cli.md#evaluated-readers)). Its `state.json` is not read
     beyond the view-hint check.
+  - <a id="report-markdown"></a>`report` markdown prints the inputs as fenced
+    JSON; an `## In Flight` section lists every step running, settling or
+    suspended, in start order, each with its number in `## Steps`, label,
+    elapsed time so far and attempt; `## Steps` has one count line per
+    parallel map (`map <name> over <binder>: <n> items — <count> <status>,
+    ...`), then one table row per effect (number, label, status, duration or
+    elapsed time, produced files), then each effect's details, which carry
+    the canonical identity and the source position. Labels, `call` and
+    durations are those of the [readers](cli.md#evaluated-readers).
+    `report --format json` is the snapshot, whose steps carry `call` when
+    the replay reached them; `run.current_step` is the most recent start.
   - Dashboard status projection is advisory and read-only: it shows the derived
     view's status and never writes to a run directory.
   - Dashboard run identity is the resolved workspace root plus the scanned run directory name. `state.run_id` is display metadata and mismatch context only.
