@@ -556,6 +556,24 @@ def test_capped_run_counts_a_session_once(tmp_path, template):
         [(6, 1010)], pytest.approx(SESSION_TOTALS[template]), True, [], cap_cost(usage, table))
 
 
+MERGED_TOKENS = {"claude_unrestricted_workspace": [(6, 1010)], "codex_unrestricted_workspace": [(6, 1010)],
+                 "agy": [(3, 1000), (3, 10)]}
+
+
+@pytest.mark.parametrize("suffix", ["", "_plain"], ids=["built-in-name", "plain-twin"])
+@pytest.mark.parametrize("template", sorted(MERGED_TOKENS))
+def test_a_two_turn_call_records_its_merged_usage_on_a_built_in_name_and_its_plain_twin(tmp_path, template, suffix):
+    """A two-turn call launches the template's session commands, whose stream is metered, whether the step names the
+    built-in or its `_plain` twin (which only changes the one-launch command): one usage for the call, merged by the
+    codec's rule (Claude and Codex `last`, agy `sum`), with the requested model beside it (design M2)."""
+    root = workspace(tmp_path / "w", TWO_TURN, template + suffix)
+    done = run(root, plan=[{"out": 1000}, {"out": 10}])
+    assert done.returncode == 0, done.stderr
+    usage = _call_usage(root)
+    assert (len(requests(root)), _tokens(usage), usage["requested_model"]) == (
+        2, MERGED_TOKENS[template], "claude-haiku-5-5")
+
+
 @pytest.mark.parametrize("template", sorted(SESSION_TOTALS))
 def test_correction_that_dies_keeps_the_last_reported_totals(tmp_path, template):
     """15 and 16. A Claude or Codex correction launch cut off before it reports usage: the call's usage falls back
