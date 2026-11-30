@@ -360,10 +360,11 @@ def test_tool_activity_reaches_observation_before_the_child_exits(
 
     assert result.exit_code == 0
     assert exited.read_text(encoding="utf-8") == "before-exit"
-    assert b"Tool started: command execution\n" in manager.handle.display_chunks[0]
+    started = "Tool started: command execution — PRIVATE COMMAND\n".encode()
+    assert started in manager.handle.display_chunks[0]
     assert b"Tool completed: command execution\n" in manager.handle.display_chunks[-1]
-    assert b"PRIVATE" not in b"".join(manager.handle.display_chunks)
-    assert b"Tool started: command execution\n" in stdout.getvalue()
+    assert b"PRIVATE RESULT" not in b"".join(manager.handle.display_chunks)
+    assert started in stdout.getvalue()
     assert result.normalized_stdout == b""
 
 
@@ -451,8 +452,9 @@ def test_claude_activity_is_single_line_bounded_and_terminal_safe(tmp_path: Path
     assert result.exit_code == 0 and result.normalized_stdout == b""
     assert b"\x1b" not in display and display.count(b"\n") == 2
     assert b"\\nINJECTED" in display and b"\\ud800" in display
-    assert len(max(display.splitlines(), key=len)) < 200
-    assert b"PRIVATE" not in display and display == stdout.getvalue()
+    assert len(max(display.splitlines(), key=len)) < 400       # name cut to 64, summary to 120, then escaped
+    assert "— PRIVATE ARGUMENT\n".encode() in display and b"PRIVATE RESULT" not in display
+    assert display == stdout.getvalue()
 
 
 @pytest.mark.parametrize("enabled", [False, True])

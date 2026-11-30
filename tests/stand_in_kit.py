@@ -10,6 +10,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 - `fail`: print to stderr and exit 3;
 - `block`: wait until `Kit.release(name)`, then succeed;
 - `lines`: print two stdout lines, then block as above;
+- `replay`: print the bytes `Kit.stream(name, data)` stored (a captured transport stream), then block as above;
 - `descendant`: start a child that inherits stdout and stderr and outlives the leader (it waits for the same release,
   at most 60 s), then block as above;
 - `stubborn`: as `descendant`, with the leader and the descendant ignoring SIGTERM (only SIGKILL ends them);
@@ -17,7 +18,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   then block.
 
 Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF and after starting its descendant, so `Kit.wait_started(name)` proves the
-call is running. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
+call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
 (the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses); `kill_processes_under(workspace)` ends
 those a killed run left under any workspace.
@@ -79,6 +80,7 @@ if mode in {"descendant", "stubborn"}:
         "from pathlib import Path\n"
         "deadline = time.monotonic() + 60\n"
         "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)])
+(kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
 (kit / f"started-{name}").write_text(str(os.getpid()))      # after the descendant exists
 if mode == "interrupt":     # an in-process caller's Ctrl-C: SIGINT to the process that runs the orchestrator
     os.kill(os.getppid(), signal.SIGINT)
@@ -88,7 +90,10 @@ if mode == "fail":
 if mode == "lines":
     print(f"{name}: line one", flush=True)
     print(f"{name}: line two", flush=True)
-if mode in {"block", "lines", "descendant", "stubborn", "interrupt"}:
+if mode == "replay":
+    sys.stdout.buffer.write((kit / f"stream-{name}").read_bytes())
+    sys.stdout.flush()
+if mode in {"block", "lines", "replay", "descendant", "stubborn", "interrupt"}:
     wait_release(3600)
 if child is not None:
     child.wait()
@@ -117,6 +122,9 @@ class Kit:
     def plan(self, modes: dict[str, str]) -> None:
         (self.control / "plan.json").write_text(json.dumps(modes), encoding="utf-8")
 
+    def stream(self, name: str, data: bytes) -> None:
+        (self.control / f"stream-{name}").write_bytes(data)
+
     def release(self, name: str) -> None:
         (self.control / f"release-{name}").write_text("", encoding="utf-8")
 
@@ -128,6 +136,10 @@ class Kit:
             if time.monotonic() > deadline:
                 raise AssertionError(f"{names} did not start within {timeout} s")
             time.sleep(0.05)
+
+    def attempt_dir(self, name: str) -> Path:
+        """The attempt directory of the latest launch of `name` (the directory of its result locator)."""
+        return Path((self.control / f"attempt-{name}").read_text()).parent
 
     def forget_starts(self) -> None:
         for marker in self.control.glob("started-*"):

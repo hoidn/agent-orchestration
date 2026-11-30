@@ -62,8 +62,8 @@ def test_codec_binds_the_conversation_and_joins_the_reply_across_chunks():
 
 def test_codec_reports_each_tool_start_and_completion_once():
     _, _, _, activity = _decode(_fixture("tools"))
-    assert activity == ["Tool started: write_file", "Tool completed: write_file",
-                        "Tool started: run_command", "Tool completed: run_command"]
+    assert activity == ["Tool started: write_file — /work/ws/note.txt", "Tool completed: write_file",
+                        "Tool started: run_command — cat note.txt", "Tool completed: run_command"]
 
 
 def test_codec_resume_matches_the_requested_conversation():

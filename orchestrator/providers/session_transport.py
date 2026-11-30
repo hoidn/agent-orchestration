@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping, Protocol, runtime_checkable
 
+from .observation import terminal_safe_line
 from .types import OmpTransportExpectation, ProviderSessionMetadataMode
 
 
@@ -23,6 +24,30 @@ _TOOL_ITEM_LABELS = {
     "collab_tool_call": "collaboration tool",
     "web_search": "web search",
 }
+
+
+# A tool notice's summary of the call (design V3): the first string argument under one of these keys (compared
+# case-insensitively, in this order), else the first string argument; one line, at most this many characters.
+_SUMMARY_KEYS = ("command", "commandline", "cmd", "file_path", "filepath", "path", "pattern", "query", "url",
+                 "description")
+_SUMMARY_LIMIT = 120
+
+
+def tool_call_summary(arguments: Any) -> str:
+    """One line naming what a tool call works on (the start of a command, a file path, a search pattern), with
+    newlines and control characters escaped as terminal display escapes them, cut to 120 characters; "" when
+    `arguments` is not a mapping or has no non-empty string value."""
+    if not isinstance(arguments, Mapping):
+        return ""
+    strings = {str(key).lower(): value for key, value in arguments.items() if isinstance(value, str) and value.strip()}
+    chosen = next((strings[key] for key in _SUMMARY_KEYS if key in strings), next(iter(strings.values()), ""))
+    return terminal_safe_line(chosen)[:_SUMMARY_LIMIT]
+
+
+def tool_started_notice(label: str, arguments: Any) -> str:
+    """`Tool started: <label> — <summary>`, or without the summary when the call offers none."""
+    summary = tool_call_summary(arguments)
+    return f"Tool started: {label}" + (f" — {summary}" if summary else "")
 
 
 def _freeze_snapshot_value(value: Any) -> Any:
@@ -583,7 +608,9 @@ class CodexExecJsonlAccumulator:
             if item_id in self._tool_items:
                 return None
             self._tool_items[item_id] = item_type
-            return f"Tool started: {label}"
+            arguments = (item.get("arguments") if item_type == "mcp_tool_call"
+                         else {key: item.get(key) for key in ("command", "query")})
+            return tool_started_notice(label, arguments)
         if self._tool_items.get(item_id) != item_type:
             return None
         status = item.get("status")
@@ -705,5 +732,7 @@ __all__ = [
     "SessionTransportAccumulator",
     "create_session_transport_accumulator",
     "supports_resume_boundary_observation",
+    "tool_call_summary",
+    "tool_started_notice",
     "transport_error_fails_call",
 ]

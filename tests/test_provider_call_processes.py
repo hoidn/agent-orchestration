@@ -161,7 +161,7 @@ def test_a_third_signal_ends_a_map_of_blocked_commands_at_once(tmp_path: Path, c
     process = start_cli(kit, *RUN)
     kit.wait_started("item0", "item1", process=process)
 
-    for _ in range(3):              # to the orchestrator only: the commands keep running
+    for _ in range(3):              # to the orchestrator only; the registry ends the commands
         process.send_signal(signal.SIGTERM)
         time.sleep(1)
     finish(process, timeout=10)

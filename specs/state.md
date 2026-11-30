@@ -509,7 +509,22 @@ and an empty directory when it failed before its child; an agent allocation
 `prompt.txt`, `receipt.json` (`agent_turn_receipt.v1`, written before
 dispatch and updated monotonically), then `result.json` when the provider
 wrote one, `stdout.txt`, `stderr.txt`, and `abandoned.json` when a bootstrap
-resume abandoned the candidate. A host request instead has rebuildable
+resume abandoned the candidate. The `stdout.txt` and `stderr.txt` of a command,
+a provider call and an agent turn are created, exclusively, when the call is
+launched (a provider's before its invocation is prepared) and grow as the
+runtime reads the child's pipes; when the call ends they hold exactly the
+captured bytes (a provider's raw transport stdout when it has one), are synced
+and closed, and are never rewritten. A command whose stderr is redacted (a
+redaction token is configured) gets its `stderr.txt` at exit instead. A
+provider call or agent turn whose stdout is a Claude, Codex or `agy` transport
+also has `activity.txt`, created at launch and appended as events arrive: its
+readable stream (the assistant text and one notice per tool call,
+[observability](observability.md)). A file's existence never means the attempt
+ended: the memo's `committed` or `failed` row is the only completion
+authority, and an attempt killed mid-call keeps its partial files (the next
+attempt gets a new directory). Phased providers and confined run-reference
+leaves write their files when the call ends, and OMP calls have no
+`activity.txt`. A host request instead has rebuildable
 `request.prompt.txt`, `request.json` and, after settlement, `reply.json`; no
 `result.json` is needed. Its writer may reopen/recreate the same checked
 attempt's view directory during recovery, never allocate that ordinal to a new

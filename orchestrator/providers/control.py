@@ -993,10 +993,11 @@ class ProviderExecutionControl:
         return result
 
 
-# Run-ending signals and the invocations they end (design P1). Every invocation runs in a process group of its
-# own, which the terminal's SIGINT and SIGHUP do not reach, so the run forwards them. The registry maps each bound
-# control to the ident of the thread that runs its executor. It takes no lock: the signal handler reads it on the
-# main thread, which may be registering at that moment, and single dict operations are atomic under the GIL.
+# Run-ending signals and the invocations they end (design P1): provider calls and command steps. Every invocation
+# runs in a process group of its own, which the terminal's SIGINT and SIGHUP do not reach, so the run forwards
+# them. The registry maps each bound control to the ident of the thread that runs its executor. It takes no lock:
+# the signal handler reads it on the main thread, which may be registering at that moment, and single dict
+# operations are atomic under the GIL.
 RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 _live_invocations: dict[ProviderExecutionControl, int] = {}
 _signals_received = 0       # run-ending signals since the outermost `signals_end_calls` entered
@@ -1045,7 +1046,8 @@ def _end_run(signum: int, _frame: Any) -> None:
     it. Second: raise nothing, so that cleanup is neither cut short nor escaped; kill the other threads'
     invocations at once (no grace). Third: SIGKILL every registered invocation's group, the main thread's own
     included, then exit at once with the first signal's status, without other cleanup; work no registry ends
-    (a command step, a run-reference child) may be left behind."""
+    (a run-reference child) may be left behind. Provider calls and command steps (`exec/step_executor.py`)
+    register alike."""
     global _signals_received, _first_signum
     _signals_received += 1
     if _signals_received == 1:

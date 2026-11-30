@@ -102,13 +102,15 @@ def _render_evaluated_status_markdown(snapshot: Dict[str, Any], now: datetime | 
 
 
 def _render_in_flight(steps, now) -> list[str]:
-    """R3: every step running, settling or suspended, in start order, numbered as in `## Steps`."""
+    """R3: every step running, settling or suspended, in start order, numbered as in `## Steps`, with the path of its
+    readable stream (V3) to follow with `tail -f`."""
     numbers = {step["identity"]: number for number, step in enumerate(steps, 1)}
     flying = in_flight(steps)
     if not flying:
         return []
     return ["## In Flight", *(f"- {numbers[step['identity']]}. {effect_label(step)}: {row_time(step, now)}, "
-                              f"attempt {step['attempt']}" for step in flying), ""]
+                              f"attempt {step['attempt']}" + (f", stream `{step['stream']}`" if "stream" in step else "")
+                              for step in flying), ""]
 
 
 def _cell(text: str) -> str:

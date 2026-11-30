@@ -1395,8 +1395,9 @@ class ProviderExecutor:
                 expected_session_id=expected_session_id,
             ):
                 return
+            self._append_activity_text(invocation, assistant_text)      # first: a failed console write skips the rest
             if stream_output:
-                self._emit_session_assistant_text(assistant_text)
+                self._emit_session_assistant_text(assistant_text, self._console(invocation, "stdout"))
             self._append_observation_display(
                 observation_handle,
                 assistant_text.encode("utf-8"),
@@ -1413,8 +1414,12 @@ class ProviderExecutor:
                 activity,
                 stream_output=stream_output,
                 observation_handle=observation_handle,
+                console=self._console(invocation, "stdout"),
+                readable=getattr(invocation.live_output, "activity", None),
             )
 
+        shown = (stream_output or observation_handle is not None
+                 or getattr(invocation.live_output, "activity", None) is not None)
         try:
             control.claim_spawn()
         except Exception as exc:
@@ -1437,16 +1442,8 @@ class ProviderExecutor:
             expected_session_id = self._expected_session_id(invocation)
             accumulator = create_session_transport_accumulator(
                 invocation.metadata_mode,
-                assistant_text_callback=(
-                    _emit_assistant_text
-                    if stream_output or observation_handle is not None
-                    else None
-                ),
-                tool_activity_callback=(
-                    _emit_tool_activity
-                    if stream_output or observation_handle is not None
-                    else None
-                ),
+                assistant_text_callback=_emit_assistant_text if shown else None,
+                tool_activity_callback=_emit_tool_activity if shown else None,
                 expectation=invocation.omp_transport_expectation,
             )
             if accumulator is not None and controlled:
@@ -1794,6 +1791,7 @@ class ProviderExecutor:
             stdout_callback = self._observation_display_callback(
                 observation_handle
             )
+        stdout_callback = self._live_output_first(invocation, "stdout", stdout_callback)
 
         stdout_thread = threading.Thread(
             target=self._capture_controlled_pipe,
@@ -1805,7 +1803,7 @@ class ProviderExecutor:
                 "control": control,
                 "session_accumulator": accumulator if controlled else None,
                 "out_stream": (
-                    sys.stdout
+                    self._console(invocation, "stdout")
                     if stream_output and not session_enabled
                     else None
                 ),
@@ -1822,7 +1820,8 @@ class ProviderExecutor:
                 "capture_outcomes": capture_outcomes,
                 "capture_outcome_lock": capture_outcome_lock,
                 "control": control,
-                "out_stream": sys.stderr if stream_output else None,
+                "out_stream": self._console(invocation, "stderr") if stream_output else None,
+                "chunk_callback": self._live_output_first(invocation, "stderr", None),
             },
             daemon=True,
         )
@@ -2793,6 +2792,7 @@ class ProviderExecutor:
                     activity,
                     stream_output=stream_output,
                     observation_handle=observation_handle,
+                    console=self._console(invocation, "stdout"),
                 )
 
             accumulator = create_session_transport_accumulator(
@@ -2821,6 +2821,25 @@ class ProviderExecutor:
                 self._append_masked_transport(chunk, session_runtime)
 
         return _handle_chunk
+
+    @staticmethod
+    def _live_output_first(
+        invocation: ProviderInvocation,
+        stream_name: str,
+        callback: Optional[Callable[[bytes], None]],
+    ) -> Optional[Callable[[bytes], None]]:
+        """`callback` preceded by the caller's live sink of `stream_name` (design V1), when the invocation has one."""
+        sink = getattr(invocation.live_output, stream_name, None)
+        if sink is None or callback is None:
+            return sink or callback
+
+        def _both(chunk: bytes) -> None:
+            try:
+                sink(chunk)
+            finally:        # a failed append (the caller appends the rest at the end) never starves the reader
+                callback(chunk)
+
+        return _both
 
     def _stream_codex_jsonl_chunk(
         self,
@@ -3150,8 +3169,21 @@ class ProviderExecutor:
         return None
 
     @staticmethod
-    def _emit_session_assistant_text(assistant_text: str) -> None:
-        output = sys.stdout.buffer if hasattr(sys.stdout, "buffer") else sys.stdout
+    def _console(invocation: ProviderInvocation, stream_name: str) -> Any:
+        """The call's console stream: the caller's labelled writer inside a parallel map (design V2), else `sys`'s."""
+        return getattr(invocation.live_output, f"console_{stream_name}", None) or getattr(sys, stream_name)
+
+    @staticmethod
+    def _append_activity_text(invocation: ProviderInvocation, assistant_text: str) -> None:
+        """Append assistant text to the call's readable stream (design V3), when the caller gave one."""
+        readable = getattr(invocation.live_output, "activity", None)
+        if readable is not None:
+            readable.text(assistant_text)
+
+    @staticmethod
+    def _emit_session_assistant_text(assistant_text: str, console: Any = None) -> None:
+        stream = sys.stdout if console is None else console
+        output = stream.buffer if hasattr(stream, "buffer") else stream
         output.write(terminal_safe_text(assistant_text).encode("utf-8"))
         output.flush()
 
@@ -3161,13 +3193,17 @@ class ProviderExecutor:
         *,
         stream_output: bool,
         observation_handle: Optional[ProviderObservationHandle],
+        console: Any = None,
+        readable: Any = None,
     ) -> None:
         if not isinstance(activity, str):
             return
-        display = (terminal_safe_line(activity[:160]) + "\n").encode("utf-8")
+        display = (terminal_safe_line(activity[:256]) + "\n").encode("utf-8")   # name 64 + summary 120 fit
         if stream_output:
             try:
-                self._emit_session_assistant_text(display.decode("utf-8"))
+                self._emit_session_assistant_text(display.decode("utf-8"), console)
             except Exception:
                 pass
         self._append_observation_display(observation_handle, display)
+        if readable is not None:
+            readable.notice(display)

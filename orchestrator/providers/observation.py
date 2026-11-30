@@ -71,6 +71,76 @@ def terminal_safe_line(text: str) -> str:
     return terminal_safe_text(text).replace("\n", r"\n").replace("\t", r"\t")
 
 
+class LabelledLines:
+    """One call's console stream inside a parallel map: each whole line is written as `<label> | <line>` (design V2).
+
+    `write` takes display bytes (already terminal-safe) and holds a partial line until its newline, so the lines of
+    concurrent calls never mix within a line; `close` writes a held partial line, ended by a newline. `flush`
+    writes nothing, since the readers flush after every chunk. `buffer` is the writer itself, as for a text stream.
+    """
+
+    def __init__(self, stream, label: str) -> None:
+        self._output = getattr(stream, "buffer", stream)
+        self._prefix = f"{label} | ".encode("utf-8")
+        self._held = bytearray()
+        self._lock = threading.Lock()
+
+    @property
+    def buffer(self) -> "LabelledLines":
+        return self
+
+    def write(self, data: bytes) -> None:
+        with self._lock:
+            self._held.extend(data)
+            end = self._held.rfind(b"\n") + 1
+            lines, self._held[:end] = bytes(self._held[:end]), b""
+        if lines:
+            self._emit(lines.split(b"\n")[:-1])
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        with self._lock:
+            held, self._held = bytes(self._held), bytearray()
+        if held:
+            self._emit([held])
+
+    def _emit(self, lines: list[bytes]) -> None:
+        self._output.write(b"".join(self._prefix + line + b"\n" for line in lines))
+        self._output.flush()
+
+
+class ActivityStream:
+    """The readable stream of one call (design V3): its assistant text as the console shows it, and each tool
+    notice on a line of its own, appended through `append` (the attempt's `activity.txt`). With `whole_messages`
+    (Claude, Codex: each text is a whole message) every message also starts a line; without it (`agy`: each text
+    is a delta of one reply) the texts stay joined."""
+
+    def __init__(self, append: Callable[[bytes], None], *, whole_messages: bool) -> None:
+        self._append = append
+        self._whole_messages = whole_messages
+        self._at_line_start = True
+        self._lock = threading.Lock()
+
+    def text(self, text: str) -> None:
+        if not text:
+            return
+        data = terminal_safe_text(text).encode("utf-8")
+        with self._lock:
+            self._write_locked(data if self._at_line_start or not self._whole_messages else b"\n" + data)
+
+    def notice(self, line: bytes) -> None:
+        """`line` is one display line, ended by a newline."""
+        with self._lock:
+            self._write_locked(line if self._at_line_start else b"\n" + line)
+
+    def _write_locked(self, data: bytes) -> None:
+        if data:
+            self._append(data)
+            self._at_line_start = data.endswith(b"\n")
+
+
 class TerminalSafeWriter:
     """Incrementally project one byte stream through the shared projection."""
 

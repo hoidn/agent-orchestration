@@ -425,7 +425,15 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `run_ref_root`. Provider stdout and stderr are streamed to the process's
   own stdout and stderr while each provider runs, by default; `--quiet`
   suppresses that stream (for `run` and `resume`), and `--stream-output` is
-  accepted without changing anything. A `print` operator in the program
+  accepted without changing anything. Inside a parallel map each console line
+  of a provider call (its stdout, its stderr, and for a call whose stdout is a
+  transport stream the decoded assistant text and tool notices) is written
+  whole as `<item> | <line>`, where `<item>` is the item label of the reader
+  rows (`r[1]`; for nested maps each enclosing map's, outermost first,
+  separated by a space): a partial line waits for its newline and the call's
+  last partial line is ended by one. A serial call's console bytes carry no
+  prefix. The attempt's `activity.txt` ([state](state.md#attempt-directories))
+  is written whether or not the console is quiet. A `print` operator in the program
   writes its JSON line to the same stdout during the attempt's own evaluation;
   `--quiet` does not affect it, and readers never print. Streaming does not change the bytes
   captured in the attempt's `stdout.txt` and `stderr.txt`, nor the result
@@ -637,7 +645,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   previews a row as the `repr` of its committed value from the view; the view
   reads nothing under `effects/`, and `report` additionally reads only
   `attempt-<n>/usage.json` of provider-class steps, or of the attempts a row's
-  `metered_attempts` lists, never a recipe, prompt, stdout or result file. The
+  `metered_attempts` lists, and whether the attempt of a row in flight has an
+  `activity.txt`, never a recipe, prompt, stdout or result file. Each row in
+  flight names its readable stream as the snapshot's `stream`: the absolute
+  path of its attempt's `activity.txt` when there is one, else of its
+  `stdout.txt` (a plain-text call or a command), to follow with `tail -f`. The
   dashboard shows each effect's label (the link to its effect page, with the
   identity as its title), status, class, attempt, start, completion and
   duration or elapsed time, and links the row's `files` through the
@@ -654,8 +666,13 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   row's attempt directory (on the effect page only for a row inside a
   parallel map): the `result_path` file first, then the other
   top-level regular files by name, at most 50, never following symlinks;
-  `receipt.json`, and `stdout.txt` of an `agent_turn`, are served by path but
-  not linked, and every skipped entry is a page warning. `monitor` locates
+  `receipt.json`, the `stdout.txt` of an `agent_turn`, and the `stdout.txt` of
+  any attempt that has an `activity.txt` (its stdout is a raw transport stream,
+  which carries tool arguments and results) are served by path but not linked,
+  and every skipped entry is a page warning. `activity.txt`, and the
+  `stdout.txt` of a provider-class row that has none, is the row's readable
+  stream and is labelled `unmasked provider output`: a tool notice's summary
+  can carry a secret the call was given. `monitor` locates
   `stdout.txt` and `stderr.txt` only. `report` exits `1`
   with `memo_inconsistent` when the authority or journal is invalid. Readers
   never repair, resume or reconcile a run. `report` and the dashboard read no
@@ -787,12 +804,14 @@ SIGHUP exits `128` plus the signal number (`143`, `129`), in a serial step and
 inside a parallel map alike,
 without a traceback; the first signal decides the status, and a second one while
 the run ends its calls or exits changes neither the status nor the single
-`resume` line: every running provider call's process group is ended
-first (see [providers](providers.md), Timeouts), the interrupted attempts stay
-pending and no terminal is recorded, so `resume` starts their next attempt. A
-third signal kills every running provider call's process group and exits
-immediately with the first signal's status, without other cleanup or `resume`
-line; a command or run-reference child still running may then be left behind.
+`resume` line: every running provider call's and command's process group is
+ended first (see [providers](providers.md), Timeouts, and
+[Step IO](io.md#evaluated-command-and-provider-io-target-235)), the interrupted
+attempts stay pending and no terminal is recorded, so `resume` starts their next
+attempt. A third signal kills every running provider call's and command's
+process group and exits immediately with the first signal's status, without
+other cleanup or `resume` line; a run-reference child still running may then be
+left behind.
 Only `run`, `resume` and the routes that evaluate a run (`py`, the REPL's
 `:run`) handle these signals, and only while the run is evaluating; the other
 commands keep their own handling (Python's default unless the command handles

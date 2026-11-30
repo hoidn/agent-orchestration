@@ -416,7 +416,19 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
   - Result: the file at the attempt's `result.json`, validated against the
     declared contract and projected to the declared type; stdout and stderr
     are captured to `stdout.txt` and `stderr.txt` and are never a result
-    channel. A nonzero exit is `command_exit_nonzero` with
+    channel. Both files are created when the command is launched and appended
+    by the runtime as it reads the command's pipes (the command never holds
+    the files, so a background descendant cannot write to them after the
+    command ends); with a redaction token configured (`OMP_AUTH_BROKER_TOKEN`)
+    `stderr.txt` is written when the command exits, after redaction. The
+    command runs in a process group of its own, which is ended only by a
+    run-ending signal, as a provider call's is ([CLI](cli.md#diagnostics)), or
+    by a timeout. A command that exits on its own leaves its descendants
+    running; the runtime keeps reading the pipes a descendant still holds
+    until they close, so the files keep everything it writes there. A
+    configured timeout also covers that wait (exit `124`, the group ended), and
+    a run-ending signal during it ends the group; on every path the attempt's
+    files are closed, `stderr.txt` included under a redaction token. A nonzero exit is `command_exit_nonzero` with
     `exit_info {exit_code, error}` (no timeout is applied to an evaluated
     command, so `command_timeout` is not raised); an exit `0` with an absent
     or unreadable result file is `command_result_missing` or
@@ -475,7 +487,11 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     `provider_preparation_failed` with `exit_info {error}` when the
     invocation cannot be prepared, and `provider_result_contract` or
     `provider_result_projection` as the provider spellings of the command
-    result codes; `stdout.txt` and `stderr.txt` are evidence only. Attempt files are created exclusively and
+    result codes; `stdout.txt` and `stderr.txt` are evidence only. They are
+    created before the call is prepared and grow while it runs; a call whose
+    stdout is a Claude, Codex or `agy` transport also writes its readable
+    stream to `activity.txt` as it arrives
+    ([attempt directories](state.md#attempt-directories)). Attempt files are created exclusively and
     never overwritten by a later attempt.
 - Agent turn request and attempt files (target 2.38)
   - The request is the ordinary provider request of the agent's pinned

@@ -18,6 +18,7 @@ from .session_transport import (
     _TRANSPORT_ERROR_TYPE,
     SessionIdentitySnapshot,
     _freeze_snapshot_error,
+    tool_started_notice,
 )
 
 _TERMINAL_EVENT = "result"
@@ -189,7 +190,10 @@ class AgyStreamJsonAccumulator:
         if label is None or self._tool_states.get(index) in (state, "DONE"):
             return []
         self._tool_states[index] = state
-        return [("activity", f"Tool {label}: {name[:64]}")]
+        if state == "DONE":
+            return [("activity", f"Tool completed: {name[:64]}")]
+        info = step.get("tool_info")
+        return [("activity", tool_started_notice(name[:64], info.get("parameters") if isinstance(info, Mapping) else None))]
 
     def _emit_events(self, events: list[tuple[str, str]]) -> None:
         for kind, text in events:
