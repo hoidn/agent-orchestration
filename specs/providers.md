@@ -201,9 +201,11 @@ schema notation, not authored workflow files.
     ([State](state.md#memo-records)); commands, and every target through
     2.34, keep the workspace-relative spelling above. See
     [Step IO](io.md#evaluated-command-and-provider-io-target-235).
-    Before that file is validated, each `\uXXXX` escape of an unpaired UTF-16 surrogate in it is
-    replaced by `�` and the attempt's `result-repair.json` counts the replacements
-    (`lone_surrogates_replaced`); `result.json` keeps what the provider wrote.
+  - On every evaluated route, before a provider's result file is validated, each `\uXXXX` escape of an
+    unpaired UTF-16 surrogate in it is replaced by the escape of U+FFFD, and the attempt's
+    `result-repair.json` counts the replacements (`lone_surrogates_replaced`); `result.json` keeps what
+    the provider wrote, and the memo's `result_digest` is that of the repaired bytes
+    ([State](state.md#memo-records)).
   - On the ordinary evaluated route the output-contract block states the delivery the
     runtime selected. A provider that receives `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`
     gets the file action first, pointing at the `- path:` line that names its
