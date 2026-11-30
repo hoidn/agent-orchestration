@@ -20,6 +20,25 @@ class WorkflowSignatureError(ValueError):
         super().__init__(message)
 
 
+def _binding_failure(context: Dict[str, Any]) -> WorkflowSignatureError:
+    """`Workflow input binding failed: <why>`, naming the input, built from the error's context."""
+    reason = context["reason"]
+    if reason == "unknown_inputs":
+        why = "the workflow declares no input named " + ", ".join(repr(name) for name in context["inputs"])
+    elif reason == "missing_required_input":
+        why = f"input {context['input']!r} is missing: it is required and has no default"
+    else:
+        why = "; ".join(_violation_text(context["input"], violation) for violation in context["violations"])
+    return WorkflowSignatureError(f"Workflow input binding failed: {why}", context=context)
+
+
+def _violation_text(name: str, violation: Mapping[str, Any]) -> str:
+    detail = violation.get("context") or {}
+    if violation["type"] == "float_not_finite":
+        return f"float_not_finite: input '{name}' is {detail['value']}, not a finite Float"
+    return f"input {name!r} is invalid: {violation['type']}: {detail.get('error') or violation['message']}"
+
+
 def bind_workflow_inputs(
     input_specs: Mapping[str, Dict[str, Any]] | None,
     provided_inputs: Mapping[str, Any] | None,
@@ -38,14 +57,11 @@ def bind_workflow_inputs(
 
     unexpected = sorted(name for name in raw_inputs if name not in specs)
     if unexpected:
-        raise WorkflowSignatureError(
-            "Workflow input binding failed",
-            context={
-                "scope": "workflow_inputs",
-                "reason": "unknown_inputs",
-                "inputs": unexpected,
-            },
-        )
+        raise _binding_failure({
+            "scope": "workflow_inputs",
+            "reason": "unknown_inputs",
+            "inputs": unexpected,
+        })
 
     for name, spec in specs.items():
         if name in raw_inputs:
@@ -53,14 +69,11 @@ def bind_workflow_inputs(
         elif "default" in spec:
             candidate = spec["default"]
         elif spec.get("required", True):
-            raise WorkflowSignatureError(
-                "Workflow input binding failed",
-                context={
-                    "scope": "workflow_inputs",
-                    "input": name,
-                    "reason": "missing_required_input",
-                },
-            )
+            raise _binding_failure({
+                "scope": "workflow_inputs",
+                "input": name,
+                "reason": "missing_required_input",
+            })
         else:
             continue
 
@@ -72,19 +85,11 @@ def bind_workflow_inputs(
                 finite_floats=finite_floats,
             )
         except OutputContractError as exc:
-            message = "Workflow input binding failed"
-            for violation in exc.violations:
-                if violation["type"] == "float_not_finite":
-                    value = violation["context"]["value"]
-                    message += f": float_not_finite: input '{name}' is {value}, not a finite Float"
-            raise WorkflowSignatureError(
-                message,
-                context={
-                    "scope": "workflow_inputs",
-                    "input": name,
-                    "reason": "invalid_value",
-                    "violations": exc.violations,
-                },
-            ) from exc
+            raise _binding_failure({
+                "scope": "workflow_inputs",
+                "input": name,
+                "reason": "invalid_value",
+                "violations": exc.violations,
+            }) from exc
 
     return bound_inputs

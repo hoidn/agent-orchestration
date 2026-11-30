@@ -167,9 +167,17 @@ PY=/home/ollie/miniconda3/bin/python experiments/mle_bench_tasks/rehearse.sh <ru
 ```
 
 `<run>` is a new name of 1 to 9 lower-case letters and digits; everything is recorded under
-`~/mle-cache/rehearsal/<run>/`. It takes about three hours, most of it the round reads' scans of the file set (the
-agents' transcript directory included) and one session waiting out the shortened limit. Keep it out of the hours
-when the ladder's launcher or another rehearsal runs: it takes the ladder's launcher lock. What it does, in order
+`~/mle-cache/rehearsal/<run>/`. Run it in tmux, with `nohup`, or `setsid`: it must outlive the shell that starts it.
+The run of 2026-11-26 (`d4`) took 4 hours 10 minutes. About three of them are the launcher's six round reads, each
+26 to 31 minutes, because the launcher's read of the whole file set includes the agents' transcript directory
+(`~/.claude/projects`, 15.0 GB by `du -sb` on 2026-11-29), read with one worker per CPU; 18 minutes are the session
+that waits out the shortened limit. A round read runs a worker on every CPU, so a start after one may wait at the
+load gate. The rehearsal's read covers the small kit copy in place of the repository's main worktree, so it is not
+the time of a live launch's read: the main worktree held another 16.1 GB in 318,229 files on 2026-11-29, about twice
+the bytes, and the plan's Task 10c times that read before the first paid tranche. Keep it out of the hours when the
+ladder's launcher or another rehearsal runs: it takes the ladder's launcher lock. It needs about 3 GB under `~/mle-cache/rehearsal/<run>/`
+(the stand-in's request log, `stub.jsonl`, was 2.2 GB, almost all of it the 5,400 requests of the `timeout`
+session) and about 0.7 GB of images (three, the verifier sharing its base's layers). What it does, in order
 (the script's header has the detail):
 
 1. **Images:** `qualify.sh` on the fixture under the task name `rh-<run>`: the images, the withholding result and
@@ -180,19 +188,27 @@ when the ladder's launcher or another rehearsal runs: it takes the ladder's laun
    `screen-cpu` tranche holds `rh-a` and `rh-b`, runs one attempt at a time, and multiplies the agent's limit by
    `MULTIPLIER` (0.0125: 1,080 s). The launcher runs from `co/`, a detached worktree of it, so the round reads scan
    the copy and not this repository's checkouts.
-4. **Stage one** (`s1/`): the canary test, then launches until the schedule is done. `rehearse.py watch` sets the
+4. **Stage one** (`s1/`): the canary test (the passthrough's canary planted in `s1/plant-before/`, found there, and
+   found nowhere in the state, `~/mle-cache/recordings`, the copy and its worktree, the run's logs, the stand-in's
+   log and `qualify/`; the transcript directory is left to the launcher's round reads, whose `round_scan` events
+   in `state/passthrough/tranche.jsonl` give their exits), then launches until the schedule is done. `rehearse.py watch` sets the
    stand-in's scenario for each start (`PLAN1`): the smoke ends with a submission and is graded (`submit`, a
    scenario `rehearse.py stub` adds to the ladder's stub), the pilot runs to the dollar cap (`budget`), the next
    start is cut by the stand-in's usage limit and its slot runs again after the reset, one runs past the shortened
    limit (`timeout`), and during one the launcher is killed (SIGKILL) and the next launch reconciles it. The reads
    the launcher waits for go into `s1/ledger.md` as a person writes them: the smoke read after the ladder's smoke
    checks (`rehearse.py smoke`, `s1/smoke-checks.txt`), the pilot's stand-in figures and read, the round-one read,
-   and a ruling for the planned cuts threshold (`rehearse.py rule`). Any other stop or pause ends the run.
+   and a ruling for the planned cuts threshold (`rehearse.py rule`). The killed launch exits 137 in `rehearse.log`
+   (`launch <n>: exit 137`) and needs no row: the next launch's reconcile stops the harness and tears the attempt
+   down (on 2026-11-26 its verifier had not run, so the reconcile's regrade, case 1, gave its reward). Any other
+   stop or pause ends the run with exit 1; the stage's records stay, and a rerun needs a new run name.
 5. **Stage two** (`s2/`): `make_criterion.py stage-two cpu` from stage one's export (`s1/export.json`), committed
    in the copy, then run as stage one with `submit` for every start.
 6. **The checks after:** the canary test of each stage again, the smoke checks of stage two, the export of an agent
    container with `EXPORT_MB` written (2,048) into `token_scan.py`, timed (`export-time.txt`), and the screen
-   readout of both stages (`readout.txt`).
+   readout of both stages (`readout.txt`), then `rehearse.py verify` (`verify.txt`): each start served its planned
+   scenario and ended on that scenario's row, the cut slot ran again, and the one planned kill is the only launch
+   that exited 137. On d4 its twenty lines are all ok.
 
 It exits 0 when both stages end with the schedule done and every check passes. The evidence that nothing reached
 the vendor: every request in each stage's `state/passthrough/requests.jsonl` has `credential` `rehearsal`; the
@@ -201,11 +217,28 @@ stand-in's `stub.jsonl` holds every request the passthrough forwarded; each atte
 API host refused (`submit`'s first command). The CLI itself is installed at the agent's setup from the vendor's
 download host, on the open network, as in every attempt; that is no request to the model API.
 
-After a run, the images it built and the two packages are removed by hand (they are named after the run):
+Each stage's `tranche.jsonl` ends with a `close_starts` event, `passthrough down`, written after `end.json` when the
+script stops that stage's passthrough; it holds nothing back. The main records, per stage: `ledger.md` (the reads
+and rulings), `watch.log` (each start's scenario and the kill), `launch-<n>.out`, `smoke-checks.txt`,
+`canary-before.txt`, `canary-after.txt`, `export.json`, and the launcher's `state/` (`slots/<attempt>/` with
+`slot.json`, `settled.json`, `podman.jsonl`, the egress logs and Harbor's trial). `stage-two.json` holds the
+derivation of stage two; `rehearse.log` the run's steps.
+
+After a run, the images it built and the two packages are removed by hand (they are named after the run; with
+`IMAGES_FROM` the images are the earlier run's):
 
 ```
-podman rmi mle-bench.invalid/rh-<run>-agent:qualify mle-bench.invalid/rh-<run>-verifier:qualify
+podman rmi mle-bench.invalid/rh-<run>-agent:qualify mle-bench.invalid/rh-<run>-verifier:qualify \
+  mle-bench.invalid/verifier-base:qualify
 rm -r ~/mle-cache/packages/rh-a ~/mle-cache/packages/rh-b
+```
+
+That is three images (the agent's, 130 MB; the verifier's and its base, 562 MB each, the verifier built on the
+base) and the two packages `rh-a` and `rh-b` that step 2 put under `~/mle-cache/packages`. The verifier's base is
+the name every `qualify.sh` run builds; remove it only when no other run's verifier image is wanted.
+
+```
+podman images | grep mle-bench.invalid    # what is left
 ```
 
 ## Tests

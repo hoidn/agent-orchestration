@@ -18,6 +18,8 @@ from .session_transport import (
     _TRANSPORT_ERROR_TYPE,
     SessionIdentitySnapshot,
     _freeze_snapshot_error,
+    provider_error_notice,
+    tool_started_notice,
 )
 
 _TERMINAL_EVENT = "result"
@@ -169,7 +171,7 @@ class AgyStreamJsonAccumulator:
                 self._session_ids.add(candidate)
         if event["event"] == _TERMINAL_EVENT:
             self._terminal = payload
-            return []
+            return _failure_events(payload)
         if event["event"] != "step_update":
             return []
         return self._step_events(payload)
@@ -189,7 +191,10 @@ class AgyStreamJsonAccumulator:
         if label is None or self._tool_states.get(index) in (state, "DONE"):
             return []
         self._tool_states[index] = state
-        return [("activity", f"Tool {label}: {name[:64]}")]
+        if state == "DONE":
+            return [("activity", f"Tool completed: {name[:64]}")]
+        info = step.get("tool_info")
+        return [("activity", tool_started_notice(name[:64], info.get("parameters") if isinstance(info, Mapping) else None))]
 
     def _emit_events(self, events: list[tuple[str, str]]) -> None:
         for kind, text in events:
@@ -213,6 +218,12 @@ class AgyStreamJsonAccumulator:
     @staticmethod
     def _error(message: str, context: Mapping[str, Any]) -> dict[str, Any]:
         return {"type": _TRANSPORT_ERROR_TYPE, "message": message, "context": dict(context)}
+
+
+def _failure_events(result: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """A `result` whose `status` is not `SUCCESS`: one notice with its `error` text (none without one)."""
+    notice = provider_error_notice(result.get("error")) if result.get("status") != "SUCCESS" else None
+    return [("activity", notice)] if notice else []
 
 
 __all__ = ["AgyStreamJsonAccumulator"]

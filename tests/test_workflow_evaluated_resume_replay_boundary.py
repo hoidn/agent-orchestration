@@ -16,6 +16,7 @@ from tests.test_workflow_evaluated_resume_retry import (
     _start_and_kill,
 )
 from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import kill_processes_under
 
 
 def _create_two_command_run(tmp_path: Path) -> Path:
@@ -198,6 +199,7 @@ def _start_pending_yes_branch(tmp_path: Path) -> Path:
             assert process.poll() is None
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate(timeout=5)
+            assert kill_processes_under(tmp_path) == []     # each command runs in its own process group
             break
         if process.poll() is not None:
             stdout, stderr = process.communicate()

@@ -41,6 +41,7 @@ def materialize_pending_parametric_specialization(
         base_procedure,
         type_bindings=request.type_bindings,
         proc_ref_bindings=request.proc_ref_bindings,
+        prompt_bindings=request.prompt_bindings,
         shared_union_field_capabilities=request.shared_union_field_capabilities,
         remaining_params=request.remaining_params,
         workflow_path=Path(base_procedure.definition.span.start.path),

@@ -12,7 +12,6 @@ this change.
 
 from __future__ import annotations
 
-from dataclasses import is_dataclass
 import json
 from pathlib import Path
 import re
@@ -22,7 +21,6 @@ import pytest
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from orchestrator.workflow_lisp.prompt_values import binder_field_kind, binder_names
 from tests.workflow_lisp_closed_program_helpers import build_outcome
 
 SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -136,7 +134,6 @@ VALUE_POSITIONS = {
     "a match value": (f"(let* ((p (match (variant V A :k 1) ((A a) {ASK}) ((B b) {ASK})))) n)",
                       ("(defunion V (A (k Int)) (B (j Int)))",)),
     "a procedure result": ("(f n)", (f"(defproc f ((k Int)) -> Int {ASK})",)),
-    "a procedure argument": (f"(take {ASK} n)", (TAKE,)),
     "a defun argument": (f"(g {ASK})", ("(defun g ((x Int)) -> Int x)",)),
     "a defun body": ("(g n)", (f"(defun g ((x Int)) -> Int (let* ((p {ASK})) x))",)),
     "a workflow input": (f"(call inner :x {ASK})", ("(defworkflow inner ((x Int)) -> Int x)",)),
@@ -191,7 +188,6 @@ PROVIDER_VALUES = {
     "a record field": ("(let* ((h (record H :p providers.a))) n)", ("(defrecord H (p Provider))",)),
     "an if value": ("(let* ((p (if (> n 0) providers.a providers.b))) n)", ()),
     "a procedure result": ("(let* ((p (f))) n)", ("(defproc f () -> Provider providers.a)",)),
-    "a procedure argument": ("(f providers.a)", ("(defproc f ((w Provider)) -> Int 1)",)),
 }
 
 
@@ -252,75 +248,12 @@ def test_a_defect_on_a_binder_named_like_a_provider_is_not_refused_as_a_provider
     assert len(codes) <= 1 and "prompt_value_escape" not in codes
 
 
-# Each kind of binder the language has, written `held` (no other declaration of that name): the scan behind
-# `refuse_provider_value` must hold the name lowering would look it up by.
-BINDER_KINDS = {
-    "a let* binding": ("(let* ((held 1)) held)", (), "held"),
-    "a defproc parameter": ("(f n)", ("(defproc f ((held Int)) -> Int held)",), "held"),
-    "a workflow input": ("n", ("(defworkflow w ((held Int)) -> Int held)",), "held"),
-    "a loop binder": ("(loop/recur :max 1 :state n :on-exhausted 0 (fn (held) (done held)))", (), "held"),
-    "a loop state binder": ("(loop/recur ((held 0)) :max 1 :on-exhausted n (done held))", (), "held"),
-    "a map binder": ("(list/length (list/map ((held (list 1 2))) held))", (), "held"),
-    "a match arm binder": ("(match (variant V A :k 1) ((A held) held.k) ((B b) b.j))",
-                           ("(defunion V (A (k Int)) (B (j Int)))",), "held"),
-    "a let-proc local": ("(let-proc ((held ((k Int)) -> Int k)) (held n))", (), "held"),
-    "a let-proc parameter": ("(let-proc ((h ((held Int)) -> Int held)) (h n))", (), "held"),
-    # A macro's binder is hygienic and a defun's parameter is renamed when the call is expanded at typecheck:
-    # lowering can look either up only by the generated name, which the scan holds.
-    "a macro-introduced binder": ("(mk n)", ("(defmacro mk (x) (let* ((held x)) held))",), r"%macro__mk__\w+__held"),
-    "a defun parameter": ("(g n)", ("(defun g ((held Int)) -> Int held)",), r"__pure_function_param_\w+"),
-}
+def test_provider_used_as_a_value_beside_an_unreached_parameter_named_like_it_refuses(tmp_path):
+    """Review of P1 (2026-11-29): the refusal reads what typecheck resolved the name to, not every binder of the
+    program, so a parameter spelled like the extern in a definition the entry does not reach changes nothing."""
+    body, definitions = "(let* ((p providers.a)) n)", ("(defproc z ((providers.a Int)) -> Int 1)",)
 
-
-@pytest.mark.parametrize("kind", sorted(BINDER_KINDS))
-def test_the_binder_scan_holds_each_kind_of_binder(tmp_path, kind):
-    body, definitions, held = BINDER_KINDS[kind]
-
-    assert any(re.fullmatch(held, name) for name in binder_names(build(tmp_path, body, *definitions).typed_program))
-
-
-def test_the_binder_scan_does_not_hold_a_field_or_a_string(tmp_path):
-    """The control: `held` as a record field, a field name given a value and a string is no binder."""
-    typed = build(tmp_path, '(let* ((r (record R :held "held"))) n)', "(defrecord R (held String))").typed_program
-
-    assert "held" not in binder_names(typed)
-
-
-def _expression_classes() -> set[type]:
-    from orchestrator.workflow_lisp import expressions
-
-    return {each for each in vars(expressions).values()
-            if isinstance(each, type) and is_dataclass(each) and each.__module__ == expressions.__name__}
-
-
-# Every dataclass of the expression module, by the field in which it declares a lexical name, or None.
-DECLARES = {
-    "LetStarExpr": "bindings", "ListMapExpr": "binder_name", "ListMapEffectExpr": "binder_name",
-    "LoopRecurExpr": "binding_name", "LoopBodyFnExpr": "binding_name", "MatchArm": "binding_name",
-    "LetProcBinding": "local_name", "LiveProviderBinding": "name", "LiveProviderPeerBinding": "name",
-    **dict.fromkeys((
-        "AgentExpr", "BindProcBinding", "BindProcExpr", "CallExpr", "CommandResultExpr", "CompilerListNonemptyHeadExpr",
-        "CondClause", "CondExpr", "ContinueExpr", "DoneExpr", "EnumMemberExpr", "FieldAccessExpr", "FunctionCallExpr",
-        "GeneratedRelpathSeedExpr", "IfExpr", "LetProcExpr", "ListExpr", "LiteralExpr", "LoopStateField",
-        "LoopStateSeedExpr", "LoopStateUpdateExpr", "MatchExpr", "NameExpr", "PathJoinUnderExpr", "PhaseTargetExpr",
-        "ProcRefLiteralExpr", "ProcedureCallExpr", "PromptDependencySpec", "ProviderBundlePathExpr",
-        "ProviderResultExpr", "PureOpExpr", "RecordExpr", "RecordUpdateExpr", "RequestInputExpr", "RunRefBundleProgram",
-        "RunRefConfinedPolicy", "RunRefExpr", "RunRefPathProgram", "RunRefRevisionSource", "RunRefSource",
-        "RunRefWorkflowProgram", "SessionArtifactSpec", "UnionVariantExpr", "UnionVariantTagExpr",
-        "WithLiveProviderPeersExpr", "WithLiveProvidersExpr", "WithPhaseExpr", "WorkflowRefLiteralExpr")),
-}
-
-
-def test_every_expression_class_is_classified_for_the_binder_scan():
-    """A new expression class fails here until it is entered in `DECLARES`, with the field that declares a name."""
-    assert {each.__name__ for each in _expression_classes()} == set(DECLARES)
-
-
-@pytest.mark.parametrize("name", sorted(name for name, field_name in DECLARES.items() if field_name))
-def test_the_binder_scan_reads_each_declaring_field(name):
-    (cls,) = [each for each in _expression_classes() if each.__name__ == name]
-
-    assert binder_field_kind(cls, DECLARES[name]) is not None
+    assert outcome(tmp_path, body, *definitions) == ("refused", "prompt_value_escape")
 
 
 SHADOWS_PROVIDER = {
@@ -478,3 +411,270 @@ def test_partial_application_and_proc_ref_of_a_prompt_stay_refused(tmp_path, cas
     body, result, code = STAYS_REFUSED[case]
 
     assert outcome(tmp_path, body, result=result) == ("refused", code)
+
+
+# ---------------------------------------------------------------------------------------------
+# Pins for Task P2 (review of P1, 2026-11-29). A phased call and a `request-input` question take a prompt
+# application written in place (design §4.1, "Unchanged"): a `Prompt[T]` parameter there refuses, whether the
+# procedure is reached or not and whether a call passes it a prompt value.
+
+PHASED = ("(defproc ph ((p Prompt[Pair])) -> Pair\n"
+          "    (provider-result providers.a :prompt p :delivery :phased :timeout-sec 60))")
+QUESTION = "(defproc qu ((p Prompt[Pair])) -> Int (let* ((r (request-input p :returns String))) 1))"
+IN_PLACE_ONLY = {
+    "a phased call, unreached": ("n", PHASED, "provider_phased_delivery_policy_invalid"),
+    "a phased call, passed a prompt value": ('(let* ((r (ph (ask :q "x")))) r.a)', PHASED,
+                                             "provider_phased_delivery_policy_invalid"),
+    "a request-input question, unreached": ("n", QUESTION, "prompt_value_escape"),
+    "a request-input question, passed a prompt value": ('(qu (ask :q "x"))', QUESTION, "prompt_value_escape"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(IN_PLACE_ONLY))
+def test_prompt_parameter_where_only_an_application_in_place_is_taken_refuses(tmp_path, case):
+    body, definition, code = IN_PLACE_ONLY[case]
+
+    assert outcome(tmp_path, body, definition) == ("refused", code)
+
+
+@pytest.mark.parametrize("body", ["n", '(qu (ask :q "x"))'])
+def test_prompt_parameter_as_a_question_is_refused_at_the_name(tmp_path, body):
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, body, QUESTION)
+    (diagnostic,) = stopped.value.diagnostics
+    lines = (tmp_path / "m.orc").read_text().splitlines()
+    (line,) = [number for number, text in enumerate(lines, 1) if "(request-input p " in text]
+    column = lines[line - 1].index("(request-input p ") + len("(request-input ") + 1
+
+    assert (diagnostic.span.start.line, diagnostic.span.start.column) == (line, column)
+
+
+PICK = ("(defunion V (A (k Int)) (B (j Int)))", "(defproc pick ((p Prompt[Pair])) -> V (variant V A :k 1))")
+
+
+def test_prompt_value_passed_in_a_match_subject_builds(tmp_path):
+    """P1 refused it (`prompt_value_escape`), as every prompt argument; P2 makes the call legal, and the subject
+    lowers as the specialization's call."""
+    body = '(match (pick (ask :q "x")) ((A a) a.k) ((B b) b.j))'
+
+    assert outcome(tmp_path, body, *PICK)[0] == "builds"
+
+
+# ---------------------------------------------------------------------------------------------
+# Task P2: `Prompt[T]` and `Provider` parameters are compile-time parameters (design §4.2). A call of a procedure
+# with such parameters builds one checked procedure per wrapper, type arguments, prompt declaration and provider
+# extern, in the wrapper's module; its parameters are the wrapper's value parameters and one per fill.
+
+WRAP = ("(defproc wrap :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T\n"
+        "    (provider-result who :model model :prompt prompt))")
+TELL = '(defprompt tell (:fills (q :text) (r :text)) -> Pair "Tell {q} and {r}.")'
+
+
+def wrapped(prompt: str, provider: str = "providers.a") -> str:
+    return f"(lib.wrap {provider} model {prompt})"
+
+
+def specializations(built, module: str = "lib") -> dict[str, list]:
+    """The checked procedures of `module`, by declared name: their parameter names."""
+    definitions = built.program.tree["definitions"].values()
+    return {each["key"][2]: [name for name, _type in each["params"]]
+            for each in definitions if each["key"][:2] == [module, "procedure"]}
+
+
+def test_wrapper_called_with_three_prompts_builds_three_specializations(tmp_path):
+    jot, tell = wrapped('(jot :q "y")'), wrapped('(tell :q model :r "z")')
+    body = f"(let* ((a {wrapped(ASK)}) (b {jot}) (c {tell})) (+ a.a c.a))"
+    built = build(tmp_path, body, TELL, lib=WRAP)
+
+    assert sorted(len(params) for params in specializations(built).values()) == [2, 2, 3]
+    assert {params[0] for params in specializations(built).values()} == {"model"}
+
+
+def test_two_prompts_with_equal_slots_get_two_specializations(tmp_path):
+    twin, TWIN = '(defprompt twin (:fills (q :text)) -> Pair "Twin {q}.")', '(twin :q "x")'
+    body = f"(let* ((a {wrapped(ASK)}) (b {wrapped(TWIN)})) (+ a.a b.a))"
+
+    assert len(specializations(build(tmp_path, body, twin, lib=WRAP))) == 2
+
+
+def test_one_prompt_asked_of_two_externs_gets_two_specializations(tmp_path):
+    body = f"(let* ((a {wrapped(ASK)}) (b {wrapped(ASK, 'providers.b')})) (+ a.a b.a))"
+
+    assert len(specializations(build(tmp_path, body, lib=WRAP))) == 2
+
+
+def test_specialization_name_carries_the_prompt_and_the_extern(tmp_path):
+    body = f"(let* ((a {wrapped(ASK)}) (b {wrapped(ASK, 'providers.b')})) (+ a.a b.a))"
+
+    assert set(specializations(build(tmp_path, body, lib=WRAP))) == {
+        "wrap<m::ask@providers.a>", "wrap<m::ask@providers.b>"}
+
+
+def _performs(built) -> list[dict]:
+    """The provider nodes of the checked program, wherever they stand."""
+    found, stack = [], [built.program.tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            found += [node] if node.get("class") == "provider" else []
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def test_wrapper_imported_from_another_module_holds_the_callers_prompt(tmp_path):
+    """The specialization is the wrapper module's definition; its provider node holds the template and the
+    provider of the call written in place in the caller's module."""
+    (tmp_path / "wrapped").mkdir()
+    (tmp_path / "in-place").mkdir()
+    through = _performs(build(tmp_path / "wrapped", wrapped(ASK), result="Pair", lib=WRAP))
+    in_place = _performs(build(tmp_path / "in-place", CALL.format(ASK), result="Pair"))
+
+    assert [(each["prompt"]["template"], each["provider"]) for each in through] == [
+        (each["prompt"]["template"], each["provider"]) for each in in_place]
+
+
+OUTER = ("(defproc outer :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T\n"
+         "    (wrap who model prompt))")
+
+
+def test_prompt_parameter_forwarded_to_another_wrapper(tmp_path):
+    built = build(tmp_path, f"(lib.outer providers.a model {ASK})", result="Pair", lib=f"{WRAP}\n  {OUTER}")
+
+    assert set(specializations(built)) == {"outer<m::ask@providers.a>", "wrap<m::ask@providers.a>"}
+
+
+ASK_PAIR = ("(defproc ask-pair ((who Provider) (model String) (prompt Prompt[Pair])) -> Pair\n"
+            "    (provider-result who :model model :prompt prompt))")
+
+
+def test_non_generic_wrapper_with_a_prompt_parameter(tmp_path):
+    body = f"(let* ((a (ask-pair providers.a model {ASK})) (b (ask-pair providers.b model {ASK}))) (+ a.a b.a))"
+
+    assert set(specializations(build(tmp_path, body, ASK_PAIR), module="m")) == {
+        "ask-pair<m::ask@providers.a>", "ask-pair<m::ask@providers.b>"}
+
+
+NOT_A_PROVIDER = {
+    "a String": wrapped(ASK, '"providers.a"'),
+    "a let* alias": f"(let* ((p providers.a)) {wrapped(ASK, 'p')})",
+    "an if": wrapped(ASK, "(if (> n 0) providers.a providers.b)"),
+}
+
+
+@pytest.mark.parametrize("argument", sorted(NOT_A_PROVIDER))
+def test_provider_argument_is_an_extern_name_or_a_forwarded_parameter(tmp_path, argument):
+    assert outcome(tmp_path, NOT_A_PROVIDER[argument], result="Pair", lib=WRAP) == ("refused", "prompt_value_escape")
+
+
+def test_provider_parameter_used_as_a_value_in_a_called_wrapper_refuses(tmp_path):
+    keeps = "(defproc keeps ((who Provider) (p Prompt[Pair])) -> Pair (let* ((w who)) (provider-result who :prompt p)))"
+
+    assert outcome(tmp_path, f"(keeps providers.a {ASK})", keeps, result="Pair") == ("refused", "prompt_value_escape")
+
+
+def test_wrapper_with_two_prompt_parameters_names_both_in_parameter_order(tmp_path):
+    two = ("(defproc two ((who Provider) (p Prompt[Pair]) (q Prompt[Note])) -> Pair\n"
+           "    (let* ((n (provider-result who :prompt q))) (provider-result who :prompt p)))")
+    built = build(tmp_path, f"(two providers.a {ASK} (jot :q model))", two, result="Pair")
+
+    assert set(specializations(built, module="m")) == {"two<m::ask,m::jot@providers.a>"}
+
+
+# ---------------------------------------------------------------------------------------------
+# Review of P2 (2026-11-29).
+
+V_UNION, V_PROMPT = "(defunion V (A (k Int)) (B (j Int)))", '(defprompt pv (:fills (q :text)) -> V "V {q}.")'
+MATCHES_ITS_CALL = {
+    "a Prompt parameter": ('(wm (pv :q "x") model)', "(defproc wm ((p Prompt[V]) (model String)) -> Int\n"
+                           "    (match (provider-result providers.a :model model :prompt p) ((A a) a.k) ((B b) b.j)))"),
+    "a Provider and a Prompt parameter": (
+        '(wm providers.b model (pv :q "x"))', "(defproc wm ((w Provider) (model String) (p Prompt[V])) -> Int\n"
+        "    (match (provider-result w :model model :prompt p) ((A a) a.k) ((B b) b.j)))"),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(MATCHES_ITS_CALL))
+def test_wrapper_that_matches_on_its_own_provider_call_builds(tmp_path, shape):
+    body, wrapper = MATCHES_ITS_CALL[shape]
+
+    assert outcome(tmp_path, body, V_UNION, V_PROMPT, wrapper)[0] == "builds"
+
+
+WRAP_KEEPS = "(defproc wrapx ((w Provider)) -> Int (let* ((x w)) 1))"
+WRAP_TAKES = "(defproc wrap2 ((w Provider) (k Int)) -> Int k)"
+# Ruling 3 of the coordinator: what the base `d81f36da` builds keeps building; a provider used as a value is
+# refused by the lowering, in code the entry reaches. Each case: its definitions and the call, reached by `run`
+# or written in a procedure `u` that nothing calls.
+PROVIDER_VALUE_THROUGH_A_CALL = {
+    "a Provider parameter used as a value": ((WRAP_KEEPS,), "(wrapx providers.a)"),
+    "an if as a Provider argument": ((WRAP_TAKES,), "(wrap2 (if (> k 0) providers.a providers.b) 1)"),
+    "a let* alias as a Provider argument": ((WRAP_TAKES,), "(let* ((p providers.a)) (wrap2 p 1))"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PROVIDER_VALUE_THROUGH_A_CALL))
+def test_provider_value_through_a_call_builds_where_unreached(tmp_path, case):
+    """Recorded by the base build: the definitions the entry does not reach leave the program as without them."""
+    definitions, call = PROVIDER_VALUE_THROUGH_A_CALL[case]
+
+    assert outcome(tmp_path, "n", *definitions, f"(defproc u ((k Int)) -> Int {call})") == (
+        "builds", UNREACHED_PROVIDER)
+
+
+@pytest.mark.parametrize("case", sorted(PROVIDER_VALUE_THROUGH_A_CALL))
+def test_provider_value_through_a_call_refuses_where_reached(tmp_path, case):
+    definitions, call = PROVIDER_VALUE_THROUGH_A_CALL[case]
+
+    assert outcome(tmp_path, "(u n)", *definitions, f"(defproc u ((k Int)) -> Int {call})") == (
+        "refused", "prompt_value_escape")
+
+
+AUTHORED_SUBJECT = {
+    "a let*": "(match (let* ((p providers.a)) (variant V A :k 1)) ((A a) a.k) ((B b) b.j))",
+    "a let* under an if": ("(match (if (> n 0) (let* ((p providers.a)) (variant V A :k 1)) (variant V B :j 2))"
+                           " ((A a) a.k) ((B b) b.j))"),
+}
+
+
+@pytest.mark.parametrize("subject", sorted(AUTHORED_SUBJECT))
+def test_provider_bound_in_a_match_subject_refuses(tmp_path, subject):
+    """`prompt_value_escape` on the base `d81f36da`; the subject is lowered as written."""
+    assert outcome(tmp_path, AUTHORED_SUBJECT[subject], V_UNION) == ("refused", "prompt_value_escape")
+
+
+def test_effect_ceiling_refusal_through_a_wrapper_names_the_specialization_as_declared(tmp_path):
+    wrapper = ("(defproc wrap ((who Provider) (model String) (prompt Prompt[Pair])) -> Pair :effects ()\n"
+               "    (provider-result who :model model :prompt prompt))")
+    message = refusal(tmp_path, f"(wrap providers.a model {ASK})", wrapper, result="Pair")
+
+    assert ("`m::wrap<m::ask@providers.a>`" in message, "%" in message) == (True, False)
+
+
+# Carried to P3 by the reviews of P2: a diagnostic names a specialization as declared, never by its internal name.
+NAMES_THE_SPECIALIZATION = {
+    "proc_lowering_cycle": (f"(rw providers.a {ASK} model)", "Pair",
+                            "(defproc rw ((w Provider) (p Prompt[Pair]) (model String)) -> Pair (rw w p model))"),
+}
+# `procedure_return_type_invalid` named the specialization by its internal name when an authored parameter was
+# spelled like a fill parameter (the fill's `String` was read for the authored `Int`). The review of P3 (finding
+# 3) made those names unwritable, so the program builds; the message keeps `shown_name` for any other route.
+SPELLED_LIKE_A_FILL = ("(defproc w2 ((who Provider) (p Prompt[Pair]) (%prompt__1__0 Int)) -> Int\n"
+                       "    (let* ((r (provider-result who :prompt p))) %prompt__1__0))")
+
+
+def test_an_authored_parameter_spelled_like_a_fill_parameter_is_its_own(tmp_path):
+    assert outcome(tmp_path, f"(w2 providers.a {ASK} 1)", SPELLED_LIKE_A_FILL)[0] == "builds"
+
+
+@pytest.mark.parametrize("code", sorted(NAMES_THE_SPECIALIZATION))
+def test_diagnostic_names_a_specialization_as_declared(tmp_path, code):
+    body, result, definition = NAMES_THE_SPECIALIZATION[code]
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, body, definition, result=result)
+    (diagnostic,) = stopped.value.diagnostics
+    declared = re.search(r"`m::\w+<m::ask@providers\.a>`", diagnostic.message)
+
+    assert (diagnostic.code, declared is not None, "%" in diagnostic.message) == (code, True, False), (
+        diagnostic.message)

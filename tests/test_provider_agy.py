@@ -62,8 +62,8 @@ def test_codec_binds_the_conversation_and_joins_the_reply_across_chunks():
 
 def test_codec_reports_each_tool_start_and_completion_once():
     _, _, _, activity = _decode(_fixture("tools"))
-    assert activity == ["Tool started: write_file", "Tool completed: write_file",
-                        "Tool started: run_command", "Tool completed: run_command"]
+    assert activity == ["Tool started: write_file — /work/ws/note.txt", "Tool completed: write_file",
+                        "Tool started: run_command — cat note.txt", "Tool completed: run_command"]
 
 
 def test_codec_resume_matches_the_requested_conversation():
@@ -134,12 +134,13 @@ STREAM = ["--output-format", "stream-json"]
 
 
 @pytest.mark.parametrize(("name", "session", "middle"), [
-    ("agy", None, FLAGS),
+    ("agy_plain", None, FLAGS),
+    ("agy", None, FLAGS + STREAM),          # a built-in name launches its metered twin (design M1)
     ("agy_metered", None, FLAGS + STREAM),
     ("agy", FRESH, FLAGS + STREAM),
     ("agy", RESUME, FLAGS + STREAM + ["--conversation", CONVERSATION]),
     ("agy_metered", RESUME, FLAGS + STREAM + ["--conversation", CONVERSATION]),
-], ids=["plain", "metered", "fresh", "resume", "metered-resume"])
+], ids=["plain", "default", "metered", "fresh", "resume", "metered-resume"])
 @pytest.mark.parametrize(("policy", "model", "effort"), [
     (None, "gemini-3.8-flash", "low"), ({"model": "gemini-x", "effort": "high"}, "gemini-x", "high")],
     ids=["defaults", "policy"])

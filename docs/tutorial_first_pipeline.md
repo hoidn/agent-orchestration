@@ -152,7 +152,7 @@ failed  workflow:grow::run / loop:pads[1] / else / padded  attempt 1  [command_e
         |              ~~~~^^^^^^^^^^^^^^
         | FileNotFoundError: [Errno 2] No such file or directory: 'filler.txt'
 [command_exit_nonzero] evaluated command failed with exit code 1
-resume  orchestrator resume 20261112T060138Z-bq9zwh
+resume  cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh
 ```
 
 A **run** is one execution, recorded under `.orchestrate/runs/<run id>`. The
@@ -163,7 +163,8 @@ step's result is recorded, and the run never runs it again. Here the count of
 round 1 committed and the pad failed. The `failed` block names the error code,
 the file that holds the step's error output and its last lines: `filler.txt`
 does not exist. The `resume` line is the command that continues this run;
-the command exits 1.
+it starts with `cd` into the workspace so that it works from any directory,
+and from `first-pipeline` the part after `&&` is enough. The command exits 1.
 
 ## Fix the cause and resume
 
@@ -265,10 +266,10 @@ if accepted, this run cancels from the changed step, as invalidate does:
   runs first: workflow:grow::run / loop:pads[1] / else / padded
   files that cancelled steps wrote in the workspace are not rolled back
 to accept this plan:
-    orchestrator resume 20261112T060138Z-bq9zwh --accept-changes=plan-2cadffd4-610b7111-1cc50b4d-6373171f
+    cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh --accept-changes=plan-2cadffd4-610b7111-1cc50b4d-6373171f
 to run this step and every later one again (workspace files are not rolled back):
-    orchestrator invalidate 20261112T060138Z-bq9zwh 'workflow:grow::run / loop:pads[1] / else / padded'
-    orchestrator resume 20261112T060138Z-bq9zwh
+    cd /home/you/first-pipeline && orchestrator invalidate 20261112T060138Z-bq9zwh 'workflow:grow::run / loop:pads[1] / else / padded'
+    cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh
 ```
 
 The lines from `if accepted` on are the plan: which committed steps are
@@ -313,25 +314,29 @@ runs added.
 
 Not part of the pipeline above: this needs a provider command line tool (here
 `claude`) installed and signed in, and it spends model calls. A provider step
-names a provider, a prompt and the result type; the runtime tells the model
-where and in what shape to write the result.
+names a provider and a prompt; the prompt, written in the same file, declares
+its inputs and its result type, and the runtime tells the model where and in
+what shape to write the result.
 
 ```lisp
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule summary)
   (export run)
   (defrecord Summary (title String) (sentences Int))
+  (defprompt summarize (:fills (text :text)) -> Summary
+    "Give this text a title and count its sentences: {text}")
   (defworkflow run ((text String)) -> Summary
-    (provider-result providers.writer :prompt prompts.summarize
-      :inputs (text) :model "claude-haiku-5-5" :effort "low" :returns Summary)))
+    (provider-result providers.writer :model "claude-haiku-5-5" :effort "low"
+      :prompt (summarize :text text))))
 ```
 
 Save it as `summary.orc` in a new directory, with `providers.json` holding
 `{"providers.writer": "claude_unrestricted_workspace"}` (a profile that runs
-`claude -p` in that directory without permission prompts), `prompts.json`
-holding `{"prompts.summarize": "summarize.md"}`, and the prompt in
-`summarize.md`. Run it with
-`orchestrator run summary.orc --input text="One. Two."`.
+`claude -p` in that directory without permission prompts). Run it with
+`orchestrator run summary.orc --input text="One. Two."`; add `--dry-run` to
+check the program and its bindings without a call. The drafting guide's
+[one-file style](lisp_workflow_drafting_guide.md#default-style-one-file) says
+when a prompt belongs in a file of its own instead.
 
 ## Next
 

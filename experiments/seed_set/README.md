@@ -8,7 +8,9 @@ machine and are not copyable examples.
 
 **Spend before the restarted calibration: 46 calls, priced USD 5.37 settled** (three smokes, the ladder probe, and the
 calibration's first stage under the earlier 1,200 s limit, whose 20 runs are superseded). The calibration restarted on
-2026-11-26 under a 2,400 s call limit; the plan's ledger has its spend rows and every stage's result. The smoke and the calibration tranches, and a smoke repeated on the owner's word after an apparatus failure,
+2026-11-26 under a 2,400 s call limit and ended in a stop the same day: no judge passed its gate, so there is no
+quality figure, and no seed evaluation can start on this ledger; the plan's ledger has its spend rows and every
+stage's result, and the [proposal](../../docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md) sets out what could follow. The smoke and the calibration tranches, and a smoke repeated on the owner's word after an apparatus failure,
 are the only authorized spend (`AGENTS.md`, "Experiment rules"); the seed evaluation needs a new owner approval. Every call uses the owner's subscription.
 
 ## Where to read

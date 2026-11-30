@@ -25,6 +25,7 @@ import sys
 
 import pytest
 from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import kill_processes_under
 
 REPO = Path(__file__).resolve().parents[1]
 TUTORIAL = REPO / "docs" / "tutorial_first_pipeline.md"
@@ -110,9 +111,10 @@ def identities(stderr: str, word: str) -> set[str]:
 
 
 def printed_commands(stderr: str) -> list[str]:
-    """The commands a step printed: its `resume` line, or the indented commands of its recovery lines."""
-    return rows(stderr, "resume") + [line.strip() for line in stderr.splitlines()
-                                     if line.startswith("    orchestrator ")]
+    """The commands a step printed (its `resume` line, or the indented commands of its recovery lines), each
+    without its leading `cd <workspace> && `, as the tutorial runs them from the workspace."""
+    printed = rows(stderr, "resume") + [line.strip() for line in stderr.splitlines() if line.startswith("    cd ")]
+    return [command.split(" && ", 1)[1] for command in printed]
 
 
 @dataclass
@@ -266,6 +268,7 @@ def test_killed_step_with_an_edited_script_refuses_until_accepted(installed: dic
         time.sleep(0.05)
     os.killpg(process.pid, signal.SIGKILL)
     process.wait(timeout=TIMEOUT)
+    assert kill_processes_under(workspace) == []     # each command runs in its own process group
     fix_s3(workspace)
     (run_root,) = (workspace / ".orchestrate" / "runs").iterdir()
 

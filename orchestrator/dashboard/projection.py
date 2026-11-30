@@ -8,12 +8,13 @@ unreadable candidate (read or parse error), or a retired run (no evaluated autho
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
 from orchestrator.dashboard.attempt_files import attempt_file_refs
 from orchestrator.dashboard.cursor import ExecutionCursorProjector
-from orchestrator.dashboard.files import FileReferenceResolver
+from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import (
     DashboardIndexRow,
     DashboardRunDetail,
@@ -21,7 +22,7 @@ from orchestrator.dashboard.models import (
     RunRecord,
 )
 from orchestrator.workflow.evaluated.authority import PROFILE
-from orchestrator.workflow.evaluated.views import retired_run_refusal
+from orchestrator.workflow.evaluated.views import IN_FLIGHT, effect_label, retired_run_refusal, row_time
 
 
 class RunProjector:
@@ -44,15 +45,15 @@ class RunProjector:
         return DashboardRunDetail(row=self._row(run, "unreadable", f"{failure}: {reason}", warnings),
                                   warnings=warnings)
 
-    def project_index(self, runs: list[RunRecord]) -> list[DashboardIndexRow]:
-        return [self.project_detail(run, attempt_files=False).row for run in runs]
-
     def _project_evaluated_detail(self, run: RunRecord, attempt_files: bool) -> DashboardRunDetail:
         state = dict(run.state)
         resolver = FileReferenceResolver(run.workspace.root, run.run_root)
         warnings = list(run.warnings)
         steps = [self._evaluated_step(identity, payload, resolver, warnings, attempt_files)
                  for identity, payload in state["steps"].items()]
+        if state["status"] == "interrupted":    # its process is gone: no row is still running, no time still runs
+            steps = [replace(step, status="interrupted", time_text="") if step.status in IN_FLIGHT else step
+                     for step in steps]
         cursor = self.cursor_projector.project(state)
         row = DashboardIndexRow(
             workspace_id=run.workspace.id, workspace_label=run.workspace.label,
@@ -68,7 +69,10 @@ class RunProjector:
             workflow_outputs=state["workflow_outputs"], error=state["error"], state=state, warnings=warnings)
 
     def _evaluated_step(self, identity, payload, resolver, warnings, attempt_files):
+        call = payload.get("call", {})
         return DashboardStep(ref=identity, name=identity, step_id=identity,
+            label=effect_label(payload), time_text=row_time(payload, self.now), source=call.get("source"),
+            produced=_produced_refs(call.get("files", ()), resolver, warnings) if attempt_files else [],
             kind=payload["effect_class"], status=payload["status"],
             duration_ms=payload.get("duration_ms"), error=payload.get("error"),
             outcome=payload.get("host_settlement"),
@@ -100,7 +104,10 @@ class RunProjector:
         return ""
 
     def _elapsed_seconds(self, state: Mapping[str, Any]) -> Optional[float]:
-        """From `started_at` to `updated_at` (the last memo record), or to now while the run is running."""
+        """From `started_at` to `updated_at` (the last memo record), or to now while the run is running; None for an
+        interrupted run, whose last record says nothing about when its process ended."""
+        if state.get("status") == "interrupted":
+            return None
         start = self._parse_datetime(state.get("started_at"))
         end = self.now if state.get("status") == "running" else self._parse_datetime(state.get("updated_at"))
         if start is None or end is None:
@@ -117,3 +124,14 @@ class RunProjector:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc)
+
+
+def _produced_refs(paths, resolver, warnings: list[str]) -> list:
+    """R5: workspace-route references of a row's produced files; a path outside the roots is a page warning."""
+    references = []
+    for path in paths:
+        try:
+            references.append(resolver.from_any(path, label=path))
+        except UnsafePathError as exc:
+            warnings.append(f"unsafe produced file {path}: {exc}")
+    return references

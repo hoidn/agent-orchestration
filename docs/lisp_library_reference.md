@@ -15,6 +15,7 @@ historical data and cannot be imported or analyzed by the current frontend.
 
 | Task | Entry | Kind | Current availability |
 | --- | --- | --- | --- |
+| Bind a provider, model, effort and timeout once and call it with prompts | [Roles with `std/ask`](#roles-with-stdask) | Library API | Target 2.40; [`ask_roles.orc`](../workflows/examples/ask_roles.orc) run with stand-in providers only |
 | Ask for a durable typed decision | [Host replies with `std/host`](#host-replies-with-stdhost) | Generic union plus evaluated effect | Target 2.40 serial requests; external settlement and ordinary resume |
 | Generate independent code changes, then choose one | [Generate candidates and select](#generate-candidates-and-select) | Example workflow | Frozen 2.35 source, which this release refuses (see the section); serial, bounded, manually prepared clones |
 | Review and revise one typed candidate | [Review and revise with `std/improve`](#review-and-revise-with-stdimprove) | Library API | local-hook API at 2.40, with a maintained 2.40 caller |
@@ -640,6 +641,59 @@ preceding generation/selection example for manually prepared code workspaces, or
 the [confined command-only recipe](lisp_workflow_drafting_guide.md#confined-workflow-children-target-238-command-only)
 for runtime-owned command workspaces. Confined providers and the complete
 generation/selection migration remain pending qualification.
+
+## Roles with `std/ask`
+
+**Kind:** library API imported from `std/ask`
+(`orchestrator/workflow_lisp/stdlib_modules/std/ask.orc`).
+
+```lisp
+(defproc ask :forall (T)
+  ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+  (provider-result who :model model :effort effort :timeout-sec timeout :prompt prompt))
+```
+
+A role is `ask` with its first four parameters bound, once per role, in a
+`let*`; each call passes a prompt applied in place and returns that prompt's
+result type:
+
+```lisp
+(import std/ask :only (ask))
+...
+(let* ((coder (bind-proc (proc-ref ask) :who providers.claude :model "claude-sonnet-5-5"
+                :effort "medium" :timeout 1800))
+       (change (coder (do-step :task task :step step))))
+  ...)
+```
+
+- **Inputs:** `who`, a provider extern's name or a `Provider` parameter;
+  `model` and `effort`, `String` values; `timeout`, an `Int` of at least 1
+  (a value below 1 refuses the call when it is reached,
+  `provider_timeout_nonpositive`); `prompt`, a `defprompt` application.
+- **Output:** the prompt's declared result, as for the call written in place.
+- **Identity:** each call has the identity of the call written in place
+  followed by the frame of `std/ask::ask<m::do-step@providers.claude>`;
+  renaming the prompt or binding another extern moves it, a new model, effort
+  or timeout does not. Usage, the spend cap and `resume` see the call written
+  in place.
+- **Limits:** all four options are bound; a role without one (the template's
+  default model, no timeout) is a generic wrapper of your own. A role is not
+  passed to a procedure, returned or stored, and no role crosses `call`, so a
+  workflow binds its own roles, with literal models or, when a model
+  changes per run, from its inputs. An agent turn is written in
+  place. `ask` makes composed calls from a fresh session: for
+  [two-turn delivery](lisp_workflow_drafting_guide.md#two-turn-contract-delivery)
+  or a [forked session](lisp_workflow_drafting_guide.md#provider-calls-from-an-existing-session)
+  bind the role from the wrapper those recipes show. A role bound outside a `let-proc` local and called inside it is
+  refused; bind it inside the local.
+
+The rules are the frontend specification's
+[§8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)
+(prompt values and `Provider` parameters) and
+[§7.8](design/workflow_lisp_frontend_specification.md#78-procedure-references)
+(a reference called where it is bound); the guide's
+[Roles recipe](lisp_workflow_drafting_guide.md#roles-bind-a-provider-once)
+shows a complete program.
 
 ## Host replies with `std/host`
 

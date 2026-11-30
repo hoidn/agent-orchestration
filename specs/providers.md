@@ -232,6 +232,10 @@ schema notation, not authored workflow files.
   - `provider_session` command selection changes only the provider command template. It preserves the applicable runtime-owned `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` binding on the prepared invocation; OMP JSON transport uses the parent-materialization exception above.
   - The v2.13 `managed_jobs` step modifier and its guard were removed on 2026-11-12 (local git tag `archive/old-ir-stack-2026-11-12`).
   - In argv mode, `${PROMPT}` is replaced by the composed prompt (see below).
+  - An argv-mode call's stdin is the null device, with or without `--quiet`: it never inherits the
+    orchestrator's stdin, so a launch whose stdin is an open pipe or a terminal cannot hold the call.
+    With `--quiet` the call runs exactly as it streams, minus the console copy: the bytes stored in
+    `stdout.txt` and `stderr.txt` and the result are the same.
   - In stdin mode, the composed prompt is piped to the child stdin; provider templates MUST NOT include `${PROMPT}`.
   - Provider prompt sources are distinct from workflow-boundary `inputs` / `outputs`, runtime dependencies (`depends_on`, `consumes`), and artifact storage / lineage (`artifacts`, `expected_outputs`, `output_bundle`, `publishes`).
   - Reusable-workflow prompt assets:
@@ -246,6 +250,16 @@ schema notation, not authored workflow files.
     mapping orders present keys as `model`, `effort`, `delivery`, then
     `materialization_attempts`; timeout remains the existing common
     `timeout_sec` field.
+  - The timeout operand of a composed call or an agent turn is an `Int`
+    literal of at least 1, or an effect-free `Int` name or field (a workflow
+    input, a `let*` name, a record field, a procedure or `bind-proc`
+    parameter); a phased call takes a literal only, since its deadline is read
+    before its inputs. A name or field is resolved with the step's input: a
+    value below 1 refuses the step before its `started` record with
+    `provider_timeout_nonpositive`, launches nothing and is never clamped. The
+    resolved value is part of the step's `policy` input, so a timeout that
+    differs between a run and its resume diverges the step as a changed model
+    does.
   - Model and effort are provider-bound. Delivery and materialization attempts
     are runtime-only call policy: they are not legal
     `call_policy_bindings`, are never merged into provider parameters, and
@@ -312,6 +326,13 @@ schema notation, not authored workflow files.
     call-policy bindings as `codex_unrestricted_workspace`, with defaults
     `model: gpt-5.5` and `reasoning_effort: high`. Call-policy values retain
     ordinary override precedence.
+  - Both declare `session_support` built from their own flags: metadata mode
+    `codex_exec_jsonl_stdout`, `turn_boundary_resume: false`, fresh command
+    `["codex", "exec", "--json", <the flags after "exec">]` and resume command
+    `["codex", "exec", "resume", "${SESSION_ID}", "-", "--json", <the same flags>]`,
+    where `-` is the prompt argument that reads stdin. Two-turn calls use them
+    ([Two-turn contract delivery](#two-turn-contract-delivery)); so can agent
+    turns, which have not run on these two templates against the real CLI.
   - `claude_unrestricted_workspace` has no defaults, uses stdin, binds
     `model -> model` and `effort -> effort`, and has exact command
     `["claude", "-p", "--model", "${model}", "--effort", "${effort}",
@@ -529,7 +550,7 @@ schema notation, not authored workflow files.
   - Read exactly one base prompt source:
     - `input_file` literally from WORKSPACE for workspace-owned or runtime-generated prompt material, or
     - `asset_file` literally from the directory containing the authored workflow file for bundled reusable-workflow assets.
-    - A declared source that is missing or cannot be read (a directory, no permission) fails the step before `started` with `input_file_read_failed` or `asset_file_read_failed`, naming the path; no provider is launched. An empty file is a valid, empty prompt source.
+    - A declared source that is missing or cannot be read (a directory, no permission) fails the step before `started` with `input_file_read_failed` or `asset_file_read_failed`, naming the path; no provider is launched. An empty file is a valid, empty prompt source. A plain `run` refuses an `asset_file` that a provider site uses and that is missing or not a file at launch, before any call, with `prompt_asset_missing` ([CLI, "Extern targets"](cli.md#evaluated-execution-target-235)); `asset_file_read_failed` applies to an asset that becomes unreadable after the launch (and on `resume`, which does not repeat the launch check).
     - A step committed while its prompt file was absent (possible only in runs recorded before this rule) is refused by `resume` with `effect_input_diverged` whether or not the file exists now; `invalidate` that step, create the file (an empty file is a valid prompt), then `resume`.
   - `asset_depends_on` source assets are injected in-memory as deterministic content blocks in declared order.
   - Apply workspace dependency injection in-memory if `depends_on.inject` is enabled (see `dependencies.md`).
@@ -923,16 +944,40 @@ schema notation, not authored workflow files.
 
 - Timeouts
   - When `timeout_sec` is set, the orchestrator enforces its deadline and
-    records exit code `124` and timeout context. Invocation-owned groups
-    receive graceful termination followed by hard-kill escalation after a
-    short grace period. Ordinary ungrouped invocations retain their existing
-    leader-only termination behavior.
-  - Ordinary `ProviderInvocation.terminate_process_tree` defaults to `False`.
-    Only an ordinary invocation explicitly setting it to `True` owns a new
-    session/process group. Controlled and session-enabled invocations retain
-    their existing explicit group-creation profiles. Sharing cleanup code does
-    not change these defaults, inherited terminal/signal behavior or stdin
-    delivery, and never authorizes signalling the caller's inherited group.
+    records exit code `124` and timeout context. The invocation's group
+    receives graceful termination followed by hard-kill escalation after a
+    short grace period.
+  - Every invocation owns a new session/process group: plain (streaming,
+    `--quiet` and observed), metered, session-enabled and controlled calls
+    alike. `ProviderInvocation.terminate_process_tree` is retained in the
+    prepared invocation's shape and no longer selects anything. Cleanup never
+    signals the caller's inherited group.
+  - A process group of its own is not reached by the terminal's SIGINT or
+    SIGHUP, so the run forwards them. While an evaluated run executes on the
+    process's main thread (`execute_pure_run`), the first SIGINT, SIGTERM or
+    SIGHUP latches cancellation on every running invocation, which ends its
+    group with graceful termination and then a hard kill after the short
+    grace, and raises in the run's main thread; an invocation the main thread
+    itself runs is ended by the executor's cleanup as the interrupt passes
+    through it. A second signal raises nothing: it hard-kills the remaining
+    invocations of other threads at once and lets that cleanup finish; a
+    third SIGKILLs every running invocation's group, the main thread's own
+    included, and exits the process at once (see [CLI](cli.md#diagnostics)). A
+    signal the process ignores (for example under `nohup`) stays ignored. A
+    caller in the same process, an in-process `main()` included, gets its
+    previous handlers back when the run returns; only the command line's own
+    process (`python -m orchestrator`, the `orchestrator` script), once a
+    signal has ended a run, ignores the three signals until it exits. An interrupted attempt keeps its pending `started` row, exactly as
+    an interrupt of a call that shared the terminal's group did, so `resume`
+    starts its next attempt.
+  - Limit: this holds for a run evaluated on the main thread of its process
+    (the command line, the REPL, the Python SDK called from the main thread,
+    and run-reference children), because Python installs signal handlers only
+    there. A program that evaluates a run from another thread must do its own
+    signal handling: a signal to the process does not end that run's calls,
+    which still run in their own groups. A run-reference child is a separate
+    run with its own handlers; a signal sent only to the parent process is not
+    forwarded to it.
   - For an invocation-owned group, teardown succeeds only after the leader has
     been reaped, the owned group is observed empty, and every started stdin and
     stdout/stderr capture worker has joined. Leader exit alone proves none of
@@ -1142,35 +1187,53 @@ steps:
 | codex | `codex exec --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort}` (prompt via stdin) | stdin | Reads prompt from stdin; `${PROMPT}` must not appear in template. Built-in defaults are `model: gpt-5.5`, `reasoning_effort: high` (can be overridden in workflow/defaults/provider_params). Use only for trusted workflow workspaces because it disables Codex's own approval and sandbox layer. |
 | claude_unrestricted_workspace | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt via stdin) | stdin | Session-capable (`claude_stream_json_stdout`); used by agent sessions at 2.38. |
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
-| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
+| `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
+| a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
+| any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
 
+The command rows above are template data. A built-in `claude*`/`codex*`/`agy` name is launched through its
+metered command (next section); `<name>_plain` launches the row's command as written.
+
 Every evaluated provider, agent-turn and phased attempt writes `usage.json` beside its `stdout.txt`
 in `effects/<sha>/attempt-<n>/`, failed attempts included, with two exceptions: an attempt whose
-process was killed before its evidence was written (it holds only `prompt.txt`), and one whose
+process was killed before its evidence was written (it holds `prompt.txt` and the output files written
+so far, [state](state.md#attempt-directories)), and one whose
 `usage.json` write failed (logged as `provider_usage_unrecorded`; the call's own outcome stands).
 Either reads as unmetered under a spend cap. The file is a view: no memo row, input part, effect
 identity or program digest refers to it, and a run recorded before it existed has none and resumes
 unchanged. Like the rest of the run tree it is trusted as found: a hand-edited `usage.json` changes
 what a spend cap counts; a `usage.json` that is not a regular file reads as unmetered. It holds either
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`. Unknown usage
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`, plus
+`requested_model`, the call's policy model, when the call has one (a row's `model` is the model the
+stream says answered; Claude and `agy` streams name it, a Codex row repeats the requested one). Unknown usage
 is never zero, and `complete: false` marks a lower bound, not a total. `report` sums these files per step and
 per run ([observability](observability.md#report-usage)).
 
-- Opt-in. Built-in plain templates (`claude`, `codex`, ... and `gemini`) print plain text and record
-  `unknown` / `no_transport`, as do OMP and phased providers. A workflow meters a provider step by
-  binding its provider extern to the metered template, e.g. `{"providers.review": "claude_metered"}`
-  in the `--provider-externs-file` manifest. Each `<name>_metered` is `<name>` with its CLI's
-  structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
+- By default. A provider call without a session that names a built-in plain `claude*`, `codex*` or
+  `agy` template is launched through its built-in `<name>_metered` twin
+  (`ProviderRegistry.plain_call`), so it records usage; the same resolution decides the spend cap's
+  meterability check and the transport usage is read with. Each `<name>_metered` is `<name>` with its
+  CLI's structured-output flags and a plain-call `command_metadata_mode` (`claude_stream_json_stdout`,
   `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`); defaults, input mode and call-policy
-  bindings are unchanged. Agent-turn
-  attempts already use a transport and record usage from it.
+  bindings are unchanged, and binding a step to `<name>_metered` explicitly launches the same command.
+  Agent-turn attempts already use a transport and record usage from it.
+- Only built-ins are redirected: a template registered under a built-in's name is launched as
+  registered. Template data does not change, so program digests and agent-session pins do not; a run
+  recorded under plain templates resumes unchanged, and its new attempts are metered.
+- `<name>_plain` is the explicit unmetered call, e.g. `{"providers.review": "claude_plain"}` in the
+  `--provider-externs-file` manifest: it prints plain text and records `unknown` / `no_transport`, as
+  do `gemini`, OMP and phased providers, and a spend cap refuses it as `template_unmetered`.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
-  (`Tool started: <name>`), never the transport lines; a plain template shows only the CLI's final
-  message. A missing-result diagnostic quotes the decoded assistant text.
+  (`Tool started: <name> — <summary>`, then its status, and `Provider error: <message>` for a failure the
+  stream reports; see [observability](observability.md)), never
+  the transport lines; a `<name>_plain` template shows only the CLI's final message. The same text and lines
+  are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
+  whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.
 - Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to
   decode, a failed turn marker) never fails a metered call that exited 0 and wrote its result; its
   usage is `malformed`. The exit code and the result file decide.
@@ -1235,3 +1298,156 @@ Exit code mapping:
 - 1 = Retryable API error
 - 2 = Invalid input (non-retryable)
 - 124 = Timeout (retryable)
+
+## Provider calls from an existing session
+
+A `provider-result` may start from the conversation of a session named by its id
+([design](../docs/design/provider_call_fork_session.md)). `:fork-session ID` forks a Claude Code or Codex
+session and leaves it as it was; `:continue-session ID` appends to an `agy` conversation. The two are
+mutually exclusive, take an inline `String` (a literal, a name or a field, so a workflow input works),
+and are refused at compile time on an agent turn, with `:delivery :phased`, and (`:continue-session`)
+in a parallel-map worker, also through called helpers and by the independent checker
+(`parallel_session_append_boundary`).
+
+- **Fork argv**, from the template's own command and its policy fragments, by `command[0]`
+  (`orchestrator/providers/registry.py`, `fork_argv`): `claude` appends `--resume ID --fork-session`;
+  `codex` with `command[1] == "exec"` becomes `codex exec fork ID <options> -`, the prompt on stdin.
+  No session request is made, so stdout parsing, usage, result delivery and failure handling are the
+  template's; the fork's stdout names its new session id.
+- **Codex options.** `codex exec fork` takes a subset of `codex exec`'s options. A template carrying any
+  other token is refused naming it: the allowlist is the options of `codex exec fork --help` in
+  `codex-cli 0.172.0` less `-i/--image` (it takes several values). `exec fork` has no `-s/--sandbox`,
+  and whether a sandbox passed by `-c`/`--config` (`sandbox_mode`, `sandbox_permissions`, ...) applies
+  to a fork is not verified, so a template that configures one is refused too. Every built-in Codex
+  template passes.
+- **agy append.** On a template whose `command[0]` is `agy` with a `resume_command` (`agy`,
+  `agy_metered`), `:continue-session C` sends the resume request (`--conversation C`), and the stream
+  must name conversation `C` or the call fails. The closed node is `repeat: never`: after any earlier
+  attempt of the step a retry or `resume` is refused `lexical_restore_pending_effect_unsafe` before
+  launch (an attempt cut off between launch and commit is not adopted either), an edited-program plan
+  may not cancel its commit, and `invalidate` of an earlier step whose range holds it is refused
+  `invalidate_must_not_repeat_committed` ([CLI](cli.md)). `invalidate` of the step itself lets the next
+  `resume` append exactly once more. A second `orchestrator run` is a new set of effects and appends
+  again. Two runs appending to one conversation at the same time can interleave their turns: nothing
+  serializes appends across runs.
+- **agy workspace.** Run a `:continue-session` step from the workspace the conversation was started
+  in. From another directory, the conversation's earlier paths can pull the model's writes back to
+  the first workspace. The step then fails closed with a missing result (`provider_result_missing`),
+  and files may have been written outside the run's workspace. The runtime cannot know a
+  conversation's first workspace, so nothing is refused before launch.
+- **Run references.** No run-reference child reaches such a call: a path child must be effect-free
+  and is compiled without provider externs (refused `trial_candidate_environment_not_admissible`
+  before its run starts, and again on a retry of the parent), and a confined child refuses every
+  provider effect before `started`.
+- **Preflight**, before `started` (no memo row; the run stays resumable), through the executor's
+  template lookup (`ProviderExecutor.session_preflight`):
+
+  | Condition | Code |
+  | --- | --- |
+  | a Claude or Codex id that is not a canonical lowercase UUID; an agy id not `[A-Za-z0-9][A-Za-z0-9_-]*` | `provider_session_id_invalid` |
+  | `:fork-session` on another CLI, or a Codex template with an option fork does not take | `provider_session_fork_unsupported` |
+  | `:continue-session` on a template that is not `agy` with a `resume_command` | `provider_session_continue_unsupported` |
+  | no session with that id in the store of `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`): unknown id, another provider's, another home; or its file cannot be read | `provider_session_not_found`, naming the CLI and the home |
+  | more than one file matches (a copied session file) | `provider_session_ambiguous` |
+
+  An agy id is checked for its form only: there is no agy store reader, and an unknown conversation
+  fails at launch with the ordinary launch failure code, never `provider_session_not_found` (not
+  verified against `agy 1.5.20`).
+- **Records.** The id is part of the node's `policy` and so of the step's input digest; the
+  transcript is not an input. A fork attempt writes `session_source.json` (`cli`, `session_id`, the
+  `home` searched, the source file's `size` and `sha256`, never its path) beside `prompt.txt`, read at launch; a source gone or unreadable by then fails the attempt with `provider_session_not_found`. A
+  committed fork is reused without reading its source; a failed fork attempt forks the source again,
+  as it is then.
+- **Paths.** The call runs in the run's workspace with the template's flags, but the copied
+  conversation names the source session's directory and paths. Under a template that bypasses
+  permission prompts (`claude_unrestricted_workspace`, every built-in Codex template) a fork can read
+  and edit files outside the run's workspace. `claude_metered` passes no bypass flag, so its
+  default permission mode can deny the model's write of the result file (it did in the probe's
+  scratch directory), and the call fails `provider_result_missing`; fork under `claude_unrestricted_workspace` (or its
+  `_metered` variant).
+- **Claude system prompt.** A fork runs under the source session's recorded system prompt (the
+  CLI's default `--system-prompt-snapshot on`), not the launch's. The runtime keeps that default.
+  `claude ... --resume ID --fork-session --system-prompt-snapshot off` makes the launch's prompt apply
+  instead (Claude Code `2.1.332`). Project instructions travel in the copied transcript whatever the
+  flag says.
+- **Metering.** Usage is read as for the template. The inherited context is billed on every call, and
+  the spend cap is checked before a call, not during it, so one call on a long session can overshoot
+  the cap by the price of that whole context.
+- **Probed** on 2026-11-29 against Claude Code `2.1.332`, `codex-cli 0.172.0` and `agy 1.5.20`:
+  - A Claude or Codex fork leaves the source file's size and digest unchanged, repeats no earlier turn
+    on stdout, and works from another directory than the source's.
+  - An agy append names the same conversation.
+  - An unknown agy id is not probed.
+
+  The [capability matrix](../docs/capability_status_matrix.md) row says what ran.
+
+## Two-turn contract delivery
+
+`:delivery :two-turn` on `provider-result` gives a call its output contract in a second turn of the
+call's own session ([design](../docs/design/provider_two_turn_contract_delivery.md)). It is an ordinary
+`provider` effect (policy `delivery: "two-turn"`), admitted wherever a composed call is: any prompt
+form, a `Prompt[T]` parameter (so a role procedure can carry it), any `:timeout-sec` form or none, a
+parallel-map item. It is refused at compile time on an agent turn (`agent_turn_option_unsupported`),
+beside `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`, also by
+the independent checker) and with `:materialization-attempts`, which stays a phased keyword.
+
+- **Capability.** The template, looked up as it will be launched, needs `session_support` with a
+  `fresh_command`, a `resume_command` and the metadata mode `claude_stream_json_stdout`,
+  `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`. Built-ins that have it:
+  `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`,
+  `codex`, `codex_gpt55`, `agy` and their `_metered` and `_plain` twins (a twin keeps its template's
+  session commands). Any other template (`claude`, `claude_sonnet_summary`, `claude_haiku_summary` and
+  their twins, `gemini`, OMP) is refused `provider_two_turn_unsupported`, naming it, before `started`:
+  no memo row, no launch, no one-turn fallback.
+- **Launches**, one attempt, one working directory and one environment
+  (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` included). The canonical prompt `C` is cut into the task `T1`
+  and the contract suffix `T2` (`T1 || T2 == C`, the bytes a composed call sends). Launch 1 runs the
+  fresh command with exactly `T1`. Launch 2 runs the resume command with the session id launch 1
+  printed and exactly `T2`. When the result then fails validation, launch 3 resumes the same session
+  with one line saying the result did not pass, the validator's code and message (at most 2,000
+  characters), and `T2`; never `T1`. A valid result ends the sequence and commits as for any call;
+  one still invalid after launch 3 fails the attempt with the validator's code
+  (`provider_result_missing`, `provider_result_invalid`, ...). A launch that exits nonzero, times out,
+  prints no session id, names another session on a resume, or exits 0 with its stream ending in an
+  error (`is_error`, a failed turn, an agy status other than `SUCCESS`) fails the attempt
+  (`provider_exit_nonzero` or `provider_timeout`) and no later launch is made.
+- **A launch workspace.** In a parallel-map item with `:workspace`, the sentences saying where
+  relative paths resolve stay in `T1`; the sentence naming `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the
+  result's destination ends `T2` instead. Such a call's `C` differs from its composed twin's in that
+  sentence's place only; composed calls' bytes are unchanged.
+- **One deadline.** With a timeout, the deadline is taken before launch 1; each launch's process
+  timeout is the whole seconds left, and no launch starts with less than one second left
+  (`provider_timeout`). Without one, no launch has a timeout.
+- **Records.** `prompt.txt` is `C`. `stdout.txt`, `stderr.txt` and `activity.txt` are opened once
+  and every launch appends to them, so `stdout.txt` is each launch's raw stream in order. `usage.json`
+  reads each launch's stdout on its own and merges them by the codec's rule
+  (`orchestrator/providers/usage.py`, `MERGE_RULES`): `sum` keeps the rows of every launch that
+  reported, in order; `last` keeps the last reporting launch's (a launch that reported nothing, such
+  as a correction cut off, falls back to the latest one that did, never to zero). The rules, each
+  from a probe (plan ledger): Claude `last`, since a resumed launch's `result.modelUsage` and
+  `total_cost_usd`, which the reader takes, are the session's totals (probe T-C, Claude Code
+  `2.1.332`: the contract launch reported launch 1's figures plus its own `result.usage`); Codex
+  `last`, since a resumed launch's `turn.completed.usage` is the thread's total (probe T-X2,
+  `codex-cli 0.172.0`: the contract launch reported 1,450 output tokens after a task launch of 1,122
+  and three short commands); agy `sum`, since the reader sums the launch's own `step_update` usages
+  and never the cumulative `result.usage` (probe T-G, `agy 1.5.20`). The usage is `complete` only
+  when every launch reported complete usage, its `reported_cost_usd` is set only when every launch
+  gave one, and it is `unknown` only when no launch reported. The same cumulative reading makes a
+  Claude fork's usage include its source session's, and probably a resumed agent turn's include its
+  earlier turns'; neither is corrected (defect backlog plan, ledger of 2026-11-30).
+- **Spend cap.** A two-turn call is judged by its template's session transport, so it is metered on a
+  built-in name, its `_metered` twin and its `_plain` twin alike: `<name>_plain` selects the unmetered
+  plain command, which a two-turn call never launches. The cap is checked once,
+  before `started`; later launches are not gated, so a capped run can overshoot by a whole call, and in
+  a parallel map by every item running at once.
+- **Crash and `resume`.** The ordinary provider rule: an attempt interrupted before its commit, between
+  launches included, is rerun on `resume` (`effect_rerun`) at the next ordinal, in a fresh session,
+  with the task again, over the workspace as the first attempt left it. A committed step is reused
+  without a launch. Re-sending only the contract to the old session is not done.
+- **Probed** on 2026-11-30, one run per CLI, no correction launch (plan ledger): Claude Code
+  `2.1.332` under `claude_unrestricted_workspace`, `codex-cli 0.172.0` under
+  `codex_unrestricted_workspace` (the resumed launch read its prompt through `-`) and `agy 1.5.20`
+  under `agy`. Each committed a code word only the task launch was given, with both launches naming
+  one session. Not run against the real CLIs: a correction launch, a kill between launches, a
+  parallel map, the `_metered` and built-in `codex` templates, and agent turns on the two
+  unrestricted Codex templates.

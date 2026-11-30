@@ -150,6 +150,7 @@ def _output_contract_prompt(
     fill_values: Sequence[Any],
     result_path: str,
     delivery: str = "legacy",
+    locator: str | None = None,
 ) -> CanonicalPromptCut:
     expected_outputs = provider_expected_outputs(fills, fill_values)
     contributions: list[tuple[str, str]] = []
@@ -174,6 +175,8 @@ def _output_contract_prompt(
         else:
             raise ValueError("checked provider result contract kind is invalid")
         contributions.append(("structured_result", block))
+    if locator is not None:
+        contributions.append(("result_locator", locator))
     task = prompt.encode("utf-8")
     suffix = "".join(insertion for _kind, insertion in
         PromptComposer._output_contract_insertions(prompt, contributions)).encode("utf-8")
@@ -253,12 +256,9 @@ def assemble_provider_prompt_with_cut(
     )
     if "template" not in prompt_data:
         prompt = append_prompt_block(prompt, typed_block)
+    locator = None
     if logical_workspace:
-        prompt = append_prompt_block(prompt,
-            "Resolve typed workspace-relative input paths and declared relative output/artifact paths "
-            "against the directory in ORCHESTRATOR_WORKSPACE_ROOT, not the process cwd. "
-            "Keep those paths workspace-relative in returned values. "
-            "Write the structured result to ORCHESTRATOR_OUTPUT_BUNDLE_PATH.")
+        prompt, locator = _with_workspace_paths(prompt, two_turn=is_two_turn(checked_node))
     return _output_contract_prompt(
         prompt,
         checked_node,
@@ -266,4 +266,26 @@ def assemble_provider_prompt_with_cut(
         fill_values,
         result_path,
         delivery,
+        locator,
     )
+
+
+RESULT_LOCATOR = "Write the structured result to ORCHESTRATOR_OUTPUT_BUNDLE_PATH."
+
+
+def _with_workspace_paths(prompt: str, *, two_turn: bool) -> tuple[str, str | None]:
+    """The task followed by where relative paths resolve, for a call launched in its own workspace. The result
+    locator ends that block for a composed call; for a two-turn call it is contract text, returned to end the
+    contract suffix instead (two-turn design D3). A change here must keep both places."""
+    paths = ("Resolve typed workspace-relative input paths and declared relative output/artifact paths "
+             "against the directory in ORCHESTRATOR_WORKSPACE_ROOT, not the process cwd. "
+             "Keep those paths workspace-relative in returned values.")
+    if two_turn:
+        return append_prompt_block(prompt, paths), RESULT_LOCATOR
+    return append_prompt_block(prompt, f"{paths} {RESULT_LOCATOR}"), None
+
+
+def is_two_turn(node: Mapping[str, Any]) -> bool:
+    """Whether a checked provider node delivers its contract in a second turn (`:delivery :two-turn`)."""
+    delivery = (node.get("policy") or {}).get("delivery")
+    return isinstance(delivery, Mapping) and delivery.get("v") == "two-turn"

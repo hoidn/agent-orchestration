@@ -663,6 +663,22 @@ YAML-fenced snippets are structural notation, not authored workflow files.
       YAML and is never reparsed. The validated executable provider-step
       configuration is execution authority.
 
+  - Workflow Lisp prompt values, roles and list forms (target 2.40; admitted
+    without a new target, [versioning](versioning.md#source-admitted-without-a-new-target-surface-coherence)
+    entries L, O and P1 to P5). The [frontend specification](../docs/design/workflow_lisp_frontend_specification.md)
+    §7.8, §8.7.1, §10.2 and §10.3 own the rules:
+    - L: `(list :of T item…)` states a list's item type in any position.
+    - O: `list/take`, `list/all` and `list/any` are pure list operators.
+    - P1: a fully applied `defprompt` is a value of type `Prompt[T]`, written
+      as the `:prompt` of a call or as the argument of a `Prompt[T]`
+      parameter; any other position is `prompt_value_escape`.
+    - P2: a `defproc` parameter may have type `Prompt[T]` or `Provider`; each
+      call builds one procedure per prompt and provider extern, whose name
+      (`wrap<m::p@providers.a>`) is part of the call's identity.
+    - P3: a `let*`-bound `bind-proc` over a generic procedure is called by its
+      name and infers the type parameters at each call.
+    - P5: the packaged module `std/ask` exports `ask`, the wrapper a role is
+      bound over.
   - Workflow Lisp prompt output positions (target 2.21):
     - The sole output-position grammar is
       `(slot-name :path :out [PathType])`. `:out` occurs at most once,

@@ -87,9 +87,8 @@ def test_tool_only_turn_reports_tool_lifecycle_without_normalizing_payloads() ->
     metadata, error = acc.finalize(expected_session_id=None, require_terminal=True)
 
     assert error is None
-    assert activity == ["Tool started: Bash", "Tool completed: Bash"]
+    assert activity == ["Tool started: Bash — PRIVATE COMMAND", "Tool completed: Bash"]   # no result body
     assert metadata["normalized_stdout"] == ""
-    assert "PRIVATE" not in " ".join(activity)
 
 
 def test_unmatched_or_malformed_tool_blocks_are_ignored_and_callback_is_best_effort() -> None:

@@ -19,6 +19,7 @@ import time
 import pytest
 
 from tests.agent_session_shims import closed_path, install_agent_shims
+from tests.stand_in_kit import kill_processes_under
 
 SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run)
@@ -26,6 +27,29 @@ SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defworkflow run ((message String)) -> Result
     (provider-result providers.review :prompt prompts.one :inputs (message)
       :model "m" :effort "low" :returns Result)))'''
+
+# An `asset_file` prompt must exist when `run` launches (design E2, refused with `prompt_asset_missing`); the read
+# failure applies to one that becomes unreadable after the launch. So its fixture runs a command first that breaks
+# the prompt as `break.json` says, and the provider step then reads it.
+BREAKING_SOURCE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Result (ok Bool))
+  (defworkflow run ((message String)) -> Result
+    (let* ((broken (command-result breaker :argv ("python" "break.py") :returns String)))
+      (provider-result providers.review :prompt prompts.one :inputs (message broken)
+        :model "m" :effort "low" :returns Result))))'''
+
+BREAKER = r"""import json, os
+from pathlib import Path
+state, prompt = json.loads(Path("break.json").read_text()), Path("one.md")
+if state in ("missing", "directory"):
+    prompt.unlink()
+if state == "directory":
+    prompt.mkdir()
+if state == "unreadable":
+    prompt.chmod(0)
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(state))
+"""
 
 # Stand-in provider: records each launch in calls.log, then hangs when SHIM_HANG is set, else returns {"ok": true}.
 SHIM = r"""import os, sys, time
@@ -47,11 +71,20 @@ def _fixture(root: Path, kind: str) -> Path:
     shim.parent.mkdir()
     shim.write_text(f"#!{sys.executable}\n" + SHIM, encoding="utf-8")
     shim.chmod(0o700)
+    if kind == "asset_file":
+        (root / "main.orc").write_text(BREAKING_SOURCE, encoding="utf-8")
+        (root / "break.py").write_text(BREAKER, encoding="utf-8")
+        (root / "commands.json").write_text(json.dumps(
+            {"breaker": {"stable_command": ["python", "break.py"], "closure": ["break.py"]}}), encoding="utf-8")
+        (root / "one.md").write_text("Authored prompt.\n", encoding="utf-8")
+        (root / "break.json").write_text(json.dumps("missing"), encoding="utf-8")
     return root / "one.md"
 
 
 def _break(path: Path, state: str) -> None:
-    if state == "directory":
+    if (path.parent / "break.json").exists():      # an asset_file prompt: broken by the run's command, after launch
+        (path.parent / "break.json").write_text(json.dumps(state), encoding="utf-8")
+    elif state == "directory":
         path.mkdir()
     elif state == "unreadable":
         path.write_text("Authored prompt.\n", encoding="utf-8")
@@ -84,6 +117,11 @@ def _report(root: Path) -> dict:
     return json.loads(shown.stdout)
 
 
+def _provider_steps(root: Path) -> list[dict]:
+    """The report's provider steps (an `asset_file` fixture also runs its breaking command)."""
+    return [step for step in _report(root)["steps"] if step["kind"] == "provider"]
+
+
 def _launches(root: Path) -> int:
     log = root / "calls.log"
     return len(log.read_text().splitlines()) if log.exists() else 0
@@ -111,7 +149,7 @@ def test_unreadable_prompt_file_never_launches_the_provider(tmp_path, kind):
 def test_unreadable_prompt_file_records_no_attempt(tmp_path, kind):
     _fixture(tmp_path, kind)
     _run(tmp_path)
-    assert _report(tmp_path)["steps"] == []
+    assert _provider_steps(tmp_path) == []
 
 
 @pytest.mark.parametrize("kind", ["input_file", "asset_file"])
@@ -121,7 +159,7 @@ def test_resume_after_restoring_the_prompt_file_runs_the_step_once(tmp_path, kin
     _restore(path)
     resumed = _orchestrator(tmp_path, "resume", _report(tmp_path)["run"]["run_id"])
     assert resumed.returncode == 0, resumed.stderr
-    assert (_launches(tmp_path), [step["attempt"] for step in _report(tmp_path)["steps"]]) == (1, [1])
+    assert (_launches(tmp_path), [step["attempt"] for step in _provider_steps(tmp_path)]) == (1, [1])
 
 
 def test_resume_with_the_prompt_file_still_missing_fails_again_without_a_launch(tmp_path):
@@ -157,6 +195,7 @@ def _kill_while_the_provider_runs(root: Path) -> None:
     finally:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=10)
+        assert kill_processes_under(root) == []
 
 
 def test_resume_at_a_pending_start_with_the_prompt_file_deleted_refuses_in_preflight(tmp_path):

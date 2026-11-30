@@ -16,6 +16,8 @@ from .session_transport import (
     _TRANSPORT_ERROR_TYPE,
     SessionIdentitySnapshot,
     _freeze_snapshot_error,
+    provider_error_notice,
+    tool_started_notice,
 )
 
 _TERMINAL_TYPE = "result"
@@ -183,7 +185,7 @@ class ClaudeStreamJsonAccumulator:
         if event["type"] == _TERMINAL_TYPE:
             self._terminal = event
             self._tool_uses.clear()
-            return "", []
+            return "", _failure_events(event)
         text = _assistant_text(event) if event["type"] == "assistant" else ""
         if text:
             self._text_parts.append(text)
@@ -225,7 +227,7 @@ class ClaudeStreamJsonAccumulator:
                 ):
                     label = name[:64]
                     self._tool_uses[tool_id] = label
-                    events.append(("activity", f"Tool started: {label}"))
+                    events.append(("activity", tool_started_notice(label, block.get("input"))))
             flush_text()
             return events
         if event.get("type") == "user":
@@ -268,6 +270,13 @@ class ClaudeStreamJsonAccumulator:
     @staticmethod
     def _error(message: str, context: Mapping[str, Any]) -> dict[str, Any]:
         return {"type": _TRANSPORT_ERROR_TYPE, "message": message, "context": dict(context)}
+
+
+def _failure_events(result: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """A `result` event with `is_error` true: one notice with its `result` text, else its `subtype`."""
+    text = result.get("result")
+    notice = provider_error_notice(text if isinstance(text, str) and text.strip() else result.get("subtype"))
+    return [("activity", notice)] if result.get("is_error") is True and notice else []
 
 
 __all__ = ["ClaudeStreamJsonAccumulator"]

@@ -117,8 +117,21 @@ def test_failed_run_prints_the_step_its_stderr_and_the_resume_command(tmp_path: 
     run_id = result.stderr.splitlines()[0].split()[1]
     assert printed(result.stderr, "failed")[0].startswith(IDENTITIES[1] + "  attempt 1  [command_exit_nonzero]")
     assert "| step two is broken" in result.stderr
-    assert resume_command(result.stderr) == f"{shlex.quote(sys.executable)} -m orchestrator resume {run_id}"
+    assert resume_command(result.stderr) == (
+        f"cd {shlex.quote(str(tmp_path))} && {shlex.quote(sys.executable)} -m orchestrator resume {run_id}")
     assert result.stdout == ""
+
+
+def test_the_resume_line_of_a_failed_run_continues_it_from_another_directory(tmp_path: Path) -> None:
+    workspace, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    result = failed_run(workspace)
+    (workspace / "fail-two").unlink()
+
+    resumed = shell(elsewhere, resume_command(result.stderr))
+
+    assert (resumed.returncode, resumed.stdout.splitlines()[-1:]) == (0, [RESULT_LINE]), resumed.stderr
 
 
 def test_a_failed_step_shows_its_exception_line_first_when_a_long_message_pushes_it_out_of_the_tail(
@@ -217,6 +230,19 @@ def test_suspended_run_prints_the_input_command_and_no_result(tmp_path: Path) ->
     request = shell(tmp_path, command)
     assert request.returncode == 0, request.stderr
     assert "request_id" in json.loads(request.stdout)
+
+
+def test_the_waiting_command_runs_from_another_directory(tmp_path: Path) -> None:
+    workspace, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    build_host_input(workspace)
+    result = cli(workspace, "run", "host/entry.orc", "--source-root", ".", "--command-boundaries-file", "commands.json")
+    (waiting,) = printed(result.stderr, "waiting")
+
+    request = shell(elsewhere, waiting.split("  ")[1])
+
+    assert "request_id" in json.loads(request.stdout or "{}"), request.stderr
 
 
 WARNED = '''\
@@ -333,6 +359,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text('{"ok":true}')
 def test_the_result_starts_its_own_line_after_unterminated_provider_output(tmp_path: Path) -> None:
     from tests.test_workflow_evaluated_providers import _fixture
     source, providers, prompts, _ = _fixture(tmp_path, PROVIDER_SOURCE)
+    providers.write_text(json.dumps({"providers.review": "codex_plain"}), encoding="utf-8")     # plain-text stdout
     (tmp_path / "bin" / "codex").write_text(f"#!{sys.executable}\n" + UNTERMINATED_SHIM, encoding="utf-8")
     run_env = {**env(), "PATH": str(tmp_path / "bin") + os.pathsep + env()["PATH"]}
 
@@ -431,3 +458,53 @@ def test_a_write_error_on_a_live_descriptor_leaves_the_descriptor_alone(monkeypa
     stream.close()
     os.close(write_end)
     os.close(read_end)
+
+
+RECORD_INPUT = '''\
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Pair (a Int) (b Int))
+  (defworkflow run ((p Pair) (n Int)) -> Int
+    n))
+'''
+
+
+@pytest.mark.parametrize(("inputs", "named", "why"), [
+    (["n=1"], "'p'", "is missing"),
+    (["n=1", 'p={"a":1,"b":2}', "zz=3"], "'zz'", "declares no input"),
+    (["n=1", 'p={"a":1}'], "'p'", "record fields are missing"),
+    (["n=abc", 'p={"a":1,"b":2}'], "'n'", "invalid_integer"),
+])
+def test_an_input_binding_failure_names_the_input_and_why(tmp_path: Path, inputs: list[str], named: str,
+                                                          why: str) -> None:
+    (tmp_path / "main.orc").write_text(RECORD_INPUT, encoding="utf-8")
+
+    result = cli(tmp_path, "run", "main.orc", "--dry-run", *(word for value in inputs for word in ("--input", value)))
+
+    (line,) = [line for line in result.stderr.splitlines() if line.startswith("Validation error: ")]
+    assert (result.returncode, named in line, why in line) == (2, True, True), line
+
+
+PARALLEL_ITEMS = '''\
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defworkflow run () -> List[Int]
+    (list/map-effect ((repo (list "a" "b"))) :max 2 :parallel 2 :workspace repo
+      (command-result step :argv ("python" STEP "one" 1) :returns Int))))
+'''
+
+
+def test_a_parallel_item_whose_directory_is_missing_refuses_with_one_code_naming_it(tmp_path: Path) -> None:
+    write_pipeline(tmp_path)
+    step = json.dumps(str(tmp_path / "step.py"))
+    (tmp_path / "main.orc").write_text(PARALLEL_ITEMS.replace("STEP", step), encoding="utf-8")
+    (tmp_path / "commands.json").write_text(json.dumps(
+        {"step": {"stable_command": ["python", str(tmp_path / "step.py")], "closure": []}}), encoding="utf-8")
+    (tmp_path / "a").mkdir()
+
+    result = cli(tmp_path, "run", "main.orc")
+
+    codes = sorted({line[line.index("[") + 1:line.index("]")] for line in result.stderr.splitlines() if "[" in line})
+    (refusal,) = [line for line in result.stderr.splitlines() if line.startswith("[")]
+    assert (result.returncode, codes, str(tmp_path / "b") in refusal, "item 1" in refusal,
+            printed(result.stderr, "start")) == (1, ["parallel_workspace_missing"], True, True, []), result.stderr

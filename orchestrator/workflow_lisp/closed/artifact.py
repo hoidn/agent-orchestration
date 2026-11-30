@@ -15,6 +15,7 @@ from ..build import FrontendBuildRequest
 from ..build import _load_imported_workflow_bundle_manifest
 from ..build_manifest_io import (
     ConfigurationReadTrace,
+    _cli_request_diagnostic,
     _json_data,
     _load_command_boundaries_manifest_payload,
     _load_prompt_extern_mapping,
@@ -25,7 +26,7 @@ from ..build_manifest_io import (
 )
 from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
 from ..effects import EffectSummary
-from ..workflows import Stage3CompileResult
+from ..workflows import PromptExtern, ProviderExtern, Stage3CompileResult
 from ..reader import SourceReadTrace
 from .build import Builder, build_closed_program
 from .effects import require_command_closures
@@ -84,6 +85,88 @@ def refuse_confined_run_ref_sites(program: ClosedProgram) -> None:
             "confined run-ref children with provider effects have no qualified transport yet: "
             + ", ".join(names)
         )
+
+
+def _perform_nodes(value: object):
+    if isinstance(value, Mapping):
+        if value.get("k") == "perform":
+            yield value
+        for item in value.values():
+            yield from _perform_nodes(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _perform_nodes(item)
+
+
+SEARCHED_DIRECTORIES_SHOWN = 5     # a refusal lists at most this many of the directories it searched
+
+
+def _source_directories(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list[Path]:
+    """The directories of every source file of the build: the entry program's and every program it imports, each
+    resolved as a run's asset reader resolves it (`WorkflowAssetResolver`: links followed, `/proc/self/fd` kept)."""
+    from orchestrator._common.safe_tree import resolve_path_preserving_fd
+
+    directories = {resolve_path_preserving_fd(request.source_path).parent}
+    for program in built.builder._programs():
+        directories.update(resolve_path_preserving_fd(path).parent for path in program._io_source_paths.values())
+    return sorted(directories)
+
+
+def _missing_prompts(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
+    """One diagnostic per `asset_file` prompt a provider site uses that exists beside no source file of the build,
+    naming the prompt externs bound to it and the directories searched."""
+    # ponytail: existence beside any source file of the build, not per call site, so a program whose calls find
+    # their prompts is never refused; ceiling: a prompt beside the wrong source is caught only when its call runs.
+    # Upgrade: resolve per call site once the runtime and the closed program agree on a procedure's prompt base.
+    paths = sorted({node["prompt"]["path"] for node in _perform_nodes(built.program.tree)
+                    if isinstance(node.get("prompt"), Mapping) and node["prompt"].get("source_kind") == "asset_file"})
+    directories = _source_directories(built, request)
+    externs = [extern for program in built.builder._programs() for extern in program.externs.values()
+               if isinstance(extern, PromptExtern) and extern.source_kind == "asset_file"]
+    shown = ", ".join(map(str, directories[:SEARCHED_DIRECTORIES_SHOWN]))
+    if len(directories) > SEARCHED_DIRECTORIES_SHOWN:
+        shown += f" and {len(directories) - SEARCHED_DIRECTORIES_SHOWN} more"
+    diagnostics = []
+    for path in paths:
+        if any((directory / path).is_file() for directory in directories):
+            continue
+        names = sorted({extern.name for extern in externs if extern.path == path})
+        diagnostics.append(_cli_request_diagnostic(
+            code="prompt_asset_missing", path=request.prompt_externs_path or request.source_path,
+            message=f"prompt{' extern ' + ', '.join(names) if names else ''}: asset file {path} does not exist "
+                    f"beside any source file of the program; searched {shown}"))
+    return diagnostics
+
+
+def _unknown_templates(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
+    """One diagnostic per provider template a provider site uses that `ProviderRegistry()` does not know, naming the
+    provider externs bound to it in the entry's program and the programs it imports."""
+    from orchestrator.providers.registry import ProviderRegistry
+
+    registry = ProviderRegistry()
+    templates = {node["provider"] for node in _perform_nodes(built.program.tree)
+                 if isinstance(node.get("provider"), str)}
+    externs = [extern for program in built.builder._programs() for extern in program.externs.values()
+               if isinstance(extern, ProviderExtern)]
+    diagnostics = []
+    for template in sorted(template for template in templates if not registry.exists(template)):
+        names = sorted({extern.name for extern in externs if extern.provider_id == template})
+        diagnostics.append(_cli_request_diagnostic(
+            code="provider_template_unknown", path=request.provider_externs_path or request.source_path,
+            message=f"provider{' extern ' + ', '.join(names) if names else ''}: {template} is not a provider template"))
+    return diagnostics
+
+
+def require_extern_targets(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> None:
+    """`run` and `run --dry-run` (design E2): every `asset_file` prompt and every provider template that a
+    provider site of the program uses exists, before any call, every site counted, a branch a given run would not
+    take included. Existence only: a prompt's content is read when its step runs. One diagnostic per missing file or
+    unknown template, at its manifest, naming the extern.
+
+    Depends on the files beside the programs' sources and on `ProviderRegistry()` (the templates a run resolves)."""
+    diagnostics = [*_missing_prompts(built, request), *_unknown_templates(built, request)]
+    if diagnostics:
+        raise LispFrontendCompileError(tuple(diagnostics))
 
 
 def closed_build_key(

@@ -3,7 +3,7 @@
 - Debug mode
   - `--debug` enables verbose logging: substitution traces, dependency resolution details, command construction, environment snapshot (masked), and file ops.
   - Prompt audit: with `--debug`, composed prompt text is written to `logs/<Step>.prompt.txt` with known secret values masked.
-  - `--stream-output` live-streams provider stdout/stderr to the parent console without enabling prompt audit, verbose debug logging, or state backups.
+  - Provider stdout/stderr stream live to the parent console by default; `--quiet` suppresses that stream, and `--stream-output` is accepted without changing anything (see [the CLI contract](cli.md), "Evaluated execution").
 
 - Execution logs
   - Under `RUN_ROOT/logs/`: `orchestrator.log`, `StepName.stdout` (>8 KiB or JSON parse error), `StepName.stderr` (when non-empty), `StepName.debug` (when enabled).
@@ -23,14 +23,43 @@
     and teardown failures are best-effort observability failures and cannot
     change provider transport, timeout, metadata, bundle, or result semantics.
   - Session-aware panes mirror normalized assistant text, never raw session
-    JSONL. Claude and Codex session transports additionally display bounded
-    tool-activity notices (tool name/kind and started, completed or error status)
-    as events arrive. The same notices appear on the parent console when
-    `--stream-output` is enabled. Raw arguments, command bodies, tool results
-    and thinking/reasoning payloads are omitted. Notices use the same session
-    identity eligibility and terminal sanitization as assistant text; an
-    unknown/malformed activity payload or display callback failure does not
-    change transport validation. Activity is separate from normalized assistant
+    JSONL. Claude, Codex and `agy` transports additionally display bounded
+    tool-activity notices as events arrive: `Tool started: <tool> — <summary>`
+    when the call starts, then `Tool completed: <tool>` (`failed` on an error
+    status; Codex also `finished` without one). The summary is one line naming
+    what the call works on: the first non-empty string argument under
+    `command`, `commandline`, `cmd`, `file_path`, `filepath`, `path`,
+    `pattern`, `query`, `url` or `description` (keys compared
+    case-insensitively, in that order), else the first non-empty string
+    argument, with newlines, tabs and control characters escaped as for the
+    terminal and cut to 120 characters; it is omitted when the call offers no
+    string argument. A failure the transport itself reports is one more
+    notice, `Provider error: <message>`, escaped and cut to 120 characters the
+    same way: a Claude `result` with `is_error` true (its `result` text, else
+    its `subtype`), an `agy` `result` whose `status` is not `SUCCESS` (its
+    `error`), and a Codex `error` event (its `message`) or `turn.failed` (its
+    `error.message`); a Codex failure that sends both shows the message once.
+    Tool results, update bodies, full command bodies beyond
+    the cut and thinking/reasoning payloads are omitted. The summary
+    supersedes, by owner decision of 2026-11-29 (design
+    [run visibility](../docs/design/run_operator_visibility.md#live-output),
+    V3), the omission of arguments this contract had; a summary can carry a
+    secret, so the stream is labelled as unmasked provider output wherever
+    the dashboard links it. The same text and notices appear on the parent
+    console unless `--quiet` is given (labelled per item inside a parallel
+    map, see [the CLI contract](cli.md)), and in the attempt's `activity.txt`
+    for every provider call and agent turn whose stdout is a Claude, Codex or
+    `agy` transport, whether or not the console is quiet: the readable stream
+    of the call ([state](state.md#attempt-directories)). In that file each
+    notice and each whole Claude or Codex message starts a line of its own
+    (the deltas of an `agy` reply stay joined), and it is written before the
+    console, so a failed console write never drops it. A call with a
+    plain-text stdout has no second file: its `stdout.txt` is its readable
+    stream. OMP calls, phased providers and confined run-reference leaves have
+    no `activity.txt`. Notices use the same session identity eligibility and
+    terminal sanitization as assistant text; an unknown/malformed activity
+    payload or display callback failure does not change transport
+    validation. Activity is separate from normalized assistant
     stdout and never enters a workflow result. Pane bytes and transcripts remain
     display evidence; parsers and result validation continue to consume the
     authoritative provider transport and declared output bundle.
@@ -111,17 +140,30 @@ derives solely from the validated `.orc` executable and `state.json`.
     the dashboard's Programs section) and each row's `program`. The view reads nothing under
     `effects/`; `report` additionally reads only `attempt-<n>/usage.json` of
     provider-class steps, or of the attempts a row's `metered_attempts` lists
-    ([usage](#report-usage)), never a recipe, prompt,
-    stdout or result file. A run directory with a
+    ([usage](#report-usage)), and whether a row in flight has an
+    `activity.txt`, never a recipe, prompt, stdout or result file. A run directory with a
     `state.json` entry and no evaluated authority was written by the retired
     runtime; both refuse it with `workflow_execution_profile_retired` and the
     git tag `archive/retired-run-readers-2026-11-11` that keeps the old readers (see
     [the CLI contract](cli.md#evaluated-readers)). Its `state.json` is not read
     beyond the view-hint check.
+  - <a id="report-markdown"></a>`report` markdown prints the inputs as fenced
+    JSON; an `## In Flight` section lists every step running, settling or
+    suspended, in start order, each with its number in `## Steps`, label,
+    elapsed time so far, attempt and the path of its readable stream
+    (after the word `stream`, in backticks: its `activity.txt`, else its
+    `stdout.txt`); `## Steps` has one count line per
+    parallel map (`map <name> over <binder>: <n> items — <count> <status>,
+    ...`), then one table row per effect (number, label, status, duration or
+    elapsed time, produced files), then each effect's details, which carry
+    the canonical identity and the source position. Labels, `call` and
+    durations are those of the [readers](cli.md#evaluated-readers).
+    `report --format json` is the snapshot, whose steps carry `call` when
+    the replay reached them; `run.current_step` is the most recent start.
   - Dashboard status projection is advisory and read-only: it shows the derived
     view's status and never writes to a run directory.
   - Dashboard run identity is the resolved workspace root plus the scanned run directory name. `state.run_id` is display metadata and mismatch context only.
-  - Dashboard index and detail pages may support an optional `refresh=<seconds>` query parameter using page-level meta refresh. Invalid or out-of-range values are ignored, and refresh support must not add background workers or route-triggered state changes.
+  - Dashboard pages refresh by page-level meta refresh only: the run list while a listed run is running or settling, and the run page of such a run, every 5 seconds; a page whose run has ended does not refresh, and no query parameter changes this ([readers](cli.md#evaluated-readers)). Refresh adds no background worker and no route-triggered state change.
   - Dashboard file previews are observability views over existing artifacts and logs only; missing prompt audits, stdout/stderr spill files, provider-session files, and backups are display states rather than run failures.
   - Step snapshots may include normalized `output.outcome` fields when present in `state.json`.
   - The normalized outcome surface is intended for human-readable reports and typed routing; it does not replace the underlying `status`, `exit_code`, or `error` fields.
@@ -159,7 +201,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     its latest class, so a cut refunds nothing:
     `{"tokens": {"input", "output", "cache_read", "cache_write"} | null,
     "cost_usd": float | null, "attempts": n, "unknown_attempts": k,
-    "partial": bool}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
+    "partial": bool, "models": {"served": [...], "requested": [...]}}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
     provider-class step has no `run.usage` key and its markdown no `## Usage`
     section.
     - Unknown attempts: an attempt whose `usage.json` is absent (killed before
@@ -184,10 +226,16 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `partial` is true when the figures are a lower bound: some attempt is
       unknown, unpriced, priced from `reported_cost_usd` alone, or its usage
       is `complete: false`.
+    - `models` lists, sorted, the model ids the attempts' reported rows name
+      (`served`; a Codex row names the requested model, since its stream does
+      not name one) and the attempts' `requested_model` values (`requested`).
     - Markdown prints a step's `usage` line and a `## Usage` section with the
       run total and the table's source and date: `unknown` when no attempt
       reported, `cost_usd unknown` when nothing could be priced, a leading `≥`
-      on partial figures, and never `0` for an unmetered step.
+      on partial figures, and never `0` for an unmetered step. A `model` line
+      follows each `usage` line and the total: the served ids (`unknown` when
+      none was reported), then `(requested ...)` when a requested id is not
+      among them; no line when neither is known.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
   - The executor-session accounting fields (`run.active_runtime_ms` and its
@@ -219,6 +267,7 @@ derives solely from the validated `.orc` executable and `state.json`.
   - A live PID alone is not sufficient process identity. When process identity cannot be confirmed, the monitor must fall back to heartbeat/stale classification rather than suppressing notifications.
   - The notification ledger is external to watched repositories by default and de-duplicates by resolved workspace path, run directory id, and event kind; `SUSPENDED` additionally includes exact `request_id`, so sequential requests notify separately and repeated scans do not. Existing event keys and ledger entries retain their meaning.
   - Email bodies must use bounded run-local log previews, exclude prompt audits and provider-session transport logs by default, and redact configured SMTP secrets plus simple secret-looking key/value lines.
+  - Every command an email suggests (`report`, `resume`, and for `SUSPENDED` the `input get`, `input answer` and `input cancel` shapes) is one line `- cd <workspace> && python -m orchestrator ...`, where `<workspace>` is the monitored workspace as an absolute path quoted for the shell, so it runs from any directory.
   - v2.2 lowered structured-control nodes appear in snapshots as ordinary top-level entries:
     - branch markers use kind `structured_if_branch`
     - statement join nodes use kind `structured_if_join`

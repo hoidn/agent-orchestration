@@ -140,6 +140,21 @@ def test_completed_monitor_message_preserves_direct_json_without_sources(tmp_pat
     assert _tree_bytes(tmp_path) == before
 
 
+def test_the_suggested_report_command_runs_from_another_directory(tmp_path):
+    workspace, elsewhere = tmp_path / "a workspace", tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    _scalar_run(workspace, "Int", "0")
+    _, event = _observe(workspace, "completed")
+    body = render_event_email(event, _config(workspace)).get_content()
+    (report,) = [line[2:] for line in body.splitlines() if line.startswith("- ") and " report " in line]
+
+    shown = subprocess.run(report, shell=True, cwd=elsewhere, capture_output=True, text=True,
+                           env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])})
+
+    assert shown.returncode == 0, shown.stderr
+
+
 def _message_output(body):
     assert "Workflow outputs:\n" in body
     return json.loads(body.split("Workflow outputs:\n", 1)[1].split("\n\nSuggested commands:", 1)[0])
@@ -392,7 +407,9 @@ def _assert_terminal_or_invalidated_parity(workspace, run_root, status):
     assert payload["run"]["status"] == status
     assert _outputs(response) == run.state["workflow_outputs"] == payload["run"]["workflow_outputs"]
     assert list(run.state["steps"]) == [row["name"] for row in payload["steps"]]
-    assert _dashboard_detail(workspace, run_root).cursor.summary == (run.state["next_effect"] or "")
+    next_effect = run.state["next_effect"]
+    assert [node.step_id for node in _dashboard_detail(workspace, run_root).cursor.nodes] == (
+        [next_effect] if next_effect else [])
     assert _tree_bytes(workspace) == before
     return event
 

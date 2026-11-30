@@ -10,8 +10,8 @@ from real runs on containers. It also showed that Harbor's teardown and its regr
 `localhost/...`. M4's loopback registry was built against that, reviewed and replaced: on the coordinator's
 ruling the images are named `mle-bench.invalid/<name>@sha256:<store digest>` (M4's first form, a local image by
 digest), which the teardown leaves, and the wrapper refuses a `localhost/...` image. A trial, a regrade run as the
-launcher runs it and a further trial ran on the same images (the second ledger row of 2026-11-26; the name form is
-not reviewed yet). Tasks 9 to 16 are not built.
+launcher runs it and a further trial ran on the same images (the second ledger row of 2026-11-26; the name form
+was reviewed, ready to merge, in the row after it). Task 9 is built and its zero-spend rehearsal ran to its end on containers on 2026-11-26 (both stages ended with the schedule done; ledger row of 2026-11-29); its review's findings are applied and the re-check found it ready, and it merged on 2026-11-29 with the 16 GB revision (the GPU class is the machine's RTX 5080 with 16 GB; rulings R-a to R-i; last ledger row). Tasks 10 to 16 are not built (Task 10a's download script is built and reviewed).
 Nothing is spent. This page turns steps 10 to 12 of
 [roadmap Phase 5b](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#phase-5b-long-horizon-task-family-and-staged-seed)
 into a plan: a second long-horizon task family built from single MLE-bench competitions (owner
@@ -602,11 +602,41 @@ changes, so the ladder's configuration and manifest do not move.**
   flight pauses the tranche.
 - **Per attempt** (report §9.2, estimates): a CPU-class attempt gets 6 CPUs, 16 GB of memory and 4 GB
   of shared memory; a GPU-class attempt gets 8 CPUs, 32 GB, 8 GB of shared memory and the whole GPU
-  (an RTX 5080 with 16 GB; the estimates of report §9.2 were made for a 24 GB card and are not
-  rechecked against 16 GB). Shared memory must be set: Podman's default is 64 MB (scout report J). The verifier's
+  (one RTX 5080 with 16,303 MiB, compute capability 12.0, measured by `nvidia-smi`). Free memory on
+  the card depends on what else the owner runs: on 2026-11-29 one reading showed 871 MiB in use
+  (about 15.4 GB free) and a later one 6,749 MiB, 5,609 MiB of it a game. The estimates of
+  report §9.2 were made for a 24 GB card; the table below rechecks them against 16 GB, as judgements.
+  The instruction tells the agent the card (`family.json`, `classes.gpu.hardware`). Shared memory must be set: Podman's default is 64 MB (scout report J). The verifier's
   container gets no GPU. The process limit stays 4,096. These are fields of each package and of the
   tranche's limits
   file, equal for every attempt of a competition, and a later comparison uses the same.
+- **The ten GPU competitions on 16 GB.** Every figure in this table is a judgement from the
+  competition's task, its `kernels.txt` and background knowledge of model sizes (a read-only
+  analysis of 2026-11-29); no GPU memory was measured. For each competition's first attempt the
+  wrapper's record gives a once-a-minute lower bound of the peak per process, its CUDA context
+  included, not a measured peak (Task 11). Usable memory is taken as 15.4 GB, the reading of
+  2026-11-29 with only the desktop running; "states" are weights, gradients and AdamW moments in
+  fp32 under mixed precision. Times are report §8.2's per-attempt training hours. No competition is
+  swapped. No CPU competition's estimate leans on the GPU (report §3.2).
+
+| Name | A competent attempt | Memory on 16 GB | Judgement | Training time |
+| --- | --- | --- | --- | --- |
+| `patent` | DeBERTa-v3-large regression on short phrase pairs, 128 to 256 tokens | 9 to 11 GB at batch 16 fp16 | Fits as planned | 0.5 to 2 h, unchanged |
+| `tweet` | RoBERTa-base span extraction, 96 to 128 tokens | 4 to 6 GB | Fits as planned | 0.5 to 2 h, unchanged |
+| `essay2` | DeBERTa-v3-base or -large on whole essays, 1,024 tokens and more | Base 8 to 11 GB; large 15 to 18 GB, over the card | Fits with a change: the large model needs gradient checkpointing, or batch 1 to 2 with accumulation, or 512 tokens | 1 to 3 h becomes about 1.3 to 4 h |
+| `chaii` | XLM-RoBERTa-large QA, 384 to 512 tokens with stride | 12 to 13 GB at 384 tokens, batch 4 | Fits with a change: batch 2 to 4 with accumulation, checkpointing at 512, or the embedding frozen | 2 to 6 h becomes about 2.2 to 7 h |
+| `jigsaw` | RoBERTa-base or BERT-base at 256 tokens; DeBERTa-v3-large possible | 6 to 9 GB; large about 12 GB at batch 8 | Fits as planned | 1 to 3 h, unchanged |
+| `lmsys` | Inside M6's set, DeBERTa-v3-large; the public solutions' route, a 4-bit QLoRA of an 8 to 9 B model, is outside the set | DeBERTa route as `essay2`; the LLM route 10 to 13 GB only at batch 1 with checkpointing, one epoch about 15 to 30 h | Only on the route M6's weights decision already takes (DeBERTa, fits with a change); the LLM route does not reasonably fit, so adding such a model under M6's clause 5 is not practical on this card | 6 to 20 h (LLM route, 24 GB) becomes not reachable; DeBERTa route 3 to 8 h |
+| `whale` | ResNet-50 or EfficientNet-B3 with a metric-learning head, 384 to 448 px | 8 to 10 GB at batch 32; ConvNeXt-Small or ViT-B at batch 16 | Fits as planned | 1 to 3 h, unchanged |
+| `petfinder` | ViT-B/16 or ConvNeXt-Small at 224 to 384 px | 6 to 14 GB at batch 16 to 32 | Fits as planned | 1 to 3 h, unchanged |
+| `kuzushiji` | Faster R-CNN R50-FPN on page scans at 1,024 to 1,536 px, then a classifier of character crops | Detector 8 to 12 GB at batch 2, 1,024 px; batch 1 at 1,536 px; classifier 6 to 8 GB | Fits with a change: batch 1 to 2 or a smaller page scale | 3 to 8 h becomes about 3.5 to 10 h |
+| `cassava` | EfficientNet-B3 or ConvNeXt-Small on leaf photos, 384 to 512 px | 10 to 14 GB at batch 16 to 32 | Fits as planned | 2 to 5 h, unchanged |
+
+- **What the recheck leaves unchanged** (judgement): the card's memory bandwidth is about that of the
+  RTX 3090 the report assumed, and its compute higher, so time changes only where a model must be
+  fitted by checkpointing or a smaller batch. GPU stage one stays three to four days (30 attempts at about 2.6 to 2.8 h if
+  sessions stop by themselves), and the slots, starts, the USD 8 cap and the USD 150, 200 and 600
+  ceilings do not change: token cost does not depend on the card.
 - **CPU set and load:** the ladder's set, CPUs 8 to 31, and its load gate (both load averages at or
   below 24), unchanged.
 - **This line and the ladder are never in flight together, and neither are two tranches of this
@@ -628,12 +658,17 @@ changes, so the ladder's configuration and manifest do not move.**
      request to the vendor) and is run only when the ladder has nothing in flight.
   3. *The allowance.* The ladder has first call on the owner's allowance (it is approved, and its
      effort verdict informs this line); the split is owner action 7.
-- **The GPU is checked for other use.** Nothing in the launcher looks at the card, and other work
+- **The GPU is checked for other use, for compute processes only.** Nothing in the launcher looks at the card, and other work
   on it during an attempt would lower that attempt's result as an observation. The wrapper refuses
-  to launch a GPU tranche while any process holds memory on the card, and records once a minute
-  which processes do; the readout flags every attempt during which a process outside its own
+  to launch a GPU tranche while any compute process holds memory on the card, and records once a
+  minute which processes do; the readout flags every attempt during which a process outside its own
   container did. A flag excludes nothing by itself; the coordinator rules on it before the class is
   read.
+  *The limit:* `screen.py`'s `GPU_QUERY` asks `nvidia-smi` for compute processes only, so
+  `gpu_refusal` and `<state>/screen/gpu.jsonl` miss programs that use the card for graphics alone
+  (on 2026-11-29 Xorg held 548 MiB and Firefox 159 MiB, neither listed). Whether to record the
+  card's total used memory as well is Task 11's decision; it changes reviewed code and needs a
+  review.
 - **Cost if wrong.** If direct sessions use most of 24 hours, a GPU tranche takes weeks and the
   eight-hour read stops it after at most two sessions. If CPU-class competitions needed a GPU for a
   medal after all, they land at the floor for a reason of ours; the report's class is an estimate.
@@ -660,7 +695,8 @@ changes, so the ladder's configuration and manifest do not move.**
   failure. The set is therefore specified as data, by a rule, before any attempt of this line is
   seen, and it does not change after the first GPU attempt.
 - **The rule by which the set is chosen.** The benchmark gives no list to copy: its environment
-  pins the libraries (`torch` 2.2.0, `transformers` 4.44.2, `timm` 0.9.7) and names no checkpoint,
+  pins the libraries (`torch` 2.2.0, `transformers` 4.44.2, `timm` 0.9.7; this card needs a newer
+  PyTorch, so Task 11 chooses the image's pins) and names no checkpoint,
   and the published set-ups leave the network open for them (read in the clone's `environment/` and
   `agents/`; report §5.2). So the rule is this plan's:
   1. *Publisher's originals only.* A checkpoint as its authors, or the library that ships it,
@@ -689,7 +725,9 @@ changes, so the ladder's configuration and manifest do not move.**
   model and no checkpoint already fine-tuned for question answering. If medals on `lmsys` or
   `chaii` need those, as the planner believes of their public solutions (not verified), these two
   will screen low for a reason of ours. The owner may add to the set under clause 5 before the
-  freeze; after it, a change is a new label and a new screen of the GPU class.
+  freeze; after it, a change is a new label and a new screen of the GPU class. On this 16 GB card a
+  generative model of 8 to 9 B parameters trains only as a 4-bit QLoRA at batch 1, about 15 to 30
+  hours an epoch on `lmsys` (a judgement, M5's table), so such an addition is not practical.
 - **The committed list.** Before the GPU class's first freeze, `experiments/mle_bench_tasks/weights.json`
   holds for each checkpoint its name, its source and revision, the SHA-256 of every file, its size,
   its licence and the modality it serves. The manifest covers the file, so the set is part of the
@@ -853,7 +891,8 @@ that stops by itself: USD 1 to 8, central about USD 3) and are not measured.
   the weights and the GPU, and its pilot `tweet`. All four have small data, because after a smoke
   and a pilot the launcher exports each agent container's whole file system into the token scan.
   The export has no time limit of its own; the scan around it has three hours, and the export
-  includes the image's layers, 8 to 12 GB and the weights for a GPU image (scout report I5).
+  includes the image's layers, about 9 to 14 GB and the weights for a GPU image (scout report I5;
+  the size is a judgement, Task 11 measures it).
 - **Disk: one floor, checked all the time, and room above it at launch.**
   1. *What the launcher does.* About once a second, attempts in flight or not, it takes the least
      free space of `/`, `/home`, the state root and the cache. Under the criterion's floor it stops
@@ -865,8 +904,8 @@ that stops by itself: USD 1 to 8, central about USD 3) and are not measured.
      person at each read. On `/home`: the floor and the scratch of the attempts that may be in
      flight, which is three CPU-class attempts at 10 GB or one GPU-class attempt at 30 GB (the upper
      figures of report §9.2), so 50 GB for either class, counted after the tranche's images are in
-     the store. On `/`: 40 GB, the floor and 20 GB for what other sessions write there; `/` has 48
-     to 50 GB free today and was seen at 31 GB during the ladder's oracle pass. A smoke launched at
+     the store. On `/`: 40 GB, the floor and 20 GB for what other sessions write there; free space on
+     `/` moves with other sessions (50.8 GB, then 47.4 GB, on the afternoon of 2026-11-29) and was seen at 31 GB during the ladder's oracle pass. A smoke launched at
      these figures can write its whole estimated scratch and stay above the floor.
   4. *All of these are estimates.* What an attempt writes is first measured by the smoke. An attempt
      that writes more than its estimate, or another session that fills `/`, takes the least free
@@ -900,7 +939,8 @@ that stops by itself: USD 1 to 8, central about USD 3) and are not measured.
   outside every repository and outside anything synced or backed up.
 - **It is the legacy credential,** a `kaggle.json` holding the account name and a key: the client
   version the benchmark pins reads nothing else (scout report C).
-- **Only the download command reads it,** on the host: `fetch.sh` of this kit, which is given the
+- **Only the download command and the owner's fingerprint command (owner action 1) read it,** on the
+  host: `fetch.sh` of this kit, which is given the
   directory's path (`KAGGLE_CONFIG_DIR`) and never the value. The script always sets that variable,
   because the client otherwise creates a configuration directory in the home directory, and it runs
   with no terminal input, because the benchmark asks a question on standard input when rules are
@@ -919,12 +959,23 @@ that stops by itself: USD 1 to 8, central about USD 3) and are not measured.
   output. No agent, test or subagent reads the directory. The file holds the account name beside the
   key, and **the account name is private:** it appears in no committed file, no ledger row and no
   report. The ledger records the path, the time and "placed", as it does for the subscription token.
-- **A check before the first image is built:** the prepared data, this kit's cache and the worktree
-  are scanned for the key and the account name by a salted fingerprint, with the reviewed token
-  scanner if it can take a second secret's fingerprint unchanged, and otherwise with a few lines of
-  this kit (not verified while planning).
-- **After the last competition is prepared** the owner deletes the file and expires the token on
-  Kaggle's settings page, if that page offers it (not verified).
+- **A check before the first image is built, and on each image:** the key is found by the reviewed
+  `token_scan.py` (`experiments/long_horizon_tasks/`, unchanged) from a salted fingerprint that the
+  owner makes with its `fingerprint` function in the placement terminal (owner action 1, the
+  command there) and keeps outside the token directory; the scan runs over the prepared data, each build context and each agent image's export,
+  and a match drops the competition (Task 10). The withholding check's `--withheld` input is the
+  competition's unpacked download, not the token directory, which no tool of ours reads. How the
+  account name is searched for is not ruled yet: it has too little entropy for a stored salted
+  fingerprint (Task 10).
+- **The token directory goes after each preparation batch.** Besides `kaggle.json` it holds one
+  `fetch-<slug>.log` per competition (the download tool's whole output, which may name the account),
+  `tmp/` (the tool's `TMPDIR`) and `cache/` (the benchmark's `diskcache` of file checksums, which
+  `mlebench/data.py` opens relative to the working directory that `fetch.sh` sets); the prepared data
+  and the kept archives are under `~/mle-cache/prepared`, outside it. After Task 10's three
+  competitions, and again after Task 12's ten, the whole directory is deleted, by the owner or on the
+  owner's word, and the owner expires the key on Kaggle's settings page each time (if that page
+  offers it; not verified); Task 12 needs a fresh key placed by owner action 1. The deletion takes
+  the raw logs with it, which are the only record of what the tool said for a failed competition.
 - **Cost if wrong.** A leaked key lets someone download and submit as the owner on Kaggle until it is
   expired; it reaches nothing of the subscription.
 
@@ -945,7 +996,20 @@ locks of M4 and M5 ask nothing of the owner.
       `umask 077; mkdir -m 700 "$HOME/.local/state/mle-secret"`, then
       `install -m 600 "$HOME/Downloads/kaggle.json" "$HOME/.local/state/mle-secret/kaggle.json"`,
       then `shred -u "$HOME/Downloads/kaggle.json"`.
-   4. Tell the coordinator only "placed" and the time. Never paste the file's content or the account
+   4. In the same terminal, from the repository's root, write the key's salted fingerprint for the
+      token scan (M10) with the reviewed `token_scan.fingerprint`, to a mode-600 file in a mode-700
+      directory outside the token directory. The key is read inside the one Python process and never
+      appears on a command line, in the shell's history or in the pane; only the two paths do. The
+      command prints nothing when it succeeds and refuses (the directory exists) when run twice:
+
+      ```
+      umask 077; mkdir -m 700 "$HOME/.local/state/mle-fingerprint" && python3 -I -c 'import json, os, sys; sys.path.insert(0, "experiments/long_horizon_tasks"); import token_scan; key = json.load(open(sys.argv[1]))["key"]; out = os.fdopen(os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"); json.dump(token_scan.fingerprint(key), out); out.close()' "$HOME/.local/state/mle-secret/kaggle.json" "$HOME/.local/state/mle-fingerprint/kaggle-key.json"
+      ```
+
+      The file holds a random salt and, for each of the key's ten forms, its length and salted
+      SHA-256, as `token_scan.py scan --fingerprint` reads it; it is not secret in the way the key is,
+      but it stays out of every repository.
+   5. Tell the coordinator only "placed" and the time. Never paste the file's content or the account
       name into a chat or an agent session. If `$HOME/.local/state` is synced or backed up, name
       another directory instead.
 
@@ -980,25 +1044,36 @@ locks of M4 and M5 ask nothing of the owner.
    The launcher has one guard: while it runs it reads the free space of `/` and of `/home` about
    once a second, and when the lower of the two is under 20 GB it stops every attempt in flight
    (M9). So a tranche launches only with room above that floor on both, and other work must not
-   take either below it while a tranche runs. *Today (2026-11-15):* `/home` has 61 GB free and is
-   97 percent full; `/` has 48 to 50 GB free and was seen at 31 GB during the ladder's oracle pass,
-   when other sessions wrote to it. *What is needed,* all estimates until the smoke has measured
-   an attempt:
+   take either below it while a tranche runs. *Today (2026-11-29, `df -B1`):* `/home` has 56.4 GB
+   (52.6 GiB) free and is 98 percent full; `/` moves with other sessions (50.8 GB, then 47.4 GB the
+   same afternoon) and was seen at 31 GB during the
+   ladder's oracle pass, when other sessions wrote to it. *What is needed,* all estimates until the
+   smoke has measured an attempt (the GPU column's data figures are judgements: no competition has
+   been downloaded):
 
    | | CPU tranches | GPU tranches |
    | --- | --- | --- |
    | On `/home`, free at launch, with the images already built | 50 GB | 50 GB |
-   | This family's images on `/home` | About 5 GB (images 3, data 2) | About 34 GB more (the shared GPU base 8 to 12, the weights 7, at least 13 of data, the verifier images 2) |
-   | So free on `/home` before anything is built | About 55 GB | About 90 GB |
-   | The same once the ladder's 23.86 GB of pinned images are in the store (they are not today) | About 80 GB | About 115 GB |
-   | To free on `/home` from today's 61 GB | Nothing if the ladder's images are not yet pulled; about 20 GB if they are | About 30 GB; about 55 GB with the ladder's images |
+   | This family's images on `/home` | About 5 GB (images 3, data 2) | About 31 to 36 GB more (the shared GPU base 9 to 14, the weights 7, at least 13 of data, the verifier images 2) |
+   | The data's other copies on `/home`: `fetch.sh` writes to `~/mle-cache/prepared`, and the benchmark keeps each archive beside its prepared copy | About 1.5 to 3 GB of downloads | At least 13 GB of archives and up to about as much again of prepared copies; deleting each archive once its preparation is verified saves about 13 GB |
+   | So free on `/home` before anything is built | About 55 to 58 GB | About 105 to 120 GB |
+   | The same once the ladder's 23.86 GB of pinned images are in the store (they are not today) | About 80 GB | About 130 to 145 GB |
+   | To free on `/home` from today's 56.4 GB | Up to about 2 GB if the ladder's images are not yet pulled; about 23 to 26 GB if they are | About 49 to 64 GB; about 73 to 88 GB with the ladder's images |
    | On `/`, free at launch | 40 GB | 40 GB; the plan asks for 60 GB, because these tranches run for days and one low reading stops a 24-hour attempt |
-   | To free on `/` from today's 48 to 50 GB | Nothing today; whatever brings it back to 40 GB if it has fallen | About 10 to 12 GB |
+   | To free on `/` from 47.4 to 50.8 GB (2026-11-29) | Nothing today; whatever brings it back to 40 GB if it has fallen | About 9 to 13 GB |
+
+   **Before Task 10,** `qualify.sh` needs 60 GiB free on `/home` (its `free_gb` reads `df -BG`, in
+   GiB, not GB), so about 7.4 GiB (8 GB) must be freed first. A GPU image's withholding check also
+   writes its export, up to the image's size, into `~/mle-cache/qualify/` while it runs (judgement:
+   16 to 30 GB).
 
    *What to do:* free that space, or name another disk for Podman's image store, which would take
    the images and the scratch off `/home`. The scout's listing shows where the space on `/` went
-   (319 GB under `/var/tmp`, most of it another project's); it is the owner's to judge. *Blocks:*
-   the GPU tranches and Tasks 11 and 12; the CPU tranches once the ladder's images are pulled.
+   (319 GB under `/var/tmp`, most of it another project's); it is the owner's to judge, and space
+   there frees `/` only. The benchmark's venv runs an interpreter under
+   `/var/tmp/sound-analysis/` (Task 10), so clearing that directory breaks `fetch.sh` until the venv
+   is rebuilt. *Blocks:* Task 10 (`qualify.sh`'s 60 GiB), the GPU tranches and Tasks 11 and 12; the
+   CPU tranches once the ladder's images are pulled.
 6. **Decide the pretrained-weights policy and the set** (M6). *Why:* the set decides which
    competitions can earn a medal, so it is part of what is measured, and it cannot change after the
    GPU class's first attempt. *What to decide:*
@@ -1046,6 +1121,23 @@ locks of M4 and M5 ask nothing of the owner.
    band" with an interval 28 to 44 points wide (M1). *Blocks:* every paid attempt.
 10. **Later, only if too few competitions are placed:** whether to end the line, or to request
     another definition of success (M1). Nothing is asked now.
+
+**In short, what the owner does before Task 10 and before a GPU tranche.** Nothing on this machine
+is deleted by this line's agents or the coordinator: what to free, and the token directory's
+deletion, are the owner's.
+
+- *Before Task 10:* free about 8 GB on `/home` for `qualify.sh`'s 60 GiB (item 5); the account and
+  the credential (item 1); the three CPU competitions' rules accepted and read (items 2 and 3); the
+  key's salted fingerprint for the token scan, by item 1's command (M10); the owner's ruling on how
+  the account name is searched for (M10), on which Task 10 waits; the download (item 4); after the
+  three are prepared, the token directory deleted and the key expired (M10).
+- *Before Task 11 and Task 12:* the weights decision (item 6); `/home` and `/` freed to item 5's GPU
+  column; the ten GPU competitions' rules accepted and read, and a fresh key placed and later
+  deleted and expired as for Task 10.
+- *Before each GPU launch:* close games, Steam and every other program that uses the card.
+  `screen.py`'s `gpu_refusal` refuses to launch a GPU tranche while any compute process is listed on
+  the card (on 2026-11-29 `steamwebhelper` held 9 MiB); a program that uses the card for graphics
+  alone is not listed and is not refused, but takes memory from the attempt (M5).
 
 **Done, and no longer an owner action: the GPU toolkit.** The owner installed the NVIDIA Container
 Toolkit 1.20.2 on 2026-11-15, and rootless Podman 4.9.3 passes the GPU to a container (the
@@ -1249,15 +1341,49 @@ output only inside the token's directory. *Then an independent review, before th
 runs,* by a reviewer who did not write it: every path by which the key or the account name could
 reach a pane, a log, a file outside the token's directory, a process list or an environment that a
 child inherits. The script does not run on the real credential before the review's verdict is in
-the ledger.
+the ledger. *Accepted as reviewed:* the script refuses a link anywhere in the token directory's
+path, a linked `kaggle.json` and a linked `tmp`. Three cases are not refused and leak nothing
+(reproduced on stand-ins with a fake key): a directory planted at `fetch-<slug>.log` (two shell lines
+name the file, the tool is not started, and the competition reports "rules not accepted or download
+failed"); a `kaggle.json` that is a hard link to a file elsewhere; and `~/mle-cache/prepared` as a
+link (data only, never the credential, goes where it points). Three guards are added only if
+`fetch.sh` changes for another reason, in that change's review: refuse a log path that is a directory
+before anything starts, `set -C` for the log's creation, and a link count of 1 in the `kaggle.json`
+check.
 
 **Task 10: the three CPU-only competitions** (impl_code; 8 h; report §13 gives 2 to 3 for the first
 installation and preparation and 1 to 2 for each further competition).
-*Files:* fill `tranches/screen-cpu/tasks.json`. *Does:* the download and the benchmark's preparation
-on the host, `leaf` first; the secret scan of M10; the two images per competition; the withholding
-check, recorded against each image's digest and run with `--withheld ~/.kaggle`, so a copy of the
-Kaggle credential in an image is a hit; the six runs and the four controls of M2 per
-competition; a dry run of the contamination terms over those jobs, after which the terms are
+*Files:* fill `tranches/screen-cpu/tasks.json`; change `qualify.sh`'s `withhold()` as below.
+*Opening checks:* `/home` has the 60 GiB `qualify.sh` requires (owner action 5); and the
+benchmark's interpreter resolves and runs: `readlink -f ~/lh-cache/mle/venv/bin/python` gives a
+file whose SHA-256 is `e0c9226aee7c2b81b97b40c256c2569814b21017973b9b7f3911f22e047f5b17`, and
+`~/lh-cache/mle/venv/bin/python -I -c 'import sys; print(sys.version)'` prints 3.11.13. *The
+interpreter's dependency:* the venv (`pyvenv.cfg`, built by uv 0.8.15 on 2026-11-15) runs
+`/var/tmp/sound-analysis/scratch/d-midi/py/cpython-3.11.13-linux-x86_64-gnu/bin/python3.11`, a
+uv-managed CPython in another project's scratch space on `/`. It survives reboots (the system's age
+cleanup of `/var/tmp` is commented out) but not that project or the freeing of `/` (owner action 5).
+A removal fails closed: `fetch.sh` refuses while the interpreter is missing. A byte-identical copy
+(the same SHA-256) is uv's store copy `~/.local/share/uv/python/cpython-3.11.13-linux-x86_64-gnu/`
+on `/home`. *Recovery, if the check fails:* copy that build with `cp -a` into this line's cache
+(`~/mle-cache/python/`) and rebuild `~/lh-cache/mle/venv` on it at the same path, offline from
+`~/lh-cache/mle/wheels` (40 files) with the scout's package set and the `mlebench-src.pth` line,
+then record the interpreter's path, SHA-256, `sys.version` and the installed packages in the
+ledger. `fetch.sh` keeps its path and needs no new review; the rebuild is a write under
+`~/lh-cache/mle`, which M-b keeps read-only, so it is made only on the coordinator's ruling.
+*Does:* the download and the benchmark's preparation on the host, `leaf` first; the secret scan of
+M10; the two images per competition; the withholding check, recorded against each image's digest.
+Its `--withheld` input is the competition's download, unpacked once into a directory of its own
+outside the token directory, so that the original training file, whose rows hold the held-out
+answers, is a hit in an image (`withhold_check.py`'s intended use; it refuses a missing directory,
+and `~/.kaggle` does not exist on this machine: nothing created it, and because `fetch.sh` always
+sets `KAGGLE_CONFIG_DIR`, this line never uses or creates it).
+The Kaggle key is covered instead by the reviewed `token_scan.py scan` with the owner's fingerprint
+(M10) over the prepared data, each build context and each agent image's export, run inside
+`withhold()` before the export is removed; a match drops the competition. `qualify.sh`'s `withhold()`
+passes no `--withheld` and runs no token scan today; Task 10's implementer changes it, under review.
+How the account name is searched for is ruled before Task 10 starts (M10). After the three are
+prepared, the token directory is deleted and the key expired (M10). Then the six runs and the four
+controls of M2 per competition; a dry run of the contamination terms over those jobs, after which the terms are
 frozen. `textnorm-ru` is prepared last of the three: its preparation loads about ten million rows
 and needs a few GB of memory (scout report C, an estimate). *Verify:* `qualify.sh` on each;
 `tasks.json` holds package digests, image digests, sizes on disk, the withholding result and the
@@ -1277,23 +1403,53 @@ the container holds no credential, the session's token is a fake one, the base U
 local stand-in, and the vendor is shown to be unreachable from the container before the session
 starts. The real pinned CLI runs one session to its end through the wrapper in rehearsal mode; the
 verifier grades whatever it left; the export, the token scan and the runtime check run as in a
-smoke. *Verify:* the ladder's smoke checks on the rehearsal's records; the result in the ledger.
+smoke. Required before the first paid tranche (from Task 9's review): time one round read of the
+live file set as `ladder.file_set` gives it from the detached checkout of a live launch (the state,
+`~/mle-cache/recordings`, the repository's main worktree and the checkout, `~/.claude/projects`),
+with the launcher's own `token_scan.py` command, and record how it meets the load gate: the read
+runs one worker per CPU, so the load averages after it can hold the next start at the gate. Task 9's
+rehearsal read only the small kit copy in place of the main worktree, which on 2026-11-29 held
+16.1 GB in 318,229 files beside 15.0 GB of transcripts. *Verify:* the ladder's smoke checks on the
+rehearsal's records; the round read's time and the load before and after it; the results in the
+ledger.
 
 ### Waits for disk and the weights decision (owner actions 5 and 6); the GPU itself is ready
 
-**Task 11: the GPU path** (impl_code; 11 h; report §13 gives 6 to 10; no spend).
+**Task 11: the GPU path** (impl_code; about 13 to 15 h, a judgement that adds the framework change
+and its check to the earlier 11; report §13 gives 6 to 10; no spend).
 *Does, in this order:* the one-line container check of the operating note above; the GPU base image,
-with the benchmark's own pinned deep-learning stack (PyTorch 2.2.0 with its CUDA 12.1 libraries,
-which this driver covers; scout report F; PyTorch itself has not been run here); the fixture run
-with a GPU tranche's limits file under the allowlist, the agent's
+with PyTorch 2.7 or later built for CUDA 12.8 or later. The benchmark's own pin, PyTorch 2.2.0 with
+CUDA 12.1, has no kernels for this card's compute capability 12.0: a local `torch 2.4.1+cu121`
+lists `sm_50` to `sm_90` and no PTX, a local `torch 2.9.1+cu128` lists `sm_120`
+(`torch._C._cuda_getArchFlags()`; 2.2.0 itself was not run, so for it this is an inference). *First,
+in the built image and with no spend,* a check that a tensor operation runs on the card, and that the
+pinned `transformers`, `timm` and TensorFlow versions import and run against it; the exact pins are
+chosen from what this check shows and recorded in the ledger, with the check's output. Then the
+fixture run with a GPU tranche's limits file under the allowlist, the agent's
 container seeing the card (shown on a scratch task without the allowlist: scout report D5); the
 weights of M6 fetched on the host under its rule, `weights.json` filled (name, source and revision,
 the SHA-256 of every file, size, licence, modality) and committed, and the set placed in one image
 layer that every GPU agent image shares; each checkpoint loaded in the image, on the card, with the
 offline switches set; the rehearsal of Task 9 once more on the GPU image, with the export time
-measured on a container that has written several GB. *Verify:* the fixture's ten outcomes on the
-GPU image; the agent's container lists the GPU; every checkpoint of `weights.json` loads; the ledger
-gets the image's size and the list, which is shown to the owner before the GPU class's freeze.
+measured on a container that has written several GB, on the GPU image with its weights layer
+(`podman export` includes the image's layers, so that is what the scan reads), and with the kill on a
+long scenario (`timeout+kill`), so that the launcher is killed while the session still sends requests
+(Task 9 killed it after its smoke-length session's last request). `rehearse.py verify` expects a
+killed start to end on its scenario's usual row (`ROWS`), which held in Task 9's run only because the
+kill came after the session's last request; with `timeout+kill` the reconcile will likely give
+another row, so before this rerun Task 11 gives `verify` an expected row for killed starts. *Peak GPU
+memory:* for the first attempt of each GPU competition the tranche ledger records, against M5's
+16 GB table, a once-a-minute lower bound of the peak per process, its CUDA context included, read
+from the wrapper's record (`<state>/screen/gpu.jsonl`). Whether the host's `nvidia-smi` lists a
+rootless container's processes is still open from Task 8 and is settled here first. The GPU
+rehearsal's stand-in session uses no GPU, so the reading is shown only if the framework check's
+tensor operation runs while the recorder is on. Task 11 also decides whether to record the card's
+total used memory, which would catch graphics-only users (M5) but changes reviewed code and needs a
+review. *Nit to fix while there:* `rehearse.py`'s `_paid_signal` calls `Passthrough.paid_signal`
+on a stand-in object that holds only `paid_usage`. *Verify:* the framework check's output; the
+fixture's ten outcomes on the GPU image; the agent's container lists the GPU; every checkpoint of
+`weights.json` loads; the peak-memory reading while the framework check runs; the ledger gets the image's size, the
+pins and the list, which is shown to the owner before the GPU class's freeze.
 
 **Task 12: the ten GPU competitions** (impl_code; 14 h; report §13 gives 1 to 2 each).
 As Task 10, in the table's order, into `tranches/screen-gpu/tasks.json`. *Waits also on* owner
@@ -1326,9 +1482,9 @@ measured cost per attempt in place of this plan's estimates.
 screen's measurements). Its tranches are generated as in Task 4, each with its own ledger file,
 label, smoke and reads; then `family.json`, frozen with roadmap step 7's set.
 
-**Hours in all:** about 73 before any owner action (Tasks 1 to 9), about 50 for the real
-competitions (Tasks 10a to 12b) and about 30 for the tranches and their reports: about 153. About
-42 of them come from the review's findings: the wrapper's own refusals and their tests, the
+**Hours in all:** about 73 before any owner action (Tasks 1 to 9), about 52 to 54 for the
+real competitions (Tasks 10a to 12b) and about 30 for the tranches and their reports: about 155
+to 157. About 42 of them come from the review's findings: the wrapper's own refusals and their tests, the
 manifest and the ledger per tranche, the second screen stage, the controls, the weights list, and
 the three reviews and two rehearsals of the real packages. The roadmap's figure for step 10 (about
 16 hours for the first CPU-only competition, 6 to 10 for the first on the GPU, 1 to 2 for each
@@ -1390,8 +1546,11 @@ refuses a standalone `sleep` (ladder D2), lets a session wait on training that r
 
 **Settled by the GPU path (Task 11):** that the device entry, the allowlist network mode and the
 CLI's install work together in one attempt (each was run without the others: scout report D5); that
-PyTorch runs on this card in a container (the driver library was exercised, PyTorch was not
-installed: scout report F); the size of the GPU image and of the weights; the names, sizes and
+a PyTorch built for `sm_120` runs on this card in a container, and which `transformers`, `timm` and
+TensorFlow versions run with it (the driver library was exercised in a container; on the host only
+the arch lists of two local builds were read, and no kernel was launched); whether the host's
+`nvidia-smi` lists a rootless container's processes; the peak GPU memory of each GPU competition,
+which M5's table judges; the size of the GPU image and of the weights; the names, sizes and
 licences of the proposed checkpoints, which are from the planner's knowledge, and whether medals on
 `lmsys` and `chaii` need a model outside the set; how the wrapper tells an attempt's own processes
 on the card from others.
@@ -1451,6 +1610,15 @@ its blockers and majors were accepted. The wrapper is kept, and nothing under
 | 2026-11-15 | M-i | Before the first paid start: an independent review of `fetch.sh` before it first runs (Task 10a); a review of the real packages and their withholding results (Tasks 10b and 12b); and a zero-spend rehearsal with the real CLI on one real package of each class, under the conditions of the ladder's rehearsals (Tasks 10c and 12b) | Task 8 sees only the fixture. The script that reads the Kaggle credential and the real images would otherwise first run unreviewed, in a paid smoke | About 17 hours. Without them, a hole in a real package would cost a paid start and the tranche's label, or leak the key |
 | 2026-11-15 | Minors 1 to 13 | All taken: the export is bounded by the scan's three hours, not 300 seconds; the test report's form and mapping are named; the placement's arithmetic and tail rule are stated; the guard's two-at-once limit and the load gate's effect are stated; the GPU is checked for other use; the verifier reads one regular file and a link is tested; this note on where rows go; the readout takes score and percentile from the result that gave the reward; the readout counts invalid submissions only; the proposed `AGENTS.md` wording names `screen.py` and the later-day rule; the preparation is taken to read the credential until shown otherwise; decision 16 names 16 tasks | Each corrects a fact or adds a test the review showed missing | Small: a few hours of tests, inside the tasks' estimates |
 | 2026-11-23 | M9-R1 (Task 8, B1) | Only k of two or more is funded: where only k = 1 fits, stage two is not run and its competition is reported "not screened: the second stage was not funded". The generator refuses a tranche of either stage with fewer than two competitions, or fewer than two qualified once that is filled, and the wrapper refuses one with fewer than two qualified (in a rehearsal, the stand-in's list while the field is pending) (M9 rule 3) | With one competition the launcher's schedule gives the smoke and the pilot one key, `r1-<task>-medium`: the pilot never starts, the export lists the slot twice and `slot_record.load` refuses every export, so the stage could neither finish nor be read. The test that should have caught it collected slot ids into a set | A competition that one more stage-two start would have screened ends "not screened". At USD 3 an attempt the CPU class funds no stage two |
+| 2026-11-29 | R-a (16 GB recheck: the card) | The GPU class's hardware is one RTX 5080 with 16,303 MiB: `family.json`'s `classes.gpu.hardware` says so, the manifests are regenerated by `make_criterion.py write`, and the plan states the card wherever it stated the RTX 3090 or 24 GB as current; historical ledger rows stay (M5) | `nvidia-smi` reports the 5080 since 2026-11-25, and `wrap.py` puts that field into every GPU instruction, so the agent was told of a card it does not have | Every GPU package digest changes (none was recorded). An agent told the wrong memory sizes its models to it and fails for a reason of ours |
+| 2026-11-29 | R-b (16 GB recheck: the framework) | The GPU base image has PyTorch 2.7 or later built for CUDA 12.8 or later; Task 11 opens, in the built image and with no spend, with a check that a tensor operation runs on the card and that the pinned `transformers`, `timm` and TensorFlow versions import and run against it; the exact pins are chosen from that check and recorded in the ledger (Task 11) | The benchmark's PyTorch 2.2.0 with CUDA 12.1 has no kernels for compute capability 12.0, inferred from a local 2.4.1+cu121 build (2.2.0 itself not run) | The image departs from the benchmark's pins, so its library versions are this line's. If the check were skipped, every GPU attempt would run on the CPU or spend turns installing a newer PyTorch, and land low for a reason of ours |
+| 2026-11-29 | R-c (16 GB recheck: feasibility) | M5's per-competition table is carried as judgements: six fit as planned, `essay2`, `chaii` and `kuzushiji` fit with a stated change and a longer time, `lmsys` only on the route M6's weights decision already takes; no competition is swapped; Task 11's hours, the GPU base image's size and the disk figures (archives and prepared copies on `/home` too) are updated; slots, starts, the USD 8 cap and the USD 150, 200 and 600 ceilings are unchanged; the first attempt of each GPU competition gets a once-a-minute lower bound of its peak GPU memory (M5, owner action 5, Task 11) | The estimates of report §9.2 were made for 24 GB; a judgement is all that can be had before an attempt runs | A competition judged to fit may not, and screen low for a reason of ours; the peak-memory record shows it after its first attempt. Disk too small stops attempts in flight |
+| 2026-11-29 | R-d (Task 10: `--withheld`) | The withholding check's `--withheld` input is the competition's unpacked download; the Kaggle key is covered by the reviewed `token_scan.py` from a fingerprint the owner makes (owner action 1); Task 10's implementer changes `qualify.sh`'s `withhold()`, which this revision leaves as it is (M10, Task 10) | `~/.kaggle` does not exist and `withhold_check.py` refuses a missing directory; pointing it at the token directory would have our tooling read the credential, which M10 forbids | A copy of the key inside another file is found only in the forms the scanner knows. How the account name is searched for is not ruled, and Task 10 waits on it |
+| 2026-11-29 | R-e (Task 10: the token directory) | The whole token directory (`kaggle.json`, the `fetch-<slug>.log` files, `tmp/`, the benchmark's `cache/`) is deleted after each preparation batch, Task 10's three and later Task 12's ten, by the owner or on the owner's word, and the owner expires the key each time (M10) | The logs may name the account, and a key left on disk between Task 10 and Task 12 would sit there for weeks | The raw logs, the only record of what the tool said for a failed competition, go with it; Task 12 needs a fresh key |
+| 2026-11-29 | R-f (Task 10: the venv's interpreter) | The venv is not rebuilt now; its dependency on an interpreter under `/var/tmp/sound-analysis/`, the interpreter's SHA-256, the byte-identical copy in uv's store and the recovery recipe are recorded, and Task 10's opening checks show that the interpreter resolves and runs (Task 10) | M-b keeps `~/lh-cache/mle` read-only, and `fetch.sh` already refuses when the interpreter is missing, so a removal fails loudly | A replacement in place by the other project would not fail: the code that reads the credential would be code this line does not control; the SHA-256 check catches it only when it runs |
+| 2026-11-29 | R-g (Task 10a: link refusals) | `fetch.sh`'s link refusals are accepted as reviewed; the three cases not refused (a directory at a log path, a hard-linked `kaggle.json`, a linked `~/mle-cache/prepared`) are recorded; three guards are added only if the script changes for another reason (Task 10a) | None of the three lets the key or the account name reach a pane, and reopening the reviewed script costs a new review | A planted hard link or directory needs a process of the owner's user, which has the key anyway |
+| 2026-11-29 | R-h (owner actions) | A short list of what the owner does before Task 10 and before a GPU tranche sits under "Owner actions and questions": disk on `/home` and `/` with today's shortfalls, closing games, Steam and other GPU users before a GPU launch, and the account, token, fingerprint, rules, account-name and weights items; nothing is deleted by this line's agents or the coordinator | Task 10 is blocked by `qualify.sh`'s 60 GiB, and `gpu_refusal` refuses while a compute process holds the card; both are the owner's to clear | A list out of date sends the owner to free the wrong amount; a graphics-only program left running is not refused and takes memory from an attempt |
+| 2026-11-29 | R-i (Task 9 re-review) | Task 11 gives `rehearse.py verify` an expected row for killed starts before its `timeout+kill` rerun, and the nit that `_paid_signal` calls `Passthrough.paid_signal` on a stand-in holding only `paid_usage` is recorded there (Task 11) | `verify` held in Task 9's run only because the kill came after the session's last request; a kill mid-session will likely reconcile to another row | Without it, a correct rerun fails `verify`; the nit breaks only if `paid_signal` reads another attribute |
 
 ## Proposed wording for the `AGENTS.md` rule
 
@@ -1508,5 +1676,9 @@ reads the tranche's own file as committed on `main` (M4). No tranche ledger exis
 | 2026-11-15 | Independent review, and the revision after it | Review of the plan at `cf07b110` by a reviewer who wrote none of it (read-only; no provider call, no Kaggle access, no container run): accept after fixes, 2 blockers, 9 majors, 13 minors; no return to design. The coordinator accepted every blocker and major and ruled on each ([Rulings](#rulings)); the wrapper is kept and nothing under `experiments/long_horizon_tasks/` changes. This revision applies the rulings and all 13 minors. Changed figures: the screen is 39 to 78 slots and at most 90 starts at USD 200 (was 39 and 45); the line at most 168 slots and 190 starts at USD 600 (was 129 and 145); the work about 153 hours (was 111). One ruling was applied in another form than written: the screen's second three attempts cannot run inside the first tranche, because the launcher's schedule is fixed by the criterion and its export refuses a start outside it, so they run as a stage-two tranche funded from what stage one left of the class's ceiling (M9). The roadmap's step 11 still names 39 attempts and is updated with this plan. The coordinator accepted the plan for Tasks 1 to 9. Nothing paid is approved. Spend to date: 0 |
 | 2026-11-25 | The GPU device file rebuilt for the RTX 5080; the container check passes (coordinator; the owner installed the file; zero spend) | **Found:** `nvidia-smi` reports one RTX 5080 with 16,303 MiB on driver 615.71.09, not the RTX 3090 of the row of 2026-11-15. `/etc/cdi/nvidia.yaml` had been replaced on 2026-11-22 18:57 by the toolkit's raw output (`cdiVersion: 0.7.0`, three `additionalGids` blocks; byte-identical to a fresh `nvidia-ctk cdi generate`), and a rootless container asking for the GPU failed with `unresolvable CDI devices nvidia.com/gpu=all`. What wrote it is not identified; the toolkit's `nvidia-cdi-refresh` units write `/var/run/cdi/nvidia.yaml`, which Podman skips. **Rebuilt** by the operating note's recipe (a fresh generation, the three blocks removed, `cdiVersion: 0.6.0`) and installed by the owner at 23:34 PST. **Check:** `podman run --rm --device nvidia.com/gpu=all --security-opt=label=disable docker.io/library/ubuntu:24.04 nvidia-smi` prints "NVIDIA GeForce RTX 5080, 16303 MiB, 615.71.09"; `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-uvm` and `libcuda.so.1` are present in the container. **Open, before a GPU tranche:** the per-attempt estimates and each GPU competition's feasibility were judged for 24 GB and are not rechecked against 16 GB; Task 11 still begins with the container check, since the file can be overwritten again. |
 | 2026-11-26 | Task 10a: the download script built, reviewed and merged (impl_code by one implementer; review_code and a re-check by a reviewer who wrote none of it; zero spend, no Kaggle access) | **Built** (`b3eeab88`, `7dc23e76`; manifests regenerated in `2f300d7d`, `9cad787e`, not frozen; merged to `main` as `a819e351`): `fetch.sh` and `tests/experiments/test_mle_bench_fetch.py` (50 tests, written first and failing first). The script has run only against stand-in tools on a closed `PATH` with fake keys. **Review verdict:** first "ready after fixes" (one major, seven minor), then, on the revised script, **ready to run on the real credential**. No path was found by which the key or the account name reaches a pane, a file outside the token directory, the process list or a child's environment. **The major finding:** `mlebench` is not a command on this machine, so every slug would have reported "rules not accepted or download failed"; the script now runs `~/lh-cache/mle/venv/bin/python -I -m mlebench.cli prepare` and refuses when that file is missing. **Minor findings fixed:** a shell job line on the pane when the tool dies by a signal; other `KAGGLE_*` variables reaching the client; a link refusal passed by `//` or `/.`; checks made before the paths were used (a planted log link, an old log's mode, a `tmp` link); a `df` reading that is not a number; a tool that ignores TERM; two test gaps. **Left open (a nit, not blocking):** a directory planted at `fetch-<slug>.log` puts two shell error lines with that file name on the pane. **What a shell script cannot close** (reviewer, reproduced with stand-ins; the real tool at 1.6.17 does none of it): a tool that reopens the script's own output, writes to absolute paths, or starts a session of its own. **For Task 10, to rule before it starts:** (1) Task 10 runs the withholding check with `--withheld ~/.kaggle`, a directory that will not exist, because M10 puts the token under `~/.local/state/mle-secret`; `withhold_check.py` refuses a missing path, and pointing it at the token directory would have an agent read the credential, which M10 forbids. (2) M10 says the owner deletes "the file" afterwards; the whole token directory has to go, since the raw logs (which may name the account), `tmp/` and the benchmark's `cache/` are beside it. (3) The benchmark's venv is built on an interpreter under `/var/tmp/sound-analysis/`, another project's scratch space that owner action 5 speaks of clearing; rebuild the venv on an interpreter that stays before the download. (4) The script refuses a link anywhere in the token directory's path; `~/.local/state` resolves to itself today. |
-| 2026-11-26 | Harbor's regrade removes `localhost/` images: the loopback registry built, reviewed and replaced by a name-only form (impl_code, then revise_code on the review; the name form not reviewed; zero spend) | **Baseline, reproduced first** (the `localhost/` form, with Task 7's `qualify.sh` functions): a trial of `answers` (reward 1, both images kept), then `harbor trial regrade` with `ladder._regrade_once`'s arguments and environment: regrade reward 1, then the verifier image was gone (Podman's events: `untag …-verifier:qualify`, `remove …-verifier@sha256:44a6f897…` and five layers). **The rule, read in the installed source:** `harbor/environments/docker/docker.py`, `DockerEnvironment.stop(delete)`: without `keep_containers` and with `delete` (a regrade's verifier environment, `harbor/trial/trial.py`, which passes `config.environment.delete`, true by default), it runs `compose down --rmi local --volumes --remove-orphans`; `podman_compose.py` 1.6.0, `compose_down`, then runs `podman rmi --ignore --force` on the image of every service for which `is_local(container)` holds, `image.startswith("localhost/") or ("build" in container and "/" not in image)`, and on the images of any orphaned containers of the project, whatever their names. **First fix, M4's fallback (coordinator's first ruling):** a registry (distribution 2.8.3, by digest) on `127.0.0.1:5005` in the host's network namespace; images pushed and pulled back, named `localhost:5005/mle-bench/<name>@sha256:<registry digest>`. On the fixture (commit `8c88806e`, two runs) the ten lines and eight checks were ok, a regrade and a further trial kept the images, and an extra `registry-reach` check showed 14 requests from the agent's container under the allowlist, none answered. **Independent review: do not merge, change the design**, accepted by the coordinator. The reviewer ran (podman-compose 1.6.0, Podman 4.9.3): an image named `rev.invalid/rev-test/img` and referenced by its store digest survives `compose down --rmi local --volumes --remove-orphans` while a `localhost/…` control is untagged; `podman create <name>@<digest>` finds the image in local storage with no pull attempt; with a missing digest the start fails at once with "no such host" (fails closed). The protection comes from the name alone; the registry only added a second copy of every image, a service, the answers served over plain HTTP while it ran, and a check that existed because of it. **Ruling (coordinator, 2026-11-26):** images are named `mle-bench.invalid/<name>@sha256:<store digest>`, M4's first form; `ladder.py` unchanged. **Built:** `qualify.sh` builds under that name (`IMG`), with no registry, push or pull and no `registry-reach` check; it keeps the `regrade` check (trial, regrade as the launcher runs it, trial again) and `ran.txt` (each trial's container image ids); `qualify.py` and its tests are back to Task 7's. `wrap.removed_by_teardown`, used by `wrap.packages` (reason `removed_by_teardown`) and `screen.image_refusal`, refuses a package naming a `localhost/…` agent or verifier image; the test fixtures moved to `mle-bench.invalid/`. **Run** (`FIXTURE_CHECKS=1 qualify.sh tiny-tabular …`, 16:26 to 16:37, record in `~/mle-cache/qualify/name-form`): the ten lines all ok, as Task 7's (median-short's percentile 50.0); the seven checks all ok: digest-start (every leg ran both images by their image ids, and a pull of either fails: `mle-bench.invalid` does not resolve), tag-refused, rebuilt-image (the package's trial did not start: the reference no longer resolves and its pull fails), withholding, symlink, relay, and **regrade** (regrade of `answers 1` reward 1, then a further trial of the same package reward 1 on the same image ids, both images still in the store; no image removal event in the regrade's window; the egress sidecar's `localhost/harbor-prebuilt:…` image was not removed either). **Digests:** agent `@sha256:a0a1f8826525a099019aa3e1312784c6d5e620320f9454653a5ce81559171d2d` (129,702,344 B), verifier `@sha256:844491ac1758cec5d22d54b6171e49019748f5bef1dbb47682e7876404368dc9` (562,326,854 B), verifier base `@sha256:6aeedfa8…` (562,288,815 B). **Open:** with `--remove-orphans`, a project's leftover containers' images go whatever their names (not seen in any run; only reloading each image from an archive before an attempt would cover it); a removed image is restored only by a rebuild, which needs a new withholding check and package. Tests: the qualify, wrap, screen and criterion modules, 280, pass (9 new; 7 of them failed before the change, the two acceptance tests passed as they should); manifests rewritten by `make_criterion.py write` (not frozen). The registry's container, image and storage and the `localhost:5005/…` images were removed. Spend: 0; no model call, no provider CLI, no Kaggle access |
+| 2026-11-26 | Harbor's regrade removes `localhost/` images: the loopback registry built, reviewed and replaced by a name-only form (impl_code, then revise_code on the review; the name form not reviewed; zero spend) | **Baseline, reproduced first** (the `localhost/` form, with Task 7's `qualify.sh` functions): a trial of `answers` (reward 1, both images kept), then `harbor trial regrade` with `ladder._regrade_once`'s arguments and environment: regrade reward 1, then the verifier image was gone (Podman's events: `untag …-verifier:qualify`, `remove …-verifier@sha256:44a6f897…` and five layers). **The rule, read in the installed source:** `harbor/environments/docker/docker.py`, `DockerEnvironment.stop(delete)`: without `keep_containers` and with `delete` (a regrade's verifier environment, `harbor/trial/trial.py`, which passes `config.environment.delete`, true by default), it runs `compose down --rmi local --volumes --remove-orphans`; `podman_compose.py` 1.6.0, `compose_down`, then runs `podman rmi --ignore --force` on the image of every service for which `is_local(container)` holds, `image.startswith("localhost/") or ("build" in container and "/" not in image)`, and on the images of any orphaned containers of the project, whatever their names. **First fix, M4's fallback (coordinator's first ruling):** a registry (distribution 2.8.3, by digest) on `127.0.0.1:5005` in the host's network namespace; images pushed and pulled back, named `localhost:5005/mle-bench/<name>@sha256:<registry digest>`. On the fixture (commit `8c88806e`, two runs) the ten lines and eight checks were ok, a regrade and a further trial kept the images, and an extra `registry-reach` check showed 14 requests from the agent's container under the allowlist, none answered. **Independent review: do not merge, change the design**, accepted by the coordinator. The reviewer ran (podman-compose 1.6.0, Podman 4.9.3): an image named `rev.invalid/rev-test/img` and referenced by its store digest survives `compose down --rmi local --volumes --remove-orphans` while a `localhost/…` control is untagged; `podman create <name>@<digest>` finds the image in local storage with no pull attempt; with a missing digest the start fails at once with "no such host" (fails closed). The protection comes from the name alone; the registry only added a second copy of every image, a service, the answers served over plain HTTP while it ran, and a check that existed because of it. **Ruling (coordinator, 2026-11-26):** images are named `mle-bench.invalid/<name>@sha256:<store digest>`, M4's first form; `ladder.py` unchanged. **Built:** `qualify.sh` builds under that name (`IMG`), with no registry, push or pull and no `registry-reach` check; it keeps the `regrade` check (trial, regrade as the launcher runs it, trial again) and `ran.txt` (each trial's container image ids); `qualify.py` and its tests are back to Task 7's. `wrap.removed_by_teardown`, used by `wrap.packages` (reason `removed_by_teardown`) and `screen.image_refusal`, refuses a package naming a `localhost/…` agent or verifier image; the test fixtures moved to `mle-bench.invalid/`. **Run** (`FIXTURE_CHECKS=1 qualify.sh tiny-tabular …`, 16:26 to 16:37, record in `~/mle-cache/qualify/name-form`): the ten lines all ok, as Task 7's (median-short's percentile 50.0); the seven checks all ok: digest-start (every leg ran both images by their image ids, and a pull of either fails: `mle-bench.invalid` does not resolve), tag-refused, rebuilt-image (the package's trial did not start: the reference no longer resolves and its pull fails), withholding, symlink, relay, and **regrade** (regrade of `answers 1` reward 1, then a further trial of the same package reward 1 on the same image ids, both images still in the store; no image removal event in the regrade's window; the egress sidecar's `localhost/harbor-prebuilt:…` image was not removed either). **Digests:** agent `@sha256:a0a1f8826525a099019aa3e1312784c6d5e620320f9454653a5ce81559171d2d` (129,702,344 B), verifier `@sha256:844491ac1758cec5d22d54b6171e49019748f5bef1dbb47682e7876404368dc9` (562,326,854 B), verifier base `@sha256:6aeedfa8…` (562,288,815 B). **Open:** with `--remove-orphans`, a project's leftover containers' images go whatever their names (not seen in any run; only reloading each image from an archive before an attempt would cover it); a removed image is restored only by a rebuild, which needs a new withholding check and package. Tests: the qualify, wrap, screen and criterion modules, 280, pass (9 new; 7 of them failed before the change, the two acceptance tests passed as they should); manifests rewritten by `make_criterion.py write` (not frozen). The registry's container, image and storage and the `localhost:5005/…` images were removed, and so were the `name-form` run's three fixture images (agent, verifier, verifier base) after the run, at 16:37 (added by the Task 9 implementer from the second review's nit). Spend: 0; no model call, no provider CLI, no Kaggle access |
 | 2026-11-26 | Name-only image form: second review and merge (review_code by the reviewer of the registry, who wrote none of it; merge by the coordinator) | **Verdict:** ready to merge. The reviewer ran podman-compose's `is_local`, `wrap.PINNED` and `wrap.removed_by_teardown` side by side on ten name forms: `localhost/x@…` is the only form the removal rule matches, and the kit refuses it; forms with capitals or a transport prefix fail `PINNED`. Harbor passes the image name unchanged, so Podman's own normalization never reaches the rule. The recorded run `~/mle-cache/qualify/name-form` supports the README and this ledger (15 labels with rewards; the regrade and the trial after it ran the same two image ids, reward 1 each; no image removal in the regrade's window). 280 tests pass in the qualify, screen, wrap and criterion modules at four workers; `make_criterion.py write` changes nothing on the merged tree. **Merged** to `main` by fast-forward at `d1a872a6`. The whole suite was not run for this merge: a paid tranche was in flight (seed-set judging), and the change is inside the kit, its tests and this plan. **Open nits:** the `check …: ok` lines go only to the console, not into the run's records; the run's three fixture images were removed after the run (16:37) and the row above does not say so; one over-wide comment line in `qualify.sh`. They go to the Task 9 implementer. |
+| 2026-11-29 | Task 9 built: the zero-spend rehearsal on containers (impl_code; not reviewed; zero spend) | **Built** (commit `74879ada` and the commit of this row, branch `worktree-agent-a38d54bcfc4553cb0` from `main` at `7b218320`; `ladder.py` and the rest of `experiments/long_horizon_tasks/` unchanged): `rehearse.sh` (the run, steps 1 to 6 in its header and in the kit's README) and `rehearse.py`: `stub` (the ladder's `stub_api.py` loaded by path, unchanged but for the scenario read from a file at each request and logged, and one added scenario, `submit`: the vendor probe of `normal`, then the sample copied to the submission path and checked), `watch` (the scenario per start, and SIGKILL to the launcher once a start's first request is metered), `prepare` (both kits copied to a repository of their own, the CPU tranche on two names of the fixture, one attempt at a time, the agent's limit times 0.0125, so 1,080 s), `smoke` (the ten checks of `schedule.smoke.checks` on a smoke's records, by `ladder.py`'s own readers) and `rule` (the rows and the resume for a planned hold only: an allowed threshold or the allowance guard's reading; any other stop or pause is refused). `tests/experiments/test_mle_bench_rehearse.py`, 28 tests, written first (each smoke check broken alone fails alone); after the review, `verify` (the final check that the planned scenarios happened) and 18 more tests, below. `qualify.sh` writes its check lines to `$OUT/checks.txt` too, and its over-wide header comment line is wrapped. Manifests rewritten by `make_criterion.py write` (not frozen). **The run** `~/mle-cache/rehearsal/d4`, 2026-11-26 17:31 to 21:41 (`rehearse.log`): `IMAGES_FROM=~/mle-cache/rehearsal/t9a/qualify`, images built by `qualify.sh rh-t9a` on the fixture at 16:49 to 17:05 with its ten lines all ok (`t9a/qualify.out`): agent `mle-bench.invalid/rh-t9a-agent@sha256:4fbf8af7…`, verifier `…rh-t9a-verifier@sha256:f0276a6c…`; Harbor 0.25.0, podman-compose 1.6.0, rootless Podman 4.9.3, the real CLI 2.1.311 (every init event), the relay and the egress sidecar, the passthrough with `--rehearsal` against the stand-in. **Stage one** (`s1/`, `screen-cpu` of the copy, label `3ea114a0…`, seven starts; `s1/watch.log`, `s1/state/slots/`; the kit files the run read are those of `89f2007a`, byte for byte, though `rehearse.log` names `7b218320`: the copy `d4/main` differs from `89f2007a` only in the files `rehearse.py prepare` and `make_criterion.py stage-two` rewrite and in the README edited after the run): start 1, the smoke, `submit`: row 5, observation, reward 0 graded by the benchmark's grader (valid, score 0.5); start 2, the pilot, `budget`: row 6 (the dollar cap, by the CLI), USD 8.008 metered against the cap 8; start 3, `usage_limit`: row 10, cut, starts closed with the stand-in's reset and reopened 300 s after it, the slot run again as start 4 (`rerun_of` 003; row 5, observation); start 5, `timeout`: row 3 (time limit), 18.0 minutes, 5,400 requests; start 6, `submit+kill`: the launcher killed with SIGKILL once its first request was metered (`launch 5: exit 137`), and the next launch's reconcile stopped the harness and tore the attempt down; its verifier had not run, so regrade case 1 gave reward 0 (row 5, observation, `regrade_case` 1). The kill came after the session's last request (its two requests at 19:15:05.615 and .767, the kill at .806; its agent phase ended at 19:15:06.22, cancelled by the next launch's reconcile: the trial's `result.json` and `exception.txt`): the rehearsal did not stop a session that was still sending requests; start 7, `submit`: observation. After start 5 the cuts threshold paused the tranche (`cuts: 1 of 5 starts`); its ruling row is in `s1/ledger.md` and `resume --clears cuts` lifted it. The kill needed no row and no other hold occurred. Smoke read, pilot read (stand-in figures) and round-one read in `s1/ledger.md`; three round reads exit 0; `end.json` "the schedule is done". **Stage two** (`stage-two.json`): from `s1/export.json` (SHA-256 `e5e03462…`) both competitions had no medal and both were funded (k 2, mean USD 1.26 a start, committed 8.82, ceiling left 41.18; probe usage 0), committed in the copy and run in `s2/` (label `f4ed46e3…`, smoke `rh-a`, pilot `rh-b`): six starts of `submit`, all observations, three round reads exit 0, the schedule done. **Checks:** the smoke checks, 10 of 10 ok, on both smokes (`s1/smoke-checks.txt`, `s2/smoke-checks.txt`); the canary test, planted and found, and found nowhere else, before and after each stage (`s1/` and `s2/canary-{before,after}.txt`, 962 to 1,264 files); every podman read of the runtime check exit 0, and every agent container exported into `token_scan.py` (`podman.jsonl` per attempt); the screen readout of both stages runs (`readout.txt`; both `excluded low`, as nothing earned a medal). **The export into the token scan:** in the launcher's teardowns the export and scan of the fixture's agent container (a 130 MB image and the CLI's install) took 50 to 55 s and the verifier container's 27 to 35 s; a container of the agent image with 2,048 MB of random bytes written took 63.9 s (`export-time.txt`), about 33 MB/s, against the scan's three hours. Random bytes rarely form the long runs the scanner hashes, so text scans more slowly, and `podman export` includes the image's layers: the figure says nothing yet of the GPU image with its weights layer, which Task 11 times. **No vendor request:** 5,576 requests in the two stages' `requests.jsonl`, every one `credential` `rehearsal`, none refused, and 5,576 rows in the stand-in's `stub.jsonl`, all on the messages path for `claude-haiku-5-5`; the egress logs show 5,576 connections, every one to `relay:8080`, and ten refused, each to `160.79.104.10:443`: the `submit` sessions' curl to the vendor's API host (`http=000`, `curl_rc=35` in their streams). The CLI is installed at each agent's setup from the vendor's download host on the open network, as in every attempt and in the ladder's rehearsals; that is no request to the model API. No credential file was read, `fetch.sh` was not run and Kaggle was not reached. **Changed from the plan or the brief:** the copy runs one attempt at a time (the class's three) so each start gets its own scenario; the agent's limit is shortened in the copy only; the pilot's figures and the meter readings are stand-ins; the canary test leaves out the agents' transcript directory (15.0 GB by `du -sb` on 2026-11-29), which the launcher's own round reads cover; the images came from a separate `qualify.sh` run of the same session rather than step 1 of the same run. **Not shown:** a kill while the session still sends requests (above; Task 11); a regrade of case 2 under load and a verifier cancelled by the kill (the ladder's second rehearsal showed both); a medal: every submission was the sample (reward 0), so the medal path and stage two's branch that funds fewer than all, or none, never ran on containers; three attempts at once (both stages ran one at a time, though the CPU class allows three) and a tranche of three competitions; the export of the GPU image with its weights (Task 11); a round read of the live file set (below; Task 10c). **Found:** each round read took 26 to 31 minutes (the round's last close to its `round_scan` event), most of it the agents' transcript directory, which the launcher reads whole with one worker per CPU (its size on 2026-11-26 is not in d4's records; on 2026-11-29 `du -sb` gave 15.0 GB). A live launch's read also covers the repository's main worktree and the checkout, which the rehearsal replaced by the small copy; the main worktree held 16.1 GB in 318,229 files on 2026-11-29, so a paid round read covers about twice d4's bytes, near an hour, and the headroom against the read's three-hour limit is about three times, not more. Task 10c now times that read and its effect on the load gate before the first paid tranche. The stand-in's request log grew to 2.2 GB, almost all of it the `timeout` session. Each stage's `tranche.jsonl` ends with a `close_starts` (`passthrough down`) written after `end.json` when the script stops the passthrough. **Records kept:** `~/mle-cache/rehearsal/d4` (2.2 GB) and `t9a`; the two images `rh-t9a-*` and `~/mle-cache/packages/rh-a`, `rh-b` are still there for the review. Tests: the kit's nine modules (`tests/experiments/test_mle_bench_*.py`), 789 pass at eight workers. Spend: 0 |
+| 2026-11-29 | Task 9: the review's findings applied (revise_code; the review: ready to merge after fixes; zero spend; the rehearsal not run again) | `rehearse.py verify` is the run's final check (`rehearse.sh` step 6, `<run>/verify.txt`): in each stage the watcher served every start its planned scenario, the plan's starts and no more all closed, each on the row its scenario ends on (`ROWS`: `submit` 5, `budget` 6, `usage_limit` 10, `timeout` 3), the cut slot was run again by the next start, and each planned kill is the only launch that exited 137, after the watcher's `killed` line, on the start the killed launcher opened. **On d4:** 20 lines, all ok, exit 0 (stage one: 5, 6, 10 run again by start 4, 5, 3, 5 killed and reconciled, 5; stage two: six times 5; one exit 137). The smoke's passthrough check also fails on a refusal logged with no slot (a path or header refusal) while the smoke was open, and the paid-usage check uses the passthrough's own rule (`Passthrough.paid_signal` on `PAID_USAGE`), which the local subset missed for a unified status other than allowed; d4's smoke checks still pass under both. The watcher skips a slot directory without a leading number and a request row still being written; `rehearse.sh` stops when the watcher is gone after a launch, puts a deadline on the export timing's wait, removes its container on every path and from the EXIT trap, drops finished pids from the trap's list, passes the packages and the resume as arrays, and logs the kits' uncommitted paths and content hash beside HEAD. 18 new tests, 12 of them failing before the change; the other six held already (a slot-less refusal outside the smoke's window, and the five of `rehearse.sh`'s preflight). Task 10c gains the timed round read of the live file set and its effect on the load gate before the first paid tranche; Task 11 gains the export on the GPU image with its weights layer and the kill on a long scenario. Spend: 0 |
+| 2026-11-29 | The 16 GB recheck and the four points Task 10 had to rule: the coordinator's rulings applied (analysis by a read-only subagent; rulings R-a to R-i by the coordinator; this revision by revise_plan; zero spend, no Kaggle access, no provider call, no container run) | **Measured** (`nvidia-smi`, `df -B1`, `sha256sum`, run again for this revision): one RTX 5080, 16,303 MiB, driver 615.71.09, compute capability 12.0, 871 to 897 MiB in use by the desktop, so about 15.4 GB free for an attempt; `steamwebhelper` listed on the card with 9 MiB; `/home` 56.4 GB (52.6 GiB) free, `/` 50.8 GB; `~/.kaggle` absent; the venv's interpreter resolves to `/var/tmp/sound-analysis/scratch/d-midi/py/cpython-3.11.13-linux-x86_64-gnu/bin/python3.11`, SHA-256 `e0c9226aee7c2b81b97b40c256c2569814b21017973b9b7f3911f22e047f5b17`, the same as uv's store copy under `~/.local/share/uv/python/`, `sys.version` 3.11.13. By the analyst, not run again: the arch lists of a local `torch 2.4.1+cu121` (`sm_50` to `sm_90`, no PTX) and `2.9.1+cu128` (`sm_120`), no kernel launched; the 50 tests of `test_mle_bench_fetch.py` and the stand-in reproductions of `fetch.sh`'s unrefused cases. **Judgement, not measured:** that PyTorch 2.2.0 with CUDA 12.1 fails on this card (inferred from the 2.4.1 build), every per-competition memory and time figure, the GPU base image at about 9 to 14 GB, Task 11's 13 to 15 h, and the data's size on `/home`. **Rulings** (in the [Rulings](#rulings) table, R-a to R-i): (R-a) the GPU class's hardware is the RTX 5080 with 16 GB: `family.json`'s `classes.gpu.hardware` changed, manifests rewritten by `make_criterion.py write` (not frozen; every GPU package digest changes, none was recorded), M5 corrected; (R-b) Task 11 requires PyTorch 2.7 or later for CUDA 12.8 or later and opens, in the built image, with a zero-spend check of a tensor operation on the card and of the pinned `transformers`, `timm` and TensorFlow; pins chosen then and recorded here; (R-c) M5 carries the per-competition table as judgements: six fit as planned, `essay2`, `chaii` and `kuzushiji` fit with a stated change (about 1.3 to 4, 2.2 to 7 and 3.5 to 10 h), `lmsys` only on the DeBERTa route M6's set already takes; no swap; owner action 5's table recounts the data on `/home` three times (archive, prepared copy, image layer): GPU about 105 to 120 GB before anything is built; slots, starts, USD 8 and the USD 150, 200 and 600 ceilings unchanged; Task 11 sets up a peak-GPU-memory reading for each GPU competition's first attempt; (R-d) Task 10's `--withheld` input is the unpacked download, the key is covered by `token_scan.py` with the owner's fingerprint, and Task 10's implementer changes `qualify.sh`'s `withhold()` (not changed here); (R-e) the whole token directory (`kaggle.json`, the `fetch-<slug>.log` files, `tmp/`, the benchmark's `cache/`) is deleted after each preparation batch, by the owner or on the owner's word, and the key expired each time (M10); (R-f) the venv is not rebuilt: its dependency, the SHA-256, the identical copy and the recovery recipe are in Task 10, whose opening checks now include the interpreter; (R-g) `fetch.sh`'s refusals accepted; its three unrefused cases recorded under Task 10a; (R-h) the owner's actions before Task 10 and before a GPU tranche listed under "Owner actions and questions": `/home` is about 7.4 GiB short of `qualify.sh`'s 60 GiB, up to about 2 GB short of the CPU tranches' 55 to 58 GB (23 to 26 GB once the ladder's images are pulled), about 49 to 64 GB short on the GPU side; `/` about 9 GB short of the 60 GB asked for GPU tranches; Steam closed before a GPU launch; (R-i) Task 11 gives `rehearse.py verify` an expected row for killed starts before its `timeout+kill` rerun, and the `_paid_signal` stand-in nit is recorded there. **Open:** how the account name is searched for (too little entropy for a stored salted fingerprint) is not ruled; Task 10 waits on it. **Review** of `52a7f5c5` by a reviewer who wrote none of it: ready after fixes, six minor findings, all accepted and applied in the plan only: the rulings put into the Rulings table; the card's free memory dated and tied to what else runs, and the compute-only limit of `GPU_QUERY` stated (Xorg 548 MiB and Firefox 159 MiB unlisted; a game seen at 5,609 MiB), with the total-memory decision left to Task 11; the peak a once-a-minute lower bound per process, shown only if the framework check runs under the recorder, and the container-process question of Task 8 settled first; the owner's fingerprint command in owner action 1 (tested with a fake key in a scratch directory: a mode-600 file in a mode-700 directory, no key in it, a scan of a file with the key exit 1 and of one without exit 0, a second run refused); `/`'s GPU shortfall given as about 9 to 13 GB (50.8, then 47.4 GB free); and Task 10's sentence on `~/.kaggle` corrected. Spend: 0 |
+| 2026-11-29 | Task 9 and the 16 GB revision: second reviews and merge (review_code re-check of Task 9 by its reviewer, who wrote none of it; review_plan of the 16 GB revision by the analyst, who did not write it; merge by the coordinator; zero spend) | **Task 9 re-check (`08b21069`):** ready to merge; all eight findings settled. The reviewer ran `rehearse.py verify` on `~/mle-cache/rehearsal/d4` (20 lines, all ok, exit 0), then changed copies of d4's records in eight ways (an unplanned exit 137, the "killed" line removed, a killed pid that is not the one in `slot.json`, a missing start, a wrong row, a wrong scenario, a plan without the kill, only stage two's plan); each failed with exit 1. Not checked: the revised `rehearse.sh` end to end (no rehearsal was run again) and `verify` on a run whose kill lands in mid-session (R-i). **16 GB revision (`52a7f5c5`):** ready after fixes, six minor, applied in `0d8f8477`; not re-checked after the fixes, which change the plan's text only. **Tests:** the nine kit modules, 807 passed (8 workers, on `08b21069`; 4 workers, on `52a7f5c5`). The whole suite on `d86deac0` (Task 9 merged with `main`; 16 workers): 25,442 passed, 4 failed, 1,021 skipped, 2 expected failures, in 716 s; the 4 failures are in `tests/test_demo_nanobragg_reference_harness.py` and `tests/test_demo_nanobragg_entrypoint_reference_harness.py` (2 each), which also failed on `main` before this work (the whole-suite run of 2026-11-26) and are outside this kit. The whole suite was not run again on `0d8f8477`: its changes after `d86deac0` are this plan, `family.json` and the two manifests, which the kit's modules cover. **Merged** to `main` by fast-forward at `0d8f8477`. **Records kept:** `~/mle-cache/rehearsal/d4` (2.2 GB) and `t9a`, the `rh-t9a` images and the packages `rh-a` and `rh-b`; nothing was removed. **Next:** Task 10 waits for the owner (disk on `/home`, the Kaggle account and token, rule acceptance, the fingerprint, and a ruling on the account-name search). Spend: 0 |

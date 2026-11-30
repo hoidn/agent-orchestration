@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from hashlib import sha256
 import json
 import logging
+import math
+import sys
+import time
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
@@ -21,19 +26,22 @@ from orchestrator.workflow.evaluated.values import EvaluatedValue
 from orchestrator.workflow.evaluated.provider_io import WorkflowIOReader
 from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow.workspace_files import WorkspaceFiles
+from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.observation import ActivityStream, LabelledLines
 from orchestrator.providers.session_transport import create_session_transport_accumulator
-from orchestrator.providers.usage import usage_from_stdout
-from orchestrator.providers.types import ProviderParams, ProviderSessionMetadataMode
+from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
+from orchestrator.providers.types import (LiveOutput, ProviderParams, ProviderSessionMetadataMode, ProviderSessionMode,
+                                          ProviderSessionRequest)
 from orchestrator.contracts.output_contract import (
     ContractViolation, OutputContractError, validate_expected_outputs,
     validate_prompt_output_position_destinations,
 )
 
+from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
-from .prompts import assemble_provider_prompt_with_cut, provider_expected_outputs
+from .prompts import assemble_provider_prompt_with_cut, is_two_turn, provider_expected_outputs
 
 
 logger = logging.getLogger(__name__)
@@ -57,7 +65,7 @@ class ResolvedProviderInput:
     policy: Mapping[str, Any]
     input_parts: Mapping[str, str]
     expected_outputs: list[dict[str, Any]]
-    canonical_cut: CanonicalPromptCut | None = None
+    canonical_cut: CanonicalPromptCut | None = None     # `prompt` as task and contract slices (phased, two-turn)
 
 
 @dataclass(frozen=True)
@@ -221,10 +229,7 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
             raise ValueError("phased providers require file/1 rendering in a physical workspace")
         parts["phased_protocol"] = canonical_sha256("provider_phased_protocol_frame.v1")
         parts["phased_cut"] = canonical_sha256(asdict(cut.projection))
-    return ResolvedProviderInput(
-        prompt, policy, parts, provider_expected_outputs(fills, fill_values),
-        cut if node["class"] == "provider_phased" else None,
-    )
+    return ResolvedProviderInput(prompt, policy, parts, provider_expected_outputs(fills, fill_values), cut)
 
 
 class ProviderTimeoutNonpositive(ProviderPerformerError):
@@ -300,39 +305,26 @@ def launch_provider(
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
     `stream_output` tees the provider's stdout/stderr to this process's streams
-    while it runs; the captured bytes written to the attempt files are the same.
-    `session_request` selects the template's session command variant; `observation_handle`
-    (owned and finalized by the caller) and `control` are forwarded to the executor.
+    while it runs. `stdout.txt` and `stderr.txt` are created before the call and grow as its pipes deliver
+    bytes (design V1); when it ends they hold the execution's stdout (its raw transport when it has one) and
+    stderr. Inside a parallel map each console line carries the item's label (design V2). A call whose stdout is a
+    Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3).
+    `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
+    by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
-    stdout, stderr, invocation = b"", b"", None
+    output = _AttemptOutput(attempt_files, identity, stream_output)
     try:
-        invocation, error = _prepare_provider_invocation(
-            node, resolved, str(attempt_files.workspace / "result.json"), executor,
-            session_request=session_request)
-        if error is not None or invocation is None:
-            raise ProviderPerformerError(
-                "provider_preparation_failed", str(error or "provider invocation missing"),
-                exit_info={"error": error},
-            )
-        execution = executor.execute(
-            invocation, cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
-            **{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
-                ("observation_handle", observation_handle), ("control", control)) if value is not None},
-            session_runtime=None, execution_env_overlay={
-                "ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY": (
-                    "sha256:" + sha256(identity.encode("utf-8")).hexdigest()
-                )
-            },
-        )
-        stdout = execution.raw_stdout if execution.raw_stdout is not None else execution.stdout
-        stderr = execution.stderr
-        if execution.exit_code != 0 or execution.error is not None:
-            raise _provider_execution_failure(execution)
+        if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
+            source = executor.session_source(node["provider"], resolved.policy["fork_session"])
+            attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
+                                 exclusive=True)
+        execution = _launch_once(node, resolved, output, session_request, executor=executor,
+                                 cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
+                                 options=_launch_options(identity, logical_workspace_root, observation_handle, control))
     finally:
-        attempt_files.create("stdout.txt", stdout, exclusive=True)
-        attempt_files.create("stderr.txt", stderr, exclusive=True)
-        record_usage(attempt_files, invocation, stdout)
+        output.close()
+    invocation = output.launches[-1][0]
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
             raise ProviderPerformerError(
@@ -341,6 +333,152 @@ def launch_provider(
             )
         attempt_files.create("result.json", execution.normalized_stdout, exclusive=True)
     return execution
+
+
+class _AttemptOutput:
+    """An attempt's `stdout.txt`, `stderr.txt` and, for a readable transport, `activity.txt`: created once, appended
+    by every launch of the attempt as its pipes deliver, and closed once with the launches' output joined in order
+    (designs V1 to V3; two-turn D6); `usage.json` is then written from each launch's own stdout.
+
+    `launches` holds `[invocation, stdout, stderr]` per launch, in order.
+    """
+
+    def __init__(self, attempt_files: WorkspaceFiles, identity: str, stream_output: bool) -> None:
+        self.attempt_files = attempt_files
+        self.streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
+        self.consoles = _labelled_consoles(identity) if stream_output else ()
+        self.activity: ActivityStream | None = None
+        self.launches: list[list] = []
+
+    def live_output(self, invocation) -> LiveOutput:
+        if self.activity is None:
+            self.activity = _activity_stream(invocation, self.attempt_files, self.streams)
+        self.launches.append([invocation, b"", b""])
+        return LiveOutput(self.streams[0].append, self.streams[1].append, *self.consoles, activity=self.activity)
+
+    def ended(self, execution) -> None:
+        self.launches[-1][1:] = [execution.raw_stdout if execution.raw_stdout is not None else execution.stdout,
+                                 execution.stderr]
+
+    def close(self) -> None:
+        stdout, stderr = (b"".join(launch[index] for launch in self.launches) for index in (1, 2))
+        with ExitStack() as closing:        # every stream is closed even when one close fails
+            for console in self.consoles:
+                closing.callback(console.close)
+            for stream, final in zip(self.streams, (stdout, stderr, b"")):
+                closing.callback(stream.close, final)
+        record_usage(self.attempt_files, [(invocation, out) for invocation, out, _err in self.launches])
+
+
+def _launch_options(identity, logical_workspace_root=None, observation_handle=None, control=None) -> dict:
+    """The executor keywords every launch of one attempt shares."""
+    return {**{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
+                                             ("observation_handle", observation_handle), ("control", control))
+               if value is not None},
+            "session_runtime": None,
+            "execution_env_overlay": {
+                "ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY": "sha256:" + sha256(identity.encode("utf-8")).hexdigest()}}
+
+
+def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options):
+    """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
+    to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
+    invocation, error = _prepare_provider_invocation(
+        node, resolved, str(output.attempt_files.workspace / "result.json"), executor, session_request=session_request)
+    if error is not None or invocation is None:
+        raise ProviderPerformerError(
+            "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
+    invocation.live_output = output.live_output(invocation)
+    execution = executor.execute(invocation, cwd=cwd, stream_output=stream_output, **options)
+    output.ended(execution)
+    if execution.exit_code != 0 or execution.error is not None:
+        raise _provider_execution_failure(execution)
+    return execution
+
+
+_AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
+_READABLE_TRANSPORTS = frozenset(mode.value for mode in (
+    ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
+    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
+CORRECTION_DETAIL_LIMIT = 2000      # characters of the validator's message a correction launch quotes
+
+
+def two_turn_capable(template) -> bool:
+    """Whether a template can deliver in two turns (design D2): session support with a fresh and a resume command
+    and a codec that reads the session id and checks it on resume. Never inferred from the name."""
+    session = None if template is None else template.session_support
+    return (session is not None and bool(session.fresh_command) and session.resume_command is not None
+            and session.metadata_mode in _READABLE_TRANSPORTS)
+
+
+def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, attempt_files: WorkspaceFiles,
+                    workspace_files: WorkspaceFiles, result_path: str, stream_output: bool = False, launch_cwd=None,
+                    logical_workspace_root=None):
+    """One two-turn attempt (design D3, D4): the task slice by the fresh session command, then the contract slice
+    by the resume command of the session it printed, then, when the result does not validate, one correction (the
+    validator's diagnostic and the contract again) in the same session. At most three launches, one deadline taken
+    before the first, one set of streams and one merged `usage.json`. Returns after the first valid result; a launch
+    that fails, or a result still invalid after the correction, raises and makes no later launch."""
+    attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
+    output = _AttemptOutput(attempt_files, identity, stream_output)
+    timeout = resolved.policy.get("timeout_sec")
+    launch = partial(_timed_launch, node, resolved, output,
+                     None if timeout is None else time.monotonic() + timeout, executor=executor,
+                     cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
+                     options=_launch_options(identity, logical_workspace_root))
+    validate = partial(provider_result, node, resolved, attempt_files, workspace_files, result_path,
+                       transport=provider_transport(executor, node))
+    task, contract = (part.decode("utf-8") for part in (resolved.canonical_cut.task_slice,
+                                                         resolved.canonical_cut.materialization_slice))
+    try:
+        first = launch(task, ProviderSessionRequest(mode=ProviderSessionMode.FRESH))
+        session = ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
+                                         session_id=first.provider_session["session_id"])
+        launch(contract, session)
+        try:
+            return validate()
+        except ProviderPerformerError as invalid:
+            launch(_correction(invalid) + contract, session)
+        return validate()
+    finally:
+        output.close()
+
+
+def _timed_launch(node, resolved, output, deadline, prompt, session_request, **launch):
+    """One launch of a two-turn attempt, given what is left of the deadline in whole seconds; none starts with less
+    than one second left. A launch whose stream ends in an error marker fails as `provider_exit_nonzero`."""
+    policy = dict(resolved.policy)
+    if deadline is not None:
+        policy["timeout_sec"] = math.floor(deadline - time.monotonic())
+        if policy["timeout_sec"] < 1:
+            raise ProviderPerformerError("provider_timeout", "evaluated provider failed: less than one second of "
+                                         f"its {resolved.policy['timeout_sec']}s timeout left for its next launch")
+    execution = _launch_once(node, replace(resolved, prompt=prompt, policy=policy), output, session_request, **launch)
+    if (execution.provider_session or {}).get("is_error"):
+        raise ProviderPerformerError("provider_exit_nonzero", "evaluated provider failed: its stream ends in an error",
+                                     exit_info={"exit_code": execution.exit_code, "error": None})
+    return execution
+
+
+def _correction(invalid: ProviderPerformerError) -> str:
+    """The correction launch's opening: that the result did not pass, and the validator's diagnostic, bounded."""
+    detail = " ".join(f"[{invalid.code}] {invalid}".split())[:CORRECTION_DETAIL_LIMIT]
+    return f"The result file did not pass validation.\n{detail}"
+
+
+def _activity_stream(invocation, attempt_files: WorkspaceFiles, streams: list) -> ActivityStream | None:
+    """The call's readable stream in a new `activity.txt`, appended to `streams`, when its stdout is a Claude, Codex
+    or `agy` transport (design V3); a plain-text stdout is already readable, and OMP calls have none yet."""
+    if invocation.metadata_mode not in _READABLE_TRANSPORTS:
+        return None
+    streams.append(AttemptStream(attempt_files, "activity.txt"))
+    return ActivityStream(streams[-1].append, whole_messages=invocation.metadata_mode != _AGY)
+
+
+def _labelled_consoles(identity: str) -> tuple[LabelledLines, ...]:
+    """The call's labelled stdout and stderr inside a parallel map (`r[1] | ...`, design V2); none outside one."""
+    label = map_item(identity)
+    return () if label is None else (LabelledLines(sys.stdout, label), LabelledLines(sys.stderr, label))
 
 
 def _provider_execution_failure(execution):
@@ -356,6 +494,9 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
     )
+    if resolved.policy.get("continue_session") is not None:   # an agy append, through its resume command (D3)
+        session_request = ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
+                                                 session_id=resolved.policy["continue_session"])
     return executor.prepare_invocation(
         provider_name=node["provider"],
         params=ProviderParams(params={}, input_file=input_file),
@@ -371,6 +512,7 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         },
         provider_session_dir=None,
         provider_session_identity=None,
+        **{key: resolved.policy[key] for key in ("fork_session",) if key in resolved.policy},
     )
 
 
@@ -379,17 +521,20 @@ NOT_DISPATCHED_USAGE = {"status": "reported", "source": "not_dispatched", "repor
 NO_TRANSPORT_USAGE = {"status": "unknown", "reason": "no_transport"}
 
 
-def record_usage(attempt_files, invocation, raw_stdout):
-    """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), or zero
-    when preparation failed and nothing was dispatched (`invocation` is None)."""
+def record_usage(attempt_files, launches):
+    """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), each launch's own
+    stdout read on its own and merged by its codec's rule (`usage.MERGE_RULES`), or zero when preparation failed
+    and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty); with the call's policy model
+    as `requested_model` when it has one (design M2), beside the model ids the rows name."""
+    model = getattr(launches[-1][0].prepared_provider_policy, "model", None) if launches else None
     try:
-        policy = None if invocation is None else invocation.prepared_provider_policy
-        usage = NOT_DISPATCHED_USAGE if invocation is None else usage_from_stdout(
-            invocation.metadata_mode, raw_stdout, model=policy.model if policy is not None else None)
+        usage = NOT_DISPATCHED_USAGE if not launches else merged_usage(
+            [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=model) for invocation, raw_stdout in launches],
+            MERGE_RULES.get(launches[-1][0].metadata_mode, "sum"))
     except Exception as exc:  # the reader never raises; this keeps a reader bug from deciding an outcome
         usage = {"status": "unknown", "reason": "malformed"}
         logger.warning("[provider_usage_malformed] %s: %s", attempt_files.workspace, exc)
-    write_usage(attempt_files, usage)
+    write_usage(attempt_files, usage if model is None else {**usage, "requested_model": model})
 
 
 def write_usage(attempt_files, usage):
@@ -405,9 +550,13 @@ def write_usage(attempt_files, usage):
 
 
 def provider_transport(executor, node) -> str | None:
-    """The plain-call transport (`command_metadata_mode`) of the template a provider node names."""
-    template = executor.registry.get(node["provider"])
-    return template.command_metadata_mode if template is not None else None
+    """The transport of the template a provider node launches (`plain_call`): its plain call's
+    (`command_metadata_mode`), or its session commands' for a two-turn node."""
+    template = executor.registry.plain_call(node["provider"])
+    if template is None:
+        return None
+    return template.session_support.metadata_mode if two_turn_capable(template) and is_two_turn(node) \
+        else template.command_metadata_mode
 
 
 def decoded_assistant_text(metadata_mode, raw_stdout: bytes) -> str | None:

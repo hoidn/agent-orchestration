@@ -34,6 +34,7 @@ from .expressions import (
 )
 from .syntax import MAX_STATIC_LIVE_PROVIDER_PEERS, PROVIDER_STEERING_DIRECTIVE_TYPE_NAME
 from .phase import is_implementation_attempt_result_type
+from .prompt_values import bind_compile_time_operands, refuse_prompt_question
 from .prompts import (
     PromptApplicationExpr,
     typecheck_prompt_application,
@@ -81,6 +82,7 @@ def typecheck_request_input_expr(
     if isinstance(expr.question, PromptApplicationExpr):
         question, summaries = typecheck_prompt_application(expr.question, recurse=recurse, type_env=context.type_env)
     else:
+        refuse_prompt_question(expr.question, context.value_env)
         typed_question = recurse(expr.question)
         if typed_question.type_ref != PrimitiveTypeRef(name="String"):
             invalid("`request-input` question must have type `String`", "request_input_question_type_invalid", expr.question)
@@ -692,6 +694,9 @@ def typecheck_provider_result_expr(
             expansion_stack=expr.expansion_stack,
         )
     from .typecheck_agents import require_no_agent, typecheck_agent_turn
+    expr, provisional = bind_compile_time_operands(expr, context=context, recurse=recurse, typed_factory=typed_factory)
+    if provisional is not None:
+        return provisional
     expr = replace(expr, agent_origins=typecheck_agent_turn(expr, context=context, recurse=recurse))
     if expr.session_artifact is not None and not context.session_artifact_allowed:
         raise_error(
@@ -756,7 +761,7 @@ def typecheck_provider_result_expr(
     phased = delivery == "phased"
     if expr.delivery is not None:
 
-        if delivery not in {"composed", "phased"}:
+        if delivery not in {"composed", "phased", "two-turn"}:
             reason = (
                 "delivery_enum_invalid"
                 if isinstance(expr.delivery, LiteralExpr)
@@ -764,7 +769,7 @@ def typecheck_provider_result_expr(
                 else "delivery_type_invalid"
             )
             raise_error(
-                "`provider-result :delivery` must be the literal :composed or :phased",
+                "`provider-result :delivery` must be the literal :composed, :phased or :two-turn",
                 code="provider_phased_delivery_policy_invalid",
                 span=expr.delivery.span,
                 form_path=expr.delivery.form_path,
@@ -1001,14 +1006,32 @@ def typecheck_provider_result_expr(
                 form_path=expr.prompt.form_path,
                 expansion_stack=expr.prompt.expansion_stack,
             )
+    session_operand = expr.fork_session or expr.continue_session
+    if phased and session_operand is not None:
+        raise_error(
+            "`provider-result :fork-session` and `:continue-session` cannot pair with phased delivery",
+            code="provider_result_session_phased_unsupported",
+            span=session_operand.span,
+            form_path=session_operand.form_path,
+            expansion_stack=session_operand.expansion_stack,
+        )
+    if delivery == "two-turn" and session_operand is not None:     # design D1: the contract turns would append again
+        raise_error(
+            "`provider-result :fork-session` and `:continue-session` cannot pair with two-turn delivery",
+            code="provider_result_session_two_turn_unsupported",
+            span=session_operand.span,
+            form_path=session_operand.form_path,
+            expansion_stack=session_operand.expansion_stack,
+        )
     policy_summaries = []
-    for field_name, policy_expr in (("model", expr.model), ("effort", expr.effort)):
+    for field_name, policy_expr in (("model", expr.model), ("effort", expr.effort),
+                                    ("fork_session", expr.fork_session), ("continue_session", expr.continue_session)):
         if policy_expr is None:
             continue
         typed_policy = recurse(policy_expr)
         if typed_policy.type_ref != PrimitiveTypeRef(name="String"):
             raise_error(
-                f"`provider-result :{field_name}` must have type `String`",
+                f"`provider-result :{field_name.replace('_', '-')}` must have type `String`",
                 code=f"provider_result_{field_name}_type_invalid",
                 span=policy_expr.span,
                 form_path=policy_expr.form_path,
@@ -1020,7 +1043,7 @@ def typecheck_provider_result_expr(
             or typed_policy.effect_summary.transitive_effects
         ):
             raise_error(
-                f"`provider-result :{field_name}` must use an inline-lowerable String operand",
+                f"`provider-result :{field_name.replace('_', '-')}` must use an inline-lowerable String operand",
                 code="provider_result_policy_operand_not_inline_lowerable",
                 span=policy_expr.span,
                 form_path=policy_expr.form_path,

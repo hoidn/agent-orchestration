@@ -6,6 +6,9 @@ import bisect
 from datetime import datetime, timezone
 import json
 import os
+import re
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 from orchestrator._common.safe_tree import SafeTreeRejectionError
@@ -13,6 +16,7 @@ from orchestrator._common.safe_tree import SafeTreeRejectionError
 from orchestrator.providers.pricing import load_price_table
 from orchestrator.providers.usage import run_usage
 from orchestrator.run_lock import ReservedRunRootError, run_writer_active
+from orchestrator.workflow.evaluated.attempts import map_group, map_item
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthorityError,
     load_run_authority_from_bytes, _require_retained_root,
@@ -69,7 +73,11 @@ def _evaluated_view_hint(files):
 
 
 def _replay(authority, snapshot, *, evaluate=evaluate_closed_program):
-    prefix = discover_prefix(authority, snapshot, evaluate=evaluate)
+    return _outcome(discover_prefix(authority, snapshot, evaluate=evaluate))
+
+
+def _outcome(prefix):
+    """`(value, next_effect, halted)` of a reached prefix."""
     next_effect = prefix.frontiers[0].identity if prefix.frontiers else None
     return prefix.value, next_effect, prefix.halted
 
@@ -127,8 +135,12 @@ def publish_evaluated_view(authority, entry, *, start_reached=False):
         raise ViewPublicationError(f"derived view publication failed at memo byte {entry.end}: {exc}") from exc
 
 
-def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = None) -> dict[str, Any]:
-    """Capture one prefix and reconstruct it without source IO or mutation."""
+def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = None,
+                        describe: bool = False) -> dict[str, Any]:
+    """Capture one prefix and reconstruct it without source IO or mutation.
+
+    `describe=True` adds `call` to each row the replay reached (`_call`); the published view never has it.
+    """
     root = Path(os.path.abspath(os.fspath(run_root)))
     files = run_files if run_files is not None else WorkspaceFiles(root)
     try:
@@ -137,10 +149,16 @@ def load_evaluated_view(run_root: Path, *, run_files: WorkspaceFiles | None = No
         authority = load_run_authority_from_bytes(root, header_bytes=header, program_bytes=program,
                                                   memo_bytes=memo, read_artifact=files.read)
         snapshot = reduce_memo(memo, site_classes(authority.program), earlier_tables(authority))
-        value, next_effect, halted = _replay(authority, snapshot)
+        prefix = discover_prefix(authority, snapshot)
+        value, next_effect, halted = _outcome(prefix)
         terminal = _checked_terminal(snapshot, value, halted)
         active = run_writer_active(root, root_fd=files.root_fd)
-        return _view(authority, snapshot, terminal, next_effect, halted, active)
+        view = _view(authority, snapshot, terminal, next_effect, halted, active)
+        if describe:
+            for reached in (*prefix.commits, *prefix.frontiers):
+                if reached.identity in view["steps"]:
+                    view["steps"][reached.identity]["call"] = _call(reached)
+        return view
     except (OSError, OverflowError, TypeError, ValueError) as exc:
         if isinstance(exc, (MemoError, RunAuthorityError)):
             raise
@@ -186,6 +204,52 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     if cleanup:
         view['run_ref_cleanup'] = cleanup
     return view
+
+
+_POLICY = ("model", "effort", "timeout_sec")
+
+
+def _call(reached) -> dict[str, Any]:
+    """R1: what one reached effect is, from its checked node and the operands the replay evaluated; never argv."""
+    node, call = reached.node, {}
+    if "@" in node:
+        call["source"] = node["@"]["span"]
+    if "provider" in node:
+        call["provider"] = node["provider"]
+    if isinstance(node.get("prompt"), Mapping) and "path" in node["prompt"]:
+        call["prompt"] = node["prompt"]["path"]
+    names = list(node.get("policy") or ())      # the policy operands are the tail (providers.resolve_provider_input)
+    values = [value.json_value() for value in reached.operands[len(reached.operands) - len(names):]]
+    policy = {name: value for name, value in zip(names, values) if name in _POLICY}
+    if policy:
+        call["policy"] = policy
+    if node["class"] == "command":
+        call["command"] = node["boundary"]
+    workspace = None if reached.launch_workspace is None else reached.launch_workspace.json_value()
+    if workspace not in (None, "."):
+        call["workspace"] = workspace
+    files = [] if reached.commit is None else _path_leaves(reached.commit.data["value"], node["result"])
+    if files:
+        call["files"] = files
+    return call
+
+
+def _path_leaves(value, descriptor) -> list[str]:
+    """The path-typed leaves of a committed value, in field and item order."""
+    kind = descriptor.get("kind")
+    if kind == "path":
+        return [value]
+    if kind == "optional":
+        return [] if value is None else _path_leaves(value, descriptor["item"])
+    if kind == "list":
+        return [leaf for item in value for leaf in _path_leaves(item, descriptor["item"])]
+    if kind == "map":
+        return [leaf for item in value.values() for leaf in _path_leaves(item, descriptor["value"])]
+    if kind in ("record", "union", "variant_case"):
+        fields = descriptor["fields"] if kind != "union" else next(
+            variant["fields"] for variant in descriptor["variants"] if variant["name"] == value["variant"])
+        return [leaf for field in fields for leaf in _path_leaves(value[field["name"]], field["type"])]
+    return []
 
 
 def _effect_rows(snapshot):
@@ -267,18 +331,113 @@ def _update_effect_row(target, row, snapshot):
         target.update(status="failed", error={"type": row["code"], "code": row["code"], "exit_info": exit_info})
 
 
+IN_FLIGHT = ("running", "settling", "suspended")
+
+
+def effect_label(row: Mapping[str, Any]) -> str:
+    """R2: `round 2 · carbon — r[3] reviews/r4 — agy · gemini-4-carbon · high` (`effect_place`, less its last segment
+    when that is the next part's first name, then the map item and launch directory, then what runs); the identity when the row has no `call` or its `call` names neither a
+    provider nor a command (an agent turn, a run reference, a host-input request)."""
+    call = row.get("call") or {}
+    runs = call.get("provider") or call.get("command")
+    if runs is None:
+        return row["identity"]
+    policy = call.get("policy", {})
+    what = " · ".join([runs, *(str(policy[key]) for key in ("model", "effort") if key in policy)])
+    where = " ".join(part for part in (map_item(row["identity"]), call.get("workspace")) if part)
+    place = effect_place(row["identity"]).split(" · ")
+    if place[-1] == (where or what).split(" · ")[0]:    # a binding named like its command: say the name once
+        place.pop()
+    return " — ".join(part for part in (" · ".join(place), where, what) if part)
+
+
+_STRUCTURAL = re.compile(r"then|else|body|#\d+")
+_ROUND = re.compile(r"loop:.*\[(\d+)\]")
+
+
+def effect_place(identity: str) -> str:
+    """The row's place in the program: the identity's segments after its `workflow:` entry, without the structural
+    ones (`then`, `else`, `body`, `#<n>`) and the parallel-map items `map_item` shows; `loop:<name>[N]` reads
+    `round N`; every other segment (a binding name, a call frame `name=callee`, a case variant, `block`,
+    `exhausted` and the `loop:<name>` before it) as written. Joined with ` · `; empty when none is left."""
+    segments = identity.split(" / ")
+    if segments[0].startswith("workflow:"):
+        segments = segments[1:]
+    parts = []
+    for segment in segments:
+        if _STRUCTURAL.fullmatch(segment) or segment.startswith("par-map:"):
+            continue
+        loop = _ROUND.fullmatch(segment)
+        parts.append(f"round {loop[1]}" if loop else segment)
+    return " · ".join(parts)
+
+
+def duration_text(seconds: float) -> str:
+    """`61 ms`, `45s`, `8m 32s`, `2h 5m`."""
+    if seconds < 1:
+        return f"{round(seconds * 1000)} ms"
+    minutes, rest = divmod(int(seconds), 60)
+    if minutes < 60:
+        return f"{minutes}m {rest}s" if minutes else f"{rest}s"
+    return "{}h {}m".format(*divmod(minutes, 60))
+
+
+def row_time(row: Mapping[str, Any], now: datetime) -> str:
+    """A committed row's duration, `12s so far` for a row in flight, else empty."""
+    if row.get("duration_ms") is not None:
+        return duration_text(row["duration_ms"] / 1000)
+    if row["status"] in IN_FLIGHT:
+        return duration_text((now - datetime.fromisoformat(row["started_at"])).total_seconds()) + " so far"
+    return ""
+
+
+def readable_stream(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
+    """`{"stream": path}` for a row in flight (design V3): its attempt's `activity.txt` when the call has one (a
+    transport stream), else its `stdout.txt`; `{}` for any other row. Reads one file's existence, no content."""
+    if row["status"] not in IN_FLIGHT or not row.get("result_path"):
+        return {}
+    attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
+    return {"stream": str(attempt / ("activity.txt" if (attempt / "activity.txt").exists() else "stdout.txt"))}
+
+
+def in_flight(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """R3: every row running, settling or suspended, in start order."""
+    return sorted((row for row in rows if row["status"] in IN_FLIGHT),
+                  key=lambda row: datetime.fromisoformat(row["started_at"]))
+
+
+def map_groups(items: Iterable[Any], identity: Callable[[Any], str]) -> dict[str, list[Any]]:
+    """R4: the items of each parallel map (outermost), keyed by `map_group` of `identity(item)`, in order."""
+    groups: dict[str, list[Any]] = {}
+    for item in items:
+        group = map_group(identity(item))
+        if group is not None:
+            groups.setdefault(group, []).append(item)
+    return groups
+
+
+def map_summary(group: str, statuses: list[str]) -> str:
+    """`map reports over r: 4 items — 3 completed, 1 running` (`group` as `map_group` names it)."""
+    site, _, binder = group.rpartition(" / par-map:")
+    segments = site.split(" / ")
+    name = segments[-2] if len(segments) > 1 and segments[-1] == "body" else segments[-1]
+    return (f"map {name} over {binder}: {len(statuses)} items — "
+            + ", ".join(f"{count} {status}" for status, count in Counter(statuses).items()))
+
+
 def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = None) -> dict[str, Any]:
     """Adapt real effect rows to the existing public report envelope.
 
     Provider-class steps gain `usage` and, when there is one, the run `run.usage`, read from the attempts' `usage.json`
-    (`run_usage`) and priced with `table` (default: the packaged price table); the view stays memo-only.
+    (`run_usage`) and priced with `table` (default: the packaged price table); a step in flight gains `stream`, the
+    absolute path of its readable stream (`readable_stream`); the view stays memo-only.
     """
     table = load_price_table() if table is None else table
     run = {key: value for key, value in view.items() if key != "steps"}
     run["run_root"] = str(run_root)
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
-                         "duration_ms": row.get("duration_ms")}}
+                         "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row)}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]
     per_step, total = run_usage(run_root, metered, table)

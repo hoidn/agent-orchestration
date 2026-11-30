@@ -18,13 +18,14 @@ import pytest
 from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp, make_dashboard_server
-from orchestrator.workflow.evaluated.views import load_evaluated_view
+from orchestrator.workflow.evaluated.views import duration_text, load_evaluated_view
 from tests.test_workflow_evaluated_cli import _run_cli
 from tests.test_workflow_evaluated_invalidate import _completed_run, _tree_bytes
 from tests.test_workflow_evaluated_readers import _pure_run, _scalar_run
 from tests.test_run_lock import _subprocess_writer
 from tests.workflow_inprocess_cli_helpers import cli_inprocess
 from tests.agent_session_shims import closed_path
+from tests.dashboard_html import list_rows, refreshes, summary
 
 
 FAILING_SOURCE = '''\
@@ -294,9 +295,10 @@ def test_file_route_rejects_traversal_and_displays_missing_state(tmp_path: Path)
 
 def test_detail_links_artifacts_through_dashboard_file_routes(tmp_path: Path):
     run_root = _completed_run(tmp_path)
-    stdout = _step(tmp_path, run_root, "/ prefix").file_refs["stdout.txt"]
+    prefix = _step(tmp_path, run_root, "/ prefix")
+    stdout = prefix.file_refs["stdout.txt"]
 
-    response = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}")
+    response = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}?step={quote(prefix.ref, safe='')}")
 
     body = response.body.decode("utf-8")
     assert f'href="/runs/w0/{run_root.name}/files/run/{stdout.route_path}"' in body
@@ -304,15 +306,14 @@ def test_detail_links_artifacts_through_dashboard_file_routes(tmp_path: Path):
     assert f'href="{tmp_path}' not in body
 
 
-def test_index_and_detail_support_safe_meta_refresh(tmp_path: Path):
+def test_an_ended_run_s_pages_do_not_refresh_even_when_asked(tmp_path: Path):
     run_root = _pure_run(tmp_path)
     app = _app(tmp_path)
 
     index = app.handle("GET", "/runs?refresh=5")
     detail = app.handle("GET", f"/runs/w0/{run_root.name}?refresh=5")
 
-    assert '<meta http-equiv="refresh" content="5">' in index.body.decode("utf-8")
-    assert '<meta http-equiv="refresh" content="5">' in detail.body.decode("utf-8")
+    assert (refreshes(index.body.decode()), refreshes(detail.body.decode())) == (False, False)
     assert index.headers["Content-Security-Policy"] == detail.headers["Content-Security-Policy"]
 
 
@@ -354,7 +355,7 @@ def test_rejected_state_json_symlink_detail_does_not_render_outside_commands(
     assert response.status == 200
     outputs = re.search(r"<h2>Outputs</h2>\s*<pre>(.*?)</pre>", body, re.S).group(1)
     assert json.loads(html.unescape(outputs)) == {"accepted": True, "score": 0.75}
-    assert f"orchestrate report --run-id {run_root.name}" in body
+    assert f"orchestrator report --run-id {run_root.name}" in body
     assert "external-run" not in body
     assert str(outside) not in body
     assert "outside-secret" not in body
@@ -407,8 +408,7 @@ def test_symlinked_authority_file_leaving_workspace_is_unreadable_and_not_served
     preview = app.handle("GET", f"/runs/w0/{run_root.name}/files/run/{authority}")
     raw = app.handle("GET", f"/runs/w0/{run_root.name}/files/run/{authority}?raw=1")
 
-    row = next(line for line in index.splitlines() if f'href="/runs/w0/{run_root.name}"' in line)
-    assert "<td>unreadable</td>" in row
+    assert list_rows(index)[f"/runs/w0/{run_root.name}"]["status"] == "Unreadable"
     body = page.body.decode("utf-8")
     assert page.status == 200 and "memo_inconsistent" in body and "0.75" not in body
     assert preview.status == raw.status == 400
@@ -465,8 +465,8 @@ def test_dashboard_lists_retired_run_as_one_line_refusal(tmp_path: Path, kind: s
 
     refusal = f"workflow_execution_profile_retired: run {retired.name} was written by the retired runtime"
     assert f'href="/runs/w0/{run_root.name}"' in index and f'href="/runs/w0/{retired.name}"' in index
-    row = next(line for line in index.splitlines() if f'href="/runs/w0/{retired.name}"' in line)
-    assert "<td>retired</td>" in row and refusal in row
+    row = list_rows(index)[f"/runs/w0/{retired.name}"]
+    assert row["status"] == "Retired" and refusal in row["Note"]
     assert page.status == 200 and refusal in page.body.decode("utf-8")
     assert "git tag archive/retired-run-readers-2026-11-11" in page.body.decode("utf-8")
     assert [response.status for response in below] == [404] * 4
@@ -528,15 +528,13 @@ def test_run_directory_with_non_utf8_name_is_skipped_with_a_warning(tmp_path: Pa
 
     body = response.body.decode()
     assert response.status == 200
-    assert f">{run_root.name}</a>" in body
+    assert f"/runs/w0/{run_root.name}" in list_rows(body)
     assert "bad\\xff" in body and "not UTF-8" in body
     assert _tree_bytes(tmp_path) == before
 
 
 def _elapsed_cell(body: str, run_name: str) -> str:
-    match = re.search(rf'>{re.escape(run_name)}</a></td>(?:<td>[^<]*</td>){{5}}<td>(?P<elapsed>[^<]*)</td>', body)
-    assert match is not None
-    return match.group("elapsed")
+    return list_rows(body)[f"/runs/w0/{run_name}"]["Elapsed"]
 
 
 def test_runs_with_the_same_name_in_two_workspaces_are_kept_apart(tmp_path: Path):
@@ -553,10 +551,9 @@ def test_runs_with_the_same_name_in_two_workspaces_are_kept_apart(tmp_path: Path
     pages = {workspace_id: app.handle("GET", f"/runs/{workspace_id}/{quote(run_root.name)}").body.decode()
              for workspace_id in ("w0", "w1")}
 
-    assert index.count(f">{run_root.name}</a>") == 2
-    assert f'href="/runs/w0/{quote(run_root.name)}"' in index and f'href="/runs/w1/{quote(run_root.name)}"' in index
-    assert "<dt>Status</dt><dd>completed</dd>" in pages["w0"] and str(first.resolve()) in pages["w0"]
-    assert "<dt>Status</dt><dd>retired</dd>" in pages["w1"] and str(second.resolve()) in pages["w1"]
+    assert {f"/runs/w0/{run_root.name}", f"/runs/w1/{run_root.name}"} <= set(list_rows(index))
+    assert summary(pages["w0"])["status"] == "Completed" and str(first.resolve()) in pages["w0"]
+    assert summary(pages["w1"])["status"] == "Retired" and str(second.resolve()) in pages["w1"]
 
 
 def test_elapsed_column_is_start_to_last_record_or_to_request_time_while_running(tmp_path: Path):
@@ -565,9 +562,9 @@ def test_elapsed_column_is_start_to_last_record_or_to_request_time_while_running
     completed = _completed_run(tmp_path / "done")
     view = load_evaluated_view(completed)
     started = datetime.fromisoformat(view["started_at"])
-    finished = int((datetime.fromisoformat(view["updated_at"]) - started).total_seconds())
+    finished = (datetime.fromisoformat(view["updated_at"]) - started).total_seconds()
     later = DashboardApp(RunScanner([tmp_path / "done"]), now=started + timedelta(hours=5))
-    assert _elapsed_cell(later.handle("GET", "/runs").body.decode(), completed.name) == f"{finished}s"
+    assert _elapsed_cell(later.handle("GET", "/runs").body.decode(), completed.name) == duration_text(finished)
 
     running = _completed_run(tmp_path / "live")
     memo = running / "memo.jsonl"
@@ -576,7 +573,7 @@ def test_elapsed_column_is_start_to_last_record_or_to_request_time_while_running
     with _subprocess_writer(running):
         pages = {seconds: DashboardApp(RunScanner([tmp_path / "live"]), now=start + timedelta(seconds=seconds))
                  .handle("GET", "/runs").body.decode() for seconds in (59, 3725)}
-    assert "<td>running</td>" in pages[59]
+    assert list_rows(pages[59])[f"/runs/w0/{running.name}"]["status"] == "Running"
     assert {seconds: _elapsed_cell(body, running.name) for seconds, body in pages.items()} == {
         59: "59s", 3725: "1h 2m"}
 

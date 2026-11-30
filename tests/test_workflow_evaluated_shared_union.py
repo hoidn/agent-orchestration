@@ -238,7 +238,8 @@ def test_public_fresh_shared_path_input_refuses_before_dispatch(tmp_path, monkey
     result = public_run(files, input_file=inputs)
     assert result.exit_code == 2
     assert result.run_id is None and result.run_root is None
-    assert [record.getMessage() for record in caplog.records] == ["Validation error: Workflow input binding failed"]
+    (message,) = [record.getMessage() for record in caplog.records]
+    assert ("input 'path'" in message, "relpath target does not exist" in message) == (True, True), message
     assert not list((tmp_path / ".orchestrate/runs").glob("*/header.json"))
     assert not (tmp_path / "producer.log").exists()
     assert not (tmp_path / "consumer.log").exists()

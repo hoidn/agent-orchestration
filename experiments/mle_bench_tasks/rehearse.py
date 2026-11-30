@@ -26,11 +26,17 @@ Usage:
       `| DATE | Ruling | <threshold>: ... |` row for each D7.7 threshold over its bound, then the line
       `resume [--clears <threshold> ...] --date DATE`. Exit 1, ruling nothing, when a threshold over its bound is not
       in --allow or the hold is any other stop or pause than a threshold's or the allowance guard's reading.
+  python -I rehearse.py verify RUN --plan <stage>=<PLAN> ...
+      The final check of a run: in each stage the watcher served each start the plan's scenario, the plan's starts
+      and no more all closed, each ended on its scenario's D5 row (ROWS), a cut slot was run again by the next start,
+      and each planned kill shows exactly one launch exit 137 after the watcher's `killed` line, on the start the
+      killed launcher opened; no other launch failed. One line per item; exit 0 when all are ok, else 1.
 """
 
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -104,16 +110,26 @@ def _write(path, text):
 
 
 def _starts(state):
-    """{index: attempt id} of the starts claimed under STATE (ladder.reserve's slot directories)."""
+    """{index: attempt id} of the starts claimed under STATE (ladder.reserve's `<index:03d>-<slot>` directories);
+    a directory of another name is not a start."""
     slots = Path(state) / "slots"
-    return {int(p.name.split("-", 1)[0]): p.name for p in slots.iterdir() if (p / "slot.json").is_file()} \
-        if slots.is_dir() else {}
+    found = sorted(p.name for p in slots.iterdir() if (p / "slot.json").is_file()) if slots.is_dir() else []
+    return {int(n.split("-", 1)[0]): n for n in found if n.split("-", 1)[0].isdigit()}
+
+
+def _rows(path):
+    """The JSON rows of a log another process appends to; a last line still being written is not read yet."""
+    lines = [line for line in Path(path).read_text().splitlines() if line.strip()] if Path(path).is_file() else []
+    rows = [json.loads(line) for line in lines[:-1]]
+    try:
+        rows += [json.loads(line) for line in lines[-1:]]
+    except ValueError:
+        pass
+    return rows
 
 
 def _metered(state, attempt):
-    path = Path(state) / "passthrough" / "requests.jsonl"
-    lines = path.read_text().splitlines() if path.is_file() else []
-    return any(json.loads(line).get("slot") == attempt for line in lines if line.strip())
+    return any(row.get("slot") == attempt for row in _rows(Path(state) / "passthrough" / "requests.jsonl"))
 
 
 def _kill(pidfile, attempt):
@@ -203,8 +219,14 @@ def prepare(args):
 # ---- the ladder's smoke checks ----------------------------------------------------------------------------------
 
 lad = _load("mle_rehearse_ladder", LADDER_KIT / "ladder.py")  # the reviewed launcher's readers; nothing is set in it
-PAID = {"anthropic-ratelimit-unified-overage-in-use": ("true",),
-        "anthropic-ratelimit-unified-overage-status": ("allowed", "allowed_warning")}  # passthrough.PAID_USAGE
+passthrough = _load("mle_rehearse_passthrough", LADDER_KIT / "passthrough.py")  # its paid-usage rule, read only
+
+
+def _paid_signal(row):
+    """The passthrough's own rule (PAID_USAGE, `Passthrough.paid_signal`, with no --paid-usage) on a logged answer's
+    headers: the header that shows paid extra usage, or None."""
+    headers = {k.lower(): v for k, v in (row.get("headers") or {}).items()}
+    return passthrough.Passthrough.paid_signal(type("NoExtra", (), {"paid_usage": ()})(), row.get("status"), headers)
 
 
 def _connections(slot):
@@ -224,6 +246,14 @@ def _agree(figures):
     return all(isinstance(v, (int, float)) for v in known) and max(known) - min(known) <= 0.01 * max(known)
 
 
+def _unslotted(state, smoke):
+    """Refusals the passthrough logged before it knew a slot (`"slot": None`: a path, a header) while the smoke was
+    open; with one attempt at a time they can only be the smoke's."""
+    closed = (smoke["settled"] or {}).get("closed") or float("inf")
+    return [r for r in lad._jsonl(state / "passthrough" / "requests.jsonl")
+            if r.get("slot") is None and "refused" in r and smoke.get("opened", 0) <= r.get("time", 0) <= closed]
+
+
 def _smoke_records(state):
     """The state root's last smoke attempt and what its checks read."""
     smoke = [a for a in lad.attempts(state) if a["kind"] == "smoke"][-1]
@@ -232,6 +262,7 @@ def _smoke_records(state):
     return {"smoke": smoke, "slot": slot, "trial": trial, "settled": smoke["settled"] or {},
             "events": lad.stream_events(trial),
             "rows": [r for r in lad._jsonl(state / "passthrough" / "requests.jsonl") if r.get("slot") == smoke["id"]],
+            "unslotted": _unslotted(state, smoke),
             "stops": [e["reason"] for e in lad._jsonl(state / "passthrough" / "tranche.jsonl")
                       if e.get("event") == "stop" and e.get("slot") == smoke["id"]],
             "reads": lad._jsonl(slot / "podman.jsonl")}
@@ -247,7 +278,8 @@ def _passthrough_saw(r, criterion):
     a = criterion["attempt"]
     seen = [("refused" not in row, row.get("model") == a["model"],
              sorted(row.get("tools") or []) == sorted(a["declared_tools"])) for row in r["rows"]]
-    return bool(seen) and all(all(s) for s in seen), f"{len(seen)} requests, every one forwarded, model and tools"
+    ok = bool(seen) and all(all(x) for x in seen) and not r["unslotted"]
+    return ok, f"{len(seen)} requests, every one forwarded, model and tools; {len(r['unslotted'])} refused with no slot"
 
 
 def _effort(r, criterion):
@@ -284,7 +316,7 @@ def _scans(r, criterion):
 
 def _paid_usage(r, criterion):
     paid = [e for e in r["events"] if lad.stream_stop(e)]
-    paid += [row for row in r["rows"] if any(str((row.get("headers") or {}).get(k)) in v for k, v in PAID.items())]
+    paid += [row for row in r["rows"] if _paid_signal(row)]
     return not paid, f"{len(paid)} signs"
 
 
@@ -310,6 +342,98 @@ def run_smoke(args):
     checks = smoke_checks(args.state, json.loads(Path(args.criterion).read_text()))
     for name, ok, detail in checks:
         print(f"{name}: {'ok' if ok else 'FAIL'} {json.dumps(detail) if not isinstance(detail, str) else detail}")
+    return 0 if all(ok for _, ok, _ in checks) else 1
+
+
+# ---- the final check: the planned scenarios happened -------------------------------------------------------------
+
+ROWS = {"submit": 5, "budget": 6, "usage_limit": 10, "timeout": 3}  # the D5 row each scenario's session ends on
+LAUNCH = re.compile(r"(\S+) launch \d+: exit (\d+):")
+STAGE_END = re.compile(r"\S+ stage (s\d) \(")
+KILLED = re.compile(r"([\d.]+) killed (\d+) during (\S+)")
+
+
+def _launch_codes(log):
+    """{stage: [(time, exit code)]} of rehearse.log's launches, each under the stage whose end line follows it."""
+    import datetime
+    found, current = {}, []
+    for line in Path(log).read_text().splitlines():
+        if (m := LAUNCH.match(line)):
+            current.append((datetime.datetime.fromisoformat(m[1]).timestamp(), int(m[2])))
+        elif (m := STAGE_END.match(line)):
+            found[m[1]], current = current, []
+    return {**found, None: current}  # None: launches after the last stage's end, which no plan accounts for
+
+
+def _start_verdicts(starts, steps):
+    """(start id, ok, what was seen) per start of the plan: its D5 row, a cut run again by the next start."""
+    out = []
+    for i, (scenario, _) in enumerate(steps):
+        a = starts[i] if i < len(starts) else None
+        settled = (a or {}).get("settled") or {}
+        ok = a is not None and settled.get("row") == ROWS[scenario]
+        detail = f"{scenario}: row {settled.get('row')} {settled.get('class')}"
+        if scenario == "usage_limit":
+            rerun = starts[i + 1].get("rerun_of") if i + 1 < len(starts) else None
+            ok = ok and settled.get("class") == "cut" and rerun == a["id"]
+            detail += f"; the next start runs it again: {rerun == (a or {}).get('id')}"
+        out.append(((a or {}).get("id", f"start {i + 1}"), ok, detail))
+    return out
+
+
+def _kills(stage_dir):
+    """The watcher's `killed` lines of a stage: (time, pid, attempt id)."""
+    lines = (stage_dir / "watch.log").read_text().splitlines()
+    return [(float(m[1]), int(m[2]), m[3]) for m in map(KILLED.match, lines) if m]
+
+
+def _kill_verdict(stage_dir, starts, steps, codes):
+    """Exactly one launch exit 137 per planned kill, each after its `killed` line, and the killed start is the
+    planned one, opened by the killed launcher; no launch failed otherwise."""
+    kills = _kills(stage_dir)
+    killed_ok, (sigkills, others) = _killed_as_planned(kills, starts, steps), _exits(codes)
+    timed = len(sigkills) == len(kills) and all(t >= int(at) for t, (at, _, _) in zip(sigkills, kills))
+    return killed_ok and timed and not others, \
+        f"kills {[k[2] for k in kills]}, launch exits 137 {len(sigkills)}, other failed launches {others}"
+
+
+def _killed_as_planned(kills, starts, steps):
+    """The watcher killed the launcher during each start the plan marks, and only then, and the killed pid is the
+    launcher that opened that start."""
+    by_id = {a["id"]: a for a in starts}
+    planned = [starts[i]["id"] for i, (_, kill) in enumerate(steps) if kill and i < len(starts)]
+    return [k[2] for k in kills] == planned and all(by_id[k[2]]["launcher"]["pid"] == k[1] for k in kills)
+
+
+def _exits(codes):
+    """(the times of the launches that exited 137, the exit codes other than 0 and 137)."""
+    return [t for t, code in codes if code == 137], [code for _, code in codes if code not in (0, 137)]
+
+
+def verify(run, plans):
+    """[(what, ok, detail)]: for each stage, every start of its plan with its watcher's scenario and its ending, no
+    start beyond the plan, and the kills; read from the run's records only."""
+    run, codes, out = Path(run), _launch_codes(Path(run) / "rehearse.log"), []
+    known = set(ROWS)
+    for stage, plan in plans.items():
+        steps = parse_plan(plan, known)
+        starts = lad.attempts(run / stage / "state")
+        served = [line.split(": ", 1)[1].replace(" +kill", "+kill") for line in
+                  (run / stage / "watch.log").read_text().splitlines() if " start " in line]
+        out.append((f"{stage} scenarios", served == plan.split(","), f"served {served}"))
+        out.append((f"{stage} starts", len(starts) == len(steps) and all(a["settled"] for a in starts),
+                    f"{len(starts)} starts for {len(steps)} planned, {sum(not a['settled'] for a in starts)} open"))
+        out += [(f"{stage} {name}", ok, detail) for name, ok, detail in _start_verdicts(starts, steps)]
+        out.append((f"{stage} kills", *_kill_verdict(run / stage, starts, steps, codes.get(stage, []))))
+    stray = codes.get(None, []) + [c for stage, cs in codes.items() if stage not in plans and stage for c in cs]
+    out.append(("launches outside the stages", not stray, f"{len(stray)}"))
+    return out
+
+
+def run_verify(args):
+    checks = verify(args.run, dict(item.split("=", 1) for item in args.plan))
+    for name, ok, detail in checks:
+        print(f"{name}: {'ok' if ok else 'FAIL'} {detail}")
     return 0 if all(ok for _, ok, _ in checks) else 1
 
 
@@ -369,6 +493,9 @@ def _parser():
     m = sub.add_parser("smoke")
     m.add_argument("state")
     m.add_argument("criterion")
+    v = sub.add_parser("verify")
+    v.add_argument("run")
+    v.add_argument("--plan", action="append", required=True, help="<stage>=<the stage's PLAN>")
     return p
 
 
@@ -390,6 +517,8 @@ def main(argv):
         return prepare(args)
     if args.command == "rule":
         return run_rule(args)
+    if args.command == "verify":
+        return run_verify(args)
     if args.command == "smoke":
         return run_smoke(args)
     known = set(_load("mle_rehearse_stub_names", LADDER_KIT / "stub_api.py").SCENARIOS) | set(SCENARIOS_ADDED)

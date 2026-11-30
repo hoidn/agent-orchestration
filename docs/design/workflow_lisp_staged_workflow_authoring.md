@@ -1,17 +1,21 @@
 # Workflow Lisp Staged-Workflow Authoring: Prompt Values, Roles, Timeouts, Lists
 
-- **Status:** Accepted 2026-11-13 by the coordinator, not implemented. Revised 2026-11-13 after
-  an independent review (accept after fixes: 0 blockers, 8 majors, 11 minors)
-  and the coordinator's rulings on it. The compiler behaves as the "Result on
-  `main`" column of §2; the "after" examples do not compile on `main`.
+Status: **Historical — archived in place** (2026-11-29). Every change of §13 is on `main`, and the rules this page designed are stated, with their diagnostic codes, in the frontend specification; it supplies no current rule, work selection or copy-safe recipe. Current authority: [frontend specification §7.8](workflow_lisp_frontend_specification.md#78-procedure-references) (a called reference over a generic procedure, roles), [§8.7.1](workflow_lisp_frontend_specification.md#871-defprompt-target-220) (prompt values, `Prompt[T]` and `Provider` parameters), [§10.2](workflow_lisp_frontend_specification.md#102-closed-pure-expression-surface) (the list operators), [§10.3](workflow_lisp_frontend_specification.md#103-target-218-bounded-list-traversal) (the typed list literal) and [§22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy) (the timeout operand); `specs/versioning.md` ("Source admitted without a new target") for what changed. §8 (deferred designs) and §15 (the owner's decisions) are kept as the record. The original record below is preserved.
+
+- **Status:** Accepted 2026-11-13 by the coordinator, after an independent review (accept after
+  fixes: 0 blockers, 8 majors, 11 minors) and the coordinator's rulings on it. Implemented: every
+  change of §13 is on `main`, and the receiving entries of §14 state the rules. Where this page
+  and they differ, the [frontend specification](workflow_lisp_frontend_specification.md) and
+  `specs/versioning.md` ("Source admitted without a new target") state what compiles; the "today"
+  examples and §2's "Result on `main`" column record the language before these changes.
 - **Kind:** language revision. **Created:** 2026-11-13.
 - **Direction fixed by the owner** (roadmap decision 15): a typed prompt is a
   first-class value and a role is a generic procedure wrapping
   `provider-result`, partially applied with `bind-proc`; no `role` form. This
   document designs that and reports what it costs (§4.8, §15).
-- **Owns, until retired (§14):** what a prompt application denotes outside
-  `:prompt`; `Prompt[T]` and `Provider` as parameter types; a call through a
-  reference bound over a generic procedure; the `:timeout-sec` operand; the
+- **Records** (the rules are owned by the specification entries of §14): the design of
+  what a prompt application denotes outside `:prompt`; `Prompt[T]` and `Provider` as parameter types;
+  a call through a reference bound over a generic procedure; the `:timeout-sec` operand; the
   typed list literal; three list operators.
 - **Records, as deferred and not as rules (§8):** a snapshot fill for living
   documents; an `Agent` bound into a role; prompt values bound by `let*`.
@@ -214,6 +218,7 @@ nine calls: three in sequence, two map items, four in two loop rounds; the
 | The role's name | Contributes nothing: it is a `let*` name |
 | Prompt text and the `policy` part | Equal, step for step, to the program written in place |
 | `declaration` | The position-free digest of the specialization's node, as for any provider: three specializations, three values. A role's model, effort and timeout are arguments of the call, so they reach `policy` and `values`, not the node |
+| `prompt` | Differs from the call written in place and per specialization, as `declaration` does: the prompt's fills read the specialization's fill parameters, which its identity names |
 | A kill inside a role call | `resume` dispatches that call once |
 | One role's literal edited after the run | No identity and no `declaration` moves. Plain `resume` prints a plan whose cut is that role's first committed step ("its input changed (parts: policy, values)"). Commits before it are kept and everything after it is cancelled, whatever its role (C10's suffix rule) |
 | An input's default edited | No plan: `resume_inputs_changed`. A run's inputs are fixed for its life |

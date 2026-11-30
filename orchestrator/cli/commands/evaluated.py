@@ -9,7 +9,7 @@ import os
 import hashlib
 import logging
 from argparse import Namespace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from orchestrator.cli.progress import TerminalReporter, say
@@ -36,7 +36,7 @@ from orchestrator.workflow.type_descriptor import transport_schema_for_descripto
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import (
     ConfinedRunRefUnavailable, build_closed_program_bundle, prepare_closed_program_bundle,
-    refuse_confined_run_ref_sites,
+    refuse_confined_run_ref_sites, require_extern_targets,
 )
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, render_diagnostic
 from orchestrator.workflow_lisp.reader import SourceReadTrace
@@ -133,11 +133,24 @@ def _recipe_path(locator: str | None, workspace: Path) -> Path | None:
 
 
 def _bind_recipe(program: Any, recipe: Mapping[str, Any], workspace: Path, run_files=None) -> dict[str, Any]:
+    input_path = _recipe_path(recipe["input_file"], workspace)
+    return _bind_with_input_file(program, _resume_physical_path(input_path, run_files), input_path,
+                                 recipe["input_overrides"], workspace)
+
+
+def _bind_with_input_file(program, physical: Path | None, named: Path | None, overrides, workspace):
+    """Bind the input file's values with `overrides` over them; a binding failure caused by a value from the file
+    (an undeclared name, a value that fails its contract) names the file, as `named` (design E1)."""
     from orchestrator.cli.commands.run import parse_inputs
-    input_path = _resume_physical_path(_recipe_path(recipe["input_file"], workspace), run_files)
-    provided = parse_inputs(Namespace(input_file=str(input_path) if input_path is not None else None))
-    provided.update(recipe["input_overrides"])
-    return bind_program_inputs(program, provided, workspace=workspace)
+    from_file = parse_inputs(Namespace(input_file=str(physical) if physical is not None else None))
+    try:
+        return bind_program_inputs(program, {**from_file, **overrides}, workspace=workspace)
+    except WorkflowSignatureError as exc:
+        context = exc.error["context"]
+        culprits = context.get("inputs") or [context.get("input")]
+        if not any(name in from_file and name not in overrides for name in culprits):
+            raise
+        raise WorkflowSignatureError(f"{exc} (from the input file {named})", context=context) from exc
 
 
 def _resume_build_request(header: Mapping[str, Any], workspace: Path, run_files=None) -> FrontendBuildRequest:
@@ -167,7 +180,17 @@ def _require_matching_result_root(header: Mapping[str, Any], run_root: Path, wor
         raise _ResumeRefusal(
             "resume_result_root_changed",
             f"run root {current!r} differs from the run header result_root {header['result_root']!r}",
+            recorded_workspace=_recorded_workspace(run_root, header["result_root"]),
         )
+
+
+def _recorded_workspace(run_root: Path, result_root: str) -> str | None:
+    """The workspace a run was recorded in, when the run root ends with its recorded relative path (no `..`)."""
+    parts = PurePosixPath(result_root).parts
+    root = Path(os.path.abspath(run_root))
+    if ".." in parts or root.parts[-len(parts):] != parts:
+        return None
+    return str(root.parents[len(parts) - 1])
 
 
 def prepare_evaluated_resume(run_root: Path, *, workspace: Path, force_restart=False,
@@ -268,7 +291,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
     `max_cost_usd` is this invocation's spend cap (never stored). `accept_changes` is the bare flag (True) or a plan
     token (`--accept-changes=TOKEN`): the plan it names is accepted before anything is evaluated (C10).
     """
-    reporter = TerminalReporter(run_root.name, run_root, quiet=quiet, state_dir=state_dir, enabled=terminal_lines)
+    reporter = TerminalReporter(run_root.name, run_root, workspace=workspace, quiet=quiet, state_dir=state_dir,
+                                enabled=terminal_lines)
     token = accept_changes if isinstance(accept_changes, str) else None
     try:
         authority, inputs, provider_io = _prepared(run_root, workspace, token, reporter, force_restart=force_restart,
@@ -349,7 +373,9 @@ def run_evaluated_workflow(
         logger.error("[%s] %s", exc.code, exc)
         return 2, None, None, {}
     _show_compile_warnings(built, args)
-    bound_inputs = _bind_initial_inputs(built.program, args, resume_request, workspace) if reserved else _bind_recipe(built.program, resume_request, workspace)
+    bound_inputs = _bind_launch_inputs(built.program, args, resume_request, workspace, reserved)
+    if _externs_unresolved(built, request):
+        return 2, None, None, {}
     if getattr(args, "dry_run", False):
         if getattr(args, "terminal_lines", False):
             say(f"checked {built.program.tree['entry']}  {len(built.program.sites)} effect sites")
@@ -379,7 +405,7 @@ def run_evaluated_workflow(
                 run_files=run_files,
                 result_root=workspace_relative_path(state_manager.workspace, state_manager.run_root),
             ) as authority:
-                reporter = TerminalReporter(state_manager.run_id, state_manager.run_root,
+                reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),
                                             enabled=getattr(args, "terminal_lines", False))
                 reporter.announce()
@@ -400,11 +426,29 @@ def _durable_locator(path: Path, workspace: Path) -> str:
         return resolved.as_posix()
 
 
+def _bind_launch_inputs(program, args, recipe, workspace, reserved):
+    if reserved:
+        return _bind_initial_inputs(program, args, recipe, workspace)
+    return _bind_recipe(program, recipe, workspace)
+
+
+def _externs_unresolved(built, request) -> bool:
+    """Design E2, after binding and before any run state or call: log one diagnostic per missing prompt file or
+    unknown template that the program's provider sites use; True when there was one."""
+    try:
+        require_extern_targets(built, request)
+    except LispFrontendCompileError as exc:
+        for diagnostic in exc.diagnostics:
+            logger.error(render_diagnostic(diagnostic))
+        return True
+    return False
+
+
 def _bind_initial_inputs(program, args, recipe, workspace):
-    from orchestrator.cli.commands.run import parse_inputs
-    provided = parse_inputs(Namespace(input_file=getattr(args, "input_file", None)))
-    provided.update(recipe["input_overrides"])
-    return bind_program_inputs(program, provided, workspace=workspace)
+    input_file = getattr(args, "input_file", None)
+    named = getattr(args, "logical_input_file", None) or input_file
+    return _bind_with_input_file(program, Path(input_file) if input_file else None, named,
+                                 recipe["input_overrides"], workspace)
 
 
 def _reserved_files(stack, root, identity, fd):
@@ -514,8 +558,9 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
                                            cut_off_attempts=cut_off), inputs, on_error=on_error, **kwargs)
     except KeyboardInterrupt:
         reporter.run_failed()
+        reporter.ended("interrupted")
         raise
-    _report_outcome(reporter, authority, exit_code, value)
+    reporter.ended(_report_outcome(reporter, authority, exit_code, value))
     return exit_code, value
 
 
@@ -535,17 +580,18 @@ def _memo_or_none(authority):
         return None
 
 
-def _report_outcome(reporter: TerminalReporter, authority, exit_code: int, value: Any) -> None:
-    """The resume line after a failure; the result, or the waiting line of a suspended run."""
+def _report_outcome(reporter: TerminalReporter, authority, exit_code: int, value: Any) -> str:
+    """The resume line after a failure; the result, or the waiting line of a suspended run. Returns the outcome."""
     if exit_code != 0:
         if reporter.resumable(exit_code):
             reporter.run_failed()
-        return
+        return "failed"
     snapshot = _memo_or_none(authority)
     if snapshot is not None and snapshot.terminal is None:
         reporter.waiting(snapshot.suspensions)
-    else:
-        reporter.result(value)
+        return "waiting"
+    reporter.result(value)
+    return "completed"
 
 
 def _stored_context(exc, run_root, run_files) -> dict[str, Any]:

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Mapping
+import logging
 from pathlib import Path
 
 from lsprotocol import types
-from pygls.exceptions import JsonRpcInvalidParams
+from pygls.exceptions import JsonRpcContentModified, JsonRpcInvalidParams
 from pygls.lsp.server import LanguageServer
+from pygls.protocol import LanguageServerProtocol, lsp_method
 
 from orchestrator import __version__
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
@@ -31,6 +33,8 @@ from .navigation import (
     build_navigation_index,
     completion_for_document,
     definition_at_lsp_position,
+    hover_at_lsp_position,
+    semantic_tokens_for_document,
     symbols_for_document,
 )
 from .progress import (
@@ -48,6 +52,7 @@ from .state import (
     classify_completion_recovery,
     close_entry,
     current_diagnostic_contributions,
+    hover_reason,
     initialize_lsp_state,
     open_entry,
     save_observed_entry,
@@ -75,6 +80,36 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
     "form": types.CompletionItemKind.Keyword,
 }
 
+# Standard LSP types, so any theme colours them without editor configuration: a prompt is a
+# compile-time template (`macro`); a `Prompt[T]` parameter is a `parameter`; the other names are
+# `function`, `type`, `variable` and `namespace` (design, "Highlighting"). The custom modifiers `prompt`
+# and `effect` let a user style prompts and effectful calls apart; clients ignore modifiers they do not
+# know. Append-only: clients and tests hold the numbers.
+SEMANTIC_TOKENS_LEGEND = types.SemanticTokensLegend(
+    token_types=["macro", "parameter", "function", "type", "variable", "namespace"],
+    token_modifiers=["declaration", "definition", "prompt", "effect", "readonly"],
+)
+_SEMANTIC_TOKEN_TYPES = {name: index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_types)}
+_SEMANTIC_MODIFIER_BITS = {name: 1 << index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_modifiers)}
+
+
+class _Utf16Protocol(LanguageServerProtocol):
+    """Every range the server sends or reads is UTF-16 (`coordinates.py`), so announce UTF-16 whatever
+    the client prefers; pygls would otherwise take the client's first offer (Neovim offers UTF-8 first)."""
+
+    @lsp_method(types.INITIALIZE)
+    def lsp_initialize(self, params: types.InitializeParams):
+        if params.capabilities.general is not None:
+            params.capabilities.general.position_encodings = [types.PositionEncodingKind.Utf16]
+        return (yield from super().lsp_initialize(params))
+
+
+class _QuietContentModified(logging.Filter):
+    """pygls logs every error answer with a traceback; `ContentModified` is an expected answer here."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not (record.exc_info and isinstance(record.exc_info[1], JsonRpcContentModified))
+
 
 class WorkflowLispLanguageServer(LanguageServer):
     """One stdio server process with one atomically initialized compile driver."""
@@ -89,8 +124,13 @@ class WorkflowLispLanguageServer(LanguageServer):
             "workflow-lisp",
             __version__,
             text_document_sync_kind=types.TextDocumentSyncKind.Full,
+            protocol_cls=_Utf16Protocol,
         )
         self.driver: LspCompileDriver | None = None
+        self.semantic_tokens_refresh_supported = False
+        self._token_snapshots: dict[Path, object] = {}
+        # The index of the last snapshot navigation read, kept by identity: one entry.
+        self._navigation_cache: tuple[AcceptedCompileSnapshot, NavigationIndex] | None = None
         self._build_in_memory = build_in_memory
         self._defer_compiles = _defer_compiles
         self._compile_task: asyncio.Task[None] | None = None
@@ -163,6 +203,14 @@ class WorkflowLispLanguageServer(LanguageServer):
         )
         self.watcher_registration_supported = bool(
             getattr(watched_files, "dynamic_registration", False)
+        )
+        semantic_tokens = getattr(
+            getattr(params.capabilities, "workspace", None),
+            "semantic_tokens",
+            None,
+        )
+        self.semantic_tokens_refresh_supported = (
+            getattr(semantic_tokens, "refresh_support", None) is True
         )
 
     def register_watcher_if_supported(self) -> None:
@@ -373,6 +421,37 @@ class WorkflowLispLanguageServer(LanguageServer):
             accepted_text_by_path=dict(snapshot.accepted_text_by_path),
         )
 
+    def hover(self, params: types.HoverParams) -> types.Hover | None:
+        """Show the compiler's facts at an exact reference; without a current compile, say why."""
+
+        uri = params.text_document.uri
+        navigation = self._current_navigation(uri)
+        if navigation is None:
+            reason = hover_reason(self._require_driver().state, document_uri=uri)
+            return types.Hover(contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=reason))
+        snapshot, index = navigation
+        source_path = _file_uri_path(uri)
+        texts = dict(snapshot.accepted_text_by_path)
+        state = self._require_driver().state
+        found = hover_at_lsp_position(
+            index,
+            source_path=source_path,
+            line=params.position.line,
+            character=params.position.character,
+            accepted_text_by_path=texts,
+            roots=(state.builtin_stdlib_source_root, state.workspace_root),
+        )
+        if found is None:
+            return None
+        value, token = found
+        try:
+            token_range = _lsp_range(source_span_to_lsp_range(token, texts[source_path]))
+        except CoordinateTranslationError:
+            return None
+        return types.Hover(
+            contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=value), range=token_range
+        )
+
     def document_symbols(
         self,
         params: types.DocumentSymbolParams,
@@ -419,6 +498,66 @@ class WorkflowLispLanguageServer(LanguageServer):
                 )
             )
         return tuple(result)
+
+    def semantic_tokens(
+        self,
+        params: types.SemanticTokensParams,
+    ) -> types.SemanticTokens:
+        """Encode the coloured names, prompts included, of a current snapshot.
+
+        Without one (unsaved edits, a compile in flight or failed, never compiled) the answer is
+        `ContentModified`: clients keep the marks they have (VS Code clears them on `null`, Neovim on
+        empty data), and the refresh after the next compile replaces them. No stale token is sent.
+        """
+
+        uri = params.text_document.uri
+        navigation = self._current_navigation(uri)
+        if navigation is None:
+            raise JsonRpcContentModified("no current compile for this document")
+        snapshot, index = navigation
+        source_path = _file_uri_path(uri)
+        accepted_text = dict(snapshot.accepted_text_by_path).get(source_path)
+        if accepted_text is None:
+            raise JsonRpcContentModified("no current compile for this document")
+        data: list[int] = []
+        previous_line = previous_character = 0
+        for token in semantic_tokens_for_document(index, source_path=source_path):
+            try:
+                token_range = source_span_to_lsp_range(token.span, accepted_text)
+            except CoordinateTranslationError as error:
+                self.log_internal_error(error)
+                raise JsonRpcContentModified("semantic token outside the compiled text") from error
+            start, end = token_range["start"], token_range["end"]
+            line, character = start["line"], start["character"]
+            data.extend((
+                line - previous_line,
+                character - previous_character if line == previous_line else character,
+                end["character"] - character,
+                _SEMANTIC_TOKEN_TYPES[token.token_type],
+                sum(_SEMANTIC_MODIFIER_BITS[modifier] for modifier in token.modifiers),
+            ))
+            previous_line, previous_character = line, character
+        return types.SemanticTokens(data=data)
+
+    def refresh_semantic_tokens_if_newly_current(self) -> None:
+        """Ask the client to request tokens again after a compile made a document current.
+
+        A request that arrived earlier got `ContentModified`, and a client asks again only on an
+        edit or a refresh.
+        """
+
+        current = {
+            entry.path: entry.navigation_snapshot
+            for entry in self._require_driver().state.entries
+            if entry.navigation_snapshot is not None
+        }
+        gained = any(
+            self._token_snapshots.get(path) is not snapshot
+            for path, snapshot in current.items()
+        )
+        self._token_snapshots = current
+        if gained and self.semantic_tokens_refresh_supported:
+            self.workspace_semantic_tokens_refresh(None)
 
     def completion(
         self,
@@ -559,6 +698,9 @@ class WorkflowLispLanguageServer(LanguageServer):
             else:
                 self._emit_transition_effects(driver.drain())
             return None
+        cached = self._navigation_cache
+        if cached is not None and cached[0] is snapshot:
+            return cached
         compile_result = getattr(snapshot.build_value, "compile_result", None)
         try:
             index = build_navigation_index(
@@ -568,7 +710,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         except (TypeError, ValueError) as error:
             self.log_internal_error(error)
             return None
-        return snapshot, index
+        self._navigation_cache = (snapshot, index)
+        return self._navigation_cache
 
     def _drain_and_publish(
         self,
@@ -619,6 +762,7 @@ class WorkflowLispLanguageServer(LanguageServer):
                 for publication in publications:
                     self.text_document_publish_diagnostics(publication)
         self._reconcile_progress()
+        self.refresh_semantic_tokens_if_newly_current()
         if not any(
             transition.effects.restart_notice_required
             for transition in retained_transitions
@@ -831,6 +975,7 @@ def create_server(
         build_in_memory=build_in_memory,
         _defer_compiles=True,
     )
+    logging.getLogger("pygls.protocol.json_rpc").addFilter(_QuietContentModified())
 
     @server.feature(types.INITIALIZE)
     def initialize(params: types.InitializeParams) -> None:
@@ -878,6 +1023,10 @@ def create_server(
     def definition(params: types.DefinitionParams) -> types.Location | None:
         return server.definition(params)
 
+    @server.feature(types.TEXT_DOCUMENT_HOVER)
+    def hover(params: types.HoverParams) -> types.Hover | None:
+        return server.hover(params)
+
     @server.feature(types.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
     def document_symbol(
         params: types.DocumentSymbolParams,
@@ -887,6 +1036,10 @@ def create_server(
     @server.feature(types.TEXT_DOCUMENT_COMPLETION)
     def completion(params: types.CompletionParams) -> types.CompletionList:
         return server.completion(params)
+
+    @server.feature(types.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, SEMANTIC_TOKENS_LEGEND)
+    def semantic_tokens_full(params: types.SemanticTokensParams) -> types.SemanticTokens:
+        return server.semantic_tokens(params)
 
     return server
 

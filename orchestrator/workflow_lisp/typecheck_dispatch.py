@@ -65,7 +65,12 @@ from .procedure_refs import (
     resolve_proc_ref_name,
 )
 from .phase import PhaseScope, build_phase_scope
-from .prompt_values import refuse_prompt_application, refuse_prompt_name
+from .prompt_values import (
+    mark_provider_name,
+    prebind_called_references,
+    refuse_prompt_application,
+    refuse_prompt_name,
+)
 from .prompts import PromptApplicationExpr
 from .parametric_constraints import SharedUnionFieldCapability
 from .typecheck_calls import (
@@ -191,6 +196,8 @@ def typecheck_expression(
     session_state.loop_context = []
     session_state.let_proc_rewrite_results = {}
     session_state.shared_union_field_capabilities = tuple(shared_union_field_capabilities)
+    outer_expression_types = session_state.expression_types
+    session_state.expression_types = recorded = []
     try:
         typed = _typecheck(
             expr,
@@ -222,12 +229,14 @@ def typecheck_expression(
                 let_proc_rewrite_results=session_state.let_proc_rewrite_results,
             ),
             binding_environment=dict(active_binding_env),
+            expression_types=(*recorded, *(() if expr.expansion_stack else ((expr, typed.type_ref, 0),))),
         )
         merged_session_state = merge_successful_session_outputs(
             previous_session_state,
             snapshot_session_state(session_state),
         )
     except BaseException:
+        session_state.expression_types = outer_expression_types
         restore_session_state(session_state, previous_session_state)
         type_env._type_refs.clear()
         type_env._type_refs.update(previous_type_refs)
@@ -237,6 +246,7 @@ def typecheck_expression(
         )
         raise
     restore_session_state(session_state, merged_session_state)
+    session_state.expression_types = outer_expression_types
     return result
 
 
@@ -388,8 +398,10 @@ def _typecheck(
             session_state.proc_ref_value_env = recurse_proc_ref_value_env
         if recurse_value_expr_env is not None:
             session_state.value_expr_env = recurse_value_expr_env
+        rows = session_state.expression_types
+        mark = 0 if rows is None else len(rows)
         try:
-            return check(
+            typed_node = check(
                 node,
                 type_env=type_env,
                 value_env=dict(recurse_value_env),
@@ -407,6 +419,9 @@ def _typecheck(
                 expected_type=recurse_expected_type,
                 session_artifact_allowed=recurse_session_artifact_allowed,
             )
+            if rows is not None and not getattr(node, "expansion_stack", ()):
+                rows.append((node, typed_node.type_ref, mark))
+            return typed_node
         finally:
             session_state.proc_ref_value_env = previous_proc_ref_env
             session_state.value_expr_env = previous_value_expr_env
@@ -498,6 +513,7 @@ def _typecheck(
                 expansion_stack=expr.expansion_stack,
             )
         refuse_prompt_name(expr, type_ref)
+        expr = mark_provider_name(expr, type_ref, binding_env.get(expr.name), session_state.compile_time_arguments)
         return _typed(expr=expr, type_ref=type_ref, effect=EMPTY_EFFECT_SUMMARY)
     if isinstance(expr, WorkflowRefLiteralExpr):
         if workflow_catalog is None:
@@ -934,6 +950,7 @@ def _typecheck(
             effect=typed_result.effect_summary,
         )
     if isinstance(expr, LetStarExpr):
+        expr = prebind_called_references(expr, context)
         local_env = dict(value_env)
         local_binding_env = dict(binding_env)
         local_proc_ref_env = dict(session_state.proc_ref_value_env)

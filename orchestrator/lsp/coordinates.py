@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 
 
@@ -41,9 +43,7 @@ def source_span_to_lsp_range(
             "span endpoints must belong to the same source"
         )
 
-    parser_text = accepted_text.replace("\r\n", "\n").replace("\r", "\n")
-    parser_line_bounds = _line_bounds(parser_text)
-    disk_line_bounds = _line_bounds(accepted_text)
+    parser_text, parser_line_bounds, disk_line_bounds = _line_tables(accepted_text)
     if len(parser_line_bounds) != len(disk_line_bounds):
         raise CoordinateTranslationError(
             "parser and disk text line boundaries disagree"
@@ -68,6 +68,21 @@ def source_span_to_lsp_range(
         )
 
     return {"start": start, "end": end}
+
+
+@functools.lru_cache(maxsize=8)
+def _line_tables(
+    accepted_text: str,
+) -> tuple[str, tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
+    """The parser view of a text and the line bounds of both views, built once per text.
+
+    A request translates one span per token or candidate link over the same few texts; rebuilding the
+    tables for each span made a token request linear in tokens times file size. Keyed by the text itself,
+    so a changed text never meets an old table.
+    """
+
+    parser_text = accepted_text.replace("\r\n", "\n").replace("\r", "\n")
+    return parser_text, _line_bounds(parser_text), _line_bounds(accepted_text)
 
 
 def _line_bounds(text: str) -> tuple[tuple[int, int], ...]:

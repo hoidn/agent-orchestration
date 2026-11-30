@@ -152,6 +152,9 @@ def test_public_run_alternates_two_rounds_and_completed_resume_does_not_redispat
 
 def test_provider_stdout_is_visible_while_its_result_file_is_pending(tmp_path):
     root, env = _workspace(tmp_path)
+    # The stand-ins print plain text, which a metered call's console decodes to nothing: bind the unmetered commands.
+    manifest = root / "experiments" / "agent_chess" / "providers.json"
+    manifest.write_text(json.dumps({alias: f"{name}_plain" for alias, name in json.loads(manifest.read_text()).items()}))
     gate = root / "allow-provider-finish"
     started = root / "provider-started"
     env.update(CHESS_GATE=str(gate), CHESS_STARTED=str(started))

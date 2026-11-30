@@ -32,13 +32,14 @@ def _owners(route) -> list[tuple[str, str]]:
 
 
 def _assert_provider_policy(route) -> None:
+    """Each call's policy reaches the argv of the metered command a built-in name launches (design M1)."""
     request_view(route)  # Provider cwd and attempt result path in the rendered prompt.
     for request in route.requests:
         assert set(request["env"]) == {BUNDLE, SITE}
         assert request["argv"] == ({
-            "claude": ["-p", "--model", "claude-sonnet-5-5", "--effort", "medium",
-                       "--permission-mode", "bypassPermissions"],
-            "codex": ["exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+            "claude": ["-p", "--output-format", "stream-json", "--verbose", "--model", "claude-sonnet-5-5",
+                       "--effort", "medium", "--permission-mode", "bypassPermissions"],
+            "codex": ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
                       "--model", "gpt-6-sol", "--config", "model_reasoning_effort=high"],
         }[request["tool"]])
 

@@ -460,6 +460,7 @@ def test_inline_lowerable_policy_rejects_transitive_effects_but_allows_procedure
         value_env={},
         active_phase_scope=None,
         extern_environment=_policy_extern_environment(),
+        session_state=SimpleNamespace(compile_time_arguments={}),
     )
     edge = ProcedureCallEdge(callee_name="render-model")
     edge_only_summary = effect_summary(procedure_edges=(edge,))

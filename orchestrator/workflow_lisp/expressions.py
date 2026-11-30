@@ -46,7 +46,7 @@ from .prompts import (
     PromptCatalog,
     elaborate_prompt_application,
 )
-from .prompt_values import is_prompt_application
+from .prompt_values import PROMPT_PARAMETER_RETURNS, is_prompt_application
 from .result_guidance import ReturnSpec, parse_return_spec
 from .spans import SourceSpan
 from .syntax import (
@@ -112,6 +112,9 @@ class NameExpr:
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
     # Where the name was written, kept when an inlined procedure's body takes its call site's span.
     authored_span: SourceSpan | None = field(default=None, compare=False, hash=False, repr=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True})
+    # Set by typecheck when the name denotes a provider extern or a `Provider` parameter (`prompt_values`).
+    denotes_provider: bool = field(default=False, compare=False, hash=False, repr=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True})
 
 
@@ -905,6 +908,9 @@ class ProviderResultExpr:
         default=None,
         metadata={"json_omit_if_none": True},
     )
+    # A call from an existing session by its id (provider_call_fork_session design D1): at most one of them.
+    fork_session: "ExprNode | None" = field(default=None, metadata={"json_omit_if_none": True})
+    continue_session: "ExprNode | None" = field(default=None, metadata={"json_omit_if_none": True})
     delivery: "LiteralExpr | None" = field(
         default=None,
         metadata={"json_omit_if_none": True},
@@ -4796,6 +4802,8 @@ def _elaborate_provider_result(
         ":model",
         ":effort",
         ":timeout-sec",
+        ":fork-session",
+        ":continue-session",
         ":delivery",
         ":materialization-attempts",
         ":session-artifact",
@@ -4816,6 +4824,14 @@ def _elaborate_provider_result(
             span=keyword_node.span,
             form_path=form_path,
             expansion_stack=keyword_node.expansion_stack,
+        )
+    if ":fork-session" in sections and ":continue-session" in sections:
+        _raise_error(
+            "`provider-result` takes `:fork-session` or `:continue-session`, not both",
+            code="provider_result_session_operands_exclusive",
+            span=sections[":continue-session"].span,
+            form_path=form_path,
+            expansion_stack=sections[":continue-session"].expansion_stack,
         )
     prompt_node = sections.get(":prompt")
     inputs_node = sections.get(":inputs")
@@ -4905,7 +4921,7 @@ def _elaborate_provider_result(
     if delivery_node is not None:
         if not isinstance(delivery_node, SyntaxKeyword):
             _raise_error(
-                "`provider-result :delivery` must be `:composed` or `:phased`",
+                "`provider-result :delivery` must be `:composed`, `:phased` or `:two-turn`",
                 code="provider_phased_delivery_policy_invalid",
                 span=delivery_node.span,
                 form_path=form_path,
@@ -4921,9 +4937,9 @@ def _elaborate_provider_result(
                     )
                 ),
             )
-        if delivery_node.value not in {":composed", ":phased"}:
+        if delivery_node.value not in {":composed", ":phased", ":two-turn"}:
             _raise_error(
-                "`provider-result :delivery` must be `:composed` or `:phased`",
+                "`provider-result :delivery` must be `:composed`, `:phased` or `:two-turn`",
                 code="provider_phased_delivery_policy_invalid",
                 span=delivery_node.span,
                 form_path=form_path,
@@ -5120,6 +5136,11 @@ def _elaborate_provider_result(
             )
         return_spec = resolved_prompt.declaration.return_spec
         inputs: tuple[ExprNode, ...] = ()
+    elif (prompt_identifier is not None and prompt_identifier.resolved_name in bound_names
+          and inputs_node is None and returns_node is None):
+        # A `Prompt[T]` parameter: typecheck reads the contract of its prompt (`prompt_values`).
+        return_spec = ReturnSpec(type_name=PROMPT_PARAMETER_RETURNS, guidance=None, span=prompt_node.span)
+        inputs = ()
     else:
         if inputs_node is None or returns_node is None:
             _raise_error(
@@ -5209,6 +5230,10 @@ def _elaborate_provider_result(
             if ":timeout-sec" in sections
             else None
         ),
+        **{field_name: _elaborate(sections[keyword], form_path=form_path, bound_names=bound_names,
+                                  procedure_names=procedure_names, session_state=session_state)
+           for keyword, field_name in ((":fork-session", "fork_session"), (":continue-session", "continue_session"))
+           if keyword in sections},
         delivery=(
             LiteralExpr(
                 value=delivery_value,

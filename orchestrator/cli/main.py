@@ -738,7 +738,23 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def main(args: Optional[list] = None) -> int:
-    """Main entry point for the CLI."""
+    """Main entry point for the CLI. A run or resume ended by Ctrl-C (SIGINT), SIGTERM or SIGHUP returns
+    128 plus the signal number without a traceback; the run has ended its calls and printed its `resume` line."""
+    from orchestrator.providers.control import RunSignal
+    try:
+        return _main(args)
+    except RunSignal as interrupt:
+        return 128 + interrupt.signum
+
+
+def entry() -> None:
+    """The process entry point (`python -m orchestrator` and the `orchestrator` script)."""
+    from orchestrator.providers.control import mark_process_entry
+    mark_process_entry()
+    sys.exit(main())
+
+
+def _main(args: Optional[list]) -> int:
     parser = create_parser()
     parsed_args = parser.parse_args(args)
 
@@ -829,4 +845,4 @@ def main(args: Optional[list] = None) -> int:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    entry()

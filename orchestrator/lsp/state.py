@@ -1205,6 +1205,25 @@ def current_navigation_snapshot(
     return entry.navigation_snapshot
 
 
+def hover_reason(state: LspState, *, document_uri: str) -> str:
+    """Why a document has no current snapshot, as the one line hover answers with."""
+
+    if state.configuration_stale:
+        return "No hover: the server configuration changed; restart the language server."
+    try:
+        _path, entry = _open_entry_for_uri(state, document_uri=document_uri)
+    except LspInitializationError:
+        return "No hover: this file is not open in the language server."
+    if entry.buffer_status == "dirty":
+        return "No hover: unsaved changes. Save to compile and refresh it."
+    reasons = {
+        "pending": "No hover yet: the saved text is compiling.",
+        "language_error": "No hover: the saved text does not compile; see the diagnostics.",
+        "server_error": "No hover: the compile failed inside the server; see its log.",
+    }
+    return reasons.get(entry.compile_status, "No hover: no current compile of this file.")
+
+
 def classify_completion_recovery(
     state: LspState,
     *,

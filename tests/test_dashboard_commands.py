@@ -38,10 +38,10 @@ def test_command_builder_uses_scanned_workspace_and_run_directory_id(tmp_path: P
     assert commands.report is not None
     assert commands.resume is not None
     assert commands.report.cwd == workspace.resolve()
-    assert commands.report.argv == ["orchestrate", "report", "--run-id", "run 1"]
-    assert commands.resume.argv == ["orchestrate", "resume", "run 1"]
+    assert commands.report.argv == ["orchestrator", "report", "--run-id", "run 1"]
+    assert commands.resume.argv == ["orchestrator", "resume", "run 1"]
     assert commands.report.shell_text == (
-        f"cd {str(workspace.resolve())!r} && orchestrate report --run-id 'run 1'"
+        f"cd {str(workspace.resolve())!r} && orchestrator report --run-id 'run 1'"
     )
 
 
@@ -62,7 +62,7 @@ def test_command_builder_adds_non_default_runs_root_flags(tmp_path: Path):
     assert commands.report is not None
     assert commands.resume is not None
     assert commands.report.argv == [
-        "orchestrate",
+        "orchestrator",
         "report",
         "--run-id",
         "run1",
@@ -70,7 +70,7 @@ def test_command_builder_adds_non_default_runs_root_flags(tmp_path: Path):
         "custom-runs",
     ]
     assert commands.resume.argv == [
-        "orchestrate",
+        "orchestrator",
         "resume",
         "run1",
         "--state-dir",

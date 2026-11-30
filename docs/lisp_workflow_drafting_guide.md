@@ -51,7 +51,8 @@ The Design Delta family (`workflows/library/lisp_frontend_design_delta/`) is
 deprecated, apart from its reusable library procedures. Do not start new work
 from it, and read
 [Workflow Lisp Runtime-Native Drain Authoring](design/workflow_lisp_runtime_native_drain_authoring.md)
-as a historical checklist for that family's shape. Start current authoring from
+as a historical checklist for that family's shape. Write a new workflow in the
+[default one-file style](#default-style-one-file). Start current authoring from
 [`improve_experiment_proposal.orc`](../workflows/examples/improve_experiment_proposal.orc)
 for a `std/improve` review loop, or the
 [complete lifecycle recipe](#a-complete-235-recipe-compile-run-resume-report-invalidate).
@@ -105,7 +106,12 @@ The server compiles only clean disk-equal opens and saves through the
 production full-Stage-3 path. It provides compiler diagnostics, exact direct
 procedure/workflow call definition, exact authored prompt-application-head
 definition, and exact final unexpanded direct-retained `proc-ref` name
-definition in authored non-generated, non-specialized owners. It also provides
+definition in authored non-generated, non-specialized owners. Go-to-definition
+also answers on a prompt passed to a role or a `Prompt[T]` parameter, a type
+name, a local name and an import; hover shows a name's type, its binding line
+or its `defprompt`; prompt names are coloured through semantic tokens. The
+[setup guide](workflow_lisp_language_server_setup.md#what-go-to-definition-covers)
+lists what each covers and what answers nothing. It also provides
 document symbols for the ten directly authored module, procedure, workflow,
 enum, path, record, union, schema, resource, and transition kinds. Completion
 preserves separate
@@ -121,7 +127,8 @@ reuse of pure-projection exports, one-probe saves with reverse-dependency
 invalidation, structured compiler-initialization failures, and visible ordered
 note/expansion roles. The server writes no workspace files.
 
-Navigation is authored-to-authored and exact-token only. Macro heads remain
+The procedure, workflow, `proc-ref` and in-place prompt rows are
+authored-to-authored and exact-token only. Macro heads remain
 null shape-wide, and macro-consumed, erased, expanded, generated-owner, or
 specialized-owner proc-refs remain null. Existing direct-call behavior is
 unchanged and WCC/generated calls stay excluded. Do not infer broader support
@@ -137,7 +144,7 @@ index-failed entries remain empty, while definition and document symbols
 remain available only from current success. This does not validate a form at
 the cursor or compile the unsaved buffer; treat the incomplete list as
 syntax-head recovery help and save before relying on semantic navigation.
-Unsaved-buffer analysis, multi-diagnostic recovery, hover, broader
+Unsaved-buffer analysis, multi-diagnostic recovery, find-references, broader
 incrementality, type-directed completion, and the other P1–P5 prerequisites
 remain deferred rather than approximated.
 
@@ -213,6 +220,72 @@ helpers and bounded control. See [Section 13.3](#137-improve) for the exercised
 review/revise composition. Low-level state-file choreography, report parsing
 and pointer plumbing should not dominate authored Lisp.
 
+## Default Style: One File
+
+Write a workflow so that it reads top to bottom in one `.orc` file. This is
+the default for new workflows; step outside it only for a reason listed below.
+
+- **Prompts** are `defprompt` declarations in the source
+  ([Authoring Prompt Fragments](#authoring-prompt-fragments)), not prompt
+  externs with a `prompts.json` and a file per prompt.
+- **Fixed data** (the models of a panel, the documents every call reads, the
+  rules every prompt carries) is written as literals with `list` and `record`,
+  not loaded from an input file.
+- **Inputs** are only what changes from one run to the next, such as the
+  document under review or the output directory. Give `--input NAME=VALUE`
+  for each; no input file is needed.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule panel) (export run)
+  (defpath Report :kind relpath :under "reviews" :must-exist true)
+  (defrecord Reviewer (dir String) (model String))
+
+  (defprompt review (:fills (document :text) (dir :text)) -> Report
+    "Review the document at {document}. Write your report to review.md in your current directory. Your result is the path {dir}/review.md.")
+
+  (defprompt synthesize (:fills (reports :value List[Report])) -> Report
+    "Read the reviews at {reports} and write one synthesis to reviews/synthesis.md. Your result is that path.")
+
+  (defworkflow run ((document String)) -> Report
+    (let* ((reviewers (list
+             (record Reviewer :dir "reviews/r1" :model "claude-opus-5-5")
+             (record Reviewer :dir "reviews/r2" :model "claude-sonnet-5-5")))
+           (reports
+             (list/map-effect ((r reviewers)) :max 4 :parallel 2 :workspace r.dir
+               (provider-result providers.claude :model r.model :effort "high"
+                 :prompt (review :document document :dir r.dir)))))
+      (provider-result providers.claude :model "claude-opus-5-5" :effort "high"
+        :prompt (synthesize :reports reports)))))
+```
+
+```bash
+mkdir -p reviews/r1 reviews/r2
+python -m orchestrator run panel.orc --input document=/absolute/path/paper.pdf
+```
+
+What stays outside the file, and limits to know:
+
+- The provider binding. `providers.json` beside the source maps each
+  `providers.<name>` to a provider template
+  (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
+  without a flag ([CLI](../specs/cli.md)).
+- A string literal cannot span lines, so an inline prompt is one line of
+  source: write a paragraph break as `\n`.
+- A prompt fill is a name or a field (`round`, `r.dir`), not an expression.
+  Bind a computed value with `let*` first: `(next (+ s.round 1))`, then
+  `:next next`.
+- A directory named by `:workspace` must exist before the run starts.
+
+Use the other forms when one of these holds:
+
+| Reason | Form |
+| --- | --- |
+| The prompt is long enough that one line of source hides it, or several workflows share it | A [prompt extern](#prompt-externs) with an `asset_file` |
+| The prompt text is produced in the workspace or at run time | A prompt extern with an `input_file` |
+| The call needs its own `:inputs`, `:prompt-dependencies` or `:returns` | An extern-backed `provider-result` call |
+| The data is large, or changes between runs | A workflow input, given with `--input` or `--input-file` |
+
 ## Runtime-Native Authoring Direction
 
 For new high-level Workflow Lisp, pass typed domain values by default and let
@@ -250,6 +323,10 @@ is not part of current execution.
 
 ## Prompt Externs
 
+Write a prompt as an inline `defprompt` by default
+([Default Style: One File](#default-style-one-file)); use a prompt extern for the
+cases that section lists.
+
 Prompt externs are compile-time build bindings, not workflow-boundary inputs.
 They tell the Workflow Lisp frontend which shared provider prompt source field
 to emit when a workflow refers to a named prompt extern.
@@ -259,8 +336,11 @@ to emit when a workflow refers to a named prompt extern.
   prompt assets.
 - Use explicit `input_file` object bindings for workspace-owned or
   runtime-generated prompt material.
-- Runtime prompt existence checks, path-root enforcement, and prompt-read
-  diagnostics still belong to the shared provider/runtime layer.
+- Path-root enforcement and prompt-read diagnostics belong to the shared
+  provider/runtime layer. `run` (before its first call) and `run --dry-run`
+  also check that each `asset_file` prompt and each provider template the
+  program uses exists ([CLI, "Extern targets"](../specs/cli.md#evaluated-execution-target-235));
+  `compile` does not.
 
 Examples:
 
@@ -328,7 +408,8 @@ The shared authoring surface includes declarations (`defenum`, `defpath`,
 `defproc`, `defun`, bounded deterministic macros, `let*`, strict-`Bool` `if`
 and `cond`, `match`, `loop/recur`, the closed pure operator and list surfaces,
 `call`, `provider-result`, `command-result`, and fully applied `defprompt`
-fragments. Prompt output slots may own one required UTF-8 file alongside the
+fragments, which a procedure can take as a `Prompt[T]` parameter
+([Roles](#roles-bind-a-provider-once)). Prompt output slots may own one required UTF-8 file alongside the
 structured result. See the effect admission limits in Section 2A before using
 any library helper.
 
@@ -522,8 +603,12 @@ not in the historical flat-route workaround catalogue.
 The admitted effects are commands (external tools and certified adapters),
 portable composed providers, procedure/workflow calls and path-mode run
 references. Portable providers admit extern `asset_file`/`input_file` prompts
-and supported `defprompt` slots, including `:path :out`, but no session,
-context binding/capture, managed job or secrets.
+and supported `defprompt` slots, including `:path :out`, but no
+context binding/capture, managed job or secrets. A provider call may start
+from an existing session
+([Provider Calls From An Existing Session](#provider-calls-from-an-existing-session))
+or take its output contract in a second turn of its own session
+([Two-Turn Contract Delivery](#two-turn-contract-delivery)).
 
 Live provider
 supervision/peer groups and bundle-mode `run-ref` are unavailable
@@ -694,6 +779,22 @@ python -B -m orchestrator run $T/main.orc --entry-workflow main::run \
   --prompt-externs-file $T/prompts.json --command-boundaries-file $T/commands.json \
   --input 'message=typed input'
 ```
+
+The short launch. The three manifests above sit beside the source under their
+default names, and `inputs.json` beside the source is the default input file
+when no input flag is given
+([CLI, "Frontend flags"](../specs/cli.md#evaluated-execution-target-235));
+`main` exports one workflow, so no `--entry-workflow` is needed. With
+`$T/inputs.json` holding `{"message": "typed input"}`, the same run is:
+
+```bash
+cd $T && python -B -m orchestrator run main.orc
+```
+
+Its first stderr lines name each file it used: `using commands.json beside
+main.orc`, then the same for `providers.json`, `prompts.json` and `inputs.json`. Passing `--input` or
+`--input-file` turns the input default off; an explicit manifest flag replaces
+only its own default. The fixture itself passes every flag, as above.
 
 `--dry-run` on the same arguments builds and binds the inputs, exits 0 and
 creates no run root; an invalid input exits 2 the same way
@@ -1610,6 +1711,68 @@ the admitted provider subset. The
 preserves the historical context/type contract and its coverage limits;
 its executable route is retired, with no evaluated capture port selected.
 
+### Provider Calls From An Existing Session
+
+A call can start from the conversation of a Claude Code or Codex session you
+name by its id: `:fork-session` forks it, answers your prompt with a typed
+result and leaves the session as it was
+([design](design/provider_call_fork_session.md),
+[providers](../specs/providers.md#provider-calls-from-an-existing-session)).
+Probed against the real CLIs on 2026-11-29; the
+[capability matrix](capability_status_matrix.md) says what ran.
+
+```lisp
+(defworkflow review-in-context ((source_session String) (task String)) -> Review
+  (provider-result providers.review
+    :prompt prompts.review :inputs (task)
+    :fork-session source_session
+    :returns Review))
+```
+
+Bind `providers.review` to `claude_unrestricted_workspace_metered` (or
+`codex_metered`) and pass the session's UUID: `--input source_session=<uuid>`.
+Under plain `claude_metered` the default permission mode can deny the write of
+the result file, and the step fails `provider_result_missing`. A Claude fork
+keeps the source's recorded system prompt. The source is looked up in
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`) before the step
+starts; a missing, malformed or unsupported one refuses before `started`, and
+`resume` continues once it is fixed. A committed fork is reused even after the
+session moved on; to fork its newer state, start a new run or `invalidate` the
+step.
+
+A role made by `bind-proc` over `std/ask`'s `ask` cannot fork: `ask` has no
+session parameter. Write your own wrapper, `ask` plus a `session` parameter;
+each call of a role bound from it is its own step with its own fork:
+
+```lisp
+(defproc ask-in-session :forall (T)
+    ((who Provider) (model String) (session String) (prompt Prompt[T])) -> T
+  (provider-result who :model model :fork-session session :prompt prompt))
+```
+
+`agy` cannot fork. `:continue-session conversation` with `agy_metered` appends
+your prompt and the reply to that conversation, so the step never repeats in a
+run: after a failed or interrupted attempt, `resume` refuses it
+(`lexical_restore_pending_effect_unsafe`); check the conversation and start a
+new run. `invalidate` of the step itself appends once more; `invalidate` of an
+earlier step is refused while the append is committed after it. A second
+`orchestrator run` appends again. An append is refused in a parallel-map worker.
+Run the append from the workspace the conversation was started in. From another
+directory the conversation's earlier paths can pull the model's writes back to
+the first workspace. The step then fails closed with a missing result, and files
+may have been written outside the run's workspace.
+
+- The call runs with the template's flags in the run's workspace, but the copied
+  conversation knows the source's paths: under a template that bypasses
+  permission prompts (`claude_unrestricted_workspace`, the Codex templates) it can
+  edit files outside the workspace.
+- Every call pays for the whole inherited context, and a spend cap is checked
+  before a call, not during it: use a built-in name or its `_metered` twin (not
+  `_plain`) under `--max-cost-usd`, leave at least one long call of headroom, and prefer a short
+  or recently compacted session; a parallel map of forks pays per item.
+- An experiment arm uses these operands only when its plan declares the source
+  sessions and how the arms get equal context.
+
 ### Agent sessions (target 2.38)
 
 Status: allocation, turns, recovery, C8 guards and instance views are implemented.
@@ -1935,8 +2098,10 @@ Prompts should usually avoid:
 
 ### Authoring Prompt Fragments
 
-Use `defprompt` when one provider prompt should own its complete visible input
-contract and result contract:
+`defprompt` is the default way to write a provider prompt
+([Default Style: One File](#default-style-one-file)): the prompt sits in the
+workflow source and owns its complete visible input contract and result
+contract:
 
 ```lisp
 (defprompt review-design-doc
@@ -1977,6 +2142,14 @@ Choose slot kinds by delivery:
 | `:value T` | Insert canonical JSON for a uniquely supported static type. Includes recursively supported `List[T]`, such as `List[DesignDocPath]`. |
 | `:path PathType` | Insert one POSIX path reference line, not file content. |
 
+A `:doc` fill makes the file's bytes an input of the step, and `resume`
+compares a committed step's input with the workspace as it is now. For a
+document that a later step of the same run edits (a plan, notes, a memory
+file), pass the path (`:path`) or name the document in the prompt; use `:doc`
+only for documents nothing in the run writes, and never on a living document
+read by an agent turn. Otherwise `resume` finds that step's input changed,
+although only the run itself edited the file.
+
 Every `:text`, `:value`, and `:path` slot needs at least one `{slot-name}`
 placeholder. `{{` and `}}` produce literal braces. Placeholders do not support
 format operators, indexing, attribute access, whitespace, or expressions.
@@ -1987,9 +2160,14 @@ does not convert `T` to the Workflow Lisp `Value` type. Closed unions and
 eligible lists of unions use canonical JSON; optional, map, reference,
 resource and schema fragment rendering are not generally admitted.
 
-Do not partially apply a prompt, store it in a record, return it, pass it as a
-procedure reference, nest it in another fragment, or use it outside
-`provider-result :prompt`. Keep an existing extern-backed call when it needs
+A fully applied prompt is a value of type `Prompt[T]`, where `T` is its
+declared result, but only as an argument: write it as the `:prompt` of a call,
+or pass it to a procedure parameter of type `Prompt[T]` (see
+[Roles](#roles-bind-a-provider-once)). Do not bind it with `let*`, partially
+apply it, store it in a record or list, return it, pass it as a procedure
+reference or nest it in another fragment; each is refused, most with
+`prompt_value_escape` ([frontend specification §8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)).
+Keep an existing extern-backed call when it needs
 independent `:inputs`, authored `:prompt-dependencies`, or an authored
 `:returns`.
 
@@ -1998,6 +2176,75 @@ The compiler and runtime bind the fragment program with
 field. A changed declaration, result contract, or fill expression changes
 program identity and is ordinary resume drift. Runtime prompt snapshots are
 evidence views, not an authoring or recovery surface.
+
+### Roles: bind a provider once
+
+A workflow with a planner, a coder and a reviewer repeats the same provider,
+model, effort and timeout at every call of each. Bind each role once with
+`ask` from `std/ask` and call it with a prompt:
+
+```lisp
+(import std/ask :only (ask))
+...
+(defworkflow run ((task String)) -> Verdict
+  (let* ((planner (bind-proc (proc-ref ask) :who providers.claude :model "claude-opus-5-5" :effort "high" :timeout 1800))
+         (coder (bind-proc (proc-ref ask) :who providers.claude :model "claude-sonnet-5-5" :effort "medium" :timeout 1800))
+         (plan (planner (plan-steps :task task)))
+         (changes (list/map-effect ((step (list/take plan.steps 4))) :max 4
+                    (coder (do-step :task task :step step)))))
+    (planner (judge :task task :steps plan.steps :changes changes))))
+```
+
+`plan-steps`, `do-step` and `judge` are `defprompt` declarations with result
+types `Plan`, `Change` and `Verdict`: one role is called with prompts of
+several result types, and each call returns its prompt's type. The complete
+program is [`workflows/examples/ask_roles.orc`](../workflows/examples/ask_roles.orc);
+compile it with
+`python -m orchestrator compile workflows/examples/ask_roles.orc --provider-externs-file workflows/examples/inputs/ask_roles/providers.json`.
+It has been run with stand-in providers only.
+
+- **Prerequisites.** Target 2.40; the prompts declared with `defprompt` and a
+  result type; each provider extern named in the provider-externs file.
+- **Literals for fixed models, an input for one that changes per run**
+  ([Default Style: One File](#default-style-one-file)). A role whose model is
+  fixed has it written where the role is bound: `:model "claude-opus-5-5"`.
+  When a search or an operator varies the model from run to run, take it from
+  a workflow input, `((task String) (code_model String))`, and bind
+  `:model code_model`; the value is fixed for the run. A timeout below 1
+  refuses the call when it is reached (`provider_timeout_nonpositive`).
+- **Bind the role in a `let*`, call it by that name.** Its operands are
+  evaluated once, at the binding. Do not pass a role to a procedure, return
+  it or choose one with `if`: those are refused. Calling it through a second
+  name bound to it is refused when the role binds a name or an expression, as
+  one bound from inputs does; with only literals and extern names bound the
+  call builds. A role used inside a `let-proc` local is bound inside the
+  local. A workflow called with `call` binds its own roles.
+- **Your own wrapper** when `ask`'s four options do not fit, for example to
+  keep the provider template's default model: a generic `defproc` with a
+  `Provider` and a `Prompt[T]` parameter, bound the same way.
+
+  ```lisp
+  (defproc ask-default :forall (T) ((who Provider) (prompt Prompt[T])) -> T
+    (provider-result who :prompt prompt))
+  ```
+
+- **What a call's identity holds.** Each call has the identity of the same
+  call written in place, followed by the wrapper's frame, which names the
+  prompt and the extern (`std/ask::ask<ask_roles::do-step@providers.claude>`).
+  Editing a literal model, effort or timeout in a role's binding after a run
+  makes plain `resume` print a plan whose cut is that role's first committed
+  step; renaming a prompt or binding another extern moves the identities of
+  its calls.
+- **Not covered.** An agent turn is written in place, since `ask` makes fresh
+  calls; a phased call and a `request-input` question take a prompt written in
+  place. `ask` makes composed calls: a role that forks a session or uses
+  two-turn delivery is bound from your own wrapper, shown in
+  [Provider Calls From An Existing Session](#provider-calls-from-an-existing-session)
+  and [Two-Turn Contract Delivery](#two-turn-contract-delivery).
+
+The rules are the [frontend specification's §8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)
+and [§7.8](design/workflow_lisp_frontend_specification.md#78-procedure-references);
+the API is in the [library reference](lisp_library_reference.md#roles-with-stdask).
 
 ### Authoring Prompt Output Positions
 
@@ -2071,6 +2318,9 @@ in that client. The [provider contract](../specs/providers.md#evaluated-phased-p
 and [phased design](design/workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration)
 own admission and lifecycle; the [migration plan](plans/2026-10-16-phased-execution-239-plan.md)
 tracks deterministic evidence separately from live-provider qualification.
+Phased delivery needs a template validated for an interactive client. For the
+same split of task and contract on the ordinary session templates, with no
+interactive client, use [Two-Turn Contract Delivery](#two-turn-contract-delivery).
 
 1. Use a checkout containing
    [`tests/fixtures/phased_239/main.orc`](../tests/fixtures/phased_239/main.orc)
@@ -2138,6 +2388,49 @@ session support is insufficient. Missing/malformed capability refuses before
 launch without composed fallback. Agent-valued calls, session/context capture,
 parallel phased workers, supervision/peer groups and confined phased providers
 remain excluded. Historical target-2.23 Q5 fixtures and results remain historical.
+
+### Two-Turn Contract Delivery
+
+To let a model work on the task without the result file's shape in view, and to have a result
+that fails validation corrected in the session that did the work, add `:delivery :two-turn`. Nothing
+else changes, in the source or in `providers.json`:
+
+```lisp
+(fable (provider-result providers.fable :model "claude-fable-5-2" :effort "high" :timeout-sec 2400
+         :delivery :two-turn
+         :prompt (critique :outline s.outline :paper paper :reading reading :rules rules
+                           :out out :round s.round :name "fable")))
+```
+
+The call runs two processes in one session (three if its first result fails validation), under one
+2400-second deadline: the task, then the output contract, then at most one correction quoting the
+validator's message. The template must have session support with a resume command
+(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, their `_metered` and `_plain`
+twins and the built-in `codex` templates), and the call is metered on any of them; any other is refused `provider_two_turn_unsupported` before the step
+starts. The [providers contract](../specs/providers.md#two-turn-contract-delivery) and the
+[design](design/provider_two_turn_contract_delivery.md) own the details.
+
+To write the keyword once per role, carry it in your own role procedure and bind each role with
+`bind-proc` ([Roles](#roles-bind-a-provider-once)); `std/ask` stays composed:
+
+```lisp
+(defproc ask2 :forall (T)
+    ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+  (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
+```
+
+A run interrupted between the launches runs the whole call again on `resume`, task included, over
+files the task may already have edited. A capped parallel map can overshoot its cap by every item
+running at once, each making up to three launches. A task whose work depends on the result's shape
+should say what the result means, or stay composed.
+
+What ran against the real CLIs (2026-11-30, one probe run each; the
+[capability matrix](capability_status_matrix.md) row has the detail): `claude_unrestricted_workspace`
+(Claude Code `2.1.332`), `codex_unrestricted_workspace` (`codex-cli 0.172.0`) and `agy` (`agy
+1.5.20`) each ran the task and contract launches in one session and committed a word only the task
+launch was given. Not run live: the correction launch, a kill between launches, a parallel map, the
+`_metered` and built-in `codex` templates. A call's recorded usage is the whole call: Claude and Codex
+report a resumed launch's session totals, so their last launch is kept; agy's launches are summed.
 
 ## 8A. Bounded Live Provider Supervision
 
@@ -3008,6 +3301,27 @@ surface makes the value-carrying shape direct:
           :label state.label)))))
 ```
 
+The binder form names the state and its initial value, `(loop/recur ((name
+init)) :max n …)`, and the body reads `name` and gives `continue` the next
+value. A state that starts as an empty list states its item type with
+`(list :of T)`; no `loop-state` carrier is needed for one field. Here the
+review's reasons are the next round's notes:
+
+```lisp
+(loop/recur ((notes (list :of String))) :max 3
+  :on-exhausted (variant Outcome BLOCKED :reason "round limit reached")
+  (match (reviewer (review :task task :notes notes))
+    ((MET met) (done (variant Outcome DONE :summary met.evidence)))
+    ((NOT_MET gap) (continue gap.reasons))))
+```
+
+A bare `(list)` takes its type only where the position states it: a field, an
+argument, a result, a `loop-state` field or a `continue` value. A `let*`
+binding, an operand of a list operator and a loop's initial value state none,
+so there write `(list :of T)`; an arm of `if`, `cond` or `match` takes the type
+of the position the whole form stands in, never the other arm's
+([frontend specification §10.3](design/workflow_lisp_frontend_specification.md#103-target-218-bounded-list-traversal)).
+
 ### 17.1 `loop-state`
 
 Use `loop-state` when `loop/recur` needs a typed local carrier but the carrier
@@ -3041,15 +3355,32 @@ does not deserve a top-level reusable `defrecord`.
 ### 17.2 Bounded list traversal
 
 The total list operators are `list/empty?`, `list/head`, `list/rest`,
-`list/append` and `list/length`, with `(list ...)` construction, pure `list/map`
-and bounded serial `list/map-effect`. Transportable records and unions may be
-list elements; source-level variant field reads still require proof. Eligible
-lists can also be loop state. `path/join-under` constructs safe paths below a
-declared root.
+`list/append`, `list/length`, `list/take` (the first `n` items), and
+`list/all` and `list/any` (a `List[Bool]` reduced to `Bool`), with `(list ...)`
+and `(list :of T ...)` construction, pure `list/map` and bounded serial
+`list/map-effect`. Transportable records and unions may be list elements;
+source-level variant field reads still require proof. Eligible lists can also
+be loop state. `path/join-under` constructs safe paths below a declared root.
 
-`list/map-effect` requires an explicit `:max` and one admitted effect in its
-body; its source and body arguments remain pure. Pure `list/map` bodies remain
-effect-free. Indexing, filtering, folding, general ProcRef mapping and
+`list/map-effect` requires an explicit `:max`; in a program with no run
+reference its body is any expression, and beside a run reference it is one
+call with pure arguments
+([frontend specification §10.3](design/workflow_lisp_frontend_specification.md#103-target-218-bounded-list-traversal)).
+Pure `list/map` bodies remain effect-free. To ask whether every item passed,
+map to `Bool` and reduce:
+`(list/all (list/map ((v built)) (match v ((MET e) true) ((NOT_MET g) false))))`.
+
+**Meeting a map's cap.** A serial map over a list longer than `:max` runs the
+first `:max` items and then fails with `list_map_effect_cap_exceeded`; a
+parallel map refuses before any item. When a provider writes the list (a plan's
+milestones), choose what a long list means before the map:
+
+- take the first `n`: `(list/map-effect ((m (list/take plan.milestones 8))) :max 8 …)`;
+- refuse it, with a check of `(list/length xs)` before the map, and ask for a
+  shorter plan;
+- make its length the budget, `:max (list/length xs)` (a serial map only).
+
+Indexing, filtering, folding, general ProcRef mapping and
 unbounded traversal are outside the current surface; parallel `list/map-effect`
 is described in [Section 17.3](#173-parallel-map-target-237). Traversal does
 not grant prompt visibility: a provider input still needs an admitted renderer.
@@ -3101,9 +3432,10 @@ What to rely on:
   serial one; `:parallel 1` still uses the parallel identities.
 - **Working directories.** `E` is a pure expression over the item naming an
   existing directory, relative to the run workspace or absolute. Two items
-  that resolve to one directory refuse with `parallel_workspace_shared`
-  before any item starts. Commands and providers launch in the item
-  directory, and a relative argv token is looked up there as written: a
+  that resolve to one directory refuse with `parallel_workspace_shared`,
+  and an item whose directory does not exist with
+  `parallel_workspace_missing`, both before any item starts. Commands and
+  providers launch in the item directory, and a relative argv token is looked up there as written: a
   script in the outer workspace is not found from an item, so name it by an
   absolute path or run it as a package (`python -m ...`). Typed paths,
   artifacts and results stay relative to the outer workspace, which the
@@ -3132,7 +3464,7 @@ What to rely on:
 - **Invalidate.** `invalidate` cancels the whole journal suffix from its
   anchor, across items; a committed run-reference suffix refuses.
 - **Spend cap.** Under `--max-cost-usd` each provider step needs a
-  `<name>_metered` template and a priced model
+  metered template (a built-in name, not `<name>_plain`) and a priced model
   ([metered templates](../specs/providers.md#metered-templates-and-usage));
   every item is checked before it starts, so a batch overshoots the cap by at
   most the metered calls already running.
@@ -3300,7 +3632,7 @@ Before running a new `.orc` workflow, confirm:
 | Types | Every boundary has its actual transportable type; no wrapper is required. Exact `Value` remains opaque. Typed result guidance does not alter validation. |
 | Paths | Path contracts are reusable `defpath` definitions. |
 | Authority | Validated typed values, checked artifacts and the committed memo own runtime meaning; provisional provider files await validation/commit. Reports are views. |
-| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider. Context capture, supervision and peer groups remain unavailable. |
+| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider, and [two-turn delivery](#two-turn-contract-delivery) a template with session support. Context capture, supervision and peer groups remain unavailable. |
 | Commands | Command semantics use `command-result` or certified adapters. |
 | Reports | No markdown report is parsed for semantic state in new high-level code. |
 | Pointers | Pointer files are not treated as artifact values. |
@@ -3309,7 +3641,7 @@ Before running a new `.orc` workflow, confirm:
 | Effects | Provider, command, write, move, ledger, state, and call effects are visible. |
 | Reuse | Durable public run/resume/invocation/publication identity is a `defworkflow`; repeated internal effectful behavior is a `defproc`; pure behavior is a `defun`. |
 | Gates | Gates have been replaced by typed outcomes or transitions where possible. |
-| Prompts | Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
+| Prompts | Prompts are inline `defprompt` declarations and fixed data is literal, unless a reason listed under [Default Style: One File](#default-style-one-file) holds. Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
 | Evaluation | Compile a checked closed program; declared command closures and typed input contracts match the intended execution. |
 | Diagnostics | Errors map back to useful `.orc` source forms. |
 | Metrics | Authored size and brittle-pattern count improve over the YAML baseline. |

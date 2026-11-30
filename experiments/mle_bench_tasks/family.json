@@ -31,8 +31,8 @@
       "memory_mb": 32768,
       "shm_size": "8g",
       "gpu": true,
-      "hardware": "8 CPUs, 32 GB of memory and one NVIDIA GeForce RTX 3090 GPU with 24 GB of memory",
-      "source": "plan M5, 'Per attempt' (feasibility report section 9.2, estimates). The GPU device and shared memory are set in the tranche's limits file, never by the task's gpus field, which Harbor 0.25.0 refuses under Podman (scout report D2, D5)"
+      "hardware": "8 CPUs, 32 GB of memory and one NVIDIA GeForce RTX 5080 GPU with 16 GB (16,303 MiB) of memory",
+      "source": "plan M5, 'Per attempt' (feasibility report section 9.2, estimates). The GPU device and shared memory are set in the tranche's limits file, never by the task's gpus field, which Harbor 0.25.0 refuses under Podman (scout report D2, D5). The card is the one nvidia-smi reports on this machine (plan ledger, 2026-11-25 and 2026-11-29)"
     }
   },
   "size_sources": {

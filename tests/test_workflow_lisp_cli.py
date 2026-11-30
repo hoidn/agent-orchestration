@@ -45,6 +45,24 @@ def _write_current_inputs(tmp_path: Path) -> Path:
     return path
 
 
+def _with_extern_targets(tmp_path: Path, args: Namespace) -> Namespace:
+    """`args` with the extern targets a launch checks before its first call (design E2): the fixture's source root
+    copied under `tmp_path` with each asset-file prompt of `args.prompt_externs_file` written beside the module that
+    uses it (`neurips/helper`), and `providers.execute` bound to a built-in template instead of `test-provider`."""
+    source_root = tmp_path / "sources"
+    shutil.copytree(SOURCE_ROOT, source_root)
+    for entry in json.loads(Path(args.prompt_externs_file).read_text()).values():
+        asset = entry if isinstance(entry, str) else entry.get("asset_file")
+        if asset:
+            (source_root / "neurips" / asset).parent.mkdir(parents=True, exist_ok=True)
+            (source_root / "neurips" / asset).write_text("fixture prompt\n", encoding="utf-8")
+    providers = tmp_path / "providers.json"
+    providers.write_text(json.dumps({"providers.execute": "codex"}), encoding="utf-8")
+    args.source_root = [str(source_root)]
+    args.provider_externs_file = str(providers)
+    return args
+
+
 def _orc_run_args(
     *,
     workflow: Path = ENTRYPOINT,
@@ -545,11 +563,7 @@ def test_run_workflow_supports_orc_dry_run(tmp_path: Path, monkeypatch) -> None:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text("ok\n", encoding="utf-8")
 
-    result = run_workflow(
-        _orc_run_args(
-            input_file=_write_current_inputs(tmp_path)
-        )
-    )
+    result = run_workflow(_with_extern_targets(tmp_path, _orc_run_args(input_file=_write_current_inputs(tmp_path))))
 
     assert result.exit_code == 0
     assert not (tmp_path / ".orchestrate" / "runs").exists()
@@ -561,7 +575,7 @@ def test_run_workflow_orc_dry_run_requires_bound_inputs(tmp_path: Path, monkeypa
     result = run_workflow(_orc_run_args())
 
     assert result.exit_code == 2
-    assert "Workflow input binding failed" in caplog.text
+    assert "input 'input' is missing" in caplog.text
     assert not (tmp_path / ".orchestrate" / "runs").exists()
 
 
@@ -616,6 +630,8 @@ def test_run_workflow_kiss_backlog_item_dry_run_accepts_only_typed_backlog_input
     # New public consumer; std/phase and all original producer modules stay intact.
     source = tmp_path / "kiss_backlog_item.orc"
     source.write_text(KISS_ENTRYPOINT.read_text())
+    prompts = "workflows/library/prompts/design_plan_impl_stack_v2_call"   # beside the copy, as a launch checks
+    shutil.copytree(REPO_ROOT / prompts, tmp_path / prompts)
     inputs = tmp_path / "backlog-inputs.json"
     inputs.write_text(json.dumps({"backlog-inputs": {
         "backlog_item": "docs/backlog/active/2026-05-29-workflow-lisp-effectful-composition-lowering.md",
@@ -673,6 +689,8 @@ def test_prompt_extern_object_manifest_cli_commands_accept_explicit_source_fixtu
         command = run_workflow
 
     args.prompt_externs_file = str(prompt_manifest)
+    if command_name == "run":     # a launch checks the extern targets; compile does not
+        args = _with_extern_targets(tmp_path, args)
     result = command(args)
     capsys.readouterr()
     assert getattr(result, "exit_code", result) == 0
@@ -682,7 +700,7 @@ def test_prompt_extern_object_manifest_cli_commands_accept_explicit_source_fixtu
                for node in _ast_nodes(definition["body"])
                if node.get("class") == "provider"]
     assert len(effects) == 1
-    assert effects[0]["provider"] == "test-provider"
+    assert effects[0]["provider"] == ("codex" if command_name == "run" else "test-provider")
     expected_kind = "input_file" if prompt_manifest.name == "prompts.input-file.json" else "asset_file"
     assert effects[0]["prompt"]["source_kind"] == expected_kind
 

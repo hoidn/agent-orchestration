@@ -1,13 +1,15 @@
 """Stdlib HTTP server for the local read-only workflow dashboard.
 
-Routes: `/runs`, `/runs/<workspace>/<run>` (run page), `.../steps/<effect>` (effect page), `.../state`
+Routes: `/runs` (run list; `?status=running|attention|completed` or a run status), `/runs/<workspace>/<run>` (run
+page; `?step=<identity>&tab=activity|prompt|result|errors`), `.../steps/<effect>` (effect page), `.../state`
 (derived `state.json` preview) and `.../files/<workspace|run>/<path>` (escaped preview or `?raw=1`
 attachment). A retired run's routes below its run page return 404 with the refusal line. The run page
-is rendered by `run_page`, the file and state pages by `file_pages`.
+is rendered by `run_page`, the run list by `run_list`, the file and state pages by `file_pages`.
 """
 
 from __future__ import annotations
 
+import shlex
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -23,10 +25,13 @@ from orchestrator.dashboard.file_pages import (
     file_route,
     html_response,
     json_html,
+    page,
     state_preview,
+    workflow_name,
 )
 from orchestrator.dashboard.projection import RunProjector
-from orchestrator.dashboard.run_page import file_links, run_page, warnings_section
+from orchestrator.dashboard.run_list import STATUS_FILTERS, run_list
+from orchestrator.dashboard.run_page import file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
 
 __all__ = ["DashboardApp", "DashboardResponse", "serve_dashboard"]
@@ -67,13 +72,15 @@ class DashboardApp:
             return error_response(404, "Run not found")
         if not rest:
             commands = CommandBuilder().build(self._run_record_for_detail(detail))
-            return html_response(run_page(detail, commands, refresh=self._refresh_seconds(query)))
+            step = query.get("step", [None])[0]     # parse_qs has decoded it once; an identity may hold `%`
+            return html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab")))
         if detail.row.display_status == "retired":
             return error_response(404, detail.row.failure_summary)
         if rest == ["state"]:
             return state_preview(detail)
         if len(rest) >= 2 and rest[0] == "steps":
-            return self._step_detail(detail, "/".join(rest[1:]))
+            commands = CommandBuilder().build(self._run_record_for_detail(detail))
+            return self._step_detail(detail, "/".join(rest[1:]), commands)
         if len(rest) >= 3 and rest[0] == "files":
             return file_route(detail, scope=rest[1], route_path="/".join(rest[2:]),
                               raw=self._first(query, "raw") == "1")
@@ -82,47 +89,10 @@ class DashboardApp:
     def _runs_index(self, query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
         scan = self.scanner.scan()
         projector = RunProjector(now=now)
-        rows = self._filter_rows(projector.project_index(scan.runs), query, now)
-        refresh = self._refresh_seconds(query)
-        lines = [
-            "<!doctype html>",
-            "<html><head><meta charset=\"utf-8\"><title>Workflow Runs</title>",
-        ]
-        if refresh is not None:
-            lines.append(f"<meta http-equiv=\"refresh\" content=\"{refresh}\">")
-        lines.extend([
-            "<style>body{font-family:sans-serif;margin:2rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:.35rem;text-align:left}code{white-space:pre-wrap}</style>",
-            "</head><body>",
-            "<main>",
-            "<h1>Workflow Runs</h1>",
-            '<p><a href="/runs">Refresh</a></p>',
-            *warnings_section(_capped(scan.errors)),
-            "<table>",
-            "<thead><tr><th>Workspace</th><th>Run</th><th>State Run ID</th><th>Workflow</th><th>Status</th><th>Cursor</th><th>Started</th><th>Elapsed</th><th>Updated</th><th>Read time</th><th>Failure</th></tr></thead>",
-            "<tbody>",
-        ])
-        if not rows:
-            lines.append("<tr><td colspan=\"11\">No runs matched.</td></tr>")
-        for row in rows:
-            detail_href = f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}"
-            elapsed = self._format_duration(row.elapsed_seconds) if row.elapsed_seconds is not None else ""
-            lines.append(
-                "<tr>"
-                f"<td>{e(row.workspace_label)}<br><small>{e(str(row.workspace_root))}</small></td>"
-                f"<td><a href=\"{detail_href}\">{e(row.run_dir_id)}</a></td>"
-                f"<td>{e(row.state_run_id or '')}</td>"
-                f"<td>{e(row.workflow_file or '')}</td>"
-                f"<td>{e(row.display_status)}</td>"
-                f"<td>{e(row.cursor_summary)}</td>"
-                f"<td>{e(row.started_at or '')}</td>"
-                f"<td>{e(elapsed)}</td>"
-                f"<td>{e(row.updated_at or '')}</td>"
-                f"<td>{e(row.read_time or '')}</td>"
-                f"<td>{e(row.failure_summary)}</td>"
-                "</tr>"
-            )
-        lines.extend(["</tbody></table>", "</main>", "</body></html>"])
-        return html_response("\n".join(lines))
+        every = [projector.project_detail(run, attempt_files=False) for run in scan.runs]
+        shown = self._filter_rows(every, query, now)
+        return html_response(run_list(shown, every, status=self._first(query, "status"),
+                                      errors=_capped(scan.errors), now=now))
 
     def _find_detail(self, workspace_id: str, run_dir_id: str, now: datetime, *, attempt_files: bool = False):
         scan = self.scanner.scan()
@@ -131,7 +101,7 @@ class DashboardApp:
                 return RunProjector(now=now).project_detail(run, attempt_files=attempt_files)
         return None
 
-    def _step_detail(self, detail, step_ref: str) -> DashboardResponse:
+    def _step_detail(self, detail, step_ref: str, commands) -> DashboardResponse:
         row = detail.row
         step = next(
             (
@@ -144,13 +114,13 @@ class DashboardApp:
         if step is None:
             return error_response(404, "Step not found")
         lines = [
-            "<!doctype html>",
-            "<html><head><meta charset=\"utf-8\"><title>Step Detail</title></head><body><main>",
-            f"<h1>{e(step.name)}</h1>",
+            f"<h1>{e(step.label or step.name)}</h1>",
+            f"<p>Identity: <code>{e(step.ref)}</code></p>",
+            f"<p>Source: {e(step.source or '')}</p>",
+            *invalidate_line(commands.resume, step),
             f"<p>Status: {e(step.status)}</p>",
             f"<p>Kind: {e(step.kind)}</p>",
-            f"<p>Step id: {e(step.step_id or '')}</p>",
-            f"<p>Duration: {e(str(step.duration_ms) + ' ms' if step.duration_ms is not None else '')}</p>",
+            f"<p>Duration: {e(step.time_text)}</p>",
             f"<p>Attempt: {e(step.attempt if step.attempt is not None else '')}</p>",
             f"<p>Started: {e(step.started_at or '')}</p>",
             f"<p>Completed: {e(step.completed_at or '')}</p>",
@@ -164,11 +134,8 @@ class DashboardApp:
         if step.file_refs:
             lines.append("<h2>Files</h2>")
             lines.extend(file_links(row, step.file_refs))
-        lines.extend([
-            f"<p><a href=\"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}\">Back to run</a></p>",
-            "</main></body></html>",
-        ])
-        return html_response("\n".join(lines))
+        lines.append(f"<p><a href=\"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}\">Back to run</a></p>")
+        return html_response(page("Step Detail", lines, crumbs=(workflow_name(row), step.label or step.name)))
 
     def _run_record_for_detail(self, detail):
         scan = self.scanner.scan()
@@ -180,11 +147,12 @@ class DashboardApp:
                 return run
         raise LookupError("run disappeared during dashboard request")
 
-    def _filter_rows(self, rows, query: Mapping[str, list[str]], now: datetime):
+    def _filter_rows(self, details, query: Mapping[str, list[str]], now: datetime):
+        """The details whose rows match the query's filters, most recently updated first."""
         filters = {key: self._first(query, key) for key in ("workspace", "status", "workflow", "search")}
         recency = self._parse_recency(self._first(query, "recency"))
-        filtered = [row for row in rows if self._row_matches(row, filters, recency, now)]
-        filtered.sort(key=self._run_recency_sort_key)
+        filtered = [detail for detail in details if self._row_matches(detail.row, filters, recency, now)]
+        filtered.sort(key=lambda detail: self._run_recency_sort_key(detail.row))
         return filtered
 
     def _row_matches(self, row, filters: Mapping[str, Optional[str]], recency: Optional[timedelta],
@@ -192,7 +160,7 @@ class DashboardApp:
         workspace, status, workflow, search = (filters[key] for key in ("workspace", "status", "workflow", "search"))
         if workspace and workspace not in {row.workspace_id, row.workspace_label, str(row.workspace_root)}:
             return False
-        if status and status != row.display_status:
+        if status and row.display_status not in STATUS_FILTERS.get(status, (status,)):
             return False
         if workflow and workflow.lower() not in (row.workflow_file or "").lower():
             return False
@@ -273,33 +241,22 @@ class DashboardApp:
             return None
         return timedelta(seconds=seconds)
 
-    def _refresh_seconds(self, query: Mapping[str, list[str]]) -> Optional[int]:
-        value = self._first(query, "refresh")
-        if value is None:
-            return None
-        try:
-            seconds = int(value)
-        except ValueError:
-            return None
-        if seconds < 1 or seconds > 3600:
-            return None
-        return seconds
-
     def _first(self, query: Mapping[str, list[str]], key: str) -> Optional[str]:
         values = query.get(key)
         if not values:
             return None
         return unquote(values[0])
 
-    def _format_duration(self, seconds_value: float) -> str:
-        seconds = int(seconds_value)
-        if seconds < 60:
-            return f"{seconds}s"
-        minutes, seconds = divmod(seconds, 60)
-        if minutes < 60:
-            return f"{minutes}m {seconds}s"
-        hours, minutes = divmod(minutes, 60)
-        return f"{hours}h {minutes}m"
+
+def invalidate_line(resume, step) -> list[str]:
+    """A copyable `invalidate` of a completed effect, built from the run's `resume` command (same program, run
+    and state directory); none for another status (`invalidate` takes an active commit) or without `resume`."""
+    if resume is None or step.status != "completed":
+        return []
+    program, _verb, run, *state_dir = resume.argv
+    argv = [program, "invalidate", run, step.ref, *state_dir]
+    text = f"cd {shlex.quote(str(resume.cwd))} && {shlex.join(argv)}"
+    return [f"<p>Invalidate this effect and every later one:</p><pre>{e(text)}</pre>"]
 
 
 SCAN_ERROR_LIMIT = 50
