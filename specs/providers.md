@@ -1371,11 +1371,14 @@ without the flag.
   `provider_open_input_not_exited`. `:timeout-sec` bounds the whole call, the open input included.
 - Usage is read as for the metered call, from the stream's last `result` line, complete. In a recorded one-shot
   stream with three `result` lines (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`) each later line's `modelUsage` and `total_cost_usd` are running
-  totals over the call; that they also run across turns started by input lines has not been captured with a real
-  CLI (gate G1b).
-- Checked with stand-ins only. The input line, its re-emission and the acknowledgment were captured from
-  `claude` 2.1.332 by a scripted call (gate G1a); no call through `run --chat` has run against the real CLI
-  (gate G1b).
+  totals over the call. With `claude` 2.1.332, a line written while a turn runs joins that turn: the stream has
+  one `result` line, which acknowledges both lines and whose usage covers the whole call. What a line written after
+  a `result` line does (whether it starts a turn with a second `result` line, and whether the totals then run
+  across it) is not established.
+- Covered by stand-in tests, and verified against `claude` 2.1.332: the input line, its re-emission and the
+  acknowledgment by a scripted call, and through `run --chat` an unattended call (its input closed at its one
+  `result` line) and a call that received `orchestrator message` mid-turn and acted on it. Only
+  `claude_unrestricted_workspace` opens its input.
 
 Exit code mapping:
 - 0 = Success

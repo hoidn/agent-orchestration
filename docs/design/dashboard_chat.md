@@ -222,10 +222,12 @@ its first turn. Each stream line was stored with its arrival time.
   (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`, `claude` 2.1.327) has three `result` lines, with `result_index` 0, 1 and 2, from
   turns the session started on its own, and each later line's `modelUsage` and `total_cost_usd`
   are running totals (output tokens 10,922, 11,113, 11,204; cost USD 0.0305, 0.0314, 0.0323),
-  while `model_usage_since_last_result` holds the increment. Not established: what happens to a
-  line written after the last tool round of a turn (whether it runs as a turn of its own, with
-  its own `result` line), and whether the totals also accumulate across turns started by input
-  lines in stream-input mode; gate G1b checks it. I3.2 and I6 hold either way. The input schema's
+  while `model_usage_since_last_result` holds the increment. Established with `claude` 2.1.332
+  through `run --chat` (gate G1b): a line written mid-turn joins the running turn, and the stream
+  then has one `result` line that acknowledges both lines and whose usage covers the whole call.
+  Not established: what a line written after a `result` line does (whether it runs as a turn of
+  its own, with a second `result` line), and whether the totals then accumulate across it. I3.2
+  and I6 hold either way. The input schema's
   optional `priority` (`now`, `next`, `later`), read from the binary's text, is not established
   and no contract uses it.
 - **`agy` input** (G2): how `--print`, which takes the prompt as its value, combines with stream
@@ -310,9 +312,10 @@ line reports its whole usage. A stream with more than one `result` line reports 
 usage, complete, as the reader does for any Claude stream: in a recorded one-shot call with three
 `result` lines each later line's `modelUsage` and `total_cost_usd` are running totals over the
 call (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`, pinned by
-`tests/experiments/test_seed_set_real_cli.py`). That the totals also run across turns started by
-input lines is not established ([Not Established](#not-established)); G1b checks it, and if it
-fails the reader is revised then.
+`tests/experiments/test_seed_set_real_cli.py`). A message written mid-turn joins the running
+turn, whose one `result` line covers the whole call (gate G1b). That the totals also run across a
+turn started by a line written after a `result` line is not established
+([Not Established](#not-established)); if they do not, the reader is revised then.
 
 **Why not the terminal mode.** An author can already select it; nothing is missing to reach it.
 It cannot carry messages: its submit turn is offered at start, so a later message would run
@@ -615,14 +618,25 @@ shell (*observed*).
 - The rules of level 1 hold because the code is the same: the session id only in its CLI's
   shape, no permission-bypass flag.
 - Two rules are added because the command is now executed, not read:
-  - the launch directory must resolve inside the workspace root, and the wrapper enters it
-    itself: tmux starts a session in a missing directory without an error (*observed*). After
+  - the link runs the displayed command in exactly the directory the tab displays: the call's
+    recorded launch directory, accepted only when it is an absolute path that resolves to itself
+    (no component is a symlink), is a directory and does not end in `;` (it is an argument of
+    tmux, which reads a trailing `;` as the end of a command), and the wrapper enters it itself: tmux starts
+    a session in a missing directory without an error (*observed*). The directory need not lie in
+    the workspace root. An earlier form required that, and refused a legitimate row: the runtime
+    launches a call in the `:workspace` its program chooses (a `list/map-effect ... :workspace
+    dir` item may name a directory outside the run's workspace), and the record of that
+    directory comes from the run's own journal, so containment added nothing: an agent that can
+    rewrite the journal already acts as the operator. The Chat tab applies the same check and
+    offers no link where the wrapper would refuse (X10). After
     entering it, the wrapper refuses unless the directory it is in is the one it checked, so a
     directory swapped for a symlink while the question waits is refused (*tested*). It resolves
     `tmux` to an absolute path before it enters the directory, so a `tmux` planted there is not
-    run;
+    run. These checks are the wrapper's; the last one, against a swap after them, is the pane's
+    own (X6). When the directory lies outside the run's workspace root, the question says so on
+    its directory line, `in <directory> (outside the run's workspace)`;
   - the only values from the run's records among tmux's arguments have a checked shape: the
-    session name of X6 and the session id (A4). tmux treats an argument that ends in `;` as the
+    session name of X6, the session id (A4) and the launch directory, which cannot end in `;`. tmux treats an argument that ends in `;` as the
     end of a command, even after `--` (*observed*).
 - Text from the run's records that the wrapper prints has its control characters replaced.
 
@@ -642,12 +656,22 @@ shell (*observed*).
 
   ```text
   tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH -u <variable> ...
-       sh -c '"$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <command>
+       sh -c 'cd -P -- "$1" && [ "$(pwd -P)" = "$1" ] || { printf "\n[the launch directory changed; nothing was started; press Enter to close] "; read -r _; exit 2; }; shift; "$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <directory> <command>
   ```
 
-  `new-session -A` attaches when the session exists. The command's words are separate
-  arguments: the fixed script runs them as `"$@"`, so no shell parses or joins them, and a word
-  holding spaces, quotes or `$(...)` reaches the CLI unchanged and runs nothing (*tested*).
+  `new-session -A` attaches when the session exists. The launch directory and the command's
+  words are separate arguments: the fixed script enters the first and runs the rest as `"$@"`,
+  so no shell parses or joins them, and a word holding spaces, quotes or `$(...)` reaches the
+  CLI unchanged and runs nothing (*tested*).
+- **The pane checks its directory itself.** The tmux client hands the server its working
+  directory as a string, and the server enters it again by path when it starts the pane, falling
+  back to `$HOME`, so a directory swapped in the moment after the wrapper's last check could start
+  the pane somewhere nobody displayed (the attack review produced 3 such starts in 150 racing
+  trials). So the guarantee of X5 is enforced where the CLI starts: the script enters the
+  directory with `cd -P` and goes on only when `pwd -P` equals it; otherwise it prints
+  `[the launch directory changed; nothing was started; press Enter to close]`, starts nothing,
+  and the session ends at Enter (*tested*, with a directory that is a symlink by the time the
+  pane starts).
 - **The question guards against a silent second fork.** Once the CLI has exited with status 0
   its session is gone (*tested*, 20 runs of 20), so a reconnect would fork the call's conversation a second
   time, and for `agy` append to it a second time. It does so only after the wrapper has said so
@@ -731,9 +755,11 @@ group shows, in order:
 
 1. the link, a plain anchor with `target="_blank"` and `rel="noopener noreferrer"`: no script,
    no form and no frame, and the content policy does not change;
-2. one line: the row's session name; closing the tab or Ctrl-b d keeps the session; quitting the
+2. one line: the terminal asks for a login, the user `orc`, with the password the dashboard
+   printed once where it was started; the password is never on the page;
+3. one line: the row's session name; closing the tab or Ctrl-b d keeps the session; quitting the
    CLI ends it; the link then asks before it starts again;
-3. the command text of level 1, unchanged, and under it `agy`'s note that it appends to the
+4. the command text of level 1, unchanged, and under it `agy`'s note that it appends to the
    call's own conversation, which now applies to the link as well.
 
 Where the link shows, the ended row's state line no longer speaks only of "your own terminal".
@@ -745,6 +771,7 @@ Otherwise:
 | `ttyd` has ended since startup | No link; one line that the terminal has stopped and the dashboard must be restarted |
 | The row has no continue command (an agent turn, a live call, a phased row, `no_session_id`) | No link; what level 1 shows |
 | The run directory's name does not match X4's pattern | No link; the command text stays |
+| The call's launch directory is missing, is not a directory, is reached through a symlink, or ends in `;` (X5) | No link; one line that the terminal is unavailable for that reason; the command text stays below it |
 
 **X11 is withdrawn.** It was a read-only link to a live phased call's pane
 ([Not Chosen](#not-chosen)).
@@ -760,7 +787,7 @@ not what that person can do.
 | A page of another site, open in the owner's browser | Nothing: it cannot name the terminal | It does not know the path of X3, so whatever it makes the browser request answers 404 with the cached password and 401 without it, and starts no wrapper. It can therefore not navigate to the terminal, frame it or flood it with connections. It cannot read the path: the dashboard's pages are closed to another site, and the path is in no `Referer`. Behind the path stand the run directory's name, whose suffix is random, and for the websocket `-O` |
 | A DNS-rebinding page, whose host name resolves to 127.0.0.1 | Nothing | It knows neither the path nor the password. `ttyd` checks no `Host` (*observed*), so these two are the guard, not `-O` |
 | Another account on the machine | **Read the password and the path in the process list and use the terminal as the owner** | Not prevented, and accepted with the printed warning (X3) |
-| The run's own agent | Write the files the wrapper reads. One confined to the workspace can also write project configuration in the launch directory, which the CLI runs on the host after the operator confirms | Level 1 shares both: a session id of another shape gives no command, and the level 1 command enters the same directory. An agent that is not confined already acts as the operator |
+| The run's own agent | Write the files the wrapper reads, the journal that records a call's launch directory among them. One confined to the workspace can also write project configuration in the launch directory, which the CLI runs on the host after the operator confirms | Level 1 shares both: a session id of another shape gives no command, and the level 1 command enters the same directory. The launch directory is the one the runtime recorded, wherever the program's `:workspace` put it; the wrapper enters it only when it resolves to itself, and shows it in its question before anything starts. An agent that can rewrite the journal, or is not confined, already acts as the operator |
 
 ### `ttyd` And tmux, As Probed
 
@@ -988,7 +1015,7 @@ another `claude` version, is spend like any other check.
 | Gate | Establishes | Model, calls, cap, credential | Needed by |
 | --- | --- | --- | --- |
 | G1a | Claude stream input, by a direct scripted call (below) | `claude-haiku-5-5`, effort `low`; 2 calls; USD 0.50 priced; the owner's Claude subscription login | Any open-input code (I1 to I6) |
-| G1b | The same through `orchestrator run --chat` and `orchestrator message` | `claude-haiku-5-5`, effort `low`; 2 calls, one more on an infrastructure failure; USD 0.50 priced; the Claude subscription login | Calling I and O `Implemented` for Claude |
+| G1b | The same through `orchestrator run --chat` and `orchestrator message`. **Run, passed** (2026-11-30): 3 calls, the third the one allowed for an infrastructure failure, USD 0.018 priced ([ledger](../plans/2026-11-29-dashboard-chat-plan.md#ledger)) | `claude-haiku-5-5`, effort `low`; 2 calls, one more on an infrastructure failure; USD 0.50 priced; the Claude subscription login | Calling I and O `Implemented` for Claude |
 | G2 | `agy` stream input: how print mode takes the first prompt, the line shape, exit at end of input | `gemini-3.8-flash`, effort `low`; 2 calls; 60,000 input tokens, since Gemini has no price row, and USD 0.25 if a priced model serves it; the owner's Google login of `agy`, key variables unset. The credential rule names the Claude and ChatGPT subscriptions only, so this needs the owner's word | Extending I1 to `agy` |
 | G3 | Whether `codex queue` reaches a running `codex exec` | `gpt-6-luna`, effort `low`; 2 calls; USD 0.10 priced; the Codex CLI's ChatGPT login (`codex login status` first) | Any level 2 reach for Codex |
 
@@ -1100,13 +1127,13 @@ end of its input.
 2. **Codex live messaging through `codex app-server`**, which its help marks experimental: a
    second transport for Codex calls, as its own design. Recommended: not now; decide after G3 and
    once level 2 is in use for Claude.
-3. **Spend for G1b, G2 and G3**, each approved when its tranche is reached. G2 also needs the
-   owner's word for the Google login.
+3. **Spend for G2 and G3**, each approved when its tranche is reached. G2 also needs the
+   owner's word for the Google login. G1b was approved, run and passed.
 
 ## Open Questions
 
-1. Should open input become the default, with a `--no-chat` for unattended launches, once G1b has
-   passed? This page assumes opt-in.
+1. Should open input become the default, with a `--no-chat` for unattended launches, now that G1b
+   has passed? This page assumes opt-in.
 2. Should the tab list the messages of earlier attempts of a row, or only of the latest? This
    page assumes all, grouped by attempt.
 
@@ -1140,7 +1167,7 @@ narrow selectors, the sampled suite and one end-to-end run through the public co
    whose stream is the captured one; an unattended `--chat` run equals a plain one.
 3. **Operator messages (O1 to O6).** The message module, delivery in the launch, the `message`
    command, the stream entry, `report`. *Gate:* the O tests through `main()`; kill and `resume`;
-   then *G1b*.
+   then *G1b*, run and passed.
 4. **The web form and the write path (B1 to B4, S1 to S9).** After tranche 3 has shown
    `orchestrator message` working from a terminal. *Gate:* the B and S tests against a real
    server; the check by hand in a browser; an independent security review of the diff.

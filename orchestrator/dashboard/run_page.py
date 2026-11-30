@@ -23,7 +23,7 @@ from orchestrator.dashboard.effect_html import step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
-from orchestrator.dashboard.terminal import session_name
+from orchestrator.dashboard.terminal import USER, launch_directory, session_name
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.operator_messages import row_messages
@@ -296,7 +296,8 @@ _LINKED = ("This call has ended; continue its conversation in a browser terminal
 def _terminal_lines(row, step, reason, commands, terminal) -> tuple[list[str], Optional[str]]:
     """X10: for an ended row with a continue command under a running terminal, the link (a plain anchor that opens a
     new browser tab) and the line on how to leave, with the state sentence that names both ways; when `ttyd` has
-    ended, the line that says so. Nothing without a terminal, for another row, or for a run directory name outside
+    ended, the line that says so; for a launch directory the wrapper would refuse (`launch_directory`), the line that
+    the terminal is unavailable. Nothing without a terminal, for another row, or for a run directory name outside
     the link's pattern."""
     if terminal is None or reason != "call_ended":
         return [], None
@@ -306,9 +307,15 @@ def _terminal_lines(row, step, reason, commands, terminal) -> tuple[list[str], O
     href = terminal.link(row.workspace_id, row.run_dir_id, step.ref)
     if href is None:
         return [], None
+    if launch_directory(commands[0].cwd) is None:
+        return ['<p class="terminal" data-terminal="unavailable">The browser terminal is unavailable for this call: '
+                "its launch directory is missing, not a directory, or reached through a symlink. The command below "
+                "shows where it ran.</p>"], None
     name = session_name(row.workspace_root, row.run_dir_id, step.ref, commands[0].argv)
     return [f'<p><a href="{e(href)}" target="_blank" rel="noopener noreferrer">Open this conversation in a browser '
             "terminal</a></p>",
+            f'<p class="login" data-user="{e(USER)}">The terminal asks you to sign in: user <code>{e(USER)}</code>, '
+            "with the password the dashboard printed once where it was started.</p>",
             f'<p class="leave" data-session="{e(name)}">It runs in the tmux session <code>{e(name)}</code>: closing '
             "the browser tab, or Ctrl-b d, keeps it; quitting the CLI ends it, and the link then asks before it "
             "starts a new one.</p>"], _LINKED
