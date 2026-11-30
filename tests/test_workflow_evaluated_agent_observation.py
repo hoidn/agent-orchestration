@@ -129,11 +129,11 @@ def test_evaluated_agent_views_show_safe_tool_activity_without_payloads(tmp_path
     assert run.returncode == 0, run.stderr
     run_root, _authority, classes, memo = memo_of(tmp_path)
     display = b"".join(_views(run_root).values())
-    assert b"Tool started: Bash" in display
+    assert "Tool started: Bash — PRIVATE SHIM COMMAND".encode() in display     # the call's summary (design V3)
     assert b"Tool completed: Bash" in display
-    assert b"Tool started: command execution" in display
+    assert "Tool started: command execution — PRIVATE SHIM COMMAND".encode() in display
     assert b"Tool completed: command execution" in display
-    assert b"PRIVATE SHIM" not in display
+    assert b"PRIVATE SHIM RESULT" not in display
     assert [row["value"] for row in turns(memo, classes).values()] == [
         {"text": "d1"}, {"notes": ["n"]}, {"text": "d2"}, {"notes": ["done"]}
     ]

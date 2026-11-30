@@ -16,6 +16,7 @@ from .session_transport import (
     _TRANSPORT_ERROR_TYPE,
     SessionIdentitySnapshot,
     _freeze_snapshot_error,
+    tool_started_notice,
 )
 
 _TERMINAL_TYPE = "result"
@@ -225,7 +226,7 @@ class ClaudeStreamJsonAccumulator:
                 ):
                     label = name[:64]
                     self._tool_uses[tool_id] = label
-                    events.append(("activity", f"Tool started: {label}"))
+                    events.append(("activity", tool_started_notice(label, block.get("input"))))
             flush_text()
             return events
         if event.get("type") == "user":

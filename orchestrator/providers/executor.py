@@ -3194,7 +3194,7 @@ class ProviderExecutor:
     ) -> None:
         if not isinstance(activity, str):
             return
-        display = (terminal_safe_line(activity[:160]) + "\n").encode("utf-8")
+        display = (terminal_safe_line(activity[:256]) + "\n").encode("utf-8")   # name 64 + summary 120 fit
         if stream_output:
             try:
                 self._emit_session_assistant_text(display.decode("utf-8"), console)
