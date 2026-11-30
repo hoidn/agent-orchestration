@@ -438,8 +438,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
-  REPL's `:run`; a finite number, zero or more; the Python SDK
-  `orchestrator.py.run()` takes it as the keyword `max_cost_usd`) is a limit
+  REPL's `:run`) must be a finite number, zero or more: the parser refuses
+  any other value as a usage error (exit `2`). The Python SDK
+  `orchestrator.py.run()` takes it as the keyword `max_cost_usd` and applies
+  the same check before it builds, raising `ValueError` that names
+  `max_cost_usd` and the value. The cap is a limit
   of this invocation only: it is not stored, and a later `resume` without it
   has none. Without the flag no usage is read.
   With it, before the `started` row of a provider, phased provider, agent-turn
