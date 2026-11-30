@@ -11,7 +11,7 @@ from orchestrator.cli.main import create_parser
 from tests.test_cli_run_output import RESULT_LINE, cli, printed, shell, write_pipeline
 
 REPO = Path(__file__).parents[1]
-PUBLIC = {"run", "py", "compile", "repl", "resume", "invalidate", "input", "report", "dashboard", "monitor"}
+PUBLIC = {"run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "dashboard", "monitor"}
 HIDDEN = {"prompt", "explain", "workflow-lisp-route-readiness", "provider-materialization-submit",
           "provider-isolation-environment-manifest"}
 

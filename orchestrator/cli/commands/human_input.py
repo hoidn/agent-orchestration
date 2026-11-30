@@ -1,16 +1,20 @@
-"""Thin CLI client for durable human-input requests."""
+"""Thin CLI clients for durable human-input requests and for operator messages to a live call."""
 
 from __future__ import annotations
 
+import getpass
 import json
 import math
+from functools import partial
 from pathlib import Path
 import sys
 from typing import Any
 
 from orchestrator.host_input import answer, cancel, pending
 from orchestrator.workflow.human_input import get_human_input
-from orchestrator.workflow.evaluated.views import has_evaluated_authority
+from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, addressed_row, attempt_ended,
+                                                               send_and_wait)
+from orchestrator.workflow.evaluated.views import has_evaluated_authority, load_evaluated_view
 from orchestrator.workflow.evaluated.host_input import HostInputError
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, render_diagnostic
@@ -137,3 +141,38 @@ def _strict_json_value(raw: str) -> Any:
         parse_float=finite_float,
         parse_constant=reject_constant,
     )
+
+
+def message_command(args: Any) -> int:
+    """`orchestrator message RUN_ID TEXT [--step IDENTITY] [--by NAME] [--state-dir DIR]` (design dashboard_chat O1):
+    send TEXT to a live open-input call of the run, print the outcome, and exit 0 when it was `offered`, 1
+    otherwise (a refusal included)."""
+    run_root = _run_root(args.run_id, args.state_dir)
+    try:
+        if not has_evaluated_authority(run_root):
+            raise MessageRefused("unknown_run", f"no evaluated run {args.run_id} under {run_root.parent}")
+        row = addressed_row(load_evaluated_view(run_root), run_root, args.step)
+        number, status, reason = send_and_wait(run_root, row, args.text, by=args.by or _login(), via="cli",
+                                               ended=partial(_attempt_ended, run_root, row))
+    except MessageRefused as exc:
+        print(f"message: [{exc.code}] {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"message: {exc}", file=sys.stderr)
+        return 1
+    note = {"offered": "", "recorded": " (the run has not answered yet)"}.get(status, f" ({reason})")
+    print(f"message {number:04d} to {row['identity']} (attempt {row['attempt']}): {status}{note}")
+    return 0 if status == "offered" else 1
+
+
+def _attempt_ended(run_root: Path, row: Any) -> bool:
+    view = load_evaluated_view(run_root)
+    current = view["steps"].get(row["identity"], {})
+    return attempt_ended(view["status"], current, row["attempt"])
+
+
+def _login() -> str:
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return "operator"

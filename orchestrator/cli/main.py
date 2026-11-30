@@ -7,7 +7,8 @@ from typing import Optional
 
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
-PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "report", "dashboard", "monitor")
+PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "dashboard",
+                   "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
 HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--max-retries",
                     "--retry-delay", "--step-summaries", "--summary-", "--live-agent-", "--backup-state",
@@ -640,6 +641,17 @@ def create_parser() -> argparse.ArgumentParser:
     input_cancel_parser.add_argument('--accept-changed-evidence', action='store_true')
     input_cancel_parser.add_argument('--state-dir', type=str)
 
+    message_parser = subparsers.add_parser(
+        'message',
+        help='Send a message to a live call of a run started with --chat',
+    )
+    message_parser.add_argument('run_id', metavar='RUN_ID')
+    message_parser.add_argument('text', metavar='TEXT')
+    message_parser.add_argument('--step', metavar='IDENTITY', help='The step to send it to (default: the only one '
+                                'that accepts messages)')
+    message_parser.add_argument('--by', metavar='NAME', help='Who sends it (default: the login name)')
+    message_parser.add_argument('--state-dir', type=str)
+
     report_parser = subparsers.add_parser('report', help='Render workflow run status')
     report_parser.add_argument(
         '--run-id',
@@ -817,6 +829,9 @@ def _main(args: Optional[list]) -> int:
     elif parsed_args.command == 'input':
         from orchestrator.cli.commands import human_input_command
         return human_input_command(parsed_args)
+    elif parsed_args.command == 'message':
+        from orchestrator.cli.commands.human_input import message_command
+        return message_command(parsed_args)
     elif parsed_args.command == 'report':
         from orchestrator.cli.commands import report_workflow
         return report_workflow(

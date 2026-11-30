@@ -128,3 +128,17 @@ def effect_page(run_name: str, identity: str, workspace_id: str = "w0") -> str:
 def details_elements(body: str) -> list[bool]:
     """Each `<details>` element of the page: whether it is open."""
     return [bool(re.search(r"\bopen\b", attributes)) for attributes in re.findall(r"<details\b([^>]*)>", body)]
+
+
+def messages(body: str) -> list[dict]:
+    """The operator messages the Chat tab lists, in page order: the attempt (from its list's `aria-label`), the number,
+    the state and its reason (`data-state`, `data-why`), and the sender and text as shown."""
+    found = []
+    for attempt, items in re.findall(r'<ol class="messages" aria-label="Messages of attempt (\d+)">(.*?)</ol>', body,
+                                     re.S):
+        for number, state, why, by, shown in re.findall(
+                r'<li data-number="(\d+)" data-state="([^"]*)" data-why="([^"]*)"><span class="by">(.*?)</span>: '
+                r'<span class="text">(.*?)</span>', items, re.S):
+            found.append({"attempt": int(attempt), "number": int(number), "state": state, "reason": why or None,
+                          "by": text(by), "text": text(shown)})
+    return found

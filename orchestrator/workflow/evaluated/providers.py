@@ -29,7 +29,7 @@ from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
-from orchestrator.providers.observation import ActivityStream, LabelledLines
+from orchestrator.providers.observation import ActivityStream, LabelledLines, terminal_safe_line
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.session_transport_claude import frame_user_line
 from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
@@ -40,6 +40,7 @@ from orchestrator.contracts.output_contract import (
     validate_prompt_output_position_destinations,
 )
 
+from . import operator_messages
 from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
@@ -333,7 +334,8 @@ def launch_provider(
                                      cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
                                      options=_launch_options(identity, logical_workspace_root, observation_handle,
                                                              control),
-                                     open_input=_open_input(messages))
+                                     open_input=_open_input(messages,
+                                                            partial(_show_operator, output, stream_output)))
         finally:
             output.close()
     except BaseException:
@@ -422,21 +424,27 @@ def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, sess
     return messages
 
 
-def _open_input(messages: WorkspaceFiles | None) -> OpenInput | None:
-    """The call's open input; until operator messages exist its source only creates `closed` at the last look."""
-    return None if messages is None else OpenInput(frame=frame_user_line, messages=partial(_mark_closed, messages))
+def _open_input(messages: WorkspaceFiles | None, show) -> OpenInput | None:
+    """The call's open input, whose further messages are the operator's message files (design O3)."""
+    return None if messages is None else OpenInput(frame=frame_user_line,
+                                                   messages=operator_messages.message_source(messages, show))
 
 
-def _mark_closed(messages: WorkspaceFiles, send, closing: bool) -> None:
-    if closing:
-        _create_closed(messages)
-
-
-def _create_closed(messages: WorkspaceFiles) -> None:
+def _show_operator(output: "_AttemptOutput", stream_output: bool, by: str, text: str) -> None:
+    """O4: `Operator (<by>): <text>`, one terminal-safe line (a newline in the text shows as `\\n`), appended to the
+    readable stream and, unless quiet, written to the call's console (labelled inside a parallel map)."""
+    line = (terminal_safe_line(f"Operator ({by}): {text}") + "\n").encode("utf-8")
+    if output.activity is not None:
+        output.activity.notice(line)
+    if not stream_output:
+        return
+    console = output.consoles[0] if output.consoles else sys.stdout
     try:
-        messages.create("closed", b"", exclusive=True)
-    except FileExistsError:
-        pass
+        stream = getattr(console, "buffer", console)
+        stream.write(line)
+        stream.flush()
+    except (OSError, ValueError) as exc:     # a console that went away: the message was offered and is recorded
+        logger.warning("[operator_message_not_shown] %s", exc)
 
 
 def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False) -> None:
@@ -445,7 +453,7 @@ def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False)
     if messages is None:
         return
     try:
-        _create_closed(messages)
+        operator_messages.create_closed(messages)
     except OSError as exc:
         if not in_flight:
             raise

@@ -1358,8 +1358,12 @@ without the flag.
   line once every written line's `uuid` has appeared in a `result` line's `user_message_uuids`, 30 seconds after
   the last stream line once a `result` line has been seen, and at once when the stream becomes unreadable (the
   call then ends as a one-shot call: its exit code and result file decide). The attempt's `messages/closed` is
-  created before the input closes ([state](state.md#attempt-directories)). No caller writes a line after the
-  prompt yet: operator messages are designed, not implemented.
+  created before the input closes ([state](state.md#attempt-directories)). The lines written after the prompt
+  are operator messages (`orchestrator message`, [CLI](cli.md)): the runtime looks for new message files twice a
+  second while the input is open and once more after creating `closed`, writes each as one user line of the same
+  shape, and a line written at that last look keeps the input open until it is acknowledged or the stream is
+  quiet. A failure to write an operator line never fails the call (its outcome is `offer_failed`,
+  `write_failed`); an `offered` outcome that cannot be recorded cancels it.
 - After the close the CLI exits by itself, and its exit code and result file decide the outcome as for any call.
   The CLI may go on printing after the close (turns it starts on its own); the 10-second grace counts from the
   later of the close and the last stream line. A process still alive and silent for 10 seconds after its input
@@ -1367,11 +1371,14 @@ without the flag.
   `provider_open_input_not_exited`. `:timeout-sec` bounds the whole call, the open input included.
 - Usage is read as for the metered call, from the stream's last `result` line, complete. In a recorded one-shot
   stream with three `result` lines (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`) each later line's `modelUsage` and `total_cost_usd` are running
-  totals over the call; that they also run across turns started by input lines has not been captured with a real
-  CLI (gate G1b).
-- Checked with stand-ins only. The input line, its re-emission and the acknowledgment were captured from
-  `claude` 2.1.332 by a scripted call (gate G1a); no call through `run --chat` has run against the real CLI
-  (gate G1b).
+  totals over the call. With `claude` 2.1.332, a line written while a turn runs joins that turn: the stream has
+  one `result` line, which acknowledges both lines and whose usage covers the whole call. What a line written after
+  a `result` line does (whether it starts a turn with a second `result` line, and whether the totals then run
+  across it) is not established.
+- Covered by stand-in tests, and verified against `claude` 2.1.332: the input line, its re-emission and the
+  acknowledgment by a scripted call, and through `run --chat` an unattended call (its input closed at its one
+  `result` line) and a call that received `orchestrator message` mid-turn and acted on it. Only
+  `claude_unrestricted_workspace` opens its input.
 
 Exit code mapping:
 - 0 = Success

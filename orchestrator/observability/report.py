@@ -66,6 +66,15 @@ def _render_step_usage(step: Mapping[str, Any]) -> list[str]:
 
 
 
+def _render_step_messages(step: Mapping[str, Any]) -> list[str]:
+    """O6: `operator messages: 2 offered, 1 offer_failed (attempt 1)` per attempt with message files (`recorded`
+    added when some have no outcome yet); nothing for a step without one."""
+    return [_render_kv_lines([("operator messages", f"{entry['offered']} offered, {entry['offer_failed']} offer_failed"
+                                + (f", {entry['recorded']} recorded" if entry["recorded"] else "")
+                                + f" (attempt {entry['attempt']})")])
+            for entry in step.get("operator_messages", ())]
+
+
 def _render_programs(programs) -> list[str]:
     """A run with several programs (a `rebased` record): one line per program, index as the rows name it."""
     if not programs:
@@ -154,6 +163,7 @@ def _render_step_details(number: int, step: Mapping[str, Any]) -> list[str]:
          *((key, step.get(key)) for key in ("kind", "attempt", "result_path", "started_at", "completed_at",
                                             "agent", "predecessor", "continuation", "locator_present", "program"))])]
     lines.extend(_render_step_usage(step))
+    lines.extend(_render_step_messages(step))
     if "value" in step:
         lines.append(_render_json_fence(step["value"]))
     if isinstance(step.get("host_settlement"), Mapping):

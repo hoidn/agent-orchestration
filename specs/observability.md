@@ -58,7 +58,13 @@
     console, so a failed console write never drops it. A call with a
     plain-text stdout has no second file: its `stdout.txt` is its readable
     stream. OMP calls, phased providers and confined run-reference leaves have
-    no `activity.txt`. Notices use the same session identity eligibility and
+    no `activity.txt`. An operator message offered to an open-input call
+    (`orchestrator message`, [CLI](cli.md)) adds one line
+    `Operator (<by>): <text>` to the readable stream, and to the console
+    unless `--quiet`, after the runtime wrote it to the call's input and
+    recorded its outcome: one terminal-safe line, a newline in the text shown
+    as `\n`, so the entry is never confused with a tool notice; the CLI's
+    re-emission of the message is not printed again. Notices use the same session identity eligibility and
     terminal sanitization as assistant text; an unknown/malformed activity
     payload or display callback failure does not change transport
     validation. Activity is separate from normalized assistant
@@ -142,8 +148,10 @@ derives solely from the validated `.orc` executable and `state.json`.
     the dashboard's Programs section) and each row's `program`. The view reads nothing under
     `effects/`; `report` additionally reads only `attempt-<n>/usage.json` of
     provider-class steps, or of the attempts a row's `metered_attempts` lists
-    ([usage](#report-usage)), and whether a row in flight has an
-    `activity.txt`, never a recipe, prompt, stdout or result file. A run directory with a
+    ([usage](#report-usage)), whether a row in flight has an
+    `activity.txt`, and the message and outcome files of a provider-class
+    row's `messages/` ([operator messages](#operator-messages)), never a
+    recipe, prompt, stdout or result file. A run directory with a
     `state.json` entry and no evaluated authority was written by the retired
     runtime; both refuse it with `workflow_execution_profile_retired` and the
     git tag `archive/retired-run-readers-2026-11-11` that keeps the old readers (see
@@ -248,6 +256,22 @@ derives solely from the validated `.orc` executable and `state.json`.
       among them; no line when neither is known.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
+  - <a id="operator-messages"></a>Operator messages (`report`, design
+    [dashboard_chat](../docs/design/dashboard_chat.md#operator-messages) O6).
+    A provider-class step whose attempts have message files
+    ([state](state.md#attempt-directories)) carries `operator_messages`, one
+    entry per such attempt, `{"attempt", "offered", "offer_failed",
+    "recorded"}`, and the run `run.operator_messages`, the totals
+    `{"offered", "offer_failed", "recorded"}`. A message's state is its
+    outcome file's; without one it is `recorded`, or `offer_failed` (reason
+    `call_ended`) when its attempt is not the step's latest, the step is not
+    running, or the run's writer is gone. Markdown prints, in the step's
+    details, ``- operator messages: `N offered, M offer_failed (attempt K)` ``
+    per attempt (`, R recorded` added when R is not 0). A step without message
+    files, and a run without any, carries neither key and prints no line, so
+    the report of a run recorded before operator messages is unchanged. The
+    counts are a view of the attempt files, not memo authority: a run copied
+    without its attempt directories loses them.
   - The executor-session accounting fields (`run.active_runtime_ms` and its
     siblings) and the v2.10 `provider_attempt_interrupted_rerun` and
     `output.provider_session` projections came from the retired-run report;
