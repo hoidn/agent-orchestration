@@ -7,15 +7,18 @@ stall signal, and the messages and exit behavior around failure and interruption
 no new view. It makes the four existing surfaces (the `run` console, `report`, the
 dashboard, `monitor`) answer five questions from data the runtime already has.
 
-**Status.** `Designed`. Proposed on 2026-11-29 from four parallel design probes; the owner
-agreed to the direction the same day ("yes; write up the design and plan"). An independent
-review on 2026-11-29 returned "accept after fixes" (no blocker, six majors); this text
-carries the fixes, and the [plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger)
-records them. Nothing here is implemented. Until a tranche of the
-[plan](../plans/2026-11-29-run-operator-visibility-plan.md) lands, behavior is what
-[specs/cli.md](../../specs/cli.md), [specs/observability.md](../../specs/observability.md),
-[specs/state.md](../../specs/state.md) and [specs/providers.md](../../specs/providers.md)
-say today. This page is not copy-safe guidance.
+**Status.** `Partially implemented`. Implemented: P1 to P3, V1 to V3, R1 to R6, E1 to E5
+and D1 to D5. Designed, not implemented: M1 to M3 ([Usage By Default](#usage-by-default))
+and L1, L2 ([Liveness](#liveness)). The owner agreed to the direction ("yes; write up the
+design and plan"); an independent review returned "accept after fixes", which this text
+carries. The [plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger)
+records the review, the rulings and what landed. For the implemented contracts the rules
+are [specs/cli.md](../../specs/cli.md), [specs/observability.md](../../specs/observability.md),
+[specs/state.md](../../specs/state.md), [specs/io.md](../../specs/io.md) and
+[specs/providers.md](../../specs/providers.md), which win where this page differs; the
+operator's guides are [Watch a running run](../workflow_monitoring.md#watch-a-running-run)
+and [Interrupt a run](../runtime_execution_lifecycle.md#interrupt-a-run). This page is not
+copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the contracts numbered below. It consumes,
 and does not change, effect identity, the memo, resume and the single read model of
@@ -35,46 +38,47 @@ specified behavior names the spec section that must change with it
 
 ## What Is True Today
 
-Observed on 2026-11-29 on `main` at `d81f36da`: one real run (a parallel map of four
-provider calls over three provider CLIs, then one more call) and stand-in runs on a closed
-`PATH`. The probe scripts are listed in the
-[plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that-shaped-the-plan).
-A line marked *inferred* was read from the code and not run.
+What the code on `main` does; the behavior before this design, which the probes measured,
+is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that-shaped-the-plan).
 
-- While a provider or command runs, its attempt directory holds only `prompt.txt`, and
-  `result.json` once the provider has written it (under OMP transport the runtime writes
-  it). `stdout.txt`, `stderr.txt` and `usage.json` are written after the process returns
-  (`launch_provider` in `orchestrator/workflow/evaluated/providers.py`). The late write is
-  incidental: no digest, mask or resume check depends on it. The commit row hashes only
-  `result.json`.
-- Provider output streams to the console by default, unlabelled; items of a parallel map
-  interleave. Command output never reaches the console. With `--quiet` a plain call runs
-  through `subprocess.run(capture_output=True)`, with no chunk callback and with the
-  orchestrator's stdin.
-- A row is its identity, for example
-  `workflow:main::run / reports / body / par-map:r[3] / else / else / #1`. The read model
-  replays the program on every read and discards what it learns about each effect:
-  provider template, model, effort, launch directory, source position.
-- `current_step` names the most recently started effect, also when four are running.
-- Among plain provider calls, usage is recorded only by `<name>_metered` templates; the
-  others record `{"status": "unknown", "reason": "no_transport"}`. OMP templates and agent
-  turns record usage through their own transports.
-- `monitor` never classifies an evaluated run as stalled, and a provider call has no
-  default deadline.
-- On a plain template a `:timeout-sec` kills the leader process only: a 2 s limit returned
-  after 13 to 21 s when a descendant held the pipes. The metered path returned in about 3 s.
-- After SIGKILL or SIGTERM of the run, the provider child survives. `resume` started a
-  second attempt beside it, and the survivor rewrote the output file after the run
-  completed.
-- *Inferred:* a metered call starts in its own session, so the terminal's SIGINT and
-  SIGHUP do not reach it, and neither the command line nor the evaluated runtime installs
-  a signal handler. A metered call may therefore outlive Ctrl-C and a closed terminal.
-- Ctrl-C inside a parallel map exits 1 as `evaluated_publication_failed`; in a serial step
-  it exits 130 under a traceback.
-- A missing or unknown input, or a missing record field, prints only
-  `Workflow input binding failed`; a value that fails coercion already adds detail.
-- The dashboard does not link an agent turn's `stdout.txt`, by an owner ruling of
-  2026-11-11: the raw provider stream repeats the session id and carries tool arguments.
+- Processes (P1 to P3). Each provider call and command runs in a process group of its
+  own. While a run evaluates on the main thread, SIGINT, SIGTERM and SIGHUP end every
+  running call's group and raise `RunSignal` (`signals_end_calls` and `_end_run` in
+  `orchestrator/providers/control.py`); `main` in `orchestrator/cli/main.py` returns 128
+  plus the signal number (130 for Ctrl-C) after one `resume` line, in a serial step and in
+  a parallel map alike. A timeout ends the call's group. `resume` and `invalidate` refuse
+  `resume_attempt_process_alive` while a process carrying a pending attempt's result
+  locator is alive (`refuse_live_attempts` in
+  `orchestrator/workflow/evaluated/resume_prefix.py`, over `attempt_processes` in
+  `orchestrator/workflow/evaluated/attempt_processes.py`); `resume` leaves a pending phased
+  provider attempt to its own cleanup (`RESUME_EXEMPT`), `invalidate` does not.
+- Live output (V1 to V3). `stdout.txt` and `stderr.txt` of a provider call, agent turn and
+  command are created at launch and grow (`launch_provider` in
+  `orchestrator/workflow/evaluated/providers.py`; `StepExecutor.execute_command` in
+  `orchestrator/exec/step_executor.py`). Inside a parallel map each console line carries
+  the item's label (`map_item` in `orchestrator/workflow/evaluated/attempts.py`). A call
+  whose stdout is a Claude, Codex or `agy` transport writes `activity.txt`
+  (`_activity_stream` in `orchestrator/workflow/evaluated/providers.py`,
+  `ActivityStream` in `orchestrator/providers/observation.py`); the dashboard links it in
+  place of that call's raw `stdout.txt` (`orchestrator/dashboard/attempt_files.py`).
+  Because usage by default (M1) is not implemented, a plain built-in template is still
+  launched unmetered: its `stdout.txt` is plain text and its readable stream, and the plain
+  `claude -p` command prints nothing until it ends.
+- Rows (R1 to R6). `load_evaluated_view(..., describe=True)` adds `call` on the read path;
+  `effect_label` and `duration_text` in `orchestrator/workflow/evaluated/views.py` label
+  rows and times for `report` (`orchestrator/observability/report.py`) and the dashboard.
+- Launch and messages (E1 to E5). Manifest and `inputs.json` defaults beside the source
+  (`apply_manifest_defaults` in `orchestrator/cli/defaults.py`); the extern-target check
+  (`require_extern_targets` in `orchestrator/workflow_lisp/closed/artifact.py`); the
+  `ended` line (`TerminalReporter.ended` in `orchestrator/cli/progress.py`); recovery
+  commands prefixed `cd <workspace> && ` (`orchestrator/cli/recovery.py`).
+- Dashboard (D1 to D5). The run list and run page of `orchestrator/dashboard/` follow
+  D1 to D5; [specs/cli.md](../../specs/cli.md#evaluated-readers) states the layout,
+  including that the content-security policy leaves no copy button.
+- Not yet: among plain provider calls, usage is recorded only by `<name>_metered`
+  templates (the others record `{"status": "unknown", "reason": "no_transport"}`); `report`
+  shows no last-output time; `monitor` never classifies an evaluated run as stalled; a
+  provider call has no default deadline.
 
 ## Live Output
 
@@ -94,8 +98,8 @@ closed. They are never rewritten. The rule "created exclusively, never overwritt
   for the command's stderr, stderr is written at completion, after redaction, as today.
 - A command's files are written by the runtime from the child's pipes, not by handing the
   child the file: a background grandchild would otherwise append after the command exited.
-- Not covered: confined run-reference leaves and phased providers. They keep today's
-  behavior.
+- Not covered: confined run-reference leaves and phased providers. They write their files
+  when the call ends.
 
 **V2. Console lines from a parallel map carry their item.** Inside a parallel map, each
 console line of provider output is prefixed with the item's label, `r[1] | `, taken from
@@ -368,7 +372,7 @@ The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a 
 | P1, P2 | `specs/cli.md` (resume preflight and its refusal table), `specs/providers.md` (termination) |
 | E1, E2 | `specs/cli.md` (message texts; what `run` and `--dry-run` check) |
 | E5 | `specs/providers.md` (stdin of an argv-mode call) |
-| none | Corrections of drift: `specs/observability.md` describes `--stream-output` as the enabling flag while `specs/cli.md` says streaming is the default; `specs/cli.md` and the capability matrix say the SDK `run()` takes no cap, and it accepts the `run` options |
+| none | Corrections of drift, made: `specs/observability.md` and `specs/cli.md` described `--stream-output` as the enabling flag while streaming is the default and the flag changes nothing; `specs/cli.md` and the capability matrix said the SDK `run()` takes no cap, and it accepts the `run` options |
 
 ## Evidence Required Before Promotion
 
@@ -411,17 +415,14 @@ not. That is provider spend and is gated in the plan.
 
 ## Open Prerequisites
 
-- **P2 and processes that drop their environment.** The existing scan finds a process by
-  an environment variable. A descendant that clears its environment is invisible to it. A
-  probe must show whether the provider CLIs' long-lived descendants keep the variable; if
-  they do not, P2 needs the process-group record this design first proposed and returns to
-  design.
-- **P1 on the metered path** rests on an inferred gap (see "What Is True Today"); its first
-  test establishes it.
-- **V3 coverage per transport.** The Claude, Codex and `agy` readers emit text and
-  tool-activity events; `specs/providers.md` records `agy` stream kinds that were never
-  observed. An inventory must say, per transport, which events render and which are
-  silent, and whether OMP's observation module can feed the same file.
+- **P2 and processes that drop their environment.** Settled as a stated limit: the scan
+  finds a process by an environment variable, a stand-in descendant started with a cleared
+  environment is invisible to it, and `specs/cli.md` (resume preflight, step 10) says such
+  a process is outside the check. Whether the provider CLIs' own long-lived descendants
+  keep the variable was not re-checked against a real CLI; if one is found that does not,
+  P2 needs the process-group record this design first proposed.
+- **OMP and V3.** Whether OMP's observation module can feed `activity.txt` is open; OMP
+  calls have none.
 - **Served model on Codex** (M2) is inferred from reading the reader, not from a live
   stream.
 - **Tool content in `stdout.txt`** (M1) is inferred for provider calls from the ruling on
