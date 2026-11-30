@@ -24,18 +24,20 @@
     change provider transport, timeout, metadata, bundle, or result semantics.
   - Session-aware panes mirror normalized assistant text, never raw session
     JSONL. Claude, Codex and `agy` transports additionally display bounded
-    tool-activity notices as events arrive: `Tool started: <tool> — <summary>`
-    when the call starts, then `Tool completed: <tool>` (`failed` on an error
-    status; Codex also `finished` without one). The summary is one line naming
+    tool-activity notices as events arrive: `→ <tool> <summary>` when the call
+    starts (`→ <tool>` without a summary), nothing when it succeeds (Codex also
+    prints nothing for a call that ends without a status), and
+    `✗ <tool> failed` when it ends with an error status. The summary is one line naming
     what the call works on: the first non-empty string argument under
     `command`, `commandline`, `cmd`, `file_path`, `filepath`, `path`,
     `pattern`, `query`, `url` or `description` (keys compared
     case-insensitively, in that order), else the first non-empty string
     argument, with newlines, tabs and control characters escaped as for the
-    terminal and cut to 120 characters; it is omitted when the call offers no
-    string argument. A failure the transport itself reports is one more
-    notice, `Provider error: <message>`, escaped and cut to 120 characters the
-    same way: a Claude `result` with `is_error` true (its `result` text, else
+    terminal, the home directory of the user running the orchestrator written
+    `~` wherever it occurs, and cut to 80 characters, the last of which is `…`
+    when it is cut; it is omitted when the call offers no string argument. A failure the transport itself reports is one more
+    notice, `Provider error: <message>`, escaped the same way and cut to 120
+    characters: a Claude `result` with `is_error` true (its `result` text, else
     its `subtype`), an `agy` `result` whose `status` is not `SUCCESS` (its
     `error`), and a Codex `error` event (its `message`) or `turn.failed` (its
     `error.message`); a Codex failure that sends both shows the message once.

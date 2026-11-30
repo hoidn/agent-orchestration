@@ -42,8 +42,8 @@ schema notation, not authored workflow files.
       every non-empty `conversation_id` (top level, in `step_update`, in
       `result`; two different ids are a conflict), assistant text is the
       `text_delta` strings of `agent_response` steps joined, tool activity is
-      `Tool started: <name>` on a `tool` step's first `ACTIVE` line and
-      `Tool completed: <name>` on its `DONE` line, and completion is the
+      `→ <name> <summary>` on a `tool` step's first `ACTIVE` line and nothing
+      on its `DONE` line, and completion is the
       `result` line (`result_subtype` is its `status`; `is_error` is true for
       any status but `SUCCESS`). Neither has resume-boundary observation, so
       `turn_boundary_resume` stays `false`.
@@ -1232,8 +1232,8 @@ per run ([observability](observability.md#report-usage)).
   do `gemini`, OMP and phased providers, and a spend cap refuses it as `template_unmetered`.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
-  (`Tool started: <name> — <summary>`, then its status, and `Provider error: <message>` for a failure the
-  stream reports; see [observability](observability.md)), never
+  (`→ <name> <summary>` when a call starts, `✗ <name> failed` when one fails, nothing when one succeeds, and
+  `Provider error: <message>` for a failure the stream reports; see [observability](observability.md)), never
   the transport lines; a `<name>_plain` template shows only the CLI's final message. The same text and lines
   are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
   whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.

@@ -142,9 +142,11 @@ dashboard.
   serves `stdout.txt` to someone who types its path.
 - **`report`.** Each in-flight entry (R3) prints the path of its readable stream, so one
   call can be followed from a terminal with `tail -f`.
-- **Detail of a tool notice.** A notice names the tool, gives a one-line summary of the
-  call truncated to 120 characters (the start of a command, a file path, a search
-  pattern), and then its completed or error status. Results, full command bodies and
+- **Detail of a tool notice.** A notice names the tool and gives a one-line summary of the
+  call (the start of a command, a file path, a search pattern), with the home directory
+  written `~` and cut to 80 characters ending in `…`: `→ <tool> <summary>`. A call that
+  succeeds adds no line; one that fails adds `✗ <tool> failed` (owner, 2026-11-30: the
+  two-line form was "too long / verbose"). Results, full command bodies and
   thinking payloads stay out. The owner approved the summary on 2026-11-29 ("tool summary
   ok"); it supersedes, for the readable stream, the part of the 2026-11-11 ruling and of
   today's display contract that omitted arguments. The summary is one line: newlines are
@@ -401,7 +403,7 @@ Each contract becomes `Implemented` on tests that use stand-in providers on a cl
   bytes are unchanged.
 - V3: for a stand-in replaying a captured stream of each of Claude, Codex and `agy`, as a
   plain call and as an agent turn, `activity.txt` holds the assistant text and one notice
-  per tool call, with a summary of at most 120 characters on one line and no result body,
+  per tool call, with a summary of at most 80 characters on one line and no result body,
   while the row is `running`; the run page links and previews it and does
   not link `stdout.txt`; two parallel items have two separate files.
 - R1 to R6: a parallel run described with `describe=True` and not without; N running
