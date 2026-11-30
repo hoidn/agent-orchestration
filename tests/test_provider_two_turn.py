@@ -85,11 +85,12 @@ elif tool == "codex" and session_command:
 elif tool == "agy" and session_command:
     named = "" if step.get("no_session") else sid
     line({"event": "init", "conversation_id": named, "init": {"model": "gemini-3.8-flash"}})
+    usage = {"input_tokens": 3, "output_tokens": out, "thinking_tokens": 0, "cache_read_tokens": 0,
+             "total_tokens": 3 + out}
     line({"event": "step_update", "step_update": {"conversation_id": named, "step_index": 1, "state": "DONE",
-          "step_type": "agent_response", "text_delta": "done", "usage": {"input_tokens": 3, "output_tokens": out,
-          "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 3 + out}}})
+          "step_type": "agent_response", "text_delta": "done", "usage": usage}})
     line({"event": "result", "result": {"conversation_id": named, "status": "ERROR" if step.get("error") else "SUCCESS",
-          "response": "done"}})
+          "response": "done", "usage": usage, "num_turns": 1}})
 else:
     sys.stdout.write("done\n")
 sys.stdout.flush()
@@ -432,8 +433,7 @@ def test_no_launch_starts_with_less_than_a_second_left(tmp_path, spelling):
     the same when the timeout is given by a name."""
     source = TIMED.replace("TIMEOUT", "3" if spelling == "literal" else "timeout")
     root = workspace(tmp_path / "w", source, "claude_unrestricted_workspace")
-    done = run(root, "--input", "timeout=3", plan=[{"sleep": 2.5}]) if spelling == "name" else \
-        run(root, plan=[{"sleep": 2.5}])
+    done = run(root, "--input", "timeout=3", plan=[{"sleep": 2.5}])
     assert (done.returncode, len(requests(root)), failed_codes(root)) == (1, 1, ["provider_timeout"]), done.stderr
 
 
