@@ -437,10 +437,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
-- Spend cap. `--max-cost-usd USD` (on `run`, `py run` and `resume`; a finite
-  number, zero or more) is a limit of this invocation only: it is not stored,
-  a later `resume` without it has none, and the REPL's `:run` and the Python
-  SDK `orchestrator.py.run()` take no cap. Without the flag no usage is read.
+- Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
+  REPL's `:run`; a finite number, zero or more; the Python SDK
+  `orchestrator.py.run()` takes it as the keyword `max_cost_usd`) is a limit
+  of this invocation only: it is not stored, and a later `resume` without it
+  has none. Without the flag no usage is read.
   With it, before the `started` row of a provider, phased provider, agent-turn
   or run-reference effect (an agent turn: where a new attempt would be
   allocated, so a completed pending turn is still recovered), the run stops
