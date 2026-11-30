@@ -62,11 +62,18 @@ What this makes harder:
 2. **A tab, not a third column.** The steps stay on the left and the code is
    on the right, so a step and its form are seen together; the output tabs are
    one click away. The step list's links keep the current tab, so with Source
-   open, clicking steps walks through the code.
+   open, clicking steps walks through the code. Above the code, links to the
+   previous and the next step in the step list's order, with the position
+   (`3 of 8`) and the step's label between them, keep the tab and the
+   fragment; at an end the link is plain text. They are how a reader walks a
+   long run whose selected row has scrolled out of its column (decision 9).
 3. **Step to form.** The step's identity is joined to its site row by the
    runtime's own rule for a site path (the function the runtime or `resume`
    uses; no pattern written for the dashboard), the site to its node in the
-   run's `closed_program.json`, the node to its `@` span. The form's end is
+   program that ran the step (the row's `program` in a run with several, the
+   recorded `closed_program.<digest>.json` checked against that digest; else
+   `closed_program.json`), the node to its `@` span, a relative file joined to
+   the workspace root and a span holding a NUL counted as none. The form's end is
    the matching parenthesis, found over the same tokens that colour the file.
    A step whose node has no span (a form a macro produced, a generated
    procedure) shows the entry file unmarked and a line that says no source
@@ -76,8 +83,9 @@ What this makes harder:
    path is inside the run's workspace root (by the dashboard's existing file
    policy, symbolic links included) or inside the packaged standard-library
    root. Any other path is named and not read.
-5. **A changed file.** When the entry file's SHA-256 differs from the run's
-   `workflow_checksum`, a line above the code says the file changed after the
+5. **A changed file.** For a step of the run's first program, when the entry
+   file's SHA-256 differs from the run's `workflow_checksum` (a `rebased`
+   record carries none for a later program), a line above the code says the file changed after the
    run and positions may not match; the code is still shown, without marks.
    A file other than the entry file has no recorded checksum: a line says its
    text is the current file's. (If the closed program records a hash for it,
@@ -100,10 +108,19 @@ What this makes harder:
    otherwise one small lexer in the dashboard package, with the head table
    imported from the registry, not copied. Line numbers are shown; a line is
    addressable (`#L21`).
-9. **Size.** The code sits in a box of bounded height that scrolls; the
-   selected form is brought into view by the fragment with some lines of
-   context above it. A file above the dashboard's existing preview size limit
-   is not rendered; the line says so and links the file.
+9. **Size and layout.** The page must not jump. On a viewport wider than
+   720 pixels the page with the Source tab is one screen tall: the header bar
+   and the summary stay, the steps and the panel fill the remaining height and
+   scroll each on its own, and the code takes the panel's remaining height, so
+   the fragment moves only the code, bringing the selected form into view with
+   some lines of context above it (`scroll-margin-top`). To leave the code room,
+   that layout leaves out the panel's file list and the sections below the
+   columns (they are on the other tabs) and the tab bar's unmasked-output
+   label. A narrower viewport keeps the page's flow with the code in a box at
+   most 70% of the viewport tall. Long lines wrap with a hanging indent, their
+   continuation rows ticked in the gutter. All of it is CSS scoped by
+   `:has(.code)`; no other tab changes. A file above the dashboard's existing
+   preview size limit is not rendered; the line says so and links the file.
 10. Everything shown is escaped; the source is text, never markup.
 
 ## Tasks
@@ -149,3 +166,4 @@ on prompt text).
 | --- | --- |
 | 2026-11-30 | Plan written. Decisions 1 to 10 taken by the coordinator; decision 1 (no script) keeps the specification's rule and is the one the owner may want otherwise. Branch `dashboard-source-pane`. |
 | 2026-11-30 | Built (tasks 1 to 7). One module, `orchestrator/dashboard/source_view.py` (the lexer and the step-to-form join); `run_page.py` adds the sixth tab and the rows' site classes; the selection link moved to `effect_html.select_href` (shared by the run page and the tab; the Source tab's links end in `#form`); the stylesheet in `file_pages.py` holds the code box, token and mark rules. Tests: `tests/test_dashboard_source_tab.py` over a real compiled run (a step, a loop, a map, a call into a second module), the stand-in live run, and the lexer. Find-first answers. (1) Step to site: no function maps an identity to its site row as such; the runtime's lookup is `memo_reducer.class_in` (the identity, else the identity with `[n]` replaced by `[*]`), used with `machine.site_nodes(program)`, which `recovery._changed_sites` also uses and which keys each node by its full identity (entry or call frame, then the definition-local `site`). The dashboard calls the two; `class_in`'s type was widened from classes to any site-table value, its behaviour unchanged. (2) Site to span: every `perform` node carries `site` (definition-local, written by `assign_sites`) and `@` = `{"form": [...], "span": "<absolute file>:<line>:<column>"}`, line and column from 1 at the form's `(`; checked on run `20261130T214505Z-0d8661` (35:27, 40:27, 51:21 of `discuss/seeded.orc`, each a `provider-result`). The span sits outside the program digest, so `closed_program.json` is read with `ClosedProgram.from_artifact` and its spans are treated as untrusted. (3) Tokens: the reader (`reader._Reader`) keeps no comments and raises at the first error, and the language server's tokens need a compile; so one regex lexer in the dashboard, whose head classes come from `orchestrator.lsp.vim_syntax.head_group` (imported). An unclosed form's mark runs to the end of the file; an unterminated string ends at its line. Decision 5: the closed program records no hash for an imported file, so the line for it stands. Decision 3 reading: "the entry file unmarked" leaves the other sites' marks and marks no form as selected. Visual checks at 1440 by 900 led to a hanging indent for wrapped lines (`--i` per line), a wider code column while the tab is shown (`.columns:has(.code)`), and the selected form's line numbers in blue with a bar. Following the fragment scrolls the window as well as the code box, so the summary and tabs scroll out of view; without script that is the cost of decision 1. A rebased run is read from its first program (`closed_program.json`): when its entry file was edited it differs from the recorded checksum and is shown unmarked; a rebase that changed only a manifest keeps the first program's positions, which then still match the file. |
+| 2026-11-30 | Revision after an independent review (verdict "merge after fixes"; confinement held against every attempt, escaping complete) and the coordinator's reading of the screenshots; decisions 2, 3, 5 and 9 above now say what was built. Fixed: a span holding a NUL (which crashed the tab for every step) counts as no span; each row is read in the program that ran it, a later program verified by its digest with `authority.verified_program` the way the runtime reads it, so a step added by an accepted change is marked in the edited file (a real `resume --accept-changes=TOKEN` run in the test); the header's checksum is compared only for the first program, as a `rebased` record carries none, and a file of a later program is shown with marks and the current-text line (detecting an edit after a rebase would need the rebase to record the source's checksum, a runtime change not made here); a relative span is joined to the workspace root for both the read and the marks; a NUL in the text shows as U+FFFD; the annotation change to `memo_reducer.class_in` is reverted (no type checker gates the repository; the call works on the node table unchanged). New tests: the standard-library read (failing when its fallback is removed), the size-limit line and its link, a directory-level symbolic link and a `..` span, an entry file outside the workspace named by the header, the failed and running tones, an unclosed form and string, a CRLF tab-indented source, the walk links at the first, a middle and the last step. Usability: the one-screen layout (decision 9), measured over the DevTools protocol on the `ptycho-2026` runs: the window does not scroll at 1440 by 900 or 1024 by 700, header, summary, tab bar and the top of the step list stay in view, and the selected form sits about four lines below the code box's top; previous and next links (decision 2); wrapped rows ticked in the gutter. |

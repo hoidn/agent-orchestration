@@ -51,14 +51,22 @@ Every surface below is a read-only view; the run's memo is the only authority
   `stderr.txt`), Chat and Source. The pages of a running run reload every 5 seconds.
   The Source tab shows the `.orc` file that holds the step's form, coloured,
   scrolled to that form and marked in blue (its line numbers with a bar).
+  On a wide window the page then fits the screen: the summary and tabs stay
+  put, and the step list and the code scroll on their own. Previous and Next
+  above the code walk the steps in the list's order without leaving the
+  tab. A wrapped line's extra rows are indented and ticked in the gutter.
   The other forms that start a step are marked too: grey when their latest
   step completed, light red when it failed, light blue while it runs, and
   dotted underlined when no step has reached them yet. Click a form's head to
   select its latest step; click steps in the list to walk through the code;
-  hover a step or a form to see the other. A line above the code says when
-  the entry file changed after the run (the code is then shown unmarked), when
-  an imported file is shown as it is now, or why a file is not shown (missing,
-  too large, or outside the workspace and the standard library).
+  hover a step or a form to see the other. In a run resumed with accepted
+  changes, each step is shown in the program that ran it. A line above the
+  code says when the entry file changed after the run (the code is then
+  shown unmarked), when a file is shown as it is now because the run
+  recorded no checksum for it (an imported file, or any file for a step of
+  an accepted change), or why a file is not shown (missing, too large, or
+  outside the workspace and the standard library). The step's files, inputs
+  and outputs are on the other tabs.
   The Chat tab sends nothing itself. It shows one line that says why the
   call cannot be messaged, when it cannot; the messages its attempts
   received, each with its state; and the commands that apply to the step, as
