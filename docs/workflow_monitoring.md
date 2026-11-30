@@ -93,7 +93,7 @@ Every surface below is a read-only view; the run's memo is the only authority
   has a link above the command; it opens a new browser tab, which asks for
   the user and password once: sign in as `orc` with the password the
   dashboard printed when it started (the tab says so and never shows the
-  password). A call whose launch directory is missing, or reached through a
+  password). A call whose launch directory is missing, not a directory, or reached through a
   symlink, gets no link; the tab says why and keeps the command. If no session is open for the call, the
   terminal shows the command, its directory and what it does (a new fork of
   the conversation; for `agy`, the call's own conversation, appended to) and

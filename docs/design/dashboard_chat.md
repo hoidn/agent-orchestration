@@ -620,7 +620,8 @@ shell (*observed*).
 - Two rules are added because the command is now executed, not read:
   - the link runs the displayed command in exactly the directory the tab displays: the call's
     recorded launch directory, accepted only when it is an absolute path that resolves to itself
-    (no component is a symlink) and is a directory, and the wrapper enters it itself: tmux starts
+    (no component is a symlink), is a directory and does not end in `;` (it is an argument of
+    tmux, which reads a trailing `;` as the end of a command), and the wrapper enters it itself: tmux starts
     a session in a missing directory without an error (*observed*). The directory need not lie in
     the workspace root. An earlier form required that, and refused a legitimate row: the runtime
     launches a call in the `:workspace` its program chooses (a `list/map-effect ... :workspace
@@ -631,9 +632,11 @@ shell (*observed*).
     entering it, the wrapper refuses unless the directory it is in is the one it checked, so a
     directory swapped for a symlink while the question waits is refused (*tested*). It resolves
     `tmux` to an absolute path before it enters the directory, so a `tmux` planted there is not
-    run;
+    run. These checks are the wrapper's; the last one, against a swap after them, is the pane's
+    own (X6). When the directory lies outside the run's workspace root, the question says so on
+    its directory line, `in <directory> (outside the run's workspace)`;
   - the only values from the run's records among tmux's arguments have a checked shape: the
-    session name of X6 and the session id (A4). tmux treats an argument that ends in `;` as the
+    session name of X6, the session id (A4) and the launch directory, which cannot end in `;`. tmux treats an argument that ends in `;` as the
     end of a command, even after `--` (*observed*).
 - Text from the run's records that the wrapper prints has its control characters replaced.
 
@@ -653,12 +656,22 @@ shell (*observed*).
 
   ```text
   tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH -u <variable> ...
-       sh -c '"$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <command>
+       sh -c 'cd -P -- "$1" && [ "$(pwd -P)" = "$1" ] || { printf "\n[the launch directory changed; nothing was started; press Enter to close] "; read -r _; exit 2; }; shift; "$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <directory> <command>
   ```
 
-  `new-session -A` attaches when the session exists. The command's words are separate
-  arguments: the fixed script runs them as `"$@"`, so no shell parses or joins them, and a word
-  holding spaces, quotes or `$(...)` reaches the CLI unchanged and runs nothing (*tested*).
+  `new-session -A` attaches when the session exists. The launch directory and the command's
+  words are separate arguments: the fixed script enters the first and runs the rest as `"$@"`,
+  so no shell parses or joins them, and a word holding spaces, quotes or `$(...)` reaches the
+  CLI unchanged and runs nothing (*tested*).
+- **The pane checks its directory itself.** The tmux client hands the server its working
+  directory as a string, and the server enters it again by path when it starts the pane, falling
+  back to `$HOME`, so a directory swapped in the moment after the wrapper's last check could start
+  the pane somewhere nobody displayed (the attack review produced 3 such starts in 150 racing
+  trials). So the guarantee of X5 is enforced where the CLI starts: the script enters the
+  directory with `cd -P` and goes on only when `pwd -P` equals it; otherwise it prints
+  `[the launch directory changed; nothing was started; press Enter to close]`, starts nothing,
+  and the session ends at Enter (*tested*, with a directory that is a symlink by the time the
+  pane starts).
 - **The question guards against a silent second fork.** Once the CLI has exited with status 0
   its session is gone (*tested*, 20 runs of 20), so a reconnect would fork the call's conversation a second
   time, and for `agy` append to it a second time. It does so only after the wrapper has said so
@@ -758,7 +771,7 @@ Otherwise:
 | `ttyd` has ended since startup | No link; one line that the terminal has stopped and the dashboard must be restarted |
 | The row has no continue command (an agent turn, a live call, a phased row, `no_session_id`) | No link; what level 1 shows |
 | The run directory's name does not match X4's pattern | No link; the command text stays |
-| The call's launch directory is missing, is not a directory, or is reached through a symlink (X5) | No link; one line that the terminal is unavailable for that reason; the command text stays below it |
+| The call's launch directory is missing, is not a directory, is reached through a symlink, or ends in `;` (X5) | No link; one line that the terminal is unavailable for that reason; the command text stays below it |
 
 **X11 is withdrawn.** It was a read-only link to a live phased call's pane
 ([Not Chosen](#not-chosen)).

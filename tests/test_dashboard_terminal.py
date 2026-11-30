@@ -303,23 +303,36 @@ def test_wrapper_refuses_a_phased_row(tmp_path, tmux_stand_in):
     assert (*_refusal(process), _calls(tmux_stand_in[1])) == (2, [b"no_session_id"], [])
 
 
-@pytest.mark.parametrize("change", ["missing", "symlink-outside"])
-def test_wrapper_refuses_a_launch_directory_missing_or_reached_through_a_symlink(ended, tmux_stand_in, tmp_path,
-                                                                                  change):
-    kit, run_root = ended
-    directory = kit.ws / "reviews" / "item0"
-    aside = directory.with_name("item0-aside")
+def _replace_launch_directory(directory: Path, change: str, tmp_path: Path) -> Path:
+    """Move `directory` aside and leave in its place nothing, a symlink to an outside directory or a regular file;
+    return where it went."""
+    aside = directory.with_name(directory.name + "-aside")
     directory.rename(aside)
     if change == "symlink-outside":
         (tmp_path / "outside").mkdir()
         directory.symlink_to(tmp_path / "outside")
+    if change == "regular-file":
+        directory.write_text("not a directory\n")
+    return aside
+
+
+def _restore_launch_directory(directory: Path, aside: Path) -> None:
+    if directory.is_symlink() or directory.is_file():
+        directory.unlink()
+    aside.rename(directory)
+
+
+@pytest.mark.parametrize("change", ["missing", "symlink-outside", "regular-file"])
+def test_wrapper_refuses_a_launch_directory_missing_or_reached_through_a_symlink(ended, tmux_stand_in, tmp_path,
+                                                                                  change):
+    kit, run_root = ended
+    directory = kit.ws / "reviews" / "item0"
+    aside = _replace_launch_directory(directory, change, tmp_path)
     try:
         process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws)
         result = (*_refusal(process), _calls(tmux_stand_in[1]))
     finally:
-        if directory.is_symlink():
-            directory.unlink()
-        aside.rename(directory)
+        _restore_launch_directory(directory, aside)
     assert result == (2, [b"launch_directory"], [])
 
 
@@ -435,7 +448,7 @@ def test_wrapper_y_and_enter_start_the_displayed_command_in_its_directory(ended,
     session = terminal.session_name(kit.ws.resolve(), run_root.name, identity, shown[3:])
     unset = [word for name in terminal.SESSION_UNSET for word in ("-u", name)]
     expected = ["-L", "orc-chat", "new-session", "-A", "-s", session, "--", "env", *unset, "sh", "-c",
-                terminal.SESSION_TAIL, "sh", *shown[3:]]
+                terminal.SESSION_TAIL, "sh", shown[1], *shown[3:]]
     bypass = [word for word in call["argv"] if any(flag in word.lower() for flag in BYPASS)]
     assert (call["argv"], call["cwd"], "PYTHONPATH" in call["env"], bypass) == (expected, shown[1], False, [])
 
@@ -649,7 +662,7 @@ def test_session_tail_passes_a_hostile_word_as_one_argument_and_runs_nothing(rea
     bin_dir, control, env, tmux_env = real_tmux
     marker = tmp_path / "pwned"
     word = f'a b "c" \'d\' $(touch {marker}) `touch {marker}` ; touch {marker} $HOME'
-    process = Pty(terminal.session_argv("orc-chat-0123456789abcdef", [str(bin_dir / "claude"), word]),
+    process = Pty(terminal.session_argv("orc-chat-0123456789abcdef", tmp_path, [str(bin_dir / "claude"), word]),
                   env={**_wrapper_env(bin_dir), **env}, cwd=tmp_path)
     (launch,) = _until(lambda: _launches(control), "the stand-in's launch")
     process.wait_for(b"stand-in ready")
@@ -1321,22 +1334,24 @@ def test_ttyd_end_to_end_the_link_starts_the_session_and_the_dashboard_s_end_lea
 
 @pytest.fixture(scope="module")
 def outside(tmp_path_factory):
-    """A metered kit run of two Claude items whose `:workspace` is an absolute directory outside the workspace root:
-    `elsewhere`, a real directory, and `linked`, a symlink to the real directory `linked-target`. Both replay the
-    captured stream, so both rows end with the reason `call_ended`."""
+    """A metered kit run of three Claude items whose `:workspace` is an absolute directory outside the workspace root:
+    `elsewhere`, a real directory; `linked`, a symlink to the real directory `linked-target`; and `semi;`, a real
+    directory whose name ends in `;`. All replay the captured stream, so every row ends with the reason
+    `call_ended`."""
     root = tmp_path_factory.mktemp("outside")
-    kit = build_kit(root, ("claude", "claude"), metered=True)
-    real, target = root / "elsewhere", root / "linked-target"
-    for directory in (real, target):
+    kit = build_kit(root, ("claude", "claude", "claude"), metered=True)
+    real, target, semicolon = root / "elsewhere", root / "linked-target", root / "semi;"
+    for directory in (real, target, semicolon):
         directory.mkdir()
     (root / "linked").symlink_to(target)
     inputs = json.loads((kit.ws / "inputs.json").read_text())
     inputs["items"][0]["dir"], inputs["items"][1]["dir"] = str(real), str(root / "linked")
+    inputs["items"][2]["dir"] = str(semicolon)
     (kit.ws / "inputs.json").write_text(json.dumps(inputs))
-    kit.plan({"elsewhere": "replay", "linked-target": "replay", "serial": "lines"})
-    for name in ("elsewhere", "linked-target"):
+    kit.plan({"elsewhere": "replay", "linked-target": "replay", "semi;": "replay", "serial": "lines"})
+    for name in ("elsewhere", "linked-target", "semi;"):
         kit.stream(name, CLAUDE_STREAM.encode())
-    for name in ("elsewhere", "linked-target", "serial"):
+    for name in ("elsewhere", "linked-target", "semi;", "serial"):
         kit.release(name)
     run = start_cli(kit, *RUN)
     try:
@@ -1395,3 +1410,51 @@ def test_tab_login_line_names_the_user_with_the_link_and_is_absent_without_a_ter
     with_terminal = _terminal_facts(_chat_page(kit.ws, run_root, identity, _running()))
     without = _chat_page(kit.ws, run_root, identity, None)
     assert (with_terminal["login"], 'class="login"' in without) == ([terminal.USER], False)
+
+
+@pytest.mark.parametrize("index", [1, 2], ids=["symlink", "trailing-semicolon"])
+def test_outside_tab_and_wrapper_refuse_a_directory_tmux_could_misread(outside, tmux_stand_in, index):
+    kit, run_root, _real, _linked = outside
+    identity = _outside_row(run_root, index)
+    facts = _terminal_facts(_chat_page(kit.ws, run_root, identity, _running()))
+    process = _spawn([kit.ws], _request(run_root, identity), tmux_stand_in, cwd=kit.ws)
+    assert ((facts["links"], facts["unavailable"]), *_refusal(process), _calls(tmux_stand_in[1])) == (
+        ([], True), 2, [b"launch_directory"], [])
+
+
+def test_tab_of_a_row_whose_launch_directory_is_a_regular_file_has_no_link(ended, tmp_path):
+    kit, run_root = ended
+    directory = kit.ws / "reviews" / "item0"
+    aside = _replace_launch_directory(directory, "regular-file", tmp_path)
+    try:
+        facts = _terminal_facts(_chat_page(kit.ws, run_root, _names(run_root)["item0"], _running()))
+    finally:
+        _restore_launch_directory(directory, aside)
+    assert (facts["links"], facts["unavailable"]) == ([], True)
+
+
+def test_outside_wrapper_question_says_the_directory_is_outside_the_run_s_workspace(outside, ended, tmux_stand_in):
+    shown = []
+    for workspace, run_root, identity in ((outside[0].ws, outside[1], _outside_row(outside[1], 0)),
+                                          (ended[0].ws, ended[1], _names(ended[1])["item0"])):
+        process = _spawn([workspace], _request(run_root, identity), tmux_stand_in, cwd=workspace)
+        process.wait_for(b"Start it?")
+        process.write(b"\x04")
+        process.finish()
+        shown.append(b"(outside the run's workspace)" in process.output)
+    assert shown == [True, False]
+
+
+def test_session_pane_refuses_a_launch_directory_swapped_for_a_symlink_before_it_starts(real_tmux, tmp_path):
+    """The wrapper's checks have passed and tmux has the directory; by the time the pane starts it is a symlink to a
+    directory nobody displayed. The pane's own check refuses, and the stand-in never runs."""
+    bin_dir, control, env, tmux_env = real_tmux
+    displayed, elsewhere = tmp_path / "displayed", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    displayed.symlink_to(elsewhere)
+    name = "orc-chat-00000000000000aa"
+    process = Pty(terminal.session_argv(name, displayed, [str(bin_dir / "claude"), "--resume", CLAUDE_ID]),
+                  env={**_wrapper_env(bin_dir), **env}, cwd=tmp_path)
+    process.wait_for(b"launch directory changed")
+    closed = _closes_on_enter(tmux_env, name)
+    assert (_launches(control), closed) == ([], True)

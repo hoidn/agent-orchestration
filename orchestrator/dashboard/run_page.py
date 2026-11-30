@@ -309,8 +309,8 @@ def _terminal_lines(row, step, reason, commands, terminal) -> tuple[list[str], O
         return [], None
     if launch_directory(commands[0].cwd) is None:
         return ['<p class="terminal" data-terminal="unavailable">The browser terminal is unavailable for this call: '
-                "its launch directory is missing or is reached through a symlink. The command below shows where it "
-                "ran.</p>"], None
+                "its launch directory is missing, not a directory, or reached through a symlink. The command below "
+                "shows where it ran.</p>"], None
     name = session_name(row.workspace_root, row.run_dir_id, step.ref, commands[0].argv)
     return [f'<p><a href="{e(href)}" target="_blank" rel="noopener noreferrer">Open this conversation in a browser '
             "terminal</a></p>",
