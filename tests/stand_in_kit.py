@@ -74,6 +74,7 @@ WORKFLOW = '''\
 CONVERSE = r'''
 import queue, threading, uuid
 SID = "00000000-0000-4000-8000-00000000c0de"
+printed = []        # the result lines printed so far
 def emit(event):
     sys.stdout.write(json.dumps(event) + "\n")
     sys.stdout.flush()
@@ -87,6 +88,7 @@ def answer(batch, turn):
           "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1}},
           "parent_tool_use_id": None, "session_id": SID, "uuid": str(uuid.uuid4()),
           "user_message_uuid": batch[0]["uuid"], "user_message_uuids": [line["uuid"] for line in batch]})
+    printed.append(text)        # before the line: a reader of the line may close the input at once
     emit({"duration_api_ms": 1, "session_id": SID, "total_cost_usd": 0.0, "modelUsage": {"stand-in": {
           "inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}},
           "is_error": False, "subtype": "success", "result": text, "type": "result", "uuid": str(uuid.uuid4()),
@@ -99,12 +101,13 @@ def converse():
             with received.open("ab") as log:
                 log.write(raw)
             lines.put(raw)
+        (kit / f"eof-{name}").write_text(str(len(printed)))     # the result lines printed before end of input
         lines.put(None)
     threading.Thread(target=read, daemon=True).start()
     (kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
     emit({"type": "system", "subtype": "init", "session_id": SID, "uuid": str(uuid.uuid4())})
     (kit / f"started-{name}").write_text(str(os.getpid()))
-    turns, answered, raw = 0, 0, lines.get()
+    turns, raw = 0, lines.get()
     while raw is not None:
         if mode == "converse_exit_early":
             os._exit(3)         # the reader thread still holds stdin
@@ -122,9 +125,7 @@ def converse():
                 batch.append(json.loads(more))
         if not (mode == "converse_garbled" or (mode == "converse_ignore_later" and turns > 1)):
             answer(batch, turns)
-            answered += 1
         raw = lines.get()
-    (kit / f"eof-{name}").write_text(str(answered))     # the result lines printed before end of input
     if mode == "converse_ignore_eof":
         wait_release(3600)
     report = Path("reviews") / f"{name}.md"

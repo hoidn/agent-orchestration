@@ -10,6 +10,8 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
 from dataclasses import dataclass, replace
@@ -19,6 +21,7 @@ from .types import (
     InputMode,
     INTERACTIVE_TERMINAL_TURN_QUEUE_SCHEMA_VERSION,
     OmpTransportExpectation,
+    OpenInput,
     PreparedProviderPolicy,
     ProviderInvocation,
     ProviderParams,
@@ -116,6 +119,146 @@ ProviderExecutionClassification = Literal[
     "cancelled_provisional",
     "failed",
 ]
+
+
+class _OpenInputWriter:
+    """The standard input of an open-input call (design dashboard_chat I2, I3, I5), the stdin worker of its launch.
+
+    It writes the prompt as the first input line, under the one-shot writer's failure rule, and keeps the pipe.
+    The Claude codec reports each `result` event's acknowledged uuids, or an unreadable stream, through
+    `acknowledge`. The input closes at once on an unreadable stream; else, once a `result` was seen, when only the
+    prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event.
+    Before closing, the message source looks once more; a line it writes then keeps the input open until that line
+    is acknowledged or the stream is quiet again. The worker returns when the process ends; a process still alive
+    `exit_grace_sec` after its input closed is ended as a timeout ends it (`not_exited`), and the call fails.
+    """
+
+    _SLICE_SEC = 0.05
+    _LOOK_SEC = 0.5         # the message source is asked twice a second (design O3)
+
+    def __init__(self, open_input: OpenInput) -> None:
+        self._input = open_input
+        self._condition = threading.Condition()
+        self._written: set[str] = set()
+        self._acknowledged: set[str] = set()
+        self._results = 0
+        self._unreadable = False
+        self.not_exited = False
+
+    @classmethod
+    def for_invocation(cls, invocation: ProviderInvocation) -> Optional["_OpenInputWriter"]:
+        return None if invocation.open_input is None else cls(invocation.open_input)
+
+    def acknowledge(self, uuids: Optional[Tuple[str, ...]]) -> None:
+        """The codec's callback: a `result` event's `user_message_uuids`, or None for an unreadable stream."""
+        with self._condition:
+            if uuids is None:
+                self._unreadable = True
+            else:
+                self._results += 1
+                self._acknowledged.update(uuids)
+            self._condition.notify_all()
+
+    def run(self, process: subprocess.Popen, accumulator: Any, pipe: Any, stdin_input: bytes, *,
+            stdin_outcomes: Dict[str, Tuple[bool, Optional[str]]], stdin_outcome_lock: Any,
+            control: ProviderExecutionControl, tolerate_broken_pipe: bool = False) -> None:
+        failure: Optional[str] = None
+        try:
+            self._send(pipe, stdin_input.decode("utf-8"))
+            self._hold(pipe, process, accumulator)
+        except BrokenPipeError as exc:
+            if not (tolerate_broken_pipe or control.classify_stdin_broken_pipe(
+                    failure_grace=ProviderExecutor._CONTROL_STDIN_FAILURE_GRACE_SEC)):
+                failure = f"stdin writer failed (BrokenPipeError): {exc}"
+        except BaseException as exc:
+            failure = f"stdin writer failed ({type(exc).__name__}): {exc}"
+            control.request_cancel(reason="stdin_writer_failure", grace=ProviderExecutor._CONTROL_STDIN_FAILURE_GRACE_SEC)
+        finally:
+            try:
+                pipe.close()
+            except OSError as exc:
+                failure = failure or f"stdin writer failed while closing ({type(exc).__name__}): {exc}"
+            with stdin_outcome_lock:
+                stdin_outcomes["stdin"] = (failure is None, failure)
+        self._await_exit(process, control)
+
+    def _send(self, pipe: Any, text: str) -> None:
+        """Write `text` as one input line; raises `OSError` when it cannot, and the line then counts as unwritten."""
+        line_id = str(uuid.uuid4())
+        data = memoryview(self._input.frame(text, line_id))
+        with self._condition:
+            self._written.add(line_id)      # first: its `result` can arrive before the write returns
+        try:
+            while data:
+                written = pipe.write(data)
+                if not written:
+                    raise OSError(f"provider stdin writer made no progress ({written!r})")
+                data = data[written:]
+        except BaseException:
+            with self._condition:
+                self._written.discard(line_id)
+            raise
+
+    def _hold(self, pipe: Any, process: subprocess.Popen, accumulator: Any) -> None:
+        """Keep the input open until the close rule closes it or the process ends."""
+        events, last_event, last_look, looked = -1, time.monotonic(), 0.0, False
+        while process.returncode is None:
+            now = time.monotonic()
+            if accumulator.event_count != events:
+                events, last_event = accumulator.event_count, now
+            if self._closes(now - last_event):
+                if looked or not self._look(pipe, closing=True):
+                    return
+                looked, last_event = True, now      # a line written at the last look waits for its turn
+            elif not looked and now - last_look >= self._LOOK_SEC:
+                last_look = now
+                self._look(pipe, closing=False)
+            with self._condition:
+                self._condition.wait(self._SLICE_SEC)
+
+    def _closes(self, quiet_for: float) -> bool:
+        with self._condition:
+            if self._unreadable:
+                return True
+            return self._results > 0 and (len(self._written) == 1 or self._written <= self._acknowledged
+                                          or quiet_for >= self._input.quiet_sec)
+
+    def _look(self, pipe: Any, *, closing: bool) -> bool:
+        """Ask the message source for lines to write; whether it wrote one."""
+        if self._input.messages is None:
+            return False
+        with self._condition:
+            before, unreadable = len(self._written), self._unreadable
+        self._input.messages(self._refuse if unreadable else partial(self._send, pipe), closing)
+        with self._condition:
+            return len(self._written) > before
+
+    @staticmethod
+    def _refuse(text: str) -> None:
+        raise OSError("the call's stream is unreadable; its input is closed")
+
+    def _await_exit(self, process: subprocess.Popen, control: ProviderExecutionControl) -> None:
+        deadline = time.monotonic() + self._input.exit_grace_sec
+        while process.returncode is None:
+            if time.monotonic() >= deadline:
+                self.not_exited = True
+                control.request_cancel(reason="open_input_not_exited",
+                                       grace=ProviderExecutor._CONTROL_TIMEOUT_GRACE_SEC)
+                return
+            time.sleep(self._SLICE_SEC)
+
+    def outcome(self, result: "ProviderExecutionResult") -> "ProviderExecutionResult":
+        """`result`, failed when the process had to be ended after its input closed."""
+        if not self.not_exited:
+            return result
+        result.exit_code = ProviderExecutor._nonzero_controlled_exit_code(result.exit_code)
+        result.classification = "failed" if result.classification is not None else None
+        result.error = {"type": "provider_open_input_not_exited",
+                        "message": f"Provider did not exit within {self._input.exit_grace_sec} seconds after its "
+                                   "input closed",
+                        "context": {"exit_grace_sec": self._input.exit_grace_sec,
+                                    **({"error": result.error} if result.error else {})}}
+        return result
 
 
 class _ControlledOutputAdapter:
@@ -1480,6 +1623,7 @@ class ProviderExecutor:
         """Execute one opt-in invocation inside a runtime-owned process group."""
         expected_session_id: Optional[str] = None
         accumulator: SessionTransportAccumulator | None = None
+        open_writer = _OpenInputWriter.for_invocation(invocation)
 
         def _emit_assistant_text(assistant_text: str) -> None:
             if accumulator is None:
@@ -1539,6 +1683,7 @@ class ProviderExecutor:
                 assistant_text_callback=_emit_assistant_text if shown else None,
                 tool_activity_callback=_emit_tool_activity if shown else None,
                 expectation=invocation.omp_transport_expectation,
+                acknowledgment_callback=getattr(open_writer, "acknowledge", None),
             )
             if accumulator is not None and controlled:
                 control.publish_session_snapshot(accumulator.snapshot())
@@ -1596,10 +1741,11 @@ class ProviderExecutor:
         stdin_outcome_lock = threading.Lock()
         with live_invocation(control):   # through the cleanup too: a third signal kills every registered group
             try:
-                return self._run_bound_controlled_invocation(
+                return self._open_input_outcome(open_writer, self._run_bound_controlled_invocation(
                     invocation=invocation,
                     process=process,
                     stdin_input=stdin_input,
+                    open_writer=open_writer,
                     stream_output=stream_output,
                     start_time=start_time,
                     session_runtime=session_runtime,
@@ -1616,7 +1762,7 @@ class ProviderExecutor:
                     stdin_outcome_lock=stdin_outcome_lock,
                     observation_handle=observation_handle,
                     controlled=controlled,
-                )
+                ))
             except BaseException as exc:
                 failure_result = self._fail_bound_controlled_invocation(
                     invocation=invocation,
@@ -1848,6 +1994,7 @@ class ProviderExecutor:
         invocation: ProviderInvocation,
         process: subprocess.Popen,
         stdin_input: Optional[bytes],
+        open_writer: Optional[_OpenInputWriter],
         stream_output: bool,
         start_time: float,
         session_runtime: Optional[Dict[str, Any]],
@@ -1923,7 +2070,7 @@ class ProviderExecutor:
         stdin_thread: threading.Thread | None = None
         if stdin_input is not None:
             stdin_thread = threading.Thread(
-                target=self._write_controlled_stdin,
+                target=self._stdin_writer(open_writer, process, accumulator),
                 args=(process.stdin, stdin_input),
                 kwargs={
                     "stdin_outcomes": stdin_outcomes,
@@ -2110,6 +2257,18 @@ class ProviderExecutor:
             if not session_enabled:
                 natural_result.raw_stdout = None
         return natural_result
+
+    def _stdin_writer(self, open_writer: Optional[_OpenInputWriter], process: subprocess.Popen,
+                      accumulator: SessionTransportAccumulator | None) -> Callable[..., None]:
+        """The stdin worker: the one-shot writer, or an open-input call's writer (`_OpenInputWriter`)."""
+        if open_writer is None:
+            return self._write_controlled_stdin
+        return partial(open_writer.run, process, accumulator)
+
+    @staticmethod
+    def _open_input_outcome(open_writer: Optional[_OpenInputWriter],
+                            result: "ProviderExecutionResult") -> "ProviderExecutionResult":
+        return result if open_writer is None else open_writer.outcome(result)
 
     def _wait_for_controlled_process(
         self,

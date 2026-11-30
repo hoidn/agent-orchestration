@@ -1,0 +1,117 @@
+"""The executor's open-input writer (design dashboard_chat I2, I3, I5): an invocation built by hand over the kit's
+`converse` stand-in, run through `ProviderExecutor.execute`. The stand-in's `eof-serial` file counts the `result`
+lines it printed before its input closed."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+
+import pytest
+
+from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers.session_transport_claude import frame_user_line
+from orchestrator.providers.types import InputMode, OpenInput, ProviderInvocation
+from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import build_kit, kill_call_processes
+
+PROMPT = "Review one item.\n"
+
+
+@pytest.fixture
+def kit(tmp_path):
+    kit = build_kit(tmp_path)
+    yield kit
+    kit.release("serial")
+    kill_call_processes(kit)
+
+
+def _execute(kit, mode: str, *, messages=None, quiet: float = 30.0, grace: float = 10.0, timeout=None):
+    kit.plan({"serial": mode})
+    invocation = ProviderInvocation(
+        command=[str(kit.bin / "claude")], input_mode=InputMode.STDIN, prompt=PROMPT, timeout_sec=timeout,
+        env={"PATH": closed_path(kit.bin), "STAND_IN_KIT": str(kit.control),
+             "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.ws / "result.json")},
+        metadata_mode="claude_stream_json_stdout",
+        open_input=OpenInput(frame=frame_user_line, messages=messages, quiet_sec=quiet, exit_grace_sec=grace))
+    started = time.monotonic()
+    execution = ProviderExecutor(kit.ws, ProviderRegistry()).execute(invocation, cwd=kit.ws)
+    return execution, time.monotonic() - started
+
+
+def _received(kit) -> list[str]:
+    return [json.loads(line)["message"]["content"]
+            for line in (kit.control / "received-serial.jsonl").read_text().splitlines()]
+
+
+def _group_gone(kit) -> bool:
+    try:
+        os.killpg(int((kit.control / "started-serial").read_text()), 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def _later_line(text: str):
+    """A message source that sends `text` once, at its first look."""
+    looks = []
+
+    def source(send, closing: bool) -> None:
+        looks.append(closing)
+        if len(looks) == 1:
+            send(text)
+    source.looks = looks
+    return source
+
+
+def test_the_input_closes_at_the_first_result_and_the_call_exits_0(kit):
+    execution, _ = _execute(kit, "converse")
+
+    assert (execution.exit_code, execution.error) == (0, None)
+    assert (_received(kit), (kit.control / "eof-serial").read_text()) == ([PROMPT], "1")
+
+
+def test_an_unacknowledged_line_closes_the_input_after_the_quiet_period(kit):
+    source = _later_line("a later line")
+    execution, elapsed = _execute(kit, "converse_ignore_later", messages=source, quiet=1.0)
+
+    assert (execution.exit_code, execution.error) == (0, None)
+    assert (_received(kit), (kit.control / "eof-serial").read_text()) == ([PROMPT, "a later line"], "1")
+    assert elapsed >= 1.0 and source.looks[-1] is True
+
+
+def test_a_line_acknowledged_by_a_later_result_closes_the_input_at_that_result(kit):
+    execution, elapsed = _execute(kit, "converse", messages=_later_line("a later line"))
+
+    assert (execution.exit_code, _received(kit)) == (0, [PROMPT, "a later line"])
+    assert (kit.control / "eof-serial").read_text() == "2" and elapsed < 10
+
+
+def test_an_undecodable_line_closes_the_input_at_once_and_the_call_ends_as_a_one_shot_call(kit):
+    execution, elapsed = _execute(kit, "converse_garbled")
+
+    assert (execution.exit_code, execution.error) == (0, None)
+    assert ((kit.control / "eof-serial").read_text(), elapsed < 10) == ("0", True)
+
+
+def test_a_process_that_ignores_end_of_input_is_ended_after_the_grace_and_the_call_fails(kit):
+    execution, elapsed = _execute(kit, "converse_ignore_eof", grace=0.5)
+
+    assert execution.exit_code != 0 and execution.error["type"] == "provider_open_input_not_exited"
+    assert (elapsed < 10, _group_gone(kit)) == (True, True)
+
+
+def test_a_process_that_exits_before_any_result_fails_and_leaves_no_writer_thread(kit):
+    execution, _ = _execute(kit, "converse_exit_early")
+
+    assert execution.exit_code == 3
+    assert not [thread for thread in threading.enumerate() if thread.name.startswith("provider-stdin-")]
+
+
+def test_the_timeout_ends_the_tree_while_the_input_is_open(kit):
+    execution, elapsed = _execute(kit, "converse_block", timeout=1)
+
+    assert (execution.exit_code, execution.error["type"]) == (124, "timeout")
+    assert (elapsed < 10, _group_gone(kit)) == (True, True)

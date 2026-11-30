@@ -858,6 +858,23 @@ class LiveOutput:
     activity: Any = None
 
 
+@dataclass(frozen=True)
+class OpenInput:
+    """A call whose standard input stays open after its prompt (design dashboard_chat I2, I3, I5).
+
+    `frame(text, uuid)` is one input line carrying `text` (the prompt first). `messages(send, closing)`, when set,
+    is the source of further messages: the writer calls it while the input is open and once more, with `closing`
+    true, before it closes the input; it calls `send(text)` for each message, which writes one line and raises
+    `OSError` when it cannot. The input closes after `quiet_sec` without a stream event once a `result` was seen;
+    a process still alive `exit_grace_sec` after its input closed is ended and the call fails.
+    """
+
+    frame: Callable[[str, str], bytes]
+    messages: Optional[Callable[[Callable[[str], None], bool], None]] = None
+    quiet_sec: float = 30.0
+    exit_grace_sec: float = 10.0
+
+
 @dataclass
 class ProviderInvocation:
     """
@@ -876,6 +893,7 @@ class ProviderInvocation:
         turn_boundary_resume: Validated structural live-resume capability
         env_unset: Names removed from the child environment after every overlay
         live_output: Where the call's output also goes while it runs (None: only the result)
+        open_input: Keep standard input open after the prompt, closed by its rule (None: the one-shot prompt)
     """
     command: List[str]
     input_mode: InputMode
@@ -897,3 +915,4 @@ class ProviderInvocation:
     inherited_fd_authority: Any = None
     env_unset: Tuple[str, ...] = ()
     live_output: Optional[LiveOutput] = None
+    open_input: Optional[OpenInput] = None
