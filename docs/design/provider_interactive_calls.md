@@ -8,10 +8,10 @@ same session, which the runtime sends after the client has finished the task tur
 mode" that the [Chat tab design](dashboard_chat.md#not-chosen) left as option (c), for a separate
 design.
 
-**Status.** `Designed` on 2026-11-30 from the owner's requests of that day. One independent
-review returned "ready after changes"; the coordinator's rulings on it, and its later ruling on
-background work, are applied here and recorded in the
-[plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). Not built.
+**Status.** `Designed` on 2026-11-30 from the owner's requests of that day. Two independent
+reviews returned "ready after changes". The coordinator's rulings on them are applied here, the
+last one replacing Claude's end rule with the process registry after a live probe. They are
+recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). Not built.
 The plan orders the prerequisites and holds the ledger, the live checks and the owner's
 decisions. Until a tranche lands, every call is headless, and an author uses
 [two-turn delivery](provider_two_turn_contract_delivery.md)
@@ -43,10 +43,13 @@ and `main` as merged on 2026-11-30. The other sources are marked:
 - *Proxy*: evidence from the agent web UI proxy, which drove the TUIs of the same three versions
   in tmux. It was removed from this repository at `8a940a1d` (read at `8a940a1d~1`).
 - *Measured*: a check run here with tmux 3.4 and no provider.
+- *Live*: L0 (the two TUIs started without a prompt) and the registry probe (two Claude task
+  turns, USD 0.012 priced), both run by the coordinator on 2026-11-30 with `claude` 2.1.333 and
+  `codex-cli` 0.172.0. Their terms and results are in the plan's
+  [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
 
-No provider CLI was launched for this design beyond `--help` and `--version`, and nothing was
-spent. What none of these sources shows is under [Not Established](#not-established), and no
-contract assumes it. How the earlier phased design and two-turn delivery led here is told in the
+The design agent launched no provider CLI beyond `--help` and `--version`. What none of these
+sources shows is under [Not Established](#not-established), and no contract assumes it. How the earlier phased design and two-turn delivery led here is told in the
 plan's [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
 
 ## The Answer In Short
@@ -56,9 +59,9 @@ plan's [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
 - In a run started with `--chat`, a `:delivery :two-turn` call bound to a supported built-in
   runs its task turn in the CLI's own TUI. The TUI runs inside a private tmux server owned by the
   attempt. A person attaches with one `tmux` command, to watch it or to type into it.
-- The runtime ends the client once the session's own store shows that the task turn has ended
-  and the session has stayed idle. While a person is attached with a read-write client, the
-  turn is held open.
+- The runtime ends the client once the task turn has an end marker in the session's transcript
+  and Claude's own process registry has read `idle` for a few seconds (for Codex, its rollout's
+  turn end). While a person is attached with a read-write client, the turn is held open.
 - It then sends the contract, and one correction if the result does not validate. Both are two-turn's
   existing headless launches that resume the same session.
 - The program, its digests, the effect, the memo and the typed result are those of the same call
@@ -114,27 +117,15 @@ an owner choice ([Owner Decisions](#owner-decisions), 1).
 - *Help*, `agy`: `-i/--prompt-interactive` reads "Run an initial prompt interactively and
   continue the session"; `--settings` takes "Settings for this session only, never saved".
 - *Store*, Claude: 20 transcripts hold a row with `entrypoint` `cli` and version 2.1.332.
-  - They hold 3,896 `system`/`turn_duration` rows. 2,224 of them carry a nonzero
-    `pendingBackgroundAgentCount`.
-  - An interrupted turn has no `turn_duration` row; the user row `[Request interrupted …` is its
-    end.
-  - Of 4,959 `queue-operation` `enqueue` rows, the first user row after 2,705 of them is a
-    `<task-notification>` row. After 1,147 it is a tool result, after 675 an `isMeta` row, after
-    345 a person's prompt, and after 79 a compact summary.
-  - Background work is recorded on the tool result row that starts it, in `toolUseResult`:
-    `backgroundTaskId` for a `Bash` call (444 starts, 408 of them from calls with
-    `run_in_background`); `status` `async_launched` with `agentId` for an `Agent` call (575);
-    `taskId` for a `Monitor` call (6).
-  - Its report is a later user row that begins `<task-notification>` and names the id in
-    `<task-id>`. Of 1,498 such rows, 1,453 name an id and 1,432 carry a `<status>` (`completed`
-    1,346, `failed` 61, `stopped` 25); a monitor's event rows carry none. A `TaskStop` call names
-    an id in `task_id` (22 calls).
-  - Of the 1,025 starts, 782 report later in the same file, 20 are stopped by `TaskStop`, and 223
-    never report there (84 agents, 134 shell commands, 5 monitors with only event rows).
+  - A turn ends with a `system`/`turn_duration` row. An interrupted turn has none; the user row
+    `[Request interrupted …` is its end.
+  - Row rules cannot tell from the transcript alone whether a session has work outstanding.
+    Turns start with an `isMeta` row and no person's prompt (1,297 cases, first review), and a
+    background report delivered during a turn arrives as `queue-operation` rows or a
+    `queued_command` attachment (second review).
+  - Within 3 seconds of an end, 34 turns started that no person started (27 within 1 second).
   - A user row that starts a turn names who started it in `turnOrigin`: `human` 2,147,
     `task_notification` 1,469, `peer` (a message from another Claude session) 362, and 13 others.
-    Tool results, compact summaries, meta rows and some prompts carry no `turnOrigin`.
-  - Transcripts hold no row that lists the running background tasks.
   - Assistant rows that share a `message.id` carry equal `message.usage` (13,815 of 13,815
     messages written as several rows), so summing per row would count a message more than once.
   - Every assistant row names `message.model` (36,955 rows).
@@ -148,7 +139,36 @@ an owner choice ([Owner Decisions](#owner-decisions), 1).
   background task was left.
 - *Store*, Claude's per-process registry: `~/.claude/sessions/<pid>.json` exists for interactive
   processes (14 files), with `pid`, `procStart`, `sessionId`, `cwd`, `kind` `interactive` and
-  `status` `busy` or `idle`.
+  `status`.
+- *Live*, L0 (no prompt, no model turn; 4 Claude and 4 Codex launches):
+  - In a never-opened git repository under the home directory, both TUIs stop at a trust dialog.
+    Claude's default choice is "No, exit"; Codex's is "Trust and continue".
+  - In a new directory outside git, including one shaped like the referee workflow's
+    (`~/Documents/ptycho-referee/<new>/reviews/r1`), and in a new subdirectory of a trusted
+    repository, neither shows a dialog and both reach their prompt.
+  - No Claude transcript for the pinned id and no new Codex rollout appeared in 12 seconds
+    without a prompt.
+  - Claude's registry file appears once the TUI is at its prompt, naming the pinned id with
+    `status` `idle`. It does not appear while the trust dialog shows. A typed `/clear` changes its
+    `sessionId`. It is removed when the client ends.
+  - `kill-pane` ended Claude within 1 to 2.5 seconds and Codex within 1 second, every time.
+    `~/.claude.json` still parsed, and `~/.codex/config.toml` was unchanged.
+  - At start the pane holds its shell and `claude`, or its shell, `node` and `codex`, all in the
+    pane's process group.
+  - Claude's status line reports a peer agent: a TUI the run starts registers for messages from
+    the owner's other Claude sessions.
+- *Live*, the registry probe (two task turns of `claude-haiku-5-5` at effort `low`):
+  - The prompt passed as the command's argument is submitted: `idle` at 2.5 seconds, `busy` at 3.
+    The pinned id names the transcript, which appeared at 4 to 4.6 seconds.
+  - Turn 1 starts a background `sleep 20` and ends. The registry reads `busy` during the turn,
+    then `shell` from the turn's `turn_duration` (7.7 s) while the command runs. It reads `busy`
+    again at 26.1 s, when the report is queued and the session starts its next turn by itself,
+    and `idle` at 28.7 s with that turn's `turn_duration`. It stayed `idle` to 75 s.
+  - Turn 2 starts a background `sleep 3` that finishes during a foreground `sleep 12`. The report
+    is enqueued at 8.6 s and removed at 18.2 s without a turn of its own. The registry reads
+    `busy` throughout, then `idle` at 19.2 s, 0.1 s before the one `turn_duration` row.
+  - Values seen: none (starting), `idle`, `busy`, `shell`. The registry was never `idle` while
+    the session had work outstanding.
 - *Store*, Codex: 8 rollouts by `codex-tui` 0.172.0.
   - They hold 25 turn ends (`task_complete` or `turn_aborted`), each closing the turn that
     `task_started` opened.
@@ -274,11 +294,11 @@ turn.
   effort come from the call's policy, as for the headless launches.
 - **Codex needs `--no-daemon`.** Without it the TUI may hand the work to a shared background
   server (*Help*). That server's processes are outside the pane's process group and lack the
-  attempt's environment, which would defeat P1 and P2. L0 checks that `--no-daemon` keeps the
-  agent and its tools inside the pane.
-- **What the interactive Codex command lacks.** `--skip-git-repo-check` is an `exec` option, and
-  what the TUI does in a directory outside git is not known (L0). The referee panel's directories
-  are outside git.
+  attempt's environment, which would defeat P1 and P2. At start, L0 saw the whole client in the
+  pane's process group; whether the agent and its tools stay there during a turn is L1-Codex's.
+- **Outside git.** `--skip-git-repo-check` is an `exec` option, but neither TUI shows a dialog in
+  a new directory outside git (*Live*, L0), so the interactive command needs no equivalent. The
+  referee panel's directories are outside git and need no trust step on this machine.
 
 ### N4. Submitting the task
 
@@ -305,70 +325,68 @@ turn.
 
 ### N5. Knowing that the task turn has ended
 
-The runtime reads the session's own store every half second. It appends only complete lines,
-from a byte cursor, so a line still being written is never parsed, and it never reads pane text.
-It locates the store from the client's environment: `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as the
-call will have them, else `~/.claude` and `~/.codex` of the client's `HOME`. Never from the
-orchestrator's own environment.
+The runtime polls every half second and never reads pane text. It finds the CLI's files from the
+client's environment: `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as the call will have them, else
+`~/.claude` and `~/.codex` of the client's `HOME`, never from the orchestrator's own environment.
+A store file is read as complete lines from a byte cursor, so a line still being written is never
+parsed.
 
-**Claude.** The file is `<config home>/projects/*/<session id>.jsonl`, with the session id pinned
-by `--session-id` (N6). The rule is inverted: a turn is open unless it is shown to have ended.
+**Claude.** The task turn has ended when all three hold:
 
-- *Ended* means that the last row of a turn kind is one of two end markers:
-  - a `system` row with subtype `turn_duration` whose `pendingBackgroundAgentCount` is absent or
-    0;
-  - a `user` row that is an interrupt marker (`[Request interrupted`).
+1. *An end marker.* The transcript of the pinned session (N6),
+   `<config home>/projects/*/<session id>.jsonl`, holds a `system`/`turn_duration` row or an
+   interrupt marker (`[Request interrupted`) after the task's prompt row. This keeps the
+   registry's `idle` before the prompt is submitted (*Live*) from counting.
+2. *The registry idle.* The registry file of the client's process, the file of
+   `<config home>/sessions/` whose `pid` is in the client's process group, names the pinned
+   session in `sessionId`, and its `status` has read `idle` for the quiet window. `busy`, `shell`,
+   any other value, and a file that is missing or unreadable while the client's process is alive,
+   keep the turn open.
+3. *No hold.* No read-write tmux client is attached (below).
 
-  And an end marker counts only when no background work started in the session lacks its report
-  (the pairing rule, under *Background work* below).
-- *Turn kinds* are rows that reopen a turn when they come after an end marker:
-  - every `user` row, meta or not, tool result or not;
-  - every `assistant` row;
-  - `queue-operation`;
-  - `system`/`scheduled_task_fire`;
-  - a `system` row with another subtype not on the allowlist below;
-  - every row of a kind not on the allowlist.
+The registry is read in the poll only, never after the client has ended, because the CLI removes
+the file then (*Live*). The transcript is read for the end marker, for the counts of N9 and for
+the copy at hang-up. It does not decide whether work is outstanding; the registry does.
 
-  So an unknown row kind keeps the turn open.
-- *Allowlist.* These kinds may follow an end without reopening it. They are every kind that came
-  between an end and the next turn-kind row in the 20 local transcripts, with their counts:
-  - `file-history-snapshot` 802, `api-request` 703, `api-request-blob` 702, `last-prompt` 321;
-  - `mode` 307, `permission-mode` 307, `atis-latch` 307, `ai-title` 304, `session-owner` 263;
-  - `data-flow-records` 163, `system`/`away_summary` 145, `system`/`local_command` 74;
-  - `artifact-autoreact-ledger` 51, `system`/`compact_boundary` 48, `frame-link` 35,
-    `cost-state` 31, `tools-used` 12;
-  - `attachment` 6, `derived-from` 6, `artifact-comment-monitor` 6, `pr-link` 5, `agent-name` 3,
-    `system`/`informational` 3, `data-flow-incomplete` 1.
+- *Why the registry.* In the probe it read `busy` during a turn, `shell` while a background
+  command ran after the turn's end marker, `busy` again while the session read the command's
+  report, and `idle` only when nothing was outstanding, also when a report arrived during the turn
+  (*Live*). Rules over transcript rows missed turns that an `isMeta` row starts and reports
+  delivered during a turn (*Store*).
+- *Background work.* So the call waits for background work the turn started. Work that never
+  ends holds the call until its timeout, and the call fails `provider_timeout` (N8). The recorded
+  headless call also went on until no background task was left (*Recorded*). Whether the
+  registry stays off `idle` while a background agent, rather than a shell, runs is L1-Claude's.
+- *A message from another Claude session* that arrives before hang-up makes the session busy, so
+  it keeps the turn open (N10).
+- *What a format change does.* A registry file that moves, a renamed `status` value or a renamed
+  end marker keeps the turn open until the timeout or a person ends it. The rule can end a turn
+  early only if the registry reads `idle` while the session still has work.
 
-  Plan task T1.0 rebuilds this list from the files on the day the reader is built, and the list
-  is a constant of the reader.
-- *What a format change does.* An unknown kind, or a known kind in a new place, keeps the turn
-  open. The call then waits for a later end marker, and without one until its timeout or until a
-  person ends the client. A format change can therefore stall a call. It can end a turn early only
-  in two ways: if it writes one of the two end markers while the turn goes on, or if it makes an
-  allowlisted kind carry a turn's work.
-- *Store* and *Proxy* evidence. The ruling that inverted the rule rests on 1,297 cases, found by
-  the review, where assistant rows followed a `turn_duration` with no non-meta user row between
-  them: turns that an `isMeta` row started, often beside `queue-operation` rows or a
-  `scheduled_task_fire` row. A message queued during a turn, which this feature invites, does
-  exactly that.
-
-**Codex.** The file is the rollout the runtime claimed (N6). A turn opens with `task_started`. It
-is *ended* when the last turn event is a `task_complete` or `turn_aborted` with that turn's
-`turn_id`. Every later `task_started`, `response_item` or `event_msg` reopens it, except the one
-kind seen after an end in the local rollouts: `thread_settings_applied` (17). An unknown line
-type keeps it open. The event extraction of `native_store._codex_events` is reused. Its strict
-`_codex_walk` is not, because it does not know `turn_aborted`.
+**Codex.** Codex has no such registry. The file is the rollout the runtime claimed (N6). A turn
+opens with `task_started`. It is *ended* when the last turn event is a `task_complete` or
+`turn_aborted` with that turn's `turn_id`, and no line has reopened it for the quiet window. Every
+later `task_started`, `response_item` or `event_msg` reopens it, except the one kind seen after an
+end in the local rollouts: `thread_settings_applied` (17). An unknown line type keeps it open. The
+event extraction of `native_store._codex_events` is reused. Its strict `_codex_walk` is not,
+because it does not know `turn_aborted`.
 
 - *Confirmed* from the 8 local rollouts: ends always close the open turn, nothing but settings
   events follows an end, and a message typed mid-turn joins the turn instead of opening a new one.
-- *Not confirmed:*
-  - what a background terminal session or a queued message does after an end;
+- *Not confirmed*, for L1-Codex:
+  - what background work, a background terminal session or a queued message does after an end;
   - whether every TUI session writes a rollout at all ([Not Established](#not-established));
   - whether queued and steered messages differ in the rollout.
 
-**Idle, and the hold.**
+**The quiet window and the hold.**
 
+- *The quiet window: 3 seconds.* With no read-write client attached, Claude's registry must read
+  `idle` for 3 seconds in a row, and a Codex end must stand for 3 seconds. In the probe the
+  registry went `idle` 0.1 s before the end marker's row, and nothing followed in 46 and 41
+  seconds (*Live*), so there the window only cost 3 seconds. It is kept for a turn that the
+  session starts at once after going idle, which a half-second poll can see as a short `idle`. In
+  the local transcripts, 34 turns that no person started began within 3 seconds of an end, 27 of
+  them within 1 second (*Store*). L1-Claude observes the gap between `idle` and any later status.
 - *The hold.* While a read-write tmux client is attached to the pane, the turn is not ended,
   whatever the store shows. The runtime asks tmux, which is tmux state and not pane text:
   `tmux -S <socket> list-clients -t <session> -F '#{client_readonly}'` holds when any line is
@@ -380,64 +398,20 @@ type keeps it open. The event extraction of `native_store._codex_events` is reus
   tab's state line and `activity.txt` say the call is held by an attached terminal.
   - Of 8,075 local prompts that followed an end, 872 came within 3 seconds of it and 4,418 within
     60 seconds (the review's count). A person needs the hold, not a longer window.
-- *The quiet window, for the unattended case.* With no read-write client attached, the end must
-  hold for 3 seconds with no new non-allowlisted line.
-  - With the pairing rule in, 22 turns that no person started reopened after an end in the local
-    transcripts: 1 within a second, none between 1 and 13 seconds, 6 between 13 and 60 seconds,
-    and 15 later. The window catches the first.
-  - What the window must be is [not established](#not-established).
-
-**Background work.** A turn can start work that goes on after its `turn_duration`: a shell
-command run in the background, an agent launched asynchronously, or a monitor.
-`pendingBackgroundAgentCount` counts agents only. When the work finishes, the CLI enqueues a
-`<task-notification>` row and the session starts a turn by itself to read it. The recorded
-headless `claude -p` run waited for such work (*Recorded*), so an interactive call waits too.
-
-- *The pairing rule.* An end marker counts only when every background start before it has its
-  report before it. A start is a tool result row whose `toolUseResult` carries `backgroundTaskId`
-  (`Bash`), `status` `async_launched` with `agentId` (`Agent`), or `taskId` (`Monitor`). Its report
-  is a later `<task-notification>` row that names the id in `<task-id>` and carries a `<status>`,
-  or a `TaskStop` call that names it. A notification without `<status>`, such as a monitor's event,
-  is not a report. All of it is read from the store, never from the screen. If a CLI update
-  changes these shapes, a start the reader does not know lets an end count too early, and a
-  report it does not know holds the turn until the timeout.
-- *What the rule leaves.* **An interactive call can still end its task turn before the session
-  goes on by itself.** The design agent ran the plan's replay procedure (T1.0) over the 1,683 end
-  markers of the 20 local transcripts. After 516 of them the session went on 3 seconds or more
-  later with no person's prompt or slash command. With the pairing rule, that happened after 21:
-  - 16 times a message arrived from another Claude session (`turnOrigin` `peer`);
-  - 4 times the context was compacted (a compact summary that no slash command started);
-  - once background work reported again, after the rule had already seen it report or stop.
-
-  Only the last was the turn's own work. So in these files the rule ends a turn before its
-  background work reports once in 1,683 ends; without the rule it did so 273 times. The messages
-  and compactions are not work the turn started, and a call that has ended does not take them.
-  T1.0 names these three kinds and their counts, and fails on any other.
-- *What the rule costs.* An end marker with work outstanding is no end, and the call waits. In the
-  files, 1,535 of the 1,683 end markers had work outstanding.
-  - At 46 the work reported later, 41 of them 60 seconds or more after the end marker.
-  - At 1,489 it never reported in the file: 223 of the 1,025 starts never report there.
-  - The files mix processes (27 version changes inside them, and resumed sessions), so they cannot
-    say how much of that work was still running and how much ended with its process unreported.
-    Cutting them at each version change does not settle it, because 6 reports then arrive for
-    work started before the cut.
-
-  In a call, a turn whose background work never reports stays open until the call's timeout and
-  fails `provider_timeout`, as a turn with an unknown row kind does. Whether a headless call waits
-  the same way for work that never reports, and whether the registry's `status` stays `busy` while
-  background work runs, are [not established](#not-established) (L1-Claude).
 
 **Start grace and early exit.**
 
 - *Start grace.* If no store file has appeared within 60 seconds of the client's start, the client
   did not take the task. For Claude that means no file for the pinned id; for Codex, no rollout to
-  claim. A dialog is the usual cause: Claude's trust dialog in a directory it has not trusted, an
-  update or login screen. The runtime ends the client (N7), checks once more that no store file
-  exists, and runs the call headless with `interactive_task_not_taken`. No work is lost and none
-  is done twice: the task was never submitted. That no store file appears before the prompt is
-  processed is checked by L0.
+  claim. A dialog is the usual cause: the trust dialog in a git repository the CLI has never
+  opened (*Live*), an update or login screen. The runtime ends the client (N7), checks once more
+  that no store file exists, and runs the call headless with `interactive_task_not_taken`. No
+  work is lost and none is done twice: the task was never submitted. L0 saw no store file appear
+  without a prompt (*Live*). Claude's registry file also appears only after any dialog, but the
+  grace keeps to the transcript, because only the transcript shows that the task was taken.
 - *The client exits.* If no store file exists at that moment, the call is likewise not taken and
-  runs headless. If a store file exists and the turn has not ended, the attempt fails with
+  runs headless. Choosing the default of Claude's trust dialog, "No, exit", ends the client this
+  way. If a store file exists and the turn has not ended, the attempt fails with
   `interactive_client_exited`, and `resume` reruns it, as two-turn D5 does for a failed launch.
   After the turn has ended, the runtime goes on to step 3.
 - *A store that cannot be read* (a line that is not JSON, a file that disappears): the attempt
@@ -458,12 +432,12 @@ here. The new rules sit beside it in `native_store.py` and reuse its JSON line p
 ### N6. The session id
 
 - **Claude.** A fresh UUID per attempt is passed as `--session-id` and written to
-  `interactive.json` before the client starts. At hang-up the runtime reads Claude's per-process
-  registry: the file of `<config home>/sessions/` whose `pid` is in the client's process group.
-  - If its `sessionId` differs from the pinned id, the client switched sessions (`/clear`,
-    `/resume`). The attempt fails with `interactive_session_switched` and does not resume the old
-    session.
-  - If no registry file is found, the check is skipped, and the record says so.
+  `interactive.json` before the client starts; it names the transcript (*Live*). The poll of N5
+  reads the registry's `sessionId` and keeps the last value it saw. The registry is not read
+  after the client has ended, because the file is removed then.
+  - If that value differs from the pinned id, the client switched sessions (`/clear`, `/resume`).
+    Once no read-write client is attached, the runtime ends the client, fails the attempt with
+    `interactive_session_switched`, and does not resume the old session.
 - **Codex.** The runtime claims the rollout that appeared under `sessions/` after the client
   started and meets two conditions:
   - its `session_meta.cwd` is the launch directory;
@@ -501,8 +475,8 @@ The adapter gains two things:
 - `hang_up(handle, grace, deadline)`.
 
 Phased delivery's paths do not change. The typed close command (`/exit`) is not used, because it
-would need a key grammar. L0 checks that each CLI exits on SIGHUP and leaves its store and its
-config file intact.
+would need a key grammar. In L0 `kill-pane` ended both CLIs within 2.5 seconds and left their
+config files intact (*Live*).
 
 ### N8. Timeout and deadline
 
@@ -522,7 +496,7 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 | --- | --- | --- |
 | `interactive.json` | Created exclusively before the client starts | `{"schema_version": "interactive_task_turn.v1", "cli", "reservation"}`: the adapter's reservation, as `phased-attempt.json` holds it. For Claude, also `"session_id"` |
 | `session.jsonl` | Created exclusively, mode 0600, when the client has ended | A byte copy of the session's store file (Claude transcript, Codex rollout) as it stood at hang-up. It is unmasked provider content, as `stdout.txt` is, and is labelled so wherever it is linked |
-| `interactive-turn.json` | Created exclusively when the client has ended | The session id; how the turn ended (`idle`, `timeout`, `signal`, `client_exited`, `not_taken`, `session_switched`); `typed`, the number of lines a person submitted; `models`, the models the assistant rows name (Claude `message.model`, Codex `turn_context`); whether the registry check of N6 ran |
+| `interactive-turn.json` | Created exclusively when the client has ended | The session id; how the turn ended (`idle`, `timeout`, `signal`, `client_exited`, `not_taken`, `session_switched`); `typed`, the number of lines a person submitted; `peer`, the number of messages from other Claude sessions; `models`, the models the assistant rows name (Claude `message.model`, Codex `turn_context`); for Claude, the last registry `sessionId` and `status` the poll saw |
 | `activity.txt` | Appended | At start, one line with the attach command. Then one line when the turn ends, one when a hold starts, and, with tranche T4, one `Operator (terminal): <text>` line per typed line, written by the end rule's poller. The contract launches then append their readable streams, as for two-turn |
 | `stdout.txt`, `stderr.txt` | Appended by the contract launches | The client has no pipe |
 | `usage.json` | As two-turn D6 | N12 |
@@ -532,7 +506,8 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   attempt, not authority: the agent can write them, as it can write `phased-attempt.json`.
 - *Lines a person submitted* (`typed`) count only rows after `T1`, and exclude:
   - Claude submitted `user` rows that are `isMeta`, `isSidechain` or `isCompactSummary`, tool
-    results, interrupt markers or `<task-notification>` rows;
+    results, interrupt markers or `<task-notification>` rows, and rows with `turnOrigin` `peer`,
+    which `peer` counts instead;
   - Codex `UserMessage` items other than the first.
 - The pane is the task turn's live view. `activity.txt` does not render the store's assistant text
   live. That differs from V3 for the task turn of an interactive call only, and `session.jsonl`
@@ -562,6 +537,12 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - `interactive-turn.json` counts the typed lines, and `report` prints
     `typed in the terminal: <n> (attempt <k>)` for the row.
   - Quitting the client (Ctrl-C twice, `/exit`) before the turn has ended fails the attempt (N5).
+- **Messages from other Claude sessions.** Any Claude session of the owner on the machine can
+  send the call's agent a message: L0 saw the TUI register as a peer, and no documented flag turns
+  this off. The agent runs with permission checks bypassed, so such a message can make it do
+  anything a typed one can. A message that arrives before hang-up keeps the turn open while the
+  session handles it (N5). `interactive-turn.json` counts these rows as `peer`, apart from
+  `typed`.
 - **Changing the model or the session.**
   - A person at the pane can change the model or effort (`/model`). The commit is still accepted.
     `usage.json` reports the requested model, from the policy and the contract launches.
@@ -613,8 +594,10 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   map of four referees has four terminals. Admission is two-turn's, which admits parallel calls.
   Codex claims are serialized (N6).
 - **`:workspace` outside the run workspace.** The client runs in the launch directory. Claude's
-  transcript lands in the project directory derived from it and is found by id. A directory the
-  CLI has not trusted shows a dialog, which the start grace turns into a headless run (N5).
+  transcript lands in the project directory derived from it and is found by id. A git repository
+  the CLI has never opened shows a trust dialog, which the start grace turns into a headless run
+  (N5). A new directory outside git, or a new subdirectory of a trusted repository, shows none
+  (*Live*).
 - **Environment and secrets.**
   - The client gets the environment its headless launch would get: the run's environment, the
     result locator, the site key and the workspace root.
@@ -661,9 +644,9 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 | Interactive command with model, effort, directory and permissions | Missing (N3) | Partly: the `codex` built-in declares one without `--no-daemon`; missing for the unrestricted templates | Missing (help gives `-i` and `--settings`) |
 | Environment: `env_unset`, Claude Code session names | Missing (N11) | Missing | Missing; matters most here |
 | Submitting the task | Missing: initial prompt `[prompt]` (*Help*) | Declared as `${PROMPT}` (`codex` built-in) | Missing: `-i` (*Help*) |
-| End of the task turn | Missing: inverted store rule with allowlist and the pairing of background work (N5) | Missing: rollout rule (N5) | Missing; no trusted signal (N5) |
+| End of the task turn | Missing: end marker plus registry `idle` (N5); the registry's statuses observed live | Missing: rollout rule (N5) | Missing; no trusted signal (N5) |
 | Hold while a read-write client is attached | Missing (N5; tmux `list-clients`) | Same | n/a |
-| Session id | Missing: `--session-id` pin and registry check (N6) | Missing: claim from the rollout (N6) | Missing; undocumented |
+| Session id | Missing: `--session-id` pin, which names the transcript live, and the registry check (N6) | Missing: claim from the rollout (N6) | Missing; undocumented |
 | Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session is not established (L1) | Built, probed; same open point | Built, probed |
 | Contract typed into the client instead | Missing: submit keys undeclared; the proxy's paste and one Enter worked | Declared `ENTER ENTER`, never run live; the proxy's single Enter worked | Missing |
 | Reading the result | Built (`provider_result`) | Built | Built |
@@ -680,28 +663,25 @@ Compared with headless two-turn, the owner should weigh, per workflow:
   - A TUI session is not the print-mode session. Its system prompt, its handling of hooks and
     background tasks, and a person's typing all change what the model does, and a typed message
     changes the result by design.
-  - The task turn waits for background work it started, as a headless process does (N5). It can
-    still be ended before the session goes on by itself. In the local transcripts that happened
-    after 21 of 1,683 end markers with the rule, and after 516 without it. Of the 21, one was the
-    turn's own background work reporting after the end; the other 20 were messages from another
-    session and compactions.
-  - Background work that never reports holds the call until its timeout, and the call fails.
+  - The task turn waits for background work it started, as the recorded headless call did (N5).
+    Work that never ends holds the call until its timeout, and the call fails.
+  - Any Claude session of the owner can message the call's agent, which runs with permission
+    checks bypassed (N10).
   - Results of interactive runs are not comparable with headless ones, so experiments never use
     interactive mode.
 - **Speed.** A TUI takes longer to start than `-p`. The end of the turn is seen up to half a second
   late, plus the 3-second window, and the contract launch then starts a new process and re-reads
   the session, mostly from cache, as in two-turn. Each call costs a few seconds more. A dialog
   costs up to 60 seconds before the headless run. A person attached read-write holds the call
-  until they detach. A turn that leaves background work running waits for its report: in the
-  local transcripts, 41 of 46 such reports came 60 seconds or more after the end marker.
+  until they detach. A turn that leaves background work running waits for it.
 - **Metering.** `complete: false` until L2. A run with an interactive attempt cannot be resumed
   under a cap, and under a cap interactive mode is off (N12). If L2 fails, usage rests on the
   store's figures, which miss requests the transcript does not record. That undercounts, the
   unsafe direction under a cap.
 - **New failure modes.**
-  - It depends on undocumented session-file formats, which the CLIs change without notice. A
-    change fails closed (`interactive_store_unreadable`) or keeps the turn open until the timeout
-    or a person (N5).
+  - It depends on undocumented session files and Claude's undocumented process registry, which
+    the CLIs change without notice. A change fails closed (`interactive_store_unreadable`) or
+    keeps the turn open until the timeout or a person (N5).
   - Startup dialogs and login or update screens wait for a person instead of failing at once; the
     start grace bounds this.
   - An operator can end the client by mistake, or switch its session.
@@ -750,9 +730,9 @@ Compared with headless two-turn, the owner should weigh, per workflow:
 - A provider attempt can hold a tmux server, a TUI and later processes. A stall signal (run
   visibility's L1 and L2) would have to read the store's mtime during the task turn, which has no
   `stdout.txt`.
-- The end rules, the allowlist and the claim depend on each CLI's files, and Claude Code updates
-  itself. Each CLI update can need the replay of T1.0 run again. Stand-in fixtures pin today's
-  shapes and do not catch a vendor change.
+- The end rules and the claim depend on each CLI's files and on Claude's process registry, and
+  Claude Code updates itself (2.1.332 to 2.1.333 during this design). Stand-in fixtures pin
+  today's shapes and do not catch a vendor change; a change shows as a call held to its timeout.
 - Codex calls its rollouts legacy (`codex migrate-rollouts --help`), and a
   `thread_history_1.sqlite` exists beside them. If the TUI moves its sessions there, the Codex
   rule, the claim and the copy of N9 must move too.
@@ -767,46 +747,29 @@ Compared with headless two-turn, the owner should weigh, per workflow:
 ## Not Established
 
 Each item names the live check of the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks)
-that settles it. None is approved.
+that settles it. L0 and the registry probe have run (*Live*). L1-Claude and L1-Codex are approved
+at their caps and have not run.
 
-- **Startup behavior of each TUI** (L0, no prompt and so no model turn):
-  - what it shows at start in a new directory, in one outside git, and in a new subdirectory of a
-    directory it already trusts (trust, update prompts);
-  - that no store file appears before a prompt is processed;
-  - whether `--no-daemon` keeps Codex's agent inside the pane's process group.
-- **SIGHUP and `/clear`** (L0):
-  - that each CLI exits on SIGHUP and leaves its store and config file valid (for Claude,
-    `~/.claude.json`, which the owner's own sessions share);
-  - that `/clear` typed into a client changes its registry file's `sessionId`.
-- **The initial prompt and the pinned id** (L1): that the prompt argument is submitted as the first
-  turn, and that `--session-id` names the transcript file in an interactive launch.
-- **The end rules on live turns** (L1), including four cases:
-  - a message typed mid-turn by `tmux send-keys`;
-  - a message queued mid-turn and followed by a tool call of 5 seconds or more;
+- **The Claude rule in the cases the probe did not show** (L1-Claude):
+  - whether the registry stays off `idle` while a background agent, rather than a shell, runs
+    after an end marker;
+  - a message a person queues mid-turn, followed by a silent tool call of 5 seconds or more;
   - an Esc interrupt followed by typing;
-  - a turn that ends with a background agent pending.
-- **Background work in a live call** (L1-Claude, N5):
-  - that the pairing rule waits for a background shell command's report and for the agent's turn
-    after it;
-  - whether the registry's `status` stays `busy` while background work runs after an end marker;
-  - what a headless `claude -p` does with background work that never reports. Only the opposite
-    case is recorded.
-- **The unattended quiet window with the pairing rule in** (L1-Claude records every gap between
-  an end marker and the next turn row). It must cover the rows a session writes at once after an
-  end, and nothing longer is useful. In the local transcripts, with the rule in, the 22 turns
-  that no person started after an end came 0.1 s, 13.8 s, 16.4 s, 27.7 s, 31.3 s, 36.6 s and
-  52.6 s after it, and 15 later (median 264 s, longest about 4.6 days). So 3 s catches the one
-  quick reopening, and no window shorter than 13.8 s catches more. The later ones were messages
-  from another session, compactions and one repeated report, which a window of seconds does not
-  reach. Whether a live session writes a turn row between 3 and 13 seconds after an end, which
-  the files do not show, is open.
+  - a compaction, if one can be provoked cheaply.
+- **The quiet window** (L1-Claude): the gap between `idle` and any later status, in each case.
+- **Peers** (L1-Claude, during its contract launches): whether a headless `claude -p` call also
+  registers as a peer that other sessions can message.
 - **Headless resume of a TUI-made session** (L1): that `claude -p --resume` and `codex exec resume`
   continue a session made in a TUI and keep its context.
 - **Metering of the task turn** (L2, inside the L1 calls): whether the resumed launch's reported
   usage includes the interactive turn, compared with `session.jsonl`.
-- **Where Codex's TUI writes** (L1-Codex): whether it writes a rollout or only its thread-history
-  database, and whether a rollout's first `UserMessage` follows the injected messages as in the
-  local files.
+- **Codex** (L1-Codex):
+  - whether the TUI writes a rollout or only its thread-history database, and whether a
+    rollout's first `UserMessage` follows the injected messages as in the local files;
+  - whether `--no-daemon` keeps the agent and its tools in the pane's process group during a turn;
+  - what background work does to the rollout rule after an end.
+- **Background work that never ends in a headless call.** The recorded headless run shows only
+  work that ended. The interactive call holds such a turn until its timeout. No check is planned.
 - **`agy`** (L3, only if the owner selects tranche T5): whether `-i` takes the initial prompt,
   whether the SQLite store's markers hold on 1.5.20, and whether a vendor hook exists.
 - **Cleanup with a client attached.** Whether a tmux client attached read-write leaves the
@@ -837,8 +800,8 @@ The review agreed with recommendations 1 to 7.
    `dashboard --terminal`). *Recommended: yes, after T1 and L1.* It is what the first Chat request
    asked for.
 7. **Interactive mode under a spend cap.** *Recommended: off until L2 (N12).*
-8. **The live checks.** L0 first; L1 after T1.0's replay passes: no false ends other than those N5
-   names and counts.
+8. **The live checks.** L0 and the registry probe have run. L1-Claude runs on the commit that
+   completes T1's reader and task turn, then L1-Codex on T3's.
 
 ## Spec Impact
 
@@ -847,7 +810,7 @@ In the change that lands each tranche:
 - [Providers](../../specs/providers.md): a subsection of two-turn contract delivery, "interactive
   task turn", covering:
   - when it applies, the console line and the command table;
-  - the end rules, the allowlist, the hold, the start grace, and the reasons a call runs headless;
+  - the end rules, the registry, the hold, the start grace, and the reasons a call runs headless;
   - hang-up, deadline, records and usage.
 
   The open-input section's sentence that two-turn calls ignore `--chat` changes.
@@ -860,20 +823,18 @@ In the change that lands each tranche:
 - [State](../../specs/state.md#attempt-directories): `interactive.json`, `session.jsonl` and
   `interactive-turn.json`.
 - [Security](../../specs/security.md): the private server, the environment rule, the task text in
-  the process list and `session.jsonl`.
+  the process list, `session.jsonl`, and that any Claude session of the owner on the machine can
+  message the call's agent, which runs with permission checks bypassed.
 - Elsewhere: the capability matrix row, the drafting guide's two-turn recipe (a pointer and the
   advice to set `:timeout-sec`), and the monitoring guide's attach lines.
 
 ## Evidence Required Before Promotion
 
-- **T1.0's replay** over the local transcripts: no false ends other than those N5 names and counts,
-  counts only, with its result in the plan's ledger.
 - **Stand-in TUIs in real tmux**, through `python -m orchestrator run --chat` on a closed `PATH`,
   covering:
-  - each end rule and its negative, including a turn an `isMeta` row starts with 5 seconds or more
-    of silence;
-  - background work that reports after an end marker, and work that never reports;
-  - the allowlist and an unknown kind;
+  - each end rule and its negative: the registry's `idle`, `busy`, `shell`, `busy`, `idle` as the
+    real client moved through them, an unknown status, and a missing registry file;
+  - background work that reports after the end marker, during the turn, and never;
   - the hold and its release;
   - the start grace and its headless run, and a client that exits with or without a store file;
   - a torn store line, typing through `tmux send-keys`, and a session switch;
@@ -881,5 +842,5 @@ In the change that lands each tranche:
   - a parallel map with and without `:workspace`, and a Codex ambiguity;
   - the committed value, the program digest and `prompt.txt` equal to the headless run's;
   - `complete: false` and the cap's refusal on resume.
-- **L0, then L1 per CLI**, before the capability matrix calls a CLI's row run against the real
-  CLI.
+- **L1 per CLI**, before the capability matrix calls a CLI's row run against the real CLI. L0 and
+  the registry probe have run.
