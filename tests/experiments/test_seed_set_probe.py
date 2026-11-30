@@ -13,13 +13,19 @@ import pytest
 from experiments.compare.repos import load
 from experiments.seed_set import host, ladder, layout, probing, rules, spend, study, units
 from tests.experiments.seed_set_offline_support import (
-    committed_runtime, manifest_rows, stand_in_login, write_frozen_criterion,
+    committed_runtime, first_study, manifest_rows, stand_in_login, write_frozen_criterion,
 )
 
 H, S = spend.HAIKU, spend.SONNET
 P = (1000.0, 0.01)  # a priced ceiling and per-call worst case no test here reaches
 ROOT = Path(__file__).resolve().parents[2]
 SIZES = {"T0": 8, "T1": 12, "T2": 12, "T3": 12, "T4": 12, "T5": 8}
+
+
+@pytest.fixture(autouse=True)
+def first_study_config(monkeypatch):
+    """The ladder probe runs only under the first study's configuration: the first study's caps and plan (`first_study`)."""
+    first_study(monkeypatch)
 
 
 @pytest.fixture

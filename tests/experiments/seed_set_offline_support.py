@@ -45,7 +45,7 @@ USAGE = {"inputTokens": 1000, "outputTokens": 2000, "cacheReadInputTokens": 5000
 REPORTED_USD = 0.001
 # criterion.json's spend terms for tests (rulings R4, R5; review3 X3: the largest ordinary-rate call each per-call
 # worst case must cover at the table's highest tier); a test that launches the stand-in names its own CLI pin
-SPEND_TERMS = {"ceiling_usd": {"smoke": 20.0, "redraw": 40.0, "calibration": 100.0},
+SPEND_TERMS = {"ceiling_usd": {"smoke": 20.0, "redraw": 40.0, "calibration": 100.0, "arm_probe": 40.0},
                "per_call_usd": {"claude-haiku-5-5": 0.25, "claude-sonnet-5-5": 1.0, "gpt-6-luna": 0.5},
                "largest_call_usd": {"claude-haiku-5-5": 0.01, "claude-sonnet-5-5": 0.1, "gpt-6-luna": 0.016},
                "cli": {"path": "/stand-in/bin/claude", "version": VERSION}}  # a single pin: the Claude CLI's
@@ -55,6 +55,26 @@ CODEX_VERSION = "codex-cli 0.171.0-stand-in"
 CODEX_USAGE = {"input_tokens": 200_000, "cached_input_tokens": 100_000, "cache_write_input_tokens": 0,
                "output_tokens": 10_000}
 CODEX_USD = 0.016
+
+
+def first_study(monkeypatch):
+    """The first study's caps and plan, as its frozen runtime holds them (`/home/ollie/seedset-rt`), for the tests of
+    the code only it ran: the ladder probe (`redraw`), the Luna smoke and its calibration's one Sonnet run per task.
+    The second study's kit refuses both tranches and holds no arm probe in this configuration, so the smoke needs
+    no probe (`rules.require_order`)."""
+    from experiments.seed_set import layout, spend, study
+    H, S = spend.HAIKU, spend.SONNET
+    monkeypatch.setattr(spend, "CAPS", {
+        "smoke": {"candidate": {H: 10, S: 1}, "judge": {H: 1, S: 1}},
+        "calibration": {"candidate": {H: 100, S: 20}, "judge": {H: 30, S: 30}},
+        "redraw": {"candidate": {H: 40, S: 0}, "judge": {H: 0, S: 0}},
+        "luna_smoke": {"candidate": {spend.LUNA: 4}, "judge": {H: 1}}})
+    monkeypatch.setitem(layout.PLANNED, "calibration", {"direct": 4, "direct_sonnet": 1})
+    monkeypatch.setattr(layout, "STUDY_TRANCHES", ("smoke", "calibration", "redraw"))
+    pooled = ("smoke", "calibration", "redraw")
+    monkeypatch.setattr(study, "CALIBRATION_POOLED", pooled)
+    monkeypatch.setitem(study.POOLED, "first", pooled)
+    monkeypatch.setitem(study.POOLED, "retest", pooled)
 
 
 def stand_in_login(config, expires_in_sec=30 * 86400):

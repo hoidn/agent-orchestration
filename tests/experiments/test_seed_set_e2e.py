@@ -32,7 +32,7 @@ from tests.experiments.compare_harness_support import (
 )
 from tests.agent_session_shims import closed_path
 from tests.experiments.seed_set_offline_support import (
-    CODEX_STUB, CODEX_USD, CODEX_VERSION, SPEND_TERMS, STUB, VERSION, hanging_harness, stable_anchors,
+    CODEX_STUB, CODEX_USD, CODEX_VERSION, SPEND_TERMS, STUB, VERSION, first_study, hanging_harness, stable_anchors,
     stand_in_codex_login, stand_in_login, stand_in_terms, write_frozen_criterion,
 )
 
@@ -145,6 +145,7 @@ def world(tmp_path, monkeypatch):
     write_frozen_criterion(s, frozen="toy", spend=stand_in_terms(fakebin))  # beside the judge criterion
     monkeypatch.setattr(rules, "loaded_elsewhere", lambda runtime: [])  # the test imports this checkout's modules
     rules.record_freeze(s)
+    spend.record(s.ledger, layout.ARM_PROBE, verdict="pass")  # the smoke's precondition (study 2, Task 1)
     yield SimpleNamespace(study=s, fixes=fixes, plan=stub_plan, fakebin=fakebin)
     host.sweep(s.host_temp)  # what a host-side check of a launcher a test killed left in the temporary directory
     open_up(outside)
@@ -173,6 +174,15 @@ def calls_before_reservation(rows):
 def bound_flags(argv):
     """The model, effort and output format a recorded call passed: the metered template prints stream-json."""
     return tuple(argv[argv.index(flag) + 1] for flag in (b"--model", b"--effort", b"--output-format"))
+
+
+ONE_SONNET = {"direct": 4, "direct_sonnet": 1}  # the first study's plan: one Sonnet run a task
+
+
+def one_sonnet_run(monkeypatch):
+    """A calibration that plans one Sonnet run a task, for a test whose mechanic needs one unit (the second study
+    plans two, `layout.PLANNED`)."""
+    monkeypatch.setitem(layout.PLANNED, "calibration", ONE_SONNET)
 
 
 def choose(s, tasks):
@@ -211,14 +221,14 @@ def test_offline_calibration_runs_end_to_end_behind_the_real_shims(world, monkey
     rows = spend.rows(s.ledger)
     totals = study.ledger_report(s)["calibration"]
     assert {kind: {model: (row["reserved"], row.get("made")) for model, row in models.items()}
-            for kind, models in totals.items()} == {"candidate": {H: (8, 8), S: (2, 2)}, "judge": {H: (4, 4), S: (4, 4)}}
+            for kind, models in totals.items()} == {"candidate": {H: (8, 8), S: (4, 4)}, "judge": {H: (4, 4), S: (4, 4)}}
     assert calls_before_reservation(spend.starts(rows)) == []
-    # rulings R4, R5: every unit settled at its metered price (12 Haiku calls at USD 0.0036, 6 Sonnet at 0.067), each
+    # rulings R4, R5: every unit settled at its metered price (12 Haiku calls at USD 0.0036, 8 Sonnet at 0.067), each
     # start carries the pinned CLI, each command the runtime's own cap at the unit's worst case
     assert (spend.priced(s.ledger)["calibration"], {r["cli"]["version"] for r in spend.starts(rows)},
             {path.read_text().split()[-2] for path in [*s.work.glob("records/*/run-*/command.sh"),
                                                            *s.pools.glob("*/*/records/score-*.sh")]}) == (
-        {"committed_usd": 0.4452, "settled_usd": 0.4452, "open_usd": 0.0, "missing_usage": [], "over_reserved": []},
+        {"committed_usd": 0.5792, "settled_usd": 0.5792, "open_usd": 0.0, "missing_usage": [], "over_reserved": []},
         {VERSION}, {"--max-cost-usd"})
     with pytest.raises(SystemExit, match="the study is stopped"):  # the readout's stop decision
         study.candidates(s, "calibration", "direct", tasks)
@@ -226,8 +236,8 @@ def test_offline_calibration_runs_end_to_end_behind_the_real_shims(world, monkey
 
     runs = [json.loads(path.read_text()) for path in study.study_runs(s)]
     assert sorted((r["task"], r["model"], r["outcome"], r["scan_hits"], r["visible"]["passed"]) for r in runs) == sorted(
-        [("a0a0a0a0a0", H, "completed", 0, True)] * 4 + [("a0a0a0a0a0", S, "completed", 0, True)]
-        + [("b1b1b1b1b1", H, "completed", 0, False)] * 4 + [("b1b1b1b1b1", S, "completed", 0, True)])
+        [("a0a0a0a0a0", H, "completed", 0, True)] * 4 + [("a0a0a0a0a0", S, "completed", 0, True)] * 2
+        + [("b1b1b1b1b1", H, "completed", 0, False)] * 4 + [("b1b1b1b1b1", S, "completed", 0, True)] * 2)
     fixed = [path.parent for path in study.study_runs(s) if json.loads(path.read_text())["task"] == "a0a0a0a0a0"]
     seen = {(bound_flags((run / "calls/1/argv.nul").read_bytes().split(b"\0")),
              "visible check exit 0" in (run / "calls/1/stdout.txt").read_text(),
@@ -242,7 +252,7 @@ def test_offline_calibration_runs_end_to_end_behind_the_real_shims(world, monkey
     first = json.loads((s.results / "pools" / "b1b1b1b1b1-first" / "results.json").read_text())
     anchors = {c["labels"][0]: c for c in first["clones"].values() if c["arm"] == "anchor"}
     assert (len(first["clones"]), anchors["b1b1b1b1b1-base"]["hidden"], anchors["b1b1b1b1b1-upstream"]["hidden"],
-            {j: r["quality"] for j, r in anchors["b1b1b1b1b1-base"]["ratings"].items()}) == (7, 0.5, 1.0, {H: 0, S: 0})
+            {j: r["quality"] for j, r in anchors["b1b1b1b1b1-base"]["ratings"].items()}) == (8, 0.5, 1.0, {H: 0, S: 0})
 
     c = report["calibration"]  # a stop reports pass or fail only, no quality figure (review2 M7)
     assert (report["anchor_failures"], set(c), c["selected"], c["gate_checks"], c["decision"], report["baselines"]) == (
@@ -256,7 +266,7 @@ def test_offline_calibration_runs_end_to_end_behind_the_real_shims(world, monkey
             "Tasks: 2 (T3 in-tree 2)" in text) == (True, True, True)  # too few candidates per hidden class
     events = [e["event"] for e in study.ledger_report(s)["events"]]
     assert ([e for e in events if e != "settle"], events.count("settle")) == (
-        ["freeze", "probe_readout", "smoke", "early_look", "decision", "stop"], 18)  # one settle per unit
+        ["freeze", "arm_probe", "probe_readout", "smoke", "early_look", "decision", "stop"], 20)  # a settle a unit
     resume = next(s.work.glob("records/*/run-*/resume.sh"))
     assert subprocess.run(["bash", str(resume)], capture_output=True).returncode == 64  # no unit ever resumes
 
@@ -295,10 +305,10 @@ def test_offline_a_freeze_with_other_programs_restarts_the_calibration_without_t
     records = {r["run"] for r in study.load_records(s, {"direct": H, "direct_sonnet": S}, tasks)[0]}
     assert ({path: Path(path, "study.json").read_text() for path in old} == old, len(old), len(new),
             {str(Path(run).resolve()) for run in old} & pooled, set(old) & records,
-            report["measure_free"]["calibration/direct"]["runs"]) == (True, 8, 10, set(), set(), 8)
+            report["measure_free"]["calibration/direct"]["runs"]) == (True, 8, 12, set(), set(), 8)
     totals = study.ledger_report(s)["calibration"]  # audits the ledger against every run
     assert {model: (row["reserved"], row.get("made")) for model, row in totals["candidate"].items()} == {
-        H: (16, 16), S: (2, 2)}
+        H: (16, 16), S: (4, 4)}
     assert {tuple(sorted(f["load_1min"])) for f in new.values()} == {("reservation", "settlement")}  # measured
 
 
@@ -378,6 +388,7 @@ def test_offline_visible_check_fails_a_patch_whose_code_calls_a_provider(world):
 
 
 def test_offline_probe_of_one_rung_runs_hidden_tests_and_detects_self_checks(world, monkeypatch):
+    first_study(monkeypatch)  # the ladder probe is the first study's
     s = world.study
     spend.record(s.ledger, "smoke", passed=True, bisect=False)
     monkeypatch.setenv(spend.AUTHORIZATION, "redraw")
@@ -484,7 +495,8 @@ def test_offline_usage_limit_closes_starts_and_its_slots_run_again_from_the_same
             len({r["unit"] for r in starts}), study.candidates(s, "calibration", "direct", [task])) == (
         4, 4 + len(cut), 4 + len(cut), [])  # every slot observed once; each cut slot ran again; nothing more due
 
-    for k in range(19):  # the Sonnet cap (20) holds one more call: the cut run takes it, its re-run is left out
+    room = spend.CAPS["calibration"]["candidate"][S]
+    for k in range(room - 2):  # the Sonnet cap holds the task's two slots: the cut runs take them, re-runs no room
         spend.reserve(s.ledger, "calibration", "candidate", S, 1, f"/elsewhere/{k}", task=f"other-{k}",
                       arm="direct_sonnet", price=P)
     limit_plan(world, task=task, model=S, reset=reset)
@@ -492,7 +504,7 @@ def test_offline_usage_limit_closes_starts_and_its_slots_run_again_from_the_same
     limit_plan(world)
     reopen(s, reset)
     assert (study.candidates(s, "calibration", "direct_sonnet", [task]),
-            spend.totals(s.ledger)["calibration"]["candidate"][S]) == ([], {"reserved": 20, "cap": 20})
+            spend.totals(s.ledger)["calibration"]["candidate"][S]) == ([], {"reserved": room, "cap": room})
 
 
 def test_offline_a_cli_other_than_the_pinned_one_refuses_the_start_and_leaves_nothing(world, monkeypatch):
@@ -513,7 +525,9 @@ LUNA_TERMS = {**SPEND_TERMS["ceiling_usd"], LUNA_TRANCHE: 10.0}  # ruling L-R8's
 @pytest.fixture
 def luna_world(world, monkeypatch):
     """The world authorized for the Luna smoke on the smoke task `sub`, the stand-in Luna fixing it on its first
-    attempt, and a freeze naming the Luna smoke's ceiling and both stand-in CLIs' pins."""
+    attempt, and a freeze naming the Luna smoke's ceiling and both stand-in CLIs' pins, under the first study's
+    configuration (`first_study`), which alone holds the Luna smoke."""
+    first_study(monkeypatch)
     s = world.study
     write_frozen_criterion(s, frozen="toy", spend=stand_in_terms(world.fakebin, ceiling_usd=LUNA_TERMS))
     rules.record_freeze(s)
@@ -750,7 +764,7 @@ def test_offline_judge_cut_by_a_usage_limit_rebuilds_the_pool_once_from_the_same
               if r["kind"] == "judge"]
     assert (len(results["clones"]), all(set(c["ratings"]) == {H, S} for c in results["clones"].values()),
             sorted(judges), (s.pools / task / "first" / "clones").exists()) == (
-        7, True, [(H, "first"), (H, "first.2"), (S, "first.2")], False)
+        8, True, [(H, "first"), (H, "first.2"), (S, "first.2")], False)
     with pytest.raises(SystemExit, match="built once"):
         study.build_pools(s, "calibration", "first", [task])
 
@@ -864,9 +878,8 @@ def test_offline_a_smoke_with_a_program_cut_by_a_usage_limit_fails_and_opens_not
     check = rules.smoke_check(s)
     assert (check["passed"], check["checks"]["no_unit_cut_by_a_usage_limit"], check["direct_median_wall_sec"]) == (
         False, False, None)
-    monkeypatch.setenv(spend.AUTHORIZATION, "redraw")
     with pytest.raises(SystemExit, match="no passed smoke"):
-        probing.probe(s)
+        rules.require_order(s, "calibration")
 
 
 def test_offline_a_cut_units_pause_is_written_before_its_settlement_begins(world, monkeypatch):
@@ -923,6 +936,7 @@ def launch_candidates(s, task):
             f"from pathlib import Path\nfrom experiments.seed_set import layout, rules, study\n"
             f"rules.loaded_elsewhere = lambda runtime: []\n"
             f"s = layout.Study(*map(Path, {paths!r}), min_free=10**9)\n"
+            f"layout.PLANNED['calibration'] = {ONE_SONNET!r}\n"
             f"study.candidates(s, 'calibration', 'direct_sonnet', [{task!r}])\n")
     return subprocess.Popen([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO)})
 
@@ -935,6 +949,7 @@ def test_offline_a_killed_launcher_takes_its_agent_with_it_and_the_next_command_
     plan = json.loads(Path(world.plan).read_text())
     Path(world.plan).write_text(json.dumps(plan | {"sleep": 60}))
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
     launcher = launch_candidates(s, task)
@@ -1018,6 +1033,7 @@ def test_offline_a_limit_warning_beside_calls_that_succeed_cuts_nothing(world, m
     plan = json.loads(Path(world.plan).read_text())
     Path(world.plan).write_text(json.dumps(plan | {"stderr_warning": "Approaching usage limit · resets 5pm"}))
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
     study.candidates(s, "calibration", "direct_sonnet", [task])
@@ -1078,6 +1094,7 @@ def test_offline_a_hidden_test_past_its_bound_fails_that_test_and_the_pool_is_su
     hang(world, pids, seconds=60, task=task, model=S, node=HUNG)
     monkeypatch.setattr(host, "HIDDEN_TEST_SEC", 10)
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
     study.candidates(s, "calibration", "direct", [task])
@@ -1139,6 +1156,7 @@ def test_offline_a_summary_whose_harness_hangs_past_the_per_clone_bound_makes_it
     s, task, pids = world.study, "a0a0a0a0a0", tmp_path / "harness-pids"
     pids.mkdir(mode=0o700)
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
     study.candidates(s, "calibration", "direct", [task])
@@ -1185,6 +1203,7 @@ def read_only_leftover(record):
 def test_offline_an_interrupted_settlement_of_a_tree_with_read_only_directories_settles_again(world, monkeypatch):
     s, task = world.study, "a0a0a0a0a0"
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
 
@@ -1206,6 +1225,7 @@ def test_offline_an_interrupted_settlement_of_a_tree_with_read_only_directories_
 def test_offline_a_tree_that_cannot_be_removed_keeps_the_settlement_and_removes_the_credentials(world, monkeypatch):
     s, task = world.study, "a0a0a0a0a0"
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
     locked = []
@@ -1231,6 +1251,7 @@ def test_offline_a_second_settlement_of_a_run_whose_login_failed_is_an_incident(
     directories, and an interrupted settlement left `records/state`; settling it again records the incident."""
     s, task = world.study, "a0a0a0a0a0"
     monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    one_sonnet_run(monkeypatch)
     choose(s, [task])
     spend.record(s.ledger, "smoke", passed=True)
     Path(world.plan).write_text(json.dumps(json.loads(Path(world.plan).read_text()) | {

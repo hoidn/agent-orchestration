@@ -60,7 +60,7 @@ agents' tree last, read-only directories included and no link followed; a tree i
 `tree_left`, and a settlement run again replaces the earlier copy of the run state. Candidate code runs on the host
 only behind `host.guarded`. A forbidden-model answer, three contaminated tasks or too many incidents in one of the
 study's tranches record a stop (an incident in the Luna smoke fails that smoke and stops nothing, ruling L-R9).
-The spend ledger is `~/.local/state/seed-set/spend-ledger.jsonl` whatever the paths given. Scan hits are adjudicated
+The spend ledger is `~/.local/state/seed-set-2/spend-ledger.jsonl` whatever the paths given. Scan hits are adjudicated
 by hand (`prepare.py scan --verdict`); `pool`, `summarize` and `smoke-check` refuse before writing anything (no
 incident, no smoke result) while a run or judge they read has hits and no verdict, naming each one's command, so the operator
 adjudicates and runs the step again (`pool` asks only for the tasks it would build). The smoke's scan check passes
@@ -223,21 +223,37 @@ def live_homes(study):
 
 @exclusive
 def candidates(study, tranche, arm, tasks):
-    """Launch the planned runs of `arm` not yet started on each task, four at a time (the first wave two). Refused
-    before anything is planned or reserved while the machine's load is above its cores (`units.require_quiet`)."""
+    """Launch the planned runs of `arm` not yet started on each task, two at a time; for the arm probe, the planned
+    runs of both its arms on its one task, together (`command_arms`). Refused before anything is planned or reserved
+    while the machine's load is above its cores (`units.require_quiet`)."""
     spend.authorize(tranche)
     if tranche == "redraw":
         raise SystemExit("the redraw cap serves the ladder probe only: use `probe`")
     tasks = list(dict.fromkeys(tasks))
     fixes = require_tasks(study, tranche, tasks, arm=arm)
-    if arm not in PLANNED[tranche]:
-        raise SystemExit(f"{tranche} runs {sorted(PLANNED[tranche])}, not {arm}")
+    arms = command_arms(tranche, arm, tasks)
     rules.enforce(study, tranche)
     units.require_quiet()  # once per command, before any slot is computed or reserved (ruling R19)
-    spec, entries = load_arms(study)[arm], spend.starts(spend.rows(study.ledger))
-    planned, limits = slot_limits(study, entries, tranche, arm, tasks)
-    jobs = due_jobs(study, entries, tranche, arm, spec, planned, limits)
-    return run_jobs(jobs, lambda task: one_run(study, tranche, arm, spec, task, fixes[task], limit=limits[task]))
+    specs, entries, jobs = load_arms(study), spend.starts(spend.rows(study.ledger)), []
+    for name in arms:
+        planned, limits = slot_limits(study, entries, tranche, name, tasks)
+        jobs += [(name, task, limits[task]) for task in due_jobs(study, entries, tranche, name, specs[name], planned,
+                                                                  limits)]
+    return run_jobs(jobs, lambda job: one_run(study, tranche, job[0], specs[job[0]], job[1], fixes[job[1]],
+                                              limit=job[2]))
+
+
+def command_arms(tranche, arm, tasks):
+    """The arms one `candidates` command runs: `arm`; for the arm probe both its arms on exactly one task and no
+    `arm` named, so that task's Sonnet and Haiku runs are the only two in flight and never two runs of one arm (the
+    study-2 plan, section 3: one study command holds the lock at a time, so two single-arm commands could not pair)."""
+    if tranche == layout.ARM_PROBE:
+        if arm is not None or len(tasks) != 1:
+            raise SystemExit(f"{tranche} takes one task and both arms in one command (no --arm), not {arm} on {tasks}")
+        return list(PLANNED[tranche])
+    if arm not in PLANNED[tranche]:
+        raise SystemExit(f"{tranche} runs {sorted(PLANNED[tranche])}, not {arm}")
+    return [arm]
 
 
 def slot_limits(study, entries, tranche, arm, tasks):
@@ -245,13 +261,14 @@ def slot_limits(study, entries, tranche, arm, tasks):
     of a chosen package (the same id and the same frozen programs are the same form, `layout.counted_runs`) that is
     not an incident is the first of its Haiku direct runs; a superseded start of the task and arm
     (`layout.superseded`) holds no slot, so it adds one to the planned starts; a planned slot cut by a usage limit
-    runs once more, except in the smoke (a cut fails the smoke)."""
+    runs once more, except in the smoke (a cut fails the smoke) and the arm probe (a cut voids its pair):
+    `layout.NO_RERUN`."""
     facts = {str(path.parent): load(path) for path in counted_runs(study)}
     old = start_counts(entries, tranche, arm, tasks, layout.superseded(spend.rows(study.ledger)))
     probed = [f for f in facts.values() if f["tranche"] == "redraw" and "incident" not in f and "cut" not in f]
     planned = {task: old[task] + PLANNED[tranche][arm] - (sum(f["task"] == task and f["arm"] == arm for f in probed)
                                                           if tranche == "calibration" else 0) for task in tasks}
-    limits = {task: n + (cut_reruns(entries, facts, tranche, task, arm, n) if tranche not in layout.SMOKES else 0)
+    limits = {task: n + (cut_reruns(entries, facts, tranche, task, arm, n) if tranche not in layout.NO_RERUN else 0)
               for task, n in planned.items()}
     return planned, limits
 
@@ -600,15 +617,14 @@ def pool_to_build(study, task, kind):
     return out
 
 
-CALIBRATION_POOLED = ("smoke", "calibration", "redraw")  # a probe (redraw) run of a chosen task is a calibration run
+CALIBRATION_POOLED = ("smoke", "calibration")  # no arm-probe run is pooled, recorded or counted (study 2, ruling R6)
 POOLED = {"first": CALIBRATION_POOLED, "retest": CALIBRATION_POOLED, layout.LUNA_POOL: (layout.LUNA_SMOKE,),
           layout.SEED_POOL: (layout.SEED_EVALUATION,)}  # pool kind: the tranches whose runs it takes
 
 
 def runs_to_pool(study, task, kind="first"):
     """The task's collected, scanned runs that are neither incidents nor cut by a usage limit, of the tranches the
-    pool kind takes (`POOLED`, an allowlist): the smoke's, the calibration's and the probe's for a first or retest
-    pool, the Luna smoke's alone for its pool (`layout.LUNA_POOL`), the seed evaluation's alone for a seed pool
+    pool kind takes (`POOLED`, an allowlist): the smoke's and the calibration's for a first or retest pool, the Luna smoke's alone for its pool (`layout.LUNA_POOL`), the seed evaluation's alone for a seed pool
     (`layout.SEED_POOL`); a tranche no kind names lands in no pool (hazard e of the seed evaluation apparatus plan:
     tranches kept apart)."""
     return [path.parent for path in counted_runs(study) if (facts := load(path))["task"] == task
@@ -892,12 +908,14 @@ def summarized_pool(directory, models):
 
 
 def unpooled_runs(facts, pooled, tasks, pool="first"):
-    """A record of pool kind `pool` for every run in `facts` (the calibration's, or the seed evaluation's for a
-    `seed` record) of `tasks` that no pool of that kind holds: a natural failure (a failed outcome or a timeout) or
-    an incident. A smoke run is left out, and so is a run cut by a usage limit, which is no observation (R1)."""
+    """A record of pool kind `pool` for every run in `facts` of `tasks`, of the tranches that kind takes (`POOLED`:
+    the calibration's, or the seed evaluation's for a `seed` record; never an arm-probe run), that no pool of that
+    kind holds: a natural failure (a failed outcome or a timeout) or an incident. A smoke run is left out, and so is
+    a run cut by a usage limit, which is no observation (R1)."""
     records = []
     for run, row in facts.items():
-        if run not in pooled and row["tranche"] not in layout.SMOKES and row["task"] in tasks and "cut" not in row:
+        if run not in pooled and row["tranche"] in POOLED[pool] and row["tranche"] not in layout.SMOKES \
+                and row["task"] in tasks and "cut" not in row:
             failed = "incident" not in row and (row.get("outcome") == "failed" or row.get("exit") == "timeout")
             records.append({"task": row["task"], "pool": pool, "role": "candidate", "arm": row["arm"],
                             "model": row["model"], "run": run, "patch": None, "hidden": None, "scores": {},
@@ -927,7 +945,8 @@ def write_readout(study):
     records, pools = load_records(study, models, tasks)
     runs = {str(path.parent): load(path) | {"wall_clock_sec": load(path.parent / "record.json").get(
         "wall_clock_sec")} for path in counted_runs(study)}
-    runs = {run: facts for run, facts in runs.items() if facts["task"] in tasks}  # probe runs of other tasks out
+    runs = {run: facts for run, facts in runs.items()  # arm-probe runs, and runs of other tasks, out (ruling R6)
+            if facts["task"] in tasks and facts["tranche"] in CALIBRATION_POOLED}
     report = readout.report(records, pools, tasks, retests, rungs, runs, spend.totals(study.ledger), programs,
                             rules.planned_runs(study, "calibration"))
     report["priced_usd"] = spend.priced(study.ledger)
@@ -1195,9 +1214,9 @@ def ledger_report(study):
 
 def parser():
     top = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    top.add_argument("--runtime", type=Path, default=Path("/home/ollie/seedset-rt"))
-    top.add_argument("--work", type=Path, default=Path("/home/ollie/seedset-work"))
-    top.add_argument("--pools", type=Path, default=Path("/home/ollie/seedset-pools"))
+    top.add_argument("--runtime", type=Path, default=Path("/home/ollie/seedset2-rt"))  # the second study's roots:
+    top.add_argument("--work", type=Path, default=Path("/home/ollie/seedset2-work"))  # the first study's are read
+    top.add_argument("--pools", type=Path, default=Path("/home/ollie/seedset2-pools"))  # from its frozen runtime
     top.add_argument("--results", type=Path, help="default: <runtime>/experiments/seed_set/results")
     top.add_argument("--task-list", type=Path, help="default: <runtime>/experiments/seed_set/tasks.jsonl")
     top.add_argument("--criterion", type=Path, help="default: <runtime>/experiments/seed_set/judge-calibration.json")
@@ -1207,14 +1226,14 @@ def parser():
         if name in ("candidates", "pool", "judge"):
             command.add_argument("--tranche", required=True)
         if name == "candidates":
-            command.add_argument("--arm", required=True)
+            command.add_argument("--arm", help=f"required, except for {layout.ARM_PROBE}: both its arms on one task")
         else:
             command.add_argument("--kind", choices=("first", "retest", layout.LUNA_POOL, layout.SEED_POOL),
                                  required=True, help=f"{layout.LUNA_POOL}: the Luna smoke's pool; {layout.SEED_POOL}: "
                                  "the seed evaluation's two-batch pools")
         command.add_argument("tasks", nargs="+")
     sub.add_parser("settle").add_argument("runs", nargs="+", help="records directories")
-    for name in ("probe-readout", "early-look", "readout", "seed-tasks", "ledger"):
+    for name in ("probe-readout", "early-look", "readout", "seed-tasks", "ledger", "stage-count"):
         sub.add_parser(name)
     sub.add_parser("smoke-check").add_argument("--tranche", choices=layout.SMOKES, default="smoke",
                                                help="whose smoke: the Claude smoke (default) or the Luna smoke")
@@ -1243,6 +1262,15 @@ def parser():
     transcripts.add_argument("--note", required=True)
     transcripts.add_argument("runs", nargs="*", help="records directories of runs a fault failed: incidents")
     return top
+
+
+def stage_gate(study):
+    """`stage-count`: print `rules.stage_count`; a held stage ends the command with exit 1, so the operator's script
+    stops before the next stage."""
+    count = rules.stage_count(study)
+    print(json.dumps(count))
+    if count["held"]:
+        raise SystemExit(1)
 
 
 def iso_time(text):
@@ -1277,6 +1305,7 @@ def main(argv=None):
         "record-transcripts": lambda: print(json.dumps(probing.record_transcripts(study, a.fault == "yes", a.note,
                                                                                   a.runs))),
         "early-look": lambda: print(json.dumps(rules.early_look(study), indent=2)),
+        "stage-count": lambda: stage_gate(study),
         "readout": lambda: write_readout(study),
         "seed-tasks": lambda: print(json.dumps(write_seed_tasks(study))),
         "seed-readout": lambda: seed_readout(study, a.reason),

@@ -26,10 +26,27 @@ are the only authorized spend (`AGENTS.md`, "Experiment rules"); the seed evalua
 | The anchors' stability record | `anchors.py`, `anchor_stability.json`, and the section below |
 | The seed evaluation: its task list, judge criterion, pools and report (anchor and control checks per batch, arm figures, the selection rule, `seeds.json`) | "The seed evaluation" below, the docstring of `seeds.py`, and the [seed evaluation apparatus plan](../../docs/plans/2026-11-25-seed-evaluation-apparatus-plan.md) |
 
+## The second study
+
+The kit on `main` serves the [second study](../../docs/plans/2026-11-30-seed-set-study-2-plan.md) only: its tranches
+are the arm-separation probe (`arm_probe`), the smoke and the calibration (`spend.CAPS`), in that order; the first
+study's ladder probe (`redraw`) and Luna smoke are refused. Its ledger is `~/.local/state/seed-set-2/spend-ledger.jsonl`
+and its command-line roots are `/home/ollie/seedset2-rt`, `~/seedset2-work` and `~/seedset2-pools`. The first study is
+closed: its ledger (`~/.local/state/seed-set/`), roots and results are read only from its frozen runtime
+(`/home/ollie/seedset-rt` at `8e19f8e1`), never with this kit. The pages below describe the mechanics both studies
+share, in the first study's words where they name its tranches.
+
+- `candidates --tranche arm_probe TASK` launches one probe task's Haiku and Sonnet `direct` runs together (no
+  `--arm`); one command a task, in the draw's order (`layout.drawn`: the task list's `draw` field).
+- `stage-count` is the calibration's stage rule: it prints the counted calibration runs and those that cannot be
+  rated, and exits 1 when they are 10% or more (`rules.stage_count`).
+
 ## Before a tranche's first start
 
-Each tranche (the smoke, the ladder probe, the calibration) starts only after these, in the ledger's order. The
-same steps repeat after any change to the kit's code, with `record-freeze --reason` once a start exists:
+Each tranche (the probe, the smoke, the calibration) starts only after these, in the ledger's order, on the second
+study's roots (`/home/ollie/seedset2-rt`, `~/seedset2-work`, `~/seedset2-pools`) and ledger; the first study is read
+only from its frozen runtime. The same steps repeat after any change to the kit's code, with `record-freeze --reason`
+once a start exists:
 
 1. **The freeze recorded again on the merged commit:** the runtime worktree, the anchors' stability run on that
    code, `judge-calibration.json`, the price table read again, `criterion.json` with its `spend` and `sha256`

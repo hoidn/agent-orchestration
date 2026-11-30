@@ -12,6 +12,14 @@ from types import SimpleNamespace
 import pytest
 
 from experiments.seed_set import layout, rules, spend, study, units
+from tests.experiments.seed_set_offline_support import first_study
+
+
+@pytest.fixture(autouse=True)
+def first_study_config(monkeypatch):
+    """The Luna smoke runs only under the first study's configuration (`first_study`)."""
+    first_study(monkeypatch)
+
 
 LUNA, EFFORT = "gpt-6-luna", "medium"
 TABLE = {"currency": "USD", "tokens_per_unit": 1_000_000, "source": "test", "date": "2026-11-23",

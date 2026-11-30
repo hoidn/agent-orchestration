@@ -1,11 +1,15 @@
-"""Spend guard of the seed-set study (plan `docs/plans/2026-11-11-seed-set-calibration-plan.md`, Budget and Ledger).
+"""Spend guard of the second seed-set study (plan `docs/plans/2026-11-30-seed-set-study-2-plan.md`, sections 3, 4
+and 6; the first study's plan `docs/plans/2026-11-11-seed-set-calibration-plan.md` set the mechanics).
 
-The ledger is one append-only file at a fixed place, `~/.local/state/seed-set/spend-ledger.jsonl` (`LEDGER`),
-whatever paths the runner is given, so another results directory or a deleted results tree cannot reset a cap.
-It holds starts and events. Every provider start goes through `reserve` before its process is launched:
+The ledger is one append-only file at a fixed place, `~/.local/state/seed-set-2/spend-ledger.jsonl` (`LEDGER`),
+whatever paths the runner is given, so another results directory or a deleted results tree cannot reset a cap. The
+first study's ledger (`~/.local/state/seed-set/`) is never opened by this code; that study is read only from its
+frozen runtime. The ledger holds starts and events. Every provider start goes through `reserve` before its process
+is launched:
 
-- the tranche must be authorized in the plan's ledger (`CAPS`; the seed evaluation and its extension are not,
-  and refuse whatever the environment says) and named exactly by `$SEED_SET_AUTHORIZED_TRANCHE`;
+- the tranche must be one of this study's (`CAPS`: the arm-separation probe, the smoke and the calibration; the
+  first study's redraw and Luna smoke are unknown here, and the seed evaluation and its extension are not
+  authorized and refuse whatever the environment says) and named exactly by `$SEED_SET_AUTHORIZED_TRANCHE`;
 - no `stop` event may be in the ledger (a stop rule fired: nothing more starts), and no `pause` event after the
   last `resume` (a usage limit, or a unit settled above its worst case, closed all starts: `resume_after_limit`
   reopens them after the vendor's named reset, with the owner's meter reading; coordinator ruling R2, 2026-11-14);
@@ -14,7 +18,7 @@ It holds starts and events. Every provider start goes through `reserve` before i
   reopens it, while a resume without `closes` reopens only the pauses without it;
 - the model must be one of the study's exact IDs (`MODELS`: the two Claude IDs and `gpt-6-luna`, run by the Codex
   CLI, `CLI`; no fallback, no alias, never Fable); a model a tranche has no cap for is refused by the cap (Luna in
-  every tranche but the Luna smoke, `luna_smoke`, whose only Claude call is one Haiku judge call);
+  every tranche of this study);
 - the unit (a candidate run's records directory, or `<pool>#<judge>`) must not be in the ledger already: a unit
   is launched once, never retried or relaunched;
 - the calls reserved so far for (tranche, kind, model) plus this unit's maximum must stay within the cap, and with
@@ -45,18 +49,14 @@ HAIKU, SONNET, LUNA = "claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna"
 CLI = {HAIKU: "claude", SONNET: "claude", LUNA: "codex"}  # the CLI that runs each model (`calls/<n>/provider.txt`)
 MODELS = tuple(CLI)
 AUTHORIZATION = "SEED_SET_AUTHORIZED_TRANCHE"
-LEDGER = Path("~/.local/state/seed-set/spend-ledger.jsonl")  # expanded against $HOME when used
-# Provider calls per tranche, kind and model, as the plan's Budget table and its 2026-11-11 ledger rows authorize
-# them. Allowance does not move between tranches (smoke + calibration = 110/21 candidates, 31/31 judges).
+LEDGER = Path("~/.local/state/seed-set-2/spend-ledger.jsonl")  # expanded against $HOME when used
+# Provider calls per tranche, kind and model, as the study-2 plan's sections 3 and 4 and Task 1 set them. Allowance
+# does not move between tranches.
 CAPS = {
+    "arm_probe": {"candidate": {HAIKU: 16, SONNET: 16}, "judge": {HAIKU: 0, SONNET: 0}},  # hidden tests only
     "smoke": {"candidate": {HAIKU: 10, SONNET: 1}, "judge": {HAIKU: 1, SONNET: 1}},
-    # calibration Haiku candidates: the Budget table's 80 and the 20 runs a freeze with other programs superseded
-    # (ruling R19 in the plan's ledger)
-    "calibration": {"candidate": {HAIKU: 100, SONNET: 20}, "judge": {HAIKU: 30, SONNET: 30}},
-    # the redraw serves the ladder probe only: Haiku direct runs, no Sonnet run, no judge (coordinator, review2 M4)
-    "redraw": {"candidate": {HAIKU: 40, SONNET: 0}, "judge": {HAIKU: 0, SONNET: 0}},
-    # the Luna smoke (Luna plan, ruling L-R8): direct and retry-until-check on Luna once, one Haiku judge call
-    "luna_smoke": {"candidate": {LUNA: 4}, "judge": {HAIKU: 1}},
+    # 20 tasks x (4 Haiku + 2 Sonnet direct runs); 30 pools per judge and two pools rebuilt after a judging fault
+    "calibration": {"candidate": {HAIKU: 80, SONNET: 40}, "judge": {HAIKU: 32, SONNET: 32}},
 }
 # Named in the plan, not authorized: they need a new owner approval recorded in the plan's ledger and here.
 UNAUTHORIZED = ("seed_evaluation", "extension")
