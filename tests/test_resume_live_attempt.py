@@ -8,6 +8,8 @@ import signal
 import subprocess
 import time
 
+import json
+
 import pytest
 
 from orchestrator.workflow.evaluated import attempt_processes
@@ -42,11 +44,12 @@ def killed_run(tmp_path: Path, cleanup, modes: dict[str, str]):
     cleanup(kit)
     kit.plan(modes)
     process = start_cli(kit, *RUN)
-    kit.wait_started(*ITEMS, process=process)
+    names = tuple(dict.fromkeys((*ITEMS, *modes)))
+    kit.wait_started(*names, process=process)
     process.send_signal(signal.SIGKILL)
     process.communicate(timeout=30)
     (run_root,) = (kit.ws / ".orchestrate" / "runs").iterdir()
-    pids = {name: int((kit.control / f"started-{name}").read_text()) for name in ITEMS}
+    pids = {name: int((kit.control / f"started-{name}").read_text()) for name in names}
     deadline = time.monotonic() + 30
     while any(running(pid) for name, pid in pids.items() if name not in modes):
         assert time.monotonic() < deadline, "an unblocked call did not end"
@@ -154,3 +157,43 @@ def test_accepting_a_plan_beside_a_surviving_call_refuses_before_the_plan_is_wri
     status, stderr = finish(start_cli(kit, "resume", run_root.name, f"--accept-changes={token}"))
 
     assert (status, CODE in stderr, (run_root / "memo.jsonl").read_bytes() == memo) == (2, True, True), stderr
+
+
+def first_commit(run_root: Path) -> str:
+    rows = [json.loads(line) for line in (run_root / "memo.jsonl").read_text().splitlines()]
+    return next(row["identity"] for row in rows if row["record"] == "committed")
+
+
+def invalidate(kit: Kit, run_root: Path, identity: str) -> tuple[int, str]:
+    return finish(start_cli(kit, "invalidate", run_root.name, identity))
+
+
+def test_invalidate_beside_a_surviving_call_it_would_retire_refuses_and_writes_nothing(tmp_path: Path,
+                                                                                       cleanup) -> None:
+    kit, run_root, _ = killed_run(tmp_path, cleanup, {"serial": "descendant"})
+    before = tree(run_root)
+
+    status, stderr = invalidate(kit, run_root, first_commit(run_root))
+
+    assert (status, CODE in stderr, tree(run_root) == before) == (2, True, True), stderr
+
+
+def test_the_invalidate_refusal_prints_the_same_invalidate_command_after_the_kill_command(tmp_path: Path,
+                                                                                          cleanup) -> None:
+    kit, run_root, _ = killed_run(tmp_path, cleanup, {"serial": "descendant"})
+
+    _, stderr = invalidate(kit, run_root, first_commit(run_root))
+
+    lines = stderr.splitlines()
+    after_kill = next(index for index, line in enumerate(lines) if " && kill " in line) + 1
+    assert f" invalidate {run_root.name} " in lines[after_kill], stderr
+
+
+def test_invalidate_succeeds_once_the_survivor_is_killed(tmp_path: Path, cleanup) -> None:
+    kit, run_root, _ = killed_run(tmp_path, cleanup, {"serial": "descendant"})
+    invalidate(kit, run_root, first_commit(run_root))
+    assert kill_processes_under(kit.ws) == []
+
+    status, stderr = invalidate(kit, run_root, first_commit(run_root))
+
+    assert status == 0, stderr

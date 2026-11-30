@@ -355,10 +355,12 @@ def _attempt_process_alive(exc, context: _Context) -> list[str]:
         return ["this platform cannot show which processes of the run are still running, so resume cannot rule "
                 "them out", *context.fresh_run("start a new run instead:")]
     every = [pid for _identity, _attempt, pids in attempts for pid in pids]
+    then = getattr(exc, "then", ())
     return [*(f"step {identity} attempt {attempt}: processes {' '.join(map(str, pids))} are still running"
               for identity, attempt, pids in attempts),
-            "stop them, then resume, which starts the next attempt:",
-            COMMAND_INDENT + in_workspace(context.workspace) + "kill " + " ".join(map(str, every)), context.resume()]
+            "stop them, then run the command again:" if then else "stop them, then resume, which starts the next attempt:",
+            COMMAND_INDENT + in_workspace(context.workspace) + "kill " + " ".join(map(str, every)),
+            context.command(*then) if then else context.resume()]
 
 
 _RECOVERY = {

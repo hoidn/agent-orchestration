@@ -547,7 +547,7 @@ def accept_plan(authority, candidate: ClosedProgram, inputs, token: str, *, work
     `report(plan)` runs once the record is durable. A failed sync, or any failure after the record, carries
     `change_in_force` ("may" or "is"): the caller stops, dispatches nothing and says so."""
     from .resume_prefix import refuse_live_attempts
-    refuse_live_attempts(authority, read_memo(authority.memo_path, site_classes(authority.program),
+    refuse_live_attempts(authority.run_root.name, read_memo(authority.memo_path, site_classes(authority.program),
                                               run_files=authority.run_files))   # design P2, before any write
     plan = compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
     changed = token_difference(token, plan.token)

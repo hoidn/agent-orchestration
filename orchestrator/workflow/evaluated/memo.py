@@ -264,6 +264,9 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
         guard_confined_invalidation(checked_authority, snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix
     check_invalidation_suffix(snapshot, chosen, run_files)     # receipt-aware agent history, before any write
+    from .resume_prefix import refuse_live_attempts
+    run_id = path.parent.name           # design P2: the pending attempts the range retires, before any write
+    refuse_live_attempts(run_id, snapshot, since=chosen.offset, then=("invalidate", run_id, identity))
     if snapshot.tail:
         repair_torn_tail(path, snapshot, run_files=run_files)
     row = {"record": "invalidated", "from_commit": chosen.offset, "time": time.time()}

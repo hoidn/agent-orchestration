@@ -189,7 +189,7 @@ def call_processes(kit: Kit) -> list[int]:
 
 def processes_under(workspace: Path) -> list[int]:
     """Live pids (not zombies) whose ORCHESTRATOR_OUTPUT_BUNDLE_PATH lies under `workspace`."""
-    needle = b"ORCHESTRATOR_OUTPUT_BUNDLE_PATH=" + str(workspace).encode()
+    needle = b"ORCHESTRATOR_OUTPUT_BUNDLE_PATH=" + str(workspace).encode() + b"/"
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
