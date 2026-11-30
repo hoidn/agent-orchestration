@@ -1308,6 +1308,11 @@ in a parallel-map worker, also through called helpers and by the independent che
   `resume` append exactly once more. A second `orchestrator run` is a new set of effects and appends
   again. Two runs appending to one conversation at the same time can interleave their turns: nothing
   serializes appends across runs.
+- **agy workspace.** Run a `:continue-session` step from the workspace the conversation was started
+  in. From another directory, the conversation's earlier paths can pull the model's writes back to
+  the first workspace. The step then fails closed with a missing result (`provider_result_missing`),
+  and files may have been written outside the run's workspace. The runtime cannot know a
+  conversation's first workspace, so nothing is refused before launch.
 - **Run references.** No run-reference child reaches such a call: a path child must be effect-free
   and is compiled without provider externs (refused `trial_candidate_environment_not_admissible`
   before its run starts, and again on a retry of the parent), and a confined child refuses every
@@ -1324,7 +1329,8 @@ in a parallel-map worker, also through called helpers and by the independent che
   | more than one file matches (a copied session file) | `provider_session_ambiguous` |
 
   An agy id is checked for its form only: there is no agy store reader, and an unknown conversation
-  fails at launch with agy's own failure.
+  fails at launch with the ordinary launch failure code, never `provider_session_not_found` (not
+  verified against `agy 1.5.20`).
 - **Records.** The id is part of the node's `policy` and so of the step's input digest; the
   transcript is not an input. A fork attempt writes `session_source.json` (`cli`, `session_id`, the
   `home` searched, the source file's `size` and `sha256`, never its path) beside `prompt.txt`, read at launch; a source gone or unreadable by then fails the attempt with `provider_session_not_found`. A
@@ -1333,10 +1339,22 @@ in a parallel-map worker, also through called helpers and by the independent che
 - **Paths.** The call runs in the run's workspace with the template's flags, but the copied
   conversation names the source session's directory and paths. Under a template that bypasses
   permission prompts (`claude_unrestricted_workspace`, every built-in Codex template) a fork can read
-  and edit files outside the run's workspace; `claude_metered` passes no bypass flag.
+  and edit files outside the run's workspace. `claude_metered` passes no bypass flag, so its
+  default permission mode can deny the model's write of the result file (it did in the probe's
+  scratch directory), and the call fails `provider_result_missing`; fork under `claude_unrestricted_workspace` (or its
+  `_metered` variant).
+- **Claude system prompt.** A fork runs under the source session's recorded system prompt (the
+  CLI's default `--system-prompt-snapshot on`), not the launch's. The runtime keeps that default.
+  `claude ... --resume ID --fork-session --system-prompt-snapshot off` makes the launch's prompt apply
+  instead (Claude Code `2.1.332`). Project instructions travel in the copied transcript whatever the
+  flag says.
 - **Metering.** Usage is read as for the template. The inherited context is billed on every call, and
   the spend cap is checked before a call, not during it, so one call on a long session can overshoot
   the cap by the price of that whole context.
-- Live behavior of the CLIs (source unchanged after a fork, cross-directory resume, replay of earlier
-  turns on stdout, the recorded system prompt, an unknown agy id) is not yet probed; the
-  [capability matrix](../docs/capability_status_matrix.md) row says what has run.
+- **Probed** on 2026-11-29 against Claude Code `2.1.332`, `codex-cli 0.172.0` and `agy 1.5.20`:
+  - A Claude or Codex fork leaves the source file's size and digest unchanged, repeats no earlier turn
+    on stdout, and works from another directory than the source's.
+  - An agy append names the same conversation.
+  - An unknown agy id is not probed.
+
+  The [capability matrix](../docs/capability_status_matrix.md) row says what ran.

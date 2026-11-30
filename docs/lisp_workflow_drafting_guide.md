@@ -1706,8 +1706,8 @@ name by its id: `:fork-session` forks it, answers your prompt with a typed
 result and leaves the session as it was
 ([design](design/provider_call_fork_session.md),
 [providers](../specs/providers.md#provider-calls-from-an-existing-session)).
-Not yet run against the real CLIs; the
-[capability matrix](capability_status_matrix.md) says what has.
+Probed against the real CLIs on 2026-11-29; the
+[capability matrix](capability_status_matrix.md) says what ran.
 
 ```lisp
 (defworkflow review-in-context ((source_session String) (task String)) -> Review
@@ -1717,8 +1717,11 @@ Not yet run against the real CLIs; the
     :returns Review))
 ```
 
-Bind `providers.review` to `claude_metered` (or `codex_metered`) and pass the
-session's UUID: `--input source_session=<uuid>`. The source is looked up in
+Bind `providers.review` to `claude_unrestricted_workspace_metered` (or
+`codex_metered`) and pass the session's UUID: `--input source_session=<uuid>`.
+Under plain `claude_metered` the default permission mode can deny the write of
+the result file, and the step fails `provider_result_missing`. A Claude fork
+keeps the source's recorded system prompt. The source is looked up in
 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`) before the step
 starts; a missing, malformed or unsupported one refuses before `started`, and
 `resume` continues once it is fixed. A committed fork is reused even after the
@@ -1742,6 +1745,10 @@ run: after a failed or interrupted attempt, `resume` refuses it
 new run. `invalidate` of the step itself appends once more; `invalidate` of an
 earlier step is refused while the append is committed after it. A second
 `orchestrator run` appends again. An append is refused in a parallel-map worker.
+Run the append from the workspace the conversation was started in. From another
+directory the conversation's earlier paths can pull the model's writes back to
+the first workspace. The step then fails closed with a missing result, and files
+may have been written outside the run's workspace.
 
 - The call runs with the template's flags in the run's workspace, but the copied
   conversation knows the source's paths: under a template that bypasses

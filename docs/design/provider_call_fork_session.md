@@ -10,9 +10,9 @@ author asks for it in so many words.
 start an agent / provider call with the llm context of a particular claude, codex or agy session
 (by session id)"), revised twice the same day after independent reviews ("accept after fixes" both times) and two
 owner answers: agy by "Opt-in append", scope "Provider calls first". Implemented by the
-[plan](../plans/2026-11-29-provider-session-context-plan.md) with stand-in CLIs; not yet run against
-the real CLIs (the plan's probe tranche), so the "to be verified" items below stay open. The
-current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
+[plan](../plans/2026-11-29-provider-session-context-plan.md) with stand-in CLIs, then probed against
+the real CLIs on 2026-11-29 (the plan's two probe tranches; results under "What The CLIs Offer").
+Only agy's unknown-id behaviour is still unverified. The current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
 Two points were settled while implementing: no run-reference child can reach a provider call, so
 D3 adds no refusal of its own there; and a Codex sandbox or profile passed by `-c` is refused, not
 offered (D5). Not copy-safe guidance.
@@ -49,6 +49,24 @@ not settle is listed for the [plan's probes](../plans/2026-11-29-provider-sessio
 | Claude Code `2.1.332` | `-r, --resume [value]  Resume a conversation by session ID or name, or pick from a list`; `--fork-session  When resuming, create a new session ID instead of reusing the original (use with --resume or --continue)`; `--no-session-persistence  Don't save sessions to disk; they can't be resumed (only works with --print)`; `--system-prompt-snapshot <on\|off>`: "the prompt is rendered on the conversation's first request ... and recorded; every later request and resume sends the record as-is, even when a later launch passes different text, until the conversation is compacted. off: never record; the prompt is rendered fresh every request" | A non-interactive fork exists (`-p --resume ID --fork-session`) and gets a new session id | Source file byte-identical; cross-directory resume (`-c` says "in the current directory", `--resume` says nothing); replay of earlier turns on stdout; whether the fork reuses the source's recorded system prompt and whether `--system-prompt-snapshot off` restores the run's own |
 | Codex `codex-cli 0.172.0` | `codex exec fork`: `Fork a previous session by id into a new session`, `Usage: codex exec fork [OPTIONS] <SESSION_ID> [PROMPT]`, `[PROMPT] Optional prompt to send after forking. If '-' is used, read from stdin`; its options are a subset of `codex exec`'s: it lacks `-s/--sandbox`, `-C/--cd`, `--add-dir`, `-p/--profile`, `--color`, `--oss`, `--local-provider`, `--approve-for-me`. `codex exec resume`: `[SESSION_ID] Conversation/session id (UUID) or thread name. UUIDs take precedence`, `--all  Show all sessions (disables cwd filtering)` | A non-interactive fork into a new session exists; `-` reads the prompt from stdin; `exec resume` appends | Source rollout unchanged; cwd filtering for an explicit id; replay on stdout |
 | Antigravity `agy 1.5.20` | `--conversation  Resume a previous conversation by ID` (aliases `-r`, `--resume`); `-c, --continue  Continue the most recent conversation`; `agy conversations` has `list`, `clean`, `compact`, no fork | No fork: a call by id appends | What an unknown id does (exit status, stream); that an append's stream names the same `conversation_id`; workspace or project binding |
+
+Probed on 2026-11-29 (the plan's ledger has every call):
+- **Claude.** Probe P1b ran under `claude_unrestricted_workspace_metered`. A fork:
+  - commits its typed result and gets a new session id;
+  - leaves the source file's size and SHA-256 unchanged;
+  - repeats no row of the source on stdout;
+  - takes tools, permission mode and cwd from the launch;
+  - works from a second directory as well.
+
+  The fork keeps the source's recorded system prompt; `--system-prompt-snapshot off` makes the
+  launch's prompt apply (D2). Under plain `claude_metered` the result file could not be written,
+  because the default permission mode denies the write.
+- **Codex.** Probe P2b ran under `codex_metered`. `codex exec fork ID … -` reads the prompt through
+  `-`, gets a new thread id, leaves the source rollout unchanged, repeats no event of the source,
+  and works from a second directory: no cwd filtering for an explicit id.
+- **agy.** Probe P3 ran under `agy_metered`. An append names the same `conversation_id`. It works
+  from the conversation's own workspace; from another directory, see D3. An unknown id was not
+  probed.
 
 Account and home: each CLI reads sessions from the home it is given (`~/.claude`, `~/.codex`,
 `~/.gemini/antigravity-cli`, or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) under that home's login, so a
@@ -153,6 +171,10 @@ make the launch's prompt apply instead?
 - If the typed result failed under the inherited record and `off` does not help, the plan stops and
   returns to design.
 
+Probe answer (P1b, 2026-11-29): the fork reuses the record (the source's marker), its typed result
+committed under it, and `off` makes the launch's prompt apply (the launch's marker). That selects
+the second branch: the default stays, and the spec documents the flag's effect.
+
 An author-facing switch is out of scope until a use asks for it.
 
 Rejected: a `fork_command` field on `ProviderSessionSupport` (plain `claude` and `claude_metered`
@@ -203,6 +225,14 @@ twice:
   before it ships.
 - **A second `orchestrator run`** of the same program with the same conversation id appends again.
   That is by design: a new run is a new set of effects. The spec and the guide say so.
+- **Workspace.** Run a `:continue-session` step from the workspace the conversation was started in.
+  Probe P3 (2026-11-29) launched an append from another directory: the stream named the same
+  conversation, but the model wrote its result into the conversation's first workspace. Its earlier
+  paths had pulled the write there, outside the run's own workspace. The step then failed closed
+  with `provider_result_missing`. The runtime has no agy store reader and cannot know a
+  conversation's first workspace, so nothing is refused before launch. This is a documented limit
+  (coordinator's ruling, the plan's ledger): from another directory, files may be written outside
+  the run's workspace.
 - **Id not found.** There is no agy store reader, so existence is not checked before launch;
   only the id's form is. An unknown id fails at launch, from agy's own failure. If probe P3 shows a
   stable signature for it in `agy 1.5.20` (an exit status with a stream `result` status or a stderr
@@ -211,7 +241,8 @@ twice:
   way the attempt was started, so the step is not retried in that run and the operator starts a new
   run with the corrected id. A probe result showing that agy accepts an unknown id by starting a new
   conversation under it would make the identity check pass on a conversation the owner never had;
-  the plan stops there and returns to design.
+  the plan stops there and returns to design. P3 did not reach its unknown-id call, so the fallback
+  applies: the ordinary launch failure code, no `provider_session_not_found` for agy (not verified).
 
 Rejected: checking existence with `agy conversations list` (its output format is not a contract
 and it reads every conversation's metadata); copying an agy conversation to fake a fork (copies a
@@ -258,7 +289,7 @@ same function `prepare_invocation` uses, so it judges the template that will lau
 | `:continue-session` on a template that is not agy with a `resume_command` | `provider_session_continue_unsupported` |
 | Claude or Codex store has no session with that id: unknown id, a session of the other provider, another account, another `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, a run with a private home | `provider_session_not_found`, naming the CLI and the home searched |
 | More than one file matches. Defensive: an id is unique within one home, so this needs a copied session file (for example one moved between Claude project directories); tested with a seeded duplicate | `provider_session_ambiguous` |
-| (Claude, only if probe P1 shows `--resume` cannot cross directories) the session's project directory is not the launch directory's | `provider_session_cwd_mismatch` |
+| (Claude, only if probe P1 shows `--resume` cannot cross directories; P1b showed that it can, so this row does not apply) the session's project directory is not the launch directory's | `provider_session_cwd_mismatch` |
 
 The lookup is the adapter's existing `locate`: a filename glob for Claude; for Codex it also parses
 the matching file to confirm the id in its header. It reads nothing into the run except the size and
