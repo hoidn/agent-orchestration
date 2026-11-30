@@ -3,7 +3,7 @@
 # container, each in a window of the tmux session `service` on the socket `tmux -L $AGENT_WEBUI_NAME`.
 # The agents' own tmux sessions live on the same socket. Guide: docs/agent_webui_proxy.md.
 #
-# usage: scripts/agent_webui.sh start|stop|status
+# usage: scripts/agent_webui.sh start|stop|status|passwd <email>
 # Settings (environment, read at start): AGENT_WEBUI_NAME (agent-webui), AGENT_WEBUI_WORKSPACE_ROOT
 # ($HOME/agent-webui-workspaces; each Open WebUI user gets one directory in it), AGENT_WEBUI_PORT (8770),
 # WEBUI_HOST (127.0.0.1), WEBUI_PORT (8888), AGENT_WEBUI_IMAGE, and the proxy's own settings (see
@@ -51,6 +51,19 @@ status)
   curl -s -o /dev/null -w "proxy  :$AGENT_WEBUI_PORT -> %{http_code} (401 = up)\n" "http://127.0.0.1:$AGENT_WEBUI_PORT/v1/models" || true
   curl -s -o /dev/null -w "webui  :$WEBUI_PORT -> %{http_code}\n" "http://$WEBUI_HOST:$WEBUI_PORT/health" || true
   ;;
+passwd)  # set an Open WebUI account's password; the page keeps only a hash, so a lost one cannot be read
+  export EMAIL=${2:?usage: $0 passwd <email>}
+  read -rs -p "New password for $EMAIL: " PW; echo; read -rs -p "Again: " PW2; echo
+  [ -n "$PW" ] && [ "$PW" = "$PW2" ] || { echo "empty, or the two entries differ; nothing changed" >&2; exit 1; }
+  export PW  # passed by name, so the password is not in a process listing
+  podman exec -e EMAIL -e PW "$NAME" python -c '
+import bcrypt, os, sqlite3
+db = sqlite3.connect("/app/backend/data/webui.db", timeout=10)
+changed = db.execute("update auth set password = ? where email = ?", (bcrypt.hashpw(os.environ["PW"].encode(), bcrypt.gensalt()).decode(), os.environ["EMAIL"])).rowcount
+db.commit()
+raise SystemExit(None if changed == 1 else "no account with that e-mail; nothing changed")'
+  echo "password set for $EMAIL"
+  ;;
 _proxy)
   secrets
   exec python3 "$(dirname "$SELF")/agent_webui_proxy.py"
@@ -73,6 +86,6 @@ _webui)
     -e AIOHTTP_CLIENT_TIMEOUT= "$IMAGE"
   ;;
 *)
-  echo "usage: $0 start|stop|status" >&2; exit 2
+  echo "usage: $0 start|stop|status|passwd <email>" >&2; exit 2
   ;;
 esac
