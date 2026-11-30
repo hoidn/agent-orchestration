@@ -27,6 +27,7 @@ from tests.test_workflow_evaluated_run_ref import _public_fixture, _repeated_fix
 from tests.test_workflow_evaluated_run_ref_settlement import _commit_gap
 from tests.test_run_lock import _subprocess_writer
 from tests.test_workflow_evaluated_cli import _run_cli
+from tests.dashboard_html import attempt_links, details_elements, effect_page, step_rows
 
 
 def _outputs(response):
@@ -35,41 +36,9 @@ def _outputs(response):
     return json.loads(html.unescape(match.group(1)))
 
 
-_STEP_LINE = re.compile(r'<li><a href="(?P<href>[^"]*/steps/[^"]*)" title="(?P<identity>[^"]*)">(?P<label>[^<]*)</a> '
-                        r'(?P<status>\S+) (?P<kind>\S+) <small>(?P<timing>[^<]*)</small>.*</li>')
-_FILE_LINE = re.compile(r'<li>[^<]*: <a href="(?P<href>[^"]*/files/[^"]*)">')
-_TIMING_KEYS = ("attempt", "started", "completed", "program")
-
-
-def _timing(text):
-    """`attempt N, started T, completed T, 8m 32s, program P` as facts; the unkeyed part is the time."""
-    facts = {"time": None}
-    for part in html.unescape(text).split(", "):
-        key, _, value = part.partition(" ")
-        if key in _TIMING_KEYS:
-            facts[key] = value
-        elif part:
-            facts["time"] = part
-    return facts
-
-
 def _timeline(response):
-    """Effect rows of the run page's Step Timeline: identity (`name`), label, status, kind, timing and the
-    attempt-file links listed under the row (rows of a parallel map list theirs on the effect page)."""
-    section = response.body.decode().split("<h2>Step Timeline</h2>", 1)[1].split("</section>", 1)[0]
-    rows = []
-    for line in section.splitlines():
-        if (step := _STEP_LINE.search(line)) is not None:
-            timing = _timing(step["timing"])
-            rows.append({"name": html.unescape(step["identity"]), "label": html.unescape(step["label"]),
-                         "status": step["status"], "kind": step["kind"], "href": html.unescape(step["href"]),
-                         "files": [],
-                         "attempt": int(timing["attempt"]) if "attempt" in timing else None,
-                         "started": timing.get("started"), "completed": timing.get("completed"),
-                         "time": timing["time"], "program": timing.get("program")})
-        elif (link := _FILE_LINE.search(line)) is not None:
-            rows[-1]["files"].append(html.unescape(link["href"]))
-    return rows
+    """Rows of the run page's steps column (`tests/dashboard_html.step_rows`)."""
+    return step_rows(response.body.decode())
 
 
 def test_dashboard_discovers_evaluated_root_without_state(tmp_path):
@@ -417,7 +386,8 @@ def test_run_page_shows_attempt_and_timing_per_effect(tmp_path):
     app = DashboardApp(RunScanner([tmp_path]))
     rows = _timeline(app.handle("GET", f"/runs/w0/{run_root.name}"))
     assert [row["attempt"] for row in rows] == [1, 2, 2]
-    assert [(row["name"], row["attempt"], row["started"], row["completed"], row["time"]) for row in rows] == expected
+    assert [(row["name"], row["attempt"], row["time"]) for row in rows] == [(name, attempt, duration)
+                                                                          for name, attempt, _s, _c, duration in expected]
     for name, attempt, started, completed, duration in expected:
         page = app.handle("GET", f"/runs/w0/{run_root.name}/steps/{quote(name, safe='')}").body.decode()
         assert f"<p>Attempt: {attempt}</p>" in page and f"<p>Duration: {html.escape(duration)}</p>" in page
@@ -425,16 +395,14 @@ def test_run_page_shows_attempt_and_timing_per_effect(tmp_path):
     assert _tree_bytes(tmp_path) == before
 
 
-def test_run_page_links_failed_effect_with_error_code(tmp_path):
+def test_run_page_shows_failed_effect_with_error_code(tmp_path):
     from tests.test_dashboard_server import _failing_run
     run_root = _failing_run(tmp_path, exit_code=3)
     before = _tree_bytes(tmp_path)
     app = DashboardApp(RunScanner([tmp_path]))
-    body = app.handle("GET", f"/runs/w0/{run_root.name}").body.decode()
-    section = body.split("<h2>Failed Effects</h2>", 1)[1].split("</section>", 1)[0]
-    (href, name, code), = re.findall(r'<li><a href="([^"]+)">([^<]+)</a> <code>([^<]+)</code></li>', section)
-    assert code == "command_exit_nonzero" and html.unescape(name).endswith("/ fail")
-    effect = app.handle("GET", html.unescape(href))
+    (failed,) = [row for row in _timeline(app.handle("GET", f"/runs/w0/{run_root.name}")) if row["status"] == "failed"]
+    assert failed["sub"] == "command_exit_nonzero" and failed["name"].endswith("/ fail")
+    effect = app.handle("GET", effect_page(run_root.name, failed["name"]))
     assert effect.status == 200
     page = effect.body.decode()
     assert "command_exit_nonzero" in page and '"exit_code": 3' in page
@@ -477,9 +445,9 @@ def test_parallel_map_items_are_rows_with_item_index(tmp_path):
     by_index = {int(re.search(r"par-map:repo\[(\d+)\]", row["name"])[1]): row for row in rows}
     assert sorted(by_index) == [0, 1, 2] and len(rows) == 3
     assert [by_index[index]["status"] for index in range(3)] == ["completed", "failed", "completed"]
-    assert page.body.decode().count("<details") == 1 and all(not row["files"] for row in rows)
-    effect_pages = [app.handle("GET", by_index[index]["href"]).body.decode() for index in range(3)]
-    attempts = [{html.unescape(link).rsplit("/", 1)[0] for link in _FILE_LINE.findall(body)} for body in effect_pages]
+    assert len(details_elements(page.body.decode())) == 1 and all(not row["files"] for row in rows)
+    effect_pages = [app.handle("GET", effect_page(run_root.name, by_index[index]["name"])).body.decode() for index in range(3)]
+    attempts = [{link.rsplit("/", 1)[0] for link in attempt_links(body)} for body in effect_pages]
     assert all(len(directory) == 1 for directory in attempts)
     assert len(set.union(*attempts)) == 3
     assert _tree_bytes(tmp_path) == before

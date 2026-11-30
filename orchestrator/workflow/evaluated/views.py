@@ -6,6 +6,7 @@ import bisect
 from datetime import datetime, timezone
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -334,8 +335,9 @@ IN_FLIGHT = ("running", "settling", "suspended")
 
 
 def effect_label(row: Mapping[str, Any]) -> str:
-    """R2: `r[3] reviews/r4 — agy · gemini-4-carbon · high`; the identity when the row has no `call` or its
-    `call` names neither a provider nor a command (an agent turn, a run reference, a host-input request)."""
+    """R2: `round 2 · carbon — r[3] reviews/r4 — agy · gemini-4-carbon · high` (`effect_place`, less its last segment
+    when that is the next part's first name, then the map item and launch directory, then what runs); the identity when the row has no `call` or its `call` names neither a
+    provider nor a command (an agent turn, a run reference, a host-input request)."""
     call = row.get("call") or {}
     runs = call.get("provider") or call.get("command")
     if runs is None:
@@ -343,7 +345,31 @@ def effect_label(row: Mapping[str, Any]) -> str:
     policy = call.get("policy", {})
     what = " · ".join([runs, *(str(policy[key]) for key in ("model", "effort") if key in policy)])
     where = " ".join(part for part in (map_item(row["identity"]), call.get("workspace")) if part)
-    return f"{where} — {what}" if where else what
+    place = effect_place(row["identity"]).split(" · ")
+    if place[-1] == (where or what).split(" · ")[0]:    # a binding named like its command: say the name once
+        place.pop()
+    return " — ".join(part for part in (" · ".join(place), where, what) if part)
+
+
+_STRUCTURAL = re.compile(r"then|else|body|#\d+")
+_ROUND = re.compile(r"loop:.*\[(\d+)\]")
+
+
+def effect_place(identity: str) -> str:
+    """The row's place in the program: the identity's segments after its `workflow:` entry, without the structural
+    ones (`then`, `else`, `body`, `#<n>`) and the parallel-map items `map_item` shows; `loop:<name>[N]` reads
+    `round N`; every other segment (a binding name, a call frame `name=callee`, a case variant, `block`,
+    `exhausted` and the `loop:<name>` before it) as written. Joined with ` · `; empty when none is left."""
+    segments = identity.split(" / ")
+    if segments[0].startswith("workflow:"):
+        segments = segments[1:]
+    parts = []
+    for segment in segments:
+        if _STRUCTURAL.fullmatch(segment) or segment.startswith("par-map:"):
+            continue
+        loop = _ROUND.fullmatch(segment)
+        parts.append(f"round {loop[1]}" if loop else segment)
+    return " · ".join(parts)
 
 
 def duration_text(seconds: float) -> str:

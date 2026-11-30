@@ -174,17 +174,29 @@ Rules:
 the dashboard; its map-item part is the function V2 uses:
 
 ```text
+round 2 · carbon — agy · gemini-4-carbon · high
 r[3] reviews/r4 — agy · gemini-4-carbon · high
 ```
 
-The parts are the map item and its launch directory when the row is inside a map, then the
-provider template, model and effort, or the command name. A row with no `call` is labelled
+The parts are the row's place in the program, when its identity has one; the map item and
+its launch directory when the row is inside a map; then the provider template, model and
+effort, or the command name. The place is the identity's segments after its `workflow:`
+entry, without the structural segments (`then`, `else`, `body`, `#<n>`) and without the map
+items the second part shows; `loop:<name>[N]` reads `round N`, and every other segment (a
+binding name, a call frame `name=callee`, a case variant, `block`, `exhausted`) stays as
+written, joined with ` · `; its last segment is dropped when it is the first name of the part
+that follows (a binding named like its command), so no name is said twice in a row. Two calls with the same provider, model and effort then read
+apart (coordinator's amendment of 2026-11-29, after the approved mock-up's
+`round 1 · carbon — ...` rows). A row with no `call` is labelled
 by its identity. The canonical identity is always shown with the label (a details line in
 `report`, the title and the effect page in the dashboard), because `invalidate` takes it.
 
-**R3. In flight is a set.** `report` prints an "In Flight" section and the dashboard's
-cursor block lists every row whose status is running, settling or suspended, in start
-order, each with its elapsed time, attempt and the path of its readable stream (V3).
+**R3. In flight is a set.** `report` prints an "In Flight" section listing every row whose
+status is running, settling or suspended, in start order, each with its elapsed time,
+attempt and the path of its readable stream (V3). In the dashboard these rows are rows of
+the run page's steps column, each with its attempt and elapsed time, the first of them
+selected so that its readable stream shows in the Activity tab (D2, D3), and the run list's
+`Now` field names the first and how many more (D1); there is no separate cursor block.
 `current_step` stays in the view,
 documented as "the most recent start".
 
