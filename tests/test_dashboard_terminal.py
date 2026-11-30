@@ -90,6 +90,22 @@ def test_launch_argument_list_is_x2_s_word_for_word():
         sys.executable, "-P", "-m", "orchestrator.dashboard.terminal", roots]
 
 
+CLAUDE_SESSION = {name: f"value-of-{name}" for name in (
+    "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_EFFORT")}
+
+
+def test_launch_environment_drops_the_variables_of_a_claude_code_session():
+    environ = {**CLAUDE_SESSION, "CLAUDE_CODE_NOT_YET_KNOWN": "x", "CLAUDE_CONFIG_DIR": "/home/x/.claude", "HOME": "/h"}
+    env = terminal.ttyd_env(environ)
+    assert sorted(name for name in env if name != "PYTHONPATH") == ["CLAUDE_CONFIG_DIR", "HOME"]
+
+
+def test_launch_session_command_unsets_the_locator_and_every_known_claude_code_variable():
+    assert set(terminal.SESSION_UNSET) == {terminal.LOCATOR, *CLAUDE_SESSION}
+
+
 def test_launch_environment_imports_this_package_and_carries_no_result_locator():
     environ = {"HOME": "/home/x", "PYTHONPATH": "/elsewhere", "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": "/run/out.json"}
     env = terminal.ttyd_env(environ)
@@ -416,7 +432,8 @@ def test_wrapper_y_and_enter_start_the_displayed_command_in_its_directory(ended,
     (shown,) = chat(_tab(kit.ws, run_root, identity))["commands"]
     _process, call = _start_after_y(kit, run_root, name, tmux_stand_in)
     session = terminal.session_name(kit.ws.resolve(), run_root.name, identity, shown[3:])
-    expected = ["-L", "orc-chat", "new-session", "-A", "-s", session, "--", "env", "-u", terminal.LOCATOR, "sh", "-c",
+    unset = [word for name in terminal.SESSION_UNSET for word in ("-u", name)]
+    expected = ["-L", "orc-chat", "new-session", "-A", "-s", session, "--", "env", *unset, "sh", "-c",
                 terminal.SESSION_TAIL, "sh", *shown[3:]]
     bypass = [word for word in call["argv"] if any(flag in word.lower() for flag in BYPASS)]
     assert (call["argv"], call["cwd"], "PYTHONPATH" in call["env"], bypass) == (expected, shown[1], False, [])
@@ -640,17 +657,18 @@ def test_session_tail_passes_a_hostile_word_as_one_argument_and_runs_nothing(rea
 
 
 @pytest.mark.parametrize("holder", ["wrapper", "server"])
-def test_session_command_carries_no_result_locator_and_no_wrapper_pythonpath(ended, real_tmux, holder):
+def test_session_command_carries_no_locator_no_claude_code_variable_and_no_wrapper_pythonpath(ended, real_tmux,
+                                                                                               holder):
     kit, run_root = ended
     _bin, control, _env, tmux_env = real_tmux
     identity, _shown, session = _row(kit, run_root)
-    if holder == "server":      # an earlier client that had a locator starts the server
-        _tmux({**tmux_env, terminal.LOCATOR: "/run/out.json"}, "new-session", "-d", "-s", "other", "sleep", "600")
-    extra = {terminal.LOCATOR: "/run/out.json"} if holder == "wrapper" else {}
-    process = _real_wrapper(kit, run_root, identity, real_tmux, **extra)
+    inherited = {terminal.LOCATOR: "/run/out.json", **CLAUDE_SESSION}
+    if holder == "server":      # an earlier client that had them starts the server
+        _tmux({**tmux_env, **inherited}, "new-session", "-d", "-s", "other", "sleep", "600")
+    process = _real_wrapper(kit, run_root, identity, real_tmux, **(inherited if holder == "wrapper" else {}))
     _answer_yes(process, CLAUDE_ID)
     (launch,) = _until(lambda: _launches(control), "the stand-in's launch")
-    assert (terminal.LOCATOR in launch["env"], "PYTHONPATH" in launch["env"]) == (False, False)
+    assert ([name for name in inherited if name in launch["env"]], "PYTHONPATH" in launch["env"]) == ([], False)
 
 
 STAND_IN_COMMAND = r'''import json, os, sys, time

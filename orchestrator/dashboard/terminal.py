@@ -41,6 +41,14 @@ SERVER = "orc-chat"
 MODULE = "orchestrator.dashboard.terminal"
 TITLE = "orc chat: close this tab to leave"
 LOCATOR = "ORCHESTRATOR_OUTPUT_BUNDLE_PATH"
+# The variables of a Claude Code session the dashboard may have been started from (X9). `ttyd_env` drops every
+# variable these rules match; a session's command unsets the names listed, so they are gone also from a session
+# whose tmux server was started earlier with them in its environment.
+CLAUDE_SESSION_EXACT = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT")
+CLAUDE_SESSION_PREFIX = "CLAUDE_CODE_"
+SESSION_UNSET = (LOCATOR, *CLAUDE_SESSION_EXACT, "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
+                 "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET",
+                 "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID")
 REQUEST_VALUE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 DIGEST = re.compile(r"[0-9a-f]{32}")
 MEANING = {"claude": "a new fork of the call's conversation; the call's own conversation stays as it was",
@@ -81,9 +89,11 @@ def ttyd_argv(port: int, path: str, password: str, roots: Iterable[Path]) -> lis
 
 
 def ttyd_env(environ: Mapping[str, str]) -> dict[str, str]:
-    """X2, X9: the dashboard's environment without a result locator, with `PYTHONPATH` the parent directory of the
-    imported `orchestrator` package, so the wrapper (run with `-P`) imports the dashboard's own code."""
-    env = {name: value for name, value in environ.items() if name != LOCATOR}
+    """X2, X9: the dashboard's environment without a result locator and without the variables of a Claude Code
+    session, with `PYTHONPATH` the parent directory of the imported `orchestrator` package, so the wrapper (run with
+    `-P`) imports the dashboard's own code."""
+    env = {name: value for name, value in environ.items()
+           if name != LOCATOR and name not in CLAUDE_SESSION_EXACT and not name.startswith(CLAUDE_SESSION_PREFIX)}
     env["PYTHONPATH"] = str(Path(orchestrator.__file__).parent.parent)
     return env
 
@@ -228,10 +238,11 @@ SESSION_TAIL = '"$@" || { s=$?; printf "\\n[exited with status %s; press Enter t
 
 
 def session_argv(name: str, words: Sequence[str]) -> list[str]:
-    """X6: the tmux command line that attaches to the session `name` or creates it running `words` through the tail,
-    without the result locator."""
-    return ["tmux", "-L", SERVER, "new-session", "-A", "-s", name, "--", "env", "-u", LOCATOR, "sh", "-c",
-            SESSION_TAIL, "sh", *words]
+    """X6, X9: the tmux command line that attaches to the session `name` or creates it running `words` through the
+    tail, without the result locator and the known variables of a Claude Code session (`SESSION_UNSET`)."""
+    unset = [word for variable in SESSION_UNSET for word in ("-u", variable)]
+    return ["tmux", "-L", SERVER, "new-session", "-A", "-s", name, "--", "env", *unset, "sh", "-c", SESSION_TAIL,
+            "sh", *words]
 
 
 def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str]:

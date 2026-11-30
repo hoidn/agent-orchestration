@@ -548,11 +548,12 @@ ttyd -d 1 -i lo -p <port> -b /<path> -c orc:<password> -O -a -W
 | The three `-t` | Options `ttyd` hands its page (*observed* that they arrive): no "leave page?" alert, because closing the tab is the way back and ends nothing; no reconnect by itself, so that a refused request is not retried in a loop; a fixed tab title that says how to leave (X7) |
 | The command | The interpreter that runs the dashboard, with `-P`, the wrapper module, and the resolved workspace roots in the dashboard's order, as one JSON list. `ttyd` hands the words after the command to it untouched (*observed*) |
 
-`ttyd`'s environment is the dashboard's, with two changes. `PYTHONPATH` is the parent directory
+`ttyd`'s environment is the dashboard's, with three changes. `PYTHONPATH` is the parent directory
 of the dashboard's own `orchestrator` package: with `-P`, the wrapper imports the code the
 dashboard runs and never an `orchestrator/` package in the working directory (a worktree, a
 workflow that edits this repository). The wrapper removes that variable before it starts tmux,
-so no session inherits it. And `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` is absent (X9).
+so no session inherits it. `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` is absent, and so are the variables
+of a Claude Code session the dashboard may have been started from (X9).
 
 **X3. A password and a path, both new at every launch, guard the terminal. Neither is a secret
 from the machine's other accounts.**
@@ -637,7 +638,7 @@ shell (*observed*).
 - In both cases it then replaces itself with tmux:
 
   ```text
-  tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH
+  tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH -u <name> ...
        sh -c '"$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <command>
   ```
 
@@ -703,6 +704,16 @@ shell (*observed*).
   session's process gets the environment of the tmux server, not of the client that asked for
   the session (*observed*). So the scan of run visibility's P2 never counts a terminal as a live
   attempt, and `resume` is not refused because a terminal is open.
+- No session carries the variables of the Claude Code session a dashboard may have been started
+  from, which would tie the continued CLI to that session (its id, its messaging socket and
+  token, its child-session marker). `ttyd` is started without `CLAUDECODE`, `CLAUDE_PID`,
+  `CLAUDE_EFFORT` and every variable whose name starts with `CLAUDE_CODE_` (`CLAUDE_CONFIG_DIR`
+  and the CLI's other settings stay), and the session's command unsets a fixed list of the known
+  names (`SESSION_UNSET`, `orchestrator/dashboard/terminal.py`) with the result locator, so they
+  are gone also from a session whose tmux server an earlier client started with them (*tested*).
+  The limit: the tmux server keeps the environment of the client that started it, so a variable
+  that is not on the list and that the server already holds reaches every later session until
+  `tmux -L orc-chat kill-server`.
 - The terminal's processes are not descendants of a run, so P1 does not end them with a call.
   Nothing here signals, locks or writes a run: the wrapper reads what the Chat tab reads. P1 to
   P3 are unchanged.
