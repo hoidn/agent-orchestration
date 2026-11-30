@@ -114,7 +114,10 @@ REFUSAL = re.compile(rb"refused: ([a-z_]+)")
 
 
 class Pty:
-    """A process under a pseudo-terminal that is its controlling terminal; its output is drained by a thread."""
+    """A process under a pseudo-terminal that is its controlling terminal; its output is drained by a thread. Every
+    one is killed after its test (`_end_every_pty`)."""
+
+    opened: list["Pty"] = []
 
     def __init__(self, argv, *, env, cwd, stdin=None):
         import fcntl
@@ -128,14 +131,16 @@ class Pty:
         self.process = subprocess.Popen(argv, stdin=slave if stdin is None else stdin, stdout=slave, stderr=slave,
                                         env=env, cwd=cwd, start_new_session=True, preexec_fn=controlling)
         os.close(slave)
+        Pty.opened.append(self)
         self.output = b""
         self._reader = threading.Thread(target=self._drain, daemon=True)
         self._reader.start()
 
     def _drain(self):
+        master = self.master
         while True:
             try:
-                data = os.read(self.master, 4096)
+                data = os.read(master, 4096)
             except OSError:
                 return
             if not data:
@@ -170,6 +175,13 @@ class Pty:
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait(timeout=10)
+
+
+@pytest.fixture(autouse=True)
+def _end_every_pty():
+    yield
+    while Pty.opened:
+        Pty.opened.pop().kill()
 
 
 def _wrapper_env(bin_dir: Path, **extra: str) -> dict[str, str]:
@@ -396,3 +408,351 @@ def test_wrapper_prints_a_directory_name_without_its_escape_character(tmp_path, 
     finally:
         process.kill()
     assert (b"[31mx" in process.output, b"\x1b[31m" in process.output) == (True, False)
+
+
+# T6.3: the real programs (X2, X3, X6 to X9). No new behavior: what T6.1 and T6.2 build, against the real tmux on a
+# private server and the real `ttyd` on a loopback port, each skipped where its program is missing.
+
+STAND_IN_CLAUDE = r'''import json, os, sys
+from pathlib import Path
+control = Path(os.environ["STAND_IN_CLAUDE"])
+with (control / "claude-calls.jsonl").open("a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}) + "\n")
+print("stand-in ready", flush=True)
+sys.stdin.readline()
+if (control / "fail").exists():
+    print("stand-in error: this CLI refused to continue", file=sys.stderr, flush=True)
+    sys.exit(3)
+'''
+
+
+@pytest.fixture
+def real_tmux(tmp_path):
+    """The real tmux on a private server: `TMUX_TMPDIR` a short private directory, `HOME` an empty one; a stand-in
+    `claude` that records its call and waits for a line (with `fail` in its control directory, it then prints an
+    error and exits 3). Ends with `kill-server`, also when the test fails."""
+    import shutil
+    import subprocess
+    import tempfile
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is not installed")
+    socket_dir = Path(tempfile.mkdtemp(prefix="t", dir="/tmp/claude-1000" if Path("/tmp/claude-1000").is_dir()
+                                       else None))
+    socket_dir.chmod(0o700)
+    bin_dir, control, home = tmp_path / "claude-bin", tmp_path / "claude-control", tmp_path / "home"
+    for directory in (bin_dir, control, home):
+        directory.mkdir()
+    (bin_dir / "claude").write_text(f"#!{sys.executable}\n" + STAND_IN_CLAUDE)
+    (bin_dir / "claude").chmod(0o700)
+    env = {"TMUX_TMPDIR": str(socket_dir), "HOME": str(home), "XDG_CONFIG_HOME": str(home),
+           "STAND_IN_CLAUDE": str(control)}
+    tmux_env = {name: value for name, value in {**_wrapper_env(bin_dir), **env}.items() if name != "PYTHONPATH"}
+    try:
+        yield bin_dir, control, env, tmux_env
+    finally:
+        subprocess.run(["tmux", "-L", terminal.SERVER, "kill-server"], env=tmux_env, capture_output=True, check=False)
+        shutil.rmtree(socket_dir, ignore_errors=True)
+
+
+def _tmux(tmux_env, *args):
+    import subprocess
+    return subprocess.run(["tmux", "-L", terminal.SERVER, *args], env=tmux_env, capture_output=True, text=True,
+                          check=False)
+
+
+def _real_wrapper(kit, run_root, identity, real_tmux, **extra) -> Pty:
+    bin_dir, _control, env, _tmux_env = real_tmux
+    argv = [sys.executable, "-P", "-m", terminal.MODULE, json.dumps([str(kit.ws)]), *_request(run_root, identity)]
+    return Pty(argv, env={**_wrapper_env(bin_dir), **env, **extra}, cwd=kit.ws)
+
+
+def _until(predicate, what: str, timeout: float = 30):
+    import time
+    deadline = time.monotonic() + timeout
+    while not (found := predicate()):
+        assert time.monotonic() < deadline, f"{what} not reached"
+        time.sleep(0.05)
+    return found
+
+
+def _launches(control: Path) -> list[dict]:
+    path = control / "claude-calls.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def _hang_up(process: Pty) -> None:
+    """Close the client's terminal, as `ttyd` does when its browser tab closes, and wait for the client to go."""
+    import subprocess
+    process.close()
+    try:
+        process.process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        raise
+
+
+def _answer_yes(process: Pty, session: str) -> None:
+    process.wait_for(session.encode())
+    process.write(b"y\r")
+
+
+def _row(kit, run_root):
+    identity = _names(run_root)["item0"]
+    (shown,) = chat(_tab(kit.ws, run_root, identity))["commands"]
+    return identity, shown, terminal.session_name(kit.ws.resolve(), run_root.name, identity, shown[3:])
+
+
+def test_session_survives_a_hangup_and_a_second_wrapper_attaches_without_a_launch(ended, real_tmux):
+    from tests.test_workflow_evaluated_invalidate import _tree_bytes
+    kit, run_root = ended
+    _bin, control, _env, tmux_env = real_tmux
+    identity, shown, session = _row(kit, run_root)
+    before = _tree_bytes(run_root)
+    first = _real_wrapper(kit, run_root, identity, real_tmux)
+    _answer_yes(first, CLAUDE_ID)
+    (launch,) = _until(lambda: _launches(control), "the stand-in's launch")
+    _hang_up(first)
+    alive_after_hangup = _tmux(tmux_env, "has-session", "-t", f"={session}").returncode
+    second = _real_wrapper(kit, run_root, identity, real_tmux)
+    second.wait_for(b"stand-in ready")
+    assert ((launch["argv"], launch["cwd"]), alive_after_hangup, CLAUDE_ID.encode() in second.output,
+            len(_launches(control)), _tree_bytes(run_root) == before) == ((shown[4:], shown[1]), 0, False, 1, True)
+
+
+@pytest.mark.xfail(strict=False, reason="tmux 3.4 with remain-on-exit failed sometimes keeps the dead pane of a "
+                   "command that exited 0, its exit unreaped (an open question for design X6)")
+def test_session_is_gone_when_its_cli_exits_0_and_the_next_start_asks_again(ended, real_tmux):
+    kit, run_root = ended
+    _bin, control, _env, tmux_env = real_tmux
+    identity, _shown, session = _row(kit, run_root)
+    first = _real_wrapper(kit, run_root, identity, real_tmux)
+    _answer_yes(first, CLAUDE_ID)
+    _until(lambda: _launches(control), "the stand-in's launch")
+    first.wait_for(b"stand-in ready")
+    _tmux(tmux_env, "send-keys", "-t", f"={session}:", "Enter")
+    _until(lambda: _tmux(tmux_env, "has-session", "-t", f"={session}").returncode != 0, "the session's end", 10)
+    second = _real_wrapper(kit, run_root, identity, real_tmux)
+    second.wait_for(CLAUDE_ID.encode())
+    second.write(b"\x04")
+    assert (second.finish(), len(_launches(control))) == (1, 1)
+
+
+def test_session_of_a_failed_cli_keeps_its_error_until_it_is_killed(ended, real_tmux):
+    kit, run_root = ended
+    _bin, control, _env, tmux_env = real_tmux
+    (control / "fail").write_text("")
+    identity, _shown, session = _row(kit, run_root)
+    first = _real_wrapper(kit, run_root, identity, real_tmux)
+    _answer_yes(first, CLAUDE_ID)
+    _until(lambda: _launches(control), "the stand-in's launch")
+    first.wait_for(b"stand-in ready")
+    _tmux(tmux_env, "send-keys", "-t", f"={session}:", "Enter")
+    screen = _until(lambda: "stand-in error" in (text := _tmux(tmux_env, "capture-pane", "-p", "-t",
+                                                               f"={session}:").stdout) and text, "the error")
+    _hang_up(first)
+    second = _real_wrapper(kit, run_root, identity, real_tmux)
+    second.wait_for(b"stand-in error")
+    asked = CLAUDE_ID.encode() in second.output
+    _hang_up(second)
+    kept = _tmux(tmux_env, "has-session", "-t", f"={session}").returncode
+    _tmux(tmux_env, "kill-session", "-t", f"={session}")
+    third = _real_wrapper(kit, run_root, identity, real_tmux)
+    third.wait_for(CLAUDE_ID.encode())
+    third.write(b"\x04")
+    third.finish()
+    assert ("stand-in error" in screen, asked, kept, len(_launches(control))) == (True, False, 0, 1)
+
+
+@pytest.mark.parametrize("holder", ["wrapper", "server"])
+def test_session_command_carries_no_result_locator_and_no_wrapper_pythonpath(ended, real_tmux, holder):
+    kit, run_root = ended
+    _bin, control, _env, tmux_env = real_tmux
+    identity, _shown, session = _row(kit, run_root)
+    if holder == "server":      # an earlier client that had a locator starts the server
+        _tmux({**tmux_env, terminal.LOCATOR: "/run/out.json"}, "new-session", "-d", "-s", "other", "sleep", "600")
+    extra = {terminal.LOCATOR: "/run/out.json"} if holder == "wrapper" else {}
+    process = _real_wrapper(kit, run_root, identity, real_tmux, **extra)
+    _answer_yes(process, CLAUDE_ID)
+    (launch,) = _until(lambda: _launches(control), "the stand-in's launch")
+    assert (terminal.LOCATOR in launch["env"], "PYTHONPATH" in launch["env"]) == (False, False)
+
+
+STAND_IN_COMMAND = r'''import json, os, sys, time
+from pathlib import Path
+control = Path(os.environ["STAND_IN_COMMAND"])
+with (control / "command-calls.jsonl").open("a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
+print("stand-in command", flush=True)
+time.sleep(30)
+'''
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+def real_ttyd(tmp_path):
+    """The real `ttyd` started with T6.1's argument list on a free loopback port, the wrapper replaced by a stand-in
+    command that records its arguments; its output in `ttyd.log`. Ended (and its port closed) after the test."""
+    import secrets
+    import shutil
+    import subprocess
+    import time
+    if shutil.which("ttyd") is None:
+        pytest.skip("ttyd is not installed")
+    control = tmp_path / "command-control"
+    control.mkdir()
+    command = tmp_path / "stand-in-command"
+    command.write_text(f"#!{sys.executable}\n" + STAND_IN_COMMAND)
+    command.chmod(0o700)
+    port, path, password = _free_port(), secrets.token_hex(16), secrets.token_urlsafe(32)
+    argv = terminal.ttyd_argv(port, path, password, [tmp_path / "ws"])
+    cut = argv.index(sys.executable)
+    argv = [*argv[:cut], str(command), argv[-1]]
+    log = (tmp_path / "ttyd.log").open("wb")
+    process = subprocess.Popen(argv, env={**terminal.ttyd_env(os.environ), "STAND_IN_COMMAND": str(control)},
+                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        _until(lambda: _http(port, f"/{path}/")[0] == 401 or process.poll() is not None, "ttyd's start", 10)
+        assert process.poll() is None, (tmp_path / "ttyd.log").read_bytes()
+        yield {"port": port, "path": path, "password": password, "control": control, "log": tmp_path / "ttyd.log",
+               "roots": argv[-1]}
+    finally:
+        import signal
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=10)
+        log.close()
+        time.sleep(0.1)
+
+
+def _basic(password: str) -> str:
+    import base64
+    return "Basic " + base64.b64encode(f"{terminal.USER}:{password}".encode()).decode()
+
+
+def _http(port: int, target: str, authorization: str | None = None):
+    import http.client
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("GET", target, headers={"Authorization": authorization} if authorization else {})
+        response = connection.getresponse()
+        return response.status, response.headers, response.read()
+    except OSError:
+        return None, {}, b""
+    finally:
+        connection.close()
+
+
+def _handshake(port: int, target: str, *, origin: str | None, authorization: str | None):
+    """A websocket handshake written by hand; the status of the answer (None for no answer) and the open socket."""
+    import base64
+    import socket
+    connection = socket.create_connection(("127.0.0.1", port), timeout=3)
+    lines = [f"GET {target} HTTP/1.1", f"Host: 127.0.0.1:{port}", "Upgrade: websocket", "Connection: Upgrade",
+             f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}", "Sec-WebSocket-Version: 13",
+             "Sec-WebSocket-Protocol: tty"]
+    lines += [f"Origin: {origin}"] if origin is not None else []
+    lines += [f"Authorization: {authorization}"] if authorization is not None else []
+    connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+    answer = b""
+    try:
+        while b"\r\n\r\n" not in answer:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            answer += chunk
+    except OSError:
+        pass
+    match = re.match(rb"HTTP/1\.1 (\d{3})", answer)
+    return (int(match[1]) if match else None), connection
+
+
+def _send_frame(connection, payload: bytes) -> None:
+    """One masked binary websocket frame (payload under 126 bytes)."""
+    mask = os.urandom(4)
+    connection.sendall(bytes([0x82, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+
+def test_ttyd_answers_401_without_the_password_and_404_outside_its_base_path(real_ttyd):
+    port, path, auth = real_ttyd["port"], real_ttyd["path"], _basic(real_ttyd["password"])
+    without = [_http(port, target) for target in (f"/{path}/", "/", f"/{path}")]
+    assert ([status for status, _, _ in without], [headers.get("WWW-Authenticate") for _, headers, _ in without],
+            _http(port, f"/{path}/", auth)[0], _http(port, "/", auth)[0], _http(port, "/token", auth)[0]) == (
+        [401] * 3, ['Basic realm="ttyd"'] * 3, 200, 404, 404)
+
+
+@pytest.mark.parametrize(("origin", "where", "expected"), [
+    ("same", "base", 101), (None, "base", None), ("http://evil.example:80", "base", None), ("null", "base", None),
+    ("same", "root", None)], ids=["same-origin", "missing", "foreign", "null", "outside-base-path"])
+def test_ttyd_websocket_needs_the_base_path_and_its_own_origin(real_ttyd, origin, where, expected):
+    port, path = real_ttyd["port"], real_ttyd["path"]
+    target = f"/{path}/ws" if where == "base" else "/ws"
+    status, connection = _handshake(port, target, origin=f"http://127.0.0.1:{port}" if origin == "same" else origin,
+                                    authorization=_basic(real_ttyd["password"]))
+    connection.close()
+    assert (status == 101) == (expected == 101)
+
+
+def test_ttyd_hands_the_link_s_three_values_to_the_command_decoded(real_ttyd):
+    port, path, password = real_ttyd["port"], real_ttyd["path"], real_ttyd["password"]
+    link = terminal.link(port, path, "w0", "20261130T000000Z-abc123", "root/step+&;%")
+    query = urlsplit(link).query
+    token = json.loads(_http(port, f"/{path}/token", _basic(password))[2])["token"]
+    status, connection = _handshake(port, f"/{path}/ws?{query}", origin=f"http://127.0.0.1:{port}",
+                                    authorization=_basic(password))
+    try:
+        _send_frame(connection, json.dumps({"AuthToken": token, "columns": 80, "rows": 24}).encode())
+        calls = _until(lambda: _calls_of(real_ttyd["control"]), "the stand-in command")
+    finally:
+        connection.close()
+    assert (status, calls) == (101, [[real_ttyd["roots"], *parse_qs(query)["arg"]]])
+
+
+def _calls_of(control: Path) -> list[list[str]]:
+    path = control / "command-calls.jsonl"
+    return [json.loads(line)["argv"] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_ttyd_output_holds_neither_the_password_nor_the_base_path(real_ttyd):
+    import base64
+    port, path, password = real_ttyd["port"], real_ttyd["path"], real_ttyd["password"]
+    for target in (f"/{path}/", "/", f"/{path}/token"):
+        _http(port, target, _basic(password))
+        _http(port, target, _basic("wrong"))
+    status, connection = _handshake(port, f"/{path}/ws?arg=w0", origin=f"http://127.0.0.1:{port}",
+                                    authorization=_basic(password))
+    _send_frame(connection, json.dumps({"AuthToken": "d3Jvbmc=", "columns": 80, "rows": 24}).encode())
+    import time
+    time.sleep(0.5)
+    connection.close()
+    time.sleep(0.2)
+    output = real_ttyd["log"].read_bytes()
+    secrets = [password.encode(), base64.b64encode(f"{terminal.USER}:{password}".encode()), path.encode()]
+    assert (status, _calls_of(real_ttyd["control"]), [secret for secret in secrets if secret in output]) == (
+        101, [], [])
+
+
+def test_ttyd_on_a_taken_port_exits_and_names_the_bind_error(tmp_path):
+    import shutil
+    import socket
+    import subprocess
+    if shutil.which("ttyd") is None:
+        pytest.skip("ttyd is not installed")
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))
+        holder.listen()
+        port = holder.getsockname()[1]
+        argv = terminal.ttyd_argv(port, PATH, "secret", [tmp_path])
+        result = subprocess.run(argv, env=terminal.ttyd_env(os.environ), stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=30, check=False)
+    output = result.stdout + result.stderr
+    assert (result.returncode != 0, b"bind" in output.lower() or b"in use" in output.lower(), b"secret" in output) == (
+        True, True, False)
