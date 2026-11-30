@@ -9,16 +9,25 @@ tmux on the server `orc-chat` (X5, X6). Nothing here writes, locks or signals a 
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shlex
+import shutil
+import signal
+import socket
 import subprocess
 import sys
 import termios
+import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping, Optional, Sequence
+from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 import orchestrator
 from orchestrator.dashboard.commands import CommandModel, chat_state
@@ -77,6 +86,111 @@ def ttyd_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {name: value for name, value in environ.items() if name != LOCATOR}
     env["PYTHONPATH"] = str(Path(orchestrator.__file__).parent.parent)
     return env
+
+
+# `dashboard --terminal`: start `ttyd` beside the dashboard and end it with the dashboard (X1, X3, X8)
+
+START_SECONDS = 5
+SHARED_MACHINE = ("Every account on this machine can read the terminal's password and path in the process list: "
+                  "use --terminal only on a machine nobody else uses.")
+EXIT_LINES = ("Terminal stopped. Its tmux sessions keep running:",
+              f"  list them:   tmux -L {SERVER} ls",
+              f"  end one:     tmux -L {SERVER} kill-session -t =<name>",
+              f"  end all:     tmux -L {SERVER} kill-server")
+
+
+class TerminalError(Exception):
+    """The terminal cannot be started; the dashboard prints the reason and exits 2."""
+
+
+@dataclass(frozen=True)
+class Terminal:
+    """A started terminal as the Chat tab links it (X10): its port, its base path and whether `ttyd` still runs."""
+
+    port: int
+    path: str
+    alive: Callable[[], bool]
+
+    def link(self, workspace_id: str, run_dir: str, identity: str) -> Optional[str]:
+        return link(self.port, self.path, workspace_id, run_dir, identity)
+
+
+def start(bound_host: str, roots: Iterable[Path]) -> tuple[Terminal, subprocess.Popen, str]:
+    """X1: start `ttyd` from the calling (main) thread with the parent-death signal, on a free loopback port, under a
+    new password and base path; return once it answers 401 with `realm="ttyd"`, else raise `TerminalError` (and end
+    it). Returns the terminal, its process and the password, which the caller prints once."""
+    if not ipaddress.ip_address(bound_host).is_loopback:
+        raise TerminalError(f"--terminal needs a loopback address; the dashboard is bound to {bound_host}")
+    programs = {name: shutil.which(name) for name in ("ttyd", "tmux")}
+    missing = [name for name, found in programs.items() if found is None]
+    if missing:
+        raise TerminalError(f"--terminal needs {' and '.join(missing)} on PATH")
+    port, path, password = _free_port(), secrets.token_hex(16), secrets.token_urlsafe(32)
+    parent = os.getpid()
+    process = subprocess.Popen(ttyd_argv(port, path, password, roots), executable=programs["ttyd"],
+                               env=ttyd_env(os.environ), stdin=subprocess.DEVNULL, stdout=2,
+                               preexec_fn=lambda: _die_with(parent))
+    try:
+        _wait_started(process, port, path)
+    except BaseException:
+        stop(process)
+        raise
+    return Terminal(port, path, lambda: process.poll() is None), process, password
+
+
+def startup_lines(started: Terminal, password: str) -> list[str]:
+    """X3: the lines printed once under the dashboard's address."""
+    return [f"Terminal listening on http://127.0.0.1:{started.port}/", f"Terminal user: {USER}",
+            f"Terminal password: {password}", SHARED_MACHINE]
+
+
+def stop(process: subprocess.Popen) -> None:
+    """End `ttyd` (SIGTERM, then SIGKILL after 5 seconds); its wrappers and tmux clients get SIGHUP from it."""
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def _die_with(parent: int) -> None:
+    """In the child before exec: ask the kernel to SIGKILL it when the dashboard dies (`PR_SET_PDEATHSIG`, as
+    `orchestrator/workflow/run_ref/holder_scope.py` does), and refuse to go on when the dashboard is already gone."""
+    if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
+        raise OSError("the parent-death signal could not be set")
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _wait_started(process: subprocess.Popen, port: int, path: str) -> None:
+    deadline = time.monotonic() + START_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise TerminalError(f"ttyd exited with status {process.returncode} before it started")
+        if _answers(port, path):
+            return
+        time.sleep(0.05)
+    raise TerminalError(f"ttyd did not start within {START_SECONDS} seconds")
+
+
+def _answers(port: int, path: str) -> bool:
+    """Whether a GET of the base path answers 401 with `realm="ttyd"`, as `ttyd` answers a request without the
+    password."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        connection.request("GET", f"/{path}/")
+        response = connection.getresponse()
+        return response.status == 401 and 'realm="ttyd"' in (response.getheader("WWW-Authenticate") or "")
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
 
 
 # The wrapper: `python -P -m orchestrator.dashboard.terminal <roots as JSON> <workspace id> <run dir> <step digest>`

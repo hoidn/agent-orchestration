@@ -12,7 +12,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 
@@ -756,3 +756,248 @@ def test_ttyd_on_a_taken_port_exits_and_names_the_bind_error(tmp_path):
     output = result.stdout + result.stderr
     assert (result.returncode != 0, b"bind" in output.lower() or b"in use" in output.lower(), b"secret" in output) == (
         True, True, False)
+
+
+# T6.4: `dashboard --terminal` (X1 to X3, X8, X9), through `python -m orchestrator dashboard`, with a stand-in `ttyd`
+
+STAND_IN_TTYD = r'''import http.server, json, os, sys
+from pathlib import Path
+control = Path(os.environ["STAND_IN_TTYD"])
+mode = (control / "mode").read_text() if (control / "mode").exists() else "401"
+(control / "ttyd-call.json").write_text(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(),
+                                                    "pid": os.getpid()}))
+print("stand-in ttyd: a line on standard error", file=sys.stderr, flush=True)
+if mode == "exit":
+    sys.exit(1)
+port = int(sys.argv[sys.argv.index("-p") + 1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if mode == "200" else 401)
+        if mode != "200":
+            self.send_header("WWW-Authenticate", 'Basic realm="ttyd"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+'''
+LISTENING = re.compile(r"Dashboard listening on http://127\.0\.0\.1:(\d+)/runs")
+
+
+@pytest.fixture
+def dashboard_kit(tmp_path):
+    """`bin/` with a stand-in `ttyd` and a stand-in `tmux` (never run by the dashboard), the stand-in's records and
+    the dashboard's output under `capture/`, and an empty workspace `ws/`."""
+    bin_dir, capture, ws = tmp_path / "bin", tmp_path / "capture", tmp_path / "ws"
+    for directory in (bin_dir, capture, ws):
+        directory.mkdir()
+    for name, body in (("ttyd", STAND_IN_TTYD), ("tmux", "import sys\nsys.exit(1)\n")):
+        (bin_dir / name).write_text(f"#!{sys.executable}\n" + body)
+        (bin_dir / name).chmod(0o700)
+    return {"bin": bin_dir, "capture": capture, "ws": ws, "root": tmp_path}
+
+
+class Dashboard:
+    """`python -P -m orchestrator dashboard --port 0 ...` on a PATH of `path_dirs` and the interpreter's directory;
+    its standard output and error in files under `capture/`."""
+
+    def __init__(self, kit, *arguments, path_dirs=None, cwd=None, workspace=None, tag="d"):
+        import subprocess
+        from tests.stand_in_kit import REPO
+        self.kit = kit
+        self.out, self.err = kit["capture"] / f"{tag}.out", kit["capture"] / f"{tag}.err"
+        dirs = [kit["bin"]] if path_dirs is None else path_dirs
+        self.env = {**{name: value for name, value in os.environ.items() if name != terminal.LOCATOR},
+                    "PATH": os.pathsep.join([*map(str, dirs), os.path.dirname(sys.executable)]),
+                    "PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1", "STAND_IN_TTYD": str(kit["capture"]),
+                    terminal.LOCATOR: "/run/out.json"}
+        with self.out.open("wb") as out, self.err.open("wb") as err:
+            self.process = subprocess.Popen(
+                [sys.executable, "-P", "-m", "orchestrator", "dashboard", "--workspace", str(workspace or kit["ws"]),
+                 "--port", "0", *arguments], env=self.env, cwd=cwd or kit["root"], stdin=subprocess.DEVNULL,
+                stdout=out, stderr=err)
+        Dashboard.opened.append(self)
+
+    opened: list["Dashboard"] = []
+
+    def stdout(self) -> str:
+        return self.out.read_text()
+
+    def stderr(self) -> str:
+        return self.err.read_text()
+
+    def wait_serving(self) -> int:
+        """The dashboard's port, once it has printed its lines (all of them, under `--terminal`)."""
+        def ready():
+            text = self.stdout()
+            assert self.process.poll() is None, (text, self.stderr())
+            return LISTENING.search(text) and ("--terminal" not in self.process.args or "password" in text) and text
+        return int(LISTENING.search(_until(ready, "the dashboard's lines", 30))[1])
+
+    def end(self, signal_number) -> int:
+        os.kill(self.process.pid, signal_number)
+        return self.process.wait(timeout=30)
+
+
+@pytest.fixture(autouse=True)
+def _end_every_dashboard():
+    yield
+    import signal
+    while Dashboard.opened:
+        dashboard = Dashboard.opened.pop()
+        if dashboard.process.poll() is None:
+            dashboard.process.send_signal(signal.SIGKILL)
+            dashboard.process.wait(timeout=10)
+        call = _ttyd_call(dashboard.kit)      # a stand-in `ttyd` the dashboard failed to end
+        if call is not None and not _gone(call["pid"]):
+            os.kill(call["pid"], signal.SIGKILL)
+
+
+def _ttyd_call(kit) -> dict | None:
+    path = kit["capture"] / "ttyd-call.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def _password(text: str) -> str:
+    return re.search(r"password: (\S+)", text)[1]
+
+
+def _option(argv: list[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def _gone(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        return True
+
+
+def _port_closed(port: int) -> bool:
+    import socket
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) != 0
+
+
+@pytest.mark.parametrize("ttyd_on_path", [True, False], ids=["ttyd-on-path", "no-ttyd"])
+def test_start_without_the_flag_starts_no_child_and_prints_as_before(dashboard_kit, ttyd_on_path):
+    import signal
+    dashboard = Dashboard(dashboard_kit, path_dirs=[dashboard_kit["bin"]] if ttyd_on_path else [])
+    port = dashboard.wait_serving()
+    status = _http(port, "/runs")[0]
+    assert (status, dashboard.end(signal.SIGINT), dashboard.stdout(), _ttyd_call(dashboard_kit)) == (
+        200, 0, f"Dashboard listening on http://127.0.0.1:{port}/runs\n", None)
+
+
+def test_start_refuses_a_bind_that_is_not_loopback(dashboard_kit):
+    dashboard = Dashboard(dashboard_kit, "--host", "0.0.0.0", "--terminal")
+    assert (dashboard.process.wait(timeout=30), _ttyd_call(dashboard_kit), dashboard.stdout()) == (2, None, "")
+
+
+@pytest.mark.parametrize("missing", ["ttyd", "tmux"])
+def test_start_refuses_when_ttyd_or_tmux_is_missing_and_names_it(dashboard_kit, missing):
+    (dashboard_kit["bin"] / missing).unlink()
+    dashboard = Dashboard(dashboard_kit, "--terminal")
+    assert (dashboard.process.wait(timeout=30), missing in dashboard.stderr(), _ttyd_call(dashboard_kit)) == (
+        2, True, None)
+
+
+@pytest.mark.parametrize("mode", ["exit", "200"])
+def test_start_fails_with_exit_2_when_ttyd_does_not_start(dashboard_kit, mode):
+    (dashboard_kit["capture"] / "mode").write_text(mode)
+    dashboard = Dashboard(dashboard_kit, "--terminal")
+    status = dashboard.process.wait(timeout=60)
+    call = _ttyd_call(dashboard_kit)
+    assert (status, call is not None, _until(lambda: _gone(call["pid"]), "the stand-in's end", 10)) == (2, True, True)
+
+
+def test_start_launches_ttyd_with_the_argument_list_and_environment_of_t6_1(dashboard_kit):
+    dashboard = Dashboard(dashboard_kit, "--terminal")
+    dashboard.wait_serving()
+    call = _ttyd_call(dashboard_kit)
+    argv = call["argv"]
+    port, path, password = int(_option(argv, "-p")), _option(argv, "-b")[1:], _option(argv, "-c").split(":", 1)[1]
+    expected = terminal.ttyd_argv(port, path, password, [dashboard_kit["ws"].resolve()])[1:]
+    expected_env = terminal.ttyd_env(dashboard.env)
+    differing = sorted(name for name in {*call["env"], *expected_env} if call["env"].get(name) != expected_env.get(name))
+    assert (argv, differing, f"http://127.0.0.1:{port}/" in dashboard.stdout(), _password(dashboard.stdout())) == (
+        expected, [], True, password)
+
+
+def test_start_from_a_directory_with_another_orchestrator_package_the_wrapper_imports_the_dashboard_s(dashboard_kit):
+    import subprocess
+    other = dashboard_kit["root"] / "elsewhere"
+    package = other / "orchestrator" / "dashboard"
+    package.mkdir(parents=True)
+    marker = dashboard_kit["root"] / "imported-the-other-package"
+    for init in (other / "orchestrator" / "__init__.py", package / "__init__.py"):
+        init.write_text("")
+    (package / "terminal.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    dashboard = Dashboard(dashboard_kit, "--terminal", cwd=other)
+    dashboard.wait_serving()
+    call = _ttyd_call(dashboard_kit)
+    command = call["argv"][call["argv"].index(sys.executable):]
+    result = subprocess.run(command, env=call["env"], cwd=call["cwd"], stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=60, check=False)
+    assert (call["cwd"], result.returncode, REFUSAL.findall(result.stderr.encode()), marker.exists()) == (
+        str(other), 2, [b"arguments"], False)
+
+
+def test_password_and_base_path_differ_at_every_launch(dashboard_kit):
+    import signal
+    seen = []
+    for tag in ("one", "two"):
+        dashboard = Dashboard(dashboard_kit, "--terminal", tag=tag)
+        dashboard.wait_serving()
+        argv = _ttyd_call(dashboard_kit)["argv"]
+        seen.append((_password(dashboard.stdout()), _option(argv, "-b")))
+        dashboard.end(signal.SIGINT)
+    passwords = [password for password, _ in seen]
+    assert (len(set(passwords)), len({path for _, path in seen}),
+            all(re.fullmatch(r"[A-Za-z0-9_-]{43,}", password) for password in passwords)) == (2, 2, True)
+
+
+def test_password_shows_once_on_standard_output_and_nowhere_else(ended, dashboard_kit):
+    import base64
+    import signal
+    kit, run_root = ended
+    dashboard = Dashboard(dashboard_kit, "--terminal", workspace=kit.ws)
+    port = dashboard.wait_serving()
+    call = _ttyd_call(dashboard_kit)
+    password, path = _password(dashboard.stdout()), _option(call["argv"], "-b")[1:]
+    pages = [_http(port, "/runs")[2].decode()]
+    for identity in _names(run_root).values():
+        for tab in ("activity", "prompt", "result", "errors", "chat"):
+            pages.append(_http(port, f"/runs/w0/{run_root.name}?step={quote(identity, safe='')}&tab={tab}")[2].decode())
+    dashboard.end(signal.SIGINT)
+    secrets = (password, base64.b64encode(f"{terminal.USER}:{password}".encode()).decode())
+    files = [path for path in (*kit.root.rglob("*"), *dashboard_kit["root"].rglob("*"))
+             if path.is_file() and dashboard_kit["capture"] not in path.parents]
+    in_files = [str(file) for file in files if any(secret.encode() in file.read_bytes() for secret in (*secrets, path))]
+    outside_links = [page for page in pages if page.count(path) != len(re.findall(
+        rf'href="http://127\.0\.0\.1:\d+/{path}/\?arg=[^"]*"', page))]
+    assert (dashboard.stdout().count(password), [secret for secret in (*secrets, path) if secret in dashboard.stderr()],
+            [secret for secret in secrets if secret in json.dumps(call["env"])], path in json.dumps(call["env"]),
+            [secret for secret in secrets if any(secret in page for page in pages)], outside_links, in_files) == (
+        1, [], [], False, [], [], [])
+
+
+def test_start_passes_ttyd_s_standard_error_to_the_dashboard_s(dashboard_kit):
+    import signal
+    dashboard = Dashboard(dashboard_kit, "--terminal")
+    dashboard.wait_serving()
+    dashboard.end(signal.SIGINT)
+    assert "stand-in ttyd: a line on standard error" in dashboard.stderr()
+
+
+@pytest.mark.parametrize("signal_name", ["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL"])
+def test_stop_ends_ttyd_and_closes_its_port_on_every_way_the_dashboard_ends(dashboard_kit, signal_name):
+    import signal
+    dashboard = Dashboard(dashboard_kit, "--terminal")
+    dashboard.wait_serving()
+    call = _ttyd_call(dashboard_kit)
+    port = int(_option(call["argv"], "-p"))
+    dashboard.end(getattr(signal, signal_name))
+    gone = _until(lambda: _gone(call["pid"]) and _port_closed(port), "the stand-in's end", 10)
+    printed = all(command in dashboard.stdout() for command in ("tmux -L orc-chat ls", "tmux -L orc-chat kill-server"))
+    assert (gone, printed) == (True, signal_name == "SIGINT")

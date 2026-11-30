@@ -13,10 +13,12 @@ def dashboard_workflow(
     host: str = "127.0.0.1",
     port: Optional[int] = None,
     *,
+    terminal: bool = False,
     serve: Optional[Callable[..., int]] = None,
     **_: object,
 ) -> int:
-    """Validate dashboard workspaces and start the local read-only server."""
+    """Validate dashboard workspaces and start the local read-only server; `terminal` starts the browser terminal
+    beside it (`--terminal`)."""
     try:
         scanner = RunScanner(workspace)
     except ValueError as exc:
@@ -27,4 +29,4 @@ def dashboard_workflow(
         from orchestrator.dashboard.server import serve_dashboard
 
         serve = serve_dashboard
-    return serve(scanner=scanner, host=host, port=port)
+    return serve(scanner=scanner, host=host, port=port, terminal=terminal)

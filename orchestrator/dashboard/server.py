@@ -33,6 +33,7 @@ from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.run_list import STATUS_FILTERS, run_list
 from orchestrator.dashboard.run_page import file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
+from orchestrator.dashboard.terminal import EXIT_LINES, Terminal, TerminalError, start, startup_lines, stop
 
 __all__ = ["DashboardApp", "DashboardResponse", "serve_dashboard"]
 
@@ -45,8 +46,10 @@ class DashboardApp:
         scanner: RunScanner,
         *,
         now: str | datetime | Callable[[], str | datetime] | None = None,
+        terminal: Optional[Terminal] = None,
     ) -> None:
         self.scanner = scanner
+        self.terminal = terminal        # set by `serve_dashboard` under `--terminal` (design dashboard_chat X10)
         self._now_provider = self._coerce_now_provider(now)
 
     def handle(self, method: str, target: str) -> DashboardResponse:
@@ -281,7 +284,8 @@ def host_allowed(host_header: Optional[str], bound_host: str, bound_port: int) -
 
 
 def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    """Bind the dashboard; requests whose `Host` fails `host_allowed` get 421 before any route work."""
+    """Bind the dashboard; requests whose `Host` fails `host_allowed` get 421 before any route work. The server's
+    `app` is the `DashboardApp` it serves."""
     app = DashboardApp(scanner)
 
     class Handler(BaseHTTPRequestHandler):
@@ -299,18 +303,33 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
         def log_message(self, format: str, *args: object) -> None:
             print(format % args, file=sys.stderr)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.app = app
+    return server
 
 
-def serve_dashboard(*, scanner: RunScanner, host: str = "127.0.0.1", port: Optional[int] = None) -> int:
-    """Serve the dashboard until interrupted."""
+def serve_dashboard(*, scanner: RunScanner, host: str = "127.0.0.1", port: Optional[int] = None,
+                    terminal: bool = False) -> int:
+    """Serve the dashboard until interrupted. With `terminal`, start `ttyd` first (design dashboard_chat X1) and end
+    it in the `finally`; a dashboard killed by a signal ends it through the parent-death signal (X8)."""
     server = make_dashboard_server(scanner=scanner, host=host, port=8765 if port is None else port)
     actual_host, actual_port = server.server_address[:2]
-    print(f"Dashboard listening on http://{actual_host}:{actual_port}/runs")
+    process = None
     try:
+        if terminal:
+            server.app.terminal, process, password = start(actual_host, [w.root for w in scanner.workspaces])
+        print(f"Dashboard listening on http://{actual_host}:{actual_port}/runs")
+        if process is not None:
+            print("\n".join(startup_lines(server.app.terminal, password)), flush=True)
         server.serve_forever()
+    except TerminalError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         return 0
     finally:
         server.server_close()
+        if process is not None:
+            stop(process)
+            print("\n".join(EXIT_LINES), flush=True)
     return 0
