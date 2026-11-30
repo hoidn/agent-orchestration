@@ -9,8 +9,9 @@ mode" that the [Chat tab design](dashboard_chat.md#not-chosen) left as option (c
 design.
 
 **Status.** `Designed` on 2026-11-30 from the owner's requests of that day. One independent
-review returned "ready after changes"; the coordinator's rulings on it are applied here and
-recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). Not built.
+review returned "ready after changes"; the coordinator's rulings on it, and its later ruling on
+background work, are applied here and recorded in the
+[plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). Not built.
 The plan orders the prerequisites and holds the ledger, the live checks and the owner's
 decisions. Until a tranche lands, every call is headless, and an author uses
 [two-turn delivery](provider_two_turn_contract_delivery.md)
@@ -120,12 +121,31 @@ an owner choice ([Owner Decisions](#owner-decisions), 1).
   - Of 4,959 `queue-operation` `enqueue` rows, the first user row after 2,705 of them is a
     `<task-notification>` row. After 1,147 it is a tool result, after 675 an `isMeta` row, after
     345 a person's prompt, and after 79 a compact summary.
+  - Background work is recorded on the tool result row that starts it, in `toolUseResult`:
+    `backgroundTaskId` for a `Bash` call (444 starts, 408 of them from calls with
+    `run_in_background`); `status` `async_launched` with `agentId` for an `Agent` call (575);
+    `taskId` for a `Monitor` call (6).
+  - Its report is a later user row that begins `<task-notification>` and names the id in
+    `<task-id>`. Of 1,498 such rows, 1,453 name an id and 1,432 carry a `<status>` (`completed`
+    1,346, `failed` 61, `stopped` 25); a monitor's event rows carry none. A `TaskStop` call names
+    an id in `task_id` (22 calls).
+  - Of the 1,025 starts, 782 report later in the same file, 20 are stopped by `TaskStop`, and 223
+    never report there (84 agents, 134 shell commands, 5 monitors with only event rows).
+  - A user row that starts a turn names who started it in `turnOrigin`: `human` 2,147,
+    `task_notification` 1,469, `peer` (a message from another Claude session) 362, and 13 others.
+    Tool results, compact summaries, meta rows and some prompts carry no `turnOrigin`.
+  - Transcripts hold no row that lists the running background tasks.
   - Assistant rows that share a `message.id` carry equal `message.usage` (13,815 of 13,815
     messages written as several rows), so summing per row would count a message more than once.
   - Every assistant row names `message.model` (36,955 rows).
   - Transcripts also hold `cost-state` rows (`totalCostUSD`, `modelUsage`; 78 rows).
   - The repository's agent-session reader (`_Claude().head()`) reads 12 of 15 of these
     transcripts as an open turn.
+- *Recorded*, a headless Claude run: the one-shot stream of
+  `tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl` has three `result`
+  lines. Each follows a `system`/`background_tasks_changed` event whose `tasks` list holds 2, 1
+  and 0 tasks, and the process ends after the third. So this headless call went on until no
+  background task was left.
 - *Store*, Claude's per-process registry: `~/.claude/sessions/<pid>.json` exists for interactive
   processes (14 files), with `pid`, `procStart`, `sessionId`, `cwd`, `kind` `interactive` and
   `status` `busy` or `idle`.
@@ -298,6 +318,9 @@ by `--session-id` (N6). The rule is inverted: a turn is open unless it is shown 
   - a `system` row with subtype `turn_duration` whose `pendingBackgroundAgentCount` is absent or
     0;
   - a `user` row that is an interrupt marker (`[Request interrupted`).
+
+  And an end marker counts only when no background work started in the session lacks its report
+  (the pairing rule, under *Background work* below).
 - *Turn kinds* are rows that reopen a turn when they come after an end marker:
   - every `user` row, meta or not, tool result or not;
   - every `assistant` row;
@@ -359,30 +382,50 @@ type keeps it open. The event extraction of `native_store._codex_events` is reus
     60 seconds (the review's count). A person needs the hold, not a longer window.
 - *The quiet window, for the unattended case.* With no read-write client attached, the end must
   hold for 3 seconds with no new non-allowlisted line.
-  - In the local transcripts, 34 turns that no person started reopened within 3 seconds of an end:
-    dequeued messages, compact summaries and task notifications, the session continuing at once.
-    The window catches these.
-  - Later self-started turns are the background work below. No window short enough to keep a call
-    moving catches them: 109 came between 3 and 60 seconds after the end, and 402 later.
+  - With the pairing rule in, 22 turns that no person started reopened after an end in the local
+    transcripts: 1 within a second, none between 1 and 13 seconds, 6 between 13 and 60 seconds,
+    and 15 later. The window catches the first.
+  - What the window must be is [not established](#not-established).
 
-**Background work, an open point.** A turn can end with nothing pending in
-`pendingBackgroundAgentCount` while background shell tasks or monitors the agent started are
-still running. When one of them finishes, the CLI enqueues a notification and starts a turn by
-itself. The local `enqueue` rows are followed by a `<task-notification>` row 2,705 times. The end
-rule as ruled ends such a turn, and the hang-up (N7) ends that background work with the client,
-where a headless `claude -p` would have waited for it.
+**Background work.** A turn can start work that goes on after its `turn_duration`: a shell
+command run in the background, an agent launched asynchronously, or a monitor.
+`pendingBackgroundAgentCount` counts agents only. When the work finishes, the CLI enqueues a
+`<task-notification>` row and the session starts a turn by itself to read it. The recorded
+headless `claude -p` run waited for such work (*Recorded*), so an interactive call waits too.
 
-The plan's T1.0 replays the rule over the local transcripts and requires zero false ends. Its
-preliminary run, recorded in the plan's [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger),
-found 511 of 1,683 ends that reopened without a person 3 seconds or more after the end, mostly by
-such notifications. So the requirement cannot pass until the coordinator rules on background work.
-The candidates are:
+- *The pairing rule.* An end marker counts only when every background start before it has its
+  report before it. A start is a tool result row whose `toolUseResult` carries `backgroundTaskId`
+  (`Bash`), `status` `async_launched` with `agentId` (`Agent`), or `taskId` (`Monitor`). Its report
+  is a later `<task-notification>` row that names the id in `<task-id>` and carries a `<status>`,
+  or a `TaskStop` call that names it. A notification without `<status>`, such as a monitor's event,
+  is not a report. All of it is read from the store, never from the screen. If a CLI update
+  changes these shapes, a start the reader does not know lets an end count too early, and a
+  report it does not know holds the turn until the timeout.
+- *What the rule leaves.* **An interactive call can still end its task turn before the session
+  goes on by itself.** The design agent ran the plan's replay procedure (T1.0) over the 1,683 end
+  markers of the 20 local transcripts. After 516 of them the session went on 3 seconds or more
+  later with no person's prompt or slash command. With the pairing rule, that happened after 21:
+  - 16 times a message arrived from another Claude session (`turnOrigin` `peer`);
+  - 4 times the context was compacted (a compact summary that no slash command started);
+  - once background work reported again, after the rule had already seen it report or stop.
 
-- state the loss and leave these reopenings out of the replay's count;
-- start the client with background tasks disabled (a vendor variable that the help does not
-  list);
-- use the per-process registry's `status`, if it stays `busy` while background work is
-  outstanding (not established).
+  Only the last was the turn's own work. So in these files the rule ends a turn before its
+  background work reports once in 1,683 ends; without the rule it did so 273 times. The messages
+  and compactions are not work the turn started, and a call that has ended does not take them.
+  T1.0 names these three kinds and their counts, and fails on any other.
+- *What the rule costs.* An end marker with work outstanding is no end, and the call waits. In the
+  files, 1,535 of the 1,683 end markers had work outstanding.
+  - At 46 the work reported later, 41 of them 60 seconds or more after the end marker.
+  - At 1,489 it never reported in the file: 223 of the 1,025 starts never report there.
+  - The files mix processes (27 version changes inside them, and resumed sessions), so they cannot
+    say how much of that work was still running and how much ended with its process unreported.
+    Cutting them at each version change does not settle it, because 6 reports then arrive for
+    work started before the cut.
+
+  In a call, a turn whose background work never reports stays open until the call's timeout and
+  fails `provider_timeout`, as a turn with an unknown row kind does. Whether a headless call waits
+  the same way for work that never reports, and whether the registry's `status` stays `busy` while
+  background work runs, are [not established](#not-established) (L1-Claude).
 
 **Start grace and early exit.**
 
@@ -618,7 +661,7 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 | Interactive command with model, effort, directory and permissions | Missing (N3) | Partly: the `codex` built-in declares one without `--no-daemon`; missing for the unrestricted templates | Missing (help gives `-i` and `--settings`) |
 | Environment: `env_unset`, Claude Code session names | Missing (N11) | Missing | Missing; matters most here |
 | Submitting the task | Missing: initial prompt `[prompt]` (*Help*) | Declared as `${PROMPT}` (`codex` built-in) | Missing: `-i` (*Help*) |
-| End of the task turn | Missing: inverted store rule with allowlist (N5); background work open | Missing: rollout rule (N5) | Missing; no trusted signal (N5) |
+| End of the task turn | Missing: inverted store rule with allowlist and the pairing of background work (N5) | Missing: rollout rule (N5) | Missing; no trusted signal (N5) |
 | Hold while a read-write client is attached | Missing (N5; tmux `list-clients`) | Same | n/a |
 | Session id | Missing: `--session-id` pin and registry check (N6) | Missing: claim from the rollout (N6) | Missing; undocumented |
 | Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session is not established (L1) | Built, probed; same open point | Built, probed |
@@ -637,15 +680,20 @@ Compared with headless two-turn, the owner should weigh, per workflow:
   - A TUI session is not the print-mode session. Its system prompt, its handling of hooks and
     background tasks, and a person's typing all change what the model does, and a typed message
     changes the result by design.
-  - Background work the agent leaves running when its turn ends is ended with the client, where a
-    headless Claude process would wait for it (N5, open).
+  - The task turn waits for background work it started, as a headless process does (N5). It can
+    still be ended before the session goes on by itself. In the local transcripts that happened
+    after 21 of 1,683 end markers with the rule, and after 516 without it. Of the 21, one was the
+    turn's own background work reporting after the end; the other 20 were messages from another
+    session and compactions.
+  - Background work that never reports holds the call until its timeout, and the call fails.
   - Results of interactive runs are not comparable with headless ones, so experiments never use
     interactive mode.
 - **Speed.** A TUI takes longer to start than `-p`. The end of the turn is seen up to half a second
   late, plus the 3-second window, and the contract launch then starts a new process and re-reads
   the session, mostly from cache, as in two-turn. Each call costs a few seconds more. A dialog
   costs up to 60 seconds before the headless run. A person attached read-write holds the call
-  until they detach.
+  until they detach. A turn that leaves background work running waits for its report: in the
+  local transcripts, 41 of 46 such reports came 60 seconds or more after the end marker.
 - **Metering.** `complete: false` until L2. A run with an interactive attempt cannot be resumed
   under a cap, and under a cap interactive mode is off (N12). If L2 fails, usage rests on the
   store's figures, which miss requests the transcript does not record. That undercounts, the
@@ -737,9 +785,21 @@ that settles it. None is approved.
   - a message queued mid-turn and followed by a tool call of 5 seconds or more;
   - an Esc interrupt followed by typing;
   - a turn that ends with a background agent pending.
-- **Background work after an end** (N5): whether the registry's `status` stays `busy` while it is
-  outstanding, and whether the vendor's variable that disables background tasks works on 2.1.332.
-  It needs a ruling first, then an L1 case.
+- **Background work in a live call** (L1-Claude, N5):
+  - that the pairing rule waits for a background shell command's report and for the agent's turn
+    after it;
+  - whether the registry's `status` stays `busy` while background work runs after an end marker;
+  - what a headless `claude -p` does with background work that never reports. Only the opposite
+    case is recorded.
+- **The unattended quiet window with the pairing rule in** (L1-Claude records every gap between
+  an end marker and the next turn row). It must cover the rows a session writes at once after an
+  end, and nothing longer is useful. In the local transcripts, with the rule in, the 22 turns
+  that no person started after an end came 0.1 s, 13.8 s, 16.4 s, 27.7 s, 31.3 s, 36.6 s and
+  52.6 s after it, and 15 later (median 264 s, longest about 4.6 days). So 3 s catches the one
+  quick reopening, and no window shorter than 13.8 s catches more. The later ones were messages
+  from another session, compactions and one repeated report, which a window of seconds does not
+  reach. Whether a live session writes a turn row between 3 and 13 seconds after an end, which
+  the files do not show, is open.
 - **Headless resume of a TUI-made session** (L1): that `claude -p --resume` and `codex exec resume`
   continue a session made in a TUI and keep its context.
 - **Metering of the task turn** (L2, inside the L1 calls): whether the resumed launch's reported
@@ -777,8 +837,8 @@ The review agreed with recommendations 1 to 7.
    `dashboard --terminal`). *Recommended: yes, after T1 and L1.* It is what the first Chat request
    asked for.
 7. **Interactive mode under a spend cap.** *Recommended: off until L2 (N12).*
-8. **The live checks.** L0 first; L1 after T1.0's replay shows zero false ends (N5: this needs the
-   ruling on background work first).
+8. **The live checks.** L0 first; L1 after T1.0's replay passes: no false ends other than those N5
+   names and counts.
 
 ## Spec Impact
 
@@ -806,12 +866,13 @@ In the change that lands each tranche:
 
 ## Evidence Required Before Promotion
 
-- **T1.0's replay** over the local transcripts: zero false ends, counts only, with its result in
-  the plan's ledger.
+- **T1.0's replay** over the local transcripts: no false ends other than those N5 names and counts,
+  counts only, with its result in the plan's ledger.
 - **Stand-in TUIs in real tmux**, through `python -m orchestrator run --chat` on a closed `PATH`,
   covering:
   - each end rule and its negative, including a turn an `isMeta` row starts with 5 seconds or more
     of silence;
+  - background work that reports after an end marker, and work that never reports;
   - the allowlist and an unknown kind;
   - the hold and its release;
   - the start grace and its headless run, and a client that exits with or without a store file;
