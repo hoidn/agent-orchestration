@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -674,8 +675,38 @@ def _reply_excerpt(attempt_files, transport=None):
     return f"; reply began: {head}" if head else ""
 
 
+_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|.)", re.S)
+
+
+def replace_lone_surrogates(data: bytes) -> tuple[bytes, int]:
+    """`data` (JSON text) with each `\\uXXXX` escape of an unpaired UTF-16 surrogate replaced by `\\ufffd`, and how
+    many were replaced. Paired surrogates, every other escape and every other byte are unchanged; text that is not
+    UTF-8 is returned as it is, for the validation to refuse."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data, 0
+    escapes = list(_JSON_ESCAPE.finditer(text))
+    units = [int(m.group(1), 16) if m.group(1) else None for m in escapes]
+    pieces, position, count, k = [], 0, 0, 0
+    while k < len(escapes):
+        paired = (k + 1 < len(escapes) and escapes[k + 1].start() == escapes[k].end()
+                  and _in(units[k], 0xD800, 0xDBFF) and _in(units[k + 1], 0xDC00, 0xDFFF))
+        if not paired and _in(units[k], 0xD800, 0xDFFF):
+            pieces += [text[position:escapes[k].start()], "\\ufffd"]
+            position, count = escapes[k].end(), count + 1
+        k += 2 if paired else 1
+    return ("".join(pieces) + text[position:]).encode("utf-8") if count else data, count
+
+
+def _in(unit, low, high):
+    return unit is not None and low <= unit <= high
+
+
 def provider_result(node, resolved, attempt_files, workspace_files, result_path, *, transport=None):
-    """The validated result; `transport` (the call's metadata mode) decodes the reply quoted when it is missing."""
+    """The validated result; `transport` (the call's metadata mode) decodes the reply quoted when it is missing. An
+    unpaired surrogate escape in the result is replaced by U+FFFD before validation (`replace_lone_surrogates`); the
+    attempt's `result-repair.json` counts the replacements, and `result.json` keeps what the provider wrote."""
     try:
         result_bytes = attempt_files.read("result.json")
     except FileNotFoundError as exc:
@@ -685,6 +716,10 @@ def provider_result(node, resolved, attempt_files, workspace_files, result_path,
         ) from exc
     except (OSError, ValueError) as exc:
         raise ProviderPerformerError("provider_result_unreadable", str(exc)) from exc
+    result_bytes, replaced = replace_lone_surrogates(result_bytes)
+    if replaced:
+        attempt_files.write_atomic("result-repair.json",
+                                   json.dumps({"lone_surrogates_replaced": replaced}).encode("utf-8"))
     try:
         expected = validate_expected_outputs(
             resolved.expected_outputs, workspace=workspace_files.workspace,
