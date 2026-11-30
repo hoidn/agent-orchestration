@@ -37,7 +37,7 @@ VIAS = ("cli", "dashboard")
 REASONS = ("input_closed", "stream_unreadable", "write_failed", "call_ended")
 _FILE_LIMIT = 64 * 1024
 _OUTCOME_LIMIT = 4096
-_MESSAGE = re.compile(r"(\d{4})\.json")
+_MESSAGE = re.compile(r"([0-9]{4})\.json")       # ASCII digits only: `\d` takes every Unicode digit
 
 
 class MessageRefused(ValueError):
@@ -105,7 +105,8 @@ def _valid_text(value: Any, limit: int) -> bool:
 def send(messages: WorkspaceFiles, text: str, *, by: str, via: str) -> int:
     """Create the message file of `text` under the next free number and return the number (O2, O3). Refuses
     (`MessageRefused`) a text or name over its limit, not UTF-8 or holding NUL (`message_invalid`), a 101st
-    message (`too_many_messages`) and an attempt whose `closed` exists (`input_closed`); a refusal writes nothing."""
+    message (`too_many_messages`) and an attempt whose `closed` exists (`input_closed`); a refusal writes nothing. A
+    number whose outcome file exists already is skipped."""
     if not _valid_text(text, TEXT_LIMIT):
         raise MessageRefused("message_invalid", f"the text must be UTF-8 without NUL, at most {TEXT_LIMIT} bytes")
     if not _valid_text(by, BY_LIMIT) or via not in VIAS:
@@ -116,6 +117,9 @@ def send(messages: WorkspaceFiles, text: str, *, by: str, via: str) -> int:
                       ensure_ascii=False).encode("utf-8") + b"\n"
     number = max(numbers(messages), default=0) + 1
     while number <= MESSAGE_LIMIT:
+        if _present(messages, f"{number:04d}.outcome.json"):     # an outcome nobody but the run may write
+            number += 1
+            continue
         try:
             messages.publish_new(f"{number:04d}.json", body)
             return number

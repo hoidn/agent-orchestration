@@ -550,3 +550,20 @@ def test_command_refuses_no_open_input_when_the_messages_directory_is_unreadable
         kit.release("item0")
         process.communicate(timeout=120)
     assert (code, "[no_open_input]" in err) == (1, True), err
+
+
+def test_files_a_name_of_other_unicode_digits_is_not_a_message(run_root):
+    _send(run_root, "kept")
+    directory = run_root / ATTEMPT / "messages"
+    (directory / "٠٠٠١.json").write_bytes((directory / "0001.json").read_bytes())
+    assert _states(run_root) == [(1, "kept", "recorded", None)]
+
+
+def test_deliver_a_sender_skips_a_number_whose_outcome_already_exists(run_root):
+    directory = run_root / ATTEMPT / "messages"
+    (directory / "0001.outcome.json").write_text(json.dumps({"status": "offered", "reason": None, "at": "x"}))
+    number, sent = _send(run_root, "hello"), []
+    messages = _messages(run_root)
+    om.message_source(messages, lambda by, text: None)(sent.append, False)
+    messages.close()
+    assert (number, sent, _states(run_root)) == (2, ["hello"], [(2, "hello", "offered", None)])
