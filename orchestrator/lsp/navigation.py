@@ -20,6 +20,7 @@ from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.effects import render_effect_set
 from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
 from orchestrator.workflow_lisp.expressions import (
+    BindProcExpr,
     LetStarExpr,
     ListMapEffectExpr,
     ListMapExpr,
@@ -133,6 +134,19 @@ class PromptToken:
 
 
 @dataclass(frozen=True, slots=True)
+class SemanticToken:
+    """One coloured name: an LSP token type and its modifiers (language-server design, "Highlighting").
+
+    `token_type` is `macro`, `parameter`, `function`, `type`, `variable` or `namespace`; `modifiers` are
+    among `declaration`, `definition`, `prompt`, `effect` and `readonly`.
+    """
+
+    span: SourceSpan
+    token_type: str
+    modifiers: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
 class HoverTarget:
     """What hover says about one definition span (language-server design, "Hover").
 
@@ -154,7 +168,8 @@ class NavigationIndex:
     `hover_targets` maps a definition span (an extern name: its token) to what hover says about it;
     `call_results` maps a specialization's generated name to the result and effects line of the calls
     naming it; `expression_types` maps an original identifier to its `name: Type` lines (a form head:
-    its form's too; a binding name: its uses' type).
+    its form's too; a binding name: its uses' type). `semantic_tokens_by_path` holds the coloured names
+    of each file, prompts included, in source order.
     """
 
     definition_links: tuple[DefinitionLink, ...]
@@ -167,6 +182,7 @@ class NavigationIndex:
     hover_targets: tuple[tuple[SourceSpan, HoverTarget], ...] = ()
     call_results: tuple[tuple[str, str], ...] = ()
     expression_types: tuple[tuple[SourceSpan, tuple[str, ...]], ...] = ()
+    semantic_tokens_by_path: tuple[tuple[Path, tuple[SemanticToken, ...]], ...] = ()
 
 
 def project_form_completion_rows(
@@ -423,6 +439,8 @@ def build_navigation_index(
     for link in _coverage_links(compile_result, prompt_tokens):
         if _span_key(link.reference_span) not in reference_kinds_by_span:
             _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
+    hover_views = _typed_hover_views(
+        compile_result, definition_spans, normalized_completions, tuple(definition_links.values()))
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -443,7 +461,10 @@ def build_navigation_index(
         completions_by_path=normalized_completions,
         prompt_tokens_by_path=prompt_tokens,
         call_results=_call_results(typed_procedures),
-        **_typed_hover_views(compile_result, definition_spans, normalized_completions, tuple(definition_links.values())),
+        semantic_tokens_by_path=_semantic_tokens_by_path(
+            compile_result, prompt_tokens, normalized_symbols,
+            tuple(definition_links.values()), hover_views["hover_targets"]),
+        **hover_views,
     )
 
 
@@ -738,7 +759,10 @@ _HOVER_BLOCK_CHARACTERS = 800
 
 
 def _fence(info: str, text: str) -> str:
-    """A fenced block longer than any backtick run in `text`, cut to the block limits."""
+    """A fenced block longer than any backtick run in `text`, cut to the block limits.
+
+    Whole lines are dropped first; a first line longer than the block itself is cut at the limit and ends in `…`.
+    """
 
     lines = text.split("\n")
     if len(lines) > _HOVER_BLOCK_LINES or len(text) > _HOVER_BLOCK_CHARACTERS:
@@ -746,9 +770,9 @@ def _fence(info: str, text: str) -> str:
         for item in lines[: _HOVER_BLOCK_LINES - 1]:
             if kept and sum(len(row) + 1 for row in (*kept, item)) > _HOVER_BLOCK_CHARACTERS:
                 break
-            kept.append(item)
-        if len(kept) < len(lines):
-            text = "\n".join((*kept, f"… (+{len(lines) - len(kept)} lines)"))
+            kept.append(item if len(item) <= _HOVER_BLOCK_CHARACTERS else f"{item[:_HOVER_BLOCK_CHARACTERS]}…")
+        dropped = len(lines) - len(kept)
+        text = "\n".join((*kept, f"… (+{dropped} lines)") if dropped else kept)
     ticks = "`" * max(3, _longest_backtick_run(text) + 1)
     return f"{ticks}{info}\n{text}\n{ticks}"
 
@@ -772,6 +796,256 @@ def prompt_tokens_for_document(
 
     path = Path(source_path).resolve(strict=False)
     return dict(index.prompt_tokens_by_path).get(path, ())
+
+
+def semantic_tokens_for_document(
+    index: NavigationIndex,
+    *,
+    source_path: str | Path,
+) -> tuple[SemanticToken, ...]:
+    """Return the coloured names of one source path, prompts included, in source order."""
+
+    path = Path(source_path).resolve(strict=False)
+    return dict(index.semantic_tokens_by_path).get(path, ())
+
+
+_DECLARED = frozenset({"declaration", "definition"})
+_SYMBOL_TOKEN_TYPES = {"module": "namespace", "procedure": "function", "workflow": "function"}  # else `type`
+_TARGET_TOKEN_TYPES = {
+    "procedure": "function", "workflow": "function", "prompt": "macro", "module": "namespace",
+    "record": "type", "union": "type", "enum": "type", "path": "type",
+}
+_TokenKey = tuple[str, int, int]
+
+
+def _semantic_tokens_by_path(
+    compile_result: LinkedStage3CompileResult,
+    prompt_tokens: tuple[tuple[Path, tuple[PromptToken, ...]], ...],
+    symbols: tuple[tuple[Path, tuple[NavigationSymbol, ...]], ...],
+    links: tuple[DefinitionLink, ...],
+    hover_targets: tuple[tuple[SourceSpan, HoverTarget], ...],
+) -> tuple[tuple[Path, tuple[SemanticToken, ...]], ...]:
+    """The names of each file, from compiler facts joined by exact span (design, "Highlighting").
+
+    A token is kept only on an original identifier outside any `defmacro` form: an item of an original
+    list, or a name of a module or `import` directive, whose span the reader gave. The sources are read in
+    order and the first to name an identifier decides; a source that gives one identifier two answers
+    leaves it uncoloured. Like the coverage links, a fact that does not join is skipped.
+    """
+
+    syntax = _original_syntax_by_span(compile_result)
+    owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
+                   for owner in _authored_owners(compiled))
+    kinds = _binder_kinds(owners, syntax)
+    sources = (
+        _prompt_semantic_tokens(prompt_tokens),
+        (SemanticToken(symbol.selection_span, _SYMBOL_TOKEN_TYPES.get(symbol.kind, "type"), _DECLARED)
+         for _, rows in symbols for symbol in rows),
+        _call_semantic_tokens(owners, links, _callees(compile_result)),
+        _binding_semantic_tokens(links, kinds, roles=True),
+        _type_semantic_tokens(compile_result, syntax),
+        _binding_semantic_tokens(links, kinds, roles=False),
+        (SemanticToken(span, "variable", frozenset({"readonly"}))
+         for span, target in hover_targets if target.kind in _EXTERN_KINDS),
+        _import_semantic_tokens(links, dict(hover_targets)),
+    )
+    decided = _first_answers(sources, _placement(compile_result, syntax))
+    by_path: dict[str, list[SemanticToken]] = {}
+    for key, token in decided.items():
+        if token is not None:
+            by_path.setdefault(key[0], []).append(token)
+    return tuple(
+        (Path(path), tuple(sorted(rows, key=lambda row: row.span.start.offset)))
+        for path, rows in sorted(by_path.items())
+    )
+
+
+def _placement(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Callable[[SourceSpan], bool]:
+    """Whether a span is an original identifier (or directive name) outside every `defmacro` form."""
+
+    directive_names = _directive_name_spans(compile_result)
+    templates = [span for span, item in syntax.items() if _identifier_at(item, 0, "defmacro") is not None]
+
+    def placed(span: SourceSpan) -> bool:
+        original = type(syntax.get(span)) is SyntaxIdentifier or span in directive_names
+        return original and not any(_holds(template, span) for template in templates)
+
+    return placed
+
+
+def _first_answers(
+    sources: Iterable[Iterable[SemanticToken]],
+    placed: Callable[[SourceSpan], bool],
+) -> dict[_TokenKey, SemanticToken | None]:
+    """The first source to name a placed identifier decides; two answers from that source decide none."""
+
+    decided: dict[_TokenKey, SemanticToken | None] = {}
+    for source in sources:
+        answers: dict[_TokenKey, set[SemanticToken]] = {}
+        for token in source:
+            if placed(token.span):
+                answers.setdefault(_span_key(token.span), set()).add(token)
+        for key, found in answers.items():
+            decided.setdefault(key, found.pop() if len(found) == 1 else None)
+    return decided
+
+
+def _directive_name_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
+    """The reader's spans of each module name and each `import` module path and `:only` name."""
+
+    spans: set[SourceSpan] = set()
+    for source in compile_result.graph.modules_by_name.values():
+        syntax_module = source.syntax_module
+        if syntax_module.module_directive is not None:
+            spans.add(syntax_module.module_directive.name_span)
+        for directive in syntax_module.imports:
+            spans.update(directive.only_spans)
+            spans.add(directive.module_name_span)
+    return frozenset(spans - {None})
+
+
+def _prompt_semantic_tokens(
+    prompt_tokens: tuple[tuple[Path, tuple[PromptToken, ...]], ...],
+) -> Iterator[SemanticToken]:
+    """The prompt tokens as they were: `macro` or `parameter`, with `prompt`, and `declaration`, `definition`."""
+
+    for _, tokens in prompt_tokens:
+        for token in tokens:
+            modifiers = frozenset({"prompt"}) | (_DECLARED if token.definition else frozenset())
+            yield SemanticToken(token.span, "macro" if token.kind == "prompt" else "parameter", modifiers)
+
+
+@dataclass(frozen=True, slots=True)
+class _Callees:
+    """What a call head's token needs of the procedure called.
+
+    `known` holds every typed procedure and workflow; `effectful` those with inferred effects, and each
+    generic procedure of which some specialization in the program has effects; `locals_by_call` the
+    generated procedure of a `let-proc` local, keyed by the exact span of each call of it.
+    """
+
+    known: frozenset[str]
+    effectful: frozenset[str]
+    locals_by_call: Mapping[_TokenKey, str]
+
+
+def _callees(compile_result: LinkedStage3CompileResult) -> _Callees:
+    known: set[str] = set()
+    effectful: set[str] = set()
+    locals_by_call: dict[_TokenKey, str] = {}
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in compiled.typed_procedures:
+            name = owner.definition.name
+            known.add(name)
+            if owner.transitive_effect_summary.transitive_effects:
+                effectful.update((name, getattr(owner.specialization, "base_name", name)))
+            local = owner.definition.generated_local_procedure
+            if owner.specialization is None and getattr(local, "generated_name", None) == name:  # lenient join
+                locals_by_call.update((_span_key(span), name) for span in local.consumer_proc_ref_spans)
+        for owner in compiled.typed_workflows:
+            known.add(owner.definition.name)
+            if owner.effect_summary.transitive_effects:
+                effectful.add(owner.definition.name)
+    return _Callees(frozenset(known), frozenset(effectful), locals_by_call)
+
+
+def _call_semantic_tokens(
+    owners: tuple[object, ...],
+    links: tuple[DefinitionLink, ...],
+    callees: _Callees,
+) -> Iterator[SemanticToken]:
+    """Call heads (with `effect` when the callee has effects; a role call names its specialization) and proc-refs.
+
+    A call naming no typed procedure (a `let-proc` local's call names `%let-proc-call.NAME`) is joined to
+    the local by its exact span; without that join it gets no token.
+    """
+
+    def call(span: SourceSpan, callee: str) -> SemanticToken:
+        return SemanticToken(span, "function", frozenset({"effect"}) if callee in callees.effectful else frozenset())
+
+    for link in links:
+        if link.reference_kind in ("procedure-call", "workflow-call"):
+            yield call(link.reference_span, link.canonical_target)
+        elif link.reference_kind == "proc-ref":
+            yield SemanticToken(link.reference_span, "function")
+    for owner in owners:
+        for node in walk_expr(owner.typed_body.expr):
+            if type(node) is ProcedureCallExpr and not node.expansion_stack and node.authored_callee_span is not None:
+                callee = callees.locals_by_call.get(_span_key(node.span), node.callee_name)
+                if callee in callees.known:
+                    yield call(node.authored_callee_span, callee)
+
+
+def _binder_kinds(owners: tuple[object, ...], syntax: Mapping[SourceSpan, object]) -> dict[SourceSpan, str]:
+    """Each binding name's token type: `parameter`; `function` for a `let*` role (bound to `bind-proc` or a
+    `proc-ref`); `variable` for any other `let*`, map, loop or `match` binder."""
+
+    kinds: dict[SourceSpan, str] = {}
+    for owner in owners:
+        for param in owner.definition.params:
+            binder = None if param.expansion_stack else _identifier_at(syntax.get(param.span), 0, param.name)
+            if binder is not None:
+                kinds[binder.span] = "parameter"
+        for node in walk_expr(owner.typed_body.expr):
+            roles = {name for name, value in node.bindings if type(value) in (BindProcExpr, ProcRefLiteralExpr)} \
+                if type(node) is LetStarExpr else set()
+            for binder, _ in _binders(node, syntax):
+                if binder is not None:
+                    kinds[binder.span] = "function" if binder.resolved_name in roles else "variable"
+    return kinds
+
+
+def _binding_semantic_tokens(
+    links: tuple[DefinitionLink, ...],
+    kinds: Mapping[SourceSpan, str],
+    *,
+    roles: bool,
+) -> Iterator[SemanticToken]:
+    """Binding names (`declaration`, `definition`) and their uses, from the local-name links; roles or the rest."""
+
+    yield from (SemanticToken(span, kind, _DECLARED) for span, kind in kinds.items() if (kind == "function") == roles)
+    for link in links:
+        kind = kinds.get(link.definition_span) if link.reference_kind == "local-name" else None
+        if kind is not None and (kind == "function") == roles:
+            yield SemanticToken(link.reference_span, kind)
+
+
+def _type_semantic_tokens(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[SemanticToken]:
+    """Each written type, built-in ones included; fields only of a record or union written as itself."""
+
+    def authored(definition: object) -> bool:
+        head = {RecordDef: "defrecord", UnionDef: "defunion"}.get(type(definition))
+        form = syntax.get(definition.span)
+        return head is None or (_identifier_at(form, 0, head) is not None
+                                and _identifier_at(form, 1, definition.name) is not None)
+
+    for compiled in compile_result.compiled_results_by_name.values():
+        for type_name, span, _ in _written_types(compiled, keep=authored):
+            identifier = _type_identifier(syntax, span, type_name)
+            if identifier is not None:
+                yield SemanticToken(identifier.span, "type")
+
+
+def _import_semantic_tokens(
+    links: tuple[DefinitionLink, ...],
+    targets: Mapping[SourceSpan, HoverTarget],
+) -> Iterator[SemanticToken]:
+    """A module path in `import` is a `namespace`; an `:only` name has the token type of what it names."""
+
+    for link in links:
+        if link.reference_kind != "import-name":
+            continue
+        target = targets.get(link.definition_span)
+        token_type = "namespace" if link.target_kind == "module" else _TARGET_TOKEN_TYPES.get(
+            None if target is None else target.kind)
+        if token_type is not None:
+            yield SemanticToken(link.reference_span, token_type)
 
 
 def _prompt_tokens_by_path(
@@ -1037,10 +1311,18 @@ def _type_name_links(
                 yield DefinitionLink("type-name", identifier.span, type_name, "type", spans.pop())
 
 
-def _written_types(compiled: object) -> Iterator[tuple[str, SourceSpan, frozenset[str]]]:
-    """Each `(type name, span, type parameters in scope)` the compiler kept for one module."""
+def _written_types(
+    compiled: object,
+    keep: Callable[[object], bool] = lambda definition: True,
+) -> Iterator[tuple[str, SourceSpan, frozenset[str]]]:
+    """Each `(type name, span, type parameters in scope)` the compiler kept for one module.
+
+    `keep` selects the module definitions whose field types are read.
+    """
 
     for definition in compiled.module.definitions:
+        if not keep(definition):
+            continue
         if type(definition) is RecordDef:
             yield from ((item.type_name, item.span, frozenset()) for item in definition.fields)
         elif type(definition) is UnionDef:
