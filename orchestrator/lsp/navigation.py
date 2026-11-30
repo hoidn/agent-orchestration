@@ -14,6 +14,7 @@ from orchestrator.workflow_lisp.effects import render_effect_set
 from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
 from orchestrator.workflow_lisp.expressions import (
     NameExpr,
+    ProcedureCallExpr,
     ProcRefLiteralExpr,
     ProviderResultExpr,
     RequestInputExpr,
@@ -407,12 +408,16 @@ def _prompt_tokens_by_path(
     """
 
     syntax = _original_syntax_by_span(compile_result)
+    specializations = _prompt_specializations(compile_result)
     tokens: set[PromptToken] = set()
     for compiled in compile_result.compiled_results_by_name.values():
         tokens.update(_prompt_definition_tokens(compiled.prompt_catalog, syntax))
         externs = compiled.extern_environment.bindings_by_name
         for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
             for node in walk_expr(owner.typed_body.expr):
+                if type(node) is ProcedureCallExpr:
+                    tokens.update(_call_site_prompt_tokens(node, syntax, specializations))
+                    continue
                 token = _prompt_reference_token(node, syntax, externs)
                 if token is not None:
                     tokens.add(token)
@@ -426,6 +431,17 @@ def _prompt_tokens_by_path(
         (path, tuple(sorted(rows, key=lambda row: row.span.start.offset)))
         for path, rows in sorted(by_path.items(), key=lambda item: item[0].as_posix())
     )
+
+
+def _prompt_specializations(compile_result: LinkedStage3CompileResult) -> dict[str, object]:
+    """Each specialization made for a `Prompt[T]` or `Provider` argument, by its procedure name."""
+
+    return {
+        owner.definition.name: owner.specialization
+        for compiled in compile_result.compiled_results_by_name.values()
+        for owner in compiled.typed_procedures
+        if getattr(owner.specialization, "prompt_bindings", None)
+    }
 
 
 def _original_syntax_by_span(
@@ -496,6 +512,36 @@ def _prompt_reference_token(
     else:
         return None
     return None if head is None else PromptToken(head.span, "prompt", False)
+
+
+def _call_site_prompt_tokens(
+    call: ProcedureCallExpr,
+    syntax: Mapping[SourceSpan, object],
+    specializations: Mapping[str, object],
+) -> tuple[PromptToken, ...]:
+    """The head of each prompt application written as an argument of a call of a prompt specialization.
+
+    Calls with the same prompt share one specialization, which retains the application of one of them only,
+    so each call's own head is taken from its original list: the argument list that holds the call's fill
+    operands, which follow its value arguments (`prompt_values.bind_compile_time_arguments`).
+    """
+
+    specialization = specializations.get(call.callee_name)
+    form = syntax.get(call.span)
+    if specialization is None or call.expansion_stack or type(form) is not SyntaxList:
+        return ()
+    fill_count = sum(len(getattr(bound, "fills", ())) for bound in specialization.prompt_bindings.values())
+    operands = call.args[len(call.args) - fill_count:] if fill_count else ()
+    return tuple(
+        PromptToken(head.span, "prompt", False)
+        for argument, head in ((item, _identifier_at(item, 0)) for item in form.items[1:])
+        if head is not None and any(_holds(argument.span, operand.span) for operand in operands)
+    )
+
+
+def _holds(outer: SourceSpan, inner: SourceSpan) -> bool:
+    return (outer.start.path == inner.start.path and outer.start.offset <= inner.start.offset
+            and inner.end.offset <= outer.end.offset)
 
 
 def _prompt_parameter_tokens(
@@ -825,7 +871,7 @@ def _reference_links_for_authored_owner(
     for occurrence in walk_expr(expr):
         if type(occurrence) is not ProcRefLiteralExpr:
             continue
-        if occurrence.expansion_stack:
+        if occurrence.expansion_stack or _targets_generated_local(occurrence, procedure_definitions):
             continue
         links.append(
             _project_proc_ref_link(
@@ -836,6 +882,8 @@ def _reference_links_for_authored_owner(
             )
         )
     for application in _prompt_application_assertions(expr):
+        if application.expansion_stack:  # macro-produced or macro-passed: excluded, as for proc-refs
+            continue
         links.append(
             _project_prompt_application_link(
                 application,
@@ -845,6 +893,16 @@ def _reference_links_for_authored_owner(
             )
         )
     return tuple(links)
+
+
+def _targets_generated_local(
+    occurrence: ProcRefLiteralExpr,
+    procedure_definitions: Mapping[str, ProcedureDef],
+) -> bool:
+    """A proc-ref the compiler made for a `let-proc` local: not authored-to-authored, so excluded."""
+
+    target = procedure_definitions.get(occurrence.target_name)
+    return target is not None and target.generated_local_procedure is not None
 
 
 def _project_proc_ref_link(

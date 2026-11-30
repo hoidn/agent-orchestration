@@ -410,3 +410,141 @@ end
     )
     assert after_entries == expected_after_entries
     assert not (workspace / ".orchestrate").exists()
+
+
+PROMPT_TOKENS_ROOT = (
+    REPO_ROOT / "tests/fixtures/workflow_lisp/modules/valid/lsp_prompt_tokens"
+)
+_PROMPT_TOKENS_SCRIPT = r"""
+local result_path = assert(vim.env.ORC_NEOVIM_RESULT)
+local workspace = assert(vim.env.ORC_NEOVIM_WORKSPACE)
+local result = { attach = {}, saved = {} }
+local updates = {}
+
+local function wait_for(label, predicate)
+  if not vim.wait(60000, predicate, 20) then
+    error("timed out waiting for " .. label)
+  end
+end
+
+local function macro_at(bufnr, line, col)
+  for _, item in ipairs(vim.inspect_pos(bufnr, line, col).semantic_tokens) do
+    if item.opts.hl_group == "@lsp.type.macro.workflow-lisp" then
+      return true
+    end
+  end
+  return false
+end
+
+local function update_on(line, start_col)
+  for _, token in ipairs(updates) do
+    if token.line == line and token.start_col == start_col then
+      return token
+    end
+  end
+  return nil
+end
+
+local ok, failure = xpcall(function()
+  vim.cmd("edit " .. vim.fn.fnameescape(workspace .. "/lsp_prompt_tokens/entry.orc"))
+  local bufnr = vim.api.nvim_get_current_buf()
+  vim.bo[bufnr].filetype = "workflow-lisp"
+  vim.api.nvim_create_autocmd("LspTokenUpdate", {
+    buffer = bufnr,
+    callback = function(args)
+      local token = args.data.token
+      table.insert(updates, {
+        line = token.line, start_col = token.start_col, end_col = token.end_col,
+        type = token.type, modifiers = vim.tbl_keys(token.modifiers),
+      })
+    end,
+  })
+  local client_id = assert(vim.lsp.start({
+    name = "workflow-lisp-prompt-tokens",
+    cmd = { vim.env.ORC_NEOVIM_PYTHON, "-m", "orchestrator.lsp" },
+    root_dir = workspace,
+    init_options = {
+      source_roots = { workspace },
+      provider_externs_path = "providers.json",
+      prompt_externs_path = "prompts.json",
+    },
+  }, { bufnr = bufnr }))
+  local client = assert(vim.lsp.get_client_by_id(client_id))
+
+  -- After attach, with no manual refresh: the server's refresh brings the tokens.
+  wait_for("tokens after attach", function() return update_on(9, 13) ~= nil end)
+  result.offset_encoding = client.offset_encoding
+  result.attach.definition = update_on(9, 13)
+  local wide = vim.api.nvim_buf_get_lines(bufnr, 33, 34, true)[1]
+  local wide_start = assert(wide:find("(local-ask", 1, true))  -- 1-based byte index of "("
+  vim.api.nvim_win_set_cursor(0, { 34, 0 })  -- tokens are drawn, and reported, for visible lines only
+  vim.cmd("redraw")
+  wait_for("tokens on the non-ASCII line", function() return update_on(33, wide_start) ~= nil end)
+  result.attach.wide = update_on(33, wide_start)
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.cmd("redraw")
+  result.attach.wide_text = result.attach.wide
+    and wide:sub(result.attach.wide.start_col + 1, result.attach.wide.end_col)
+
+  -- An unsaved edit: the marks stay (moved with the text).
+  vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { ";; an unsaved line" })
+  vim.wait(1500, function() return false end, 50)
+  result.dirty_kept = macro_at(bufnr, 10, 14)
+
+  -- Save: the compile's refresh brings fresh tokens at the moved line.
+  updates = {}
+  vim.cmd("write")
+  wait_for("tokens after save", function() return update_on(10, 13) ~= nil end)
+  result.saved.definition = update_on(10, 13)
+  result.saved.stale = update_on(9, 13) ~= nil
+
+  vim.lsp.stop_client(client_id)
+  wait_for("shutdown", function() return vim.lsp.get_client_by_id(client_id) == nil end)
+end, debug.traceback)
+if not ok then
+  result.error = failure
+end
+vim.fn.writefile({ vim.json.encode(result) }, result_path)
+vim.cmd(ok and "qa!" or "cquit 1")
+"""
+
+
+def test_neovim_keeps_prompt_colours_through_attach_edit_and_save(tmp_path: Path) -> None:
+    nvim = shutil.which("nvim")
+    assert nvim is not None, "the prompt-token acceptance gate requires installed nvim"
+    workspace = tmp_path / "workspace"
+    shutil.copytree(PROMPT_TOKENS_ROOT, workspace)
+    script_path = tmp_path / "prompt-tokens.lua"
+    script_path.write_text(_PROMPT_TOKENS_SCRIPT, encoding="utf-8")
+    result_path = tmp_path / "prompt-tokens.json"
+    environment = {
+        **os.environ,
+        "ORC_NEOVIM_RESULT": str(result_path),
+        "ORC_NEOVIM_WORKSPACE": str(workspace),
+        "ORC_NEOVIM_PYTHON": sys.executable,
+        "PYTHONPATH": os.pathsep.join(
+            (str(REPO_ROOT), os.environ.get("PYTHONPATH", ""))
+        ).rstrip(os.pathsep),
+    }
+    completed = subprocess.run(
+        (nvim, "--clean", "--headless", "-n", "-u", "NONE", "-c", f"luafile {script_path}"),
+        cwd=workspace,
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=180,
+        check=False,
+    )
+    assert result_path.is_file(), f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert "error" not in result, result["error"]
+    assert completed.returncode == 0
+
+    assert result["offset_encoding"] == "utf-16"
+    definition = result["attach"]["definition"]
+    assert (definition["end_col"], definition["type"]) == (22, "macro")
+    assert set(definition["modifiers"]) == {"declaration", "definition", "prompt"}
+    assert result["attach"]["wide_text"] == "local-ask"
+    assert result["dirty_kept"] is True
+    assert result["saved"]["definition"]["end_col"] == 22
+    assert result["saved"]["stale"] is False
