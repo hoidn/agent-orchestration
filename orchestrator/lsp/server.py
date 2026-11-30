@@ -14,6 +14,7 @@ from pygls.protocol import LanguageServerProtocol, lsp_method
 
 from orchestrator import __version__
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+from orchestrator.workflow_lisp.spans import SourceSpan
 
 from .compile_driver import (
     BuildInMemory,
@@ -33,8 +34,10 @@ from .navigation import (
     build_navigation_index,
     completion_for_document,
     definition_at_lsp_position,
+    declaration_name,
+    definition_under_cursor,
     hover_at_lsp_position,
-    references_at_lsp_position,
+    references_to,
     semantic_tokens_for_document,
     symbols_for_document,
 )
@@ -131,7 +134,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         self.semantic_tokens_refresh_supported = False
         self._token_snapshots: dict[Path, object] = {}
         # The index of the last snapshot navigation read, kept by identity: one entry.
-        self._navigation_cache: tuple[AcceptedCompileSnapshot, NavigationIndex] | None = None
+        # One built index per open document, for its current snapshot only (`_current_navigation`).
+        self._navigation_cache: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex]] = {}
         self._build_in_memory = build_in_memory
         self._defer_compiles = _defer_compiles
         self._compile_task: asyncio.Task[None] | None = None
@@ -454,7 +458,12 @@ class WorkflowLispLanguageServer(LanguageServer):
         )
 
     def references(self, params: types.ReferenceParams) -> list[types.Location] | None:
-        """The navigation index read backwards: the links sharing the definition under the cursor."""
+        """The navigation indexes read backwards: the links sharing the definition under the cursor.
+
+        The definition is read from the requesting document's index; its links from the index of every open
+        document with a current compile, without duplicates, in file and source order. An open document
+        without a current compile adds nothing.
+        """
 
         uri = params.text_document.uri
         navigation = self._current_navigation(uri)
@@ -462,18 +471,31 @@ class WorkflowLispLanguageServer(LanguageServer):
             return None
         snapshot, index = navigation
         texts = dict(snapshot.accepted_text_by_path)
-        spans = references_at_lsp_position(
+        definition = definition_under_cursor(
             index,
             source_path=_file_uri_path(uri),
             line=params.position.line,
             character=params.position.character,
             accepted_text_by_path=texts,
-            include_declaration=params.context.include_declaration,
         )
-        if spans is None:
+        if definition is None:
             return None
-        locations = [_location_for_span(span, accepted_text_by_path=texts) for span in spans]
+        uses: dict[tuple[str, int, int], types.Location | None] = {}
+        for other_snapshot, other_index in (navigation, *self._open_navigations(exclude=_file_uri_path(uri))):
+            other_texts = dict(other_snapshot.accepted_text_by_path)
+            for span in references_to(other_index, definition):
+                uses.setdefault(_span_order(span), _location_for_span(span, accepted_text_by_path=other_texts))
+        locations = [uses[key] for key in sorted(uses)]
+        if params.context.include_declaration:
+            locations.insert(0, _location_for_span(declaration_name(index, definition), accepted_text_by_path=texts))
         return None if None in locations else locations
+
+    def _open_navigations(self, *, exclude: Path) -> list[tuple[AcceptedCompileSnapshot, NavigationIndex]]:
+        """The current navigation of every other open document, each through `_current_navigation`."""
+
+        paths = [entry.path for entry in self._require_driver().state.entries if entry.path != exclude]
+        found = (self._current_navigation(path.as_uri()) for path in paths)
+        return [navigation for navigation in found if navigation is not None]
 
     def document_symbols(
         self,
@@ -715,13 +737,17 @@ class WorkflowLispLanguageServer(LanguageServer):
             transition_sink=transitions.append,
         )
         self._emit_transition_effects(transitions)
+        current = {entry.path: entry.navigation_snapshot for entry in driver.state.entries}
+        self._navigation_cache = {  # drop closed documents and replaced snapshots
+            path: cached for path, cached in self._navigation_cache.items() if current.get(path) is cached[0]}
         if snapshot is None:
             if self._defer_compiles:
                 self._schedule_compile_pump()
             else:
                 self._emit_transition_effects(driver.drain())
             return None
-        cached = self._navigation_cache
+        path = _file_uri_path(document_uri)
+        cached = self._navigation_cache.get(path)
         if cached is not None and cached[0] is snapshot:
             return cached
         compile_result = getattr(snapshot.build_value, "compile_result", None)
@@ -733,8 +759,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         except (TypeError, ValueError) as error:
             self.log_internal_error(error)
             return None
-        self._navigation_cache = (snapshot, index)
-        return self._navigation_cache
+        self._navigation_cache[path] = (snapshot, index)
+        return snapshot, index
 
     def _drain_and_publish(
         self,
@@ -1069,6 +1095,12 @@ def create_server(
         return server.semantic_tokens(params)
 
     return server
+
+
+def _span_order(span: SourceSpan) -> tuple[str, int, int]:
+    """A span's place in file and source order: canonical path, start and end offsets."""
+
+    return Path(span.start.path).resolve(strict=False).as_posix(), span.start.offset, span.end.offset
 
 
 def _file_uri_path(uri: str) -> Path:

@@ -43,6 +43,7 @@ COVERAGE_CASES = {
         [
             (GD_TYPES, 6, 13), (GD_ENTRY, 4, 40), (GD_ENTRY, 7, 25), (GD_ENTRY, 22, 23), (GD_ENTRY, 23, 40),
             (GD_ENTRY, 44, 40), (GD_ENTRY, 45, 12), (GD_ENTRY, 47, 40), (GD_ENTRY, 50, 27),
+            (GD_TWINS, 4, 30), (GD_TWINS, 13, 40), (GD_TWINS, 16, 28), (GD_TWINS, 19, 38), (GD_TWINS, 20, 12),
             (GD_TYPES, 4, 10), (GD_TYPES, 9, 16), (GD_TYPES, 12, 27),
         ],
     ),
@@ -51,13 +52,14 @@ COVERAGE_CASES = {
     "from-an-export-name": ((GD_ENTRY, 5, 10, False), [(GD_ENTRY, 5, 10), (GD_ENTRY, 55, 10)]),
     "from-a-field-declaration": ((GD_ENTRY, 7, 19, True), [(GD_ENTRY, 7, 19), (GD_ENTRY, 12, 23)]),
     "from-a-record-keyword": (
-        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 45, 17), (GD_ENTRY, 48, 31), (GD_TYPES, 13, 9)],
+        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 45, 17), (GD_ENTRY, 48, 31), (GD_TWINS, 14, 34),
+        (GD_TWINS, 20, 17), (GD_TYPES, 13, 9)],
     ),
     "parameter-with-a-call-keyword": (
         (GD_ENTRY, 25, 21, True), [(GD_ENTRY, 25, 21), (GD_ENTRY, 26, 59), (GD_ENTRY, 55, 14)],
     ),
     "from-a-match-pattern": (
-        (GD_ENTRY, 19, 8, True), [(GD_TYPES, 9, 5), (GD_ENTRY, 19, 8), (GD_ENTRY, 23, 21)],
+        (GD_ENTRY, 19, 8, True), [(GD_TYPES, 9, 5), (GD_ENTRY, 19, 8), (GD_ENTRY, 23, 21), (GD_TWINS, 29, 8)],
     ),
     "from-an-enum-member-declaration": ((GD_ENTRY, 57, 21, True), [(GD_ENTRY, 57, 21), (GD_ENTRY, 60, 17)]),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
@@ -104,10 +106,14 @@ RANGE_CASES = {
     ),
     "field-of-the-imported-record": (
         (GD_TWINS, 14, 34),
-        [(GD_TYPES, 6, 19, 6, 23), (GD_TWINS, 14, 34, 14, 38), (GD_TWINS, 20, 17, 20, 22), (GD_TYPES, 13, 9, 13, 13)],
+        [(GD_TYPES, 6, 19, 6, 23), (GD_ENTRY, 45, 17, 45, 22), (GD_ENTRY, 48, 31, 48, 35), (GD_TWINS, 14, 34, 14, 38),
+         (GD_TWINS, 20, 17, 20, 22), (GD_TYPES, 13, 9, 13, 13)],
     ),
     "variant-of-the-local-union": ((GD_TWINS, 9, 20), [(GD_TWINS, 9, 20, 9, 24), (GD_TWINS, 24, 8, 24, 12)]),
-    "variant-of-the-imported-union": ((GD_TWINS, 29, 8), [(GD_TYPES, 9, 5, 9, 9), (GD_TWINS, 29, 8, 29, 12)]),
+    "variant-of-the-imported-union": (
+        (GD_TWINS, 29, 8),
+        [(GD_TYPES, 9, 5, 9, 9), (GD_ENTRY, 19, 8, 19, 12), (GD_ENTRY, 23, 21, 23, 25), (GD_TWINS, 29, 8, 29, 12)],
+    ),
     "enum-value-named-like-a-variant": ((GD_TWINS, 10, 17), [(GD_TWINS, 10, 17, 10, 21), (GD_TWINS, 33, 19, 33, 23)]),
     "member-of-an-imported-enum": ((GD_TWINS, 36, 17), [(GD_TYPES, 7, 16, 7, 20), (GD_TWINS, 36, 17, 36, 21)]),
 }
@@ -142,11 +148,19 @@ class _ReferencesWorkspace(_Workspace):
         ]
 
 
+def _open(workspace: _ReferencesWorkspace, *documents: str) -> None:
+    for document in documents:
+        workspace.session.open_until_refresh(workspace.root / document)
+        workspace.opened.add(document)
+
+
+# Every file of a fixture is open, so each answer is the union over all of them whatever the test order.
 @pytest.fixture(scope="module")
 def coverage_server(tmp_path_factory: pytest.TempPathFactory):
     workspace = _ReferencesWorkspace(
         COVERAGE_ROOT, tmp_path_factory.mktemp("refs"), {"provider_externs_path": "providers.json"}
     )
+    _open(workspace, GD_ENTRY, GD_TYPES, GD_TWINS)
     yield workspace
     workspace.close()
 
@@ -158,6 +172,7 @@ def prompt_server(tmp_path_factory: pytest.TempPathFactory):
         tmp_path_factory.mktemp("refs"),
         {"provider_externs_path": "providers.json", "prompt_externs_path": "prompts.json"},
     )
+    _open(workspace, PROMPT_ENTRY, PROMPT_LIB)
     yield workspace
     workspace.close()
 
@@ -230,3 +245,58 @@ def test_references_from_a_module_name_list_its_imports() -> None:
     assert [(Path(span.start.path).name, span.start.line - 1, span.start.column - 1) for span in spans] == [
         ("entry.orc", 4, 10)
     ]
+
+
+# References from every open file with a current compile: a library's definition lists its uses in an open caller.
+DESCRIBE_IN_TYPES = (GD_TYPES, 12, 11, True)
+DESCRIBE_OWN = [(GD_TYPES, 12, 11, 12, 19), (GD_TYPES, 4, 28, 4, 36)]  # its name, its `export`
+DESCRIBE_FROM_ENTRY = [(GD_ENTRY, 4, 53, 4, 61), (GD_ENTRY, 14, 46, 14, 54), (GD_ENTRY, 19, 20, 19, 28)]
+
+
+
+def _edit(workspace: _ReferencesWorkspace, document: str, text: str, *, save: bool) -> None:
+    path = workspace.root / document
+    workspace.session.notify(
+        "textDocument/didChange",
+        {"textDocument": {"uri": path.as_uri(), "version": 2}, "contentChanges": [{"text": text}]},
+    )
+    if save:
+        path.write_text(text, encoding="utf-8")
+        workspace.session.notify("textDocument/didSave", {"textDocument": {"uri": path.as_uri()}})
+        workspace.session.read_until(lambda item: item.get("method") == "workspace/semanticTokens/refresh")
+
+
+@pytest.fixture
+def workspace(tmp_path: Path):
+    opened = _ReferencesWorkspace(COVERAGE_ROOT, tmp_path, {"provider_externs_path": "providers.json"})
+    yield opened
+    opened.close()
+
+
+def test_references_list_the_uses_in_another_open_file(workspace: _ReferencesWorkspace) -> None:
+    _open(workspace, GD_TYPES, GD_ENTRY)
+    assert workspace.references(*DESCRIBE_IN_TYPES, ends=True) == [DESCRIBE_OWN[0], *DESCRIBE_FROM_ENTRY, DESCRIBE_OWN[1]]
+
+
+def test_references_with_one_file_open_list_its_own_compile(workspace: _ReferencesWorkspace) -> None:
+    _open(workspace, GD_TYPES)
+    assert workspace.references(*DESCRIBE_IN_TYPES, ends=True) == DESCRIBE_OWN
+
+
+def test_an_open_file_with_unsaved_changes_adds_nothing(workspace: _ReferencesWorkspace) -> None:
+    _open(workspace, GD_TYPES, GD_ENTRY)
+    _edit(workspace, GD_ENTRY, "\n" + (workspace.root / GD_ENTRY).read_text(encoding="utf-8"), save=False)
+    assert workspace.references(*DESCRIBE_IN_TYPES, ends=True) == DESCRIBE_OWN
+
+
+def test_references_from_a_module_name_list_the_import_in_an_open_file(workspace: _ReferencesWorkspace) -> None:
+    _open(workspace, GD_TYPES, GD_ENTRY)
+    assert workspace.references(GD_TYPES, 3, 13, False, ends=True) == [(GD_ENTRY, 4, 10, 4, 22)]
+
+
+def test_a_saved_change_in_another_open_file_is_read_from_its_new_compile(workspace: _ReferencesWorkspace) -> None:
+    _open(workspace, GD_TYPES, GD_ENTRY)
+    assert workspace.references(*DESCRIBE_IN_TYPES, ends=True) == [DESCRIBE_OWN[0], *DESCRIBE_FROM_ENTRY, DESCRIBE_OWN[1]]
+    _edit(workspace, GD_ENTRY, "\n" + (workspace.root / GD_ENTRY).read_text(encoding="utf-8"), save=True)
+    moved = [(document, line + 1, start, end_line + 1, end) for document, line, start, end_line, end in DESCRIBE_FROM_ENTRY]
+    assert workspace.references(*DESCRIBE_IN_TYPES, ends=True) == [DESCRIBE_OWN[0], *moved, DESCRIBE_OWN[1]]

@@ -1967,16 +1967,42 @@ def references_at_lsp_position(
     `include_declaration` its name comes first. Links are matched by definition span, never by name.
     """
 
+    definition = definition_under_cursor(
+        index, source_path=source_path, line=line, character=character, accepted_text_by_path=accepted_text_by_path)
+    if definition is None:
+        return None
+    uses = references_to(index, definition)
+    return (declaration_name(index, definition), *uses) if include_declaration else uses
+
+
+def definition_under_cursor(
+    index: NavigationIndex,
+    *,
+    source_path: str | Path,
+    line: int,
+    character: int,
+    accepted_text_by_path: Mapping[Path, str],
+) -> SourceSpan | None:
+    """The definition span of the link under the cursor, or of the definition whose own name it is."""
+
     at = _cursor(Path(source_path).resolve(strict=False), line, character, accepted_text_by_path)
     if at is None:
         return None
     link = _link_at(index, at)
-    definition = link.definition_span if link is not None else next(
+    return link.definition_span if link is not None else next(
         (definition for definition, name in index.own_names if at(name)), None)
-    if definition is None:
-        return None
-    uses = tuple(link.reference_span for link in index.definition_links if link.definition_span == definition)
-    return (dict(index.own_names).get(definition, definition), *uses) if include_declaration else uses
+
+
+def references_to(index: NavigationIndex, definition: SourceSpan) -> tuple[SourceSpan, ...]:
+    """The reference span of every link of an index to one definition span, in file and source order."""
+
+    return tuple(link.reference_span for link in index.definition_links if link.definition_span == definition)
+
+
+def declaration_name(index: NavigationIndex, definition: SourceSpan) -> SourceSpan:
+    """The span of a definition's own name, or the definition's span when the index holds no name for it."""
+
+    return dict(index.own_names).get(definition, definition)
 
 
 def symbols_for_document(
@@ -2578,10 +2604,13 @@ __all__ = [
     "NavigationSymbol",
     "build_navigation_index",
     "completion_for_document",
+    "declaration_name",
     "definition_at_lsp_position",
+    "definition_under_cursor",
     "hover_at_lsp_position",
     "lsp_position_in_source_span",
     "project_form_completion_rows",
     "references_at_lsp_position",
+    "references_to",
     "symbols_for_document",
 ]
