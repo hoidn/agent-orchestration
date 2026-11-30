@@ -21,7 +21,7 @@ Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF an
 call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
 (the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses); `kill_processes_under(workspace)` ends
-those a killed run left under any workspace (a command's relative locator is matched by its run's id).
+those a killed run left under any workspace (a command's workspace-relative locator too).
 """
 from __future__ import annotations
 
@@ -201,11 +201,12 @@ def call_processes(kit: Kit) -> list[int]:
 
 def processes_under(workspace: Path) -> list[int]:
     """Live pids (not zombies) whose ORCHESTRATOR_OUTPUT_BUNDLE_PATH lies under `workspace`: an absolute locator
-    there (a provider call's), or a workspace-relative one naming a run of `workspace/.orchestrate/runs` (a
-    command's, matched by `/<run id>/effects/` as the product's scan matches it)."""
+    there (a provider call's), or the workspace-relative `.orchestrate/runs/<run id>/effects/...` of a run of
+    `workspace/.orchestrate/runs` (a command's, as `commands.launch_command` sets it)."""
     variable = b"ORCHESTRATOR_OUTPUT_BUNDLE_PATH="
     needle = variable + str(workspace).encode() + b"/"
-    runs = [f"/{run.name}/effects/".encode() for run in (workspace / ".orchestrate" / "runs").glob("*")]
+    runs = [variable + f".orchestrate/runs/{run.name}/effects/".encode()
+            for run in (workspace / ".orchestrate" / "runs").glob("*")]
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -214,8 +215,7 @@ def processes_under(workspace: Path) -> list[int]:
             variables = (entry / "environ").read_bytes().split(b"\0")
         except OSError:
             continue
-        if any(value.startswith(needle) or value.startswith(variable) and any(run in value for run in runs)
-               for value in variables):
+        if any(value.startswith((needle, *runs)) for value in variables):
             found.append(int(entry.name))
     return found
 
