@@ -172,6 +172,15 @@ def test_a_label_starts_with_the_row_s_place_in_the_program(identity, label):
     assert effect_label({"identity": identity, "call": _AGY}) == label
 
 
+@pytest.mark.parametrize("identity,label", [
+    ("workflow:main::run / fail", "fail"),
+    ("workflow:main::run / loop:s[1] / fail", "round 1 — fail"),
+    ("workflow:main::run / fail / then / check", "fail · check — fail"),
+])
+def test_a_label_never_says_the_same_name_twice_in_a_row(identity, label):
+    assert effect_label({"identity": identity, "call": {"command": "fail"}}) == label
+
+
 def test_a_row_without_call_is_labelled_by_its_identity(tmp_path):
     _root, run_root = _completed(tmp_path)
     assert effect_label(load_evaluated_view(run_root)["steps"][identity(0)]) == identity(0)

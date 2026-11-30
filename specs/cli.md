@@ -680,7 +680,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   in the program (the identity's segments after its `workflow:` entry, less
   `then`, `else`, `body`, `#<n>` and the parallel-map items, with
   `loop:<name>[N]` read as `round N` and other segments as written, joined
-  with ` · `; left out when none remains), then the map item and launch
+  with ` · `, less its last segment when that is the first name of the part
+  that follows; left out when none remains), then the map item and launch
   directory inside a parallel map, then the provider template, model and
   effort, or the command name, the parts joined with ` — `; a row without `call`, or whose `call`
   names neither a provider nor a command, is labelled by its identity. The canonical

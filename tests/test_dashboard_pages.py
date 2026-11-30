@@ -68,7 +68,7 @@ def test_a_running_run_s_row_says_what_runs_now(held):
 def test_a_failed_run_s_row_names_the_failing_row_and_its_code(tmp_path):
     run_root = _failing_run(tmp_path)
     row = list_rows(_get(tmp_path, "/runs"))[f"/runs/w0/{run_root.name}"]
-    assert (row["status"], row["Failed at"], row["Steps"]) == ("Failed", "fail — fail — command_exit_nonzero", "1 done · 1 failed")
+    assert (row["status"], row["Failed at"], row["Steps"]) == ("Failed", "fail — command_exit_nonzero", "1 done · 1 failed")
 
 
 def test_a_completed_run_s_row_shows_its_result(tmp_path):

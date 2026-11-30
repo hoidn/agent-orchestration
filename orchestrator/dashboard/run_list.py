@@ -26,7 +26,9 @@ _FILTER_LINKS = (("All", None), ("Running", "running"), ("Needs attention", "att
 _COUNT_ORDER = ("completed", "running", "settling", "suspended", "failed", "interrupted", "invalidated")
 _CURSOR_HEADINGS = {"interrupted": "Stopped at", "suspended": "Waiting at"}
 SHORT_VALUE = 80
-_PATH_LIKE = re.compile(r"\S*/\S*|\S+\.[A-Za-z]\w{0,7}")    # `reviews/r1/review.md`, `notes.md`
+# ponytail: a path is guessed by its shape (`reviews/r1/review.md`, `notes.md`), so an odd string may be shortened to
+# its last segment; carry the workflow's return type in the view to name path fields exactly.
+_PATH_LIKE = re.compile(r"\S*/\S*|\S+\.[A-Za-z]\w{0,7}")
 
 
 def run_list(shown, every, *, status: Optional[str], errors: list[str], now: datetime) -> str:

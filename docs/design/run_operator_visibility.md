@@ -184,7 +184,8 @@ effort, or the command name. The place is the identity's segments after its `wor
 entry, without the structural segments (`then`, `else`, `body`, `#<n>`) and without the map
 items the second part shows; `loop:<name>[N]` reads `round N`, and every other segment (a
 binding name, a call frame `name=callee`, a case variant, `block`, `exhausted`) stays as
-written, joined with ` · `. Two calls with the same provider, model and effort then read
+written, joined with ` · `; its last segment is dropped when it is the first name of the part
+that follows (a binding named like its command), so no name is said twice in a row. Two calls with the same provider, model and effort then read
 apart (coordinator's amendment of 2026-11-29, after the approved mock-up's
 `round 1 · carbon — ...` rows). A row with no `call` is labelled
 by its identity. The canonical identity is always shown with the label (a details line in

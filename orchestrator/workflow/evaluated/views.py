@@ -335,8 +335,8 @@ IN_FLIGHT = ("running", "settling", "suspended")
 
 
 def effect_label(row: Mapping[str, Any]) -> str:
-    """R2: `round 2 · carbon — r[3] reviews/r4 — agy · gemini-4-carbon · high` (`effect_place`, then the map item and
-    launch directory, then what runs); the identity when the row has no `call` or its `call` names neither a
+    """R2: `round 2 · carbon — r[3] reviews/r4 — agy · gemini-4-carbon · high` (`effect_place`, less its last segment
+    when that is the next part's first name, then the map item and launch directory, then what runs); the identity when the row has no `call` or its `call` names neither a
     provider nor a command (an agent turn, a run reference, a host-input request)."""
     call = row.get("call") or {}
     runs = call.get("provider") or call.get("command")
@@ -345,7 +345,10 @@ def effect_label(row: Mapping[str, Any]) -> str:
     policy = call.get("policy", {})
     what = " · ".join([runs, *(str(policy[key]) for key in ("model", "effort") if key in policy)])
     where = " ".join(part for part in (map_item(row["identity"]), call.get("workspace")) if part)
-    return " — ".join(part for part in (effect_place(row["identity"]), where, what) if part)
+    place = effect_place(row["identity"]).split(" · ")
+    if place[-1] == (where or what).split(" · ")[0]:    # a binding named like its command: say the name once
+        place.pop()
+    return " — ".join(part for part in (" · ".join(place), where, what) if part)
 
 
 _STRUCTURAL = re.compile(r"then|else|body|#\d+")
