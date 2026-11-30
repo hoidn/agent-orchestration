@@ -198,12 +198,15 @@ its first turn. Each stream line was stored with its arrival time.
 
 ### Not Established
 
-- **Claude input: a second `result` line in one process.** No captured call has one. Not
-  established: what happens to a line written after the last tool round of a turn (whether it
-  runs as a turn of its own, with its own `result` line), and whether a later `result` line's
-  usage covers the earlier turns. The captured `result` lines carry `result_index` 0,
-  `queued_turn_count` 0 and a `model_usage_since_last_result` equal to `modelUsage`; what these
-  read on a second `result` line is not known. I3.2 and I6 hold either way. The input schema's
+- **Claude input: a second `result` line in one stream-input process.** No captured
+  stream-input call has one. A one-shot call does: the seed-set recording
+  (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`, `claude` 2.1.327) has three `result` lines, with `result_index` 0, 1 and 2, from
+  turns the session started on its own, and each later line's `modelUsage` and `total_cost_usd`
+  are running totals (output tokens 10,922, 11,113, 11,204; cost USD 0.0305, 0.0314, 0.0323),
+  while `model_usage_since_last_result` holds the increment. Not established: what happens to a
+  line written after the last tool round of a turn (whether it runs as a turn of its own, with
+  its own `result` line), and whether the totals also accumulate across turns started by input
+  lines in stream-input mode; gate G1b checks it. I3.2 and I6 hold either way. The input schema's
   optional `priority` (`now`, `next`, `later`), read from the binary's text, is not established
   and no contract uses it.
 - **`agy` input** (G2): how `--print`, which takes the prompt as its value, combines with stream
@@ -271,10 +274,13 @@ the whole call, operator turns included; a timeout or a signal ends the call's p
 spend cap is checked before the call. `usage.json` is read as today, from the last `result`
 line (`_claude`, `orchestrator/providers/usage.py`). A `result` line covers every model request
 of its turn, a message that joined the turn included, so a call whose stream has one `result`
-line reports its whole usage. A stream with more than one `result` line has not been captured
-([Not Established](#not-established)): its usage is read from the last one and is a lower bound
-(`complete: false`) until a capture shows whether that line covers the earlier ones; if it does
-not, the reader sums the stream's `result` lines.
+line reports its whole usage. A stream with more than one `result` line reports the last line's
+usage, complete, as the reader does for any Claude stream: in a recorded one-shot call with three
+`result` lines each later line's `modelUsage` and `total_cost_usd` are running totals over the
+call (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`, pinned by
+`tests/experiments/test_seed_set_real_cli.py`). That the totals also run across turns started by
+input lines is not established ([Not Established](#not-established)); G1b checks it, and if it
+fails the reader is revised then.
 
 **Why not the terminal mode.** An author can already select it; nothing is missing to reach it.
 It cannot carry messages: its submit turn is offered at start, so a later message would run

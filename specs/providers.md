@@ -1363,9 +1363,10 @@ every call of an invocation without the flag launch as described above.
   later of the close and the last stream line. A process still alive and silent for 10 seconds after its input
   closed is ended as a timeout ends it (its process group is signalled), and the call fails with the error type
   `provider_open_input_not_exited`. `:timeout-sec` bounds the whole call, the open input included.
-- Usage is read as for the metered call, from the stream's last `result` line. A stream with more than one
-  `result` line is read from its last one, as for any Claude stream; whether that line covers the earlier turns
-  has not been captured.
+- Usage is read as for the metered call, from the stream's last `result` line, complete. In a recorded one-shot
+  stream with three `result` lines (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`) each later line's `modelUsage` and `total_cost_usd` are running
+  totals over the call; that they also run across turns started by input lines has not been captured with a real
+  CLI (gate G1b).
 - Checked with stand-ins only. The input line, its re-emission and the acknowledgment were captured from
   `claude` 2.1.332 by a scripted call (gate G1a); no call through `run --chat` has run against the real CLI
   (gate G1b).
