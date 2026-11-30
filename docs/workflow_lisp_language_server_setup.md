@@ -202,8 +202,9 @@ the declaration (Neovim's does); a use under a dotted name is its root's
 range (`plan` of `plan.steps`). Names are matched by the definition the
 compiler gave them, never by spelling: a shadowed local lists only its own
 uses, and a name the table does not link (inside a macro's arguments, a
-`let-proc` capture) is not listed. The uses come from the compile of the open
-file's entry: a use in a file that entry does not import is not listed.
+`let-proc` capture) is not listed. The uses come from the compiles of the open
+files: a use in a file that is not open, or that is open without a current
+compile (unsaved, compiling, failing), is not listed.
 
 ### Hover
 
@@ -570,7 +571,7 @@ callables.
 The implemented surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
 compile cache or incrementality, workspace-wide references (find-references
-lists the uses one entry's compile holds), rename, formatting, code
+lists the uses the compiles of the open files hold), rename, formatting, code
 actions, semantic tokens for members, fields or macros, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4
