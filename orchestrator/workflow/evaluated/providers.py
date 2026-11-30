@@ -307,8 +307,9 @@ def launch_provider(
     while it runs. `stdout.txt` and `stderr.txt` are created before the call and grow as its pipes deliver
     bytes (design V1); when it ends they hold the execution's stdout (its raw transport when it has one) and
     stderr. Inside a parallel map each console line carries the item's label (design V2). A call whose stdout is a
-    Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3). `session_request` selects the template's session command variant; `observation_handle`
-    (owned and finalized by the caller) and `control` are forwarded to the executor.
+    Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3).
+    `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
+    by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
