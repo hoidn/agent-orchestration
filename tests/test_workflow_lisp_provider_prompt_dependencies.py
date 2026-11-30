@@ -446,6 +446,7 @@ def test_inline_lowerable_prompt_dependencies_allows_edges_but_rejects_effects()
         value_env={},
         active_phase_scope=None,
         extern_environment=_extern_environment(),
+        session_state=SimpleNamespace(compile_time_arguments={}),
     )
 
     def recurse_with(summary):
@@ -508,6 +509,7 @@ def test_inline_lowerable_prompt_dependencies_rejects_synthetic_nested_loop_oper
         value_env={},
         active_phase_scope=None,
         extern_environment=_extern_environment(),
+        session_state=SimpleNamespace(compile_time_arguments={}),
     )
 
     def recurse(node):
