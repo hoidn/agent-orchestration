@@ -207,11 +207,15 @@ def _head(workspace_root: Path, run_root: Path, relative: Path, limit: int) -> O
 
 
 def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
-    """The one session id the transport codec reads from the whole lines of `head`; None for none or several."""
+    """The one session id the transport codec reads from the whole lines of `head`; None for none or several, and for
+    a line nested too deeply for the codec to decode."""
     if not head:
         return None
     codec = create_session_transport_accumulator(mode)
-    codec.feed(head[:head.rfind(b"\n") + 1])
+    try:
+        codec.feed(head[:head.rfind(b"\n") + 1])
+    except RecursionError:
+        return None
     snapshot = codec.snapshot()
     return snapshot.session_ids[0] if snapshot.status == "unique" else None
 
@@ -225,7 +229,7 @@ def _attach(workspace_root: Path, run_root: Path, attempt: Path) -> list[Command
     head = _head(workspace_root, run_root, attempt / "phased-attempt.json", 1024 * 1024)
     try:
         reservation = InteractiveTerminalReservation.from_dict(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
-    except (TypeError, ValueError, KeyError, OwnershipError):
+    except (TypeError, ValueError, KeyError, RecursionError, OwnershipError):
         return []
     argv = ["tmux", "-S", str(reservation.path / "tmux.sock"), "attach", "-r",
             "-t", f"{reservation.session}:provider-interactive"]

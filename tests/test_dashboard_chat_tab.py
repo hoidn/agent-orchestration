@@ -165,6 +165,21 @@ def test_continue_shows_no_session_id_without_an_id_of_its_cli_s_shape(ended, na
     assert (facts["reasons"], facts["commands"]) == (["no_session_id"], [])
 
 
+@pytest.mark.parametrize("stdout", [b"[" * 60_000 + b"\n", b'{"a":' * 12_000 + b"\n", b"\xff\xfe\n"],
+                         ids=["deep-array", "deep-object", "not-utf8"])
+def test_continue_shows_no_session_id_for_a_stdout_its_codec_cannot_read(ended, stdout):
+    kit, run_root = ended
+    identity = _names(run_root)["item6"]      # a stream without an id: its expected reason holds while it is replaced
+    path = (run_root / load_evaluated_view(run_root)["steps"][identity]["result_path"]).with_name("stdout.txt")
+    original = path.read_bytes()
+    path.write_bytes(stdout)
+    try:
+        facts = chat(_tab(kit.ws, run_root, identity))
+    finally:
+        path.write_bytes(original)
+    assert (facts["reasons"], facts["commands"]) == (["no_session_id"], [])
+
+
 def test_continue_commands_carry_no_permission_bypass_flag(ended):
     kit, run_root = ended
     words = [word for identity in _names(run_root).values()
@@ -217,16 +232,20 @@ def test_phased_live_row_shows_the_read_only_attach_line_of_its_reservation(phas
         ["tmux", "-S", f"/tmp/{namespace}/tmux.sock", "attach", "-r", "-t", f"{namespace}:provider-interactive"]])
 
 
-@pytest.mark.parametrize("forged", [
-    {"adapter_token": "../" + "a" * 29, "namespace": "orc-peer-../" + "a" * 29},
-    {"namespace": "orc-peer-" + "b" * 32},
-    {"boot_id": "00000000-0000-0000-0000-000000000000"}])
-def test_phased_reservation_that_from_dict_refuses_shows_no_attach_line(phased_live, forged):
+def _forged(**fields):
+    return lambda record: json.dumps({**record, "transport": {**record["transport"], **fields}}).encode()
+
+
+@pytest.mark.parametrize("forge", [
+    _forged(adapter_token="../" + "a" * 29, namespace="orc-peer-../" + "a" * 29),
+    _forged(namespace="orc-peer-" + "b" * 32),
+    _forged(boot_id="00000000-0000-0000-0000-000000000000"),
+    lambda record: b"[" * 100_000], ids=["token", "namespace", "boot-id", "deep-json"])
+def test_phased_reservation_that_from_dict_refuses_shows_no_attach_line(phased_live, forge):
     root, run_root, identity = phased_live
     receipt = _receipt(run_root, identity)
     original = receipt.read_bytes()
-    record = json.loads(original)
-    receipt.write_text(json.dumps({**record, "transport": {**record["transport"], **forged}}))
+    receipt.write_bytes(forge(json.loads(original)))
     try:
         facts = chat(_tab(root, run_root, identity))
     finally:
