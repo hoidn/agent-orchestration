@@ -241,15 +241,15 @@ def test_a_bundle_whose_prompt_sits_beside_its_own_source_runs(tmp_path: Path) -
     assert (process.returncode, stdout.splitlines()[-1:]) == (0, ['"reviews/serial.md"']), stderr
 
 
-def test_a_bundle_whose_prompt_is_missing_is_refused_at_launch_naming_the_extern_and_its_source(
+def test_a_bundle_whose_prompt_is_missing_is_refused_at_launch_naming_the_extern_and_its_directory(
         tmp_path: Path) -> None:
     kit = _bundle_kit(tmp_path)
     (kit.ws / "lib" / "serial.md").unlink()
     process = start_cli(kit, *BUNDLE_RUN)
     _, stderr = process.communicate(timeout=120)
 
-    assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib" / "sel.orc") in stderr) == \
-        (2, True, True), stderr
+    # the bundle's directory is among the directories searched
+    assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib") in stderr) == (2, True, True), stderr
 
 
 def test_an_invalid_default_input_file_is_named_under_quiet(tmp_path: Path) -> None:
@@ -274,3 +274,46 @@ def test_an_input_flag_error_does_not_name_an_input_file(tmp_path: Path) -> None
     _, stderr = start_cli(kit, *RUN, "--dry-run", "--quiet", "--input", "bogus=1").communicate(timeout=120)
 
     assert ("bogus" in stderr, "inputs.json" in stderr) == (True, False), stderr
+
+
+PROCEDURE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (import lib/util :only (Report ask)) (export run)
+  (defworkflow run ((task String)) -> Report
+    (ask task)))
+'''
+
+PROCEDURE_LIBRARY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule lib/util) (export Report ask)
+  (defpath Report :kind relpath :under "reviews" :must-exist true)
+  (defproc ask ((task String)) -> Report
+    (provider-result providers.claude :prompt prompts.serial :inputs (task)
+      :model "stand-in" :effort "low" :returns Report)))
+'''
+
+
+def _procedure_kit(tmp_path: Path):
+    """The kit whose entry calls the procedure `ask` of the source module `lib/util`; the procedure's prompt
+    (`prompts.serial`, `serial.md`) sits beside the calling `main.orc`, where a run reads it."""
+    kit = build_kit(tmp_path, ("claude",))
+    (kit.ws / "lib").mkdir()
+    (kit.ws / "lib" / "util.orc").write_text(PROCEDURE_LIBRARY, encoding="utf-8")
+    (kit.ws / "main.orc").write_text(PROCEDURE_ENTRY, encoding="utf-8")
+    (kit.ws / "inputs.json").write_text(json.dumps({"task": "stand-in"}), encoding="utf-8")
+    return kit
+
+
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+def test_a_procedure_whose_prompt_sits_beside_the_calling_workflow_runs(tmp_path: Path, flags) -> None:
+    process = start_cli(_procedure_kit(tmp_path), "run", "main.orc", "--source-root", ".", *flags)
+    _, stderr = process.communicate(timeout=120)
+
+    assert process.returncode == 0, stderr
+
+
+def test_a_prompt_beside_no_source_is_refused_naming_the_extern_and_the_searched_directories(tmp_path: Path) -> None:
+    kit = _procedure_kit(tmp_path)
+    (kit.ws / "serial.md").unlink()
+    process = start_cli(kit, "run", "main.orc", "--source-root", ".")
+    _, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib") in stderr) == (2, True, True), stderr

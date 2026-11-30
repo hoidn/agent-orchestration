@@ -421,18 +421,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 - Extern targets. `run` checks, after it has built the program and bound
   its inputs and before it creates the run root or launches any provider or
   command, that every `asset_file` prompt and every provider template that a
-  provider site of the program uses exists: the prompt file beside the source
-  file it is read from when that site runs (its own module's, so for a program
-  imported from a compiled bundle beside the bundle's source), the template
-  among the built-in provider templates. Every provider site of the program
-  counts, including one in a branch a given run would not take. `run
-  --dry-run` checks the same. Manifest entries no site uses, and a prompt that
-  reaches a site as a value rather than by its extern name, are not checked,
-  so the check never refuses a program whose calls would find their files;
-  neither `compile` nor `resume` checks. Each missing file or unknown template gives one
+  provider site of the program uses exists: the prompt file beside a source
+  file of the program or of a program it imports (any one of them; a prompt
+  that sits beside the wrong source passes here and fails when its call reads
+  it, with `asset_file_read_failed`), the template among the built-in provider
+  templates. Every provider site of the program counts, including one in a
+  branch a given run would not take. `run --dry-run` checks the same. Manifest
+  entries no site uses are not checked, so the check never refuses a program
+  whose calls would find their files; neither `compile` nor `resume` checks. Each missing file or unknown template gives one
   diagnostic at its manifest, naming the externs bound to it:
   `[prompt_asset_missing] prompt extern <name>: asset file <path> does not
-  exist beside the workflow source <source>` or
+  exist beside any source file of the program; searched <directories>` (at most
+  five, then `and <n> more`) or
   `[provider_template_unknown] provider extern <name>: <template> is not a
   provider template`; the command exits `2` and leaves no run root (the build
   directory is published, as for any launch refusal). Only existence is

@@ -26,7 +26,7 @@ from ..build_manifest_io import (
 )
 from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
 from ..effects import EffectSummary
-from ..workflows import ProviderExtern, Stage3CompileResult
+from ..workflows import PromptExtern, ProviderExtern, Stage3CompileResult
 from ..reader import SourceReadTrace
 from .build import Builder, build_closed_program
 from .effects import require_command_closures
@@ -98,45 +98,40 @@ def _perform_nodes(value: object):
             yield from _perform_nodes(item)
 
 
-def _prompt_sources(built: ClosedProgramBuildResult) -> dict[tuple[str, str], set[tuple[str, Path]]]:
-    """`(asset_base, path)` of each `asset_file` prompt extern a provider site names, in the entry's program and in
-    every program it imports -> `(extern name, source file)` pairs: a run reads it beside that source file, the one
-    its own program's reader resolves it from (`WorkflowAssetResolver`)."""
-    from ..expression_traversal import walk_expr
-    from ..expressions import NameExpr, ProviderResultExpr
+SEARCHED_DIRECTORIES_SHOWN = 5     # a refusal lists at most this many of the directories it searched
 
-    sources: dict[tuple[str, str], set[tuple[str, Path]]] = {}
+
+def _source_directories(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list[Path]:
+    """The directories of every source file of the build: the entry program's and every program it imports."""
+    directories = {request.source_path.parent}
     for program in built.builder._programs():
-        for definition in (*program.workflows.values(), *program.procedures.values()):
-            module = built.builder._module_for_owner(program, definition.definition.name, definition)
-            prompts = built.builder.configuration_for(program, module)["prompts"]
-            owner = program._io_source_paths.get(module)
-            for expression in walk_expr(definition.typed_body.expr):
-                if not (isinstance(expression, ProviderResultExpr) and isinstance(expression.prompt, NameExpr)):
-                    continue
-                binding = prompts.get(expression.prompt.name)
-                if owner is not None and binding is not None and binding["source_kind"] == "asset_file":
-                    sources.setdefault((binding["asset_base"], binding["path"]), set()).add(
-                        (expression.prompt.name, Path(owner)))
-    return sources
+        directories.update(Path(path).parent for path in program._io_source_paths.values())
+    return sorted(directories)
 
 
 def _missing_prompts(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
-    """One diagnostic per `asset_file` prompt a reached provider site reads that exists beside none of the source
-    files whose sites name it. A prompt whose site is not found among the externs (a prompt passed as a value) is
-    not checked: the check never refuses a program that would run."""
-    reached = {(node["prompt"]["asset_base"], node["prompt"]["path"]) for node in _perform_nodes(built.program.tree)
-               if isinstance(node.get("prompt"), Mapping) and node["prompt"].get("source_kind") == "asset_file"}
-    sources = _prompt_sources(built)
+    """One diagnostic per `asset_file` prompt a provider site uses that exists beside no source file of the build,
+    naming the prompt externs bound to it and the directories searched."""
+    # ponytail: existence beside any source file of the build, not per call site, so a program whose calls find
+    # their prompts is never refused; ceiling: a prompt beside the wrong source is caught only when its call runs.
+    # Upgrade: resolve per call site once the runtime and the closed program agree on a procedure's prompt base.
+    paths = sorted({node["prompt"]["path"] for node in _perform_nodes(built.program.tree)
+                    if isinstance(node.get("prompt"), Mapping) and node["prompt"].get("source_kind") == "asset_file"})
+    directories = _source_directories(built, request)
+    externs = [extern for program in built.builder._programs() for extern in program.externs.values()
+               if isinstance(extern, PromptExtern) and extern.source_kind == "asset_file"]
+    shown = ", ".join(map(str, directories[:SEARCHED_DIRECTORIES_SHOWN]))
+    if len(directories) > SEARCHED_DIRECTORIES_SHOWN:
+        shown += f" and {len(directories) - SEARCHED_DIRECTORIES_SHOWN} more"
     diagnostics = []
-    for key in sorted(reached & set(sources)):
-        if any((owner.parent / key[1]).is_file() for _, owner in sources[key]):
+    for path in paths:
+        if any((directory / path).is_file() for directory in directories):
             continue
-        names = ", ".join(sorted({name for name, _ in sources[key]}))
-        owners = ", ".join(sorted({str(owner) for _, owner in sources[key]}))
+        names = sorted({extern.name for extern in externs if extern.path == path})
         diagnostics.append(_cli_request_diagnostic(
             code="prompt_asset_missing", path=request.prompt_externs_path or request.source_path,
-            message=f"prompt extern {names}: asset file {key[1]} does not exist beside the workflow source {owners}"))
+            message=f"prompt{' extern ' + ', '.join(names) if names else ''}: asset file {path} does not exist "
+                    f"beside any source file of the program; searched {shown}"))
     return diagnostics
 
 
