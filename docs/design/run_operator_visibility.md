@@ -11,11 +11,17 @@ dashboard, `monitor`) answer five questions from data the runtime already has.
 agreed to the direction the same day ("yes; write up the design and plan"). An independent
 review on 2026-11-29 returned "accept after fixes" (no blocker, six majors); this text
 carries the fixes, and the [plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger)
-records them. Nothing here is implemented. Until a tranche of the
-[plan](../plans/2026-11-29-run-operator-visibility-plan.md) lands, behavior is what
-[specs/cli.md](../../specs/cli.md), [specs/observability.md](../../specs/observability.md),
-[specs/state.md](../../specs/state.md) and [specs/providers.md](../../specs/providers.md)
-say today. This page is not copy-safe guidance.
+records them. Partly implemented. On `main` by 2026-11-30:
+[processes and interruption](#processes-and-interruption) (P1 to P3),
+[live output](#live-output) (V1 to V3), [readable rows](#readable-rows) (R1 to R6, R2 and
+R3 as amended), [messages and launch](#messages-and-launch) (E1 to E5) and the
+[dashboard's presentation](#dashboard-presentation) (D1 to D5). Not built:
+[usage by default](#usage-by-default) (M1 to M3) and [liveness](#liveness) (L1, L2).
+Behavior is what [specs/cli.md](../../specs/cli.md),
+[specs/observability.md](../../specs/observability.md), [specs/state.md](../../specs/state.md),
+[specs/io.md](../../specs/io.md) and [specs/providers.md](../../specs/providers.md) say; where
+this page and they differ, they state what runs. "What Is True Today" below records `main`
+before any tranche. This page is not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the contracts numbered below. It consumes,
 and does not change, effect identity, the memo, resume and the single read model of
