@@ -1,12 +1,14 @@
 # A Chat Tab On The Run Page: Implementation Plan
 
 **Status: Plan in execution.** T1 (level 1) is built, reviewed and on `main`; T2 is in
-implementation; T3 to T5 are not started. The owner asked for the tab on 2026-11-29; the
-[ledger](#ledger) holds the request and the coordinator's rulings. It plans levels 1 and 2 of the
-[design](../design/dashboard_chat.md) and the open-input launch mode they need. Level 3, a
-terminal in the tab, is not built: it is an [open owner decision](#user-input-conditions). It is
+implementation; T3 to T6 are not started. The owner asked for the tab on 2026-11-29 and decided
+level 3 on 2026-11-30; the [ledger](#ledger) holds both and the coordinator's rulings. It plans
+the three levels of the [design](../design/dashboard_chat.md) and the open-input launch mode
+level 2 needs. Level 3, a link to a terminal in the browser for an ended call's conversation and
+a live phased pane, is tranche [T6](#t6-the-browser-terminal-design-x1-to-x11); a terminal for a
+live headless call is not planned. It is
 a plan, not a contract and not copy-safe guidance. Behavior is owned by `specs/` and by the
-design's contracts I, O, A, B and S. Read against `main` at `1e17aa68`. No task makes a provider
+design's contracts I, O, A, B, S and X. Read against `main` at `1e17aa68`. No task makes a provider
 call; every run uses stand-ins on a closed `PATH`. The live checks are
 [gated](#gated-live-checks) and none of them is approved.
 
@@ -23,21 +25,27 @@ argv and are in the "other" column.
 | **T3** operator messages | **Send a message from a terminal** to a live call of a `--chat` run: `orchestrator message RUN_ID "text"`. The message shows in the stream as `Operator (name): text`, the reply follows, `report` counts it, and the tab lists it with its state and shows the command with the run and step filled in | Cannot be messaged. The tab says why | Cannot be messaged | Cannot be messaged |
 | **T4** web form | **Send it from the tab**, under `dashboard --write`, from a browser on the same machine (or through an SSH port forward that keeps the port number), after entering the secret the dashboard printed | Unchanged | Unchanged | Unchanged |
 | **T5** reach | Unchanged | Nothing until a gate passes: `agy` after G2 and a design revision; Codex only if G3 shows a route | Unchanged | Unchanged |
+| **T6** browser terminal (needs T1 only) | Ended: under `dashboard --terminal`, **open the continued conversation in a browser tab**, from a link above the command, after entering the user and password the dashboard printed. It is a tmux session: closing the tab keeps it, the link opens it again, quitting the CLI ends it, and a new one starts only after Enter. The command text stays | The same for `codex fork`, and for `agy --conversation`, which appends to the call's own conversation | Unchanged: no continue command, so no link | Phased, live: a link to the pane, read-only (T6.8). OMP: unchanged |
 
-Not delivered by any tranche: a terminal or TUI in the tab; messages to agent turns, phased calls
-or Codex calls.
+Not delivered by any tranche: a terminal or TUI for a live headless call; messages to agent
+turns, phased calls or Codex calls.
 
 **Goal:** a person watching a run can follow a live call from the run page, send it a message
-while it runs, and continue an ended call's conversation in their own terminal.
+while it runs, and continue an ended call's conversation in their own terminal or in a browser
+tab.
 
-**Approach:** five slices in the design's order, each mergeable alone. The tab is one more entry
+**Approach:** six slices, each mergeable alone: five in the design's order, and the browser
+terminal, which needs only the first. The tab is one more entry
 in the run page's tab table; open input is one argument of M1's `plain_call` and one writer in
-the executor; a message is a file in the attempt directory. One new production module in the
-whole plan (`orchestrator/workflow/evaluated/operator_messages.py`); everything else extends the
+the executor; a message is a file in the attempt directory; the terminal is `ttyd` beside the
+dashboard and a wrapper that runs the command the tab displays. Two new production modules in the
+whole plan (`orchestrator/workflow/evaluated/operator_messages.py` and
+`orchestrator/dashboard/terminal.py`); everything else extends the
 page, stream, attempt-file and registry code that exists. What this makes harder is listed in the
 [design](../design/dashboard_chat.md#what-this-makes-harder).
 
-**Not in this plan:** level 3; messages to agent turns or phased calls; stopping a turn to
+**Not in this plan:** a terminal for a live headless call (the design's level 3, option (c));
+messages to agent turns or phased calls; stopping a turn to
 redirect it; any dashboard action other than creating one message file; a chat client in the
 terminal; `codex app-server`; open input as the default.
 
@@ -53,6 +61,7 @@ terminal; `codex app-server`; open input as the default.
 | The readable stream `activity.txt` (run visibility Tranche 1) | On `main` | T1 |
 | **M1**: metering by default through `ProviderRegistry.plain_call` ([run visibility plan, Tranche 3](2026-11-29-run-operator-visibility-plan.md#tranche-3-usage-by-default-design-m1-to-m3)) | On `main` | T2.4, T2.5 and T2.7 directly; T3 through T2. T1 does not need it |
 | G1a, the scripted capture of Claude's stream input | Run; [result](#ledger) | T2 |
+| `ttyd` and tmux on the machine where `--terminal` is used (probed: `ttyd` 1.7.4, tmux 3.4) | Installed on the owner's machine; not dependencies of the package | T6 where it runs, and T6.7. T6.3 and T6.8 use a real tmux and skip without it; no test uses a real `ttyd` |
 | The fork design's `_FORKS` table ([plan](2026-11-29-provider-session-context-plan.md)) | On `main` | Nothing. T1 task 2 added the interactive commands (`INTERACTIVE_CONTINUE`) beside `_TRANSPORTS`, and `_FORKS` landed beside them; the move into one table is not done ([ledger](#ledger)) |
 
 ## Rules For Every Task
@@ -272,6 +281,100 @@ needs the fork design's probes P1 and P2 (not approved) and one check per CLI th
 request: open the interactive fork, leave it, compare the source file's digest. Until then an
 agent turn's row shows `agent_turn`.
 
+### T6: The browser terminal (design X1 to X11)
+
+**Goal.** Under `dashboard --terminal`, the Chat tab of an ended plain call has a link that opens
+its continued conversation in a browser tab: a tmux session behind `ttyd`, which survives closing
+the tab. A live phased row gets a link to its pane, read-only (T6.8). Without the flag the
+dashboard is what it was.
+
+**Prerequisites.** T1, which is on `main`, and nothing else. T6 does not depend on T2, T3, T4 or
+T5, on `--chat`, on `orchestrator message` or on the write path (`--write`, design S1 to S9), and
+none of them depends on it. `ttyd` and tmux are needed where the option is used, not by the
+package or the suite. No task calls a provider and none spends, the check by hand included, so
+T6 has no gated live check.
+
+**Files.** One new module, `orchestrator/dashboard/terminal.py`: `ttyd`'s argument list, its start
+and end, the link, the session name, and the wrapper (`python -m orchestrator.dashboard.terminal`).
+`orchestrator/dashboard/commands.py` (the `CommandModel` that `chat_state` returns gains the mark
+of a terminal command, set by `_continue` and `_attach`); `orchestrator/dashboard/run_page.py`
+(`_chat`); `orchestrator/dashboard/server.py` (`serve_dashboard` starts and ends `ttyd`;
+`DashboardApp` is given the link builder; `handle` gains no branch); `orchestrator/cli/main.py`
+and `orchestrator/cli/commands/dashboard.py` (`--terminal`). Tests in a new
+`tests/test_dashboard_terminal.py`, with the two stand-in scripts it installs.
+
+| Task | What | Failing test first | Stand-in | Selector |
+| --- | --- | --- | --- | --- |
+| T6.1 | The terminal command of a row and its names (X4 to X6), as pure functions that start nothing. `chat_state` marks the command a terminal may run: `conversation` on the continue command of A4, `pane` on the attach line of A3, nothing on `tail -f`. In `terminal.py`: the step digest (the first 32 hexadecimal digits of the SHA-256 of the identity); the session name (`orc-chat-` and 16 digits of the SHA-256 of the resolved workspace root, the run directory name, the identity and the session id); the link for a port, or none when the run directory's name is outside `[A-Za-z0-9._-]{1,128}` | Each row kind of the design's reach table has its mark or none (ended Claude, Codex and `agy` plain calls: `conversation`; a live phased row: `pane`; an agent turn, a live headless call and `no_session_id`: none). Names differ when the root, the run, the step or the session id differs, are equal otherwise, and match `orc-chat-[0-9a-f]{16}`. The link carries exactly three `arg` values, each inside the pattern, for an identity of 400 bytes that holds `+`, `&`, `;` and `%`; a run directory named `a b` or `x;` has no link. The Chat tab's responses are byte-identical to before | The kit with `replay`, as T1.2; the phased fixture, as T1.3 | `tests/test_dashboard_terminal.py -k "mark or name or link"` |
+| T6.2 | The wrapper (X4 to X6): `python -m orchestrator.dashboard.terminal conversation <roots as JSON> <workspace id> <run directory> <step digest>`. No option parsing; exactly three request arguments, each inside the pattern; the run found among the scanned roots as `DashboardApp._find_detail` finds it, the row by its digest, the command by the function the tab calls; the launch directory resolved inside the workspace root and entered; `tmux -L orc-chat has-session -t =<name>`; without a session, the command, its directory and what it means are printed, control characters replaced, and one line is read: Enter goes on, anything else ends; then the process is replaced by `tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH <words>`. A refusal prints one fixed line with a code and exits 2 | Refused, with nothing started and nothing of the request in the output: zero, two and four request arguments; `--help`, `-L`, `a;`, `../x`, an empty argument, one of 129 bytes, a digest that is not 32 hexadecimal digits; an unknown workspace id, run and digest; a row without a conversation command (a live call, an agent turn, a stream whose id is not of its CLI's shape, a phased row); a launch directory that is missing, or a symlink that leads outside the workspace root. Without a session: the end of input and another line start nothing; Enter makes the stand-in `tmux` record exactly the argument list above, whose words after `env -u ...` equal `chat_state`'s `argv` and hold no permission-bypass flag, with the launch directory as its directory. With a session (the stand-in's `has-session` exits 0): no question. A directory name that holds an escape character is printed without it | The kit with `replay`; a stand-in `tmux` on `closed_path` that records its arguments, directory and environment and answers `has-session` as the test sets | `tests/test_dashboard_terminal.py -k wrapper` |
+| T6.3 | The session's life on a real tmux (X6 to X9). No new behavior is expected: T6.2's wrapper under a pseudo-terminal, against a private tmux server reached through `TMUX_TMPDIR`, a short directory made with `mkdir -m 700` (tmux refuses a long socket path), and a stand-in `claude` that records its arguments, directory and environment and waits for a line. Every test ends with `kill-server` | After Enter a session of the expected name exists and the stand-in ran once, in the launch directory, with the displayed words. A hangup of the client leaves the session; a second wrapper attaches with no question and no second launch. When the stand-in exits the session is gone, and the next wrapper asks again. The stand-in's environment has no `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` when the wrapper's has one, and when the server was started by a client that had one. No file under the run root changed | Real tmux (the tests skip where it is missing); a stand-in `claude` on `closed_path` | `tests/test_dashboard_terminal.py -k session` |
+| T6.4 | `dashboard --terminal` (X1 to X3, X8, X9). `ttyd` and `tmux` looked up on `PATH`; a free loopback port; the password; `ttyd` started from the main thread with X2's argument list, its output to `/dev/null`, its environment less the result locator, and the parent-death signal; ready when the port accepts a connection and the child is alive, within 5 seconds, else exit 2; the address, the user, the password and the sentence about a shared machine printed once on standard output; `ttyd` ended on a normal exit, Ctrl-C, SIGTERM and SIGHUP (SIGTERM, then SIGKILL after 5 seconds); the commands that list and end sessions printed at exit | Through `python -m orchestrator dashboard` on a real loopback port. Without the flag: no child is started, a `PATH` without `ttyd` serves as before, and the output is as before. With it: no `ttyd`, or no `tmux`, exits 2 and names the missing one; the stand-in's recorded arguments equal X2's list, with the roots in the given order; two launches print two passwords of at least 43 URL-safe characters; the password is on standard output once and in no page, no line of standard error, no file under the workspace or the test's directory, and not in the stand-in's environment; a line the stand-in writes to its standard error is not in the dashboard's output; the stand-in's environment has no result locator when the dashboard's has one; a stand-in that exits at once gives exit 2. After Ctrl-C, SIGTERM and SIGHUP the stand-in is gone, one that ignores SIGTERM too; after SIGKILL of the dashboard it is gone; its port is closed | A stand-in `ttyd` on `closed_path` that records its arguments and environment, listens on the port it is given and waits for a signal; variants that exit at once and that ignore SIGTERM | `tests/test_dashboard_terminal.py -k "start or stop or password"` |
+| T6.5 | The tab (X7, X10) and the documents. For a row with a `conversation` command, on a dashboard with a live terminal: the link, then one line on how to leave, then the command text and `agy`'s note as before; the line that the terminal has stopped when `ttyd` has ended; the ended row's state sentence. Documents: `specs/cli.md` and `specs/security.md` as the design's Spec Impact row lists them; the capability matrix's dashboard row; the monitoring guide (the option, the password, how to leave, how to list and end sessions) | Through `DashboardApp.handle`. The link stands before the command text, has `target="_blank"` and a `rel` that holds `noopener` and `noreferrer`, and its address is `http://127.0.0.1:<port>/` with T6.1's three values. The command text and `agy`'s note are unchanged. The line on leaving carries the session name, read by an attribute and not by its wording. A row without a terminal command, a run directory outside the pattern and an ended `ttyd` show no link. Without a terminal every response for a recorded run is byte-identical to before T6. With one, the response headers equal those without; no body holds `<script`, `<form` or `<iframe`; a POST is still 405 | The kit with `replay` | `tests/test_dashboard_terminal.py -k tab` |
+| T6.6 | **The security review, as its own task.** A reviewer who did not write T6.1 to T6.5 is told to attack the diff, not to confirm it, with a running `dashboard --terminal` over a stand-in run, and with the real `ttyd` where the reviewer's machine has one. The brief lists at least: request arguments (`--`, `-L`, `-S`, a trailing `;`, `%00`, a newline, 251 bytes, a fourth argument, a repeated `arg`, another query key); a run directory, a workspace path and a launch directory that hold `;`, a space, a quote, an escape character or a leading `-`; a symlinked launch directory; a `stdout.txt` with a forged id; any route by which a value of the run's records becomes an argument of tmux; the password or its base64 in a page, a link, a log line, a file, an environment, the wrapper's arguments or a redirect; the result locator in any process of the terminal; `ttyd` left behind by each way of ending the dashboard; a second dashboard over the same workspace; two rows with one session name; the dashboard's own routes under the flag (a POST, a method override, the headers); the wrapper run by hand with other roots. Each finding gets a failing test and a fix by the implementer, then a second look | The reviewer's findings, as tests | As T6.2 to T6.5 | `tests/test_dashboard_terminal.py` |
+| T6.7 | **The check by hand in a real browser**, by the owner, and the ledger. Tests cannot show what `ttyd` or a browser does. Setup: the kit's workflow run to its end with stand-ins; a stand-in `claude` first on `PATH` that prints its arguments and echoes lines; `orchestrator dashboard --workspace ws --terminal` with the real `ttyd` and tmux. The [steps](#t67-the-check-by-hand) are below | Its nine observations | Stand-in run and stand-in `claude`; real `ttyd`, tmux and browser; no provider | by hand |
+| T6.8 | The phased pane (X11). **First** the check the design lists as not established, with the phased fixture: a client attached with `-r` while the attempt ends leaves the attempt's shutdown proof intact. If it does not, stop: the pane link is not built and X11 returns to design. Then: a second `ttyd` with X2's list less `-W`, the kind `pane` and its own port; the wrapper of kind `pane`; the link on a live phased row; the documents of T6.5 amended | The pane's `ttyd` has no `-W` and the kind `pane`. The wrapper of kind `pane` hands the stand-in `tmux` exactly the arguments A3 displays, and only for a reservation `from_dict` accepts (a forged token, namespace or boot id is refused); kind `conversation` refuses a phased row and kind `pane` an ended plain row. On a real tmux with the phased fixture: typed keys do not reach the pane; the attempt completes with the client attached and its shutdown proof holds; the client exits when the server closes. The link shows on a live phased row and not after it has ended | `tests/workflow_evaluated_phased_helpers.py` with `tests/fixtures/providers/fake_phased_interactive.py`; the stand-in `ttyd` and `tmux` | `tests/test_dashboard_terminal.py -k pane` |
+
+<a id="t67-the-check-by-hand"></a>**T6.7, the check by hand.** It passes when all nine are seen;
+the browser's name and version, `ttyd --version` and `tmux -V` go in the ledger.
+
+1. The dashboard prints the terminal's address, the user and the password, and `ss -ltn` shows
+   the terminal's port on 127.0.0.1 only.
+2. The link on the Chat tab of the ended call opens a new browser tab. The browser asks for the
+   user and the password and refuses a wrong one. The dashboard's tab is where it was.
+3. The terminal shows the wrapper's question, and `tmux -L orc-chat ls` shows no session. After
+   Enter the stand-in's screen appears and typed text reaches it.
+4. Closing the tab asks nothing. `tmux -L orc-chat ls` lists the session. The link opens it again
+   with no question and with the earlier screen.
+5. Ctrl-b d shows "Press ⏎ to Reconnect", and the page does not reconnect by itself.
+6. After the stand-in is quit the session is gone. Enter on the page brings the question back,
+   and nothing starts before a second Enter.
+7. The link with one digit of its digest changed shows the refusal line once, with no loop of
+   reconnects.
+8. A websocket handshake from another origin is refused: this gets no `101`.
+
+   ```sh
+   curl -i -u 'orc:<password>' -H 'Origin: http://example.invalid' \
+     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+     -H 'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==' -H 'Sec-WebSocket-Protocol: tty' \
+     'http://127.0.0.1:<port>/ws'
+   ```
+9. Ctrl-C on the dashboard: the terminal's port is closed, no `ttyd` of this dashboard is left,
+   the session is still listed, and the exit lines give the commands. `tmux -L orc-chat
+   kill-server` ends it.
+
+Also recorded, without being a condition: whether the browser's network panel shows the
+`Authorization` header on the websocket handshake (the design lists it as not established). The
+first real conversation in the terminal is the owner's own use of their own CLI, as with the
+level 1 command; it is not a check of this plan.
+
+**Decisions the tasks take as given.**
+
+- **The wrapper asks before every start of a session** (design X6). It is the plan's answer to
+  what a reconnect does after the CLI has exited, and what stops a hostile page from starting a
+  CLI. The owner can reverse it (design, open decision 2); that changes T6.2 and T6.3 only.
+- No test asserts the wording of the wrapper's question, of a refusal or of the line on leaving:
+  it reads a code, an attribute or what was started.
+- The limit of eight clients, the two 5-second waits, the user `orc` and the server name
+  `orc-chat` are constants, not options. The link always names `127.0.0.1`.
+- T6.2's wrapper is started by `ttyd` with `python -m`; a test that starts it as a subprocess
+  sets `PYTHONPATH` to the worktree root, as the [rules](#rules-for-every-task) say, so that it
+  imports this checkout and not an installed one.
+
+**Closes.** X1 to X10 with T6.1 to T6.7; X11 with T6.8.
+
+**End-to-end check.** In a scratch directory, the kit's workflow through `python -m orchestrator`
+on a closed `PATH` that holds the stand-in `ttyd`, a stand-in `claude` and the real `tmux`: `run`
+to the end; `dashboard --workspace ws --terminal`; fetch the Chat tab of the ended serial call and
+read the link; start the wrapper as the stand-in `ttyd` recorded it, with the link's three values,
+under a pseudo-terminal; press Enter; find the session with `tmux -L orc-chat ls` under the
+check's `TMUX_TMPDIR`; end the dashboard, and see the stand-in `ttyd` gone and the session still
+there; `kill-server`.
+
+**Gate.** The selectors, the sampled suite, the end-to-end check; T6.6 closed with no open
+finding; T6.7 passed and recorded; the whole suite before the merge. T6.8 merges on its own under
+the same gate, with one more observation by hand: the pane shows in the browser and typed keys do
+nothing.
+
 ## Order And Dependencies
 
 ```text
@@ -280,12 +383,17 @@ T2: in implementation; M1 has landed, so T2.1 to T2.7 run in the table's order
 T3: T3.1 buildable now; after T2: T3.2 → T3.3 → T3.4 → T3.5 → T3.6  then G1b (not approved)
 T4: after T3 is merged; merges after G1b or the owner's own use
 T5: after G2 or G3 is approved and passed, and a design revision
+T6: buildable now; needs T1 only and stands apart from T2 to T5
+    T6.1 → T6.2 → T6.3, with T6.4 beside them → T6.5 → T6.6 → T6.7 (the owner)
+    T6.8 after T6.5; merges on its own
 ```
 
 T1 and the first tasks of T2 touch disjoint files and run in parallel. T2.3 edits
 `orchestrator/providers/executor.py` and T2.4 `orchestrator/providers/registry.py`, which M1 and
 the fork plan also edit, in other functions: whichever lands second rebases. T3.5 and T4.3 edit
-the files T1 created; they follow it.
+the files T1 created; they follow it. T6.1 and T6.5 edit `commands.py` and `run_page.py`, which
+T3.5 and T4.3 also edit, and T6.4 edits `server.py` and the `dashboard` parser, which T4.1 also
+edits: whichever lands second rebases.
 
 ## Verification
 
@@ -320,9 +428,12 @@ The models, calls and caps are the [design's](../design/dashboard_chat.md#gated-
 
 ## User-Input Conditions
 
-- **Level 3** (design, owner decision 1): stop at the level 1 command, a real terminal in the
-  browser, or a terminal-backed launch mode as its own design. The design recommends the first.
-  Open; no tranche depends on it.
+- **Level 3** was decided on 2026-11-30: a terminal in the browser, tranche T6. Two points of it
+  are assumed and remain the owner's (design, open decisions 1 and 2): that `--terminal`'s limit
+  on a machine with other accounts is accepted, and the three choices the owner can reverse (the
+  key before a session starts, the tmux server of its own, the second `ttyd` for the pane). T6
+  proceeds on the assumptions; another answer changes T6.2 and T6.3, or T6.8, and nothing else.
+- **A terminal for a live headless call** (design, level 3, option (c)): open; its own design.
 - **Codex live messages through `codex app-server`** (design, owner decision 2): open;
   recommended not now.
 - **Approval of each live check** above, when its tranche is reached; G2 also needs the owner's
@@ -342,10 +453,17 @@ The models, calls and caps are the [design's](../design/dashboard_chat.md#gated-
 - T4.5 shows that a real browser refuses the post or that the frame does not update: T4 stops
   before the merge and S4, S7 or B3 returns to design.
 - T4.4 leaves a finding that cannot be fixed inside S1 to S9: T4 does not merge.
+- T6.8's first check shows that a read-only client breaks a phased attempt's shutdown proof: the
+  pane link is not built and X11 returns to design. T6.1 to T6.7 are not affected.
+- T6.7 shows that a real browser does not reach the terminal as designed (no credential on the
+  websocket, a reconnect that starts by itself, a link the browser blocks): T6 stops before the
+  merge and X2, X6 or X10 returns to design.
+- T6.6 leaves a finding that cannot be fixed inside X1 to X11: T6 does not merge.
 - A tranche cannot keep a named invariant (the program digest and a step's input digest
   unchanged by `--chat`; the memo without a new field; `script-src 'none'` on every page; the
-  dashboard without `--write` byte-identical to the one before T4): it stops and returns to
-  design. No test is disabled to pass it.
+  dashboard without `--write` byte-identical to the one before T4; the dashboard without
+  `--terminal` byte-identical to the one before T6, and starting no process): it stops and
+  returns to design. No test is disabled to pass it.
 
 ## Ledger
 
@@ -364,4 +482,6 @@ The models, calls and caps are the [design's](../design/dashboard_chat.md#gated-
 | 2026-11-30 | **Whole suite** on `main` at `65d2f40c` (T1 merged, later changes documents only), `pytest -q -n 16 --dist=worksteal`: 26,058 passed, 1,021 skipped, 2 xfailed, 4 failed in 25 min 21 s under load from other sessions' suites. The four failures are the nanobragg reference-harness tests (`tests/test_demo_nanobragg_reference_harness.py`, `tests/test_demo_nanobragg_entrypoint_reference_harness.py`), which fail on `main` without this work. |
 | 2026-11-30 | M1 and the fork design's `_FORKS` table are on `main`. `INTERACTIVE_CONTINUE` and `_FORKS` stand side by side in `orchestrator/providers/registry.py`; the prerequisite table's "whichever lands second moves them into one table" is not done. Coordinator's reading: they hold different things (the interactive command a person runs; the native store a headless fork is looked up in), so the move is left until a task needs both. |
 | 2026-11-30 | T2 dispatched (Opus 5.5 high) on branch `chat/t2`, from `main` at `adf6c82e`: stand-ins only, no provider call. |
-| open | **Owner decision, level 3:** stop at the level 1 command (recommended), a browser terminal, or a terminal-backed launch mode. |
+| 2026-11-30 | **Owner decision, level 3: a terminal in the browser.** Shown level 1's sentence, the owner asked: "instead of 'This call has ended; continue its conversation in your own terminal with the command below.' could we have a link that takes you to an inbrowser tmux session", and after trying a prototype: "terminal prototype go". This selects option (b) of the design's level 3, for the two things level 1 gives as commands: an ended plain call's continued conversation, and a live phased call's pane, read-only. A live headless call still has no terminal. The prototype, run by hand on the owner's machine (`ttyd` 1.7.4, tmux 3.4): `ttyd -i lo -p 8767 -W -O -c <user>:<random password> tmux new-session -A -s orc-chat-<id prefix> -c <launch directory> 'claude --resume <id> --fork-session'`. Observed: it listens on 127.0.0.1 only; a request without the credential gets 401 and with it 200; the tmux session, and so the provider CLI, starts at the first browser connection, and later connections attach to it. |
+| 2026-11-30 | Owner, using the prototype: "why is it stuck in the tmux view how do i get back". The terminal page is only a terminal and has no route back. Carried into the design: the link opens a new browser tab, the tab says in one line how to leave, the terminal's tab title says to close it, and `ttyd`'s "leave page?" alert is off (X7, X10); a reconnect after the CLI has exited asks before it forks the conversation again (X6). |
+| 2026-11-30 | Design revised for level 3 and tranche T6 written (design agent; documents only: no code, no provider CLI, no spend). Shape: one `ttyd` started with the dashboard under `--terminal`, and a wrapper that resolves the command the tab displays from the run's records; the dashboard's routes do not change; a route that starts a `ttyd` per click was not chosen. `ttyd` 1.7.4 and tmux 3.4 were probed with a stand-in command ([record](../design/dashboard_chat.md#ttyd-and-tmux-as-probed)), and five findings shaped the contracts: the credential is readable in the process list (X3); `ttyd` logs it, so its output is discarded (X2); an argument over 250 bytes is dropped, so the step travels as a digest (X4); tmux ends a command at an argument's trailing `;` and accepts a missing directory (X5); a session's process gets the tmux server's environment (X9). Differences from the prototype: a tmux server of its own, no shell around the command, a key before a session starts, a port the dashboard picks. Assumed, and the owner's to change: the limit on a machine with other accounts, and the three reversible choices ([conditions](#user-input-conditions)). |

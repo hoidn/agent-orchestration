@@ -1,14 +1,15 @@
 # A Chat Tab On The Run Page
 
-**What this page is.** The design for a fifth tab, Chat, on the dashboard's run page, in two
-levels: a command to copy (level 1) and a message box (level 2). It also designs the runtime
-change level 2 needs: a provider call whose input stays open, so that a person can send it a
-message while it runs. A terminal in the tab (level 3) is not built by this design;
-[its section](#level-3-not-built-by-this-design) gives the reason and the owner's options.
+**What this page is.** The design for a fifth tab, Chat, on the dashboard's run page, in three
+levels: a command to copy (level 1), a message box (level 2) and a link to a terminal in the
+browser (level 3). It also designs the runtime change level 2 needs: a provider call whose input
+stays open, so that a person can send it a message while it runs. Level 3 opens the two things
+level 1 gives as commands, an ended call's continued conversation and a live phased call's pane;
+a live headless call still has no terminal ([its section](#level-3-a-terminal-in-the-browser)).
 
 **Status.** `Partially implemented`: level 1 (the Chat tab with its one reason and the commands
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the open
-input, operator messages and the message box are designed, not built. The
+input, operator messages, the message box and the browser terminal are designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
@@ -16,13 +17,15 @@ where if the provider / agent is active we drop into chat/tui and are able to me
 today's code name the file and symbol they rest on. Statements about a provider CLI rest on its
 `--help`, read on this machine (`claude` 2.1.332, `codex-cli` 0.172.0, `agy` 1.5.20). Statements
 about Claude's stream input rest on two captured calls of that `claude`
-([Claude Stream Input, As Captured](#claude-stream-input-as-captured)). What neither says is under
+([Claude Stream Input, As Captured](#claude-stream-input-as-captured)). Statements about `ttyd`
+and tmux rest on their help and manual pages and on probes run on this machine with a stand-in
+command ([`ttyd` And tmux, As Probed](#ttyd-and-tmux-as-probed)). What none of these says is under
 [Not Established](#not-established), and no contract assumes it. `codex` and `agy` were not
 called. Until a tranche lands, the dashboard is read-only and a running call cannot
 be sent anything; a person follows it with `tail -f` on the path `report` prints. This page is
 not copy-safe guidance.
 
-**What it owns and what it consumes.** It owns the contracts I, O, A, B and S below. It consumes
+**What it owns and what it consumes.** It owns the contracts I, O, A, B, S and X below. It consumes
 without changing them: effect identity, the memo, resume and the read model of
 [evaluated execution](workflow_lisp_evaluated_execution.md); the readable stream, the run page
 and metering by default of [run visibility](run_operator_visibility.md) (V3, R1 to R3, D3, D4,
@@ -44,12 +47,19 @@ edit lands with the code.
    which holds the call's input, writes it to the call and records what it did.
 3. **Level 1 shows commands and writes nothing. Level 2 lets the dashboard write one thing**, a
    message file, behind a flag, a per-launch credential and a loopback-only bind, with no script.
+4. **Level 3 is a link, not a route.** Under `dashboard --terminal` the dashboard starts `ttyd`
+   beside itself and the tab links to it. A small wrapper turns the link's run and step into the
+   command the tab already displays and runs it in tmux. The dashboard's own routes still only
+   read.
 
 **What the owner should know first.**
 
 - **No live call has a TUI.** The calls today's workflows make are headless on every provider,
   and this design keeps them so. For a live call, "chat" is the readable stream and a message
-  box.
+  box. The terminal of level 3 opens an ended call's continued conversation, and a live phased
+  pane read-only.
+- **The terminal's password can be read by the machine's other accounts**, in the process list
+  (X3). `--terminal` is for a machine only its owner uses.
 - **Messages reach one kind of call at first:** a plain call of `claude_unrestricted_workspace`
   in a run started with `--chat`.
 - **Agent turns cannot be messaged.** Their completion proof counts turns; lifting that is a
@@ -213,7 +223,18 @@ its first turn. Each stream line was stored with its arrival time.
   `claude --resume ID --fork-session` and `codex fork ID` also leave the source file unchanged is
   checked by A4.
 - **A tmux client attached to a phased attempt.** That it leaves the attempt's shutdown proof
-  intact is inferred from `close_reserved_server`, not run.
+  intact is inferred from `close_reserved_server`, not run. X11 is not built before it is run.
+- **`ttyd` in a browser.** The probes used a hand-written websocket client. Not established: that
+  a browser sends its cached credential on the websocket handshake and on `/token` (the owner's
+  prototype suggests it does); whether it sends it into a frame on another site's page; what the
+  page does when its connection closes (read in the script `ttyd` serves, not run: with
+  `disableReconnect=true` it waits for Enter).
+- **What an interactive continue command does before the first typed line.** Whether
+  `claude --resume <id> --fork-session`, `codex fork <id>` or `agy --conversation <id>` makes a
+  model request, or runs hooks of the launch directory, when it starts. X6 starts none of them
+  without a key.
+- **Other versions.** `ttyd` 1.7.4 and tmux 3.4 only. The manual page of `ttyd` on this machine
+  names `-R` for a writable terminal where the program's help, and its behavior, say `-W`.
 
 ## The Prerequisite: A Call Whose Input Stays Open
 
@@ -272,7 +293,7 @@ not, the reader sums the stream's `result` lines.
 **Why not the terminal mode.** An author can already select it; nothing is missing to reach it.
 It cannot carry messages: its submit turn is offered at start, so a later message would run
 after the result was submitted. What it lacks for ordinary calls is listed under
-[level 3](#level-3-not-built-by-this-design), option (c). It is only *read* where it already
+[level 3](#not-chosen), option (c). It is only *read* where it already
 runs (A3).
 
 ## Operator Messages
@@ -366,6 +387,9 @@ A plain call records a session id only when it ran with a transport: every call 
 built-in name does; a call bound to `<name>_plain`, or to a template the workflow registers,
 does not. Without one, the ended row shows the reason `no_session_id`.
 
+Level 3 adds a link wherever this table shows a fork command, `agy --conversation` or the
+`tmux ... attach -r` line, and nowhere else (X5).
+
 ## Level 1: The Command
 
 **A1. The run page has a fifth tab, Chat.** `tab=chat` selects it; Activity stays the default.
@@ -441,24 +465,314 @@ needs no script.
 
 **B4. Without `dashboard --write` the tab shows the `orchestrator message` line of A3 instead.**
 
-## Level 3: Not Built By This Design
+## Level 3: A Terminal In The Browser
 
-The owner asked to "drop into chat/tui" of an active call. No live call that a workflow makes has
-a TUI: plain calls and agent turns are headless on every provider. A terminal in the tab could
-therefore show only a live phased pane and the continued conversation of an ended call, and level
-1 already opens both in the operator's own terminal. A dashboard that runs that terminal is a web
-shell: a line typed into a provider TUI is arbitrary command execution, and the dashboard would
-own processes it cannot be sure to end. Levels 1 and 2 do not depend on the choice below.
+<a id="level-3-not-built-by-this-design"></a>
+**Decided by the owner on 2026-11-30.** Shown level 1's sentence "This call has ended; continue
+its conversation in your own terminal with the command below", the owner asked: "could we have a
+link that takes you to an inbrowser tmux session", and after trying a prototype run by hand:
+"terminal prototype go". That is option (b) of this section's earlier form, which recommended
+stopping at the command to copy ([Not Chosen](#not-chosen)).
 
-| Option | What it reaches | Cost |
+**What changed.** The earlier form costed a terminal as a vendored emulator script, a
+pseudo-terminal per session and a live connection in the standard-library server. `ttyd` does all
+three as a separate program, and it and tmux are installed on the owner's machine (`ttyd` 1.7.4,
+tmux 3.4). What is left to design is what a request may cause and who owns which process.
+
+**What it reaches.** The two things level 1 gives as commands, and nothing else:
+
+- an ended plain call's continued conversation (A4), read-write, in a tmux session that outlives
+  the browser tab;
+- a live phased call's pane (A3), read-only.
+
+A live headless call still has no terminal: for it, "chat" stays the readable stream and the
+message box. The command text of level 1 stays on the tab for a person who prefers their own
+terminal.
+
+*Observed* marks a statement from the probes [below](#ttyd-and-tmux-as-probed). *Help* and *Man*
+mark one read from `ttyd --help`, `man ttyd` or `man tmux` and not run.
+
+### The Shape
+
+**X1. `dashboard --terminal` starts `ttyd` beside the dashboard, and the dashboard's routes do
+not change.**
+
+- Without the flag nothing in this section exists: the command starts no process, no page
+  differs, and `ttyd` and tmux need not be installed.
+- With it, the command starts `ttyd` once, before it serves, and ends it when it exits (X8). If
+  `ttyd` or `tmux` is not on `PATH`, or `ttyd` is not listening within 5 seconds, it says which
+  and exits 2.
+- The dashboard's own routes stay GET-only and read-only and serve no script. No request to the
+  dashboard starts anything. The terminal is another program on another port; a request to that
+  port is what can start a process, under X4 to X6.
+
+**X2. `ttyd` is launched with one fixed argument list.**
+
+```text
+ttyd -i lo -p <port> -O -a -W -m 8 -c orc:<password>
+     -t disableLeaveAlert=true -t disableReconnect=true -t titleFixed=<title>
+     <python> -m orchestrator.dashboard.terminal conversation <workspace roots>
+```
+
+| Part | Why |
+| --- | --- |
+| `-i lo`, `-p <port>` | Loopback only, with no override (*observed*: it listens on 127.0.0.1). The port is a free loopback port the dashboard picks at startup. Remote use is an SSH forward of that port under the same number, because the tab's link names it |
+| `-O` | `ttyd` refuses a websocket whose `Origin` is not its own host and port, or is missing (*observed*) |
+| `-c` | The credential of X3. A request without it gets 401, and a websocket without it is refused (*observed*) |
+| `-a` | The page's query reaches the wrapper as arguments (X4) |
+| `-W` | Keystrokes reach the terminal; without it `ttyd` drops them (*observed*). Only the conversation terminal has it (X11) |
+| `-m 8` | At most eight terminals connected at once; one more is refused (*observed* with `-m 1`) |
+| The three `-t` | Options `ttyd` hands its page (*observed* that they arrive): no "leave page?" alert, because closing the tab is the way back and ends nothing; no reconnect without a key, so that a closed connection starts nothing (X6); a fixed tab title that says how to leave (X7) |
+| The command | The interpreter that runs the dashboard, the wrapper module, the terminal's kind, and the resolved workspace roots in the dashboard's order, as one JSON list. `ttyd` hands the words after the command to it untouched (*observed*) |
+
+`ttyd`'s output goes to `/dev/null`, because it logs its credential when it starts (*observed*).
+Its environment is the dashboard's less `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` (X9).
+
+**X3. A per-launch credential guards the terminal, and it is not a secret from the machine's
+other accounts.**
+
+- At startup the dashboard draws a password of 256 random bits for the user `orc`, new at every
+  launch. It prints the terminal's address, the user and the password once, on its standard
+  output, each on its own line under the dashboard's address. The browser asks for them once per
+  launch: Basic credentials are scoped to the origin, port included.
+- The dashboard writes it nowhere else: not in a page, a link, a file, a log line, an environment
+  variable or the wrapper's arguments.
+- **The exposure.** `ttyd` takes the credential only as an argument, and a process's argument
+  list is readable by every account on the machine (*observed*: `/proc/<pid>/cmdline`, mode
+  0444). Another account that reads it can open the terminal and act as the owner. `--terminal`
+  is therefore for a machine only its owner uses, or one whose `/proc` hides other accounts'
+  processes (`hidepid`); the dashboard prints that sentence under the password. Keeping the
+  credential out of the process list needs a relay ([Not Chosen](#not-chosen)).
+- It is not the write path's secret (S3), which stays in memory only. `--terminal` and `--write`
+  are independent.
+
+### What A Request Can Cause
+
+**X4. A request carries three names and nothing else.** The tab's link is
+`http://127.0.0.1:<port>/?arg=<workspace id>&arg=<run directory name>&arg=<step digest>`. `ttyd`
+appends the three values, URL-decoded, to the wrapper's arguments and runs it without a shell
+(*observed*).
+
+- The wrapper parses no options. Its arguments are, by position: the kind, the roots, then
+  exactly three from the request. Any other count is refused.
+- Each of the three must match `[A-Za-z0-9._-]{1,128}` in full. The step travels as the first 32
+  hexadecimal digits of the SHA-256 of its identity, because an identity can be longer than
+  `ttyd` passes and can hold characters the decoding changes (*observed*: an argument over 250
+  bytes is dropped with every argument after it; `+` arrives as a space).
+- A refusal prints one line of fixed text with a code, repeats nothing from the request, starts
+  nothing and exits 2.
+
+**X5. The wrapper runs the command the tab displays, resolved again from the run's records.**
+
+- It scans the fixed roots as the dashboard does, finds the run by workspace id and directory
+  name and the row by its digest, and asks the function the Chat tab asks (`chat_state`) for the
+  row's command of its kind: the continue command of A4 for `conversation`, the attach line of
+  A3 for `pane`. A row without one is refused with the row's reason code.
+- No word of what it runs comes from the request. A request cannot choose a command, a flag, a
+  directory, an environment variable or a session id; it can only name a row, and the row's
+  records decide.
+- The rules of level 1 hold because the code is the same: the session id only in its CLI's
+  shape, the attach line only from an accepted reservation, no permission-bypass flag.
+- Two rules are added because the command is now executed, not read:
+  - a conversation's launch directory must resolve inside the workspace root, and the wrapper
+    enters it itself: tmux starts a session in a missing directory without an error
+    (*observed*);
+  - the only values from the run's records among tmux's arguments have a checked shape: the
+    session name of X6, the session id (A4) and, for a pane, the reservation's namespace (A3).
+    tmux treats an argument that ends in `;` as the end of a command, even after `--`
+    (*observed*).
+- Text from the run's records that the wrapper prints has its control characters replaced.
+
+**X6. A conversation runs in a tmux session, and starting one takes a key.**
+
+- The session is on the tmux server `orc-chat` (`tmux -L orc-chat`), apart from the operator's
+  own sessions. Its name is `orc-chat-` and 16 hexadecimal digits of the SHA-256 of the resolved
+  workspace root, the run directory name, the step identity and the native session id.
+- *A session of that name exists* (asked by exact name, `-t =<name>`): the wrapper attaches at
+  once.
+- *None exists*: the wrapper prints the command, its directory and what it means (a new fork of
+  the call's conversation; for `agy`, the call's own conversation, appended to), and waits.
+  Enter goes on. Any other input, the end of input or a hangup ends the wrapper with nothing
+  started.
+- In both cases it then replaces itself with
+  `tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH <command>`,
+  which attaches when the session exists (*observed*). The command's words are separate
+  arguments, so no shell reads them (*Man*, *observed*).
+- **The key is a security rule, and it settles what a reconnect does.** A page that makes the
+  owner's browser open a link cannot press it, so it starts no provider CLI
+  ([Who Can Do What](#who-can-do-what)). And once the CLI has exited its session is gone
+  (*observed*), so a reconnect would fork the call's conversation a second time (`agy`: continue
+  it again). It does so only after the wrapper has said so and the operator has pressed Enter.
+  The earlier fork is a separate conversation in the provider's own store; this link does not
+  reopen it.
+
+**X7. Leaving is closing the browser tab.**
+
+- The link opens the terminal in a new browser tab, so the run page stays where it was. The
+  terminal page is `ttyd`'s and has no route back; its tab title says to close it.
+- Closing the tab, or detaching (Ctrl-b d, unless the operator's tmux configuration changes the
+  prefix), keeps the session and its CLI running (*observed*: `ttyd` hangs up the tmux client and
+  the session stays). The link attaches to it again.
+- Quitting the CLI ends the session. The page then shows `ttyd`'s "Press ⏎ to Reconnect", and a
+  reconnect meets X6's question.
+
+### Who Owns What
+
+**X8. The dashboard owns `ttyd`; the operator owns the sessions.**
+
+- *`ttyd`* is the dashboard's child. The dashboard ends it on every exit it controls (normal
+  exit, Ctrl-C, SIGTERM, SIGHUP): SIGTERM, then SIGKILL after 5 seconds. If the dashboard is
+  killed outright, the kernel ends `ttyd` (the parent-death signal that
+  `orchestrator/workflow/run_ref/holder_scope.py` uses; `ttyd` is started from the main thread,
+  to which that signal is tied). `ttyd` exits on SIGTERM and hangs up what it started
+  (*observed*).
+- *A wrapper or tmux client* lives as long as its browser connection: `ttyd` hangs it up when
+  the tab closes or `ttyd` ends (*observed*).
+- *A session* is the operator's, like one started from the level 1 command. It survives the
+  browser tab and the dashboard: the tmux server is not the dashboard's child. A later
+  `dashboard --terminal` over the same workspace attaches to it, because its name depends on
+  neither the dashboard nor its port. It ends when its CLI exits or when the operator ends it.
+  The dashboard never ends a session and never runs tmux; when it exits it prints the commands
+  below. Sessions nobody quits accumulate, one idle CLI each.
+- *Finding and ending them.* `tmux -L orc-chat ls` lists them;
+  `tmux -L orc-chat attach -t =<name>` opens one in the operator's own terminal;
+  `tmux -L orc-chat kill-session -t =<name>` ends one and `tmux -L orc-chat kill-server` all. The
+  tab shows a row's session name.
+- *No collisions.* Two steps, runs, workspaces or session ids get different names. Two
+  dashboards over one workspace get the same name for the same call and so share its session,
+  which is intended: one continued conversation per call. Their ports differ.
+
+**X9. Nothing here is the run's.**
+
+- No process of the terminal carries a result locator. `ttyd` is started without
+  `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, and the session's command removes it again, because a tmux
+  session's process gets the environment of the tmux server, not of the client that asked for
+  the session (*observed*). So the scan of run visibility's P2 never counts a terminal as a live
+  attempt, and `resume` is not refused because a terminal is open.
+- The terminal's processes are not descendants of a run, so P1 does not end them with a call.
+  Nothing here signals, locks or writes a run: the wrapper reads what the Chat tab reads. P1 to
+  P3 are unchanged.
+- The continued conversation is the operator's own, outside the run and not recorded there, as
+  at level 1 (A4). It can change workspace files.
+
+### What The Tab Shows
+
+**X10. A link above the command, and one line on how to leave.** For a row that has a terminal
+command, on a dashboard started with `--terminal` whose `ttyd` is running, the commands group
+shows, in order:
+
+1. the link, a plain anchor with `target="_blank"` and `rel="noopener noreferrer"`: no script,
+   no form and no frame, and the content policy does not change;
+2. one line: the row's session name; closing the tab or Ctrl-b d keeps the session; quitting the
+   CLI ends it; the link then asks before it starts again;
+3. the command text of level 1, unchanged, and under it `agy`'s note that it appends to the
+   call's own conversation, which now applies to the link as well.
+
+Where the link shows, the ended row's state line no longer speaks only of "your own terminal".
+Otherwise:
+
+| Case | The tab |
+| --- | --- |
+| The dashboard was started without `--terminal` | Byte-identical to level 1's |
+| `ttyd` has ended since startup | No link; one line that the terminal has stopped and the dashboard must be restarted |
+| The row has no terminal command (an agent turn, a live headless call, `no_session_id`) | No link, as it has no command |
+| The run directory's name does not match X4's pattern | No link; the command text stays |
+
+**X11. The phased pane is read-only twice.**
+
+- A second `ttyd`, with X2's list less `-W`, the kind `pane` and its own port, under the same
+  credential (the browser asks once more: it is another origin).
+- The wrapper of kind `pane` runs a live phased row's attach line exactly as A3 displays it,
+  `tmux -S <socket> attach -r -t <namespace>:provider-interactive`, built only from a reservation
+  `InteractiveTerminalReservation.from_dict` accepts. Kind `conversation` refuses a phased row,
+  and kind `pane` any other.
+- Keystrokes are dropped by `ttyd` (*observed*) and again by tmux, whose read-only client also
+  leaves the pane's size alone (*Man*: `-r` is `read-only,ignore-size`; *observed*: typed text
+  did not arrive).
+- It makes no session and asks no question: it starts a tmux client of the run's own private
+  server and no provider process. When the call ends that server closes and the client exits;
+  the link is then refused with the row's reason. Its line on the tab says that the pane is
+  read-only and that closing the browser tab leaves it.
+- It is built only after the check that a client attached this way leaves the attempt's shutdown
+  proof intact has been run ([Not Established](#not-established)).
+
+### Who Can Do What
+
+A terminal is the ability to run code as the operator.
+
+| Who | What they can do | Why no more |
 | --- | --- | --- |
-| (a) Stop at the level 1 command | The real TUI in the operator's own terminal: a phased pane, read-only, and an ended call's continued conversation | Nothing beyond level 1 |
-| (b) A real terminal in the browser | The same two, inside the tab. No live headless call | A vendored terminal-emulator script served by the dashboard; a pseudo-terminal per session; a live connection, which the standard-library server does not have; `script-src 'self'` on that one page; and a dashboard that starts, owns and must end processes, started without `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` (a process carrying it blocks `resume`, and a fork could write the original attempt's result) |
-| (c) A terminal-backed launch mode for plain Claude and `agy` calls | The request itself: a live call with a TUI to attach to | Its own design. For an ordinary call the interactive mode lacks an end-of-turn signal (phased delivery has one only through its submit turn), usage (`no_transport`), a readable stream (it never reads pane text) and support per CLI (among the built-ins only `codex` declares it; submit keys and trust prompts differ by client and version). Claude's `--bg` and `claude attach` (help) may be a vendor route; help does not say how a background session reports completion or usage |
+| A page of another site, open in the owner's browser | Not open the terminal's websocket, and not read a response from it | `-O` (X2), and the browser's same-origin rule |
+| The same page, making the browser open a terminal link (the browser sends the credential it has cached) | For a run and step it already knows: bring up that row's wrapper in the owner's browser. If the row's session is running, the owner sees it (a live pane likewise, read-only). If not, the wrapper waits for a key. At most eight at once | It cannot type into or read a page of another origin, and nothing starts without a key (X6). It cannot learn a run or a step from the dashboard, whose pages it cannot read (`Host` check, no cross-origin access). Residual: `ttyd` sends no frame policy (*observed*), so a page that frames the terminal and gets the owner to type into the frame could start and drive a fork; it needs a known run and step, and a browser that sends the credential into another site's frame ([Not Established](#not-established)) |
+| A DNS-rebinding page, whose host name resolves to 127.0.0.1 | Nothing without the password | `ttyd` checks no `Host` (*observed*), so the credential is the guard: the browser holds none for that host name, and would ask the owner for it under that name |
+| Another account on the machine | **Read the password in the process list and use the terminal as the owner** | Not prevented (X3) |
+| The run's own agent, which runs as the operator | Write the files the wrapper reads | As at level 1: a session id of another shape, and a reservation `from_dict` refuses, give no command. Such an agent already acts as the operator |
 
-**Recommended: (a).** (b) pays the whole security and process cost to move into the tab two
-things level 1 already gives. (c) is the only option that answers the request; it is better
-decided once level 2 is in use and shows whether a message box is enough.
+### `ttyd` And tmux, As Probed
+
+Probed on 2026-11-30 on the owner's machine: `ttyd` 1.7.4 (libwebsockets 4.3.3), started on
+loopback with a stand-in command that records its arguments, environment and input, and driven
+by a hand-written websocket client; tmux 3.4 on a private server. No provider CLI was started
+and no browser was used.
+
+`ttyd`:
+
+- **Bind.** `-i lo` listens on 127.0.0.1 only. A port already in use makes it exit 1.
+- **Credential.** With `-c`, a request for `/` or `/token` without the credential gets 401 (`/`
+  with `WWW-Authenticate: Basic realm="ttyd"`), and a websocket handshake without it is refused.
+  `/token` returns the credential in base64, and the first websocket message must carry it: with
+  a wrong one no process starts.
+- **Where the credential shows.** In `/proc/<pid>/cmdline` (mode 0444) for as long as `ttyd`
+  runs, and in base64 in the `tty configuration` lines it logs at startup. With `-d 0` it logs
+  nothing. It did not log the arguments of a request.
+- **Origin and host.** With `-O`, a handshake with another `Origin`, or with none, is refused.
+  `ttyd` checks no `Host`: a request with a foreign `Host` and a matching `Origin` is served when
+  it carries the credential.
+- **Arguments.** With `-a`, each `arg=` value of the query is appended to the command's
+  arguments in order, URL-decoded (`%20`, `%26`, `%3B`, `%2F`; `+` as a space), as an argument of
+  its own and with no shell (`$HOME` arrives as written). Other query keys are ignored. A value
+  of 250 bytes arrives; one of 254 is dropped together with every `arg` after it. 45 values in
+  one query arrive. Words after the command, `-m` among them, go to the command and are not read
+  by `ttyd`.
+- **Input.** Without `-W` a line the client types does not reach the command; with it, it does.
+- **Signals.** When the client disconnects, and when `ttyd` receives SIGTERM, the command
+  receives SIGHUP. On SIGTERM `ttyd` exits 0.
+- **Clients.** With `-m 1` a second client is refused while the first is connected.
+- **The page.** It is served with no `X-Frame-Options` and no content policy. `-t` options reach
+  it (`titleFixed`, `disableLeaveAlert`). Read in its script, not run: the page's query becomes
+  the websocket's; after a close it reconnects by itself unless the close was a normal one or
+  `disableReconnect` is set, and otherwise waits for Enter; leaving the page asks "Close
+  terminal? this will also terminate the command." unless `disableLeaveAlert` is set.
+
+tmux:
+
+- `new-session -A -s <name> -- <words>` runs the words without a shell, in the client's
+  directory when no `-c` is given. A second one with the same name attaches and runs nothing.
+- A hangup of the client, like Ctrl-b d, leaves the session running. When its command exits the
+  session is gone.
+- A session's process has the environment of the client that started the server, not of the
+  client that created the session.
+- An argument that ends in `;` ends the tmux command, even after `--`:
+  `-- sleep "5;" list-sessions` ran `sleep 5` and then `list-sessions`.
+- `-c` with a directory that does not exist is accepted without an error.
+- `has-session -t =<name>` matches the exact name only.
+- A client attached with `-r` passes no typed text to the pane.
+- `TMUX` in the client's environment did not stop `new-session` or `attach` on another server.
+- The socket directory is created with mode 0700. tmux resolves `TMUX_TMPDIR` to its real path,
+  and a socket path of about 150 bytes fails with "File name too long": a test that sets it
+  needs a short directory.
+
+### Not Chosen
+
+| Option | Why not |
+| --- | --- |
+| (a) Stop at the level 1 command | The recommendation while a terminal meant a vendored script, a pseudo-terminal per session and a live connection in the dashboard. The command text stays on the tab |
+| (c) A terminal-backed launch mode for plain Claude and `agy` calls | Still the only option that gives a live call a TUI, and still a separate question with its own design. For an ordinary call the interactive mode lacks an end-of-turn signal (phased delivery has one only through its submit turn), usage (`no_transport`), a readable stream (it never reads pane text) and support per CLI (among the built-ins only `codex` declares it; submit keys and trust prompts differ by client and version). Claude's `--bg` and `claude attach` (help) may be a vendor route; help does not say how a background session reports completion or usage. Better decided once level 2 is in use and shows whether a message box is enough |
+| A dashboard route that starts one `ttyd` per click | It needs the write path's credential and `Origin` checks (S1 to S9, not built), makes the dashboard start a process per request, and gives every session a port and a credential of its own. What it would add, that a session starts only by a same-origin act, X6 gets with a key |
+| The operator's default tmux server | The sessions would sit among the operator's own, where other tools on the machine list panes and type into them. `-L orc-chat` is one flag, and one place to list and end them |
+| The terminal in a frame inside the tab | A `frame-src` exception in the content policy, and a run page that reloads every 5 seconds while its run is live |
+| A relay in the dashboard in front of a `ttyd` on a UNIX socket | The one way found to keep the credential out of the process list (X3). It puts a live connection and an authentication check into the standard-library server, which `ttyd` was chosen to avoid. An [owner decision](#owner-decisions) |
+| A token in the link, signed per row | It would stop a page that knows a run and step from bringing up that row's wrapper. The dashboard's pages are readable on the machine without a credential, so it protects against no local account, and X6's key already stops a start |
 
 ## Security
 
@@ -492,10 +806,11 @@ run, the step and the attempt. A request that fails any check gets 403 and write
 is looked up among the run's rows. Nothing from a request becomes an argument, a path or an
 environment variable; a message's text is data (O3).
 
-**S6. What stays forbidden.** The dashboard never runs `resume`, `invalidate`, `report`,
-`input answer`, tmux, a provider CLI, a shell or any other process. It writes no file but a
-message file. It serves no script: `script-src 'none'` stays on every page. It makes no external
-request and cannot be framed by another origin.
+**S6. What stays forbidden.** No dashboard route runs `resume`, `invalidate`, `report`,
+`input answer`, tmux, a provider CLI, a shell or any other process, and the dashboard starts no
+process but the terminal's `ttyd`, at startup and only under `--terminal` (X1). It writes no file
+but a message file. It serves no script: `script-src 'none'` stays on every page. It makes no
+external request and cannot be framed by another origin.
 
 **S7. The content policy changes by one frame.** Under `--write` the run page adds
 `frame-src 'self'` and `form-action 'self'`, and the frame route `chat/stream` sends
@@ -509,6 +824,11 @@ the Fetch standard a form post then carries `Origin: null`, which S4 refuses.
 **S9. The session id on the tab authorizes nothing by itself.** It names a conversation in the
 provider's home directory on this machine, and is shown only in its CLI's own shape (A4).
 
+**The terminal has its own rules, X1 to X11.** It is another program on another port, with its
+own flag and its own credential; S1 to S9 neither cover it nor depend on it. What a hostile page,
+a rebinding host name and another account on the machine can do to it is in
+[Who Can Do What](#who-can-do-what). The last of these is not prevented (X3).
+
 ## Where It Lands
 
 | Work | Existing owner to extend |
@@ -520,6 +840,10 @@ provider's home directory on this machine, and is shown only in its CLI's own sh
 | Message files: send, scan, outcome, counts | One new module beside `attempts.py` in `orchestrator/workflow/evaluated/`, used by the launch, the command, `report` and the dashboard |
 | The tab, the reasons, the commands | `run_page.py` and `commands.py` (`chat_state`); built |
 | Credential, POST, the frame | `orchestrator/dashboard/server.py`, `preview.py` |
+| The terminal: `ttyd`'s argument list, its start and end, the link, the session name, the wrapper | One new module, `orchestrator/dashboard/terminal.py`, which is also the wrapper (`python -m orchestrator.dashboard.terminal`) |
+| Which command of a row a terminal may run | `commands.py`: `chat_state` marks it on the `CommandModel` it already returns |
+| `--terminal`; `ttyd` started and ended around the server loop | `orchestrator/cli/main.py`, `orchestrator/cli/commands/dashboard.py`, `serve_dashboard` in `server.py` |
+| The link and its line | `run_page.py` (`_chat`) |
 
 ## What This Makes Harder
 
@@ -531,6 +855,20 @@ provider's home directory on this machine, and is shown only in its CLI's own sh
 - **Level 1.** The rule "never the locator" gains one exception to keep narrow.
 - **Level 2.** The dashboard can no longer be described as read-only. Every later route must say
   whether it needs the credential.
+- **Level 3.**
+  - The `dashboard` command can no longer be described as starting nothing; a later feature
+    must say whether it holds without `--terminal`.
+  - Any change to a displayed command (A3, A4) is now a change to an executed one, and
+    `chat_state` has two consumers.
+  - Two programs the package does not ship, used by the options of `ttyd` 1.7.4. A `ttyd` that
+    changes `-W`, `-a` or its page's options breaks the terminal, and a test with a stand-in
+    cannot notice.
+  - The credential in the process list rules out a shared machine until a relay exists.
+  - Nobody but the operator ends a session. Ending one from the tab would be a write, and so
+    level 2's path.
+  - Each of these needs more than this design: a tab title per row, a terminal inside the tab, a
+    fixed terminal port for a standing SSH forward, returning to an earlier fork after its CLI
+    has exited.
 
 ## Spec Impact
 
@@ -542,6 +880,7 @@ provider's home directory on this machine, and is shown only in its CLI's own sh
 | O4, O6 | `specs/observability.md` (the operator entry in the readable stream; the report's counts) |
 | A1 to A5 | `specs/cli.md` (evaluated readers: the fifth tab, the reasons, the commands, what the page reads under `effects/`) |
 | B1 to B4, S1 to S9 | `specs/cli.md`: `dashboard --write` and the two `chat/` routes. `specs/security.md`, dashboard content isolation: the read-only rule holds without `--write`; with it, the one write of S5, the credential, the checks of S4 and the frame policy. The sentence that durable host input has no dashboard write endpoint stays true and is said to stay true |
+| X1 to X11 | `specs/cli.md`: `dashboard --terminal`, its exit status 2, the lines it prints at startup and at exit; under evaluated readers, the link and its line on the Chat tab and when they show. The sentence "Dashboard routes must not execute `resume`, `report`, tmux, provider CLIs, shell commands, or child processes" stays as written and stays true with the flag: no route executes anything. Added beside it: without `--terminal` the `dashboard` command starts no process either; with it, the command starts `ttyd` at startup, and a request to the terminal's port, which is not a dashboard route, can start tmux and, after a key, the provider CLI command the tab displays. "Copyable commands are rendered as inert text only" gains the link as its one exception. `specs/security.md`, dashboard content isolation: "Dashboard routes must be read-only" and the content policy stay true in both modes; one new paragraph for the terminal: loopback only, the credential and its exposure in the process list, the origin check, the wrapper's argument rule, that no request chooses a command, a directory or a flag, no permission-bypass flag, the key before a start |
 | all | `docs/capability_status_matrix.md`: the dashboard row; a row for open-input calls and operator messages |
 | D3 of run visibility | The panel has five tabs |
 
@@ -559,15 +898,21 @@ provider.
 | A1 to A5 | `DashboardApp.handle` over stand-in runs; `tests/agent_session_shims.py` for agent turns; `tests/fixtures/providers/fake_phased_interactive.py` for a phased row | Each row kind of the reach table shows its command or exactly one reason; an id that is not of its CLI's shape, and a reservation `from_dict` refuses, show no command; an agent turn shows none before the fork probes; no response carries a script or a write route |
 | B1 to B4, S1 to S9 | a real `make_dashboard_server` on a loopback port and the `converse` stand-in | Without `--write` a POST is refused and pages are as today. With it: no credential 401; a wrong, missing or `null` `Origin` 403; a cross-site `Sec-Fetch-Site` 403; a token made for another route or attempt 403; a body over the limit 403; a good post creates one message file and nothing else; a post for an ended attempt writes nothing; a non-loopback bind exits 2; the page that holds the form is served with `Referrer-Policy: same-origin` |
 
+| X1 to X11 | A stand-in `ttyd` on a closed `PATH` that records its arguments and environment, listens on the port it is given and waits for a signal (variants: it exits at once; it ignores SIGTERM); a stand-in `tmux` that records its arguments, directory and environment; real tmux on a private server (`TMUX_TMPDIR`) with a stand-in `claude`, skipped where tmux is missing; the phased fixture for X11 | Without `--terminal` no process starts and every response is byte-identical. With it: the argument list of X2; the password on standard output and in no page, log line, file or environment; exit 2 without `ttyd`, without `tmux` and when `ttyd` does not come up; `ttyd` gone after Ctrl-C, SIGTERM, SIGHUP and SIGKILL of the dashboard. The wrapper refuses every argument count but three, an argument outside the pattern, an unknown run or step and a row without a command, and starts nothing; with no session it starts nothing before Enter; what it starts equals the displayed command word for word, in the launch directory, without the result locator; a session survives a hangup, is attached without a question and is gone when its CLI exits. The tab shows the link only in the cases of X10. The pane's `ttyd` has no `-W`, and its client's keys do not arrive |
+
 The acceptance check of the whole, on a stand-in run: a person opens the Chat tab of a running
 call, sends "stop after the first file", sees the entry and the reply in the stream, sees the
 step commit, and finds the message in `report`. Level 2 adds one check by hand in a real browser:
 a message sent from the form arrives. The tests post with a Python client, which does not
-compute `Origin` as a browser does.
+compute `Origin` as a browser does. Level 3 adds one more, with the real `ttyd` and tmux and a
+stand-in CLI: the link opens a terminal after the password, a key starts the session, closing
+the tab keeps it, and quitting the CLI ends it. The tests cannot show what `ttyd` or a browser
+does.
 
 ## Gated Live Checks
 
-Each is provider spend on a subscription login; no API key is used. Each needs its own approval
+Level 3 has none: no task of tranche 6 calls a provider. Each check below is provider spend on
+a subscription login; no API key is used. Each needs its own approval
 and a ledger entry in the plan before its first call. A check that fails stops its tranche and
 returns the finding to design. What G1a's script showed for `claude` 2.1.332 is under
 [Claude Stream Input, As Captured](#claude-stream-input-as-captured); running it again, for
@@ -652,8 +997,8 @@ end of its input.
 
 ## Out Of Scope
 
-- **A terminal in the tab**, and any TUI for a live headless call
-  ([level 3](#level-3-not-built-by-this-design)).
+- **A TUI for a live headless call** ([level 3](#not-chosen), option (c)), a terminal inside
+  the tab's own page, and ending a terminal session from the tab.
 - **Messages to agent turns.** Lifting the completion proof means an adapter rule that accepts
   the attempt's recorded operator turns, in the recovery code of Agent Sessions.
 - **Messages to a phased call**, and **stopping a turn to redirect it** (the retired "steer"),
@@ -670,14 +1015,29 @@ end of its input.
   only after `orchestrator message` exists and works from a terminal.
 - **A native session id is shown on the Chat tab**, inside the continue command, only when it
   has its CLI's own shape (A4, S9).
+- **Level 3 is a terminal in the browser** (2026-11-30: "could we have a link that takes you to
+  an inbrowser tmux session", then, after a prototype, "terminal prototype go"): for an ended
+  call's continued conversation and a live phased pane, behind `dashboard --terminal`, under X1
+  to X11.
 
 **Open.**
 
-1. **Level 3:** option (a), (b) or (c). Recommended: (a).
-2. **Codex live messaging through `codex app-server`**, which its help marks experimental: a
+1. **The terminal on a machine with other accounts.** X3 leaves the password readable in the
+   process list. Assumed: accepted, because the owner's machine has one login account, and the
+   dashboard says so when it prints the password. The alternative is the relay of
+   [Not Chosen](#not-chosen).
+2. **Three choices of level 3 the owner can reverse without a redesign.**
+   - The key before a session starts (X6). Without it the first click opens the CLI at once, a
+     reconnect after the CLI has exited forks again without a word, and a hostile page that
+     knows a run and step can start one.
+   - The tmux server of its own (X6), instead of the operator's default one.
+   - The second `ttyd` for the pane (X11). With one, read-only would rest on tmux's `-r` alone.
+3. **Level 3, option (c):** a terminal-backed launch mode for a live call, as its own design.
+   Recommended: decide once level 2 is in use.
+4. **Codex live messaging through `codex app-server`**, which its help marks experimental: a
    second transport for Codex calls, as its own design. Recommended: not now; decide after G3 and
    once level 2 is in use for Claude.
-3. **Spend for G1b, G2 and G3**, each approved when its tranche is reached. G2 also needs the
+5. **Spend for G1b, G2 and G3**, each approved when its tranche is reached. G2 also needs the
    owner's word for the Google login.
 
 ## Open Questions
@@ -723,3 +1083,8 @@ narrow selectors, the sampled suite and one end-to-end run through the public co
    server; the check by hand in a browser; an independent security review of the diff.
 5. **`agy` and Codex reach.** `agy` open input after *G2*; a Codex route only if *G3* shows one.
    Each returns to this page for its contract lines first.
+6. **The browser terminal (X1 to X11).** Needs tranche 1 only: it is independent of tranches 2 to
+   5 and of the write path, and makes no provider call. `--terminal`, `ttyd` started and ended,
+   the wrapper, the link. The pane (X11) is its last task and can merge later. *Gate:* the X
+   tests with the stand-in `ttyd` and tmux; the session tests on a real tmux; the check by hand in
+   a browser; an independent security review of the diff.
