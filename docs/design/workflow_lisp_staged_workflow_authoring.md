@@ -1,9 +1,11 @@
 # Workflow Lisp Staged-Workflow Authoring: Prompt Values, Roles, Timeouts, Lists
 
-- **Status:** Accepted 2026-11-13 by the coordinator, not implemented. Revised 2026-11-13 after
-  an independent review (accept after fixes: 0 blockers, 8 majors, 11 minors)
-  and the coordinator's rulings on it. The compiler behaves as the "Result on
-  `main`" column of §2; the "after" examples do not compile on `main`.
+- **Status:** Accepted 2026-11-13 by the coordinator, after an independent review (accept after
+  fixes: 0 blockers, 8 majors, 11 minors) and the coordinator's rulings on it. Implemented: every
+  change of §13 is on `main`, and the receiving entries of §14 state the rules. Where this page
+  and they differ, the [frontend specification](workflow_lisp_frontend_specification.md) and
+  `specs/versioning.md` ("Source admitted without a new target") state what compiles; the "today"
+  examples and §2's "Result on `main`" column record the language before these changes.
 - **Kind:** language revision. **Created:** 2026-11-13.
 - **Direction fixed by the owner** (roadmap decision 15): a typed prompt is a
   first-class value and a role is a generic procedure wrapping
