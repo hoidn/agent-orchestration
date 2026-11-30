@@ -4,8 +4,9 @@ Defect backlog plan, ledger of 2026-11-30: Claude reports a resumed or forked la
 `total_cost_usd` as the session's totals and its `result.usage` as the launch's own; Codex reports
 `turn.completed.usage` as the thread's total. The figures below are the probes' own records (zero spend):
 the fork probes in `/tmp/psc-probe.i7JOkw` (provider-session-context plan, P1, P1b) and the two-turn probes T-C
-and T-X2 (two-turn contract delivery plan). A Codex fork was not measured live: its figures follow the
-cumulative pattern the resume probe showed. Runs go through the public `orchestrator run` with stand-ins: the
+and T-X2 (two-turn contract delivery plan). Codex forks ran live (seed `01a22b1b`, forks 97,323 / 80,640 / 654
+and 97,551 / 80,640 / 647), but whether their totals are cumulative is not measured: their stream has no own figure
+to compare with, and the figures fit the cumulative pattern the resume probe showed. Runs go through the public `orchestrator run` with stand-ins: the
 fork tests' and the agent-session shims, wrapped so that their usage lines carry the probes' figures.
 """
 
@@ -47,6 +48,9 @@ def tokens(input_tokens, output, cache_read, cache_write=0) -> dict:
 # `result.usage` and, in `modelUsage`, that plus the seed's, field by field.
 CLAUDE_FORK = claude_result((4, 750, 47550, 19047), (6, 777, 59396, 38211), 0.008625260000000001)
 CLAUDE_FORK_OWN = tokens(4, 750, 47550, 19047)
+CLAUDE_FORK_UPPER = {"status": "reported", "source": "result.modelUsage", "reported_cost_usd": 0.008625260000000001,
+                     "complete": False, "reason": "includes_session_history",
+                     "rows": [{"model": HAIKU, "tokens": tokens(6, 777, 59396, 38211)}]}
 # Codex fork, by the cumulative pattern (not measured live): seed `01a22b1b` 57,648 / 49,408 / 407, its fork
 # `01a22b1c` 97,323 / 80,640 / 654.
 CODEX_FORK = codex_completed((97323, 80640, 654))
@@ -100,6 +104,21 @@ def test_claude_launch_with_history_over_two_models_falls_back_to_its_messages()
         "assistant.message.usage", False, [HAIKU, "claude-sonnet-5-5"])
 
 
+def test_claude_launch_with_history_and_a_subagent_records_the_session_total_as_an_upper_bound():
+    # Whether `result.usage` covers a subagent's requests is not measured: the session total, marked.
+    subagent = {"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {"id": "sub", "model": HAIKU}}
+    raw = _claude_stream(CLAUDE_FORK).replace(b'{"type": "result"', json.dumps(subagent).encode() + b'\n{"type": "result"')
+    assert usage_from_stdout(CLAUDE, raw, model=None, continued=True) == CLAUDE_FORK_UPPER
+
+
+def test_claude_launch_with_history_over_two_models_with_one_model_answering_records_its_result_usage():
+    two = {**CLAUDE_FORK, "modelUsage": {**CLAUDE_FORK["modelUsage"], "claude-sonnet-5-5": {
+        "inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}}}
+    usage = usage_from_stdout(CLAUDE, _claude_stream(two), model=None, continued=True)
+    assert (usage["source"], usage["complete"], usage["rows"]) == (
+        "result.usage", True, [{"model": HAIKU, "tokens": CLAUDE_FORK_OWN}])
+
+
 def test_codex_launch_with_history_records_the_difference_from_its_baseline():
     usage = usage_from_stdout(CODEX, _codex_stream(CODEX_TURNS[1]), model="gpt-6-luna", continued=True,
                               baseline=_codex_stream(CODEX_TURNS[0]))
@@ -113,12 +132,10 @@ def test_codex_launch_with_history_and_no_baseline_records_the_session_total_as_
     assert usage == CODEX_FORK_UPPER
 
 
-def test_codex_baseline_above_the_total_is_an_incomplete_record_of_the_raw_figures():
+def test_codex_baseline_above_the_total_is_unknown_not_a_lower_bound():
     usage = usage_from_stdout(CODEX, _codex_stream(CODEX_TURNS[0]), model="m", continued=True,
                               baseline=_codex_stream(CODEX_TURNS[1]))
-    assert usage == {"status": "reported", "source": "turn.completed.usage", "reported_cost_usd": None,
-                     "complete": False, "reason": "baseline_above_total",
-                     "rows": [{"model": "m", "tokens": tokens(7103, 1122, 11648)}]}
+    assert usage == {"status": "unknown", "reason": "baseline_above_total"}
 
 
 def test_claude_launch_with_history_and_no_own_figure_records_the_session_total_as_an_upper_bound():
@@ -130,6 +147,17 @@ def test_claude_launch_with_history_and_no_own_figure_records_the_session_total_
         "status": "reported", "source": "result.modelUsage", "reported_cost_usd": 0.008625260000000001,
         "complete": False, "reason": "includes_session_history",
         "rows": [{"model": HAIKU, "tokens": tokens(6, 777, 59396, 38211)}]}
+
+
+def test_an_upper_bound_beside_an_unknown_attempt_is_marked_and_noted_alike_in_report_and_dashboard():
+    from orchestrator.dashboard.run_page import usage_line
+    from orchestrator.observability.report import _usage_text
+    from orchestrator.providers.usage import summed_usage, usage_bound
+
+    summary = summed_usage([CODEX_FORK_UPPER, {"status": "unknown", "reason": "no_transport"}], load_price_table())
+    note = "includes a forked or resumed session's earlier history"
+    assert (usage_bound(summary), _usage_text(summary).startswith("~ "), note in _usage_text(summary),
+            usage_line(summary).startswith("~ "), note in usage_line(summary)) == ("~ ", True, True, True, True)
 
 
 def test_the_cap_counts_an_upper_bound_and_report_marks_it():
@@ -224,6 +252,22 @@ def test_capped_codex_fork_run_counts_the_session_total_as_an_upper_bound(tmp_pa
     assert (len(usages), fork, spent(run_root(root), table),
             json.loads(report.stdout)["run"]["usage"]["upper_bound"], "≤" in text.stdout) == (
         2, CODEX_FORK_UPPER, (sum(cap_cost(usage, table) for usage in usages), []), True, True)
+
+
+def test_edit_plan_marks_a_cancelled_steps_upper_bound_cost(tmp_path):
+    from tests.test_workflow_evaluated_edit_resume_plan import edit
+    from tests.test_workflow_evaluated_provider_usage import _orchestrator
+    from tests.test_workflow_evaluated_spend_cap import _capped, _run, _run_id
+
+    root = _capped(tmp_path)
+    assert _run(root).returncode == 0
+    first = sorted(root.glob(".orchestrate/runs/*/effects/*/attempt-1/usage.json"))[0]
+    first.write_text(json.dumps({**CLAUDE_FORK_UPPER, "requested_model": HAIKU}), encoding="utf-8")
+    edit(root, '(message) :model "claude-haiku-5-5" :effort "high"', '(message) :model "claude-haiku-5-5" :effort "low"',
+         "main.orc")
+    done = _orchestrator(root, "resume", _run_id(root))
+    costs = [line for line in done.stderr.splitlines() if "(provider cost USD " in line]
+    assert (done.returncode, len(costs), sum("USD ≤ " in line for line in costs)) == (2, 2, 1), done.stderr
 
 
 def test_resumed_agent_turns_record_their_own_usage(tmp_path, monkeypatch):
