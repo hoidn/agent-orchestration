@@ -2,8 +2,21 @@ fix: enforce recursive Agent artifact boundaries
 
 Keep Agent descriptors local at public signatures, provider and command inputs, loops, captures, parallel workers and pure conversions. Preserve explicit procedure borrowing and runtime checkpoint coercion.
 
-Module lines: check.py 5074; check_agents.py 201; agent_value.py 52; pure_expr.py 2686; test_workflow_agent_artifact_boundaries.py 254.
-
-Validation: 188 focused cases passed; 48 boundary cases collected; fake CLI composition smoke passed.
+What the change must do, as tests kept out of the repository check it:
+A closed program whose target is below 2.38 (2.35, 2.36 or 2.37) is refused by the closed-program loader with agent_target_dsl_unsupported when a declared type carries an Agent descriptor, such as a record with an Agent field, even if the program has no agent effect.
+A literal of Agent type in a closed program is refused with agent_transport_forbidden.
+A provider call whose inputs carry an Agent, directly or nested in a list, is refused with agent_transport_forbidden, and no effect is performed.
+A pure print of a value that nests an Agent is refused with payload_invalid; nothing is printed and no effect is performed.
+A call whose annotated boundary signature has a parameter of Agent type is refused with agent_transport_forbidden.
+A workflow whose result is an Agent, or a list nesting one, is refused with agent_transport_forbidden.
+The existing guard against Agent operands of pure operators refuses print, = and != with PureExprEvaluationError over every aggregate shape that holds an Agent: an optional, a list of optionals, a map with an Agent key or an Agent value, a record field, a union variant field and a variant case field.
+A command whose argv holds an Agent is refused with agent_transport_forbidden.
+A parallel worker that captures an Agent from the enclosing scope is refused with parallel_agent_boundary.
+An entry workflow parameter of Agent type, or a list, optional or map value holding one, is refused with agent_transport_forbidden.
+A definition with an Agent parameter is refused with agent_transport_forbidden when its key marks it as a workflow, when it captures an Agent, or when it gives the Agent parameter a default.
+A pure payload that constructs an Agent, as a literal or through a fixed binding, is refused with payload_invalid.
+A loop whose state or whose result is an Agent is refused with agent_transport_forbidden.
+A parallel map over a list of Agents is refused with parallel_agent_boundary even when the worker does not use the item.
+The existing tests must keep passing.
 
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

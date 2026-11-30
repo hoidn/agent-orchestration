@@ -7,4 +7,11 @@ Fix cond dead-body typing and mid-list exhaustiveness
   clause makes a no-else cond exhaustive while preserving enclosing
   variant facts for dead trailing clauses.
 
+What the change must do, as tests kept out of the repository check it:
+At target 2.26, a cond inside the true branch of an if that tests a union value's variant, whose dead trailing clause follows a clause with the literal condition true, still typechecks that dead clause under the enclosing variant facts (it may read the narrowed variant's fields), and the whole if has that field's type.
+A cond whose statically dead clause (literal condition false) has a body of another type than its else body is rejected with the diagnostic code type_mismatch.
+A cond without else whose middle clause has the literal condition true is exhaustive: it typechecks with the clause bodies' type and is elaborated to the same nested if form as other conds.
+A dead else after a clause with the literal condition true is rejected with type_mismatch when its type differs from that clause's body.
+The existing tests must keep passing.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

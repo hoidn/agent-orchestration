@@ -6,8 +6,10 @@ An agent view that cannot open becomes a cached no-op handle: the executor opens
 pane for that agent's turns and the open is not retried each turn; the failure is logged.
 AgentViews moves to agent_views.py to keep agent_turns.py's line budget.
 
-wc -l: runtime.py 480, agent_turns.py 442, agent_views.py 74, observation.py 584 (one-line change)
-complexity (stdlib check, >11 shown): execute_pure_run 19 (baseline 19), prepare_effect 13
-(baseline 13), perform_turn 12; agent_views functions <= 4
+What the change must do, as tests kept out of the repository check it:
+Two observation managers on the same run root, as a resumed process opens one beside the earlier process's, give the view of the same agent two distinct display files, and both files exist.
+When an agent view cannot open because the observation backend refuses its pane, the agent gets a cached no-op handle: the same handle is returned for the agent's later turns without a new open attempt, so only one display file is created.
+Agent views built without an observation manager give no handle, as before, and the agent views class is importable from orchestrator/workflow/evaluated/agent_views.py.
+The existing tests must keep passing.
 
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

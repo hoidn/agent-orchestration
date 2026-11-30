@@ -7,3 +7,8 @@ rejection is placed from the root build's source map, scoped to the
 rejected workflow; a map that cannot place it becomes a note, and the
 rejection is printed at the workflow file without a line. resume renders
 the rejection with the same function as run.
+
+What the change must do, as tests kept out of the repository check it:
+resume of a run that the replay index rejected, with or without force-restart, exits 1 and reports the same rejection as the run did: the same diagnostic code, source location and reason.
+--dry-run of a program whose called workflow the replay index rejects exits 2, runs no command, returns no run id and leaves the workspace unchanged.
+The existing tests must keep passing.

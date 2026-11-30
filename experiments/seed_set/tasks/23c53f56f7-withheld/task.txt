@@ -3,4 +3,9 @@ fix: admit a decimal literal in a macro template
 A template that held one ended in an uncaught TypeError. At 2.33 the
 expanded literal is refused as a written one is.
 
+What the change must do, as tests kept out of the repository check it:
+At target 2.33, a decimal literal that a macro template expands to is refused with the same diagnostic code as the same literal written directly in the workflow.
+At target 2.34, a macro whose template is a decimal literal, in decimal-point form such as 2.5 or in exponent form such as 1e5, expands, and a workflow returning it as a Float runs to exit 0 with that value as its result.
+The existing tests must keep passing.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.
