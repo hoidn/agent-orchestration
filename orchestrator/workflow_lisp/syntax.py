@@ -12,7 +12,7 @@ private contexts") for the provenance contract this module feeds.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
 import sys
 
@@ -180,6 +180,9 @@ class ModuleDirective:
     form_path: tuple[str, ...]
 
 
+_TOOLING_ONLY = {"json_omit_always": True, "semantic_identity_omit": True}
+
+
 @dataclass(frozen=True)
 class ImportDirective:
     """Parsed import declaration with optional alias and import list."""
@@ -189,6 +192,9 @@ class ImportDirective:
     only: tuple[str, ...]
     span: SourceSpan
     form_path: tuple[str, ...]
+    # The module name's and each `:only` name's span, for the language server's go-to-definition only.
+    module_name_span: SourceSpan | None = field(default=None, compare=False, repr=False, metadata=_TOOLING_ONLY)
+    only_spans: tuple[SourceSpan, ...] = field(default=(), compare=False, repr=False, metadata=_TOOLING_ONLY)
 
 
 @dataclass(frozen=True)
@@ -643,6 +649,7 @@ def _parse_import_directive(node: SyntaxNode, datum: SyntaxDatum) -> ImportDirec
     module_name = normalize_module_name(module_identifier.resolved_name, span=module_identifier.span)
     alias = module_name.rsplit("/", 1)[-1]
     only: tuple[str, ...] = ()
+    only_spans: tuple[SourceSpan, ...] = ()
     remaining = datum.items[2:]
     if len(remaining) % 2 != 0:
         _raise_error("`import` requires keyword/value option pairs", span=node.span)
@@ -671,6 +678,7 @@ def _parse_import_directive(node: SyntaxNode, datum: SyntaxDatum) -> ImportDirec
                     _raise_error("`import :only` requires symbolic member names", span=item.span)
                 names.append(member_identifier.resolved_name)
             only = tuple(names)
+            only_spans = tuple(item.span for item in value.items)
             continue
         _raise_error(f"unsupported import option `{keyword.value}`", span=keyword.span)
     return ImportDirective(
@@ -679,6 +687,8 @@ def _parse_import_directive(node: SyntaxNode, datum: SyntaxDatum) -> ImportDirec
         only=only,
         span=node.span,
         form_path=node.form_path,
+        module_name_span=module_identifier.span,
+        only_spans=only_spans,
     )
 
 

@@ -589,13 +589,14 @@ def test_prompt_application_navigation_is_exactly_head_token_bounded(
     assert lookup_offset(
         entry_text.index(":message", application.span.start.offset)
     ) is None
+    # the fill's value is a local name with its own target (go-to-definition coverage plan)
     assert lookup_offset(
         entry_text.index(
             "message",
             entry_text.index(":message", application.span.start.offset)
             + len(":message"),
         )
-    ) is None
+    ) != link.definition_span
     assert lookup_offset(application.span.end.offset - 1) is None
 
 
@@ -2051,11 +2052,9 @@ def test_same_canonical_name_resolves_in_distinct_callable_namespaces(
     (
         (CALLABLE_ENTRY, 12, 13),  # opening parenthesis before procedure head
         (CALLABLE_ENTRY, 12, 31),  # exact end of procedure callee span
-        (CALLABLE_ENTRY, 12, 32),  # procedure argument
         (CALLABLE_ENTRY, 3, 3),  # defmodule definition
-        (CALLABLE_ENTRY, 4, 10),  # imported type
+        # arguments, imported names and types answer since the go-to-definition coverage plan
         (CALLABLE_ENTRY, 8, 15),  # workflow definition/signature
-        (CALLABLE_ENTRY, 14, 16),  # workflow call argument
         (CALLABLE_HELPER, 10, 22),  # provider extern
         (CALLABLE_HELPER, 11, 16),  # prompt extern
     ),
