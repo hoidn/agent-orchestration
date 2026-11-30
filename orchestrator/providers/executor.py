@@ -22,6 +22,7 @@ from .types import (
     INTERACTIVE_TERMINAL_TURN_QUEUE_SCHEMA_VERSION,
     OmpTransportExpectation,
     OpenInput,
+    OpenInputRefused,
     PreparedProviderPolicy,
     ProviderInvocation,
     ProviderParams,
@@ -233,7 +234,8 @@ class _OpenInputWriter:
         with self._condition:
             before, unreadable = len(self._written), self._unreadable
         self._closing_looked = self._closing_looked or closing
-        self._input.messages(self._refuse if unreadable else partial(self._send, pipe), closing)
+        self._input.messages(partial(self._refuse, "stream_unreadable") if unreadable else partial(self._send, pipe),
+                             closing)
         with self._condition:
             return len(self._written) > before
 
@@ -244,14 +246,14 @@ class _OpenInputWriter:
             return failure
         self._closing_looked = True
         try:
-            self._input.messages(self._refuse, True)
+            self._input.messages(partial(self._refuse, "input_closed"), True)
         except Exception as exc:
             return failure or f"stdin writer's closing look failed ({type(exc).__name__}): {exc}"
         return failure
 
     @staticmethod
-    def _refuse(text: str) -> None:
-        raise OSError("the call's input is closed to further messages")
+    def _refuse(reason: str, text: str) -> None:
+        raise OpenInputRefused(reason)
 
     def _await_exit(self, process: subprocess.Popen, accumulator: Any, control: ProviderExecutionControl) -> None:
         """Wait for the process; the grace counts from the later of the close and the last stream line, so a call

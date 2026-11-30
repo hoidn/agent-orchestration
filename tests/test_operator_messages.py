@@ -5,11 +5,16 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
 
+from orchestrator.providers.observation import terminal_safe_line
+from orchestrator.providers.types import OpenInputRefused
 from orchestrator.workflow.evaluated import operator_messages as om
+from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 
 ATTEMPT = Path("effects/abc/attempt-1")
 
@@ -149,3 +154,177 @@ def test_files_a_messages_directory_that_is_a_symlink_is_not_opened(tmp_path):
     (tmp_path / ATTEMPT).mkdir(parents=True)
     (tmp_path / ATTEMPT / "messages").symlink_to(tmp_path / "real")
     assert om.open_messages(tmp_path, ATTEMPT) is None
+
+
+# T3.2: delivery in the launch (O3, O4)
+
+TEXT = 'stop after the first file\n"quoted" \x07 end'
+
+
+@pytest.fixture
+def chat_kit(tmp_path):
+    """The kit with one map item, `claude`, whose call blocks in its first turn, and a `converse` serial call."""
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "converse_block", "serial": "converse"})
+    yield kit
+    for name in ("item0", "serial"):
+        kit.release(name)
+    kill_call_processes(kit)
+
+
+def _attempt(kit, name: str = "item0") -> Path:
+    """The kit call's attempt directory, relative to its run root."""
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    return kit.attempt_dir(name).relative_to(run_root)
+
+
+def _run_root(kit) -> Path:
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    return run_root
+
+
+def _deliver(kit, text: str = TEXT, by: str = "ollie") -> int:
+    messages = om.open_messages(_run_root(kit), _attempt(kit))
+    try:
+        return om.send(messages, text, by=by, via="cli")
+    finally:
+        messages.close()
+
+
+def _state(kit, number: int, *, wait: float = 10, ended: bool = False):
+    """The message's state, once it has an outcome or `wait` seconds have passed."""
+    deadline = time.monotonic() + wait
+    messages = om.open_messages(_run_root(kit), _attempt(kit))
+    try:
+        while om.read_outcome(messages, number) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return om.state(messages, number, ended=ended)
+    finally:
+        messages.close()
+
+
+def _received(kit, name: str = "item0") -> list[str]:
+    return [json.loads(line)["message"]["content"]
+            for line in (kit.control / f"received-{name}.jsonl").read_text().splitlines()]
+
+
+def _operator_lines(kit, name: str = "item0") -> list[str]:
+    return [line for line in (kit.attempt_dir(name) / "activity.txt").read_text().splitlines()
+            if line.startswith("Operator (")]
+
+
+def test_deliver_a_message_created_while_the_call_blocks_reaches_it_as_one_line_and_shows_once(chat_kit):
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    number = _deliver(kit)
+    offered = _state(kit, number)
+    kit.release("item0")
+    stdout, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, offered) == (0, ("offered", None)), stderr
+    assert _received(kit)[1:] == [TEXT]
+    assert _operator_lines(kit) == [f"Operator (ollie): {terminal_safe_line(TEXT)}"]
+    assert stdout.count("Operator (ollie): ") == 1
+
+
+def test_deliver_a_broken_pipe_on_an_operator_line_leaves_the_call_s_outcome_unchanged(chat_kit, monkeypatch):
+    from orchestrator.cli.main import main
+    from orchestrator.providers.executor import _OpenInputWriter
+
+    kit, send = chat_kit, _OpenInputWriter._send
+
+    def broken_for_messages(self, pipe, text):
+        if text == TEXT:
+            raise BrokenPipeError(32, "Broken pipe")
+        return send(self, pipe, text)
+
+    monkeypatch.setattr(_OpenInputWriter, "_send", broken_for_messages)
+    monkeypatch.chdir(kit.ws)
+    monkeypatch.setenv("PATH", closed_path(kit.bin))
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    states = []
+
+    def operator():
+        kit.wait_started("item0")
+        states.append(_state(kit, _deliver(kit)))
+        kit.release("item0")
+
+    thread = threading.Thread(target=operator, daemon=True)
+    thread.start()
+    code = main([*RUN, "--chat", "--quiet"])
+    thread.join(timeout=30)
+
+    assert (code, states) == (0, [("offer_failed", "write_failed")])
+    assert (_received(kit), _operator_lines(kit)) == ([(kit.attempt_dir("item0") / "prompt.txt").read_text()], [])
+
+
+def test_deliver_an_outcome_that_cannot_be_written_cancels_the_call_and_never_delivers_twice(chat_kit):
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    directory = kit.attempt_dir("item0")
+    (directory / "staged" / "messages").mkdir(parents=True)        # written beside, then moved in at once
+    staging = om.open_messages(_run_root(kit), _attempt(kit) / "staged")
+    om.send(staging, TEXT, by="ollie", via="cli")
+    staging.close()
+    os.rename(directory / "staged" / "messages" / "0001.json", directory / "messages" / "0001.json")
+    (directory / "messages").chmod(0o500)
+    try:
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        (directory / "messages").chmod(0o700)
+
+    failed = [json.loads(line) for line in (_run_root(kit) / "memo.jsonl").read_text().splitlines()
+              if json.loads(line)["record"] == "failed"]
+    assert (process.returncode, len(failed)) == (1, 1), stderr
+    assert (_received(kit)[1:], (directory / "messages" / "0001.outcome.json").exists()) == ([TEXT], False)
+
+
+def test_deliver_a_refused_line_records_its_reason_and_shows_nothing(run_root):
+    _send(run_root)
+    shown = []
+
+    def refuse(text):
+        raise OpenInputRefused("stream_unreadable")
+
+    messages = _messages(run_root)
+    om.message_source(messages, lambda by, text: shown.append(text))(refuse, False)
+    messages.close()
+    assert (_states(run_root), shown) == ([(1, "hello", "offer_failed", "stream_unreadable")], [])
+
+
+def test_deliver_the_closing_look_creates_closed_first_then_delivers_what_arrived(run_root):
+    _send(run_root, "late")
+    sent, seen_closed = [], []
+    messages = _messages(run_root)
+
+    def send(text):
+        seen_closed.append((run_root / ATTEMPT / "messages" / "closed").exists())
+        sent.append(text)
+
+    source = om.message_source(messages, lambda by, text: None)
+    source(send, True)
+    source(send, True)          # a number it handled is never offered again
+    messages.close()
+    assert (sent, seen_closed, _states(run_root)) == (["late"], [True], [(1, "late", "offered", None)])
+
+
+def test_deliver_an_unreadable_stream_refuses_the_closing_look_with_stream_unreadable(tmp_path):
+    """The executor's side of I5: the look made when the stream is unreadable refuses every line it is given."""
+    from tests.test_provider_open_input import _execute
+
+    kit, reasons = build_kit(tmp_path), []
+
+    def source(send, closing: bool) -> None:
+        if closing:
+            try:
+                send("too late")
+            except OpenInputRefused as refused:
+                reasons.append(refused.reason)
+
+    try:
+        execution, _ = _execute(kit, "converse_garbled", messages=source, timeout=20)
+    finally:
+        kill_call_processes(kit)
+    assert (execution.exit_code, reasons) == (0, ["stream_unreadable"])

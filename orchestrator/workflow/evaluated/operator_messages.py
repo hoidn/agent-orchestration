@@ -15,13 +15,18 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from orchestrator.providers.types import OpenInputRefused
 from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = "operator_message.v1"
 TEXT_LIMIT = 8000           # bytes of UTF-8 text (O3)
@@ -171,3 +176,45 @@ def states(messages: WorkspaceFiles, *, ended: bool) -> list[dict[str, Any]]:
             status, reason = state(messages, number, ended=ended)
             rows.append({"number": number, **message, "state": status, "reason": reason})
     return rows
+
+
+def message_source(messages: WorkspaceFiles, show: Callable[[str, str], None]):
+    """The source of an open-input call's further messages (`OpenInput.messages`, design O3, O4), over the attempt's
+    `messages/`: asked with `closing`, it creates `closed` first and then looks once more. Each look offers every
+    message file it has not handled, in number order, deciding from the numbers it keeps in memory (never from
+    outcome files): one line per message, then its outcome, then `show(by, text)`. A line the call refused records
+    the refusal's reason, a line that could not be written `write_failed`; an `offered` outcome that cannot be written
+    raises, which cancels the call, since a steered result must not be committed beside a record that denies it."""
+    handled: set[int] = set()
+
+    def look(send: Callable[[str], None], closing: bool) -> None:
+        if closing:
+            create_closed(messages)
+        for number in numbers(messages):
+            if number not in handled:
+                handled.add(number)
+                _offer(messages, number, send, show)
+    return look
+
+
+def _offer(messages: WorkspaceFiles, number: int, send: Callable[[str], None], show: Callable[[str, str], None]) -> None:
+    message = read_message(messages, number)
+    if message is None:
+        return
+    try:
+        send(message["text"])
+        outcome: tuple[str, str | None] = ("offered", None)
+    except OpenInputRefused as refused:
+        outcome = ("offer_failed", refused.reason)
+    except OSError:
+        outcome = ("offer_failed", "write_failed")
+    try:
+        record_outcome(messages, number, *outcome)
+    except OSError as exc:
+        if outcome[0] == "offered":
+            raise RuntimeError(f"operator message {number:04d} was offered and its outcome cannot be written: "
+                               f"{exc}") from exc
+        logger.warning("[operator_message_outcome_unwritten] %s/%04d: %s", messages.workspace, number, exc)
+        return
+    if outcome[0] == "offered":
+        show(message["by"], message["text"])

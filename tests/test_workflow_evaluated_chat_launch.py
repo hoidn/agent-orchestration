@@ -137,11 +137,11 @@ def test_a_failure_to_create_closed_after_a_failed_call_does_not_replace_its_err
     """The attempt's `failed` row names the call's own error when `closed` cannot be created in the launch's
     cleanup (the writer's closing look created it first, as it does on every path)."""
     from orchestrator.cli.main import main
-    from orchestrator.workflow.evaluated import providers
+    from orchestrator.workflow.evaluated import operator_messages
 
     kit = build_kit(tmp_path, ("claude",))
     kit.plan({"item0": "converse_exit_early"})
-    calls, create = [], providers._create_closed
+    calls, create = [], operator_messages.create_closed
 
     def create_once(messages):
         calls.append(messages)
@@ -149,7 +149,7 @@ def test_a_failure_to_create_closed_after_a_failed_call_does_not_replace_its_err
             raise OSError("closed cannot be created")
         create(messages)
 
-    monkeypatch.setattr(providers, "_create_closed", create_once)
+    monkeypatch.setattr(operator_messages, "create_closed", create_once)
     monkeypatch.chdir(kit.ws)
     monkeypatch.setenv("PATH", closed_path(kit.bin))
     monkeypatch.setenv("STAND_IN_KIT", str(kit.control))

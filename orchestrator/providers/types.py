@@ -865,7 +865,9 @@ class OpenInput:
     `frame(text, uuid)` is one input line carrying `text` (the prompt first). `messages(send, closing)`, when set,
     is the source of further messages: the writer calls it while the input is open and once more, with `closing`
     true, before it closes the input; it calls `send(text)` for each message, which writes one line and raises
-    `OSError` when it cannot. The input closes after `quiet_sec` without a stream event once a `result` was seen;
+    `OSError` when it cannot: `OpenInputRefused` when the input takes no more lines (an unreadable stream, a call
+    that ended before the close rule), another `OSError` when the write failed. An exception the source raises
+    cancels the call. The input closes after `quiet_sec` without a stream event once a `result` was seen;
     a process still alive and silent `exit_grace_sec` after its input closed (counted from the later of the close
     and its last stream line) is ended and the call fails.
     """
@@ -874,6 +876,15 @@ class OpenInput:
     messages: Optional[Callable[[Callable[[str], None], bool], None]] = None
     quiet_sec: float = 30.0
     exit_grace_sec: float = 10.0
+
+
+class OpenInputRefused(OSError):
+    """An open-input call's `send` refusing a line it was not given the chance to write: `reason` is
+    `stream_unreadable` or `input_closed` (design dashboard_chat O3)."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(f"the call's input takes no more lines ({reason})")
 
 
 @dataclass
