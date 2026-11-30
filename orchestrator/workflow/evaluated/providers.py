@@ -9,6 +9,7 @@ from hashlib import sha256
 import json
 import logging
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -30,9 +31,10 @@ from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.observation import ActivityStream, LabelledLines
 from orchestrator.providers.session_transport import create_session_transport_accumulator
+from orchestrator.providers.session_transport_claude import frame_user_line
 from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
-from orchestrator.providers.types import (LiveOutput, ProviderParams, ProviderSessionMetadataMode, ProviderSessionMode,
-                                          ProviderSessionRequest)
+from orchestrator.providers.types import (LiveOutput, OpenInput, ProviderParams, ProviderSessionMetadataMode,
+                                          ProviderSessionMode, ProviderSessionRequest)
 from orchestrator.contracts.output_contract import (
     ContractViolation, OutputContractError, validate_expected_outputs,
     validate_prompt_output_position_destinations,
@@ -300,7 +302,7 @@ def launch_provider(
     node, resolved, identity, *, executor: ProviderExecutor,
     attempt_files: WorkspaceFiles, workspace_files: WorkspaceFiles,
     result_path: str, stream_output: bool = False, launch_cwd=None, logical_workspace_root=None,
-    session_request=None, observation_handle=None, control=None,
+    session_request=None, observation_handle=None, control=None, chat=False,
 ):
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
@@ -310,9 +312,12 @@ def launch_provider(
     stderr. Inside a parallel map each console line carries the item's label (design V2). A call whose stdout is a
     Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3).
     `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
-    by the caller) and `control` are forwarded to the executor.
+    by the caller) and `control` are forwarded to the executor. `chat` (`run --chat`) launches a plain call whose
+    template `opens_input` with its input kept open (design dashboard_chat I1): `messages/` (mode 0700) is created
+    before the launch, and `messages/closed` before the input closes and before the attempt's terminal record (O2).
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
+    messages = _chat_messages(executor, node, resolved, attempt_files, session_request) if chat else None
     output = _AttemptOutput(attempt_files, identity, stream_output)
     try:
         if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
@@ -321,9 +326,13 @@ def launch_provider(
                                  exclusive=True)
         execution = _launch_once(node, resolved, output, session_request, executor=executor,
                                  cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
-                                 options=_launch_options(identity, logical_workspace_root, observation_handle, control))
+                                 options=_launch_options(identity, logical_workspace_root, observation_handle, control),
+                                 open_input=_open_input(messages))
     finally:
-        output.close()
+        try:
+            output.close()
+        finally:
+            _close_messages(messages)
     invocation = output.launches[-1][0]
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
@@ -380,11 +389,56 @@ def _launch_options(identity, logical_workspace_root=None, observation_handle=No
                 "ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY": "sha256:" + sha256(identity.encode("utf-8")).hexdigest()}}
 
 
-def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options):
+def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, session_request) -> WorkspaceFiles | None:
+    """The attempt's new `messages/` (mode 0700) when the call opens its input under `--chat`: a plain call (no
+    session, fork or continuation) of a template that `opens_input`; None for every other call."""
+    policy = resolved.policy
+    if (session_request is not None or policy.get("fork_session") is not None
+            or policy.get("continue_session") is not None or not executor.registry.opens_input(node["provider"])):
+        return None
+    messages = attempt_files.mkdir_exclusive("messages")
+    try:
+        os.fchmod(messages.root_fd, 0o700)
+    except BaseException:
+        messages.close()
+        raise
+    return messages
+
+
+def _open_input(messages: WorkspaceFiles | None) -> OpenInput | None:
+    """The call's open input; until operator messages exist its source only creates `closed` at the last look."""
+    return None if messages is None else OpenInput(frame=frame_user_line, messages=partial(_mark_closed, messages))
+
+
+def _mark_closed(messages: WorkspaceFiles, send, closing: bool) -> None:
+    if closing:
+        _create_closed(messages)
+
+
+def _create_closed(messages: WorkspaceFiles) -> None:
+    try:
+        messages.create("closed", b"", exclusive=True)
+    except FileExistsError:
+        pass
+
+
+def _close_messages(messages: WorkspaceFiles | None) -> None:
+    """`closed` (when the last look did not create it) before the attempt's terminal record; then the handle."""
+    if messages is None:
+        return
+    try:
+        _create_closed(messages)
+    finally:
+        messages.close()
+
+
+def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options,
+                 open_input=None):
     """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
     to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
     invocation, error = _prepare_provider_invocation(
-        node, resolved, str(output.attempt_files.workspace / "result.json"), executor, session_request=session_request)
+        node, resolved, str(output.attempt_files.workspace / "result.json"), executor, session_request=session_request,
+        open_input=open_input)
     if error is not None or invocation is None:
         raise ProviderPerformerError(
             "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
@@ -489,7 +543,7 @@ def _provider_execution_failure(execution):
         exit_info={"exit_code": execution.exit_code, "error": execution.error})
 
 
-def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None):
+def _prepare_provider_invocation(node, resolved, result_path, executor, *, session_request=None, open_input=None):
     input_file = (
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
@@ -512,6 +566,7 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         },
         provider_session_dir=None,
         provider_session_identity=None,
+        open_input=open_input,
         **{key: resolved.policy[key] for key in ("fork_session",) if key in resolved.policy},
     )
 

@@ -85,8 +85,12 @@ def execute_pure_run(
     confined: Any = None,
     expire_host_input: bool = False,
     on_error: Callable[[Exception], None] | None = None,
+    chat: bool = False,
 ) -> tuple[int, Any]:
     """Evaluate the checked table and persist its terminal outcome under its writer lock.
+
+    `chat` launches each plain call whose template opens its input with that input kept open (`--chat`, design
+    dashboard_chat I1); it belongs to the invocation, like `stream_output`, and changes no digest.
 
     `confined` is a confined run-ref child's session (`run_ref.confined_session`): its
     command attempts dispatch only through the session's holder (no host route).
@@ -138,6 +142,7 @@ def execute_pure_run(
                 reader=reader,
                 provider_executor=provider_executor,
                 stream_output=stream_output,
+                chat=chat,
                 launch_workspace=launch_workspace,
                 confined=confined,
                 views=views,
@@ -145,7 +150,7 @@ def execute_pure_run(
             )
 
         handler = _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
-            checked_site_classes, run_files, workspace_files, stream_output, confined)
+            checked_site_classes, run_files, workspace_files, stream_output, confined, chat)
         try:
             value = evaluate_closed_program(
                 authority.program,
@@ -196,14 +201,14 @@ def _reported_refusal(exc, on_error):
 
 
 def _execution_handler(handle, authority, inputs, run_id, workspace, provider_io,
-                       site_classes, run_files, workspace_files, stream_output, confined=None):
+                       site_classes, run_files, workspace_files, stream_output, confined=None, chat=False):
     from .parallel import ParallelCoordinator, has_parallel
     if not has_parallel(authority.program):
         return handle
     frontiers = _prepare_parallel_recovery(authority, inputs, run_id, workspace, provider_io, site_classes, confined=confined)
     return ParallelCoordinator(handle, authority, dict(workspace=workspace, run_files=run_files,
         workspace_files=workspace_files, site_classes=site_classes, stream_output=stream_output,
-        confined=confined), frontiers=frontiers)
+        confined=confined, chat=chat), frontiers=frontiers)
 
 
 def _can_append_failure_terminal(exc):
@@ -220,6 +225,7 @@ def execute_pure_resume(
     stream_output: bool = False,
     confined: Any = None,
     on_error: Callable[[Exception], None] | None = None,
+    chat: bool = False,
 ) -> tuple[int, Any]:
     """Replay committed effects before allowing resume to repair or continue.
 
@@ -267,7 +273,7 @@ def execute_pure_resume(
             return refuse(exc)
     result = execute_pure_run(
         authority, inputs, run_id=run_id, workspace=workspace, provider_io=provider_io,
-        stream_output=stream_output, confined=confined, expire_host_input=True, on_error=on_error,
+        stream_output=stream_output, confined=confined, expire_host_input=True, on_error=on_error, chat=chat,
     )
     if result[0] == 0:
         from .run_ref import retry_evaluated_cleanup
@@ -351,6 +357,7 @@ def prepare_effect(
     reader,
     provider_executor: ProviderExecutor | None,
     stream_output: bool = False,
+    chat: bool = False,
     launch_workspace: EvaluatedValue | None = None,
     parallel_frontiers: frozenset[str] = frozenset(),
     parallel_unsettled: bool = False,
@@ -423,7 +430,7 @@ def prepare_effect(
     return PreparedAttempt(authority, node, identity, ordinal, result_path, input_digest,
         parts, implementation_files, tuple(dependencies), resolved, workspace, workspace_files,
         site_classes, provider_executor, attempt_files, launch_cwd, stream_output, confined=leaf_context, views=views,
-        phased_deadline=phased_deadline)
+        phased_deadline=phased_deadline, chat=chat)
 
 
 def _check_session_source(executor, node, policy, identity) -> None:

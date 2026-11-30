@@ -99,7 +99,8 @@ class CommandBuilder:
 
 # The Chat tab's state line (design A2): a row that cannot be messaged shows one reason, as one sentence.
 CHAT_REASONS = {
-    "run_without_chat": "This call cannot be messaged: its run was not started with calls that keep their input open.",
+    "run_without_chat": "This call cannot be messaged: its run was not started with --chat. Stop the run and continue "
+                        "it with `resume RUN_ID --chat`.",
     "prompt_in_argv": "This call cannot be messaged: its CLI takes the prompt as an argument.",
     "cli_reads_prompt_once": "This call cannot be messaged: its CLI reads the prompt once.",
     "agent_turn": "An agent turn cannot be messaged, and is not continued from here: a conversation continued outside "
@@ -157,14 +158,15 @@ def _template(name):
 
 
 def _live_reason(template_name, attempt: Path) -> Optional[str]:
-    """A live plain call's reason, by its built-in template's CLI and input mode and its attempt's `messages/`."""
+    """A live plain call's reason, by its built-in template's CLI and input mode, whether the registry opens its input
+    under `--chat` (`ProviderRegistry.opens_input`, the CLI's input flags) and its attempt's `messages/`."""
     template = _template(template_name)
     cli = template.command[0] if template is not None else None
     if cli not in INTERACTIVE_CONTINUE:
         return "no_open_input"
     if template.input_mode == InputMode.ARGV:
         return "prompt_in_argv"
-    if cli == "codex":
+    if not _builtins().opens_input(template_name):
         return "cli_reads_prompt_once"
     if not (attempt / "messages").is_dir():
         return "run_without_chat"

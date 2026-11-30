@@ -41,6 +41,15 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_chat(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--chat',
+        action='store_true',
+        help='Launch each plain call of claude_unrestricted_workspace with its input kept open for messages '
+             '(the call ends when its turn ends, as without the flag)'
+    )
+
+
 def _add_frontend_flags(
     parser: argparse.ArgumentParser,
     *,
@@ -181,6 +190,7 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         help='Stream provider stdout/stderr live without enabling full debug mode'
     )
     _add_spend_cap(parser)
+    _add_chat(parser)
     parser.add_argument(
         '--dry-run',
         action='store_true',
@@ -490,6 +500,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Enable debug logging and state backups'
     )
     _add_spend_cap(resume_parser)
+    _add_chat(resume_parser)
     resume_parser.add_argument(
         '--stream-output',
         action='store_true',

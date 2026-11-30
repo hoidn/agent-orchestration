@@ -340,7 +340,7 @@ def test_complete_provider_request_preserves_preparation_and_dispatch_contract(t
             "prompt_content": current["prompt_content"], "session_request": None,
             "env": {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": bundle}, "secrets": None,
             "timeout_sec": None, "provider_call_policy": {"model": "chosen-model", "effort": "low"},
-            "provider_session_dir": None, "provider_session_identity": None,
+            "provider_session_dir": None, "provider_session_identity": None, "open_input": None,
         }
         assert os.path.isabs(bundle) and Path(bundle) == authority.run_root / commit.data["result_path"]
         node = next(row for row in built.program.tree["body"].values()

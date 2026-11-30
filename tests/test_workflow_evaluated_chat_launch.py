@@ -1,0 +1,132 @@
+"""`run --chat` and `resume --chat` (design dashboard_chat I1, I2, I4, O2): through the public command line, over the
+stand-in kit with its `converse` stand-in as `claude`. A plain call of `claude_unrestricted_workspace` keeps its input
+open; every other call, and every call of an invocation without the flag, launches as before."""
+from __future__ import annotations
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from tests.stand_in_kit import RUN, build_kit, kill_call_processes, resume_args, start_cli
+
+INPUT_FLAGS = ["--input-format", "stream-json", "--replay-user-messages"]
+CLAUDE_CALLS = ("item0", "serial")
+
+
+@pytest.fixture
+def kit(tmp_path):
+    kit = build_kit(tmp_path)
+    yield kit
+    for name in ("item0", "item1", "item2", "serial"):
+        kit.release(name)
+    kill_call_processes(kit)
+
+
+def _run(kit, *arguments: str, code: int = 0) -> str:
+    process = start_cli(kit, *arguments)
+    _, stderr = process.communicate(timeout=120)
+    assert process.returncode == code, stderr
+    return stderr
+
+
+def _argv(kit, name: str) -> list[str]:
+    """The stand-in's arguments, an argv prompt (`agy -p PROMPT`, which names the run's result path) left out."""
+    argv = json.loads((kit.control / f"argv-{name}.json").read_text())
+    return [token for index, token in enumerate(argv) if index == 0 or argv[index - 1] != "-p"]
+
+
+def _runs(kit) -> list[Path]:
+    return sorted(kit.ws.glob(".orchestrate/runs/*"), key=lambda run: json.loads(
+        (run / "run.json").read_text())["started_at"])
+
+
+def _record(run: Path) -> dict:
+    """What `--chat` must not change: the program and input digests of the run, each committed value and the parts of
+    its step's input digest, the attempt files but `messages/`, and each attempt's `prompt.txt`. A prompt names the
+    run's result path, so the prompt part of a step's input digest and the run id in `prompt.txt` differ between
+    any two runs and are left out."""
+    header = json.loads((run / "run.json").read_text())
+    memo = [json.loads(line) for line in (run / "memo.jsonl").read_text().splitlines()]
+    parts = {row["identity"]: {key: value for key, value in row["input_parts"].items() if key != "prompt"}
+             for row in memo if row["record"] == "started"}
+    files = sorted(str(path.relative_to(run)) for path in (run / "effects").rglob("*")
+                   if "messages" not in path.relative_to(run).parts)
+    return {"digests": (header["program_digest"], header["input_digest"]),
+            "commits": sorted((row["identity"], json.dumps(parts[row["identity"]], sort_keys=True),
+                               json.dumps(row["value"])) for row in memo if row["record"] == "committed"),
+            "files": files,
+            "prompts": sorted((path.parent.parent.name, path.read_bytes().replace(run.name.encode(), b"RUN"))
+                              for path in run.rglob("prompt.txt"))}
+
+
+def _messages(kit, name: str) -> Path:
+    return kit.attempt_dir(name) / "messages"
+
+
+def test_chat_launches_claude_calls_with_input_flags_and_the_prompt_as_the_first_input_line(kit):
+    kit.plan({name: "converse" for name in CLAUDE_CALLS})
+    _run(kit, *RUN, "--chat")
+
+    for name in CLAUDE_CALLS:
+        first = json.loads((kit.control / f"received-{name}.jsonl").read_text().splitlines()[0])
+        assert _argv(kit, name)[-3:] == INPUT_FLAGS
+        assert (first["message"]["content"].encode(), bool(first["uuid"])) == (
+            (kit.attempt_dir(name) / "prompt.txt").read_bytes(), True)
+        assert stat.S_IMODE(_messages(kit, name).stat().st_mode) == 0o700
+
+
+def test_chat_changes_no_argv_digest_value_attempt_file_or_prompt_of_a_run(kit):
+    _run(kit, *RUN)
+    plain = {name: _argv(kit, name) for name in ("item0", "item1", "item2", "serial")}
+    kit.plan({name: "converse" for name in CLAUDE_CALLS})
+    _run(kit, *RUN, "--chat")
+    chat = {name: _argv(kit, name) for name in ("item0", "item1", "item2", "serial")}
+
+    assert chat == {**plain, **{name: plain[name] + INPUT_FLAGS for name in CLAUDE_CALLS}}
+    without, with_chat = map(_record, _runs(kit))
+    assert without == with_chat
+
+
+def test_chat_launches_the_codex_and_agy_items_as_before(kit):
+    kit.plan({name: "converse" for name in CLAUDE_CALLS})
+    _run(kit, *RUN, "--chat")
+
+    assert [_messages(kit, name).exists() for name in ("item0", "item1", "item2")] == [True, False, False]
+    assert not any(flag in _argv(kit, name) for name in ("item1", "item2") for flag in INPUT_FLAGS[::2])
+
+
+def test_a_run_started_without_chat_resumes_with_it(kit):
+    kit.plan({"item0": "fail"})
+    stderr = _run(kit, *RUN, code=1)
+    assert not _messages(kit, "item0").exists()
+    kit.plan({name: "converse" for name in CLAUDE_CALLS})
+
+    _run(kit, *resume_args(stderr), "--chat")
+
+    assert (_messages(kit, "item0").is_dir(), _argv(kit, "item0")[-3:]) == (True, INPUT_FLAGS)
+
+
+def test_a_run_started_with_chat_resumes_without_it(kit):
+    kit.plan({"item0": "converse_exit_early", "serial": "converse"})
+    stderr = _run(kit, *RUN, "--chat", code=1)
+    assert _messages(kit, "item0").is_dir()
+    kit.plan({})
+
+    _run(kit, *resume_args(stderr))
+
+    assert (_messages(kit, "item0").exists(), INPUT_FLAGS[0] in _argv(kit, "item0")) == (False, False)
+
+
+@pytest.mark.parametrize(("mode", "code", "timeout"), [
+    ("converse", 0, None), ("converse_exit_early", 1, None), ("converse_block", 1, 2), ("converse_garbled", 0, None)])
+def test_closed_exists_after_commit_failure_timeout_and_an_unreadable_stream(tmp_path, mode, code, timeout):
+    kit = build_kit(tmp_path, ("claude",), timeout_sec=timeout)
+    kit.plan({"item0": mode, "serial": "converse"})
+    try:
+        _run(kit, *RUN, "--chat", code=code)
+        assert (_messages(kit, "item0") / "closed").is_file()
+    finally:
+        kit.release("item0")
+        kill_call_processes(kit)

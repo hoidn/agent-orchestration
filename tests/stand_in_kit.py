@@ -27,9 +27,9 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
   of input), `converse_exit_early` (exits 3 at its first input line, before any `result`).
 
-Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF (a `converse` launch: after its
-`system/init` line) and after starting its descendant, so `Kit.wait_started(name)` proves the
-call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
+Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
+stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
+`Kit.wait_started(name)` proves the call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
 (the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses); `kill_processes_under(workspace)` ends
 those a killed run left under any workspace (a command's workspace-relative locator too).
@@ -140,6 +140,7 @@ root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
+(kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
 release = kit / f"release-{name}"
 def wait_release(limit):
     deadline = time.monotonic() + limit

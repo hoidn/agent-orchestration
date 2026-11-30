@@ -438,12 +438,15 @@ class ProviderExecutor:
         provider_session_dir: Optional[str] = None,
         provider_session_identity: Optional[Tuple[int, int]] = None,
         fork_session: Optional[str] = None,
+        open_input: Optional[OpenInput] = None,
     ) -> Tuple[Optional[ProviderInvocation], Optional[Dict[str, Any]]]:
         """
         Prepare a provider invocation.
 
         `fork_session` launches the call as a fork of that session (`registry.fork_argv`); the caller has
-        judged it with `session_preflight` first.
+        judged it with `session_preflight` first. `open_input` launches a plain call by its open-input command
+        (`registry.plain_call(..., open_input=True)`) with its input kept open; the caller passes it only for a
+        plain call of a template that `opens_input`.
 
         Args:
             provider_name: Name of the provider to invoke
@@ -536,7 +539,7 @@ class ProviderExecutor:
                 "context": {"error": str(exc)},
             }
 
-        plain = self.registry.plain_call(provider_name)    # a built-in's metered twin (design M1)
+        plain = self.registry.plain_call(provider_name, open_input=open_input is not None)    # design M1, I1
         command_template = plain.command
         command_variant = "command"
         metadata_mode = plain.command_metadata_mode
@@ -726,6 +729,7 @@ class ProviderExecutor:
                 ),
                 inherited_fd_authority=attempt_authority,
                 env_unset=tuple(provider.env_unset),
+                open_input=open_input,
             )
         except (TypeError, ValueError) as exc:
             self._remove_prepared_omp_roots(empty_cwd, attempt_authority)
