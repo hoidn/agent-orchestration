@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Mapping, Optional
 
+from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
-from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
+from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
 from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
 from orchestrator.workflow.evaluated.views import readable_stream
@@ -121,7 +124,8 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     if kind == "agent_turn":
         return "agent_turn", commands
     if not live:
-        return "no_session_id", []
+        continued = _continue(workspace_root, run_root, payload) if kind == "provider" else None
+        return ("call_ended", [continued]) if continued else ("no_session_id", [])
     attempt = Path(run_root) / Path(payload["result_path"]).parent
     return _live_reason(payload.get("call", {}).get("provider"), attempt), commands
 
@@ -140,11 +144,16 @@ def _builtins() -> ProviderRegistry:
     return ProviderRegistry()
 
 
+def _template(name):
+    """The built-in template `name` names; None for another value or a template the registry does not know."""
+    return _builtins().get(name) if isinstance(name, str) else None
+
+
 def _live_reason(template_name, attempt: Path) -> Optional[str]:
     """A live plain call's reason, by its built-in template's CLI and input mode and its attempt's `messages/`."""
-    template = _builtins().get(template_name) if isinstance(template_name, str) else None
+    template = _template(template_name)
     cli = template.command[0] if template is not None else None
-    if cli not in ("claude", "codex", "agy"):
+    if cli not in INTERACTIVE_CONTINUE:
         return "no_open_input"
     if template.input_mode == InputMode.ARGV:
         return "prompt_in_argv"
@@ -155,3 +164,49 @@ def _live_reason(template_name, attempt: Path) -> Optional[str]:
     if not (attempt / "messages").is_dir():
         return "run_without_chat"
     return "input_closed" if (attempt / "messages" / "closed").exists() else None
+
+
+_STREAM_HEAD = 64 * 1024
+_APPENDS = "agy cannot fork: this continues the call's own conversation, and what you send is appended to it."
+
+
+def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optional[CommandModel]:
+    """A4: `cd <launch directory> && <command>`, the command from the CLI's row of `INTERACTIVE_CONTINUE`, with the
+    session id its codec reads from the whole lines of the first 64 KiB of the attempt's `stdout.txt` (a file the
+    agent can write), shown only when the id has its CLI's shape. None otherwise; `agy`'s carries a note."""
+    call = payload.get("call", {})
+    template = _template(call.get("provider"))
+    entry = INTERACTIVE_CONTINUE.get(template.command[0]) if template is not None else None
+    if entry is None:
+        return None
+    mode, shape, command = entry
+    stdout = _head(workspace_root, run_root, Path(payload["result_path"]).parent / "stdout.txt", _STREAM_HEAD)
+    session = _session_id(stdout, mode)
+    if session is None or re.fullmatch(shape, session) is None:
+        return None
+    cwd = Path(workspace_root) / call.get("workspace", ".")
+    argv = [session if word == "${SESSION_ID}" else word for word in command]
+    return CommandModel(cwd=cwd, argv=argv, shell_text=f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}",
+                        warnings=[_APPENDS] if command[0] == "agy" else [])
+
+
+def _head(workspace_root: Path, run_root: Path, relative: Path, limit: int) -> Optional[bytes]:
+    """At most `limit` bytes of a run file, when it resolves to a regular file under the run root; else None."""
+    try:
+        reference = FileReferenceResolver(workspace_root, run_root).run_ref(relative)
+        if reference.status != "ok":
+            return None
+        with reference.absolute_path.open("rb") as stream:
+            return stream.read(limit)
+    except (OSError, UnsafePathError):
+        return None
+
+
+def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
+    """The one session id the transport codec reads from the whole lines of `head`; None for none or several."""
+    if not head:
+        return None
+    codec = create_session_transport_accumulator(mode)
+    codec.feed(head[:head.rfind(b"\n") + 1])
+    snapshot = codec.snapshot()
+    return snapshot.session_ids[0] if snapshot.status == "unique" else None

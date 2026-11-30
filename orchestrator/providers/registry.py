@@ -29,6 +29,15 @@ _TRANSPORTS = {
     "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value),
     "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value),
 }
+# The interactive command that continues an ended plain call's conversation in an operator's own terminal (the
+# dashboard's Chat tab, design dashboard_chat A4), per CLI: the transport the session id is read from, the id's own
+# shape (a canonical UUID; `agy`'s ids by the fork design's D5), and the argv. `agy` cannot fork: it appends.
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+INTERACTIVE_CONTINUE = {
+    "claude": (_TRANSPORTS["claude"][2], _UUID, ("claude", "--resume", "${SESSION_ID}", "--fork-session")),
+    "codex": (_TRANSPORTS["codex"][2], _UUID, ("codex", "fork", "${SESSION_ID}")),
+    "agy": (_TRANSPORTS["agy"][2], r"[A-Za-z0-9][A-Za-z0-9_-]*", ("agy", "--conversation", "${SESSION_ID}")),
+}
 # Key and cloud-credential variables the `agy` binary reads; a built-in `agy` call never hands the parent's to it.
 AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE",
                  "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION")
