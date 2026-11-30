@@ -67,18 +67,48 @@ def _require_session_id(value: Any, form: "re.Pattern[str]", what: str) -> None:
         raise ProviderSessionRefusal("provider_session_id_invalid", f"session id {value!r} is not {what}")
 
 
-def _fork_source(cli: str, adapter: Any, session_id: str) -> Dict[str, Any]:
-    """The source session's evidence: located by the native-store adapter, then hashed; named by its home only."""
-    found = adapter.locate(session_id)
+@dataclass(frozen=True)
+class _ForkSource:
+    """A located source session: its CLI, the home searched and the file (never shown: a refusal names the home)."""
+
+    cli: str
+    session_id: str
+    home: Path
+    path: Path
+
+    def unreadable(self, exc: OSError) -> ProviderSessionRefusal:
+        return ProviderSessionRefusal("provider_session_not_found", f"{self.cli} session {self.session_id} under "
+                                      f"{self.home} cannot be read ({exc.strerror or type(exc).__name__})")
+
+    def evidence(self) -> Dict[str, Any]:
+        """The file's size and SHA-256, read once at launch (design D4)."""
+        try:
+            with open(self.path, "rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                size = stream.tell()
+        except OSError as exc:
+            raise self.unreadable(exc) from None
+        return {"cli": self.cli, "session_id": self.session_id, "home": str(self.home), "size": size,
+                "sha256": "sha256:" + digest}
+
+
+def _locate_source(cli: str, adapter: Any, session_id: str) -> _ForkSource:
+    """Locate the source with the native-store adapter and check it opens; nothing is read."""
+    try:
+        found = adapter.locate(session_id)
+    except OSError as exc:
+        raise _ForkSource(cli, session_id, adapter.home, adapter.home).unreadable(exc) from None
     if found.ambiguous:
         raise ProviderSessionRefusal("provider_session_ambiguous",
                                      f"{cli} session {session_id} matches more than one file under {adapter.home}")
     if found.path is None:
         raise ProviderSessionRefusal("provider_session_not_found", f"no {cli} session {session_id} under {adapter.home}")
-    with open(found.path, "rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        size = stream.tell()
-    return {"cli": cli, "session_id": session_id, "home": str(adapter.home), "size": size, "sha256": "sha256:" + digest}
+    source = _ForkSource(cli, session_id, adapter.home, found.path)
+    try:
+        open(found.path, "rb").close()
+    except OSError as exc:
+        raise source.unreadable(exc) from None
+    return source
 
 
 ProviderExecutionClassification = Literal[
@@ -943,12 +973,12 @@ class ProviderExecutor:
         return value
 
     def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
-                          continue_session: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                          continue_session: Optional[str] = None) -> Optional[_ForkSource]:
         """Judge a call from an existing session before `started` (provider_call_fork_session design D5).
 
-        Resolves the template as `prepare_invocation` does. Returns a fork's source evidence (CLI, id, the home
-        searched, the source file's size and SHA-256, never its path), None otherwise; raises
-        ProviderSessionRefusal. Reads the native store (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` or the default homes).
+        Resolves the template as `prepare_invocation` does. Returns a fork's located source (it opens; nothing is
+        read), None otherwise; raises ProviderSessionRefusal. Reads the native store (`CLAUDE_CONFIG_DIR` /
+        `CODEX_HOME` or the default homes).
         """
         from .native_store import native_store_adapter
 
@@ -963,7 +993,12 @@ class ProviderExecutor:
             return None
         adapter = native_store_adapter(fork_store(template))
         _require_session_id(fork_session, _SESSION_UUID, "a canonical session UUID")
-        return _fork_source(template.command[0], adapter, fork_session)
+        return _locate_source(template.command[0], adapter, fork_session)
+
+    def session_source(self, provider_name: str, fork_session: str) -> Dict[str, Any]:
+        """At launch: locate the fork's source again and record its size and SHA-256 (CLI, id, home; no path).
+        A source that vanished or became unreadable since the preflight raises its ProviderSessionRefusal."""
+        return self.session_preflight(provider_name, fork_session=fork_session).evidence()
 
     def prepare_interactive_invocation(
         self,

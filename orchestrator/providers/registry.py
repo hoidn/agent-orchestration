@@ -42,6 +42,8 @@ _CODEX_FORK_FLAGS = frozenset({"--strict-config", "--dangerously-bypass-approval
 _CODEX_FORK_VALUED = frozenset({"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
                                 "-m", "--model", "--thread-source", "--cyber-access-program", "--output-schema",
                                 "-o", "--output-last-message"})
+# Claude options that already name a session; a fork appends its own `--resume ID --fork-session`.
+_CLAUDE_SESSION_FLAGS = frozenset({"-r", "--resume", "-c", "--continue", "--session-id"})
 
 
 class ProviderSessionRefusal(ValueError):
@@ -63,6 +65,9 @@ def fork_store(template: ProviderTemplate) -> str:
         raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude` and `codex exec` can")
     if cli == "codex":
         _check_codex_fork_options(template)
+    named = next((token for token in template.command if token.partition("=")[0] in _CLAUDE_SESSION_FLAGS), None)
+    if cli == "claude" and named is not None:
+        raise _fork_unsupported(template, f"already names a session ({named.partition('=')[0]!r}); a fork adds its own")
     return _FORKS[cli]
 
 
@@ -74,9 +79,11 @@ def _check_codex_fork_options(template: ProviderTemplate) -> None:
         option, _, inline = token.partition("=")
         if option in _CODEX_FORK_VALUED:
             value = inline if inline else next(tokens, "")
-            if option in {"-c", "--config"} and value.lstrip("'\"").startswith("sandbox"):
-                raise _fork_unsupported(template, f"configures a sandbox ({value!r}), which is not verified to "
-                                        "apply to `codex exec fork` (codex-cli 0.172.0)")
+            key = value.partition("=")[0].strip("'\" ")
+            if option in {"-c", "--config"} and (key.startswith("sandbox") or key == "profile"
+                                                 or key.startswith("profiles.")):
+                raise _fork_unsupported(template, f"configures a sandbox or a profile ({value!r}), which is not "
+                                        "verified to apply to `codex exec fork` (codex-cli 0.172.0)")
         elif token not in _CODEX_FORK_FLAGS:
             raise _fork_unsupported(template, f"passes {token!r}, which `codex exec fork` does not take "
                                     "(codex-cli 0.172.0)")

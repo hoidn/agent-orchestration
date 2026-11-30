@@ -254,7 +254,7 @@ def _refuse_never_repeat_suffix(authority, chosen: JournalEntry, suffix: list[Jo
         error = MemoError("invalidate_must_not_repeat_committed",
                           f"the steps from this one on include a committed step that must not be repeated: "
                           f"{', '.join(steps)}")
-        error.steps = steps
+        error.steps, error.identity = steps, chosen.data["identity"]
         raise error
 
 

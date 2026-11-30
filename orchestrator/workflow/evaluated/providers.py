@@ -318,7 +318,7 @@ def launch_provider(
     stdout, stderr, invocation = b"", b"", None
     try:
         if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
-            source = executor.session_preflight(node["provider"], fork_session=resolved.policy["fork_session"])
+            source = executor.session_source(node["provider"], resolved.policy["fork_session"])
             attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
                                  exclusive=True)
         invocation, error = _prepare_provider_invocation(

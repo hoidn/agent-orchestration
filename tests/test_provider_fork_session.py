@@ -341,10 +341,16 @@ def test_prepared_argv_holds_the_fork_fragment(tmp_path, name):
     ("codex_ro", ["codex", "exec", "-s", "read-only", "--json"], "-s"),
     ("codex_box", ["codex", "exec", "-c", 'sandbox_mode="read-only"', "--json"], "sandbox_mode"),
     ("codex_resume", ["codex", "exec", "resume", "--json"], "resume"),
+    ("codex_profile", ["codex", "exec", "-c", "profile=locked", "--json"], "profile"),
+    ("codex_profiles", ["codex", "exec", "--config=profiles.x.sandbox_mode=read-only"], "profiles.x"),
+    *((f"claude_{flag}", ["claude", "-p", flag, CODEX_ID], flag)
+      for flag in ("-r", "--resume", "-c", "--continue", "--session-id")),
+    ("claude_resume_inline", ["claude", "-p", f"--resume={CODEX_ID}"], "--resume"),
 ])
 def test_template_that_cannot_fork_is_refused_naming_it(tmp_path, name, command, named):
     """4. `agy` and `gemini` cannot fork; a workflow Codex template with an option `codex exec fork` does not take,
-    or that asks for a sandbox through `-c` (not verified for a fork), is refused naming it."""
+    or that asks for a sandbox or a profile through `-c` (not verified for a fork), is refused naming it; so is a
+    Claude template that already names a session to resume or continue."""
     registry = ProviderRegistry()
     if command is not None:
         registry.register(ProviderTemplate(name=name, command=command, defaults={}, input_mode=InputMode.STDIN))
@@ -509,6 +515,36 @@ def test_invalidate_of_an_earlier_step_is_refused(tmp_path):
         2, "invalidate_must_not_repeat_committed", True, 0, 1), refused.stderr
 
 
+def printed_commands(stderr: str) -> list[list[str]]:
+    """The `orchestrator` commands recovery lines print, in order, as argv after `-m orchestrator`."""
+    import shlex
+
+    words = (shlex.split(line) for line in stderr.splitlines() if line.startswith("    ") and " -m orchestrator " in line)
+    return [argv[argv.index("orchestrator") + 1:] for argv in words]
+
+
+def test_refused_invalidate_prints_the_way_to_run_both_steps_again(tmp_path):
+    """8 (g) The refusal's printed commands, run in order, then `resume`: both steps run again, one more append."""
+    root = workspace(tmp_path / "w", TWO, "agy_metered")
+    assert run(root, AGY_ID).returncode == 0
+    refused = cli(root, "invalidate", run_root(root).name, _committed(root)[0])
+    for argv in printed_commands(refused.stderr):
+        if argv[0] == "invalidate":
+            assert cli(root, *argv).returncode == 0, refused.stderr
+    assert (_refused_resume(root).returncode, len(requests(root)), appends(root)) == (0, 4, 2), refused.stderr
+
+
+def test_edited_prompt_behind_an_append_offers_no_refused_invalidate(tmp_path):
+    """An edit of the prompt asset of a step committed before an append: no plan can be accepted, and the only
+    `invalidate` offered is of the append itself (an `invalidate` of the earlier step would be refused)."""
+    root = workspace(tmp_path / "w", TWO, "agy_metered")
+    assert run(root, AGY_ID).returncode == 0
+    (root / "prompt.md").write_text("Answer differently.\n", encoding="utf-8")
+    refused = _refused_resume(root)
+    offered = [argv[-1] for argv in printed_commands(refused.stderr) if argv[0] == "invalidate"]
+    assert (refused.returncode, offered) == (2, [_committed(root)[1]]), refused.stderr
+
+
 ROUNDS = HEAD + '''  (defworkflow run ((message String) (session String)) -> Int
     (let* ((items (list/map-effect ((item (list "a" "b"))) :max 2
              (provider-result providers.review :prompt prompts.base :inputs (item) :continue-session session
@@ -605,6 +641,31 @@ def test_missing_source_then_seeded_resume_completes(tmp_path, homes):
     seed_claude(homes[0])
     resumed = _refused_resume(root)
     assert (resumed.returncode, len(requests(root))) == (0, 1), resumed.stderr
+
+
+def test_unreadable_source_is_refused_naming_the_home_only(tmp_path, homes):
+    """9. A source file that cannot be read is refused before `started`, naming the home, never the file."""
+    source = seed_claude(homes[0])
+    source.chmod(0)
+    root = workspace(tmp_path / "w", FORK, "claude_metered")
+    try:
+        done = run(root, CLAUDE_ID)
+    finally:
+        source.chmod(0o600)
+    assert (done.returncode, first_code(done), records(root), str(homes[0]) in done.stderr,
+            ".jsonl" in done.stderr) == (1, "provider_session_not_found", [], True, False), done.stderr
+
+
+def test_source_gone_at_launch_is_refused_with_the_preflight_code(tmp_path, homes):
+    """7 of the review: the preflight locates; the launch reads the source, so a source that vanished in between is
+    refused with the same code, naming the home only."""
+    source = seed_claude(homes[0])
+    executor = ProviderExecutor(tmp_path, ProviderRegistry())
+    executor.session_preflight("claude_metered", fork_session=CLAUDE_ID)
+    source.unlink()
+    with pytest.raises(ProviderSessionRefusal) as refused:
+        executor.session_source("claude_metered", CLAUDE_ID)
+    assert (refused.value.code, ".jsonl" in str(refused.value)) == ("provider_session_not_found", False)
 
 
 def test_committed_fork_is_reused_without_its_source(tmp_path, homes):
