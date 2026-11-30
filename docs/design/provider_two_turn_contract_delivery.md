@@ -1,62 +1,67 @@
 # Two-Turn Contract Delivery
 
-**What this page is.** The design for delivering a provider call's output contract in a second
-turn of the call's own session, by a second non-interactive launch that resumes the session the
-first launch created. The first turn carries the task; the second carries only the contract (the
-result file, its fields, the output positions); correction turns resume the same session again.
-It works with the templates the owner's workflows bind (`codex_unrestricted_workspace`,
-`claude_unrestricted_workspace`, `agy`), with no interactive terminal.
+**What this page is.** The design for giving a provider call its output contract in a second turn
+of the call's own session. The first launch carries the task and nothing else. A second,
+non-interactive launch resumes the session the first one created and carries the contract (the
+result file, its shape, the output positions). If the result does not validate, one more launch
+resumes the session with the validator's message and the contract again. It works with the
+templates the owner's one-file workflows bind (`codex_unrestricted_workspace`,
+`claude_unrestricted_workspace`, `agy`) and needs no interactive terminal.
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("feature request for us
-to be able to use it", about the second turn for the reaction to the output contract). Not
-implemented; the [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work and
-its probe tranche. Not copy-safe guidance. Until it lands, `provider-result` refuses
-`:delivery :two-turn` (`provider_phased_delivery_policy_invalid`); a call gets its contract in the
-same turn as its task (composed delivery), or in a second turn only through
-[phased delivery](workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration), which
-needs the built-in interactive `codex` template.
+to be able to use it", about the "second turn for reaction to the output contract"). Not reviewed,
+not implemented. The [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work,
+the probe tranche and the questions that are the owner's to answer. Not copy-safe guidance. Until
+it lands, `provider-result` refuses `:delivery :two-turn` (`provider_phased_delivery_policy_invalid`)
+and a call gets its contract in the same turn as its task (composed delivery). A second turn exists
+today only as [phased delivery](workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration),
+which needs the built-in interactive `codex` template.
 
 **What it owns and what it consumes.** It owns the `:two-turn` delivery value, its capability rule,
-the turn sequence inside one provider attempt and its records. It consumes unchanged: the evaluated
-prompt cut (`assemble_provider_prompt_with_cut`, `CanonicalPromptCut`), the phased task frame,
-the ordinary provider result validation (`provider_result` in `workflow/evaluated/providers.py`),
-the executor's session commands and its session-identity check, the usage reader, and the memo,
-at-least-once recovery and resume of [evaluated execution](workflow_lisp_evaluated_execution.md).
-It builds on the [calls from an existing session](provider_call_fork_session.md) branch, which
-merges first. It changes nothing in phased delivery, Agent Sessions or the interactive adapter.
+the launch sequence inside one provider attempt, and how that attempt is timed, metered and
+recorded. It consumes unchanged: the canonical prompt cut (`assemble_provider_prompt_with_cut`,
+`CanonicalPromptCut`), the ordinary result validation (`provider_result` in
+`workflow/evaluated/providers.py`), the executor's session commands and session-identity check,
+the usage readers, and the memo, at-least-once recovery and `resume` of
+[evaluated execution](workflow_lisp_evaluated_execution.md). It builds on the
+[calls from an existing session](provider_call_fork_session.md) branch, which merges first. It
+changes nothing in phased delivery, Agent Sessions or the interactive adapter, and imports nothing
+from them.
 
-## The Question And The Answer
+## What The Owner Asked, And What This Gives
 
-The coordinator's hypothesis: phased delivery needs an interactive client because it queues the
-contract turn into a live client, while the three CLIs can continue a session non-interactively,
-so the second turn can be a second launch that resumes the first launch's session.
+The owner asked for the second turn that reacts to the output contract, usable in workflows bound
+to the three unrestricted templates. This design gives exactly that, per call, plus one correction
+turn in the same session when the result does not validate.
 
-It holds, read against the code and the installed CLIs (Claude Code `2.1.332`, `codex-cli 0.172.0`,
-`agy 1.5.20`, help only):
+- **It is not phased delivery on more templates.** Phased delivery queues the contract into a live
+  client, takes the candidate through an in-session submit door and commits on a proof of that
+  client's natural exit. All of that needs a live client; none of it is needed to send a second
+  turn. Here the second turn is a second launch.
+- **What the author gets.** The task turn holds the author's prompt and no contract text, so a long
+  task is worked without the result file in view. A result that fails validation (a wrong path, a
+  missing field) is corrected in the session that did the work, where a composed call fails and
+  pays for the task again. The fork branch's first Codex probe failed in just this way: the model
+  wrote its result to a path one character short.
+- **What it costs.** One more launch per call, which re-reads the conversation (mostly as cache
+  reads), and a task turn that does not know the result's shape. A prompt whose work depends on
+  that shape should say what the result means, as the owner's prompts already do ("Your result is
+  whether you accept, and that path"), or stay composed.
 
-- Phased delivery is built around one live client. Admission requires
-  `interactive_terminal_turn_queue.v1`; the coordinator starts the client in a private tmux server,
-  queues the contract turn into it, takes the candidate through the in-session
-  `orchestrator provider-materialization-submit` door, and commits only after a natural zero-exit
-  proof of that client. Only the built-in `codex` template declares the capability
-  (`codex_provider(..., interactive_session=True)` in `providers/registry.py`). None of the
-  coordinator, the submit endpoint, the tmux reservation or the commit proof is usable without a
-  live client.
-- Non-interactive resume exists for all three CLIs and the runtime already drives it:
-  `ProviderSessionSupport` holds `fresh_command` and `resume_command` (with `${SESSION_ID}`) on
-  `codex`, `codex_gpt55`, `claude_unrestricted_workspace`, `agy` and their `_metered` variants; the
-  executor runs them for `ProviderSessionRequest(FRESH|RESUME)`, reads the session id from the
-  transport (Claude `system/init`, Codex `thread.started`, agy `conversation_id`), and on a resume
-  fails the call if stdout names another session. Agent turns use exactly this. A live smoke
-  showed it on Codex (`codex-cli 0.162.1`, PQ-1a) and Claude; the fork branch's probe P3 showed an
-  agy append by `--conversation` naming the same conversation and recalling the earlier turn.
-- One gap: `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace` have no
-  `session_support`. The plan adds it (D2).
+## What Exists Today
 
-What is reused from phased delivery is the part that does not depend on a live client: the byte
-cut `T1 || T2 == C`, the task frame, the materialization count, the single deadline and the
-separation of canonical and delivered bytes. The transport, the submit door, the candidate
-freeze and the commit proof are not used; a two-turn call is an ordinary `provider` effect.
+Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Code `2.1.332`,
+`codex-cli 0.172.0`, `agy 1.5.20`); no call reached a model.
+
+| Fact | Where |
+| --- | --- |
+| Phased delivery requires `interactive_terminal_turn_queue.v1`; only the built-in `codex` template declares it. Its coordinator, endpoint, ledger and terminal adapter are about 12,000 lines built for one client | `providers/registry.py` (`codex_provider(..., interactive_session=True)`), `workflow/provider_phased_delivery/`, `providers/interactive_terminal.py` |
+| Non-interactive resume is already driven by the runtime: `ProviderSessionSupport` holds a `fresh_command` and a `resume_command` with `${SESSION_ID}` on `codex`, `codex_gpt55`, `claude_unrestricted_workspace`, `agy` and their `_metered` twins. For `ProviderSessionRequest(FRESH or RESUME)` the executor runs them in their own process group, returns the session id it read from the stream, and on a resume fails the call if the stream names another session | `providers/executor.py` (`prepare_invocation`, `_expected_session_id`), `providers/session_transport*.py` |
+| `launch_provider` already takes a `session_request`; agent turns launch through it | `workflow/evaluated/providers.py`, `agent_turns.py` |
+| The cut `T1 \|\| T2 == C` is computed for every provider node, whatever its prompt form; `resolve_provider_input` keeps it only for a phased node | `workflow/evaluated/prompts.py`, `providers.py` |
+| Resume was run against real CLIs for Claude and Codex (Agent Sessions smokes on Claude Code `2.1.300` and `codex-cli 0.162.1`: a second turn returned a secret only the first was given) and for an agy append (`--conversation`, the fork branch's probe P3: the same conversation named, the earlier turn recalled). None of them ran on the versions installed now | the reports and ledgers of those plans |
+| Gap: `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace` have no `session_support` | `providers/registry.py` |
+| Gap: the spend cap judges a `provider` node by its template's plain transport (`command_metadata_mode`), so it would refuse a two-turn call on a plain template as unmetered although its launches are metered | `workflow/evaluated/spend_cap.py` (`_unmeterable`) |
 
 ## Decisions
 
@@ -71,195 +76,252 @@ freeze and the commit proof are not used; a two-turn call is an ordinary `provid
 
 `providers.json` is unchanged (`{"providers.fable": "claude_unrestricted_workspace", ...}`).
 
-- The rules of `:delivery :phased` apply, through the same checks: the prompt is a fragment
-  application in place with a nonempty generated contract suffix; `:timeout-sec` is a positive
-  `Int` literal; `:materialization-attempts` is a literal in `1..3`, default `2`, and counts
-  contract turns. Refusals reuse `provider_phased_delivery_policy_invalid` and its reasons, with
-  the message naming `:two-turn`.
-- Refused as for phased: on an agent turn; with `:capture-context` or `:session-artifact`. Refused
-  with `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`, beside
-  the fork branch's phased refusal).
-- Admitted where phased is not: inside a parallel map and its helpers. Each item is its own attempt
-  with its own session.
-- Closed program: class `provider`, policy `delivery: "two-turn"` and
-  `materialization_attempts`, both literals. The independent checker admits `delivery` on a
-  `provider` node as `composed` or `two-turn`, requires the attempts literal and the positive
-  timeout literal with `two-turn`, and refuses attempts otherwise. A program without the keyword
-  builds the same closed program and digests as before.
+- **Admitted wherever a composed call is.** Any prompt form (a fragment application in place, a
+  prompt extern with `:inputs` and `:returns`, a `Prompt[T]` parameter), any `:timeout-sec` form or
+  none, inside a parallel map. The phased restrictions (prompt in place, literal timeout, no
+  parallel worker) come from the live client and from a deadline read before inputs resolve;
+  neither exists here, so none is copied.
+- **Once per role, not once per call.** Because a `Prompt[T]` parameter is admitted, the author's
+  own role procedure carries the keyword, and each role is bound once with `bind-proc` as in the
+  [roles recipe](../lisp_workflow_drafting_guide.md#roles-bind-a-provider-once):
 
-Rejected: `:delivery :phased` choosing its transport from the bound template. The template is
-operational configuration, not effect identity, so one source would run under two different crash
-and proof contracts depending on `providers.json`; and the built-in `codex` template has both
-capabilities.
+  ```lisp
+  (defproc ask2 :forall (T)
+      ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
+  ```
+
+  `std/ask` is unchanged: its `ask` stays composed, and no second library procedure is added until
+  a use asks for one.
+- **Refused at compile time.** On an agent turn (`agent_turn_option_unsupported`, the existing
+  code); with `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`,
+  beside the fork branch's phased refusal); with `:materialization-attempts`, which stays a phased
+  keyword (the existing refusal). The number of contract turns is fixed (D3).
+- **Closed program.** Class `provider`, policy `delivery: "two-turn"` as a literal. The independent
+  checker admits `composed` or `two-turn` on a `provider` node and refuses `two-turn` beside
+  `fork_session` or `continue_session` and on `provider_phased`. A program without the keyword
+  builds the same closed program and digests as before.
+- **Identity.** The `policy` part of the input digest already hashes `delivery`, so a two-turn call
+  and its composed twin are different effects, and no new input part is needed. Adding the keyword
+  to a call of a run in progress is a source edit like any other (`resume` prints a plan and the
+  command that accepts it).
+
+Rejected surfaces:
+
+- **`:delivery :phased` choosing its transport from the bound template.** A phased call is its own
+  effect class with its own crash and proof contract, chosen at compile time; whether a template
+  has an interactive client is registry data read at run time. One source would run under two
+  contracts depending on `providers.json`, and the built-in `codex` template has both capabilities.
+- **A property of the binding** (`<name>_two_turn` twins in `providers.json`, as `_metered` is).
+  Delivery changes the bytes the model is given and adds a correction turn; metering changes
+  neither. It belongs where the call is written, and twins would multiply with `_metered`.
+- **A workflow-wide default in the module header.** A new language surface with its own rules for
+  agent turns, session operands and imported procedures. It is additive later and is an
+  [owner question](../plans/2026-11-29-two-turn-contract-delivery-plan.md#owner-questions).
 
 ### D2. Capability: resumable session support, checked before `started`
 
 A template can deliver in two turns when its `session_support` has a `fresh_command`, a
-`resume_command` with exactly one `${SESSION_ID}`, and a `metadata_mode` among
-`claude_stream_json_stdout`, `codex_exec_jsonl_stdout` and `agy_stream_json_stdout` (the codecs that
-bind a session id and check it on resume). This is the existing explicit declaration Agent Sessions
-use; no new field. It is never inferred from the provider name, from `interactive_session_support`
-or from the plain command.
+`resume_command`, and a `metadata_mode` among `claude_stream_json_stdout`,
+`codex_exec_jsonl_stdout` and `agy_stream_json_stdout` (the codecs that read a session id and check
+it on resume). This is the declaration Agent Sessions already use; no new field. It is never
+inferred from the provider's name, from `interactive_session_support` or from the plain command.
 
-- Checked in `runtime.prepare_effect` next to the fork branch's session preflight, through the
+- Checked in `runtime.prepare_effect` beside the fork branch's session preflight, through the
   executor's own template lookup, before `started`: a template without it is refused
   `provider_two_turn_unsupported`, naming the template. No memo row, no launch, no fallback to one
-  turn. OMP templates (`omp_json_stdout`, parent-materialized results) and plain `claude*`,
-  `gemini` are refused.
-- Built-in templates that pass: `claude_unrestricted_workspace`, `agy`, `codex`, `codex_gpt55`, their
-  `_metered` variants; after the plan's task T3 also `codex_unrestricted_workspace` and
-  `codex_gpt55_unrestricted_workspace`, which gain `session_support` with their own flags:
-  fresh `codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
-  --model ${model} --config model_reasoning_effort=${reasoning_effort}`, resume the same with
-  `resume ${SESSION_ID}` after `exec` (every flag is in `codex exec resume --help`).
-- A workflow template declares it with `session_support` in its definition, as for agent turns.
-- The launch uses the session commands, which carry each CLI's stream output, so a two-turn call on
-  a plain template is metered (D6).
+  turn. OMP templates, plain `claude*` and `gemini` are refused.
+- Built-ins that pass today: `claude_unrestricted_workspace`, `agy`, `codex`, `codex_gpt55` and
+  their `_metered` twins.
+- `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace` gain `session_support`
+  built from their own flags: fresh `codex exec --json --dangerously-bypass-approvals-and-sandbox
+  --skip-git-repo-check --model ${model} --config model_reasoning_effort=${reasoning_effort}`;
+  resume the same after `codex exec resume ${SESSION_ID} -`. Every flag is in `codex exec resume
+  --help`, and `-` is the prompt argument that help promises reads stdin. The existing `codex` and
+  `codex_gpt55` session commands are not touched: they are part of agent-session pins. No agent is
+  pinned to the two unrestricted templates today (an agent on them is refused), so no pin moves;
+  the change also lets agent turns use them.
+- A workflow template declares the capability with `session_support` in its definition, as for
+  agent turns.
+- The launches use the session commands, which print each CLI's stream, so a two-turn call is
+  metered on a plain template too (D6).
 
-### D3. The turn sequence, inside one attempt
+### D3. The launch sequence, inside one attempt
 
-`resolve_provider_input` returns the cut for a `two-turn` node as it does for phased, rendered with
-the current file rendering (`file/2`); `C` is byte-identical to what composed delivery would send.
+`resolve_provider_input` returns the cut for a two-turn node, rendered with the current file
+rendering (`file/2`). `C` is byte-identical to what the composed twin would send.
 
-| Turn | Launch | Bytes delivered | After it exits |
+| Launch | Command | Bytes delivered | After it ends |
 | --- | --- | --- | --- |
-| 1, task | `fresh_command` (`ProviderSessionRequest(FRESH)`) | `F_task || T1` (the phased task frame, unchanged) | Exit 0 and a session id `S` from the transport, or the attempt fails; no contract turn is launched |
-| 2, contract | `resume_command` with `S` (`RESUME`) | `F_contract || T2` | `provider_result(...)` validates the result file and output positions |
-| 3, 4, correction | `resume_command` with `S` | `F_retry(diagnostics) || T2`, never `T1` | Same validation; at most `materialization_attempts` contract turns in all |
+| 1, task | `fresh_command` (`ProviderSessionRequest(FRESH)`) | `T1`: the task as the author wrote it, with its inputs and dependencies | Exit 0 and one session id `S` from the stream, or the attempt fails and no contract launch is made |
+| 2, contract | `resume_command` with `S` (`RESUME`) | `T2`: the contract suffix, exactly as composed delivery would append it | `provider_result(...)` validates the result file and the output positions |
+| 3, correction | `resume_command` with `S` | `R \|\| T2`, never `T1` | The same validation; a failure fails the attempt |
 
-- `F_contract` and `F_retry` are the phased materialization frames without `submit_command` and
-  without submit keys, under their own schema id `provider_resumed_turn_frame.v1`
-  (`provider_phased_delivery/frames.py` gains that variant). `F_retry` carries the failed
-  validation as phased diagnostic rows (code, reason, canonical value), built by the phased
-  bindings' existing `_validation_diagnostic`.
-- A valid contract turn ends the sequence and the attempt returns its result path as an ordinary
-  provider attempt does; the runtime validates and commits as for any provider call. An invalid
-  last contract turn fails the attempt with the validator's code (`provider_result_missing`,
-  `provider_result_invalid`); a plain `resume` retries with a new attempt.
-- A turn that exits nonzero, times out or names another session fails the attempt with the
-  executor's existing codes, and no later turn is launched.
-- Every turn runs in the same working directory with the same environment
-  (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` included), so the result path does not change. agy writes into
-  the conversation's first workspace when resumed elsewhere (fork-branch probe P3); one cwd avoids it.
+- **No protocol frame.** The first two launches deliver `T1` and `T2` and nothing else, so what the
+  model receives over the call is `C`, split at the cut. The phased frames are JSON headers that
+  tell a live client which phase it is in and how to submit; without a live client they have no
+  function, and they would put protocol text in front of the author's prompt.
+- **`R`** is one line saying the result did not pass, then the diagnostic the operator would see
+  (the validator's code and message), bounded in length. Its wording is the runtime's and is not an
+  input: it depends on the failure, and no test asserts it.
+- **Two contract turns at most**: the contract, then one correction. A valid result ends the
+  sequence and the attempt returns its result path as an ordinary attempt does; the runtime
+  validates again and commits as for any provider call. A result still invalid after the correction
+  fails the attempt with the validator's code (`provider_result_missing`, `provider_result_invalid`).
+- A launch that exits nonzero, times out or names another session fails the attempt with the
+  executor's existing codes. So does a launch that exits 0 while its stream ends in an error marker
+  (`is_error`, which the executor returns as session metadata and agent turns already check); it
+  fails as `provider_exit_nonzero`. No later launch is made.
+- Every launch runs in the same working directory with the same environment
+  (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` included), so the result path does not move. An agy append
+  launched from another directory wrote into the conversation's first workspace (fork branch,
+  probe P3); one directory per attempt avoids it.
+- Every checked provider node has a result contract, so `T2` is never empty.
 
-### D4. Today's promises, and what each becomes
+### D4. The guarantees, with separate processes
 
-| Phased promise | With separate processes |
+| Guarantee | How it holds |
 | --- | --- |
-| One checked effect | One ordinary `provider` effect; one memo commit |
-| One attempt | One attempt ordinal and directory, one session, 2 to 4 processes |
-| The task offered once | Once per attempt: only turn 1 carries `T1`; a rerun attempt offers it again, as phased does |
-| Bounded submissions | `materialization_attempts` counts contract turns; each turn's exit is its submission |
-| One shared deadline | `deadline = t0 + timeout_sec`, `t0` taken before turn 1; each turn's process timeout is the remaining whole seconds; a turn with less than one second left is not launched (`provider_timeout`) |
-| Canonical bytes against delivery bytes | `prompt.txt` holds `C`; the `prompt` input part is its digest; a new `turn_protocol` part binds `provider_resumed_turn_frame.v1`; delivered turns are outcome evidence in `turns.json` (D6) |
-| Natural shutdown of the client | Each process exits 0 under the ordinary executor; there is no client to close, no tmux server, no submit endpoint |
-| Candidate absence, freeze, restore | Not used: validation after each contract turn, with the ordinary rule for files that existed before the call |
-| Kill and resume | Ordinary at-least-once recovery (D5) |
-| Metering | Each turn's usage read from its own stdout and merged into one `usage.json` (D6) |
-| Parallel workers refused | Admitted |
+| One checked effect | An ordinary `provider` effect: one `started` row, one attempt directory, one memo commit |
+| One attempt | One ordinal and one session; two or three processes, one after another |
+| The task offered once | Only launch 1 carries `T1`. A new attempt offers it again, as a composed or phased rerun does |
+| Bounded submissions | At most two contract turns, so at most three launches |
+| One deadline | With a timeout: `deadline = t0 + timeout_sec`, `t0` taken before launch 1; each launch's process timeout is the remaining whole seconds, and a launch is not started with less than one second left (`provider_timeout`). Without a timeout no launch has one, as for a composed call |
+| The call's own session | Launches 2 and 3 resume the id launch 1 printed, and the executor fails a launch whose stream names another |
+| Processes end with their launch | Session launches run in their own process group, which the executor ends on a timeout |
+| Honest metering | Every launch is read from its own stream and merged into the attempt's one `usage.json` (D6); whether a resumed launch reports its own usage is measured by the probe before anything is claimed |
+| Spend cap | Checked once, before `started`, as for every call; later launches are not gated (D6) |
+| No double effect | Inside an attempt, only the bounded correction repeats the contract turn. Across attempts the ordinary at-least-once rule applies (D5) |
+| Parallel maps | Admitted: each item is its own attempt with its own session |
 
-### D5. Crash, resume and re-sending the contract
+Not carried over from phased delivery, because there is no client to prove anything about:
+candidate absence, freeze and restore; the submit door; the natural-exit proof.
 
-A two-turn attempt is an ordinary provider attempt, so the existing at-least-once rule decides:
+### D5. Crash, kill and `resume`
+
+A two-turn attempt is an ordinary provider attempt, so the existing rule decides. In every row the
+composed twin, interrupted at the same moment, does the same.
 
 | Interrupted | On `resume` |
 | --- | --- |
-| Before or during turn 1 | `provider_attempt_interrupted_rerun`; next ordinal; fresh session; task offered again |
-| Between turns (turn 1 complete) | The same. The task is paid again; attempt 1's session stays in the provider's home, unused |
-| During a contract turn | The same. Workspace output positions written by the old attempt stay; the new attempt's turns overwrite them, and a stale file can pass validation if the new turn leaves it untouched, as for a rerun composed call today |
-| After a valid contract turn, before the memo commit | The same (at-least-once) |
+| Before or during the task launch | `effect_rerun`; next ordinal; fresh session; the task again |
+| Between launches (the task done) | The same. The task is paid again and runs over the workspace as attempt 1 left it |
+| During a contract launch | The same |
+| After a valid contract launch, before the commit | The same (at-least-once) |
 | After the commit | Memo reuse; no launch |
 
-**The run's session can be found again.** `stdout.txt` grows while each turn runs and its first
-lines name the session (Claude `system/init`, Codex `thread.started`, every agy line); `turns.json`
-records it once turn 1 has exited. Slice 1 uses it as evidence only.
+**Rerunning the whole call is the right first answer.**
 
-**Re-sending the contract turn to the same session after a crash is not done in slice 1.** The
-session is the run's own, so the fork branch's never-repeat rule (which protects the owner's
-conversation) does not apply, and the contract turn's effect is idempotent (write the same files).
-What a re-send would have to prove after a crash:
+- It adds no new hazard. A composed call killed in its last seconds, or one whose result is
+  invalid, already runs its task again over files it edited. Two-turn removes the second case (the
+  correction turn) and leaves the first.
+- The exposed window is short: the gap between launches and the contract launch, seconds against a
+  task of minutes.
+- When the run is killed between launches no process of the attempt exists, and nothing sends the
+  contract later: the loop died with the run. When it is killed during a launch, that child can
+  outlive it today, as any provider child can; the
+  [run operator visibility](run_operator_visibility.md#processes-and-interruption) design's P1 and
+  P2 close that for every call, and every launch here carries the attempt's result locator, so P2's
+  scan covers them unchanged.
 
-- No turn of the old attempt still runs. Every turn carries the attempt's
-  `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, so the existing environment scan (`run_process_alive`) and the
-  [run operator visibility](run_operator_visibility.md) design's P2, once it lands, find a surviving
-  turn of any CLI. Without that proof two writers share one session: Claude accepted overlapping
-  appends in the PQ-1a probe, Codex excludes a second active writer, agy is unknown.
-- The session's last turn completed. A native-store head check exists for Claude and Codex, none
-  for agy.
-- How many contract turns were used. `turns.json`, written before each launch, gives this.
+**Re-sending only the contract to the recorded session is a later slice.** It would save the task's
+cost in that window and nothing else, and it is a new recovery path. It needs, per CLI: a durable
+record that the task launch finished in session `S` (slice 1 writes none; the stream in
+`stdout.txt` is evidence, not resume authority); the same input digest as the interrupted attempt;
+proof that no launch of the old attempt still runs (P2); and a check that the session's last turn
+ended, which exists for Claude and Codex and not for agy. The session is the run's own, so the fork
+branch's never-repeat rule does not apply.
 
-A later slice could resume the contract turn for Claude and Codex with those checks; agy would stay
-at a full rerun. It saves the task turn's cost on a crash and nothing else.
+### D6. Records, metering and the spend cap
 
-### D6. Records and metering
+The attempt directory keeps what every provider attempt keeps, and no new file:
 
-The attempt directory keeps what every provider attempt keeps, with the turns in sequence:
-
-- `prompt.txt`: `C`, the canonical composition (the bytes composed delivery would send).
-- `stdout.txt`, `stderr.txt`, `activity.txt`: opened once for the attempt; each turn appends, so the
-  dashboard and `report` read one stream as for any call. The streams are closed once with the
-  concatenated stdout of all turns, which `AttemptStream.close` reconciles unchanged.
-- `turns.json`, rewritten atomically before and after each launch: the session id, and per turn its
-  phase, the delivered-turn projection from `frames.py` (byte counts and SHA-256 of frame, slice
-  and turn), exit status and usage status. Content-free; not an input part and not resume authority.
-- `usage.json`: each turn's `usage_from_stdout` merged (rows concatenated; `unknown` if any turn's
-  is; `complete` only if all are; the reported cost summed when every turn reports one). The usage
-  readers count one `usage.json` per attempt, unchanged. Every contract turn re-reads the
-  conversation, mostly as cache reads.
-- The spend cap is checked once per call, before turn 1, as for every call: a two-turn call can
-  overshoot it by its later turns. agy's Gemini models stay unpriced, so a capped run refuses them.
+- `prompt.txt`: `C`, which is also the bytes of the first two launches in order.
+- `stdout.txt`, `stderr.txt`, `activity.txt`: opened once; each launch appends, so the dashboard
+  and `report` read one stream as for any call. `stdout.txt` is the raw stream of every launch in
+  order and names the session.
+- `usage.json`: the merge of the launches. Each launch's stdout is read by `usage_from_stdout` on
+  its own bytes (the readers take the last `result` or `turn.completed` line, so the concatenation
+  cannot be read as one call). The merge holds the rows of every launch that reported, in order;
+  `complete` only when every launch reported complete usage; `reported_cost_usd` their sum when
+  every launch gives one; `unknown` only when no launch reported.
+- **The merge rule is per CLI, and the probe selects it.** Summing is right only if a resumed
+  launch reports its own usage and not the session's total. That is not established for any of the
+  three CLIs. The fork branch's Codex probe printed input 8,240, output 407, cache read 49,408 for
+  a seed call and 16,683 / 654 / 80,640 for a fork of it, which is consistent with a
+  `turn.completed.usage` that is cumulative over the thread and does not settle it. The default is
+  `sum`; a CLI the probe shows to be cumulative gets `last` (the last reporting launch is the
+  attempt's usage). A wrong `sum` over-counts, the safe direction under a cap. The same question
+  applies to resumed agent turns and, for Codex, to forks; the probe's answer is reported to their
+  owners.
+- **Spend cap.** For a two-turn node the cap's meterability check reads the session transport, as
+  it does for agent turns, so a plain session template is not refused as unmetered. The cap is
+  checked once, before `started`. It is not checked between launches: refusing the contract launch
+  would throw away a task already paid for and make the rerun pay for it again, and the later
+  launches are the small part of the call. A capped run can overshoot by one call, as today. An
+  attempt cut off before it wrote `usage.json` is unmetered under a cap, as today. agy's Gemini
+  models stay unpriced, so a capped run refuses them.
 
 ## Rejected Alternatives
 
-- **Interactive transports for Claude and agy** (tmux key driving, the submit door, natural
-  shutdown proof per CLI): the phased coordinator, endpoint and adapter recovery are about 12,000
-  lines built for one client; two more clients would need their own key grammar and live
-  qualification. Nothing the owner asked for needs a live client.
-- **One process with streaming input.** Claude and agy take `--input-format stream-json` (a turn per
-  stdin line); Codex has no such mode, and the executor writes the prompt and closes stdin. It would
-  not change crash recovery: the process dies with the orchestrator either way.
-- **Two agent turns written by the author.** Every agent turn needs its own typed result and
-  commit, there is no correction loop, and agy has no native-store adapter, so no agent turns.
-- **Pinning the Claude session id before launch** (`--session-id <uuid>`): it would let a crashed
-  attempt find its session without reading stdout, which slice 1 does not need, and Codex and agy
-  have no equivalent.
+- **Interactive transports for Claude and agy** (terminal key driving, the submit door, a
+  natural-exit proof per CLI). The phased machinery is about 12,000 lines for one client; two more
+  clients would need their own key grammar and live qualification. Nothing the owner asked for
+  needs a live client.
+- **Reusing the phased frames** (as an earlier draft of this design did, with a new schema id and
+  the submit keys removed). See D3: protocol text with no function here, and a dependency of the
+  ordinary provider path on the phased package.
+- **One process with streaming input.** Claude and agy take `--input-format stream-json`; Codex has
+  no such mode, so two mechanisms would be needed, and the process still dies with the run.
+- **Two agent turns written by the author.** Each turn needs its own typed result and commit, there
+  is no correction, and agy has no native-store adapter and so no agent turns.
+- **A per-attempt turn record** (`turns.json`). Nothing in slice 1 reads it; the probe and an
+  operator read `stdout.txt`. The slice that re-sends the contract adds the record it needs.
+- **A per-call number of contract turns.** `:materialization-attempts` can be admitted here later
+  without moving any existing identity; no use asks for it yet.
+- **Pinning the Claude session id before launch** (`--session-id <uuid>`). Codex and agy have no
+  equivalent, and slice 1 does not need to find a session without its stream.
 
 ## What This Makes Harder Later
 
-- A provider attempt can now hold several processes. A later per-process feature (a stall signal,
-  interrupt handling from the [run operator visibility](run_operator_visibility.md) design) has to
-  cover each turn; its live-process check (P2) needs nothing, since every turn carries the
-  attempt's result locator.
-- Two delivery values share `:materialization-attempts` and the phased error code; separating their
-  diagnostics later changes codes authors may already match on.
-- The capability rests on each CLI's session field in its stream and on its resume flag spelling;
-  a CLI that renames them breaks two-turn delivery for its templates (it fails closed, at the
-  identity check). Codex resume is relied on to read the prompt from stdin without `-` (probed).
-- Adding `session_support` to the two unrestricted Codex templates also makes them usable for agent
-  turns, which refused them before.
-- Re-sending the contract after a crash (D5) needs a head check per CLI, which agy lacks;
-  `turns.json` already keeps the session id and the counts, so the record format need not change.
+- A provider attempt can hold several processes. A later per-process feature (a stall signal, an
+  interrupt) has to cover each launch.
+- Two keywords, `:phased` and `:two-turn`, name one idea an author has. If phased delivery is later
+  retired or given this transport, one keyword goes and source migrates.
+- Re-sending the contract after a crash needs a durable record this slice does not write. Adding it
+  is additive, but attempts made before it can only rerun.
+- The capability rests on each CLI's resume flag and on the session field of its stream, and the
+  merge rule on how each CLI version reports a resumed launch's usage. A rename fails closed at the
+  identity check; a change in usage reporting does not fail and needs the probe repeated.
+- Session support on the two unrestricted Codex templates also opens agent turns on them.
+- A header default (D1) would have to decide what it does for calls this design refuses.
 
 ## Out Of Scope
 
-Re-sending the contract turn after a crash; agent turns delivered in two turns; a prompt passed
-through a `Prompt[T]` parameter or a `std/ask` role (in place only, as for phased); combining with
-`:fork-session` or `:continue-session`; showing the turns in `report` or the dashboard; a spend-cap
-check between turns; OMP templates; the typed Python frontend; interactive transports.
+Re-sending the contract after a crash; agent turns delivered in two turns; combining with
+`:fork-session` or `:continue-session`; a workflow-wide default; a change to `std/ask`; a per-call
+number of contract turns; the launches shown separately in `report` or the dashboard; a spend-cap
+check between launches; OMP templates and plain templates without session support; the typed
+Python frontend; interactive transports; any claim about result quality.
 
 ## Spec Impact
 
 In the change that lands the code: [Providers](../../specs/providers.md) (a section beside the
-phased one: capability, turn sequence, frames, records, metering, crash rule), the delivery keyword
-of [frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy),
-the [drafting guide](../lisp_workflow_drafting_guide.md) (a recipe next to phased delivery), a
-[capability matrix](../capability_status_matrix.md) row with the probed CLI versions, and a
-[versioning](../../specs/versioning.md) entry under "Source admitted without a new target".
+phased one: capability, launch sequence, deadline, records, the merge rule, the crash rule; a
+quick-reference row; the two Codex templates' session commands), [CLI](../../specs/cli.md) (the
+`provider_two_turn_unsupported` row and the spend cap's meterability rule), the delivery keyword of
+[frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy),
+the [drafting guide](../lisp_workflow_drafting_guide.md) (a recipe beside phased delivery, with the
+role procedure), a [capability matrix](../capability_status_matrix.md) row with the probed CLI
+versions, and a [versioning](../../specs/versioning.md) entry under "Source admitted without a new
+target".
 
 ## Evidence Required Before Promotion
 
-The plan's tests with stand-in CLIs (both sides of every refusal, the turn sequence per CLI,
-corrections, the deadline, kills between and during turns, committed reuse, a parallel map), an
-`orchestrator run` smoke of a one-file workflow, and the probe tranche: one two-turn run per CLI
-showing the same session on every turn, the contract turn's result committed from context, and both
-turns metered. Until the probe passes, the capability matrix row says "not run against the real CLIs".
+The plan's tests with stand-in CLIs (both sides of every refusal, the launch sequence and its bytes
+per CLI, the correction, the deadline, kills between and during launches, committed reuse, a
+parallel map, a role procedure, the capped run, the merge), an `orchestrator run` smoke of a
+one-file workflow, and the [probe tranche](../plans/2026-11-29-two-turn-contract-delivery-plan.md#probe-tranche):
+one run per CLI showing the same session on every launch, the result committed from context the
+contract turn did not restate, and the merge rule each CLI needs. Until the probe passes, the
+capability matrix row says "not run against the real CLIs; metering unverified".
