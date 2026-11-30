@@ -34,6 +34,7 @@ from .navigation import (
     completion_for_document,
     definition_at_lsp_position,
     hover_at_lsp_position,
+    references_at_lsp_position,
     semantic_tokens_for_document,
     symbols_for_document,
 )
@@ -451,6 +452,28 @@ class WorkflowLispLanguageServer(LanguageServer):
         return types.Hover(
             contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=value), range=token_range
         )
+
+    def references(self, params: types.ReferenceParams) -> list[types.Location] | None:
+        """The navigation index read backwards: the links sharing the definition under the cursor."""
+
+        uri = params.text_document.uri
+        navigation = self._current_navigation(uri)
+        if navigation is None:
+            return None
+        snapshot, index = navigation
+        texts = dict(snapshot.accepted_text_by_path)
+        spans = references_at_lsp_position(
+            index,
+            source_path=_file_uri_path(uri),
+            line=params.position.line,
+            character=params.position.character,
+            accepted_text_by_path=texts,
+            include_declaration=params.context.include_declaration,
+        )
+        if spans is None:
+            return None
+        locations = [_location_for_span(span, accepted_text_by_path=texts) for span in spans]
+        return None if None in locations else locations
 
     def document_symbols(
         self,
@@ -1026,6 +1049,10 @@ def create_server(
     @server.feature(types.TEXT_DOCUMENT_HOVER)
     def hover(params: types.HoverParams) -> types.Hover | None:
         return server.hover(params)
+
+    @server.feature(types.TEXT_DOCUMENT_REFERENCES)
+    def references(params: types.ReferenceParams) -> list[types.Location] | None:
+        return server.references(params)
 
     @server.feature(types.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
     def document_symbol(

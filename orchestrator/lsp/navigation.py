@@ -169,7 +169,8 @@ class NavigationIndex:
     `call_results` maps a specialization's generated name to the result and effects line of the calls
     naming it; `expression_types` maps an original identifier to its `name: Type` lines (a form head:
     its form's too; a binding name: its uses' type). `semantic_tokens_by_path` holds the coloured names
-    of each file, prompts included, in source order.
+    of each file, prompts included, in source order. `own_names` maps a definition span to the span of
+    the name it declares (a binder: itself), for find-references and hover at a definition's own name.
     """
 
     definition_links: tuple[DefinitionLink, ...]
@@ -183,6 +184,7 @@ class NavigationIndex:
     call_results: tuple[tuple[str, str], ...] = ()
     expression_types: tuple[tuple[SourceSpan, tuple[str, ...]], ...] = ()
     semantic_tokens_by_path: tuple[tuple[Path, tuple[SemanticToken, ...]], ...] = ()
+    own_names: tuple[tuple[SourceSpan, SourceSpan], ...] = ()
 
 
 def project_form_completion_rows(
@@ -464,8 +466,31 @@ def build_navigation_index(
         semantic_tokens_by_path=_semantic_tokens_by_path(
             compile_result, prompt_tokens, normalized_symbols,
             tuple(definition_links.values()), hover_views["hover_targets"]),
+        own_names=_own_names(compile_result, normalized_symbols),
         **hover_views,
     )
+
+
+def _own_names(
+    compile_result: LinkedStage3CompileResult,
+    symbols: tuple[tuple[Path, tuple[NavigationSymbol, ...]], ...],
+) -> tuple[tuple[SourceSpan, SourceSpan], ...]:
+    """Each definition span with its name's: a symbol's selection, a `defprompt` or module name, a binder itself."""
+
+    syntax = _original_syntax_by_span(compile_result)
+    names = {symbol.definition_span: symbol.selection_span for _, rows in symbols for symbol in rows}
+    for module_name, source in compile_result.graph.modules_by_name.items():
+        compiled = compile_result.compiled_results_by_name.get(module_name)
+        directive = source.syntax_module.module_directive
+        if compiled is None:
+            continue
+        if directive is not None:
+            names[compiled.module.span] = directive.name_span
+        names.update((declaration.span, name.span) for declaration, name in _prompt_names(compiled.prompt_catalog, syntax))
+    owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
+                   for owner in _authored_owners(compiled))
+    names.update((span, span) for span in _binder_kinds(owners, syntax))
+    return tuple(names.items())
 
 
 def _call_results(typed_procedures: Mapping[str, TypedProcedureDef]) -> tuple[tuple[str, str], ...]:
@@ -654,14 +679,9 @@ def hover_at_lsp_position(
     """
 
     path = Path(source_path).resolve(strict=False)
-    text = accepted_text_by_path.get(path)
-    if not isinstance(text, str):
+    at = _cursor(path, line, character, accepted_text_by_path)
+    if at is None:
         return None
-
-    def at(span: SourceSpan) -> bool:
-        return Path(span.start.path).resolve(strict=False) == path and lsp_position_in_source_span(
-            span, line=line, character=character, accepted_text=text)
-
     types = dict(index.expression_types)
     subject = _link_subject(index, at) or _own_name_subject(index, path, at) or _typed_subject(index, types, at)
     if subject is None:
@@ -681,10 +701,33 @@ def hover_at_lsp_position(
 _HoverSubject = tuple["HoverTarget | None", "str | None", SourceSpan, SourceSpan]
 
 
+def _cursor(
+    path: Path, line: int, character: int, accepted_text_by_path: Mapping[Path, str]
+) -> Callable[[SourceSpan], bool] | None:
+    """Whether a span of the accepted text of `path` holds the cursor; `None` without that text."""
+
+    text = accepted_text_by_path.get(path)
+    if not isinstance(text, str):
+        return None
+
+    def at(span: SourceSpan) -> bool:
+        return Path(span.start.path).resolve(strict=False) == path and lsp_position_in_source_span(
+            span, line=line, character=character, accepted_text=text)
+
+    return at
+
+
+def _link_at(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> DefinitionLink | None:
+    """The innermost link under the cursor: a field segment inside a dotted name wins over the whole name."""
+
+    return max((link for link in index.definition_links if at(link.reference_span)),
+               key=lambda link: link.reference_span.start.offset, default=None)
+
+
 def _link_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
     """The definition link under the cursor: its target decides the answer; a binding shows its line."""
 
-    link = next((link for link in index.definition_links if at(link.reference_span)), None)
+    link = _link_at(index, at)
     if link is None:
         return None
     target = dict(index.hover_targets).get(link.definition_span)
@@ -1126,16 +1169,18 @@ def _named_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, nam
 
 
 def _prompt_definition_tokens(catalog: object, syntax: Mapping[SourceSpan, object]) -> tuple[PromptToken, ...]:
-    if not isinstance(catalog, PromptCatalog):
-        return ()
-    tokens = []
-    for definition in catalog.definitions_by_name.values():
+    return tuple(PromptToken(name.span, "prompt", True) for _, name in _prompt_names(catalog, syntax))
+
+
+def _prompt_names(catalog: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[object, SyntaxIdentifier]]:
+    """Each unexpanded `defprompt` declaration of a catalog with the identifier naming it."""
+
+    for definition in catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ():
         declaration = definition.declaration
         form = syntax.get(declaration.span)
         name = _identifier_at(form, 1, declaration.name)
         if not declaration.expansion_stack and _identifier_at(form, 0, "defprompt") and name is not None:
-            tokens.append(PromptToken(name.span, "prompt", True))
-    return tuple(tokens)
+            yield declaration, name
 
 
 def _prompt_reference_token(
@@ -1541,24 +1586,36 @@ def definition_at_lsp_position(
 ) -> SourceSpan | None:
     """Return a target only for a cursor inside an exact reference span."""
 
-    path = Path(source_path).resolve(strict=False)
-    accepted_text = accepted_text_by_path.get(path)
-    if not isinstance(accepted_text, str):
+    at = _cursor(Path(source_path).resolve(strict=False), line, character, accepted_text_by_path)
+    link = None if at is None else _link_at(index, at)
+    return None if link is None else link.definition_span
+
+
+def references_at_lsp_position(
+    index: NavigationIndex,
+    *,
+    source_path: str | Path,
+    line: int,
+    character: int,
+    accepted_text_by_path: Mapping[Path, str],
+    include_declaration: bool,
+) -> tuple[SourceSpan, ...] | None:
+    """Every reference span of the definition under the cursor, in file and source order.
+
+    The definition is the target of the link under the cursor, or the one whose own name it is; with
+    `include_declaration` its name comes first. Links are matched by definition span, never by name.
+    """
+
+    at = _cursor(Path(source_path).resolve(strict=False), line, character, accepted_text_by_path)
+    if at is None:
         return None
-    for link in index.definition_links:
-        reference_path = Path(
-            link.reference_span.start.path
-        ).resolve(strict=False)
-        if reference_path != path:
-            continue
-        if lsp_position_in_source_span(
-            link.reference_span,
-            line=line,
-            character=character,
-            accepted_text=accepted_text,
-        ):
-            return link.definition_span
-    return None
+    link = _link_at(index, at)
+    definition = link.definition_span if link is not None else next(
+        (definition for definition, name in index.own_names if at(name)), None)
+    if definition is None:
+        return None
+    uses = tuple(link.reference_span for link in index.definition_links if link.definition_span == definition)
+    return (dict(index.own_names).get(definition, definition), *uses) if include_declaration else uses
 
 
 def symbols_for_document(
@@ -2158,5 +2215,6 @@ __all__ = [
     "hover_at_lsp_position",
     "lsp_position_in_source_span",
     "project_form_completion_rows",
+    "references_at_lsp_position",
     "symbols_for_document",
 ]
