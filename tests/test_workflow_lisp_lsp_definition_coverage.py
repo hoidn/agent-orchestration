@@ -18,6 +18,7 @@ from tests.test_workflow_lisp_lsp_stdio import _initialize_request, _LspProcess
 COVERAGE_ROOT = PROMPT_ROOT.parent / "lsp_definition_coverage"
 GD_ENTRY = "lsp_gd/entry.orc"
 GD_TYPES = "lsp_gd/types.orc"
+GD_TWINS = "lsp_gd/twins.orc"
 PROMPT_ENTRY = "lsp_prompt_tokens/entry.orc"
 PROMPT_LIB = "lsp_prompt_tokens/lib.orc"
 
@@ -78,8 +79,11 @@ COVERAGE_CASES = {
     # a `record` written as a field value of another constructor has no typechecker row: not covered
     "record-keyword-in-a-field-value": ((GD_ENTRY, 23, 45), None),
     "field-declaration": ((GD_ENTRY, 7, 19), None),
-    # the typechecker types a `match` binder as the whole union: its field keeps the binder's answer
-    "field-of-a-match-binder-unchanged": ((GD_ENTRY, 19, 34), (GD_ENTRY, 19, 13)),
+    # a part after a dot with no field link answers nothing (the root keeps its binder): the typechecker
+    # types a `match` binder as the whole union, and a `loop/recur` `:state` record is generated
+    "field-of-a-match-binder": ((GD_ENTRY, 19, 34), None),
+    "root-of-a-match-binder-field": ((GD_ENTRY, 19, 29), (GD_ENTRY, 19, 13)),
+    "field-of-a-loop-state": ((GD_ENTRY, 38, 31), None),
     # argument keywords: `bind-proc` and a workflow `call`; a built-in form's keyword answers nothing
     "bind-proc-keyword": ((GD_ENTRY, 51, 44), (GD_ENTRY, 47, 19)),
     "workflow-call-keyword": ((GD_ENTRY, 55, 14), (GD_ENTRY, 25, 21)),
@@ -92,6 +96,15 @@ COVERAGE_CASES = {
     "enum-name-before-a-member": ((GD_ENTRY, 60, 12), None),
     "variant-field-keyword": ((GD_ENTRY, 23, 26), None),
     "member-declaration": ((GD_ENTRY, 57, 21), None),
+    # names written alike in two definitions keep their own targets (lsp_gd/twins.orc)
+    "field-of-the-local-record": ((GD_TWINS, 14, 24), (GD_TWINS, 8, 18)),
+    "field-of-the-imported-record": ((GD_TWINS, 14, 34), (GD_TYPES, 6, 18)),
+    "record-keyword-of-the-local-record": ((GD_TWINS, 17, 17), (GD_TWINS, 8, 18)),
+    "record-keyword-of-the-imported-record": ((GD_TWINS, 20, 17), (GD_TYPES, 6, 18)),
+    "variant-of-the-local-union": ((GD_TWINS, 24, 8), (GD_TWINS, 9, 19)),
+    "variant-of-the-imported-union": ((GD_TWINS, 29, 8), (GD_TYPES, 9, 4)),
+    "enum-value-named-like-a-variant": ((GD_TWINS, 33, 19), (GD_TWINS, 10, 17)),
+    "member-of-an-imported-enum": ((GD_TWINS, 36, 17), (GD_TYPES, 7, 16)),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }

@@ -159,13 +159,13 @@ renamed definition) and the old answer would then be wrong.
 | `(proc-ref name)`'s name | the `defproc` |
 | a prompt application's head: in `:prompt`, a `request-input` question, passed to a role or a `Prompt[T]` parameter; local, `:only`, alias-qualified or canonical spelling | the `defprompt` form |
 | a type name written as a type: parameters, `->` results, prompt slot types, record and union fields, `record` and `variant` forms, `List[T]` and other type arguments | the `defrecord`, `defunion`, `defenum` or `defpath` form, when the type holds exactly one such definition (`List[Change]` goes to `Change`; `Map[A B]` with two answers `null`) |
-| a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; in `plan.steps` the root `plan` goes to `plan` (a field after the dot: the field row). Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
+| a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; in `plan.steps` only the root `plan` goes to `plan` (a part after the dot: the field row, or nothing). Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
 | the module path in `(import M …)` | the top of `M`'s file |
 | a name in `:only (…)` or in `(export …)` | the exported procedure, workflow, prompt or type |
 | a field: a part after a dot (`steps` in `plan.steps`, each part of `a.b.c`), a keyword of `(record Plan :steps …)` | the field in its `defrecord`, when the compiler typed what comes before it (the root, the constructor) as an authored record |
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
-| a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER` | the member in its `defunion` or `defenum` |
+| a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
 
 Everything else answers `null`: a provider or prompt extern
 (`providers.claude`, `prompts.review`: bound in the extern files, no source),
@@ -174,12 +174,12 @@ form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
 kind (`:text`), a variant's field keyword (`:note` in `(variant U DONE :note
 …)`), the enum name of `Enum.MEMBER`, a name inside a macro's arguments or a
 macro's expansion, a name at its own binding or definition, and anything the
-compiler generated. A field after a dot answers what its root answers when the
-compiler typed the part before it as no authored record: a `match` binder (the
+compiler generated. A part after a dot answers `null` too when the compiler
+typed the part before it as no authored record: a `match` binder (the
 compiler types `done` in `done.note` as the whole union), a `loop/recur`
 `:state` record, and a record written as another constructor's field value
 (`:text note.text` inside a `variant`), which the compiler types without
-keeping a type for it.
+keeping a type for it. Its root still goes to the binder.
 
 The procedure, workflow, `proc-ref` and in-place prompt rows are exact: a
 failed or conflicting original-syntax/compiler-catalog join fails the whole
@@ -198,7 +198,8 @@ above links, or on a definition's own name: a `defproc`, `defworkflow`,
 name, a field, slot, variant or enum value where it is declared, or a binder.
 The answer is every name the table links to that same definition, in file and
 source order, with the definition's own name first when the request includes
-the declaration (Neovim's does). Names are matched by the definition the
+the declaration (Neovim's does); a use under a dotted name is its root's
+range (`plan` of `plan.steps`). Names are matched by the definition the
 compiler gave them, never by spelling: a shadowed local lists only its own
 uses, and a name the table does not link (inside a macro's arguments, a
 `let-proc` capture) is not listed. The uses come from the compile of the open
@@ -225,9 +226,10 @@ characters is itself cut there and ends in `…`.
 | the name in its own `defprompt`, an `:only` or `export` prompt | what a prompt reference shows |
 | a use of a parameter or local name | its type (`task: String`) and the line that binds it |
 | the root of a dotted access (`plan` in `plan.steps`) | `plan.steps: List[String]` and `plan: Plan`, and the line that binds `plan` |
+| a part after a dot with no field (`note` in `done.note` of a `match` binder) | the access's types only (`done.note: Note`, `done: Outcome`) |
 | a field where go-to-definition answers, or where it is declared | `Plan.steps: List[String]` (the type as the `defrecord` writes it) and the field's line |
 | a fill keyword, or a slot where it is declared | the slot's name, kind and type as written (`steps :value List[String]`) and its line |
-| a `bind-proc` or `call` keyword | the line that binds the parameter, which writes its type |
+| a `bind-proc` or `call` keyword | the parameter's type (`task: String`, when its uses in the callee have one type) and the line that binds it |
 | a variant or enum member where go-to-definition answers, or where it is declared | `**member** Outcome.DONE` and the member's line with its fields |
 | a binding name | its type, when all its uses have the same one, and its line |
 | the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]` |

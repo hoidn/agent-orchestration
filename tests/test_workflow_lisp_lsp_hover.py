@@ -34,6 +34,7 @@ HOVER_ROOT = PROMPT_ROOT.parent / "lsp_hover"
 ENTRY = "lsp_prompt_tokens/entry.orc"
 GD_ENTRY = "lsp_gd/entry.orc"
 GD_TYPES = "lsp_gd/types.orc"
+GD_TWINS = "lsp_gd/twins.orc"
 
 ASK = (
     "procedure (who: Provider, model: String, effort: String, timeout: Int, prompt: Prompt[T]) -> T "
@@ -184,6 +185,7 @@ PROMPT_CASES = {
     "fill-keyword": ((ENTRY, 23, 74), ((23, 74, 23, 82), MESSAGE_SLOT)),
     "slot-declaration": ((ENTRY, 9, 32), ((9, 32, 9, 39), MESSAGE_SLOT)),
     "bind-proc-keyword-into-the-stdlib": (
+        # `who` is used in `std/ask` only as a `provider-result` operand, which has no type row: no type line
         (ENTRY, 22, 47), ((22, 47, 22, 51), _hover("**binding** `who` · `std/ask.orc:8`", ("lisp", "((who Provider)"))),
     ),
     # imports
@@ -319,7 +321,8 @@ COVERAGE_CASES = {
     ),
     "workflow-call-keyword": (
         (GD_ENTRY, 55, 14),
-        ((55, 14, 55, 19), _hover("**binding** `task` · `lsp_gd/entry.orc:26`", ("lisp", "(defworkflow run ((task String)) -> Plan"))),
+        ((55, 14, 55, 19), _typed(("task: String",), _hover(
+            "**binding** `task` · `lsp_gd/entry.orc:26`", ("lisp", "(defworkflow run ((task String)) -> Plan")))),
     ),
     # variant and enum members, and a member's own name
     "match-pattern-variant": ((GD_ENTRY, 19, 8), ((19, 8, 19, 12), DONE_MEMBER)),
@@ -328,6 +331,47 @@ COVERAGE_CASES = {
     "enum-member": (
         (GD_ENTRY, 60, 17),
         ((60, 17, 60, 21), _hover("**member** `Pace.FAST` · `lsp_gd/entry.orc:58`", ("lisp", "(defenum Pace SLOW FAST)"))),
+    ),
+    "bind-proc-keyword": (
+        (GD_ENTRY, 51, 44),
+        ((51, 44, 51, 51), _typed(("prefix: String",), _hover(
+            "**binding** `prefix` · `lsp_gd/entry.orc:48`", ("lisp", "(defproc label ((prefix String) (note Note)) -> String")))),
+    ),
+    # a part after a dot with no field link shows the access's types, not the root's binding
+    "field-of-a-match-binder": (
+        (GD_ENTRY, 19, 34), ((19, 29, 19, 38), _types("done.note: lsp_gd/types::Note", "done: lsp_gd/types::Outcome")),
+    ),
+    # names written alike in two definitions keep their own targets
+    "field-of-the-local-record": (
+        (GD_TWINS, 14, 24),
+        ((14, 24, 14, 28), _typed(("Memo.text: String",), _hover(
+            "**field** `Memo.text` · `lsp_gd/twins.orc:9`", ("lisp", "(defrecord Memo (text String))")))),
+    ),
+    "field-of-the-imported-record": (
+        (GD_TWINS, 14, 34),
+        ((14, 34, 14, 38), _typed(("Note.text: String",), _hover(
+            "**field** `Note.text` · `lsp_gd/types.orc:7`", ("lisp", "(defrecord Note (text String))")))),
+    ),
+    "variant-of-the-local-union": (
+        (GD_TWINS, 24, 8),
+        ((24, 8, 24, 12), _hover(
+            "**member** `Result.DONE` · `lsp_gd/twins.orc:10`",
+            ("lisp", "(defunion Result (DONE (memo Memo)) (LATER (why String)))"))),
+    ),
+    "variant-of-the-imported-union": ((GD_TWINS, 29, 8), ((29, 8, 29, 12), DONE_MEMBER)),
+    "enum-value-named-like-a-variant": (
+        (GD_TWINS, 33, 19),
+        ((33, 19, 33, 23), _hover("**member** `Stage.DONE` · `lsp_gd/twins.orc:11`", ("lisp", "(defenum Stage DONE OPEN)"))),
+    ),
+    "member-of-an-imported-enum": (
+        (GD_TWINS, 36, 17),
+        ((36, 17, 36, 21), _hover("**member** `Mood.CALM` · `lsp_gd/types.orc:8`", ("lisp", "(defenum Mood CALM ANGRY)"))),
+    ),
+    "defpath-name": (
+        (GD_TWINS, 11, 11),
+        ((11, 11, 11, 16), _hover(
+            "**path** `Notes` · `lsp_gd/twins.orc:12`",
+            ("lisp", '(defpath Notes :kind relpath :under "notes" :must-exist true)'))),
     ),
     "defmodule-name": ((GD_ENTRY, 3, 13), ((3, 13, 3, 25), "**module** `lsp_gd/entry` · `lsp_gd/entry.orc:1`")),
 }
@@ -516,7 +560,7 @@ TYPE_CASES = {
     ),
     "dotted-access-and-its-root": (
         (GD_ENTRY, 12, 18),
-        ((12, 18, 12, 28), _typed(("plan.steps: List[Note]", "plan: Plan"), _hover(
+        ((12, 18, 12, 22), _typed(("plan.steps: List[Note]", "plan: Plan"), _hover(
             "**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String")))),
     ),
     "form-head": ((GD_ENTRY, 13, 19), ((13, 19, 13, 30), _types("(list/length …): Int"))),
@@ -551,7 +595,7 @@ TYPE_CASES = {
     # a loop-state record's name is generated: `state` gets no type, its field does
     "generated-type-not-shown": (
         (GD_ENTRY, 38, 25),
-        ((38, 25, 38, 32), _typed(("state.i: Int",), _hover(
+        ((38, 25, 38, 30), _typed(("state.i: Int",), _hover(
             "**binding** `state` · `lsp_gd/entry.orc:39`",
             ("lisp", "(fn (state) (if (> state.i 1) (done state.i) (continue (loop-state :like state :i (+ state.i 1)))))))")))),
     ),

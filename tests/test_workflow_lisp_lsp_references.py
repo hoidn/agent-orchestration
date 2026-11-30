@@ -6,19 +6,24 @@ character)` starts of the returned locations, in order, or `None` for a `null` a
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
+from orchestrator.lsp.navigation import references_at_lsp_position
 from tests.test_workflow_lisp_lsp_definition_coverage import (
     COVERAGE_ROOT,
     GD_ENTRY,
+    GD_TWINS,
     GD_TYPES,
     PROMPT_ENTRY,
     PROMPT_LIB,
     PROMPT_ROOT,
     _Workspace,
 )
+from tests.test_workflow_lisp_lsp_hover import HOVER_ROOT
+from tests.test_workflow_lisp_lsp_semantic_tokens import _compile, _index_of
 
 
 # (document, cursor line, cursor character, includeDeclaration) -> expected starts or None
@@ -84,9 +89,33 @@ PROMPT_CASES = {
 }
 
 
+# (document, cursor line, cursor character) -> whole ranges (document, start line, start, end line, end), with
+# the declaration: a binder used under a dotted name is referenced by the root's range; names written alike in two
+# definitions keep their own references
+RANGE_CASES = {
+    "parameter-used-under-a-dotted-name": (
+        (GD_ENTRY, 11, 24), [(GD_ENTRY, 11, 24, 11, 28), (GD_ENTRY, 12, 18, 12, 22)],
+    ),
+    "match-binder-used-under-a-dotted-name": (
+        (GD_ENTRY, 19, 13), [(GD_ENTRY, 19, 13, 19, 17), (GD_ENTRY, 19, 29, 19, 33)],
+    ),
+    "field-of-the-local-record": (
+        (GD_TWINS, 8, 19), [(GD_TWINS, 8, 19, 8, 23), (GD_TWINS, 14, 24, 14, 28), (GD_TWINS, 17, 17, 17, 22)],
+    ),
+    "field-of-the-imported-record": (
+        (GD_TWINS, 14, 34),
+        [(GD_TYPES, 6, 19, 6, 23), (GD_TWINS, 14, 34, 14, 38), (GD_TWINS, 20, 17, 20, 22), (GD_TYPES, 13, 9, 13, 13)],
+    ),
+    "variant-of-the-local-union": ((GD_TWINS, 9, 20), [(GD_TWINS, 9, 20, 9, 24), (GD_TWINS, 24, 8, 24, 12)]),
+    "variant-of-the-imported-union": ((GD_TWINS, 29, 8), [(GD_TYPES, 9, 5, 9, 9), (GD_TWINS, 29, 8, 29, 12)]),
+    "enum-value-named-like-a-variant": ((GD_TWINS, 10, 17), [(GD_TWINS, 10, 17, 10, 21), (GD_TWINS, 33, 19, 33, 23)]),
+    "member-of-an-imported-enum": ((GD_TWINS, 36, 17), [(GD_TYPES, 7, 16, 7, 20), (GD_TWINS, 36, 17, 36, 21)]),
+}
+
+
 class _ReferencesWorkspace(_Workspace):
     def references(
-        self, document: str, line: int, character: int, include_declaration: bool
+        self, document: str, line: int, character: int, include_declaration: bool, *, ends: bool = False
     ) -> list[tuple[str, int, int]] | None:
         path = self.root / document
         if document not in self.opened:
@@ -107,6 +136,7 @@ class _ReferencesWorkspace(_Workspace):
                 Path(location["uri"].removeprefix("file://")).relative_to(self.root).as_posix(),
                 location["range"]["start"]["line"],
                 location["range"]["start"]["character"],
+                *((location["range"]["end"]["line"], location["range"]["end"]["character"]) if ends else ()),
             )
             for location in answer
         ]
@@ -138,6 +168,12 @@ def test_references_of_types_procedures_and_locals(coverage_server: _ReferencesW
     assert coverage_server.references(*cursor) == expected
 
 
+@pytest.mark.parametrize("case", RANGE_CASES)
+def test_references_keep_their_own_definition_and_range(coverage_server: _ReferencesWorkspace, case: str) -> None:
+    cursor, expected = RANGE_CASES[case]
+    assert coverage_server.references(*cursor, True, ends=True) == expected
+
+
 @pytest.mark.parametrize("case", PROMPT_CASES)
 def test_references_of_prompts(prompt_server: _ReferencesWorkspace, case: str) -> None:
     cursor, expected = PROMPT_CASES[case]
@@ -167,3 +203,30 @@ def test_references_in_an_unsaved_buffer_answer_null(tmp_path: Path) -> None:
         assert workspace.references(GD_ENTRY, 13, 18, True) is None
     finally:
         workspace.close()
+
+
+FIXTURE_ENTRIES = (
+    (COVERAGE_ROOT, GD_ENTRY, {"providers.review": "claude"}, None),
+    (COVERAGE_ROOT, GD_TWINS, {"providers.review": "claude"}, None),
+    (PROMPT_ROOT, PROMPT_ENTRY, {"providers.review": "claude"}, {"prompts.review": "prompts/review.md"}),
+    (HOVER_ROOT, "lsp_hover/entry.orc", {"providers.review": "claude"}, None),
+)
+
+
+@pytest.mark.parametrize("root, entry, providers, prompts", FIXTURE_ENTRIES)
+def test_no_own_name_belongs_to_two_definitions(root: Path, entry: str, providers: dict, prompts: dict | None) -> None:
+    index = _index_of(_compile(root / entry, (root,), providers, prompts))
+    counts = Counter(name for _, name in index.own_names)
+    assert [name for name, count in counts.items() if count > 1] == []
+
+
+def test_references_from_a_module_name_list_its_imports() -> None:
+    index = _index_of(_compile(COVERAGE_ROOT / GD_ENTRY, (COVERAGE_ROOT,), {"providers.review": "claude"}))
+    texts = {path.resolve(): path.read_text(encoding="utf-8") for path in (COVERAGE_ROOT / "lsp_gd").glob("*.orc")}
+    spans = references_at_lsp_position(
+        index, source_path=COVERAGE_ROOT / GD_TYPES, line=3, character=13,
+        accepted_text_by_path=texts, include_declaration=False,
+    )
+    assert [(Path(span.start.path).name, span.start.line - 1, span.start.column - 1) for span in spans] == [
+        ("entry.orc", 4, 10)
+    ]
