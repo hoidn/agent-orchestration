@@ -3,7 +3,10 @@
 Evaluated availability: CLI/LSP source graph, builtin-helper, root/hash and
 read-trace selection parity does not establish a successful evaluated snapshot,
 semantic navigation or terminal diagnostic parity.
-F2 remains **OPEN_NOT_WAIVED**. L2 may return its frozen static-form recovery
+F2 remains **OPEN_NOT_WAIVED**. Navigation, hover and highlighting do answer on
+saved 2.40 sources ([Navigation index](#navigation-index), [Hover](#hover),
+[Highlighting](#highlighting)); F2 is about proving parity with the CLI, not
+about whether they answer. L2 may return its frozen static-form recovery
 response, never stale callables. Use the [setup guide](../workflow_lisp_language_server_setup.md)
 for supported editor use.
 
@@ -12,7 +15,8 @@ known navigation failures remain represented in its verification population.
 Header refusal or successful source selection does not waive those failures.
 
 - **Status:** current tooling contract through L0–L5; L6 remains an unselected
-  accepted utility design. Hover is built (H1, H2; [Hover](#hover)).
+  accepted utility design. Hover is built (H1, H2; [Hover](#hover)), and so
+  is highlighting (S1, S2; [Highlighting](#highlighting)).
 - **Kind:** feature / developer tooling architecture decision
 - **Owner:** Workflow Lisp frontend (tooling consumer)
 - **Related docs / plans:**

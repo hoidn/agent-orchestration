@@ -84,10 +84,11 @@ session of another account or another home is not found.
     :returns Review))
 ```
 
-Run with `providers.json` `{"providers.review": "claude_unrestricted_workspace_metered"}` (or
-`codex_metered`; the template must be able to write the result file in the run's workspace) and
+Run with `providers.json` `{"providers.review": "claude_unrestricted_workspace"}` (or `codex`;
+the template must be able to write the result file in the run's workspace; a built-in name
+launches its metered twin and records usage) and
 `orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`. For agy the call
-names `:continue-session conversation` with `agy_metered` instead.
+names `:continue-session conversation` with `agy` instead.
 
 Both operands take a `String` from the inline-lowerable subset of `:model` (a literal, a name or a
 field, no effect), so either may be a workflow input. They travel every place that enumerates
@@ -131,7 +132,7 @@ to name the source id) does not apply.
 
 | Template CLI (`command[0]`) | argv change | Preflight store |
 | --- | --- | --- |
-| `claude` (every `claude*` built-in, its `_metered` variant, a workflow template whose command starts with `claude`) | append `--resume ${SESSION_ID} --fork-session` | Claude |
+| `claude` (every `claude*` built-in, its `_metered` and `_plain` twins, a workflow template whose command starts with `claude`) | append `--resume ${SESSION_ID} --fork-session` | Claude |
 | `codex` with `command[1] == "exec"` | insert `fork ${SESSION_ID}` after `exec`; append `-` as the last token (fork's help promises stdin only for `-`) | Codex |
 | anything else | `:fork-session` refused before launch, `provider_session_fork_unsupported` | none |
 
@@ -204,7 +205,10 @@ twice:
   refuses the step with `lexical_restore_pending_effect_unsafe`; the operator sees the existing
   recovery lines: the step "declares that it must not be repeated, and its last attempt did not
   finish", "check whether that attempt took effect: a new run performs it again", and the command
-  for a new run. Nothing is appended. The interrupted-visit recovery of ordinary provider calls
+  for a new run. Nothing is appended. (While a process of that attempt is still alive, `resume`
+  refuses `resume_attempt_process_alive` first, before this check;
+  [run operator visibility](run_operator_visibility.md#processes-and-interruption), P2.)
+  The interrupted-visit recovery of ordinary provider calls
   must not apply to this step: the `never` refusal runs before attempt allocation in
   `runtime.prepare_effect` and in the resume preflight (`effect_inputs`), and a plan test pins
   that `resume` neither re-dispatches nor adopts the pending attempt.
@@ -279,9 +283,9 @@ nothing was appended).
 
 Before `started` (a refusal writes no memo row and the run stays resumable), next to the spend-cap
 check in `runtime.prepare_effect`. It resolves the template through the executor's own lookup, the
-same function `prepare_invocation` uses, so it judges the template that will launch, also if the
-[run operator visibility plan](../plans/2026-11-29-run-operator-visibility-plan.md)'s
-`plain_call(name)` redirection lands first.
+same function `prepare_invocation` uses, so it judges the template that will launch: for a
+built-in name its `<name>_metered` twin (`ProviderRegistry.plain_call`,
+[run operator visibility](run_operator_visibility.md#usage-by-default), M1).
 
 | Condition | Diagnostic |
 | --- | --- |
@@ -309,7 +313,7 @@ digest above.
   (`--dangerously-bypass-approvals-and-sandbox`). That is a limit the author accepts by using the
   operand with such a template.
 
-  When it is not wanted, use `claude_metered`. It passes no bypass flag, so its permission rules
+  When it is not wanted, use `claude` (launched as `claude_metered`). It passes no bypass flag, so its permission rules
   come from the owner's Claude settings, and print mode denies an edit that needs approval. That
   includes the write of the call's own result file: probe P1 failed `provider_result_missing` under
   this template, so it needs an allow rule for `Write` in the run's workspace. Codex
@@ -340,13 +344,14 @@ reviewed as such, not an exception granted by this design.
 
 Nothing changes in the usage reader or the price table. The inherited context is billed and
 reported as the provider reports it: cache reads when the prompt cache still holds the prefix,
-otherwise cache writes or input for the whole context, on every call. A plain template records
-`unknown`, so under `--max-cost-usd` the call is refused as unmetered (existing rule); agy's Gemini
+otherwise cache writes or input for the whole context, on every call. A `<name>_plain` binding
+records `unknown` (a built-in name records usage by default), so under `--max-cost-usd` the call
+is refused as unmetered (existing rule); agy's Gemini
 models have no price row, so a capped run refuses them as unpriced (existing rule).
 
 The cap is checked before each call, not during one, so a single call on a long session can
-overshoot it by the price of that whole context. What the author can do: use a `_metered` template
-under a cap; leave headroom of at least one long call below the cap; fork a short or recently
+overshoot it by the price of that whole context. What the author can do: bind a built-in name or
+its `_metered` twin, not `<name>_plain`, under a cap; leave headroom of at least one long call below the cap; fork a short or recently
 compacted session; for a parallel map of forks, remember that each item pays for the context.
 `report`'s ordinary rates understate long-context requests (existing limit).
 
