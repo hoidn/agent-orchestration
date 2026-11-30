@@ -32,7 +32,9 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   (`tests/fixtures/providers/agy_stream_input/`): an `init` line, then each input line runs a turn of its own (a
   `user_input` step, the reply as an `agent_response` step with its usage, a `result` whose `num_turns` and usage are
   cumulative over the launch), so a line written while `converse_block`'s first turn waits runs as the next turn
-  with a `result` of its own. A launch without input flags (a two-turn call's resumed launch) answers its one
+  with a `result` of its own; that second turn waits for `Kit.release(name)` too (`second=False` releases the
+  first turn only). `converse_block_self` is `converse_block` with a turn the CLI starts by itself (a `result` with
+  no `user_input` step) printed after the first turn, while the next line waits. A launch without input flags (a two-turn call's resumed launch) answers its one
   prompt (`agy`'s `-p` value, else stdin) in the session it resumes (`--resume`, `--conversation`), and writes
   `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
@@ -92,20 +94,25 @@ printed = []        # the result lines printed so far
 def emit(event):
     sys.stdout.write(json.dumps(event) + "\n")
     sys.stdout.flush()
-def agy_step(index, kind, **fields):
-    emit({"event": "step_update", "step_update": {"conversation_id": CID, "step_index": index, "state": "DONE",
+steps = []          # the `agy` step indices printed so far
+def agy_step(kind, **fields):
+    steps.append(len(steps))
+    emit({"event": "step_update", "step_update": {"conversation_id": CID, "step_index": steps[-1], "state": "DONE",
           "step_type": kind, **fields}})
-def answer_agy(turn):
-    """One `agy` turn, as G2 captured it: its `result` covers the launch (`num_turns`, usage)."""
-    agy_step(2 * turn - 2, "user_input")
-    text = f"{name}: reply {turn}"
-    agy_step(2 * turn - 1, "agent_response", text_delta=text + "\n", duration_seconds=0.1, usage=USAGE)
+def answer_agy(self_started=False):
+    """One `agy` turn, as G2 captured it: its `result` covers the launch (`num_turns`, usage). A turn the CLI starts
+    by itself has no `user_input` step."""
+    if not self_started:
+        agy_step("user_input")
+    turn = len(printed) + 1
+    text = f"{name}: {'own turn' if self_started else 'reply'} {turn}"
+    agy_step("agent_response", text_delta=text + "\n", duration_seconds=0.1, usage=USAGE)
     printed.append(text)        # before the line: a reader of the line may close the input at once
     emit({"event": "result", "result": {"conversation_id": CID, "status": "SUCCESS", "response": text + "\n",
           "duration_seconds": 0.1, "num_turns": turn, "usage": {key: value * turn for key, value in USAGE.items()}}})
 def answer(batch, turn):
     if CLI == "agy":
-        return answer_agy(turn)
+        return answer_agy()
     for line in batch:
         emit({"type": "user", "message": line["message"], "session_id": SID, "parent_tool_use_id": None,
               "uuid": line["uuid"], "isReplay": True})
@@ -158,7 +165,10 @@ def converse():
             print("not json", flush=True)
         batch = [json.loads(raw)]
         turns += 1
-        if mode == "converse_block" and turns == 1:     # Claude: the lines written meanwhile join this turn
+        blocking = mode in ("converse_block", "converse_block_self")
+        if CLI == "agy" and blocking and turns == 2:    # the queued line's own turn waits for the second release
+            wait_release(3600, release2)
+        if blocking and turns == 1:     # Claude: the lines written meanwhile join this turn
             wait_release(3600)
             while CLI != "agy" and not lines.empty():
                 more = lines.get()
@@ -168,6 +178,8 @@ def converse():
                 batch.append(json.loads(more))
         if not (mode == "converse_garbled" or (mode == "converse_ignore_later" and turns > 1)):
             answer(batch, turns)
+        if CLI == "agy" and mode == "converse_block_self" and turns == 1:
+            answer_agy(self_started=True)       # a turn of its own while the next line waits
         raw = lines.get()
     if mode == "converse_ignore_eof":
         wait_release(3600)
@@ -189,10 +201,10 @@ name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
-release = kit / f"release-{name}"
-def wait_release(limit):
+release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
+def wait_release(limit, path=release):
     deadline = time.monotonic() + limit
-    while not release.exists() and time.monotonic() < deadline:
+    while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
 ''' + CONVERSE + r'''
 if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):
@@ -254,8 +266,10 @@ class Kit:
     def stream(self, name: str, data: bytes) -> None:
         (self.control / f"stream-{name}").write_bytes(data)
 
-    def release(self, name: str) -> None:
-        (self.control / f"release-{name}").write_text("", encoding="utf-8")
+    def release(self, name: str, *, second: bool = True) -> None:
+        """Release `name`'s wait; with `second`, also an `agy` blocking stand-in's second turn."""
+        for marker in ("release", "release2") if second else ("release",):
+            (self.control / f"{marker}-{name}").write_text("", encoding="utf-8")
 
     def wait_started(self, *names: str, process: subprocess.Popen | None = None, timeout: float = 60) -> None:
         deadline = time.monotonic() + timeout

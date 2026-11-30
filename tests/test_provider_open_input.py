@@ -214,3 +214,39 @@ def test_agy_an_undecodable_line_closes_the_input_at_once(kit):
     execution, elapsed = _execute(kit, "converse_garbled", timeout=20, cli="agy")
 
     assert ((kit.control / "eof-serial").read_text(), elapsed < 10) == ("0", True)
+
+
+def _hold_second_turn(kit, seconds: float):
+    """A message source for `converse_block`: once the prompt is read it sends one line and releases the first turn
+    only; `seconds` later a thread records whether end of input has arrived, then releases the second turn."""
+    seen = []
+
+    def release_later() -> None:
+        time.sleep(seconds)
+        seen.append((kit.control / "eof-serial").exists())
+        kit.release("serial")
+
+    def source(send, closing: bool) -> None:
+        if not source.sent and (kit.control / "received-serial.jsonl").exists():
+            source.sent = True
+            send("a queued line")
+            kit.release("serial", second=False)
+            threading.Thread(target=release_later, daemon=True).start()
+    source.sent, source.seen = False, seen
+    return source
+
+
+def test_agy_end_of_input_arrives_only_after_the_queued_line_s_own_result(kit):
+    source = _hold_second_turn(kit, 1.5)
+    execution, _ = _execute(kit, "converse_block", messages=source, cli="agy")
+
+    assert (execution.exit_code, source.seen, (kit.control / "eof-serial").read_text()) == (0, [False], "2")
+
+
+def test_agy_a_message_turn_silent_past_the_quiet_period_and_the_grace_completes(kit):
+    """R1: while a written line's turn has not ended, the quiet close does not apply to a count-acknowledged input."""
+    source = _hold_second_turn(kit, 2.0)
+    execution, _ = _execute(kit, "converse_block", messages=source, quiet=0.3, grace=0.3, cli="agy")
+
+    assert (execution.exit_code, execution.error, (kit.control / "eof-serial").read_text()) == (0, None, "2")
+

@@ -130,7 +130,8 @@ class _OpenInputWriter:
     The codec reports each `result` event's acknowledged uuids, or an unreadable stream, through `acknowledge`; for
     an input acknowledged `by_count` (`agy`), the n-th `result` acknowledges the n-th line written. The input
     closes at once on an unreadable stream; else, once a `result` was seen, when only the
-    prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event.
+    prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event (not
+    for a `by_count` input, whose every written line ends in a `result`).
     Before closing, the message source looks once more; a line it writes then keeps the input open until that line
     is acknowledged or the stream is quiet again. The worker returns when the process ends; a process still alive
     and silent for `exit_grace_sec` after its input closed (counted from the later of the close and its last
@@ -227,8 +228,11 @@ class _OpenInputWriter:
         with self._condition:
             if self._unreadable:
                 return True
+            # A count-acknowledged input (`agy`) runs every written line as a turn of its own that ends in a
+            # `result`, so the quiet close does not apply to it while a line is unacknowledged (its turn may run a
+            # silent tool); the unreadable stream, `:timeout-sec` and the process's exit still bound it.
             return self._results > 0 and (len(self._written) == 1 or self._acknowledged.issuperset(self._written)
-                                          or quiet_for >= self._input.quiet_sec)
+                                          or (not self._input.by_count and quiet_for >= self._input.quiet_sec))
 
     def _look(self, pipe: Any, *, closing: bool) -> bool:
         """Ask the message source for lines to write; whether it wrote one."""

@@ -641,7 +641,9 @@ def test_command_a_message_to_an_agy_call_runs_as_its_own_turn_after_the_first(t
         kit.wait_started("item0", process=process)
         code, out, _err = _message(kit, monkeypatch, capsys, TEXT, "--by", "ollie")
         kit.release("item0")
+        released = time.monotonic()
         _stdout, stderr = process.communicate(timeout=120)
+        ended = time.monotonic() - released
     finally:
         kill_call_processes(kit)
     lines = (kit.attempt_dir("item0") / "activity.txt").read_text().splitlines()
@@ -651,6 +653,7 @@ def test_command_a_message_to_an_agy_call_runs_as_its_own_turn_after_the_first(t
     assert (code, out.split()[-1], process.returncode) == (0, "offered", 0), stderr
     assert (_received(kit)[1:], len(replies) - two_turn, operator < replies[1]) == ([TEXT], 2, True)
     assert "- operator messages: `1 offered, 0 offer_failed (attempt 1)`" in _report(kit).splitlines()
+    assert ended < 15        # well under the 30 s quiet period: the message's `result` closed the input (by count)
 
 
 def test_command_a_message_during_a_two_turn_agy_call_s_contract_turn_is_refused_input_closed(tmp_path, monkeypatch,
