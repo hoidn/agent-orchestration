@@ -422,11 +422,11 @@
       "entry_workflow": "ask_roles::run",
       "evidence": [
         "tests/test_workflow_lisp_ask_roles_example.py::test_documented_command_compiles_the_example_to_a_closed_program",
-        "tests/test_workflow_lisp_ask_roles_example.py::test_stand_in_run_ends_with_the_reviewers_verdict_and_each_role_launches_its_model",
+        "tests/test_workflow_lisp_ask_roles_example.py::test_stand_in_run_ends_with_the_reviewers_verdict",
         "tests/test_workflow_lisp_ask_roles_example.py::test_kill_inside_a_role_call_in_the_map_resumes_with_one_dispatch_of_that_call",
-        "tests/test_workflow_lisp_ask_roles_example.py::test_roles_take_their_models_from_the_inputs"
+        "tests/test_workflow_lisp_ask_roles_example.py::test_each_role_launches_the_model_the_source_names"
       ],
-      "notes": "Role idiom at target 2.40: a planner, a coder and a reviewer, each bound once with std/ask (provider, model, effort, timeout; the models and the timeout are inputs) and called with a prompt; the coder is called in a map over at most four plan steps. Run evidence with the scripted claude of tests/agent_session_shims.py on a closed PATH, a kill inside a role call and resume included; no live provider run is recorded.",
+      "notes": "Role idiom at target 2.40: a planner, a coder and a reviewer, each bound once with std/ask (provider, model, effort, timeout, written where the role is bound; the task is the only input) and called with a prompt; the coder is called in a map over at most four plan steps. Run evidence with the scripted claude of tests/agent_session_shims.py on a closed PATH, a kill inside a role call and resume included; no live provider run is recorded.",
       "path": "workflows/examples/ask_roles.orc",
       "readiness_label": "leaf_runtime_candidate",
       "route_label": "evaluated_execution",

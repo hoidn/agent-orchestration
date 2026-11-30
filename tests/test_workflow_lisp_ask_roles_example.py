@@ -48,10 +48,9 @@ def _world(tmp_path: Path, answers: list[dict]) -> Path:
     return world
 
 
-def _run(world: Path, *inputs: str) -> subprocess.CompletedProcess[str]:
+def _run(world: Path) -> subprocess.CompletedProcess[str]:
     return _orchestrator(world, "run", str(EXAMPLE), "--provider-externs-file", str(PROVIDERS),
-                         "--input", "task=write a.txt and b.txt", "--input", "timeout=60",
-                         *(flag for item in inputs for flag in ("--input", item)))
+                         "--input", "task=write a.txt and b.txt")
 
 
 def _memo(world: Path) -> list[dict]:
@@ -76,22 +75,19 @@ def test_documented_command_compiles_the_example_to_a_closed_program() -> None:
     assert (built["entry_workflow"], built["sites"]) == ("ask_roles::run", 3)
 
 
-def test_stand_in_run_ends_with_the_reviewers_verdict_and_each_role_launches_its_model(tmp_path):
+def test_stand_in_run_ends_with_the_reviewers_verdict(tmp_path):
     world = _world(tmp_path, [PLAN, change("a.txt"), change("b.txt"), VERDICT])
     done = _run(world)
 
     assert done.returncode == 0, done.stderr
-    assert (json.loads(done.stdout.splitlines()[-1]), _models(world)) == (VERDICT["result"], [
-        "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+    assert json.loads(done.stdout.splitlines()[-1]) == VERDICT["result"]
 
 
-def test_roles_take_their_models_from_the_inputs(tmp_path):
-    """Design §4.4: a workflow binds its roles from its inputs (review of P3 and P5, finding 4)."""
+def test_each_role_launches_the_model_the_source_names(tmp_path):
     world = _world(tmp_path, [PLAN, change("a.txt"), change("b.txt"), VERDICT])
-    done = _run(world, "plan_model=claude-sonnet-5-5", "code_model=claude-haiku-5-5")
+    assert _run(world).returncode == 0
 
-    assert done.returncode == 0, done.stderr
-    assert _models(world) == ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert _models(world) == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 
 
 def test_role_called_in_a_parallel_map_launches_once_per_item_in_its_directory(tmp_path):
@@ -105,7 +101,7 @@ def test_role_called_in_a_parallel_map_launches_once_per_item_in_its_directory(t
     for item in ("wa", "wb"):
         (world / "repo" / item).mkdir()
     done = _orchestrator(world, "run", str(world / "ask_roles.orc"), "--provider-externs-file", str(PROVIDERS),
-                         "--input", "task=write out.txt", "--input", "timeout=60")
+                         "--input", "task=write out.txt")
 
     assert done.returncode == 0, done.stderr
     per_item = [len((world / "repo" / item / "requests.jsonl").read_text().splitlines()) for item in ("wa", "wb")]

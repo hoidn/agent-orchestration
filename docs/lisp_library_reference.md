@@ -660,8 +660,8 @@ result type:
 ```lisp
 (import std/ask :only (ask))
 ...
-(let* ((coder (bind-proc (proc-ref ask) :who providers.claude :model code_model
-                :effort "medium" :timeout timeout))
+(let* ((coder (bind-proc (proc-ref ask) :who providers.claude :model "claude-sonnet-5-5"
+                :effort "medium" :timeout 1800))
        (change (coder (do-step :task task :step step))))
   ...)
 ```
@@ -679,7 +679,8 @@ result type:
 - **Limits:** all four options are bound; a role without one (the template's
   default model, no timeout) is a generic wrapper of your own. A role is not
   passed to a procedure, returned or stored, and no role crosses `call`, so a
-  workflow binds its own roles from its inputs. An agent turn is written in
+  workflow binds its own roles, with literal models or, when a model
+  changes per run, from its inputs. An agent turn is written in
   place. A role bound outside a `let-proc` local and called inside it is
   refused; bind it inside the local.
 
