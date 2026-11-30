@@ -1219,7 +1219,8 @@ per run ([observability](observability.md#report-usage)).
   do `gemini`, OMP and phased providers, and a spend cap refuses it as `template_unmetered`.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
-  (`Tool started: <name> — <summary>`, then its status; see [observability](observability.md)), never
+  (`Tool started: <name> — <summary>`, then its status, and `Provider error: <message>` for a failure the
+  stream reports; see [observability](observability.md)), never
   the transport lines; a `<name>_plain` template shows only the CLI's final message. The same text and lines
   are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
   whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.

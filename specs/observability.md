@@ -33,7 +33,13 @@
     case-insensitively, in that order), else the first non-empty string
     argument, with newlines, tabs and control characters escaped as for the
     terminal and cut to 120 characters; it is omitted when the call offers no
-    string argument. Tool results, update bodies, full command bodies beyond
+    string argument. A failure the transport itself reports is one more
+    notice, `Provider error: <message>`, escaped and cut to 120 characters the
+    same way: a Claude `result` with `is_error` true (its `result` text, else
+    its `subtype`), an `agy` `result` whose `status` is not `SUCCESS` (its
+    `error`), and a Codex `error` event (its `message`) or `turn.failed` (its
+    `error.message`); a Codex failure that sends both shows the message twice.
+    Tool results, update bodies, full command bodies beyond
     the cut and thinking/reasoning payloads are omitted. The summary
     supersedes, by owner decision of 2026-11-29 (design
     [run visibility](../docs/design/run_operator_visibility.md#live-output),

@@ -50,6 +50,25 @@ def tool_started_notice(label: str, arguments: Any) -> str:
     return f"Tool started: {label}" + (f" — {summary}" if summary else "")
 
 
+def provider_error_notice(message: Any) -> str | None:
+    """`Provider error: <message>` for a failure the transport reports, on one line and cut like a tool summary
+    (design V3: the readable stream also carries a failure that may reach no other stream); None without a message."""
+    if not isinstance(message, str) or not message.strip():
+        return None
+    return "Provider error: " + terminal_safe_line(message)[:_SUMMARY_LIMIT]
+
+
+def _codex_failure_notice(event: Mapping[str, Any]) -> str | None:
+    """The notice of Codex's `error` event (its `message`) or `turn.failed` (its `error.message`); None for any other
+    event. These field shapes come from no kept capture; a live call confirms them."""
+    event_type, error = event.get("type"), event.get("error")
+    if event_type == "error":
+        return provider_error_notice(event.get("message"))
+    if event_type == _FAILED_TERMINAL_EVENT_TYPE and isinstance(error, Mapping):
+        return provider_error_notice(error.get("message"))
+    return None
+
+
 def _freeze_snapshot_value(value: Any) -> Any:
     """Recursively detach and freeze one snapshot-owned value."""
     if isinstance(value, Mapping):
@@ -563,7 +582,7 @@ class CodexExecJsonlAccumulator:
                 {"line": self._line_number},
             )
             self._tool_items.clear()
-            return None, None
+            return None, _codex_failure_notice(event)
         if (
             isinstance(event_type, str)
             and event_type in _TERMINAL_EVENT_TYPES
@@ -598,7 +617,7 @@ class CodexExecJsonlAccumulator:
             "item.started",
             "item.completed",
         } or not isinstance(item, Mapping):
-            return None
+            return _codex_failure_notice(event)
         item_type = item.get("type")
         item_id = item.get("id")
         label = _TOOL_ITEM_LABELS.get(item_type) if isinstance(item_type, str) else None
