@@ -186,6 +186,11 @@ PROMPT_CASES = {
     ),
     "only-prompt": ((ENTRY, 4, 52), ((4, 52, 4, 58), SHARED)),
     "only-type": ((ENTRY, 4, 47), ((4, 47, 4, 51), NOTE)),
+    "export-prompt": (("lsp_prompt_tokens/lib.orc", 4, 15), ((4, 15, 4, 21), SHARED)),
+    "export-procedure": (
+        ("lsp_prompt_tokens/lib.orc", 4, 22),
+        ((4, 22, 4, 27), _hover("**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`", ("text", RELAY))),
+    ),
     # type names and local names
     "prompt-result-type": ((ENTRY, 9, 51), ((9, 51, 9, 55), NOTE)),
     "name-inside-a-role-call": ((ENTRY, 29, 47), ((29, 47, 29, 54), _typed(("message: String",), MESSAGE))),

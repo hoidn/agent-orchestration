@@ -63,6 +63,11 @@ COVERAGE_CASES = {
     "import-module-path": ((GD_ENTRY, 4, 10), (GD_TYPES, 0, 0)),
     "import-only-type": ((GD_ENTRY, 4, 40), (GD_TYPES, 6, 2)),
     "import-only-procedure": ((GD_ENTRY, 4, 53), (GD_TYPES, 12, 2)),
+    # export names
+    "export-workflow": ((GD_ENTRY, 5, 10), (GD_ENTRY, 25, 2)),
+    "export-type": ((GD_TYPES, 4, 10), (GD_TYPES, 6, 2)),
+    "export-procedure": ((GD_TYPES, 4, 28), (GD_TYPES, 12, 2)),
+    "export-head": ((GD_ENTRY, 5, 3), None),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }
@@ -82,6 +87,7 @@ PROMPT_CASES = {
     "prompt-parameter-use": ((PROMPT_LIB, 12, 33), (PROMPT_LIB, 11, 46)),
     "prompt-parameter-passed-on": ((PROMPT_LIB, 15, 15), (PROMPT_LIB, 14, 49)),
     "import-only-prompt": ((PROMPT_ENTRY, 4, 52), (PROMPT_LIB, 8, 2)),
+    "export-prompt": ((PROMPT_LIB, 4, 15), (PROMPT_LIB, 8, 2)),
     "returns-type-from-other-module": ((PROMPT_ENTRY, 35, 50), (PROMPT_LIB, 6, 2)),
     "inputs-name": ((PROMPT_ENTRY, 35, 32), (PROMPT_ENTRY, 21, 26)),
     # the index holds a let-proc local, a macro-made application and one passed to a macro, and every

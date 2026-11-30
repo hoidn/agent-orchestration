@@ -31,17 +31,18 @@ COVERAGE_CASES = {
     ),
     "from-a-procedure-name-in-another-file": (
         (GD_ENTRY, 14, 46, True),
-        [(GD_TYPES, 12, 11), (GD_ENTRY, 4, 53), (GD_ENTRY, 14, 46), (GD_ENTRY, 19, 20)],
+        [(GD_TYPES, 12, 11), (GD_ENTRY, 4, 53), (GD_ENTRY, 14, 46), (GD_ENTRY, 19, 20), (GD_TYPES, 4, 28)],
     ),
     "type-used-in-two-files": (
         (GD_ENTRY, 7, 30, True),
         [
             (GD_TYPES, 6, 13), (GD_ENTRY, 4, 40), (GD_ENTRY, 7, 25), (GD_ENTRY, 22, 23), (GD_ENTRY, 23, 40),
-            (GD_TYPES, 9, 16), (GD_TYPES, 12, 27),
+            (GD_TYPES, 4, 10), (GD_TYPES, 9, 16), (GD_TYPES, 12, 27),
         ],
     ),
     "shadowed-binding-lists-its-own-uses": ((GD_ENTRY, 12, 12, False), [(GD_ENTRY, 13, 31), (GD_ENTRY, 14, 37)]),
     "shadowing-binding-lists-its-own-uses": ((GD_ENTRY, 15, 28, True), [(GD_ENTRY, 14, 14), (GD_ENTRY, 15, 28)]),
+    "from-an-export-name": ((GD_ENTRY, 5, 10, False), [(GD_ENTRY, 5, 10)]),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
     "form-head": ((GD_ENTRY, 11, 3, True), None),
     "builtin-type": ((GD_ENTRY, 11, 39, True), None),
@@ -60,6 +61,7 @@ PROMPT_CASES = {
         [
             (PROMPT_LIB, 8, 13), (PROMPT_ENTRY, 4, 52), (PROMPT_ENTRY, 24, 63), (PROMPT_ENTRY, 25, 65),
             (PROMPT_ENTRY, 26, 62), (PROMPT_ENTRY, 28, 47), (PROMPT_ENTRY, 31, 45), (PROMPT_ENTRY, 32, 46),
+            (PROMPT_LIB, 4, 15),
         ],
     ),
 }

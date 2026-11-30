@@ -937,13 +937,15 @@ def _first_answers(
 
 
 def _directive_name_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
-    """The reader's spans of each module name and each `import` module path and `:only` name."""
+    """The reader's spans of each module name, `export` name and `import` module path and `:only` name."""
 
     spans: set[SourceSpan] = set()
     for source in compile_result.graph.modules_by_name.values():
         syntax_module = source.syntax_module
         if syntax_module.module_directive is not None:
             spans.add(syntax_module.module_directive.name_span)
+        if syntax_module.export_directive is not None:
+            spans.update(syntax_module.export_directive.name_spans)
         for directive in syntax_module.imports:
             spans.update(directive.only_spans)
             spans.add(directive.module_name_span)
@@ -1079,10 +1081,10 @@ def _import_semantic_tokens(
     links: tuple[DefinitionLink, ...],
     targets: Mapping[SourceSpan, HoverTarget],
 ) -> Iterator[SemanticToken]:
-    """A module path in `import` is a `namespace`; an `:only` name has the token type of what it names."""
+    """A module path in `import` is a `namespace`; an `:only` or `export` name has the token type of what it names."""
 
     for link in links:
-        if link.reference_kind != "import-name":
+        if link.reference_kind not in ("import-name", "export-name"):
             continue
         target = targets.get(link.definition_span)
         token_type = "namespace" if link.target_kind == "module" else _TARGET_TOKEN_TYPES.get(
@@ -1292,7 +1294,7 @@ def _coverage_links(
     compile_result: LinkedStage3CompileResult,
     prompt_tokens: tuple[tuple[Path, tuple[PromptToken, ...]], ...],
 ) -> tuple[DefinitionLink, ...]:
-    """Links for prompt references, type names, local names and imports (plan 2026-11-29, gd coverage).
+    """Links for prompt references, type names, local names, imports and exports (plans 2026-11-29, 2026-11-30).
 
     Each joins a compiler fact by exact span to an original identifier. Unlike the L5 rows these are
     lenient: a fact that does not join is skipped, and a token given two different targets gets none.
@@ -1307,6 +1309,7 @@ def _coverage_links(
     candidates.extend(_type_name_links(compile_result, syntax))
     candidates.extend(_local_name_links(compile_result, syntax))
     candidates.extend(_import_links(compile_result))
+    candidates.extend(_export_links(compile_result))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
         targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
@@ -1555,6 +1558,22 @@ def _import_links(compile_result: LinkedStage3CompileResult) -> Iterator[Definit
                 target = None if binding is None else _exported_definition_span(imported, binding)
                 if target is not None:
                     yield DefinitionLink("import-name", span, binding.canonical_name, "export", target)
+
+
+def _export_links(compile_result: LinkedStage3CompileResult) -> Iterator[DefinitionLink]:
+    """Each name of a module's `export` to the definition it exports, by `ExportDirective.name_spans`."""
+
+    for module_name, source in compile_result.graph.modules_by_name.items():
+        compiled = compile_result.compiled_results_by_name.get(module_name)
+        surface = compile_result.graph.export_surfaces_by_name.get(module_name)
+        directive = source.syntax_module.export_directive
+        if compiled is None or surface is None or directive is None:
+            continue
+        for name, span in zip(directive.names, directive.name_spans):
+            binding = surface.binding_for(name)
+            target = None if binding is None else _exported_definition_span(compiled, binding)
+            if target is not None:
+                yield DefinitionLink("export-name", span, binding.canonical_name, "export", target)
 
 
 def _exported_definition_span(imported: object, binding: object) -> SourceSpan | None:
@@ -2151,6 +2170,7 @@ _REFERENCE_KINDS = frozenset(
         "type-name",
         "local-name",
         "import-name",
+        "export-name",
     }
 )
 _TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export"})
