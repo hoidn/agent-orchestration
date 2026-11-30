@@ -62,6 +62,27 @@ def test_the_command_line_defaults_are_the_second_studys_roots():
     assert (a.runtime, a.work, a.pools) == tuple(Path(f"/home/ollie/seedset2-{name}") for name in ("rt", "work", "pools"))
 
 
+def test_the_roots_no_command_reaches_are_the_first_studys():
+    assert study.FIRST_STUDY == tuple(Path(f"/home/ollie/seedset-{name}") for name in ("rt", "work", "pools"))
+
+
+COMMANDS = [["readout"], ["summarize", "--kind", "first", "t0"], ["arm-probe-readout"], ["stage-count"],
+            ["candidates", "--tranche", PROBE, "t0"], ["pool", "--tranche", "calibration", "--kind", "first", "t0"]]
+
+
+@pytest.mark.parametrize("command", COMMANDS, ids=lambda c: c[0])
+@pytest.mark.parametrize("option, below", [("--runtime", ""), ("--work", "records/direct"), ("--pools", "t0/first")])
+def test_no_command_reaches_a_root_of_the_first_study(tmp_path, monkeypatch, command, option, below):
+    """The first study's roots are replaced by stand-ins here, so that no run of this test (before the guard
+    existed, too) can reach the real ones."""
+    first = tuple(tmp_path / "first" / name for name in ("rt", "work", "pools"))
+    monkeypatch.setattr(study, "FIRST_STUDY", first)
+    roots = {"--runtime": tmp_path / "rt", "--work": tmp_path / "work", "--pools": tmp_path / "pools"}
+    roots[option] = first[list(roots).index(option)] / below
+    with pytest.raises(SystemExit, match="the first study's roots"):
+        study.main([arg for pair in roots.items() for arg in map(str, pair)] + command)
+
+
 # --- caps --------------------------------------------------------------------------------------------------
 
 def test_a_seventeenth_sonnet_probe_call_is_refused(tmp_path):

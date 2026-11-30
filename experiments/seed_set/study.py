@@ -1322,11 +1322,22 @@ def iso_time(text):
     return moment.timestamp()
 
 
+FIRST_STUDY = tuple(Path(f"/home/ollie/seedset-{name}") for name in ("rt", "work", "pools"))  # its runtime, work, pools
+
+
 def study_of(a):
+    """The study every command works on, from its roots; refused when one of its paths is, or lies under, a root of
+    the first study (`FIRST_STUDY`), whose records only its frozen runtime reads (review ruling 2, 2026-11-30)."""
     runtime, seed_set = a.runtime.resolve(), a.runtime.resolve() / "experiments" / "seed_set"
-    return Study(runtime, a.work.resolve(), a.pools.resolve(), (a.results or seed_set / "results").resolve(),
-                 (a.task_list or seed_set / "tasks.jsonl").resolve(),
-                 (a.criterion or seed_set / "judge-calibration.json").resolve(), spend.ledger_path().parent)
+    out = Study(runtime, a.work.resolve(), a.pools.resolve(), (a.results or seed_set / "results").resolve(),
+                (a.task_list or seed_set / "tasks.jsonl").resolve(),
+                (a.criterion or seed_set / "judge-calibration.json").resolve(), spend.ledger_path().parent)
+    first = [root.resolve() for root in FIRST_STUDY]
+    if reached := [str(path) for path in (out.runtime, out.work, out.pools, out.results, out.tasks_file,
+                                          out.criterion) if any(path.is_relative_to(root) for root in first)]:
+        raise SystemExit(f"{reached} lie under the first study's roots {[str(root) for root in first]}: no command of "
+                         "this study reaches them")
+    return out
 
 
 def main(argv=None):
