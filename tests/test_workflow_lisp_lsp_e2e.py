@@ -561,6 +561,14 @@ def test_current_l5_authored_reference_navigation_is_read_only(
             "end": {"line": 10, "character": 26},
         },
     }
+    # a fill keyword goes to its slot in the `defprompt` (language server utility plan, row C4)
+    expected_slot_definition = {
+        "uri": entry_path.as_uri(),
+        "range": {
+            "start": {"line": 8, "character": 12},
+            "end": {"line": 8, "character": 30},
+        },
+    }
     expected_workflow_definition = {
         "uri": entry_path.as_uri(),
         "range": {
@@ -618,7 +626,7 @@ def test_current_l5_authored_reference_navigation_is_read_only(
             (prompt_reference_end - 1, expected_prompt_definition),
             (prompt_reference_start - 1, None),
             (prompt_reference_end, None),
-            (fill_keyword_start + 1, None),
+            (fill_keyword_start + 1, expected_slot_definition),
             (adjacent_argument_start + 1, expected_parameter_definition),
             (macro_reference_start + 1, None),
             (review_proc_ref_start + 1, None),
