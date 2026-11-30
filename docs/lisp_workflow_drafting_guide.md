@@ -51,7 +51,8 @@ The Design Delta family (`workflows/library/lisp_frontend_design_delta/`) is
 deprecated, apart from its reusable library procedures. Do not start new work
 from it, and read
 [Workflow Lisp Runtime-Native Drain Authoring](design/workflow_lisp_runtime_native_drain_authoring.md)
-as a historical checklist for that family's shape. Start current authoring from
+as a historical checklist for that family's shape. Write a new workflow in the
+[default one-file style](#default-style-one-file). Start current authoring from
 [`improve_experiment_proposal.orc`](../workflows/examples/improve_experiment_proposal.orc)
 for a `std/improve` review loop, or the
 [complete lifecycle recipe](#a-complete-235-recipe-compile-run-resume-report-invalidate).
@@ -105,7 +106,12 @@ The server compiles only clean disk-equal opens and saves through the
 production full-Stage-3 path. It provides compiler diagnostics, exact direct
 procedure/workflow call definition, exact authored prompt-application-head
 definition, and exact final unexpanded direct-retained `proc-ref` name
-definition in authored non-generated, non-specialized owners. It also provides
+definition in authored non-generated, non-specialized owners. Go-to-definition
+also answers on a prompt passed to a role or a `Prompt[T]` parameter, a type
+name, a local name and an import; hover shows a name's type, its binding line
+or its `defprompt`; prompt names are coloured through semantic tokens. The
+[setup guide](workflow_lisp_language_server_setup.md#what-go-to-definition-covers)
+lists what each covers and what answers nothing. It also provides
 document symbols for the ten directly authored module, procedure, workflow,
 enum, path, record, union, schema, resource, and transition kinds. Completion
 preserves separate
@@ -121,7 +127,8 @@ reuse of pure-projection exports, one-probe saves with reverse-dependency
 invalidation, structured compiler-initialization failures, and visible ordered
 note/expansion roles. The server writes no workspace files.
 
-Navigation is authored-to-authored and exact-token only. Macro heads remain
+The procedure, workflow, `proc-ref` and in-place prompt rows are
+authored-to-authored and exact-token only. Macro heads remain
 null shape-wide, and macro-consumed, erased, expanded, generated-owner, or
 specialized-owner proc-refs remain null. Existing direct-call behavior is
 unchanged and WCC/generated calls stay excluded. Do not infer broader support
@@ -137,7 +144,7 @@ index-failed entries remain empty, while definition and document symbols
 remain available only from current success. This does not validate a form at
 the cursor or compile the unsaved buffer; treat the incomplete list as
 syntax-head recovery help and save before relying on semantic navigation.
-Unsaved-buffer analysis, multi-diagnostic recovery, hover, broader
+Unsaved-buffer analysis, multi-diagnostic recovery, find-references, broader
 incrementality, type-directed completion, and the other P1–P5 prerequisites
 remain deferred rather than approximated.
 
@@ -401,7 +408,8 @@ The shared authoring surface includes declarations (`defenum`, `defpath`,
 `defproc`, `defun`, bounded deterministic macros, `let*`, strict-`Bool` `if`
 and `cond`, `match`, `loop/recur`, the closed pure operator and list surfaces,
 `call`, `provider-result`, `command-result`, and fully applied `defprompt`
-fragments. Prompt output slots may own one required UTF-8 file alongside the
+fragments, which a procedure can take as a `Prompt[T]` parameter
+([Roles](#roles-bind-a-provider-once)). Prompt output slots may own one required UTF-8 file alongside the
 structured result. See the effect admission limits in Section 2A before using
 any library helper.
 
@@ -595,8 +603,12 @@ not in the historical flat-route workaround catalogue.
 The admitted effects are commands (external tools and certified adapters),
 portable composed providers, procedure/workflow calls and path-mode run
 references. Portable providers admit extern `asset_file`/`input_file` prompts
-and supported `defprompt` slots, including `:path :out`, but no session,
-context binding/capture, managed job or secrets.
+and supported `defprompt` slots, including `:path :out`, but no
+context binding/capture, managed job or secrets. A provider call may start
+from an existing session
+([Provider Calls From An Existing Session](#provider-calls-from-an-existing-session))
+or take its output contract in a second turn of its own session
+([Two-Turn Contract Delivery](#two-turn-contract-delivery)).
 
 Live provider
 supervision/peer groups and bundle-mode `run-ref` are unavailable
@@ -2225,7 +2237,10 @@ It has been run with stand-in providers only.
   its calls.
 - **Not covered.** An agent turn is written in place, since `ask` makes fresh
   calls; a phased call and a `request-input` question take a prompt written in
-  place.
+  place. `ask` makes composed calls: a role that forks a session or uses
+  two-turn delivery is bound from your own wrapper, shown in
+  [Provider Calls From An Existing Session](#provider-calls-from-an-existing-session)
+  and [Two-Turn Contract Delivery](#two-turn-contract-delivery).
 
 The rules are the [frontend specification's §8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)
 and [§7.8](design/workflow_lisp_frontend_specification.md#78-procedure-references);
@@ -2303,6 +2318,9 @@ in that client. The [provider contract](../specs/providers.md#evaluated-phased-p
 and [phased design](design/workflow_lisp_phased_contract_delivery.md#target-239-evaluated-migration)
 own admission and lifecycle; the [migration plan](plans/2026-10-16-phased-execution-239-plan.md)
 tracks deterministic evidence separately from live-provider qualification.
+Phased delivery needs a template validated for an interactive client. For the
+same split of task and contract on the ordinary session templates, with no
+interactive client, use [Two-Turn Contract Delivery](#two-turn-contract-delivery).
 
 1. Use a checkout containing
    [`tests/fixtures/phased_239/main.orc`](../tests/fixtures/phased_239/main.orc)
@@ -3614,7 +3632,7 @@ Before running a new `.orc` workflow, confirm:
 | Types | Every boundary has its actual transportable type; no wrapper is required. Exact `Value` remains opaque. Typed result guidance does not alter validation. |
 | Paths | Path contracts are reusable `defpath` definitions. |
 | Authority | Validated typed values, checked artifacts and the committed memo own runtime meaning; provisional provider files await validation/commit. Reports are views. |
-| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider. Context capture, supervision and peer groups remain unavailable. |
+| Providers | Portable composed calls return validated structured state. Bounded Agent Sessions are available; [fragment-backed phased delivery](#authoring-phased-contract-delivery-target-239) requires an explicitly capable interactive provider, and [two-turn delivery](#two-turn-contract-delivery) a template with session support. Context capture, supervision and peer groups remain unavailable. |
 | Commands | Command semantics use `command-result` or certified adapters. |
 | Reports | No markdown report is parsed for semantic state in new high-level code. |
 | Pointers | Pointer files are not treated as artifact values. |
@@ -3623,7 +3641,7 @@ Before running a new `.orc` workflow, confirm:
 | Effects | Provider, command, write, move, ledger, state, and call effects are visible. |
 | Reuse | Durable public run/resume/invocation/publication identity is a `defworkflow`; repeated internal effectful behavior is a `defproc`; pure behavior is a `defun`. |
 | Gates | Gates have been replaced by typed outcomes or transitions where possible. |
-| Prompts | Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
+| Prompts | Prompts are inline `defprompt` declarations and fixed data is literal, unless a reason listed under [Default Style: One File](#default-style-one-file) holds. Fully discharge `defprompt` slots without duplicating its input/dependency/result contract. `:path :out` may own one required UTF-8 file alongside the structured result. |
 | Evaluation | Compile a checked closed program; declared command closures and typed input contracts match the intended execution. |
 | Diagnostics | Errors map back to useful `.orc` source forms. |
 | Metrics | Authored size and brittle-pattern count improve over the YAML baseline. |

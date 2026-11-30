@@ -189,8 +189,11 @@ order, and appends one synchronized `invalidated` row (`from_commit` is the
 commit's byte offset); the next resume runs those effects again as new
 attempts, earlier commits stay. It never resumes, forces, cascades by value
 dependence or bypasses C4; a suffix containing a committed coordinator is
-refused whole; a chosen identity without an active commit refuses
-`invalidate_not_committed`.
+refused whole, and so is one holding another committed step that must not
+repeat (a `must_not_repeat` command, a `:continue-session` call;
+`invalidate_must_not_repeat_committed`), while invalidating such a step
+itself is the consent to run it once more ([CLI](../specs/cli.md)); a chosen
+identity without an active commit refuses `invalidate_not_committed`.
 
 ### Edit a prompt and continue
 
