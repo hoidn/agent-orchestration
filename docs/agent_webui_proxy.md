@@ -19,21 +19,33 @@ with its subscription (`claude`, `codex login status`, `agy`). No API key is use
 removes API-key and cloud-credential variables from each CLI's environment.
 
 ```bash
-AGENT_WEBUI_WORKSPACES=$HOME/Documents/PtychoPINN:$HOME/Documents/agent-orchestration \
-  scripts/agent_webui.sh start
+scripts/agent_webui.sh start
 scripts/agent_webui.sh status      # proxy 401 and webui 200 mean both are up
 scripts/agent_webui.sh stop        # stops the page and the proxy; agent sessions stay
 ```
 
-Open `http://127.0.0.1:3000`. The first visit creates the admin account; later sign-ups wait for
-that admin's approval. The model list shows `<cli>@<workspace directory name>` for each of
-`claude-code`, `codex` and `agy` and each workspace; the agent runs with that workspace as its
-working directory. From another machine, forward the port: `ssh -L 3000:127.0.0.1:3000 <host>`.
+Open `http://127.0.0.1:8888`. The first visit creates the admin account; later sign-ups wait for
+that admin's approval. From another machine, forward the port:
+`ssh -L 8888:127.0.0.1:8888 <host>`.
+
+The model list has four entries (`MODELS` in the proxy):
+
+| Model | CLI | The CLI's model |
+| --- | --- | --- |
+| Fable 5.2 | Claude Code | `claude-fable-5-2` |
+| Astra 6.2 | Codex | `gpt-6.2-astra` |
+| Gemini Carbon | `agy` | `gemini-4-carbon-high` |
+| Gemini Neon | `agy` | `gemini-4-neon-high` |
+
+**One workspace per user.** Every chat of an Open WebUI user, whatever its model, runs in one
+directory: `~/agent-webui-workspaces/<the user's e-mail, with other characters as _>`, created at
+the user's first message. The directory is where the agent starts, not a boundary: see
+[Security](#security).
 
 ## What A Chat Is
 
 - **One chat, one interactive session.** The first message of a chat starts the CLI's ordinary
-  TUI in a tmux session named `<cli>_<workspace>-<chat id>` on the socket `tmux -L agent-webui`.
+  TUI in a tmux session named `<model>-<chat id>` on the socket `tmux -L agent-webui`.
   Later messages of the chat are pasted into the same TUI. `tmux -L agent-webui ls` lists the
   sessions and `tmux -L agent-webui attach -t <name>` opens one: you can watch, type, answer a
   dialog or press Escape there, and the chat shows what the agent writes next.
@@ -58,18 +70,19 @@ Environment variables read by `scripts/agent_webui.sh start`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGENT_WEBUI_WORKSPACES` | `$HOME` | Colon-separated directories; each becomes a model per CLI. Their last path components must differ |
-| `AGENT_WEBUI_CLAUDE_CMD` | `claude --dangerously-skip-permissions` | The command of a Claude session; add `--model …` here. The proxy appends the session id and `editorMode: normal` |
-| `AGENT_WEBUI_CODEX_CMD` | `codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false` | The command of a Codex session |
-| `AGENT_WEBUI_AGY_CMD` | `agy --dangerously-skip-permissions` | The command of an `agy` session. The proxy trusts the workspace for that launch only |
+| `AGENT_WEBUI_WORKSPACE_ROOT` | `~/agent-webui-workspaces` | Holds one workspace directory per Open WebUI user |
+| `AGENT_WEBUI_CLAUDE_CMD` | `claude --dangerously-skip-permissions` | The command of a Claude session. The proxy appends the model, the session id and `editorMode: normal` |
+| `AGENT_WEBUI_CODEX_CMD` | `codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false` | The command of a Codex session. The proxy appends the model |
+| `AGENT_WEBUI_AGY_CMD` | `agy --dangerously-skip-permissions` | The command of an `agy` session. The proxy appends the model and trusts the workspace for that launch only |
 | `AGENT_WEBUI_IDLE_SEC` | `8` | Seconds of a still terminal that end a reply with no end-of-turn row |
-| `WEBUI_HOST`, `WEBUI_PORT` | `127.0.0.1`, `3000` | Where the page listens |
+| `WEBUI_HOST`, `WEBUI_PORT` | `127.0.0.1`, `8888` | Where the page listens |
 | `AGENT_WEBUI_PORT` | `8770` | The proxy's loopback port |
 | `AGENT_WEBUI_NAME` | `agent-webui` | Names the tmux socket, the container, its data volume, and the configuration and state directories; a second name is a second, separate instance |
 | `AGENT_WEBUI_IMAGE` | `ghcr.io/open-webui/open-webui:main` | The Open WebUI image |
 
 The launcher creates `~/.config/agent-webui/env` (mode 600) once, with the token Open WebUI
-presents to the proxy and Open WebUI's secret key. Open WebUI's settings are the launcher's
+presents to the proxy and Open WebUI's secret key. A setting from the table written in that file,
+one `NAME=value` per line, is the instance's at every start and wins over the environment. Open WebUI's settings are the launcher's
 `-e` values at every start (`ENABLE_PERSISTENT_CONFIG=false`), so a change made on its admin
 settings page lasts until the next start. Its title, tag and follow-up generation are off:
 they are extra prompts to the "model", which here would be typed into the agent.
@@ -77,10 +90,14 @@ they are extra prompts to the "model", which here would be typed into the agent.
 ## Security
 
 The agents run with permission prompts bypassed, so a person who can send a chat message can run
-commands as this user. Three things stand between the network and that: the page and the proxy
+commands as this user. That holds for every Open WebUI account: all agents run as one operating
+system user, and a user's workspace directory separates files by convention only. Three things stand between the network and that: the page and the proxy
 listen on loopback only; Open WebUI requires a login; the proxy requires the token. Setting
-`WEBUI_HOST=0.0.0.0` exposes the login page to the network and leaves the Open WebUI password as
-the only barrier; prefer an SSH tunnel or a TLS reverse proxy with its own authentication. To run
+`WEBUI_HOST=0.0.0.0` makes the page reachable from other machines, over plain HTTP: the Open WebUI
+password is then the only barrier, and it crosses the network unencrypted at each login. Anyone
+who reaches the page can also sign up; a new account is `pending` and cannot chat until the admin
+approves it, and approving one gives that person a shell as this user. On a network you do not
+control, prefer an SSH tunnel or a TLS reverse proxy with its own authentication. To run
 the agents with prompts instead, replace the three commands; a permission dialog then ends the
 reply with the terminal's text and is answered by the next message.
 
@@ -106,10 +123,8 @@ reply with the terminal's text and is answered by the next message.
 
 `pytest -q tests/test_agent_webui_proxy.py` checks the three store readers and a round trip
 through real tmux with a stand-in TUI (no provider CLI runs). A live check costs one short
-message per CLI; point a second instance at cheap models:
+message per model, on a second instance beside the running one:
 
 ```bash
-AGENT_WEBUI_NAME=agent-webui-check AGENT_WEBUI_PORT=8779 WEBUI_PORT=3999 \
-AGENT_WEBUI_CLAUDE_CMD="claude --dangerously-skip-permissions --model haiku" \
-  scripts/agent_webui.sh start
+AGENT_WEBUI_NAME=agent-webui-check AGENT_WEBUI_PORT=8779 WEBUI_PORT=3999 scripts/agent_webui.sh start
 ```
