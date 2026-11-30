@@ -250,3 +250,10 @@ def test_agy_a_message_turn_silent_past_the_quiet_period_and_the_grace_completes
 
     assert (execution.exit_code, execution.error, (kit.control / "eof-serial").read_text()) == (0, None, "2")
 
+
+def test_agy_a_turn_the_cli_starts_by_itself_acknowledges_no_line(kit):
+    """R3: a `result` without a `user_input` step leaves the queued line unacknowledged until its own turn ends."""
+    source = _hold_second_turn(kit, 1.5)
+    execution, _ = _execute(kit, "converse_block_self", messages=source, cli="agy")
+
+    assert (execution.exit_code, source.seen, (kit.control / "eof-serial").read_text()) == (0, [False], "3")

@@ -7,9 +7,10 @@ One JSON object per line, keyed by `event` (`init`, `step_update`, `result`). Bi
 observes it.
 
 For a call whose input is a stream (`--input-format stream-json`, design dashboard_chat I1 to I3),
-`frame_input_line` frames one input line, which carries no id; the optional `acknowledgment_callback` receives
-an empty tuple at each `result` line (each input line runs a turn of its own, so the n-th `result` answers the
-n-th line written), or None, once, when the stream becomes unreadable (I5).
+`frame_input_line` frames one input line, which carries no id. Each input line runs a turn of its own, which
+begins with a `user_input` step; the optional `acknowledgment_callback` receives at each `result` line the
+ordinals `("1", ..., "k")` of the `k` `user_input` steps seen so far (the first `k` lines written have been taken
+up; a turn the CLI started by itself adds none), or None, once, when the stream becomes unreadable (I5).
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ class AgyStreamJsonAccumulator:
         self._session_ids: set[str] = set()
         self._text_parts: list[str] = []
         self._tool_states: dict[int, str] = {}
+        self._user_inputs: set[Any] = set()       # the step indices of `user_input` steps
         self._terminal: dict[str, Any] | None = None
         self._event_count = 0
         self._line_number = 0
@@ -184,10 +186,17 @@ class AgyStreamJsonAccumulator:
                 self._session_ids.add(candidate)
         if event["event"] == _TERMINAL_EVENT:
             self._terminal = payload
-            return [*_failure_events(payload), ("acknowledgment", ())]
+            taken = tuple(str(ordinal) for ordinal in range(1, len(self._user_inputs) + 1))
+            return [*_failure_events(payload), ("acknowledgment", taken)]
         if event["event"] != "step_update":
             return []
+        self._note_user_input(payload)
         return self._step_events(payload)
+
+    def _note_user_input(self, step: Mapping[str, Any]) -> None:
+        """Count a `user_input` step once per step index: a turn the CLI began on an input line."""
+        if step.get("step_type") == "user_input":
+            self._user_inputs.add(step.get("step_index", len(self._user_inputs)))
 
     def _step_events(self, step: Mapping[str, Any]) -> list[tuple[str, str]]:
         kind = step.get("step_type")

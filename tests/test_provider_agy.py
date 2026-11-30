@@ -57,14 +57,27 @@ STREAM_INPUT = Path(__file__).parent / "fixtures/providers/agy_stream_input"
 
 @pytest.mark.parametrize("call", [1, 2])
 def test_stream_input_each_result_of_the_g2_capture_is_one_acknowledgment(call):
-    """Each input line runs its own turn (G2): one acknowledgment per `result`, as many as lines sent."""
+    """Each input line runs its own turn (G2): each `result` acknowledges the lines whose `user_input` step began."""
     acknowledged = []
     accumulator = create_session_transport_accumulator(AGY, acknowledgment_callback=acknowledged.append)
     accumulator.feed((STREAM_INPUT / f"call{call}.stdout.jsonl").read_bytes())
     sent = (STREAM_INPUT / f"call{call}.stdin.jsonl").read_text().splitlines()
 
-    assert acknowledged == [()] * len(sent)
+    assert acknowledged == [tuple(str(n) for n in range(1, k + 1)) for k in range(1, len(sent) + 1)]
     assert accumulator.finalize(expected_session_id=None, require_terminal=True)[1] is None
+
+
+def test_stream_input_a_result_without_a_user_input_step_acknowledges_no_further_line():
+    """A turn the CLI starts by itself: its `result` reports the same count of `user_input` steps as the last."""
+    acknowledged = []
+    accumulator = create_session_transport_accumulator(AGY, acknowledgment_callback=acknowledged.append)
+    accumulator.feed(_line("init", {}, conversation_id="c")
+                     + _line("step_update", {"step_index": 0, "step_type": "user_input", "state": "DONE"})
+                     + _line("result", {"status": "SUCCESS"})
+                     + _line("step_update", {"step_index": 1, "step_type": "agent_response", "state": "DONE"})
+                     + _line("result", {"status": "SUCCESS"}))
+
+    assert acknowledged == [("1",), ("1",)]
 
 
 def test_stream_input_an_unreadable_stream_is_reported_once():

@@ -128,7 +128,8 @@ class _OpenInputWriter:
 
     It writes the prompt as the first input line, under the one-shot writer's failure rule, and keeps the pipe.
     The codec reports each `result` event's acknowledged uuids, or an unreadable stream, through `acknowledge`; for
-    an input acknowledged `by_count` (`agy`), the n-th `result` acknowledges the n-th line written. The input
+    an input acknowledged `by_count` (`agy`), a `result` reports `k` entries, and the first `k` lines written are
+    acknowledged (`k` the turns the CLI began on an input line so far). The input
     closes at once on an unreadable stream; else, once a `result` was seen, when only the
     prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event (not
     for a `by_count` input, whose every written line ends in a `result`).
@@ -162,8 +163,7 @@ class _OpenInputWriter:
                 self._unreadable = True
             else:
                 self._results += 1
-                self._acknowledged.update(self._written[self._results - 1:self._results] if self._input.by_count
-                                          else uuids)
+                self._acknowledged.update(self._written[:len(uuids)] if self._input.by_count else uuids)
             self._condition.notify_all()
 
     def run(self, process: subprocess.Popen, accumulator: Any, pipe: Any, stdin_input: bytes, *,

@@ -863,8 +863,9 @@ class OpenInput:
     """A call whose standard input stays open after its prompt (design dashboard_chat I2, I3, I5).
 
     `frame(text, uuid)` is one input line carrying `text` (the prompt first). With `by_count`, the CLI's lines carry
-    no id and each runs a turn of its own: the n-th `result` acknowledges the n-th line written (`agy`); otherwise a
-    `result` names the uuids it acknowledges (Claude). `messages(send, closing)`, when set,
+    no id and each runs a turn of its own: a `result` reporting `k` entries acknowledges the first `k` lines written
+    (`agy`, whose codec counts the `user_input` steps); otherwise a `result` names the uuids it acknowledges
+    (Claude). `messages(send, closing)`, when set,
     is the source of further messages: the writer calls it while the input is open and once more, with `closing`
     true, before it closes the input; it calls `send(text)` for each message, which writes one line and raises
     `OSError` when it cannot: `OpenInputRefused` when the input takes no more lines (an unreadable stream, a call
