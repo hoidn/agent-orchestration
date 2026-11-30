@@ -26,7 +26,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from orchestrator.providers.control import signals_end_calls
 from orchestrator.providers.executor import ProviderExecutor
-from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
 from .providers import ProviderPerformerError, provider_result, provider_transport
 from .spend_cap import check_spend_cap
@@ -399,6 +399,8 @@ def prepare_effect(
     if baseline is not None and node.get("repeat") == "never":
         raise effect_inputs._PreflightRefusal("lexical_restore_pending_effect_unsafe",
             f"{identity}: effect declares that it must not be repeated", identity=identity)
+    if node['class'] == 'provider':
+        _check_session_source(provider_executor, node, resolved.policy, identity)
     if node['class'] == 'run_ref':
         validate_evaluated_run_ref_start(authority, resolved, identity, ordinal, workspace)
     leaf_context = None if confined is None else confined.leaf_context()  # after the snapshot copy (R3)
@@ -420,6 +422,17 @@ def prepare_effect(
         parts, implementation_files, tuple(dependencies), resolved, workspace, workspace_files,
         site_classes, provider_executor, attempt_files, launch_cwd, stream_output, confined=leaf_context, views=views,
         phased_deadline=phased_deadline)
+
+
+def _check_session_source(executor, node, policy, identity) -> None:
+    """A call from an existing session: refuse a bad, missing or unsupported source before `started` (design D5)."""
+    if policy.get("fork_session") is None and policy.get("continue_session") is None:
+        return
+    try:
+        executor.session_preflight(node["provider"], fork_session=policy.get("fork_session"),
+                                   continue_session=policy.get("continue_session"))
+    except ProviderSessionRefusal as exc:
+        raise effect_inputs._PreflightRefusal(exc.code, f"{identity}: {exc}", identity=identity) from exc
 
 
 def _reuse_reached_commit(authority, node, identity, parts, input_digest, dependencies,

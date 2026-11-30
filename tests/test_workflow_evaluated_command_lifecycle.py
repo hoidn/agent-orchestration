@@ -460,3 +460,34 @@ def test_prior_terminal_refusal_does_not_append_a_second_terminal(
     assert authority.memo_path.read_bytes() == before
     assert [row.data["record"] for row in snapshot.entries] == ["terminal"]
     assert not (tmp_path / "dispatches.txt").exists()
+
+
+def test_invalidate_refuses_a_suffix_holding_another_must_not_repeat_commit(tmp_path: Path) -> None:
+    """Design D8 (provider session context plan, T7): `invalidate` of the first of two committed `must_not_repeat`
+    commands is refused before any write, naming the second; `invalidate` of the second itself is admitted."""
+    _script(tmp_path, "first.py")
+    _script(tmp_path, "second.py")
+    _source, program = _program(
+        tmp_path,
+        '(let* ((first (command-result first :argv ("python" "first.py") :returns Int)) '
+        '(second (command-result second :argv ("python" "second.py") :returns Int))) second)',
+        bindings={"first": "first.py", "second": "second.py"},
+        must_not_repeat=True,
+    )
+    with _publish(tmp_path, program) as authority:
+        assert runtime_module.execute_pure_run(authority, {}, run_id="run-1", workspace=tmp_path) == (0, 5)
+    run_root = tmp_path / ".state" / "runs" / "run-1"
+    site_classes = command_site_classes(program)
+    with memo_writer_lock(run_root) as fd:
+        files = workspace_files_module.WorkspaceFiles(run_root, root_fd=fd)
+        authority = load_run_authority(run_root, run_files=files)
+        first, second = [entry.data["identity"] for entry in sorted(
+            _started_snapshot(authority, program).active_commits.values(), key=lambda entry: entry.offset)]
+        before = authority.memo_path.read_bytes()
+        with pytest.raises(memo_module.MemoError) as refused:
+            invalidate_suffix(authority.memo_path, first, site_classes, run_files=files, checked_authority=authority)
+        assert (refused.value.code, refused.value.steps, authority.memo_path.read_bytes()) == (
+            "invalidate_must_not_repeat_committed", [second], before)
+        assert invalidate_suffix(authority.memo_path, second, site_classes, run_files=files,
+                                 checked_authority=authority)["record"] == "invalidated"
+        files.close()

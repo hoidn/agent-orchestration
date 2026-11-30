@@ -335,6 +335,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "E24": ("refused", "path_join_under_type_invalid"),
     "E26": ("refused", "procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
+    "E28": ("ran", 0, 2, 0),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -526,6 +527,8 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "E26": None,
     "E27": ("ran", 0, 2, 0),
     "E27-plain-resume": ("ran", 0, 2, 0),
+    "E28": ("ran", 2, 1, 0, "invalidate_must_not_repeat_committed"),
+    "E28-invalidate-itself": ("ran", 0, 2, 0),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -580,6 +583,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "E23-local": ("E23-bound",), "E23-input": ("E23-bound",),
     "E24": ("E24-imported", "E24-qualified"),
     "E27": ("E27-plain-resume",),
+    "E28": ("E28-invalidate-itself",),
 }
 
 
@@ -1269,9 +1273,17 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
 # is refused; with a plain `resume` in its place (the control) the run recovers with two launches.
 REMEDY_ROWS = {"E27": ("ran", 0, 2, 0), "E27-plain-resume": ("ran", 0, 2, 0)}
 
+# E28 (provider session context plan, Task T7): `invalidate` of a step before a committed `must_not_repeat` command
+# `b` cancels `b`'s commit too, and a plain `resume` then runs `b` again. The control invalidates `b` itself, the
+# explicit consent, after which `b` runs exactly once more. Outcome: the exit code of a refused `invalidate`, else of
+# the `resume`, and how many times `b` ran.
+NEVER_ROWS = {"E28": ("ran", 2, 1, 0, "invalidate_must_not_repeat_committed"), "E28-invalidate-itself": ("ran", 0, 2, 0)}
+NEVER_SOURCE = module(f'() -> Int (let* ((a {E("a", 1, "Int")}) '
+                      '(b (command-result once :argv ("python" "c.py" "b" "2") :returns Int))) (+ a b))')
+
 WANTED = {**{name: entry.wanted for name, entry in ROWS.items()},
           **{name: wanted for name, (wanted, _body) in A2_ROWS.items()},
-          **{name: entry.wanted for name, entry in PROVIDER_ROWS.items()}, **REMEDY_ROWS}
+          **{name: entry.wanted for name, entry in PROVIDER_ROWS.items()}, **REMEDY_ROWS, **NEVER_ROWS}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1375,6 +1387,29 @@ def observe_printed_remedy(row_id: str, root: Path) -> tuple[tuple, str]:
     return _ran(done, prompt_file_fixture._launches(root), 0), refused_resume.stderr + done.stderr
 
 
+def _cli(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", "-m", "orchestrator", *argv], cwd=root, env=_env(),
+                          capture_output=True, text=True, check=False)
+
+
+def observe_invalidated_never(row_id: str, root: Path) -> tuple[tuple, str]:
+    """E28: run, `invalidate` the first step (the control: `b` itself), then a plain `resume`."""
+    _install(root, {"m.orc": NEVER_SOURCE})
+    command = {"stable_command": ["python", "c.py"], "closure": ["c.py"]}
+    (root / "commands.json").write_text(json.dumps({"c": command, "once": {**command, "must_not_repeat": True}}),
+                                        encoding="utf-8")
+    ran = _cli(root, "run", "m.orc", "--entry-workflow", "m::run", "--source-root", ".",
+               "--command-boundaries-file", "commands.json")
+    (run_root,) = (root / ".orchestrate" / "runs").iterdir()
+    rows = [json.loads(line) for line in (run_root / "memo.jsonl").read_text(encoding="utf-8").splitlines()]
+    a, b = [row["identity"] for row in rows if row["record"] == "committed"]
+    invalidated = _cli(root, "invalidate", run_root.name, b if row_id == "E28-invalidate-itself" else a)
+    resumed = _cli(root, "resume", run_root.name)
+    done = invalidated if invalidated.returncode else resumed
+    runs_of_b = (root / "log.txt").read_text(encoding="utf-8").split().count("b")
+    return _ran(done, runs_of_b, 0), ran.stderr + invalidated.stderr + resumed.stderr
+
+
 ROUTE = ("The route for a changed frozen fact is an amendment with a reason that names the date of the row in the "
          "plan's ledger recording it. AMENDED, `row id: (new signature, reason)`: for a known row whose defect stayed "
          "while its key moved, it may change the function of a crash or traceback of the same exception class (a "
@@ -1425,6 +1460,11 @@ def test_provider_row(row_id, tmp_path):
 @pytest.mark.parametrize("row_id", sorted(REMEDY_ROWS))
 def test_printed_remedy_row(row_id, tmp_path):
     settle(row_id, *observe_printed_remedy(row_id, tmp_path))
+
+
+@pytest.mark.parametrize("row_id", sorted(NEVER_ROWS))
+def test_invalidated_never_repeat_row(row_id, tmp_path):
+    settle(row_id, *observe_invalidated_never(row_id, tmp_path))
 
 
 def test_known_list_only_shrinks():

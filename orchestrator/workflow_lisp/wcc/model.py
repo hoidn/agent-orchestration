@@ -918,7 +918,8 @@ def map_perform_payload_values(perform_kind, payload, transform, *, include_tran
             result["timeout_sec"] = transform(payload["timeout_sec"])
         result["show"] = tuple(transform(value) for value in payload["show"])
         return result
-    for name in ("model", "effort", "timeout_sec", "delivery", "materialization_attempts"):
+    for name in ("model", "effort", "timeout_sec", "fork_session", "continue_session", "delivery",
+                 "materialization_attempts"):
         if payload.get(name) is not None:
             result[name] = transform(payload[name])
     if isinstance(application, Mapping):

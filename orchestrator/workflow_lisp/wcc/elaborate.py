@@ -6372,6 +6372,8 @@ def _elaborate_effect_expr_to_binding_value(
             ("delivery", expr.delivery),
             ("materialization_attempts", expr.materialization_attempts),
             ("timeout_sec", expr.timeout_sec),
+            ("fork_session", expr.fork_session),
+            ("continue_session", expr.continue_session),
         ):
             if field_expr is None:
                 continue
