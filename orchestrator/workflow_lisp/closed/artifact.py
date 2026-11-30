@@ -26,7 +26,7 @@ from ..build_manifest_io import (
 )
 from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
 from ..effects import EffectSummary
-from ..workflows import PromptExtern, ProviderExtern, Stage3CompileResult
+from ..workflows import ProviderExtern, Stage3CompileResult
 from ..reader import SourceReadTrace
 from .build import Builder, build_closed_program
 from .effects import require_command_closures
@@ -98,51 +98,75 @@ def _perform_nodes(value: object):
             yield from _perform_nodes(item)
 
 
-def _named(kind: str, externs, value: str, matches) -> str:
-    """`<kind> extern <names>` for the externs bound to `value`, or `<kind>` when none is."""
-    names = sorted(extern.name for extern in externs if matches(extern, value))
-    return f"{kind} extern {', '.join(names)}" if names else kind
+def _prompt_sources(built: ClosedProgramBuildResult) -> dict[tuple[str, str], set[tuple[str, Path]]]:
+    """`(asset_base, path)` of each `asset_file` prompt extern a provider site names, in the entry's program and in
+    every program it imports -> `(extern name, source file)` pairs: a run reads it beside that source file, the one
+    its own program's reader resolves it from (`WorkflowAssetResolver`)."""
+    from ..expression_traversal import walk_expr
+    from ..expressions import NameExpr, ProviderResultExpr
+
+    sources: dict[tuple[str, str], set[tuple[str, Path]]] = {}
+    for program in built.builder._programs():
+        for definition in (*program.workflows.values(), *program.procedures.values()):
+            module = built.builder._module_for_owner(program, definition.definition.name, definition)
+            prompts = built.builder.configuration_for(program, module)["prompts"]
+            owner = program._io_source_paths.get(module)
+            for expression in walk_expr(definition.typed_body.expr):
+                if not (isinstance(expression, ProviderResultExpr) and isinstance(expression.prompt, NameExpr)):
+                    continue
+                binding = prompts.get(expression.prompt.name)
+                if owner is not None and binding is not None and binding["source_kind"] == "asset_file":
+                    sources.setdefault((binding["asset_base"], binding["path"]), set()).add(
+                        (expression.prompt.name, Path(owner)))
+    return sources
 
 
-def _binds_asset(extern, path: str) -> bool:
-    return isinstance(extern, PromptExtern) and extern.source_kind == "asset_file" and extern.path == path
+def _missing_prompts(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
+    """One diagnostic per `asset_file` prompt a reached provider site reads that exists beside none of the source
+    files whose sites name it. A prompt whose site is not found among the externs (a prompt passed as a value) is
+    not checked: the check never refuses a program that would run."""
+    reached = {(node["prompt"]["asset_base"], node["prompt"]["path"]) for node in _perform_nodes(built.program.tree)
+               if isinstance(node.get("prompt"), Mapping) and node["prompt"].get("source_kind") == "asset_file"}
+    sources = _prompt_sources(built)
+    diagnostics = []
+    for key in sorted(reached & set(sources)):
+        if any((owner.parent / key[1]).is_file() for _, owner in sources[key]):
+            continue
+        names = ", ".join(sorted({name for name, _ in sources[key]}))
+        owners = ", ".join(sorted({str(owner) for _, owner in sources[key]}))
+        diagnostics.append(_cli_request_diagnostic(
+            code="prompt_asset_missing", path=request.prompt_externs_path or request.source_path,
+            message=f"prompt extern {names}: asset file {key[1]} does not exist beside the workflow source {owners}"))
+    return diagnostics
 
 
-def _binds_template(extern, template: str) -> bool:
-    return isinstance(extern, ProviderExtern) and extern.provider_id == template
+def _unknown_templates(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> list:
+    """One diagnostic per provider template a provider site uses that `ProviderRegistry()` does not know, naming the
+    provider externs bound to it in the entry's program and the programs it imports."""
+    from orchestrator.providers.registry import ProviderRegistry
+
+    registry = ProviderRegistry()
+    templates = {node["provider"] for node in _perform_nodes(built.program.tree)
+                 if isinstance(node.get("provider"), str)}
+    externs = [extern for program in built.builder._programs() for extern in program.externs.values()
+               if isinstance(extern, ProviderExtern)]
+    diagnostics = []
+    for template in sorted(template for template in templates if not registry.exists(template)):
+        names = sorted({extern.name for extern in externs if extern.provider_id == template})
+        diagnostics.append(_cli_request_diagnostic(
+            code="provider_template_unknown", path=request.provider_externs_path or request.source_path,
+            message=f"provider{' extern ' + ', '.join(names) if names else ''}: {template} is not a provider template"))
+    return diagnostics
 
 
 def require_extern_targets(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> None:
     """`run` and `run --dry-run` (design E2): every `asset_file` prompt and every provider template that a
-    provider site of the program uses exists, before any call. Existence only: a prompt's content is read when its
-    step runs. One diagnostic per missing file or unknown template, at its manifest, naming the extern.
+    provider site of the program uses exists, before any call, every site counted, a branch a given run would not
+    take included. Existence only: a prompt's content is read when its step runs. One diagnostic per missing file or
+    unknown template, at its manifest, naming the extern.
 
-    Depends on the files beside the program's sources and on `ProviderRegistry()` (the templates a run resolves)."""
-    from orchestrator.providers.registry import ProviderRegistry
-
-    nodes = list(_perform_nodes(built.program.tree))
-    templates = sorted({node["provider"] for node in nodes if isinstance(node.get("provider"), str)})
-    assets = sorted({node["prompt"]["path"] for node in nodes if isinstance(node.get("prompt"), Mapping)
-                     and node["prompt"].get("source_kind") == "asset_file"})
-    externs = tuple(built.typed_program.externs.values())
-    # ponytail: an asset passes when it exists beside any source file of the program, since one manifest serves
-    # every module and each resolves it from its own directory; per-module checking needs each site's module.
-    source_dirs = {Path(path).parent for path in built.typed_program._io_source_paths.values()}
-    source_dirs.add(request.source_path.parent)
-    diagnostics = [
-        _cli_request_diagnostic(
-            code="prompt_asset_missing", path=request.prompt_externs_path or request.source_path,
-            message=f"{_named('prompt', externs, asset, _binds_asset)}: "
-                    f"asset file {asset} does not exist beside the workflow source {request.source_path}")
-        for asset in assets if not any((directory / asset).is_file() for directory in source_dirs)
-    ]
-    registry = ProviderRegistry()
-    diagnostics.extend(
-        _cli_request_diagnostic(
-            code="provider_template_unknown", path=request.provider_externs_path or request.source_path,
-            message=f"{_named('provider', externs, template, _binds_template)}: {template} is not a provider template")
-        for template in templates if not registry.exists(template)
-    )
+    Depends on the files beside the programs' sources and on `ProviderRegistry()` (the templates a run resolves)."""
+    diagnostics = [*_missing_prompts(built, request), *_unknown_templates(built, request)]
     if diagnostics:
         raise LispFrontendCompileError(tuple(diagnostics))
 

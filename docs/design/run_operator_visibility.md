@@ -338,7 +338,7 @@ argv-mode provider gets a null stdin, as the streaming path already gives it.
 | L1 | `specs/cli.md` (evaluated readers: `report` and the dashboard read file times under `effects/`) |
 | L2 | `specs/observability.md` (monitor classification of evaluated runs) |
 | P1, P2 | `specs/cli.md` (resume preflight and its refusal table), `specs/providers.md` (termination) |
-| E1, E2 | `specs/cli.md` (message texts; what `compile` and `--dry-run` check) |
+| E1, E2 | `specs/cli.md` (message texts; what `run` and `--dry-run` check) |
 | E5 | `specs/providers.md` (stdin of an argv-mode call) |
 | none | Corrections of drift: `specs/observability.md` describes `--stream-output` as the enabling flag while `specs/cli.md` says streaming is the default; `specs/cli.md` and the capability matrix say the SDK `run()` takes no cap, and it accepts the `run` options |
 

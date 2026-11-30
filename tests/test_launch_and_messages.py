@@ -191,3 +191,55 @@ def test_compile_accepts_a_program_whose_externs_do_not_resolve(tmp_path: Path, 
     _, stderr = process.communicate(timeout=120)
 
     assert process.returncode == 0, stderr
+
+
+BUNDLE_ENTRY = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defpath Report :kind relpath :under "reviews" :must-exist true)
+  (defrecord Task (text String))
+  (defworkflow run ((task String)) -> Report
+    (call sel-run :task (record Task :text task))))
+'''
+
+BUNDLE = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule sel) (export sel-run)
+  (defpath Report :kind relpath :under "reviews" :must-exist true)
+  (defrecord Task (text String))
+  (defworkflow sel-run ((task Task)) -> Report
+    (provider-result providers.claude :prompt prompts.serial :inputs (task)
+      :model "stand-in" :effort "low" :returns Report)))
+'''
+
+
+def _bundle_kit(tmp_path: Path):
+    """The kit whose entry calls the compiled bundle `lib/sel.orc`, whose provider site's prompt (`prompts.serial`,
+    `serial.md`) sits beside the bundle's source, where a run reads it, and not beside the entry."""
+    kit = build_kit(tmp_path, ("claude",))
+    (kit.ws / "lib").mkdir()
+    (kit.ws / "lib" / "sel.orc").write_text(BUNDLE, encoding="utf-8")
+    (kit.ws / "main.orc").write_text(BUNDLE_ENTRY, encoding="utf-8")
+    (kit.ws / "serial.md").rename(kit.ws / "lib" / "serial.md")
+    (kit.ws / "bundles.json").write_text(json.dumps({"sel-run": {"kind": "compiled", "path": "lib/sel.orc"}}))
+    (kit.ws / "inputs.json").write_text(json.dumps({"task": "stand-in"}), encoding="utf-8")
+    return kit
+
+
+BUNDLE_RUN = ("run", "main.orc", "--imported-workflow-bundles-file", "bundles.json")
+
+
+def test_a_bundle_whose_prompt_sits_beside_its_own_source_runs(tmp_path: Path) -> None:
+    process = start_cli(_bundle_kit(tmp_path), *BUNDLE_RUN)
+    stdout, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, stdout.splitlines()[-1:]) == (0, ['"reviews/serial.md"']), stderr
+
+
+def test_a_bundle_whose_prompt_is_missing_is_refused_at_launch_naming_the_extern_and_its_source(
+        tmp_path: Path) -> None:
+    kit = _bundle_kit(tmp_path)
+    (kit.ws / "lib" / "serial.md").unlink()
+    process = start_cli(kit, *BUNDLE_RUN)
+    _, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib" / "sel.orc") in stderr) == \
+        (2, True, True), stderr

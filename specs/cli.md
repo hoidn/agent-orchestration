@@ -421,11 +421,15 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 - Extern targets. `run` checks, after it has built the program and bound
   its inputs and before it creates the run root or launches any provider or
   command, that every `asset_file` prompt and every provider template that a
-  provider site of the program uses exists: the prompt file beside a source
-  file of the program (the entry's directory or an imported module's), the
-  template among the built-in provider templates. `run --dry-run` checks the
-  same. Manifest entries no site uses are not checked, and neither `compile`
-  nor `resume` checks. Each missing file or unknown template gives one
+  provider site of the program uses exists: the prompt file beside the source
+  file it is read from when that site runs (its own module's, so for a program
+  imported from a compiled bundle beside the bundle's source), the template
+  among the built-in provider templates. Every provider site of the program
+  counts, including one in a branch a given run would not take. `run
+  --dry-run` checks the same. Manifest entries no site uses, and a prompt that
+  reaches a site as a value rather than by its extern name, are not checked,
+  so the check never refuses a program whose calls would find their files;
+  neither `compile` nor `resume` checks. Each missing file or unknown template gives one
   diagnostic at its manifest, naming the externs bound to it:
   `[prompt_asset_missing] prompt extern <name>: asset file <path> does not
   exist beside the workflow source <source>` or
