@@ -238,11 +238,11 @@ composed twin, interrupted at the same moment, does the same.
 - The exposed window is short: the gap between launches and the contract launch, seconds against a
   task of minutes.
 - When the run is killed between launches no process of the attempt exists, and nothing sends the
-  contract later: the loop died with the run. When it is killed during a launch, that child can
-  outlive it today, as any provider child can; the
-  [run operator visibility](run_operator_visibility.md#processes-and-interruption) design's P1 and
-  P2 close that for every call, and every launch here carries the attempt's result locator, so P2's
-  scan covers them unchanged.
+  contract later: the loop died with the run. When it is interrupted or terminated during a launch
+  (SIGINT, SIGTERM, SIGHUP), it ends that child's process group, as for any provider call; a child that outlives a run
+  killed with SIGKILL makes `resume` refuse `resume_attempt_process_alive`
+  ([run operator visibility](run_operator_visibility.md#processes-and-interruption), P1 and P2),
+  and every launch here carries the attempt's result locator, so P2's scan covers them unchanged.
 
 **Re-sending only the contract to the recorded session is a later slice.** It would save the task's
 cost in that window and nothing else, and it is a new recovery path. It needs, per CLI: a durable

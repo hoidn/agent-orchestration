@@ -23,6 +23,13 @@ python -m orchestrator run workflows/examples/<workflow>.orc \
   --dry-run
 ```
 
+A `providers.json`, `prompts.json` or `commands.json` beside the source is used
+when its flag is absent, an `inputs.json` there when no input flag is given,
+and a module that exports one workflow needs
+no `--entry-workflow` ([CLI](../specs/cli.md), frontend flags and entry
+selection); most catalogued examples keep their manifests under
+`workflows/examples/inputs/`, so they need the flags.
+
 The [executor retirement](../docs/design/workflow_lisp_executor_retirement.md)
 ends executable entries through 2.34. The Design Delta drain and generic run
 watchdog are retired launch surfaces; their sources/reports remain historical.

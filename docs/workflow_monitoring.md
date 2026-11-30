@@ -1,9 +1,82 @@
 # Workflow Monitoring
 
-`orchestrator monitor` watches one or more configured workspaces and sends
+This guide covers watching a run while it runs (the console, `report`, a
+call's readable stream and the dashboard) and `orchestrator monitor`, which
+watches one or more configured workspaces and sends
 headless email notifications when workflow runs suspend for host input, complete, fail, crash, or stall.
-It is an external observer: it does not mutate run state, resume workflows, kill
-processes, or depend on workflow-authored finalization steps.
+The monitor is an external observer: it does not mutate run state, resume workflows, kill
+processes, or depend on workflow-authored finalization steps. To stop a run
+and continue it, see the lifecycle guide's
+[Interrupt a run](runtime_execution_lifecycle.md#interrupt-a-run).
+
+## Watch A Running Run
+
+Every surface below is a read-only view; the run's memo is the only authority
+([CLI readers](../specs/cli.md#evaluated-readers)).
+
+- **The console.** `run` and `resume` stream each provider call's output to
+  the terminal by default (`--quiet` turns it off; `--stream-output` is
+  accepted and changes nothing). Inside a parallel map each line starts with
+  the item's label, `r[1] | `. On stderr, a `start` and a `commit` line per
+  step, and last `ended <outcome> <elapsed> <run root>`.
+- **`report`.** `orchestrator report` (the latest run; `--run-id` picks
+  another) labels each step by its place in the program and what it calls,
+  and prints its canonical identity, the text `invalidate` takes, in the
+  step's details. Its `## In Flight` section lists every running step with
+  its elapsed time, its attempt and the path of its readable stream.
+- **A call's readable stream.** Follow one call with `tail -f` on the path
+  `report` prints. A call whose stdout is a Claude, Codex or `agy` transport
+  stream (a `<name>_metered` template, an agent turn, a `:delivery :two-turn`
+  call) writes `activity.txt`:
+  the assistant's text and one line per tool call,
+  `Tool started: <tool> — <summary>` (one line, at most 120 characters),
+  then `Tool completed: <tool>`. A call whose stdout is plain text (a
+  built-in template that is not metered, a command) has no `activity.txt`;
+  its `stdout.txt` is the stream, and the plain `claude -p` command prints
+  nothing until it ends. `stdout.txt` and `stderr.txt` exist from launch and
+  grow; a file's existence does not mean the attempt ended. The stream is
+  unmasked provider output: a tool summary can carry a secret the call was
+  given.
+- **The dashboard.** `orchestrator dashboard --workspace "$(pwd)"` serves a
+  run list, one row per run (status, workflow, `Now` with the running steps'
+  labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
+  status), and a run page: a summary bar, the steps (a parallel map folded
+  into one card), the `report` and `resume` commands, and the selected
+  step's panel with four tabs: Activity (the last 60 lines of its readable
+  stream), Prompt, Result and Errors (its error and the last 60 lines of its
+  `stderr.txt`). The pages of a running run reload every 5 seconds.
+
+From a stand-in run of a parallel map over a metered Claude call and a
+metered `agy` call (the kit in `tests/stand_in_kit.py`, on a closed `PATH`),
+`report` while both calls run:
+
+```text
+## In Flight
+- 1. reports — r[0] reviews/item0 — claude_unrestricted_workspace_metered · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/9949…/attempt-1/activity.txt`
+- 2. reports — r[1] reviews/item1 — agy_metered · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/ef38…/attempt-1/activity.txt`
+```
+
+The second call's `activity.txt`, and the same lines on the console:
+
+```text
+Tool started: write_file — /work/ws/note.txt
+Tool completed: write_file
+Tool started: run_command — cat note.txt
+Tool completed: run_command
+```
+
+```text
+r[1] | Tool started: write_file — /work/ws/note.txt
+r[1] | Tool completed: write_file
+```
+
+Not yet available: `monitor` does not classify an evaluated run as stalled,
+`report` shows no time of last output, and a built-in template that is not
+metered reports no usage ([design, Liveness and Usage By Default](design/run_operator_visibility.md#liveness),
+not implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
+[report markdown](../specs/observability.md#report-markdown),
+[attempt directories](../specs/state.md#attempt-directories) and the
+[display contract](../specs/observability.md).
 
 ## Monitoring And Recovery Tools
 
@@ -35,14 +108,16 @@ output bundles, and live tmux targets do not enter persisted workflow state.
 Use `orchestrator report` and the run's derived `state.json` view for workflow
 state. Do not use raw tmux `send-keys` to steer provider panes.
 
-Claude and Codex session panes show assistant text plus short tool-activity
-notices when tools start and finish or report an error. With `--stream-output`,
-the same notices reach the workflow console. They identify the tool and status;
-arguments, command bodies, full results and thinking/reasoning content are not
-displayed. Tool-only work can therefore be visible without an assistant
-narration. Other event types can still be silent, so a quiet pane alone does not
-establish a stalled run. These notices do not change the provider's returned
-text or typed output. See the [display contract](../specs/observability.md).
+Claude, Codex and `agy` session panes show assistant text plus short
+tool-activity notices when tools start and finish or report an error, the
+same lines as the console and the call's `activity.txt`
+([above](#watch-a-running-run)). A notice names the tool, a one-line summary
+of what it works on and its status; full command bodies, results and
+thinking/reasoning content are not displayed. Tool-only work can therefore be
+visible without an assistant narration. Other event types can still be
+silent, so a quiet pane alone does not establish a stalled run. These notices
+do not change the provider's returned text or typed output. See the
+[display contract](../specs/observability.md).
 
 ## Configuration
 
