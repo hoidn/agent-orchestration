@@ -314,25 +314,29 @@ runs added.
 
 Not part of the pipeline above: this needs a provider command line tool (here
 `claude`) installed and signed in, and it spends model calls. A provider step
-names a provider, a prompt and the result type; the runtime tells the model
-where and in what shape to write the result.
+names a provider and a prompt; the prompt, written in the same file, declares
+its inputs and its result type, and the runtime tells the model where and in
+what shape to write the result.
 
 ```lisp
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule summary)
   (export run)
   (defrecord Summary (title String) (sentences Int))
+  (defprompt summarize (:fills (text :text)) -> Summary
+    "Give this text a title and count its sentences: {text}")
   (defworkflow run ((text String)) -> Summary
-    (provider-result providers.writer :prompt prompts.summarize
-      :inputs (text) :model "claude-haiku-5-5" :effort "low" :returns Summary)))
+    (provider-result providers.writer :model "claude-haiku-5-5" :effort "low"
+      :prompt (summarize :text text))))
 ```
 
 Save it as `summary.orc` in a new directory, with `providers.json` holding
 `{"providers.writer": "claude_unrestricted_workspace"}` (a profile that runs
-`claude -p` in that directory without permission prompts), `prompts.json`
-holding `{"prompts.summarize": "summarize.md"}`, and the prompt in
-`summarize.md`. Run it with
-`orchestrator run summary.orc --input text="One. Two."`.
+`claude -p` in that directory without permission prompts). Run it with
+`orchestrator run summary.orc --input text="One. Two."`; add `--dry-run` to
+check the program and its bindings without a call. The drafting guide's
+[one-file style](lisp_workflow_drafting_guide.md#default-style-one-file) says
+when a prompt belongs in a file of its own instead.
 
 ## Next
 
