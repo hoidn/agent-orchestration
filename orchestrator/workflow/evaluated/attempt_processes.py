@@ -1,4 +1,4 @@
-"""Whether any process an attempt of this run started is still alive (Linux `/proc`).
+"""Which processes an attempt of this run started are still alive (Linux `/proc`): of any attempt, or of named ones.
 
 Each external attempt runs with `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` set to its own result locator under
 `<run root>/effects/` (`commands.launch_command`, the provider launchers); every descendant inherits it unless
