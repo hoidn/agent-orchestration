@@ -31,6 +31,7 @@ from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.observation import ActivityStream, LabelledLines, terminal_safe_line
 from orchestrator.providers.session_transport import create_session_transport_accumulator
+from orchestrator.providers.session_transport_agy import frame_input_line
 from orchestrator.providers.session_transport_claude import frame_user_line
 from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
 from orchestrator.providers.types import (LiveOutput, OpenInput, ProviderParams, ProviderSessionMetadataMode,
@@ -334,7 +335,7 @@ def launch_provider(
                                      cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
                                      options=_launch_options(identity, logical_workspace_root, observation_handle,
                                                              control),
-                                     open_input=_open_input(messages,
+                                     open_input=_open_input(executor, node, messages,
                                                             partial(_show_operator, output, stream_output)))
         finally:
             output.close()
@@ -424,10 +425,16 @@ def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, sess
     return messages
 
 
-def _open_input(messages: WorkspaceFiles | None, show) -> OpenInput | None:
-    """The call's open input, whose further messages are the operator's message files (design O3)."""
-    return None if messages is None else OpenInput(frame=frame_user_line,
-                                                   messages=operator_messages.message_source(messages, show))
+# The input line of each CLI that opens its input, and whether its `result` events acknowledge lines by count.
+_INPUT_LINES = {"claude": (frame_user_line, False), "agy": (frame_input_line, True)}
+
+
+def _open_input(executor, node, messages: WorkspaceFiles | None, show) -> OpenInput | None:
+    """The call's open input, framed for its CLI, whose further messages are the operator's message files (O3)."""
+    if messages is None:
+        return None
+    frame, by_count = _INPUT_LINES[executor.registry.plain_call(node["provider"], open_input=True).command[0]]
+    return OpenInput(frame=frame, by_count=by_count, messages=operator_messages.message_source(messages, show))
 
 
 def _show_operator(output: "_AttemptOutput", stream_output: bool, by: str, text: str) -> None:

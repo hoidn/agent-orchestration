@@ -1,6 +1,6 @@
 """`run --chat` and `resume --chat` (design dashboard_chat I1, I2, I4, O2): through the public command line, over the
-stand-in kit with its `converse` stand-in as `claude`. A plain call of `claude_unrestricted_workspace` keeps its input
-open; every other call, and every call of an invocation without the flag, launches as before."""
+stand-in kit with its `converse` stand-in as `claude` and `agy`. A plain call of `claude_unrestricted_workspace` or
+`agy` keeps its input open; every other call, and every call of an invocation without the flag, launches as before."""
 from __future__ import annotations
 
 import json
@@ -13,6 +13,7 @@ from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, resume_args, start_cli
 
 INPUT_FLAGS = ["--input-format", "stream-json", "--replay-user-messages"]
+AGY_INPUT_FLAGS = ["--input-format", "stream-json"]
 CLAUDE_CALLS = ("item0", "serial")
 
 
@@ -85,17 +86,38 @@ def test_chat_changes_no_argv_digest_value_attempt_file_or_prompt_of_a_run(kit):
     _run(kit, *RUN, "--chat")
     chat = {name: _argv(kit, name) for name in ("item0", "item1", "item2", "serial")}
 
-    assert chat == {**plain, **{name: plain[name] + INPUT_FLAGS for name in CLAUDE_CALLS}}
+    assert chat == {**plain, **{name: plain[name] + INPUT_FLAGS for name in CLAUDE_CALLS},
+                    "item2": [*plain["item2"][:-1], *AGY_INPUT_FLAGS, "-p"]}
     without, with_chat = map(_record, _runs(kit))
     assert without == with_chat
 
 
-def test_chat_launches_the_codex_and_agy_items_as_before(kit):
+def test_chat_launches_the_codex_item_as_before(kit):
     kit.plan({name: "converse" for name in CLAUDE_CALLS})
     _run(kit, *RUN, "--chat")
 
-    assert [_messages(kit, name).exists() for name in ("item0", "item1", "item2")] == [True, False, False]
-    assert not any(flag in _argv(kit, name) for name in ("item1", "item2") for flag in INPUT_FLAGS[::2])
+    assert [_messages(kit, name).exists() for name in ("item0", "item1", "item2")] == [True, False, True]
+    assert not any(flag in _argv(kit, "item1") for flag in INPUT_FLAGS[::2])
+
+
+def test_chat_launches_an_agy_call_with_input_flags_and_the_prompt_as_the_first_input_line(kit):
+    """Ruling A: `-p ""` in place of the prompt, which is the first input line; `messages/` is created."""
+    _run(kit, *RUN, "--chat")
+    argv = json.loads((kit.control / "argv-item2.json").read_text())
+    first = json.loads((kit.control / "received-item2.jsonl").read_text().splitlines()[0])
+
+    assert argv[-4:] == [*AGY_INPUT_FLAGS, "-p", ""]
+    assert first["message"]["content"].encode() == (kit.attempt_dir("item2") / "prompt.txt").read_bytes()
+    assert stat.S_IMODE(_messages(kit, "item2").stat().st_mode) == 0o700
+
+
+def test_chat_launches_an_explicit_agy_metered_name_as_before(tmp_path):
+    kit = build_kit(tmp_path, ("agy",), metered=True)
+    try:
+        _run(kit, *RUN, "--chat")
+        assert (_messages(kit, "item0").exists(), AGY_INPUT_FLAGS[0] in _argv(kit, "item0")) == (False, False)
+    finally:
+        kill_call_processes(kit)
 
 
 def test_a_run_started_without_chat_resumes_with_it(kit):

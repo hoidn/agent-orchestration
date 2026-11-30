@@ -470,8 +470,8 @@ class ProviderExecutor:
 
         `fork_session` launches the call as a fork of that session (`registry.fork_argv`); the caller has
         judged it with `session_preflight` first. `open_input` launches a plain call by its open-input command
-        (`registry.plain_call(..., open_input=True)`) with its input kept open; the caller passes it only for a
-        plain call of a template that `opens_input`.
+        (`registry.plain_call(..., open_input=True)`) with the prompt on standard input and the input kept open;
+        the caller passes it only for a plain call of a template that `opens_input`.
 
         Args:
             provider_name: Name of the provider to invoke
@@ -565,6 +565,7 @@ class ProviderExecutor:
             }
 
         plain = self.registry.plain_call(provider_name, open_input=open_input is not None)    # design M1, I1
+        input_mode = provider.input_mode if open_input is None else InputMode.STDIN
         command_template = plain.command
         command_variant = "command"
         metadata_mode = plain.command_metadata_mode
@@ -615,7 +616,7 @@ class ProviderExecutor:
         # Build command with substitution
         command, missing_placeholders, invalid_prompt = self._build_command(
             command_template=command_template,
-            input_mode=provider.input_mode,
+            input_mode=input_mode,
             params=substituted_params,
             context=context,
             prompt=prompt_content,
@@ -728,8 +729,8 @@ class ProviderExecutor:
         try:
             invocation = ProviderInvocation(
                 command=command,
-                input_mode=provider.input_mode,
-                prompt=prompt_content if provider.input_mode == InputMode.STDIN else None,
+                input_mode=input_mode,
+                prompt=prompt_content if input_mode == InputMode.STDIN else None,
                 output_file=params.output_file,
                 env=secrets_context.child_env,  # Use composed environment
                 timeout_sec=timeout_sec,

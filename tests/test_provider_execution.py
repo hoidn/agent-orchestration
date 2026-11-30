@@ -29,7 +29,7 @@ from orchestrator.providers import (
     ProviderSessionRequest,
     ProviderSessionSupport,
 )
-from orchestrator.providers.types import PreparedProviderPolicy, ProviderInvocation
+from orchestrator.providers.types import OpenInput, PreparedProviderPolicy, ProviderInvocation
 from orchestrator.providers.control import ProviderExecutionControl
 from orchestrator.workflow.provider_attempts import (
     PROVIDER_ATTEMPT_SITE_KEY_ENV,
@@ -518,8 +518,27 @@ class TestProviderExecutor:
         assert (command[:2], sorted(command)) == (expected[:2], sorted(expected))
         assert self.registry.opens_input("claude_unrestricted_workspace")
 
+    def test_open_input_agy_argv_equals_the_captured_argv_but_for_the_model_and_effort_values(self):
+        """Design dashboard_chat I1: `agy`'s metered command with its input flags, `-p ""` in place of the prompt."""
+        captured = json.loads((Path(__file__).parent / "fixtures/providers/agy_stream_input/argv.json")
+                              .read_text())["argv"]
+        expected = [{"gemini-3.8-flash": "${model}", "low": "${effort}"}.get(token, token) for token in captured]
+        opened = self.registry.plain_call("agy", open_input=True)
+
+        assert (opened.command[-2:], sorted(opened.command)) == (["-p", ""], sorted(expected))
+        assert (opened.input_mode, self.registry.opens_input("agy")) == (InputMode.STDIN, True)
+
+    def test_open_input_agy_puts_the_prompt_on_standard_input_only(self):
+        invocation, error = self.executor.prepare_invocation(
+            "agy", ProviderParams(params={}), {}, "the prompt", open_input=OpenInput(frame=lambda text, line: b""))
+
+        assert error is None and invocation.command[-2:] == ["-p", ""]
+        assert (invocation.input_mode, invocation.prompt, "the prompt" in invocation.command) == (
+            InputMode.STDIN, "the prompt", False)
+
     def test_open_input_every_other_builtin_resolves_as_without_the_argument(self):
-        others = [name for name in self.registry.list_providers() if name != "claude_unrestricted_workspace"]
+        others = [name for name in self.registry.list_providers()
+                  if name not in ("claude_unrestricted_workspace", "agy")]
         assert [name for name in others
                 if self.registry.plain_call(name, open_input=True) is not self.registry.plain_call(name)
                 or self.registry.opens_input(name)] == []
