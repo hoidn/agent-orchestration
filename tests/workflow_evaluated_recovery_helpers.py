@@ -266,9 +266,28 @@ def _gone(pid: int) -> bool:
     return state == "Z"
 
 
+def _descendant_groups(pid: int) -> set[int]:
+    """The process groups of `pid`'s live descendants: a provider call or command runs in a group of its own."""
+    parents = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        parents[int(entry.name)] = (int(fields[1]), int(fields[2]))      # ppid, pgrp
+    found, frontier = set(), {pid}
+    while frontier:
+        frontier = {child for child, (parent, _group) in parents.items() if parent in frontier} - found
+        found |= frontier
+    return {parents[child][1] for child in found}
+
+
 def _kill_tree(process: subprocess.Popen, marker: dict | None) -> None:
-    """SIGKILL the CLI's own group and, if a stand-in left it, the stand-in's group; reap both."""
-    groups = {process.pid} | ({marker["pgid"]} if marker else set())
+    """SIGKILL the CLI's own group, its calls' groups and, if a stand-in left it, the stand-in's group; reap them:
+    a crash of the run takes its calls with it."""
+    groups = {process.pid} | _descendant_groups(process.pid) | ({marker["pgid"]} if marker else set())
     for group in groups:
         try:
             os.killpg(group, signal.SIGKILL)
