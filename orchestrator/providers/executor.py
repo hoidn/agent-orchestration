@@ -1,7 +1,9 @@
 """Provider executor for running provider commands."""
 
+import hashlib
 import logging
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -31,7 +33,7 @@ from .types import (
     validate_turn_boundary_resume_capability,
 )
 from .interactive_terminal import InteractiveMemberInvocation
-from .registry import ProviderRegistry
+from .registry import ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv, fork_store
 from .control import ProviderExecutionControl
 from .observation import (
     ProviderObservationHandle,
@@ -53,6 +55,30 @@ from ..variables.substitution import VariableSubstitutor
 
 
 logger = logging.getLogger(__name__)
+
+# Session ids a call from an existing session accepts (design D5): a UUID cannot be read as a flag and keeps the
+# Codex lookup from globbing many rollouts; an agy conversation id is a plain token.
+_SESSION_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_AGY_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def _require_session_id(value: Any, form: "re.Pattern[str]", what: str) -> None:
+    if not isinstance(value, str) or not form.fullmatch(value):
+        raise ProviderSessionRefusal("provider_session_id_invalid", f"session id {value!r} is not {what}")
+
+
+def _fork_source(cli: str, adapter: Any, session_id: str) -> Dict[str, Any]:
+    """The source session's evidence: located by the native-store adapter, then hashed; named by its home only."""
+    found = adapter.locate(session_id)
+    if found.ambiguous:
+        raise ProviderSessionRefusal("provider_session_ambiguous",
+                                     f"{cli} session {session_id} matches more than one file under {adapter.home}")
+    if found.path is None:
+        raise ProviderSessionRefusal("provider_session_not_found", f"no {cli} session {session_id} under {adapter.home}")
+    with open(found.path, "rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        size = stream.tell()
+    return {"cli": cli, "session_id": session_id, "home": str(adapter.home), "size": size, "sha256": "sha256:" + digest}
 
 
 ProviderExecutionClassification = Literal[
@@ -238,9 +264,13 @@ class ProviderExecutor:
         provider_call_policy: Optional[Mapping[str, object]] = None,
         provider_session_dir: Optional[str] = None,
         provider_session_identity: Optional[Tuple[int, int]] = None,
+        fork_session: Optional[str] = None,
     ) -> Tuple[Optional[ProviderInvocation], Optional[Dict[str, Any]]]:
         """
         Prepare a provider invocation.
+
+        `fork_session` launches the call as a fork of that session (`registry.fork_argv`); the caller has
+        judged it with `session_preflight` first.
 
         Args:
             provider_name: Name of the provider to invoke
@@ -369,6 +399,11 @@ class ProviderExecutor:
                 fragment = policy_fragments.get(canonical_option)
                 if fragment is not None:
                     command_template.extend(fragment)
+        if fork_session is not None:
+            try:
+                command_template = fork_argv(provider, list(command_template))
+            except ProviderSessionRefusal as exc:
+                return None, {"type": exc.code, "message": str(exc), "context": {"provider": provider_name}}
 
         provider_conf_root = None
         if provider_name == "omp_no_tools":
@@ -382,7 +417,7 @@ class ProviderExecutor:
             params=substituted_params,
             context=context,
             prompt=prompt_content,
-            session_id=session_request.session_id if session_request is not None else None,
+            session_id=session_request.session_id if session_request is not None else fork_session,
             provider_session_dir=provider_session_dir,
             provider_conf_root=provider_conf_root,
         )
@@ -906,6 +941,29 @@ class ProviderExecutor:
                 "prepared canonical provider policy value is invalid"
             )
         return value
+
+    def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
+                          continue_session: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Judge a call from an existing session before `started` (provider_call_fork_session design D5).
+
+        Resolves the template as `prepare_invocation` does. Returns a fork's source evidence (CLI, id, the home
+        searched, the source file's size and SHA-256, never its path), None otherwise; raises
+        ProviderSessionRefusal. Reads the native store (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` or the default homes).
+        """
+        from .native_store import native_store_adapter
+
+        template = self.registry.get(provider_name)
+        if template is None or (fork_session is None and continue_session is None):
+            return None     # an unknown template fails at preparation (`provider_not_found`)
+        if continue_session is not None:
+            if not continues_sessions(template):
+                raise ProviderSessionRefusal("provider_session_continue_unsupported", f"provider {provider_name!r} "
+                    "cannot append to a session: only an `agy` template with a resume command can")
+            _require_session_id(continue_session, _AGY_CONVERSATION_ID, "an agy conversation id")
+            return None
+        adapter = native_store_adapter(fork_store(template))
+        _require_session_id(fork_session, _SESSION_UUID, "a canonical session UUID")
+        return _fork_source(template.command[0], adapter, fork_session)
 
     def prepare_interactive_invocation(
         self,
