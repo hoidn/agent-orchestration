@@ -133,11 +133,24 @@ def _recipe_path(locator: str | None, workspace: Path) -> Path | None:
 
 
 def _bind_recipe(program: Any, recipe: Mapping[str, Any], workspace: Path, run_files=None) -> dict[str, Any]:
+    input_path = _recipe_path(recipe["input_file"], workspace)
+    return _bind_with_input_file(program, _resume_physical_path(input_path, run_files), input_path,
+                                 recipe["input_overrides"], workspace)
+
+
+def _bind_with_input_file(program, physical: Path | None, named: Path | None, overrides, workspace):
+    """Bind the input file's values with `overrides` over them; a binding failure caused by a value from the file
+    (an undeclared name, a value that fails its contract) names the file, as `named` (design E1)."""
     from orchestrator.cli.commands.run import parse_inputs
-    input_path = _resume_physical_path(_recipe_path(recipe["input_file"], workspace), run_files)
-    provided = parse_inputs(Namespace(input_file=str(input_path) if input_path is not None else None))
-    provided.update(recipe["input_overrides"])
-    return bind_program_inputs(program, provided, workspace=workspace)
+    from_file = parse_inputs(Namespace(input_file=str(physical) if physical is not None else None))
+    try:
+        return bind_program_inputs(program, {**from_file, **overrides}, workspace=workspace)
+    except WorkflowSignatureError as exc:
+        context = exc.error["context"]
+        culprits = context.get("inputs") or [context.get("input")]
+        if not any(name in from_file and name not in overrides for name in culprits):
+            raise
+        raise WorkflowSignatureError(f"{exc} (from the input file {named})", context=context) from exc
 
 
 def _resume_build_request(header: Mapping[str, Any], workspace: Path, run_files=None) -> FrontendBuildRequest:
@@ -432,10 +445,10 @@ def _externs_unresolved(built, request) -> bool:
 
 
 def _bind_initial_inputs(program, args, recipe, workspace):
-    from orchestrator.cli.commands.run import parse_inputs
-    provided = parse_inputs(Namespace(input_file=getattr(args, "input_file", None)))
-    provided.update(recipe["input_overrides"])
-    return bind_program_inputs(program, provided, workspace=workspace)
+    input_file = getattr(args, "input_file", None)
+    named = getattr(args, "logical_input_file", None) or input_file
+    return _bind_with_input_file(program, Path(input_file) if input_file else None, named,
+                                 recipe["input_overrides"], workspace)
 
 
 def _reserved_files(stack, root, identity, fd):

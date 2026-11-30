@@ -243,3 +243,27 @@ def test_a_bundle_whose_prompt_is_missing_is_refused_at_launch_naming_the_extern
 
     assert (process.returncode, "prompts.serial" in stderr, str(kit.ws / "lib" / "sel.orc") in stderr) == \
         (2, True, True), stderr
+
+
+def test_an_invalid_default_input_file_is_named_under_quiet(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    (kit.ws / "inputs.json").write_text("not json")
+    _, stderr = start_cli(kit, "run", "main.orc", "--dry-run", "--quiet").communicate(timeout=120)
+
+    assert "inputs.json" in stderr, stderr
+
+
+def test_an_input_name_the_workflow_does_not_declare_names_the_input_file_it_came_from(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    inputs = json.loads((kit.ws / "inputs.json").read_text())
+    (kit.ws / "inputs.json").write_text(json.dumps({**inputs, "bogus": 1}))
+    _, stderr = start_cli(kit, "run", "main.orc", "--dry-run", "--quiet").communicate(timeout=120)
+
+    assert ("bogus" in stderr, "inputs.json" in stderr) == (True, True), stderr
+
+
+def test_an_input_flag_error_does_not_name_an_input_file(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, ("claude",))
+    _, stderr = start_cli(kit, *RUN, "--dry-run", "--quiet", "--input", "bogus=1").communicate(timeout=120)
+
+    assert ("bogus" in stderr, "inputs.json" in stderr) == (True, False), stderr
