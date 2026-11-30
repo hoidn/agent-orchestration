@@ -1,0 +1,150 @@
+# Dashboard: The Workflow Source On The Run Page
+
+Status: implementation plan, written 2026-11-30 for the owner's request
+"ui improvements eg orc code scroll highlight select by step interactive"
+(the run dashboard, `orchestrator dashboard`). No provider call. The
+dashboard's contract is in the [CLI specification](../../specs/cli.md)
+(`dashboard`); this plan holds what exists, the decisions, the tasks and the
+ledger.
+
+## What exists
+
+- The run page (`orchestrator/dashboard/run_page.py`) has two columns: the
+  steps, and a panel for the selected step with five tabs (Activity, Prompt,
+  Result, Errors, Chat). A step is selected by a link
+  (`?step=<identity>&tab=<tab>`); a live run's page reloads every 5 seconds.
+- The page shows no workflow source. A reader who wants to know which form
+  ran a step opens the `.orc` file elsewhere and matches names by eye.
+- The dashboard serves no script: its content security policy has
+  `script-src 'none'`, and the specification says its routes are "GET only,
+  read-only, no script".
+- Every run directory holds `closed_program.json`, the program the run
+  executes. Its `sites` table lists each effect site as
+  `(definition, path)`, for example
+  `("workflow:seeded::run", "loop:s[*] / fable / body / #1 / body / par-map:dir[*] / #1")`;
+  a step's identity is such a path with the indices filled in
+  (`loop:s[1] … par-map:dir[0]`). The program's nodes carry a `site`
+  annotation and an `@` provenance whose `span` is the authored form's start,
+  `file:line:column`.
+- `state.json` records `workflow_file` and `workflow_checksum` (SHA-256 of
+  the entry source).
+- The lexical classes of the language exist twice already: the reader, and
+  the Vim syntax file generated from the form registry
+  (`orchestrator/lsp/vim_syntax.py`).
+
+## Approach
+
+A sixth tab, **Source**, in the selected step's panel: the `.orc` file that
+holds the form which ran the step, coloured, with that form marked and
+scrolled into view; each form that is an effect site links to its step.
+Everything is rendered by the server and driven by links and CSS, so the
+no-script rule stays.
+
+What this makes harder:
+
+- The dashboard reads source files from disk, a new kind of file read for
+  it. The read is confined (below); a later wish to show sources elsewhere
+  must keep the same confinement.
+- The marks depend on the closed program's node shape (`site`, `@` and its
+  `span`). A change to that shape drops the marks; the tests over a real
+  compiled run are the guard.
+- Each click is a page load. Without script there is no scrolling of the
+  code without a navigation, and a live run's reload every 5 seconds returns
+  the code to the selected form.
+- A third place knows the language's lexical classes unless the reader's
+  own tokens are reused; the task says which.
+
+## Decisions
+
+1. **No script.** The policy and the specification sentence are unchanged.
+   Selection is a link; scrolling is the URL fragment; marking is a class the
+   server writes; hover marking is CSS.
+2. **A tab, not a third column.** The steps stay on the left and the code is
+   on the right, so a step and its form are seen together; the output tabs are
+   one click away. The step list's links keep the current tab, so with Source
+   open, clicking steps walks through the code.
+3. **Step to form.** The step's identity is joined to its site row by the
+   runtime's own rule for a site path (the function the runtime or `resume`
+   uses; no pattern written for the dashboard), the site to its node in the
+   run's `closed_program.json`, the node to its `@` span. The form's end is
+   the matching parenthesis, found over the same tokens that colour the file.
+   A step whose node has no span (a form a macro produced, a generated
+   procedure) shows the entry file unmarked and a line that says no source
+   position is recorded for it.
+4. **Which file.** The file the step's span names; without a selected step
+   or a span, the run's entry file. A file is read only when its resolved
+   path is inside the run's workspace root (by the dashboard's existing file
+   policy, symbolic links included) or inside the packaged standard-library
+   root. Any other path is named and not read.
+5. **A changed file.** When the entry file's SHA-256 differs from the run's
+   `workflow_checksum`, a line above the code says the file changed after the
+   run and positions may not match; the code is still shown, without marks.
+   A file other than the entry file has no recorded checksum: a line says its
+   text is the current file's. (If the closed program records a hash for it,
+   use that instead and say so in the ledger.)
+6. **Form to step.** A site's form is wrapped in a `span`; its head atom is
+   the link. The link selects the latest step of that site (a loop or a map
+   runs a site many times) and keeps the Source tab. A site no step has
+   reached yet is marked as not run and has no link.
+7. **Marking.** The selected step's form has the selected class and the
+   fragment's `id`; every other form of a site that has run has a quieter
+   mark, with its status (completed, failed, running) as in the step list's
+   icons. Hovering a step row marks its form and hovering a form marks its
+   step rows, by one generated CSS rule per site with `:has()`; a browser
+   without `:has()` loses only the hover.
+8. **Colours.** Comments, strings (with escapes), numbers, keywords, and form
+   heads by the form registry's kind, the classes of
+   `orchestrator/lsp/vim_syntax.py`. Reuse the reader's tokenizer if it gives
+   token spans for a whole file, including one the reader would refuse later
+   (an unclosed form must still be shown, as plain text from the failure on);
+   otherwise one small lexer in the dashboard package, with the head table
+   imported from the registry, not copied. Line numbers are shown; a line is
+   addressable (`#L21`).
+9. **Size.** The code sits in a box of bounded height that scrolls; the
+   selected form is brought into view by the fragment with some lines of
+   context above it. A file above the dashboard's existing preview size limit
+   is not rendered; the line says so and links the file.
+10. Everything shown is escaped; the source is text, never markup.
+
+## Tasks
+
+Tests first and failing first, in the style of `tests/test_dashboard_pages.py`
+and `tests/test_workflow_evaluated_dashboard.py` (a run produced by the real
+compiler and a stand-in provider; assertions on the page's structure, never
+on prompt text).
+
+1. Step to form: for a run of a workflow with a loop, a map and a call into a
+   second module, each step's Source tab marks the form at the right line and
+   column, and the form's extent ends at its closing parenthesis (a string
+   holding `)` and a comment holding `(` inside it).
+2. The tab and its links: Source is a tab; the step list keeps the tab; a
+   site's head links to its latest step with the fragment; a site not run has
+   no link; hover rules exist for each site.
+3. Confinement and staleness: a span naming a file outside the workspace is
+   named and not read (a `closed_program.json` edited to name `/etc/hostname`,
+   and a symbolic link inside the workspace pointing out of it); a changed
+   entry file shows the line and no marks; a missing file shows a line.
+4. Escaping and the policy: a source holding `<script>` and `&` is shown
+   escaped; the response's policy header is unchanged.
+5. Colours: literal `(text, class)` rows for one line of each kind.
+6. Docs: the `dashboard` part of `specs/cli.md` (the tab, what it reads, the
+   confinement), [monitoring](../workflow_monitoring.md), the
+   [capability matrix](../capability_status_matrix.md#run-visibility) row,
+   this plan's ledger.
+7. Smoke: a dashboard from the worktree on a free loopback port over a real
+   workspace, the Source tab of a finished run fetched, and a headless
+   Chromium screenshot of it at 1440 by 900 kept for the coordinator.
+
+## Not selected
+
+- Script of any kind; scrolling the code without a page load.
+- Source on the run list, in `report`, or for a retired run.
+- Editing, or opening the file in an editor.
+- Types, hover text or go-to-definition in the browser (the language server
+  has them in the editor).
+
+## Ledger
+
+| Date | Entry |
+| --- | --- |
+| 2026-11-30 | Plan written. Decisions 1 to 10 taken by the coordinator; decision 1 (no script) keeps the specification's rule and is the one the owner may want otherwise. Branch `dashboard-source-pane`. |
