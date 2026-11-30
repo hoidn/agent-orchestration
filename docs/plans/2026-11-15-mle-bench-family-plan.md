@@ -964,9 +964,12 @@ that stops by itself: USD 1 to 8, central about USD 3) and are not measured.
   owner makes with its `fingerprint` function in the placement terminal (owner action 1, the
   command there) and keeps outside the token directory; the scan runs over the prepared data, each build context and each agent image's export,
   and a match drops the competition (Task 10). The withholding check's `--withheld` input is the
-  competition's unpacked download, not the token directory, which no tool of ours reads. How the
-  account name is searched for is not ruled yet: it has too little entropy for a stored salted
-  fingerprint (Task 10).
+  competition's unpacked download, not the token directory, which no tool of ours reads. The account name
+  has too little entropy for a stored salted fingerprint, so nothing derived from it is stored
+  (ruling R-j): `fetch.sh`, the one process that reads `kaggle.json`, searches the prepared data and
+  each build context for the name while the token directory still exists, case-insensitively, and
+  reports only a count and the paths, never the matched text; a match drops the competition. Images
+  are built from searched contexts alone, so an image export is searched for the key only.
 - **The token directory goes after each preparation batch.** Besides `kaggle.json` it holds one
   `fetch-<slug>.log` per competition (the download tool's whole output, which may name the account),
   `tmp/` (the tool's `TMPDIR`) and `cache/` (the benchmark's `diskcache` of file checksums, which
@@ -1619,6 +1622,7 @@ its blockers and majors were accepted. The wrapper is kept, and nothing under
 | 2026-11-29 | R-g (Task 10a: link refusals) | `fetch.sh`'s link refusals are accepted as reviewed; the three cases not refused (a directory at a log path, a hard-linked `kaggle.json`, a linked `~/mle-cache/prepared`) are recorded; three guards are added only if the script changes for another reason (Task 10a) | None of the three lets the key or the account name reach a pane, and reopening the reviewed script costs a new review | A planted hard link or directory needs a process of the owner's user, which has the key anyway |
 | 2026-11-29 | R-h (owner actions) | A short list of what the owner does before Task 10 and before a GPU tranche sits under "Owner actions and questions": disk on `/home` and `/` with today's shortfalls, closing games, Steam and other GPU users before a GPU launch, and the account, token, fingerprint, rules, account-name and weights items; nothing is deleted by this line's agents or the coordinator | Task 10 is blocked by `qualify.sh`'s 60 GiB, and `gpu_refusal` refuses while a compute process holds the card; both are the owner's to clear | A list out of date sends the owner to free the wrong amount; a graphics-only program left running is not refused and takes memory from an attempt |
 | 2026-11-29 | R-i (Task 9 re-review) | Task 11 gives `rehearse.py verify` an expected row for killed starts before its `timeout+kill` rerun, and the nit that `_paid_signal` calls `Passthrough.paid_signal` on a stand-in holding only `paid_usage` is recorded there (Task 11) | `verify` held in Task 9's run only because the kill came after the session's last request; a kill mid-session will likely reconcile to another row | Without it, a correct rerun fails `verify`; the nit breaks only if `paid_signal` reads another attribute |
+| 2026-11-30 | R-j (Task 10: the account-name search) | The account name is searched for by `fetch.sh` itself, in the process that already reads `kaggle.json`: over the prepared data and each build context, case-insensitively, before the token directory is deleted; it reports a count and paths, never the matched text, and stores nothing derived from the name. A match drops the competition. Image exports are searched for the key only, because images are built from searched contexts alone. The change to `fetch.sh` is built and independently reviewed with Task 10 before the first real download. Ruled by the coordinator; authority: owner, 2026-11-30, in the coordinating session: "i delegate decisions to you", said in reply to the coordinator's list of decisions waiting for the owner (this one among them). Coordinator's reading: it covers the decisions on that list; it changes no model rule (Haiku by default, Sonnet ceiling, no Fable), not the credential rule, and nothing that needs the owner's hands or the owner's knowledge of the account. Owner actions 1 to 3 (the account, the credential, accepting and reading each competition's rules) stay with the owner. |
 
 ## Proposed wording for the `AGENTS.md` rule
 
