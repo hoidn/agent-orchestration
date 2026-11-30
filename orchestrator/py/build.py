@@ -438,7 +438,8 @@ def run(
     underscores (for example ``debug=True`` or ``max_retries=2``). Runtime
     workspace is the current working directory, matching ``run_workflow``.
     """
-    from orchestrator.cli.main import create_parser
+    from argparse import ArgumentTypeError
+    from orchestrator.cli.main import create_parser, usd
 
     runtime_args = create_parser().parse_args(["run", str(source_file)])
     frontend_fields = {
@@ -459,6 +460,11 @@ def run(
         if not isinstance(input_file, str):
             raise TypeError("input_file must be a string or path-like value")
         runtime_options["input_file"] = input_file
+    if runtime_options.get("max_cost_usd") is not None:
+        try:   # the check `--max-cost-usd` applies
+            runtime_options["max_cost_usd"] = usd(runtime_options["max_cost_usd"])
+        except (ArgumentTypeError, TypeError, ValueError) as exc:
+            raise ValueError(f"max_cost_usd {exc}: {runtime_options['max_cost_usd']!r}") from None
 
     input_items = _cli_input_items(inputs)
     for name, value in runtime_options.items():

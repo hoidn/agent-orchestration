@@ -157,7 +157,7 @@ def _write_fixture(
     prompts.mkdir()
     (prompts / "seed.md").write_text("seed\n", encoding="utf-8")
     providers = workspace / "providers.json"
-    providers.write_text(json.dumps({"providers.seed": "seed"}), encoding="utf-8")
+    providers.write_text(json.dumps({"providers.seed": "codex"}), encoding="utf-8")
     prompt_externs = workspace / "prompts.json"
     prompt_externs.write_text(
         json.dumps({"prompts.seed": "prompts/seed.md"}),
@@ -231,7 +231,7 @@ def test_public_run_keeps_provider_tasks_through_imported_loop_update(
     args.entry_workflow = "rich_loop_values/entry::run"
     with patch.object(ProviderExecutor, "prepare_invocation", prepare), patch.object(ProviderExecutor, "execute", execute):
         result = run_workflow(args)
-    assert calls == ["seed"]
+    assert calls == ["codex"]
     assert result.run_root is not None
     authority = load_run_authority(result.run_root)
     snapshot = read_memo(authority.memo_path, site_classes(authority.program))
@@ -288,7 +288,7 @@ def test_public_run_carries_provider_list_of_unions_through_root_loop(
     args.entry_workflow = "rich_loop_values/entry::run"
     with patch.object(ProviderExecutor, "prepare_invocation", prepare), patch.object(ProviderExecutor, "execute", execute):
         result = run_workflow(args)
-    assert calls == ["seed"]
+    assert calls == ["codex"]
     assert result.run_root is not None
     authority = load_run_authority(result.run_root)
     snapshot = read_memo(authority.memo_path, site_classes(authority.program))
@@ -342,7 +342,7 @@ def test_public_run_rejects_malformed_provider_list_of_unions(
     args.entry_workflow = "rich_loop_values/entry::run"
     with patch.object(ProviderExecutor, "prepare_invocation", prepare), patch.object(ProviderExecutor, "execute", execute):
         result = run_workflow(args)
-    assert calls == ["seed"]
+    assert calls == ["codex"]
     assert result.run_root is not None
     authority = load_run_authority(result.run_root)
     snapshot = read_memo(authority.memo_path, site_classes(authority.program))
@@ -403,7 +403,7 @@ def test_public_run_preserves_rich_state_across_two_imported_updates(
     args.entry_workflow = "rich_loop_values/entry::run"
     with patch.object(ProviderExecutor, "prepare_invocation", prepare), patch.object(ProviderExecutor, "execute", execute):
         result = run_workflow(args)
-    assert calls == ["seed"]
+    assert calls == ["codex"]
     assert result.run_root is not None
     authority = load_run_authority(result.run_root)
     snapshot = read_memo(authority.memo_path, site_classes(authority.program))

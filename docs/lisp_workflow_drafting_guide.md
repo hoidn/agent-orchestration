@@ -259,8 +259,11 @@ to emit when a workflow refers to a named prompt extern.
   prompt assets.
 - Use explicit `input_file` object bindings for workspace-owned or
   runtime-generated prompt material.
-- Runtime prompt existence checks, path-root enforcement, and prompt-read
-  diagnostics still belong to the shared provider/runtime layer.
+- Path-root enforcement and prompt-read diagnostics belong to the shared
+  provider/runtime layer. `run` (before its first call) and `run --dry-run`
+  also check that each `asset_file` prompt and each provider template the
+  program uses exists ([CLI, "Extern targets"](../specs/cli.md#evaluated-execution-target-235));
+  `compile` does not.
 
 Examples:
 
@@ -694,6 +697,22 @@ python -B -m orchestrator run $T/main.orc --entry-workflow main::run \
   --prompt-externs-file $T/prompts.json --command-boundaries-file $T/commands.json \
   --input 'message=typed input'
 ```
+
+The short launch. The three manifests above sit beside the source under their
+default names, and `inputs.json` beside the source is the default input file
+when no input flag is given
+([CLI, "Frontend flags"](../specs/cli.md#evaluated-execution-target-235));
+`main` exports one workflow, so no `--entry-workflow` is needed. With
+`$T/inputs.json` holding `{"message": "typed input"}`, the same run is:
+
+```bash
+cd $T && python -B -m orchestrator run main.orc
+```
+
+Its first stderr lines name each file it used: `using commands.json beside
+main.orc`, then the same for `providers.json`, `prompts.json` and `inputs.json`. Passing `--input` or
+`--input-file` turns the input default off; an explicit manifest flag replaces
+only its own default. The fixture itself passes every flag, as above.
 
 `--dry-run` on the same arguments builds and binds the inputs, exits 0 and
 creates no run root; an invalid input exits 2 the same way

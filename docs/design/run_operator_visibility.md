@@ -295,11 +295,13 @@ alike.
 - A `resume` or `report` hint is location-independent: `cd <workspace> && ...`.
 - The dashboard prints the installed command name, `orchestrator`.
 
-**E2. Missing prompt files and unknown templates fail before the first call.** `compile`
-and `run --dry-run` check that every prompt asset file exists and every provider template
-name resolves. Only existence is checked; a prompt's content stays editable during a run.
+**E2. Missing prompt files and unknown templates fail before the first call.** `run`
+checks before its first call, and `run --dry-run` checks, that every prompt asset file
+exists and every provider template name resolves. Only existence is checked; a prompt's
+content stays editable during a run.
 
-**E3. A run ends with one summary line** on stderr: outcome, elapsed time, run root. The
+**E3. A run ends with one summary line** on stderr: outcome (completed, failed,
+interrupted or waiting), elapsed time, run root. The
 result value stays alone on stdout.
 
 **E4. `inputs.json` beside the source is the default input file**, like the three
@@ -350,7 +352,7 @@ The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a 
 | L1 | `specs/cli.md` (evaluated readers: `report` and the dashboard read file times under `effects/`) |
 | L2 | `specs/observability.md` (monitor classification of evaluated runs) |
 | P1, P2 | `specs/cli.md` (resume preflight and its refusal table), `specs/providers.md` (termination) |
-| E1, E2 | `specs/cli.md` (message texts; what `compile` and `--dry-run` check) |
+| E1, E2 | `specs/cli.md` (message texts; what `run` and `--dry-run` check) |
 | E5 | `specs/providers.md` (stdin of an argv-mode call) |
 | none | Corrections of drift: `specs/observability.md` describes `--stream-output` as the enabling flag while `specs/cli.md` says streaming is the default; `specs/cli.md` and the capability matrix say the SDK `run()` takes no cap, and it accepts the `run` options |
 

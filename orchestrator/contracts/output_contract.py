@@ -64,13 +64,30 @@ def _field_subject_refs(
     return (subject_ref,) if subject_ref is not None else ()
 
 
+MESSAGE_VALUE_CHARS = 120   # an offending value or path in a message is cut to this many characters
+# Line breaks to `str.splitlines()` that JSON leaves as they are; escaped so the message stays one line.
+_LINE_SEPARATORS = str.maketrans({"\u0085": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"})
+
+
+def _message_fact(value: Any) -> str:
+    """One offending value or path as one line of JSON (a string is quoted; other non-ASCII text stays readable),
+    cut to MESSAGE_VALUE_CHARS."""
+    text = json.dumps(value, ensure_ascii=False, default=str).translate(_LINE_SEPARATORS)
+    return text if len(text) <= MESSAGE_VALUE_CHARS else text[:MESSAGE_VALUE_CHARS - 3] + "..."
+
+
+def _violation_message(violation: ContractViolation) -> str:
+    """`<type>: <message>`, followed by the violation's offending `value` and `path`, when it has them."""
+    facts = [f"{key} {_message_fact(violation.context[key])}" for key in ("value", "path") if key in violation.context]
+    return f"{violation.type}: {violation.message}" + (f" ({', '.join(facts)})" if facts else "")
+
+
 class OutputContractError(Exception):
-    """Raised when expected output artifact validation fails."""
+    """Raised when expected output artifact validation fails; the message names each offending value or path."""
 
     def __init__(self, violations: List[ContractViolation]):
         self.violations = [violation.to_dict() for violation in violations]
-        messages = [f"{v.type}: {v.message}" for v in violations]
-        super().__init__("; ".join(messages))
+        super().__init__("; ".join(_violation_message(v) for v in violations))
 
 
 def validate_contract_value(

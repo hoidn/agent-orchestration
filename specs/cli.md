@@ -389,7 +389,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--quiet`). This applies to `run`, `compile`, `repl` and `py build`,
   `py check` and `py run`; an explicit flag wins. The chosen path is recorded
   in the resume recipe like an explicit flag; `resume` never looks for
-  defaults. `compile` and `run` print each compile warning on stderr as a
+  defaults. Likewise, for `run` and `py run`, a file named `inputs.json` beside
+  the source is used as the input file only when the command line gives
+  neither `--input-file` nor `--input`, with the same `using` line; it is
+  recorded in the resume recipe as the input file. A launch that passes any
+  input flag never reads it, and the Python SDK `orchestrator.py.run()`
+  applies no default. `compile` and `run` print each compile warning on stderr as a
   rendered diagnostic (`run` not under `--quiet`, `--log-level error`, or
   any level above warnings); `compile` still exits `0` with its JSON on
   stdout, and `--diagnostics-json` output is unchanged.
@@ -413,13 +418,34 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   The flat-route export flags (`--emit-executable-ir`, `--emit-core-ast`,
   `--emit-runtime-plan`, `--emit-semantic-ir`, `--emit-source-map`,
   `--emit-debug-yaml`) refuse with `workflow_lisp_cli_input_unsupported`.
+- Extern targets. `run` checks, after it has built the program and bound
+  its inputs and before it creates the run root or launches any provider or
+  command, that every `asset_file` prompt and every provider template that a
+  provider site of the program uses exists: the prompt file beside a source
+  file of the program or of a program it imports (any one of them; a prompt
+  that sits beside the wrong source passes here and fails when its call reads
+  it, with `asset_file_read_failed`), the template among the built-in provider
+  templates. Every provider site of the program counts, including one in a
+  branch a given run would not take. `run --dry-run` checks the same. Manifest
+  entries no site uses are not checked, so the check never refuses a program
+  whose calls would find their files; neither `compile` nor `resume` checks. Each missing file or unknown template gives one
+  diagnostic at its manifest, naming the externs bound to it:
+  `[prompt_asset_missing] prompt extern <name>: asset file <path> does not
+  exist beside any source file of the program; searched <directories>` (at most
+  five, then `and <n> more`) or
+  `[provider_template_unknown] provider extern <name>: <template> is not a
+  provider template`; the command exits `2` and leaves no run root (the build
+  directory is published, as for any launch refusal). Only existence is
+  checked: a prompt's content is read when its step runs and stays editable
+  during a run.
 - `run` builds the same bundle (publishing the build directory), binds
   `--input` overrides over `--input-file` against the fresh program, takes the
   workspace lock, publishes the run authority under the run writer lock and
   evaluates. `--dry-run` builds (still publishing the build directory) and
-  binds without a lock or a run root, prints one stderr line
+  binds without a lock or a run root, checks the extern targets (above),
+  prints one stderr line
   `checked <entry workflow>  <n> effect sites`, and exits `0`, `2` for a
-  compile or binding error, or `1` for a missing `--input-file`. `--state-dir DIR` places
+  compile, binding or extern-target error, or `1` for a missing `--input-file`. `--state-dir DIR` places
   the run at `DIR/RUN_ID` and records its relationship to the workspace as the
   header `result_root`; `--run-ref-root DIR`, or its default, is recorded as
   `run_ref_root`. Provider stdout and stderr are streamed to the process's
@@ -446,8 +472,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
-  REPL's `:run`; a finite number, zero or more; the Python SDK
-  `orchestrator.py.run()` takes it as the keyword `max_cost_usd`) is a limit
+  REPL's `:run`) must be a finite number, zero or more: the parser refuses
+  any other value as a usage error (exit `2`). The Python SDK
+  `orchestrator.py.run()` takes it as the keyword `max_cost_usd` and applies
+  the same check before it builds, raising `ValueError` that names
+  `max_cost_usd` and the value. The cap is a limit
   of this invocation only: it is not stored, and a later `resume` without it
   has none. Without the flag no usage is read.
   With it, before the `started` row of a provider, phased provider, agent-turn
@@ -489,16 +518,17 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   failed  <identity>  attempt <n>  [<code>]
           stderr: <path>
           | <last ten lines of that file>
-  waiting <identity>  <launcher> input get <run id> [--state-dir DIR]
+  waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
   resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
+  ended   <outcome>  <elapsed>  <run root>
   ```
 
   `<launcher>` is `orchestrator`, or `<interpreter> -m orchestrator` when
   the program was started as a module, where `<interpreter>` is the path of
   the running Python interpreter, quoted for the shell (`python` when that
   path is unknown). `<workspace>` is the run's workspace (the directory the
-  command ran in), absolute and quoted for the shell, so the `resume` line
-  runs from any directory. All of these lines go to stderr. The
+  command ran in), absolute and quoted for the shell, so the `resume` and
+  `waiting` commands run from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
   stays first. `start` and `commit` follow the journal; effects reused from
@@ -523,7 +553,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   and `commit` lines and warnings; the failure block, the `[code]` line,
   recovery lines, the `resume` and `waiting` lines and the result are always
   printed, so a failed or interrupted quiet run still names its `resume`
-  command. A write error on stderr (for example a closed pipe) stops the
+  command. The `ended` line is the last stderr line of a `run` or `resume`
+  that evaluated the program (not of a refusal before evaluation, such as a
+  compile, binding or preflight error, nor of `--dry-run`): `<outcome>` is
+  `completed` (it printed its result), `waiting` (it suspended on a host
+  request), `failed` (any other non-zero exit) or `interrupted` (Ctrl-C,
+  SIGTERM or SIGHUP, after the `resume` line), `<elapsed>` is this
+  invocation's time as `H:MM:SS`, counted for `run` from the publication of
+  its run root and for `resume` from the start of its preflight, and `<run root>` is the
+  one the `run` line names. It recaps the run and reports no error (the
+  failure block and the `[code]` line do), so it is non-error output in the
+  sense of `--quiet` ("Suppress non-error output"), which drops it; the
+  result stays alone on stdout. A write error on stderr (for example a closed pipe) stops the
   stderr lines only (only a dead descriptor, `EPIPE`, `EBADF` or `EIO`, is
   pointed at `/dev/null`), and a process started without stderr prints none
   of them; the stdout result is still printed, and neither changes the run or
@@ -860,7 +901,8 @@ the `resume` command.
 | `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume` | 2 | None; `run` creates no run root |
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
-| Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed: <detail>`, `resume` prints `[resume_preflight_failed] Workflow input binding failed: <detail>`; the detail names the input and says why in every case: a missing input is required and has no default, an unknown name is not declared by the workflow (every unknown name is listed), and a value that fails its contract (a mistyped value, a record with a missing or extra field, a missing path, a non-finite `Float`, a failed conversion) gives the violation | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
+| `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |
+| Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed: <detail>`, `resume` prints `[resume_preflight_failed] Workflow input binding failed: <detail>`; the detail names the input and says why in every case: a missing input is required and has no default, an unknown name is not declared by the workflow (every unknown name is listed), and a value that fails its contract (a mistyped value, a record with a missing or extra field, a missing path, a non-finite `Float`, a failed conversion) gives the violation. When the failing name or value came from the input file (given by `--input-file` or the default `inputs.json`) and no `--input` replaced it, the detail ends with `(from the input file <path>)`; an input file that is not valid JSON or not a JSON object is named in its own `Validation error: Input file <path> ...` | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
 | `resume_preflight_failed` | `resume` refusals without a code of their own: a non-canonical `--run-ref-root`, an input binding failure, an unreadable recipe input file, `--accept-changes` with no unfinished command attempt to accept (last in step 10), or with a token when nothing needs accepting | 2 | None |
 | `command_transport_required`, `command_interpreter_missing` | `run` publication (a checked command without argv transport; a bare interpreter that does not resolve on `PATH` or is not launchable), printed as `Validation error: …` | 2 | None; no run root |
 | `reserved_run_root_changed` | any writer whose locked run root no longer matches its path: publication, execution, `resume` preflight, `invalidate` | publication and execution 1; `resume` preflight and `invalidate` 2 | Nothing written into the substitute root |
@@ -891,7 +933,7 @@ the `resume` command.
 | `invalidate_agent_session_advanced` | `invalidate` over an agent turn attempt whose native session advanced or may have advanced; `resume` whose plan's cancelled range holds such an attempt | 2 | None written |
 | `undefined_variables`, `effect_input_invalid` | a reached command's template or input document before its `started` | 1; 2 in resume preflight at a command with a retry baseline | No `started`, directory or dispatch; failed terminal where the journal permits. Against an active commit the same condition is `effect_input_diverged`; with only a prior start the code is kept |
 | `command_closure_unreadable` | a reached command's closure before a first attempt (missing, unreadable, cyclic or unsupported entry), or a C4 destination overlap (reason `runtime destination overlaps command closure`) | 1 | No `started`, directory or dispatch; failed terminal where the journal permits. Against a prior start or commit a resolution failure is `effect_input_diverged`; a destination overlap keeps this code |
-| `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
+| `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started`; a plain `run` refuses a missing `asset_file` at launch instead (`prompt_asset_missing`, "Extern targets" above), so `asset_file_read_failed` is for one that becomes unreadable after launch or is reached by `resume` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
 | `provider_timeout_nonpositive` | a reached provider or agent turn whose `:timeout-sec` from a name or a field resolves below 1, before its `started` (a literal is checked at compile time) | 1; `resume` reaches the same value and exits 1 again | No `started`, directory or launch; failed terminal where the journal permits |
 | `duplicate_artifact_name`, `prompt_output_position_destination_collision`, `prompt_output_position_contract_mismatch` | a reached provider, phased provider or agent turn about to be started, before its `started` (not a pending agent turn whose completed work is recovered), whose output slot is named like an artifact that every result has (`duplicate_artifact_name`: a record's fields; a union's discriminant, its shared fields and the fields every variant has, while a field that only some variants have is checked after launch against the variant returned), whose two output slots, or one slot and the result bundle, resolve to one destination (`prompt_output_position_destination_collision`), or whose slot path resolves outside the workspace, for example through a link an earlier step made (`prompt_output_position_contract_mismatch`) | 1; on `resume` at an open phased step, 1 after its old attempt is cleaned up, abandoned and, when pending, closed `failed` with this code; 2 in `resume` preflight at a plain provider's pending start, or at an agent turn's pending start with nothing to recover | No `started`, directory or launch; failed terminal where the journal permits. Not checked against an active commit: a row committed before the check replays. Inside `provider_result_invalid`, `duplicate_artifact_name` remains a violation type of the after-launch check |
 | `effect_attempt_path_exists`, `effect_attempt_allocation_failed` | attempt allocation after `started` | 1 | `failed` row with `exit_info {errno}`; the existing directory is preserved; failed terminal where permitted |
@@ -906,6 +948,16 @@ the `resume` command.
 | `effect_rerun` | `resume` retrying an uncommitted attempt | diagnostic | Logged with the earlier attempt ordinals once the retry's `started` row is durable, so after its `run` and `start` lines; a retry whose declared files changed (accepted under step 10) ends with ` changed_files=<names>`, comma-separated |
 | `parallel_workspace_shared` | a parallel map whose items resolve to one working directory, before any item starts | 1 | No `started` row or dispatch; failed terminal |
 | `parallel_workspace_missing` | a parallel map item whose working directory does not exist or is not a directory, before any item starts; the message names the item's index and the directory | 1 | No `started` row or dispatch; failed terminal; `resume` runs the map once the directory exists |
+
+The message of a result that violates its contract (a provider's or command's
+`result.json` or output bundle, for example `provider_result_invalid`) has one
+part per violation, joined by `; `: `<type>: <message>`, followed by
+` (value <v>, path <p>)` with whichever of the two the violation records, so
+`missing_target: relpath target does not exist (value "reviews/x.md")`. Each
+of `<v>` and `<p>` is one line of JSON (a string is quoted; U+0085, U+2028
+and U+2029 are escaped as `\u` sequences, other non-ASCII text is kept), cut to 120
+characters ending in `...`. The `failed` row's `violations` are unchanged; the
+console's `[code]` line, `report` and the dashboard show this message.
 
 <a id="workflow-lisp-repl-targets-235-and-236"></a>
 

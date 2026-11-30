@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Mapping
 
+from orchestrator.cli.recovery import in_workspace
 from orchestrator.workflow.evaluated.authority import PROFILE, RunTargetRetiredError, refuse_retired_run_target
 from orchestrator.workflow.evaluated.views import has_evaluated_authority, retired_run_refusal
 
@@ -57,9 +58,9 @@ def _render_body(event: MonitorEvent, config: MonitorConfig) -> str:
                 f"Request ID: {request.get('request_id', '')}",
                 f"Deadline: {request.get('deadline') if request.get('deadline') is not None else 'none'}",
                 "Input commands:",
-                f"- python -m orchestrator input get {event.run.run_dir_id}",
-                f"- python -m orchestrator input answer {event.run.run_dir_id} {request.get('request_id', '')} --value JSON --by PRINCIPAL",
-                f"- python -m orchestrator input cancel {event.run.run_dir_id} {request.get('request_id', '')} --by PRINCIPAL",
+                f"- {_launch(event)} input get {event.run.run_dir_id}",
+                f"- {_launch(event)} input answer {event.run.run_dir_id} {request.get('request_id', '')} --value JSON --by PRINCIPAL",
+                f"- {_launch(event)} input cancel {event.run.run_dir_id} {request.get('request_id', '')} --by PRINCIPAL",
             ])
     lines.extend(_attempt_lines(state, step_name))
     error = _error_summary(state, step_name)
@@ -84,16 +85,20 @@ def _command_lines(event: MonitorEvent) -> list[str]:
         return ["", "Suggested commands: none.", retired_run_refusal(event.run.run_dir_id)]
     try:
         refuse_retired_run_target(event.run.run_root)
-        resume = f"- python -m orchestrator resume {event.run.run_dir_id}"
+        resume = f"- {_launch(event)} resume {event.run.run_dir_id}"
     except RunTargetRetiredError as exc:
         resume = f"resume: [{exc.code}] {exc}"
     return [
         "",
         "Suggested commands:",
-        f"- cd {event.run.workspace.path}",
-        f"- python -m orchestrator report --run-id {event.run.run_dir_id}",
+        f"- {_launch(event)} report --run-id {event.run.run_dir_id}",
         resume,
     ]
+
+
+def _launch(event: MonitorEvent) -> str:
+    """`cd <workspace> && python -m orchestrator`, quoted, so a suggested command runs from any directory."""
+    return f"{in_workspace(os.path.abspath(event.run.workspace.path))}python -m orchestrator"
 
 
 def _workflow_output_lines(state):

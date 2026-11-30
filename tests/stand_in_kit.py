@@ -8,6 +8,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 
 - `ok` (default): write `reviews/<name>.md` and the result bundle naming it, exit 0;
 - `fail`: print to stderr and exit 3;
+- `missing`: write a result bundle naming `reviews/<name>-missing.md`, which it does not create, and exit 0;
 - `block`: wait until `Kit.release(name)`, then succeed;
 - `lines`: print two stdout lines, then block as above;
 - `replay`: print the bytes `Kit.stream(name, data)` stored (a captured transport stream), then block as above;
@@ -97,6 +98,9 @@ if mode in {"block", "lines", "replay", "descendant", "stubborn", "interrupt"}:
     wait_release(3600)
 if child is not None:
     child.wait()
+if mode == "missing":
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(f"reviews/{name}-missing.md"))
+    sys.exit(0)
 report = Path("reviews") / f"{name}.md"
 (root / report).write_text(f"{name} done\n")
 Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(str(report)))

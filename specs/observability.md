@@ -255,6 +255,7 @@ derives solely from the validated `.orc` executable and `state.json`.
   - A live PID alone is not sufficient process identity. When process identity cannot be confirmed, the monitor must fall back to heartbeat/stale classification rather than suppressing notifications.
   - The notification ledger is external to watched repositories by default and de-duplicates by resolved workspace path, run directory id, and event kind; `SUSPENDED` additionally includes exact `request_id`, so sequential requests notify separately and repeated scans do not. Existing event keys and ledger entries retain their meaning.
   - Email bodies must use bounded run-local log previews, exclude prompt audits and provider-session transport logs by default, and redact configured SMTP secrets plus simple secret-looking key/value lines.
+  - Every command an email suggests (`report`, `resume`, and for `SUSPENDED` the `input get`, `input answer` and `input cancel` shapes) is one line `- cd <workspace> && python -m orchestrator ...`, where `<workspace>` is the monitored workspace as an absolute path quoted for the shell, so it runs from any directory.
   - v2.2 lowered structured-control nodes appear in snapshots as ordinary top-level entries:
     - branch markers use kind `structured_if_branch`
     - statement join nodes use kind `structured_if_join`
