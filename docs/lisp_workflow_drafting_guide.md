@@ -213,6 +213,72 @@ helpers and bounded control. See [Section 13.3](#137-improve) for the exercised
 review/revise composition. Low-level state-file choreography, report parsing
 and pointer plumbing should not dominate authored Lisp.
 
+## Default Style: One File
+
+Write a workflow so that it reads top to bottom in one `.orc` file. This is
+the default for new workflows; step outside it only for a reason listed below.
+
+- **Prompts** are `defprompt` declarations in the source
+  ([Authoring Prompt Fragments](#authoring-prompt-fragments)), not prompt
+  externs with a `prompts.json` and a file per prompt.
+- **Fixed data** (the models of a panel, the documents every call reads, the
+  rules every prompt carries) is written as literals with `list` and `record`,
+  not loaded from an input file.
+- **Inputs** are only what changes from one run to the next, such as the
+  document under review or the output directory. Give `--input NAME=VALUE`
+  for each; no input file is needed.
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule panel) (export run)
+  (defpath Report :kind relpath :under "reviews" :must-exist true)
+  (defrecord Reviewer (dir String) (model String))
+
+  (defprompt review (:fills (document :text) (dir :text)) -> Report
+    "Review the document at {document}. Write your report to review.md in your current directory. Your result is the path {dir}/review.md.")
+
+  (defprompt synthesize (:fills (reports :value List[Report])) -> Report
+    "Read the reviews at {reports} and write one synthesis to reviews/synthesis.md. Your result is that path.")
+
+  (defworkflow run ((document String)) -> Report
+    (let* ((reviewers (list
+             (record Reviewer :dir "reviews/r1" :model "claude-opus-5-5")
+             (record Reviewer :dir "reviews/r2" :model "claude-sonnet-5-5")))
+           (reports
+             (list/map-effect ((r reviewers)) :max 4 :parallel 2 :workspace r.dir
+               (provider-result providers.claude :model r.model :effort "high"
+                 :prompt (review :document document :dir r.dir)))))
+      (provider-result providers.claude :model "claude-opus-5-5" :effort "high"
+        :prompt (synthesize :reports reports)))))
+```
+
+```bash
+mkdir -p reviews/r1 reviews/r2
+python -m orchestrator run panel.orc --input document=/absolute/path/paper.pdf
+```
+
+What stays outside the file, and limits to know:
+
+- The provider binding. `providers.json` beside the source maps each
+  `providers.<name>` to a provider template
+  (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
+  without a flag ([CLI](../specs/cli.md)).
+- A string literal cannot span lines, so an inline prompt is one line of
+  source: write a paragraph break as `\n`.
+- A prompt fill is a name or a field (`round`, `r.dir`), not an expression.
+  Bind a computed value with `let*` first: `(next (+ s.round 1))`, then
+  `:next next`.
+- A directory named by `:workspace` must exist before the run starts.
+
+Use the other forms when one of these holds:
+
+| Reason | Form |
+| --- | --- |
+| The prompt is long enough that one line of source hides it, or several workflows share it | A [prompt extern](#prompt-externs) with an `asset_file` |
+| The prompt text is produced in the workspace or at run time | A prompt extern with an `input_file` |
+| The call needs its own `:inputs`, `:prompt-dependencies` or `:returns` | An extern-backed `provider-result` call |
+| The data is large, or changes between runs | A workflow input, given with `--input` or `--input-file` |
+
 ## Runtime-Native Authoring Direction
 
 For new high-level Workflow Lisp, pass typed domain values by default and let
@@ -249,6 +315,10 @@ and exact source provenance remain inspectable; historical flat IR projection
 is not part of current execution.
 
 ## Prompt Externs
+
+Write a prompt as an inline `defprompt` by default
+([Default Style: One File](#default-style-one-file)); use a prompt extern for the
+cases that section lists.
 
 Prompt externs are compile-time build bindings, not workflow-boundary inputs.
 They tell the Workflow Lisp frontend which shared provider prompt source field
@@ -1990,8 +2060,10 @@ Prompts should usually avoid:
 
 ### Authoring Prompt Fragments
 
-Use `defprompt` when one provider prompt should own its complete visible input
-contract and result contract:
+`defprompt` is the default way to write a provider prompt
+([Default Style: One File](#default-style-one-file)): the prompt sits in the
+workflow source and owns its complete visible input contract and result
+contract:
 
 ```lisp
 (defprompt review-design-doc
