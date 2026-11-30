@@ -739,17 +739,46 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   A commands block holds the `report` and `resume` lines (with their `cd`)
   as selectable text; the content-security policy forbids scripts, so there
   is no copy button. Beside the steps, the selected row's panel
-  (`?step=<identity>&tab=activity|prompt|result|errors`; by default the
+  (`?step=<identity>&tab=activity|prompt|result|errors|chat`; by default the
   first row in flight, else the last failed row, else the last row) shows
-  its label, identity and a link to its effect page, and four tabs:
+  its label, identity and a link to its effect page, and five tabs:
   Activity, the last 60 lines of its readable stream (its linked
   `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
   Result, its committed value and produced-file links; Errors, its error and
-  the last 60 lines of its `stderr.txt`. The panel is labelled unmasked
+  the last 60 lines of its `stderr.txt`; Chat, described next. The panel is labelled unmasked
   provider output and lists the row's attempt files (each by its file name, with its label
-  after it when that differs and its `run:` locator as the link's title). The run page reads the
-  attempt files it shows and the `usage.json` files `report` reads, nothing
-  else under `effects/`. A run list with a run running or settling, and the
+  after it when that differs and its `run:` locator as the link's title).
+  The Chat tab ([design](../docs/design/dashboard_chat.md#level-1-the-command) A1 to A5) shows one
+  state line, the readable stream as Activity shows it, then the commands
+  that apply as inert text; it sends nothing. The state line gives at most
+  one reason, by its code, the first that applies: `not_a_provider_call` (a
+  command, run reference, host request or agent allocation); `agent_turn`;
+  for an ended row, `call_ended` when it has a continue command, else
+  `no_session_id`; for a live row, `phased`, then by its built-in template:
+  `no_open_input` (an OMP template, or one the registry does not know),
+  `prompt_in_argv` (the prompt travels as an argument), `cli_reads_prompt_once`
+  (Codex), `run_without_chat` (a Claude call with the prompt on standard
+  input whose attempt has no `messages/`) and `input_closed` (its
+  `messages/closed` exists). A live call that accepts messages has none. The
+  commands: for a live row whose readable stream exists, `tail -f <path>`
+  with the path `report` prints; for a live phased row,
+  `tmux -S /tmp/<namespace>/tmux.sock attach -r -t <namespace>:provider-interactive`,
+  built only from a reservation in its `phased-attempt.json` that
+  `InteractiveTerminalReservation.from_dict` accepts; for an ended plain
+  provider call on a Claude, Codex or `agy` template,
+  `cd <launch directory> && claude --resume <id> --fork-session`,
+  `codex fork <id>` or `agy --conversation <id>` (with a note that `agy`
+  appends to the call's own conversation), where `<id>` is the one session
+  id the CLI's transport codec reads from the whole lines of the first
+  64 KiB of the attempt's `stdout.txt`, shown only when it is a canonical
+  lowercase UUID (Claude, Codex) or matches `[A-Za-z0-9][A-Za-z0-9_-]*`
+  (`agy`). No command carries a permission-bypass flag; an agent turn has
+  no continue command. The run page reads the
+  attempt files it shows and the `usage.json` files `report` reads and, for
+  the Chat tab of the selected row, the first 64 KiB of an ended provider
+  row's `stdout.txt` (for its session id only), a live phased row's
+  `phased-attempt.json`, and whether a live row's attempt has `messages/`
+  and `messages/closed`; nothing else under `effects/`. A run list with a run running or settling, and the
   page of a running or settling run, carry `<meta http-equiv="refresh"
   content="5">`, which reloads the same URL and so keeps the selection; a
   page whose run has ended carries none. The effect page prints the label,
