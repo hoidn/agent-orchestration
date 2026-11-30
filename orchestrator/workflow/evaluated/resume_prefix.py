@@ -61,16 +61,20 @@ def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
     return snapshot, commits, len(prefix.commits), prefix.value, not prefix.halted
 
 
+_OWN_RECOVERY = frozenset({"agent_turn", "provider_phased"})
+
+
 def refuse_live_attempts(run_id: str, snapshot, *, since: int = 0, then: tuple[str, ...] = ()) -> None:
     """Design P2: refuse `resume_attempt_process_alive` when a live process carries the result locator of a pending
     attempt started at or after journal offset `since`, which resume (or `invalidate`, from its anchor) would
     otherwise supersede; it names every such attempt and its pids, and stops and writes nothing. `then` is the
     command the recovery lines print after the stop command (empty: `resume`). Where process environments cannot be
     read, every such pending attempt counts (as `run_process_alive`). An agent turn is left to its own recovery,
-    which quiesces its recorded process group."""
+    which quiesces its recorded process group, and a phased provider call to its exact-attempt cleanup
+    (`phased_providers.recover_phased_provider_attempt`), which ends its terminal's processes before the rerun."""
     pending = [start for start in sorted(snapshot.pending_starts.values(), key=lambda entry: entry.offset)
                if start.offset >= since and start.data.get("result_path")
-               and snapshot.lineage.class_at(start.offset, start.data["identity"]) != "agent_turn"]
+               and snapshot.lineage.class_at(start.offset, start.data["identity"]) not in _OWN_RECOVERY]
     directories = [Path(start.data["result_path"]).parent.as_posix() for start in pending]
     found = attempt_processes(run_id, directories) if pending else {}
     attempts = [(start.data["identity"], start.data["attempt"], None if found is None else found[directory])
