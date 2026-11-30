@@ -102,6 +102,21 @@ nav.tabs a[aria-current]{background:#16181D;color:#FFF}
 nav.tabs .note{margin-left:auto;padding-right:8px;color:#4A5060;font-size:12px}
 section.panel .content{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
 section.panel ul{margin:0;padding-left:20px}li,code{overflow-wrap:anywhere}
+.code{max-height:70vh;overflow:auto;padding:8px 0;background:#FAFBFC;border:1px solid #DFE2E8;border-radius:6px;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.code .line{position:relative;min-height:1.6em;padding:0 14px 0 calc(4.4em + (var(--i,0) + 2) * 1ch);text-indent:calc((var(--i,0) + 2) * -1ch);white-space:pre-wrap;overflow-wrap:anywhere}
+.code .line::before{content:attr(data-n);position:absolute;left:0;width:3.4em;padding-right:.3em;text-indent:0;text-align:right;color:#636B78;user-select:none}
+.code .line:has(mark.selected)::before{color:#1F56C0;font-weight:600;box-shadow:inset -3px 0 0 #1F56C0}
+.columns:has(.code) section.steps{flex:1 1 440px}.columns:has(.code) section.panel{flex:2 1 660px}
+.code .line:target{background:#FFF7D1}
+.orcComment{color:#5B6472;font-style:italic}.orcString{color:#1C6B34}.orcEscape{color:#8A4B08;font-weight:600}
+.orcNumber{color:#0B6876}.orcKeyword{color:#7A4F00}.orcDefine{color:#1F56C0;font-weight:600}.orcSpecial{color:#8B2F8F}
+.orcBuiltin{color:#2F5A8A}.orcEffect{color:#9E3F06;font-weight:600}.orcMacro{color:#6A4BA0}
+mark.form{color:inherit;background:none;border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+mark.is-completed{background:#EDF0F4}mark.is-running{background:#E6EEFC}mark.is-failed,mark.is-interrupted{background:#FBEAE2}
+mark.not-run{text-decoration:underline dotted #8A90A0;text-underline-offset:3px}
+mark.selected{background:#D7E3FA}
+mark.form a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+#form{scroll-margin-top:6em}
 .markdown-preview{max-width:56rem}.markdown-preview code{background:#EDF0F5;padding:.08rem .2rem;border-radius:3px}
 .markdown-preview pre code{background:transparent;padding:0}
 @media (max-width:720px){

@@ -3,11 +3,12 @@
 Input is a `DashboardRunDetail` from `RunProjector.project_detail` and the `CommandSet` from `CommandBuilder`, plus
 the selection the query names (`step`, an identity, and `tab`). The page is a summary bar, the steps column (one
 card per parallel map, one row per other effect, the next effect when the view knows it, the commands) and the
-selected step's panel with five tabs; a running or settling run's page reloads every 5 seconds. A retired run's page
+selected step's panel with six tabs; a running or settling run's page reloads every 5 seconds. A retired run's page
 holds the summary and its refusal line only. Every value shown is escaped; every file link is a
 `FileReferenceResolver` reference rendered through `file_href`; the panel reads the selected row's linked attempt
 files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files; the Chat tab also
-reads what `chat_state` reads and the row's operator messages (design A5). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
+reads what `chat_state` reads and the row's operator messages (design A5); the Source tab reads what `source_view`
+reads (the run's `closed_program.json` and one confined source file). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
 with a continue command links to the browser terminal (design dashboard_chat X10).
 """
 
@@ -19,10 +20,11 @@ from typing import Mapping, Optional
 from urllib.parse import quote
 
 from orchestrator.dashboard.commands import CHAT_REASONS, chat_state
-from orchestrator.dashboard.effect_html import step_href
+from orchestrator.dashboard.effect_html import select_href, step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
+from orchestrator.dashboard.source_view import source_view
 from orchestrator.dashboard.terminal import USER, launch_directory, session_name
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
@@ -30,7 +32,7 @@ from orchestrator.workflow.evaluated.operator_messages import row_messages
 from orchestrator.workflow.evaluated.views import IN_FLIGHT, duration_text, map_groups, map_summary, report_snapshot
 
 LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
-TABS = ("activity", "prompt", "result", "errors", "chat")
+TABS = ("activity", "prompt", "result", "errors", "chat", "source")
 STREAM_LINES = 60
 OPEN_GROUP_LIMIT = 8
 _ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": "◷", "failed": "✕", "interrupted": "■", "invalidated": "⊘",
@@ -51,8 +53,9 @@ def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab
     lines.extend(warnings_section(list(detail.warnings) + list(commands.warnings)))
     selected = _selected(detail, step)
     tab = tab if tab in TABS else "activity"
-    lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab),
-                  *_panel(detail, selected, tab, terminal), "</div>"])
+    source = source_view(detail, selected) if tab == "source" and selected is not None else None
+    lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab, source),
+                  *_panel(detail, selected, tab, terminal, source), "</div>"])
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
         lines.extend(_programs_section(detail.state["programs"]))
     lines.extend(_values_section(detail))
@@ -123,28 +126,26 @@ def _selected(detail, ref: Optional[str]):
     return (flying or failed[-1:] or detail.steps[-1:] or [None])[0]
 
 
-def _select_href(row, ref: str, tab: str) -> str:
-    return e(f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}?step={quote(ref, safe='')}&tab={tab}")
-
-
-def _steps_section(detail, commands, selected, tab: str) -> list[str]:
+def _steps_section(detail, commands, selected, tab: str, source=None) -> list[str]:
     """One row per effect; the rows of one parallel map fold into one `<details>` card headed by its counts, open up
-    to `OPEN_GROUP_LIMIT` items (R4); then the next effect when it has no row, then the commands."""
+    to `OPEN_GROUP_LIMIT` items (R4); then the next effect when it has no row, then the commands. With the Source
+    tab (`source`) each row carries its form's class, which the tab's hover rules name."""
     row = detail.row
+    sites = source.sites if source is not None else {}
     lines = ['<section class="steps" aria-label="Steps">', "<h2>Steps</h2>"]
     groups = map_groups(detail.steps, lambda step: step.ref)
     shown = set()
     for step in detail.steps:
         group = map_group(step.ref)
         if group is None:
-            lines.append(_step_row(row, step, selected, tab, card=True))
+            lines.append(_step_row(row, step, selected, tab, card=True, site=sites.get(step.ref, "")))
         elif group not in shown:
             shown.add(group)
             members = groups[group]
             opened = " open" if len(members) <= OPEN_GROUP_LIMIT else ""
             summary = map_summary(group, [member.status for member in members])
             lines.append(f'<details class="card"{opened}><summary>{e(summary)}</summary>')
-            lines.extend(_step_row(row, member, selected, tab) for member in members)
+            lines.extend(_step_row(row, member, selected, tab, site=sites.get(member.ref, "")) for member in members)
             lines.append("</details>")
     lines.extend(_next_rows(detail))
     lines.extend(_commands_block(commands))
@@ -152,13 +153,14 @@ def _steps_section(detail, commands, selected, tab: str) -> list[str]:
     return lines
 
 
-def _step_row(row, step, selected, tab: str, *, card: bool = False) -> str:
+def _step_row(row, step, selected, tab: str, *, card: bool = False, site: str = "") -> str:
     """Status icon (its accessible name the status), the label linking the row's selection (identity as its title),
-    the second line, and the time."""
-    classes = " ".join(name for name in ("card" if card else "", "step", "selected" if step is selected else "") if name)
+    the second line, and the time; `site` is its form's class on the Source tab."""
+    classes = " ".join(name for name in ("card" if card else "", "step", site, "selected" if step is selected else "")
+                       if name)
     current = ' aria-current="true"' if step is selected else ""
     return (f'<div class="{classes}">{_icon(step.status)}<span class="what">'
-            f'<a href="{_select_href(row, step.ref, tab)}" title="{e(step.ref)}"{current}>{e(step.label or step.name)}</a>'
+            f'<a href="{select_href(row, step.ref, tab)}" title="{e(step.ref)}"{current}>{e(step.label or step.name)}</a>'
             f'<span class="sub">{_second_line(row, step)}</span></span><span class="time">{e(step.time_text)}</span></div>')
 
 
@@ -202,15 +204,16 @@ def _commands_block(commands) -> list[str]:
             *([] if shown else ["<p>Commands unavailable for this run.</p>"]), "</div>"]
 
 
-def _panel(detail, step, tab: str, terminal=None) -> list[str]:
-    """D3: the selected row's label and identity, the five tabs as links, the selected tab and the row's files."""
+def _panel(detail, step, tab: str, terminal=None, source=None) -> list[str]:
+    """D3: the selected row's label and identity, the six tabs as links, the selected tab and the row's files."""
     if step is None:
         return []
     row = detail.row
     current = {name: ' aria-current="page"' if name == tab else "" for name in TABS}
-    links = "".join(f'<a href="{_select_href(row, step.ref, name)}"{current[name]}>{name.capitalize()}</a>' for name in TABS)
+    links = "".join(f'<a href="{select_href(row, step.ref, name)}"{current[name]}>{name.capitalize()}</a>' for name in TABS)
     files = ["<h3>Files</h3>", *file_links(row, step.file_refs)] if step.file_refs else []
-    content = _chat(detail, step, terminal) if tab == "chat" else _TAB_CONTENT[tab](detail, step)
+    content = (_chat(detail, step, terminal) if tab == "chat" else source.lines if tab == "source"
+               else _TAB_CONTENT[tab](detail, step))
     return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
             f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
             '<div class="body">',
