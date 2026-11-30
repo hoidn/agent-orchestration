@@ -5,10 +5,12 @@
 `provider-result` sends the task in a fresh non-interactive launch and the output contract in a
 second launch that resumes the same session, with one correction launch when the result does not
 validate. It owns the order of work, the tests, the documents that change, the probe tranche and
-the ledger. The design owns the behavior; `specs/` describe the checkout until each task lands.
-Status: written 2026-11-29 and revised the same day as the plan of record; reviewed once ("accept
-after fixes", applied; ledger); T1 to T5 implemented on the branch with stand-in CLIs (ledger), not
-reviewed, not run against the real CLIs, not merged; nothing spent. Not copy-safe guidance.
+the ledger. The design owns the behavior, and
+[Providers](../../specs/providers.md#two-turn-contract-delivery) states it as built.
+Status: executed. Written 2026-11-29 and revised the same day as the plan of record; reviewed once
+("accept after fixes", applied); T1 to T5 implemented with stand-in CLIs, reviewed, probed against
+the three CLIs on 2026-11-30 (T-C, T-X, T-G, T-X2; calls and priced spend in the [ledger](#ledger))
+and merged to `main` (`dad222ff`). Not copy-safe guidance.
 
 ## Owner Questions
 

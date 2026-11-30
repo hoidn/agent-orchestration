@@ -2,7 +2,8 @@
 
 Status: implementation plan, written 2026-11-29 for the owner's request
 "feature request: lsp syntax highlighting for prompt definitions and
-references". No provider call.
+references". Built, reviewed and merged on 2026-11-29 ([ledger](#ledger)); the
+[setup page](../workflow_lisp_language_server_setup.md#prompt-highlighting) says what a user sees. No provider call.
 
 ## What exists
 

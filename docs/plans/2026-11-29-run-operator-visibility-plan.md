@@ -9,7 +9,11 @@ ledger records how each is read. It plans the contracts of the
 copy-safe guidance. Behavior is owned by `specs/` and by
 [evaluated execution](../design/workflow_lisp_evaluated_execution.md). Probed on `main` at
 `d81f36da`. No task except the [live call](#gate-the-live-codex-call) makes a provider
-call; every other run uses stand-ins on a closed `PATH`.
+call; every other run uses stand-ins on a closed `PATH`. Merged to `main` by 2026-11-30,
+read from the merge commits (the ledger has no row for them): Tranche 0 (`eefb5538`,
+`47260f38`), Tranche 1 (`f769e634`), Tranche 2 (`ee57d5c7`), Tranche 5 (`f66adbf8`),
+Tranche 7 (`08ec0774`) and the fixes of the whole-suite gate (`43f09610`). Not merged:
+Tranches 3, 4 and 6. The live call has not been made.
 
 **Goal:** an operator can tell, from the console, `report`, the dashboard and `monitor`,
 whether a running call is alive, what it is doing, which step and model it is, what it has
