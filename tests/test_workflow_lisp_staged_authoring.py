@@ -22,6 +22,7 @@ import pytest
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import kill_processes_under
 from tests.workflow_lisp_cli_run_helpers import A_3, COMMAND, REPO, U, command_log, run_workflow
 from tests.workflow_lisp_closed_program_helpers import build_outcome
 
@@ -279,6 +280,7 @@ def _killed_then_resumed(root: Path, argv: list[str], stop_label: str) -> tuple[
     os.killpg(process.pid, signal.SIGKILL)
     _out, err = process.communicate(timeout=30)
     assert (root / "stopped").exists(), err.decode(errors="replace")
+    assert kill_processes_under(root) == []     # each command runs in its own process group
     (run_root,) = (root / ".orchestrate" / "runs").iterdir()
     resumed = subprocess.run(_orchestrator(root, "resume", run_root.name), cwd=root, env=_env(),
                              capture_output=True, text=True, check=False)

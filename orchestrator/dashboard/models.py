@@ -97,6 +97,10 @@ class DashboardStep:
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
     program: Optional[int] = None       # index into the view's `programs`; None for a run with one program
+    label: str = ""                     # `effect_label` of the row; the identity when the row has no `call`
+    time_text: str = ""                 # `row_time`: the duration, or the elapsed time of a row in flight
+    source: Optional[str] = None        # the row's source position (`call.source`)
+    produced: list[FileReference] = field(default_factory=list)    # workspace links of `call.files`
 
 
 @dataclass(frozen=True)

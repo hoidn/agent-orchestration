@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 from orchestrator.workflow.evaluated.authority import PROFILE
+from orchestrator.workflow.evaluated.views import effect_label, in_flight
 
 
 @dataclass(frozen=True)
@@ -68,15 +69,23 @@ class ExecutionCursorProjector:
         return ExecutionCursor(summary=summary, nodes=nodes, warnings=warnings)
 
     def _project_evaluated(self, state):
-        current = state["current_step"]
-        identity = current["identity"] if current is not None else state["next_effect"]
+        """R3: one `in_flight` node per row running, settling or suspended, in start order; else the next effect.
+
+        The summary is the one label, `N in flight`, or the next effect's label."""
+        flying = in_flight(state["steps"].values())
+        if flying:
+            nodes = [CursorNode(kind="in_flight", name=effect_label(row), step_id=row["identity"],
+                                status=row["status"], details={key: row[key] for key in ("identity", "attempt")})
+                     for row in flying]
+            return ExecutionCursor(summary=nodes[0].name if len(nodes) == 1 else f"{len(nodes)} in flight",
+                                   nodes=nodes)
+        identity = state["next_effect"]
         if identity is None:
             return ExecutionCursor(summary="")
-        row = state["steps"].get(identity, {})
-        node = CursorNode(kind="current_step" if current is not None else "next_effect",
-            name=identity, step_id=identity, status=row.get("status"),
-            details=dict(current) if current is not None else {"identity": identity})
-        return ExecutionCursor(summary=identity, nodes=[node])
+        row = state["steps"].get(identity, {"identity": identity})
+        node = CursorNode(kind="next_effect", name=effect_label(row), step_id=identity, status=row.get("status"),
+                          details={"identity": identity})
+        return ExecutionCursor(summary=node.name, nodes=[node])
 
     def _add_current_step(
         self,

@@ -17,11 +17,13 @@ import json
 import os
 import shlex
 import sys
+import time
 from collections.abc import Iterable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from orchestrator.cli.recovery import REFUSAL_CODES, accepted_lines, recovery_lines, state_dir_flag
+from orchestrator.cli.recovery import REFUSAL_CODES, accepted_lines, in_workspace, recovery_lines, state_dir_flag
 
 STDERR_TAIL_LINES = 10
 _STDERR_TAIL_BYTES = 64 * 1024
@@ -125,10 +127,11 @@ def _stderr_tail(lines: list[str]) -> list[str]:
 class TerminalReporter:
     """Print the run line, effect rows, the failure block, the resume line and the result."""
 
-    def __init__(self, run_id: str, run_root: Path, *, quiet: bool, state_dir: str | None,
+    def __init__(self, run_id: str, run_root: Path, *, workspace: Path, quiet: bool, state_dir: str | None,
                  enabled: bool = True) -> None:
         self.run_id = run_id
         self.run_root = Path(run_root)
+        self.workspace = os.path.abspath(workspace)
         self.quiet = quiet
         self.state_dir = state_dir
         self.err = sys.stderr if enabled else None
@@ -138,6 +141,7 @@ class TerminalReporter:
         self.error_code: str | None = None
         self._announce_pending = False
         self._failure_shown = False
+        self._started = time.monotonic()
 
     def _write(self, name: str, *lines: str) -> None:
         stream = getattr(self, name)
@@ -203,7 +207,8 @@ class TerminalReporter:
             self.error_code = getattr(exc, "code", "resume_preflight_failed")
             if self._failure_shown and self.error_code not in REFUSAL_CODES:
                 return  # the failure block and the resume line already say what happened and what continues
-            self._write("err", *recovery_lines(exc, run_id=self.run_id, launcher=self.launcher, state_dir=self.state_dir,
+            self._write("err", *recovery_lines(exc, run_id=self.run_id, launcher=self.launcher, workspace=self.workspace,
+                                               state_dir=self.state_dir,
                                                header=header, stored_program=stored_program, snapshot=snapshot,
                                                plan=plan))
         except Exception:
@@ -222,12 +227,19 @@ class TerminalReporter:
     def run_failed(self) -> None:
         """The resume line; printed under `--quiet` too, since it is how a failed quiet run is found again."""
         self._announce_now()
-        self._write("err", f"resume  {self.launcher} resume {self.run_id}{state_dir_flag(self.state_dir)}")
+        self._write("err", f"resume  {in_workspace(self.workspace)}{self.launcher} resume {self.run_id}"
+                           f"{state_dir_flag(self.state_dir)}")
 
     def waiting(self, identities: Iterable[str]) -> None:
         self._announce_now()
-        command = f"{self.launcher} input get {self.run_id}{state_dir_flag(self.state_dir)}"
+        command = f"{in_workspace(self.workspace)}{self.launcher} input get {self.run_id}{state_dir_flag(self.state_dir)}"
         self._write("err", *(f"waiting {identity}  {command}" for identity in identities))
+
+    def ended(self, outcome: str) -> None:
+        """The last stderr line: `completed`, `waiting`, `failed` or `interrupted`, this invocation's elapsed time
+        (H:MM:SS) and the run root. A recap, not an error report, so `--quiet` drops it."""
+        elapsed = timedelta(seconds=round(time.monotonic() - self._started))
+        self._progress(f"ended   {outcome}  {elapsed}  {self.run_root}")
 
     def result(self, value: Any) -> None:
         """One line of compact JSON that starts a line of its own, after streamed output that did not end one.

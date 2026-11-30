@@ -6,6 +6,7 @@ Implements basic command execution with output capture.
 import os
 import subprocess
 import shlex
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     from ..workflow.workspace_files import WorkspaceFiles
 
 from .output_capture import OutputCapture, CaptureMode, CaptureResult
+from ..providers.control import ProviderExecutionControl, live_invocation
 from ..fsq.wait import WaitFor, WaitForConfig
 from ..security.secrets import SecretsManager
 
@@ -174,42 +176,9 @@ class StepExecutor:
 
         self._ensure_orchestrator_module_on_pythonpath(command_argv, process_env)
 
-        try:
-            # Execute command using argv mode (no shell=True for security)
-            result = subprocess.run(
-                command_argv,
-                cwd=str(working_dir),
-                env=process_env,
-                capture_output=True,
-                timeout=timeout_sec,
-            )
-
-            exit_code = result.returncode
-            stdout = result.stdout
-            stderr = result.stderr
-            error = None
-
-        except subprocess.TimeoutExpired as e:
-            # Timeout: exit code 124 per spec
-            exit_code = 124
-            stdout = e.stdout or b""
-            stderr = e.stderr or b""
-            error = {
-                "type": "timeout",
-                "message": f"Command timed out after {timeout_sec} seconds",
-                "context": {"timeout_sec": timeout_sec}
-            }
-
-        except Exception as e:
-            # Other execution errors
-            exit_code = 1
-            stdout = b""
-            stderr = str(e).encode('utf-8')
-            error = {
-                "type": "execution_error",
-                "message": str(e),
-                "context": {}
-            }
+        redact_token = (env or {}).get("OMP_AUTH_BROKER_TOKEN") or os.environ.get("OMP_AUTH_BROKER_TOKEN")
+        live = self.output_capture.open_live(redact_token=redact_token)
+        exit_code, stdout, stderr, error = _run_command(command_argv, working_dir, process_env, timeout_sec, live)
 
         # Calculate duration
         # Very fast commands can round down to 0ms; keep duration positive for
@@ -225,11 +194,9 @@ class StepExecutor:
             output_file=output_file,
             allow_parse_error=allow_parse_error,
             exit_code=exit_code,
-            redact_token=(
-                (env or {}).get("OMP_AUTH_BROKER_TOKEN")
-                or os.environ.get("OMP_AUTH_BROKER_TOKEN")
-            ),
+            redact_token=redact_token,
             workspace_files=workspace_files,
+            live=live,
         )
 
         # Mask secrets in captured output (AT-42)
@@ -363,3 +330,95 @@ class StepExecutor:
         result.to_state_dict = to_wait_state_dict
 
         return result
+
+
+_TIMEOUT_GRACE_SEC = 2.0        # SIGTERM to SIGKILL after a timeout, as for a provider call
+_WAIT_SLICE_SEC = 0.05
+
+
+def _run_command(argv, cwd, env, timeout_sec, live) -> tuple[int, bytes, bytes, Optional[Dict[str, Any]]]:
+    """Run one command; return `(exit_code, stdout, stderr, error)`.
+
+    The command runs in a process group of its own that the run's call registry ends on SIGINT, SIGTERM and
+    SIGHUP (design P1); a timeout ends the group (exit 124). Two pump threads read its pipes and append each chunk
+    to the `live` attempt streams as it arrives (design V1; `live` maps `stdout`/`stderr` to an `AttemptStream`,
+    or is empty). A command that exits on its own leaves its descendants alone: the pumps read on until the pipes
+    close, with no bound but the timeout (`_drain`), so every byte a descendant writes while it holds them is kept.
+    A run-ending signal raised on this thread ends the group, closes the streams and propagates; one latched by
+    the registry for this call on another thread ends the group, before or after the leader's exit.
+    """
+    try:
+        process = subprocess.Popen(argv, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+    except Exception as exc:
+        return 1, b"", str(exc).encode("utf-8"), {"type": "execution_error", "message": str(exc), "context": {}}
+    control = ProviderExecutionControl()
+    control.bind(process, process.pid)
+    buffers = {"stdout": bytearray(), "stderr": bytearray()}
+    pumps = [threading.Thread(target=_pump, args=(getattr(process, name), buffers[name], live.get(name)),
+                              name=f"command-{name}-{process.pid}", daemon=True) for name in buffers]
+    for pump in pumps:
+        pump.start()
+    deadline = None if timeout_sec is None else time.monotonic() + timeout_sec
+    with live_invocation(control):
+        try:
+            exit_code, timed_out = _wait(process, control, deadline)
+            timed_out = _drain(pumps, control, deadline) or timed_out
+            if control.cancellation_requested:      # a timeout or a run-ending signal on another thread
+                control.record_leader_reaped(exit_code)
+        except BaseException:
+            control.request_cancel(reason="interrupted")
+            control.record_leader_reaped(_wait(process, control, None)[0])
+            raise
+        finally:
+            for pump in pumps:      # the group has ended (or the pipes closed): its pipes close at once
+                pump.join(timeout=ProviderExecutionControl._FINALIZATION_TIMEOUT_SEC)
+            for name, stream in live.items():      # an interrupt included; `capture` closes them otherwise
+                stream.close(bytes(buffers[name]))
+    if timed_out:
+        return 124, bytes(buffers["stdout"]), bytes(buffers["stderr"]), {
+            "type": "timeout", "message": f"Command timed out after {timeout_sec} seconds",
+            "context": {"timeout_sec": timeout_sec}}
+    return exit_code, bytes(buffers["stdout"]), bytes(buffers["stderr"]), None
+
+
+def _wait(process, control: ProviderExecutionControl, deadline) -> tuple[int, bool]:
+    """Wait for the leader, applying a requested cancellation (SIGTERM, then SIGKILL after its grace); `deadline`
+    (a monotonic time, or None) requests the timeout's cancellation."""
+    timed_out = False
+    while True:
+        try:
+            return process.wait(timeout=_WAIT_SLICE_SEC), timed_out
+        except subprocess.TimeoutExpired:
+            pass
+        if not timed_out and deadline is not None and time.monotonic() >= deadline:
+            timed_out = True
+            control.request_cancel(reason="timeout", grace=_TIMEOUT_GRACE_SEC)
+        control.apply_pending_cancellation_after_incomplete_probe()
+
+
+def _drain(pumps, control: ProviderExecutionControl, deadline) -> bool:
+    """After the leader's exit, wait with no bound for the pumps to reach end of file, as `communicate` did (a
+    descendant may hold the pipes); stop at a requested cancellation, or at `deadline`, which requests the timeout's
+    cancellation and returns True."""
+    while any(pump.is_alive() for pump in pumps) and not control.cancellation_requested:
+        if deadline is not None and time.monotonic() >= deadline:
+            control.request_cancel(reason="timeout", grace=_TIMEOUT_GRACE_SEC)
+            return True
+        for pump in pumps:
+            pump.join(timeout=_WAIT_SLICE_SEC)
+    return False
+
+
+def _pump(pipe, buffer: bytearray, stream) -> None:
+    """Read `pipe` to EOF into `buffer`, appending each chunk to `stream`; after a failed append the stream gets the
+    rest when it is closed (it appends what it lacks), so the pipe is always drained."""
+    with pipe:
+        for chunk in iter(lambda: pipe.read1(65536), b""):
+            buffer.extend(chunk)
+            if stream is None:
+                continue
+            try:
+                stream.append(chunk)
+            except OSError:
+                stream = None

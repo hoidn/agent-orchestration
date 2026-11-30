@@ -1294,14 +1294,13 @@ def test_codex_tool_activity_uses_item_kind_and_explicit_completion_status_only(
     metadata, error = accumulator.finalize(expected_session_id=None, require_terminal=True)
 
     assert error is None
-    assert activity == [
-        "Tool started: command execution",
+    assert activity == [        # the call's summary, never its update or result body
+        "Tool started: command execution — PRIVATE COMMAND",
         "Tool failed: command execution",
-        "Tool started: MCP tool",
+        "Tool started: MCP tool — PRIVATE ARGUMENT",
         "Tool finished: MCP tool",
     ]
     assert metadata["normalized_stdout"] == ""
-    assert "PRIVATE" not in " ".join(activity)
 
 
 def test_codex_activity_ignores_unknown_or_malformed_items_and_callback_errors():
@@ -1867,3 +1866,47 @@ def _omp_expectation(**overrides: Any) -> Any:
     }
     base.update(overrides)
     return OmpTransportExpectation(**base)
+
+
+# The tool notice's one-line summary of the call (design V3): at most 120 characters, newlines and control
+# characters escaped, the first string argument under a known key, never the result.
+LONG_COMMAND = "set -e\n" + "echo " + "x" * 200 + "\a"
+LONG_SUMMARY = ("set -e\\necho " + "x" * 200)[:120]
+SUMMARY_STREAMS = {
+    "claude_stream_json_stdout": [
+        {"type": "system", "subtype": "init", "session_id": "s-1"},
+        {"type": "assistant", "session_id": "s-1", "message": {"content": [
+            {"type": "tool_use", "id": "t-1", "name": "Bash",
+             "input": {"description": "a description", "command": LONG_COMMAND}}]}},
+        {"type": "user", "session_id": "s-1", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t-1", "content": "RESULT BODY"}]}},
+    ],
+    "codex_exec_jsonl_stdout": [
+        {"type": "thread.started", "thread_id": "s-1"},
+        {"type": "item.started", "item": {"type": "command_execution", "id": "c-1", "command": LONG_COMMAND}},
+        {"type": "item.completed", "item": {"type": "command_execution", "id": "c-1", "exit_code": 0,
+                                            "aggregated_output": "RESULT BODY"}},
+    ],
+    "agy_stream_json_stdout": [
+        {"event": "step_update", "conversation_id": "s-1", "step_update": {
+            "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command",
+            "tool_info": {"name": "run_command", "parameters": {"CommandLine": LONG_COMMAND}}}},
+        {"event": "step_update", "conversation_id": "s-1", "step_update": {
+            "step_index": 1, "state": "DONE", "step_type": "tool", "tool_name": "run_command",
+            "tool_info": {"name": "run_command", "parameters": {"CommandLine": LONG_COMMAND},
+                          "output": "RESULT BODY"}}},
+    ],
+}
+SUMMARY_TOOLS = {"claude_stream_json_stdout": "Bash", "codex_exec_jsonl_stdout": "command execution",
+                 "agy_stream_json_stdout": "run_command"}
+
+
+@pytest.mark.parametrize("mode", sorted(SUMMARY_STREAMS))
+def test_a_tool_notice_carries_a_one_line_summary_of_at_most_120_characters(mode: str) -> None:
+    activity: list[str] = []
+    accumulator = _session_transport_module().create_session_transport_accumulator(
+        mode, tool_activity_callback=activity.append)
+    accumulator.feed(b"".join(json.dumps(event).encode() + b"\n" for event in SUMMARY_STREAMS[mode]))
+    tool = SUMMARY_TOOLS[mode]
+
+    assert activity == [f"Tool started: {tool} — {LONG_SUMMARY}", f"Tool completed: {tool}"]

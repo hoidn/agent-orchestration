@@ -61,3 +61,12 @@ def test_raw_download_headers_keep_scriptable_payloads_inert(tmp_path: Path):
     assert raw.headers["X-Content-Type-Options"] == "nosniff"
     assert raw.headers["Content-Disposition"].startswith("attachment;")
     assert raw.headers["Content-Type"] == "text/plain; charset=utf-8"
+
+
+def test_tail_keeps_the_last_whole_lines_of_the_file_end(tmp_path: Path):
+    path = tmp_path / "stream.txt"
+    path.write_text("".join(f"<line {n}>\n" for n in range(1, 11)), encoding="utf-8")
+
+    tail = PreviewRenderer(max_bytes=40).tail(path, lines=2)
+
+    assert (tail.display_text, tail.truncated) == ("&lt;line 9&gt;\n&lt;line 10&gt;", True)

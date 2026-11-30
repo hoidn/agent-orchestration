@@ -34,7 +34,7 @@ from .types import (
 )
 from .interactive_terminal import InteractiveMemberInvocation
 from .registry import ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv, fork_store
-from .control import ProviderExecutionControl
+from .control import ProviderExecutionControl, live_invocation
 from .observation import (
     ProviderObservationHandle,
     ProviderObservationManager,
@@ -1230,19 +1230,6 @@ class ProviderExecutor:
         self._release_inherited_fds(invocation, spawned=True)
         return process
 
-    def _run_process(self, invocation: ProviderInvocation, **kwargs):
-        try:
-            result = subprocess.run(
-                invocation.command,
-                pass_fds=invocation.inherited_fds,
-                **kwargs,
-            )
-        except BaseException:
-            self._release_inherited_fds(invocation, spawned=False)
-            raise
-        self._release_inherited_fds(invocation, spawned=True)
-        return result
-
 
     def execute(
         self,
@@ -1347,151 +1334,18 @@ class ProviderExecutor:
             if invocation.input_mode == InputMode.STDIN:
                 logger.debug(f"Using stdin mode, prompt size: {len(invocation.prompt or '')} bytes")
 
-            session_enabled = (
-                invocation.session_request is not None
-                or invocation.metadata_mode is not None
-            )
-            if session_enabled:
-                return self._execute_session_invocation(
-                    invocation=invocation,
-                    working_dir=working_dir,
-                    process_env=process_env,
-                    stream_output=stream_output,
-                    start_time=start_time,
-                    session_runtime=session_runtime,
-                    observation_handle=observation_handle,
-                )
-
-            if invocation.terminate_process_tree:
-                return self._execute_controlled_invocation(
-                    invocation=invocation,
-                    working_dir=working_dir,
-                    stream_output=stream_output,
-                    start_time=start_time,
-                    session_runtime=session_runtime,
-                    control=ProviderExecutionControl(),
-                    observation_handle=observation_handle,
-                    process_env=process_env,
-                    controlled=False,
-                )
-
-            # Prepare stdin if needed
-            stdin_input = None
-            if invocation.input_mode == InputMode.STDIN and invocation.prompt:
-                stdin_input = invocation.prompt.encode('utf-8')
-
-            if not stream_output:
-                if observation_handle is not None:
-                    return self._execute_observed_nonstream_invocation(
-                        invocation=invocation,
-                        working_dir=working_dir,
-                        process_env=process_env,
-                        stdin_input=stdin_input,
-                        start_time=start_time,
-                        observation_handle=observation_handle,
-                    )
-                # Execute command
-                # Note: We use 'input' parameter for stdin content, not both 'stdin' and 'input'
-                result = self._run_process(
-                    invocation,
-                    cwd=str(working_dir),
-                    env=process_env,
-                    input=stdin_input,
-                    capture_output=True,
-                    timeout=invocation.timeout_sec,
-                )
-
-                duration_ms = int((time.time() - start_time) * 1000)
-
-                return ProviderExecutionResult(
-                    exit_code=result.returncode,
-                    stdout=result.stdout,
-                    stderr=result.stderr,
-                    duration_ms=duration_ms
-                )
-
-            # Streaming mode: tee provider stdout/stderr to parent streams live
-            process = self._start_process(
-                invocation,
-                cwd=str(working_dir),
-                env=process_env,
-                stdin=subprocess.PIPE if stdin_input is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=invocation.terminate_process_tree,
-            )
-
-            if stdin_input is not None and process.stdin is not None:
-                process.stdin.write(stdin_input)
-                process.stdin.close()
-
-            stdout_buf = bytearray()
-            stderr_buf = bytearray()
-
-            stdout_thread_kwargs: Dict[str, Any] = {}
-            observation_callback = self._observation_display_callback(
-                observation_handle
-            )
-            if observation_callback is not None:
-                stdout_thread_kwargs["chunk_callback"] = observation_callback
-            stdout_thread = threading.Thread(
-                target=self._stream_pipe,
-                args=(process.stdout, stdout_buf, sys.stdout),
-                kwargs=stdout_thread_kwargs,
-                daemon=True,
-            )
-            stderr_thread = threading.Thread(
-                target=self._stream_pipe,
-                args=(process.stderr, stderr_buf, sys.stderr),
-                daemon=True,
-            )
-            stdout_thread.start()
-            stderr_thread.start()
-
-            try:
-                exit_code = process.wait(timeout=invocation.timeout_sec)
-                stdout_thread.join()
-                stderr_thread.join()
-
-                duration_ms = int((time.time() - start_time) * 1000)
-                return ProviderExecutionResult(
-                    exit_code=exit_code,
-                    stdout=bytes(stdout_buf),
-                    stderr=bytes(stderr_buf),
-                    duration_ms=duration_ms
-                )
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-                stdout_thread.join()
-                stderr_thread.join()
-
-                duration_ms = int((time.time() - start_time) * 1000)
-                return ProviderExecutionResult(
-                    exit_code=124,
-                    stdout=bytes(stdout_buf),
-                    stderr=bytes(stderr_buf),
-                    duration_ms=duration_ms,
-                    error={
-                        "type": "timeout",
-                        "message": f"Provider timed out after {invocation.timeout_sec} seconds",
-                        "context": {"timeout_sec": invocation.timeout_sec}
-                    }
-                )
-
-        except subprocess.TimeoutExpired as e:
-            # Timeout: exit code 124 per spec
-            duration_ms = int((time.time() - start_time) * 1000)
-            return ProviderExecutionResult(
-                exit_code=124,
-                stdout=e.stdout or b"",
-                stderr=e.stderr or b"",
-                duration_ms=duration_ms,
-                error={
-                    "type": "timeout",
-                    "message": f"Provider timed out after {invocation.timeout_sec} seconds",
-                    "context": {"timeout_sec": invocation.timeout_sec}
-                }
+            # Every call owns its process group (plain, quiet, observed and session alike), so a timeout or a
+            # run-ending signal ends its whole tree (design P1); the run forwards signals (`signals_end_calls`).
+            return self._execute_controlled_invocation(
+                invocation=invocation,
+                working_dir=working_dir,
+                stream_output=stream_output,
+                start_time=start_time,
+                session_runtime=session_runtime,
+                control=ProviderExecutionControl(),
+                observation_handle=observation_handle,
+                process_env=process_env,
+                controlled=False,
             )
 
         except Exception as e:
@@ -1574,111 +1428,6 @@ class ProviderExecutor:
             )
         return process_env
 
-    def _execute_observed_nonstream_invocation(
-        self,
-        *,
-        invocation: ProviderInvocation,
-        working_dir: Path,
-        process_env: Dict[str, str],
-        stdin_input: Optional[bytes],
-        start_time: float,
-        observation_handle: ProviderObservationHandle,
-    ) -> ProviderExecutionResult:
-        """Run a non-stream invocation while mirroring stdout live."""
-        process = self._start_process(
-            invocation,
-            cwd=str(working_dir),
-            env=process_env,
-            stdin=(
-                subprocess.PIPE
-                if stdin_input is not None
-                else subprocess.DEVNULL
-            ),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=invocation.terminate_process_tree,
-        )
-        stdout_buf = bytearray()
-        stderr_buf = bytearray()
-        stdout_thread = threading.Thread(
-            target=self._capture_pipe,
-            args=(process.stdout, stdout_buf),
-            kwargs={
-                "chunk_callback": self._observation_display_callback(
-                    observation_handle
-                ),
-            },
-            daemon=True,
-        )
-        stderr_thread = threading.Thread(
-            target=self._capture_pipe,
-            args=(process.stderr, stderr_buf),
-            daemon=True,
-        )
-        stdin_failures: List[Exception] = []
-        stdin_thread: Optional[threading.Thread] = None
-        if stdin_input is not None and process.stdin is not None:
-            def _write_stdin() -> None:
-                try:
-                    process.stdin.write(stdin_input)
-                    process.stdin.close()
-                except BrokenPipeError:
-                    pass
-                except Exception as exc:
-                    stdin_failures.append(exc)
-                finally:
-                    try:
-                        process.stdin.close()
-                    except (BrokenPipeError, OSError, ValueError):
-                        pass
-
-            stdin_thread = threading.Thread(
-                target=_write_stdin,
-                name=f"provider-observed-stdin-{process.pid}",
-                daemon=True,
-            )
-        stdout_thread.start()
-        stderr_thread.start()
-        if stdin_thread is not None:
-            stdin_thread.start()
-
-        try:
-            exit_code = process.wait(timeout=invocation.timeout_sec)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            if stdin_thread is not None:
-                stdin_thread.join()
-            stdout_thread.join()
-            stderr_thread.join()
-            return ProviderExecutionResult(
-                exit_code=124,
-                stdout=bytes(stdout_buf),
-                stderr=bytes(stderr_buf),
-                duration_ms=int((time.time() - start_time) * 1000),
-                error={
-                    "type": "timeout",
-                    "message": (
-                        f"Provider timed out after "
-                        f"{invocation.timeout_sec} seconds"
-                    ),
-                    "context": {"timeout_sec": invocation.timeout_sec},
-                },
-            )
-
-        if stdin_thread is not None:
-            stdin_thread.join()
-        stdout_thread.join()
-        stderr_thread.join()
-        if stdin_failures:
-            raise stdin_failures[0]
-        return ProviderExecutionResult(
-            exit_code=exit_code,
-            stdout=bytes(stdout_buf),
-            stderr=bytes(stderr_buf),
-            duration_ms=int((time.time() - start_time) * 1000),
-        )
-
     def _execute_controlled_invocation(
         self,
         *,
@@ -1704,8 +1453,9 @@ class ProviderExecutor:
                 expected_session_id=expected_session_id,
             ):
                 return
+            self._append_activity_text(invocation, assistant_text)      # first: a failed console write skips the rest
             if stream_output:
-                self._emit_session_assistant_text(assistant_text)
+                self._emit_session_assistant_text(assistant_text, self._console(invocation, "stdout"))
             self._append_observation_display(
                 observation_handle,
                 assistant_text.encode("utf-8"),
@@ -1722,8 +1472,12 @@ class ProviderExecutor:
                 activity,
                 stream_output=stream_output,
                 observation_handle=observation_handle,
+                console=self._console(invocation, "stdout"),
+                readable=getattr(invocation.live_output, "activity", None),
             )
 
+        shown = (stream_output or observation_handle is not None
+                 or getattr(invocation.live_output, "activity", None) is not None)
         try:
             control.claim_spawn()
         except Exception as exc:
@@ -1746,16 +1500,8 @@ class ProviderExecutor:
             expected_session_id = self._expected_session_id(invocation)
             accumulator = create_session_transport_accumulator(
                 invocation.metadata_mode,
-                assistant_text_callback=(
-                    _emit_assistant_text
-                    if stream_output or observation_handle is not None
-                    else None
-                ),
-                tool_activity_callback=(
-                    _emit_tool_activity
-                    if stream_output or observation_handle is not None
-                    else None
-                ),
+                assistant_text_callback=_emit_assistant_text if shown else None,
+                tool_activity_callback=_emit_tool_activity if shown else None,
                 expectation=invocation.omp_transport_expectation,
             )
             if accumulator is not None and controlled:
@@ -1812,69 +1558,70 @@ class ProviderExecutor:
             Tuple[bool, Optional[str]],
         ] = {}
         stdin_outcome_lock = threading.Lock()
-        try:
-            return self._run_bound_controlled_invocation(
-                invocation=invocation,
-                process=process,
-                stdin_input=stdin_input,
-                stream_output=stream_output,
-                start_time=start_time,
-                session_runtime=session_runtime,
-                control=control,
-                accumulator=accumulator,
-                expected_session_id=expected_session_id,
-                stdout_buf=stdout_buf,
-                stderr_buf=stderr_buf,
-                capture_threads=capture_threads,
-                capture_outcomes=capture_outcomes,
-                capture_outcome_lock=capture_outcome_lock,
-                stdin_threads=stdin_threads,
-                stdin_outcomes=stdin_outcomes,
-                stdin_outcome_lock=stdin_outcome_lock,
-                observation_handle=observation_handle,
-                controlled=controlled,
-            )
-        except BaseException as exc:
-            failure_result = self._fail_bound_controlled_invocation(
-                invocation=invocation,
-                process=process,
-                stdin_input=stdin_input,
-                start_time=start_time,
-                control=control,
-                accumulator=accumulator,
-                expected_session_id=expected_session_id,
-                stdout_buf=stdout_buf,
-                stderr_buf=stderr_buf,
-                capture_threads=capture_threads,
-                capture_outcomes=capture_outcomes,
-                capture_outcome_lock=capture_outcome_lock,
-                stdin_threads=stdin_threads,
-                stdin_outcomes=stdin_outcomes,
-                stdin_outcome_lock=stdin_outcome_lock,
-                error=exc,
-                controlled=controlled,
-            )
-            if not controlled:
-                failure_result.error["type"] = "provider_process_cleanup_failed"
-                if invocation.session_request is None and invocation.metadata_mode is None:
-                    failure_result.stdout = bytes(stdout_buf)
-            if control.cancellation_reason == "timeout":
-                failure_result.exit_code = 124
-                failure_result.error["context"]["timeout_sec"] = invocation.timeout_sec
-            if control.cancellation_reason == "timeout" and (
-                not controlled or accumulator is None
-            ):
-                failure_result.error = {
-                    "type": "timeout",
-                    "message": f"Provider timed out after {invocation.timeout_sec} seconds",
-                    "context": {
-                        "timeout_sec": invocation.timeout_sec,
-                        "cleanup_error": failure_result.error["message"],
-                    },
-                }
-            if not isinstance(exc, Exception):
-                raise
-            return failure_result
+        with live_invocation(control):   # through the cleanup too: a third signal kills every registered group
+            try:
+                return self._run_bound_controlled_invocation(
+                    invocation=invocation,
+                    process=process,
+                    stdin_input=stdin_input,
+                    stream_output=stream_output,
+                    start_time=start_time,
+                    session_runtime=session_runtime,
+                    control=control,
+                    accumulator=accumulator,
+                    expected_session_id=expected_session_id,
+                    stdout_buf=stdout_buf,
+                    stderr_buf=stderr_buf,
+                    capture_threads=capture_threads,
+                    capture_outcomes=capture_outcomes,
+                    capture_outcome_lock=capture_outcome_lock,
+                    stdin_threads=stdin_threads,
+                    stdin_outcomes=stdin_outcomes,
+                    stdin_outcome_lock=stdin_outcome_lock,
+                    observation_handle=observation_handle,
+                    controlled=controlled,
+                )
+            except BaseException as exc:
+                failure_result = self._fail_bound_controlled_invocation(
+                    invocation=invocation,
+                    process=process,
+                    stdin_input=stdin_input,
+                    start_time=start_time,
+                    control=control,
+                    accumulator=accumulator,
+                    expected_session_id=expected_session_id,
+                    stdout_buf=stdout_buf,
+                    stderr_buf=stderr_buf,
+                    capture_threads=capture_threads,
+                    capture_outcomes=capture_outcomes,
+                    capture_outcome_lock=capture_outcome_lock,
+                    stdin_threads=stdin_threads,
+                    stdin_outcomes=stdin_outcomes,
+                    stdin_outcome_lock=stdin_outcome_lock,
+                    error=exc,
+                    controlled=controlled,
+                )
+                if not controlled:
+                    failure_result.error["type"] = "provider_process_cleanup_failed"
+                    if invocation.session_request is None and invocation.metadata_mode is None:
+                        failure_result.stdout = bytes(stdout_buf)
+                if control.cancellation_reason == "timeout":
+                    failure_result.exit_code = 124
+                    failure_result.error["context"]["timeout_sec"] = invocation.timeout_sec
+                if control.cancellation_reason == "timeout" and (
+                    not controlled or accumulator is None
+                ):
+                    failure_result.error = {
+                        "type": "timeout",
+                        "message": f"Provider timed out after {invocation.timeout_sec} seconds",
+                        "context": {
+                            "timeout_sec": invocation.timeout_sec,
+                            "cleanup_error": failure_result.error["message"],
+                        },
+                    }
+                if not isinstance(exc, Exception):
+                    raise
+                return failure_result
 
     @staticmethod
     def _controlled_launch_failure_result(
@@ -2102,6 +1849,7 @@ class ProviderExecutor:
             stdout_callback = self._observation_display_callback(
                 observation_handle
             )
+        stdout_callback = self._live_output_first(invocation, "stdout", stdout_callback)
 
         stdout_thread = threading.Thread(
             target=self._capture_controlled_pipe,
@@ -2113,7 +1861,7 @@ class ProviderExecutor:
                 "control": control,
                 "session_accumulator": accumulator if controlled else None,
                 "out_stream": (
-                    sys.stdout
+                    self._console(invocation, "stdout")
                     if stream_output and not session_enabled
                     else None
                 ),
@@ -2130,7 +1878,8 @@ class ProviderExecutor:
                 "capture_outcomes": capture_outcomes,
                 "capture_outcome_lock": capture_outcome_lock,
                 "control": control,
-                "out_stream": sys.stderr if stream_output else None,
+                "out_stream": self._console(invocation, "stderr") if stream_output else None,
+                "chunk_callback": self._live_output_first(invocation, "stderr", None),
             },
             daemon=True,
         )
@@ -2900,22 +2649,6 @@ class ProviderExecutor:
             return []
         return [failure or "stdin writer failed"]
 
-    def _stream_pipe(
-        self,
-        pipe: Optional[Any],
-        buffer: bytearray,
-        out_stream: Any,
-        *,
-        chunk_callback: Optional[Callable[[bytes], None]] = None,
-    ) -> None:
-        """Read bytes from a subprocess pipe, stream them to output, and buffer them."""
-        self._capture_pipe(
-            pipe,
-            buffer,
-            out_stream=out_stream,
-            chunk_callback=chunk_callback,
-        )
-
     def _substitute_params(
         self,
         params: Dict[str, Any],
@@ -3069,30 +2802,6 @@ class ProviderExecutor:
 
         return command, list(missing), invalid_prompt
 
-    def _execute_session_invocation(
-        self,
-        *,
-        invocation: ProviderInvocation,
-        working_dir: Path,
-        process_env: Dict[str, str],
-        stream_output: bool,
-        start_time: float,
-        session_runtime: Optional[Dict[str, Any]] = None,
-        observation_handle: Optional[ProviderObservationHandle] = None,
-    ) -> ProviderExecutionResult:
-        """Execute a session turn using the invocation-owned group lifecycle."""
-        return self._execute_controlled_invocation(
-            invocation=invocation,
-            working_dir=working_dir,
-            process_env=process_env,
-            stream_output=stream_output,
-            start_time=start_time,
-            session_runtime=session_runtime,
-            control=ProviderExecutionControl(),
-            observation_handle=observation_handle,
-            controlled=False,
-        )
-
     def _append_masked_transport(
         self,
         raw_stdout: bytes,
@@ -3141,6 +2850,7 @@ class ProviderExecutor:
                     activity,
                     stream_output=stream_output,
                     observation_handle=observation_handle,
+                    console=self._console(invocation, "stdout"),
                 )
 
             accumulator = create_session_transport_accumulator(
@@ -3169,6 +2879,25 @@ class ProviderExecutor:
                 self._append_masked_transport(chunk, session_runtime)
 
         return _handle_chunk
+
+    @staticmethod
+    def _live_output_first(
+        invocation: ProviderInvocation,
+        stream_name: str,
+        callback: Optional[Callable[[bytes], None]],
+    ) -> Optional[Callable[[bytes], None]]:
+        """`callback` preceded by the caller's live sink of `stream_name` (design V1), when the invocation has one."""
+        sink = getattr(invocation.live_output, stream_name, None)
+        if sink is None or callback is None:
+            return sink or callback
+
+        def _both(chunk: bytes) -> None:
+            try:
+                sink(chunk)
+            finally:        # a failed append (the caller appends the rest at the end) never starves the reader
+                callback(chunk)
+
+        return _both
 
     def _stream_codex_jsonl_chunk(
         self,
@@ -3498,8 +3227,21 @@ class ProviderExecutor:
         return None
 
     @staticmethod
-    def _emit_session_assistant_text(assistant_text: str) -> None:
-        output = sys.stdout.buffer if hasattr(sys.stdout, "buffer") else sys.stdout
+    def _console(invocation: ProviderInvocation, stream_name: str) -> Any:
+        """The call's console stream: the caller's labelled writer inside a parallel map (design V2), else `sys`'s."""
+        return getattr(invocation.live_output, f"console_{stream_name}", None) or getattr(sys, stream_name)
+
+    @staticmethod
+    def _append_activity_text(invocation: ProviderInvocation, assistant_text: str) -> None:
+        """Append assistant text to the call's readable stream (design V3), when the caller gave one."""
+        readable = getattr(invocation.live_output, "activity", None)
+        if readable is not None:
+            readable.text(assistant_text)
+
+    @staticmethod
+    def _emit_session_assistant_text(assistant_text: str, console: Any = None) -> None:
+        stream = sys.stdout if console is None else console
+        output = stream.buffer if hasattr(stream, "buffer") else stream
         output.write(terminal_safe_text(assistant_text).encode("utf-8"))
         output.flush()
 
@@ -3509,13 +3251,17 @@ class ProviderExecutor:
         *,
         stream_output: bool,
         observation_handle: Optional[ProviderObservationHandle],
+        console: Any = None,
+        readable: Any = None,
     ) -> None:
         if not isinstance(activity, str):
             return
-        display = (terminal_safe_line(activity[:160]) + "\n").encode("utf-8")
+        display = (terminal_safe_line(activity[:256]) + "\n").encode("utf-8")   # name 64 + summary 120 fit
         if stream_output:
             try:
-                self._emit_session_assistant_text(display.decode("utf-8"))
+                self._emit_session_assistant_text(display.decode("utf-8"), console)
             except Exception:
                 pass
         self._append_observation_display(observation_handle, display)
+        if readable is not None:
+            readable.notice(display)

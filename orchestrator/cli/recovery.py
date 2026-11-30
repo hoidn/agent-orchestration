@@ -2,7 +2,8 @@
 
 One function per refusal code says what changed and which command continues;
 specs/cli.md ("Diagnostics") owns the table. Commands are printed on their own
-lines, indented by four spaces, ready to run from the run's workspace.
+lines, indented by four spaces, each starting with `cd <workspace> && ` so it
+runs from any directory.
 """
 
 from __future__ import annotations
@@ -28,10 +29,16 @@ def state_dir_flag(state_dir: str | None) -> str:
     return f" --state-dir {shlex.quote(state_dir)}" if state_dir else ""
 
 
+def in_workspace(workspace: str) -> str:
+    """The prefix that lets a printed command run from any directory."""
+    return f"cd {shlex.quote(workspace)} && "
+
+
 @dataclass(frozen=True)
 class _Context:
     run_id: str
     launcher: str
+    workspace: str          # absolute: the directory the refused command ran in
     state_dir: str | None
     header: Mapping[str, Any] | None
     stored_program: Any
@@ -39,7 +46,7 @@ class _Context:
     plan: Any = None        # rebase.Plan, or the error that says why no plan can be accepted
 
     def command(self, *words: str) -> str:
-        return COMMAND_INDENT + self.launcher + " " + " ".join(shlex.quote(word) for word in words) + state_dir_flag(self.state_dir)
+        return COMMAND_INDENT + in_workspace(self.workspace) + self.launcher + " " + " ".join(shlex.quote(word) for word in words) + state_dir_flag(self.state_dir)
 
     def resume(self, *flags: str) -> str:
         return self.command("resume", self.run_id, *flags)
@@ -47,7 +54,8 @@ class _Context:
     def fresh_run(self, why: str) -> list[str]:
         if self.header is None or "resume_request" not in self.header:
             return []
-        return [why, COMMAND_INDENT + run_command(self.header, launcher=self.launcher, state_dir=self.state_dir)]
+        return [why, COMMAND_INDENT + in_workspace(self.workspace)
+                + run_command(self.header, launcher=self.launcher, state_dir=self.state_dir)]
 
 
 def run_command(header: Mapping[str, Any], *, launcher: str, state_dir: str | None) -> str:
@@ -255,8 +263,13 @@ def _result_root_changed(exc, context: _Context) -> list[str]:
         return ["the run root differs from where this run was recorded"]
     parent = str(PurePosixPath(recorded).parent)
     flags = () if parent == ".orchestrate/runs" else ("--state-dir", parent)
-    return [f"this run was recorded at {recorded} relative to its workspace; from that workspace run:",
-            COMMAND_INDENT + context.launcher + " " + " ".join(shlex.quote(w) for w in ("resume", context.run_id, *flags))]
+    command = context.launcher + " " + " ".join(shlex.quote(w) for w in ("resume", context.run_id, *flags))
+    workspace = getattr(exc, "recorded_workspace", None)
+    if workspace is None:
+        return [f"this run was recorded at {recorded} relative to its workspace, which the current run root does "
+                "not name; from that workspace run:", COMMAND_INDENT + command]
+    return [f"this run was recorded at {recorded} relative to its workspace {workspace}; run:",
+            COMMAND_INDENT + in_workspace(workspace) + command]
 
 
 def _run_ref_root_changed(exc, context: _Context) -> list[str]:
@@ -343,6 +356,22 @@ def _timeout_nonpositive(exc, context: _Context) -> list[str]:
             "resume then prints the plan and its --accept-changes command"]
 
 
+def _attempt_process_alive(exc, context: _Context) -> list[str]:
+    """Design P2: the processes of each unfinished attempt, the command that stops them, then `resume`; where the
+    platform cannot show them, a fresh run."""
+    attempts = getattr(exc, "attempts", ())
+    if any(pids is None for _identity, _attempt, pids in attempts):
+        return ["this platform cannot show which processes of the run are still running, so resume cannot rule "
+                "them out", *context.fresh_run("start a new run instead:")]
+    every = [pid for _identity, _attempt, pids in attempts for pid in pids]
+    then = getattr(exc, "then", ())
+    return [*(f"step {identity} attempt {attempt}: processes {' '.join(map(str, pids))} are still running"
+              for identity, attempt, pids in attempts),
+            "stop them, then run the command again:" if then else "stop them, then resume, which starts the next attempt:",
+            COMMAND_INDENT + in_workspace(context.workspace) + "kill " + " ".join(map(str, every)),
+            context.command(*then) if then else context.resume()]
+
+
 _RECOVERY = {
     "resume_program_changed": _program_changed,
     "resume_inputs_changed": _inputs_changed,
@@ -360,11 +389,12 @@ _RECOVERY = {
     "spend_cap_reached": _spend_cap_reached,
     "spend_cap_unmetered": _spend_cap_unmetered,
     "provider_timeout_nonpositive": _timeout_nonpositive,
+    "resume_attempt_process_alive": _attempt_process_alive,
 }
 REFUSAL_CODES: tuple[str, ...] = tuple(_RECOVERY)
 
 
-def recovery_lines(exc: Exception, *, run_id: str, launcher: str, state_dir: str | None,
+def recovery_lines(exc: Exception, *, run_id: str, launcher: str, workspace: str, state_dir: str | None,
                    header: Mapping[str, Any] | None = None, stored_program: Any = None,
                    snapshot: Any = None, plan: Any = None) -> list[str]:
     """What changed and which command continues; one pointer line for any other code; then the plan, if any.
@@ -373,7 +403,7 @@ def recovery_lines(exc: Exception, *, run_id: str, launcher: str, state_dir: str
     `plan` (computed read-only after the refusal was decided) is a `rebase.Plan` or the reason none can be accepted.
     """
     code = getattr(exc, "code", "resume_preflight_failed")
-    context = _Context(run_id, launcher, state_dir, header, stored_program, snapshot, plan)
+    context = _Context(run_id, launcher, workspace, state_dir, header, stored_program, snapshot, plan)
     if getattr(exc, "change_in_force", None) is not None:
         return _in_force(exc, context)
     recover = _RECOVERY.get(code)
@@ -388,7 +418,7 @@ def _in_force(exc, context: _Context) -> list[str]:
     runs_root = ["--runs-root", context.state_dir] if context.state_dir else []
     report = " ".join(shlex.quote(word) for word in ("report", "--run-id", context.run_id, *runs_root))
     return [f"the accepted change {state} in force; nothing was dispatched", "report lists the run's programs:",
-            COMMAND_INDENT + context.launcher + " " + report,
+            COMMAND_INDENT + in_workspace(context.workspace) + context.launcher + " " + report,
             "resume continues under the program in force:", context.resume()]
 
 

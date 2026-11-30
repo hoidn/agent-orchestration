@@ -232,6 +232,10 @@ schema notation, not authored workflow files.
   - `provider_session` command selection changes only the provider command template. It preserves the applicable runtime-owned `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` binding on the prepared invocation; OMP JSON transport uses the parent-materialization exception above.
   - The v2.13 `managed_jobs` step modifier and its guard were removed on 2026-11-12 (local git tag `archive/old-ir-stack-2026-11-12`).
   - In argv mode, `${PROMPT}` is replaced by the composed prompt (see below).
+  - An argv-mode call's stdin is the null device, with or without `--quiet`: it never inherits the
+    orchestrator's stdin, so a launch whose stdin is an open pipe or a terminal cannot hold the call.
+    With `--quiet` the call runs exactly as it streams, minus the console copy: the bytes stored in
+    `stdout.txt` and `stderr.txt` and the result are the same.
   - In stdin mode, the composed prompt is piped to the child stdin; provider templates MUST NOT include `${PROMPT}`.
   - Provider prompt sources are distinct from workflow-boundary `inputs` / `outputs`, runtime dependencies (`depends_on`, `consumes`), and artifact storage / lineage (`artifacts`, `expected_outputs`, `output_bundle`, `publishes`).
   - Reusable-workflow prompt assets:
@@ -539,7 +543,7 @@ schema notation, not authored workflow files.
   - Read exactly one base prompt source:
     - `input_file` literally from WORKSPACE for workspace-owned or runtime-generated prompt material, or
     - `asset_file` literally from the directory containing the authored workflow file for bundled reusable-workflow assets.
-    - A declared source that is missing or cannot be read (a directory, no permission) fails the step before `started` with `input_file_read_failed` or `asset_file_read_failed`, naming the path; no provider is launched. An empty file is a valid, empty prompt source.
+    - A declared source that is missing or cannot be read (a directory, no permission) fails the step before `started` with `input_file_read_failed` or `asset_file_read_failed`, naming the path; no provider is launched. An empty file is a valid, empty prompt source. A plain `run` refuses an `asset_file` that a provider site uses and that is missing or not a file at launch, before any call, with `prompt_asset_missing` ([CLI, "Extern targets"](cli.md#evaluated-execution-target-235)); `asset_file_read_failed` applies to an asset that becomes unreadable after the launch (and on `resume`, which does not repeat the launch check).
     - A step committed while its prompt file was absent (possible only in runs recorded before this rule) is refused by `resume` with `effect_input_diverged` whether or not the file exists now; `invalidate` that step, create the file (an empty file is a valid prompt), then `resume`.
   - `asset_depends_on` source assets are injected in-memory as deterministic content blocks in declared order.
   - Apply workspace dependency injection in-memory if `depends_on.inject` is enabled (see `dependencies.md`).
@@ -933,16 +937,40 @@ schema notation, not authored workflow files.
 
 - Timeouts
   - When `timeout_sec` is set, the orchestrator enforces its deadline and
-    records exit code `124` and timeout context. Invocation-owned groups
-    receive graceful termination followed by hard-kill escalation after a
-    short grace period. Ordinary ungrouped invocations retain their existing
-    leader-only termination behavior.
-  - Ordinary `ProviderInvocation.terminate_process_tree` defaults to `False`.
-    Only an ordinary invocation explicitly setting it to `True` owns a new
-    session/process group. Controlled and session-enabled invocations retain
-    their existing explicit group-creation profiles. Sharing cleanup code does
-    not change these defaults, inherited terminal/signal behavior or stdin
-    delivery, and never authorizes signalling the caller's inherited group.
+    records exit code `124` and timeout context. The invocation's group
+    receives graceful termination followed by hard-kill escalation after a
+    short grace period.
+  - Every invocation owns a new session/process group: plain (streaming,
+    `--quiet` and observed), metered, session-enabled and controlled calls
+    alike. `ProviderInvocation.terminate_process_tree` is retained in the
+    prepared invocation's shape and no longer selects anything. Cleanup never
+    signals the caller's inherited group.
+  - A process group of its own is not reached by the terminal's SIGINT or
+    SIGHUP, so the run forwards them. While an evaluated run executes on the
+    process's main thread (`execute_pure_run`), the first SIGINT, SIGTERM or
+    SIGHUP latches cancellation on every running invocation, which ends its
+    group with graceful termination and then a hard kill after the short
+    grace, and raises in the run's main thread; an invocation the main thread
+    itself runs is ended by the executor's cleanup as the interrupt passes
+    through it. A second signal raises nothing: it hard-kills the remaining
+    invocations of other threads at once and lets that cleanup finish; a
+    third SIGKILLs every running invocation's group, the main thread's own
+    included, and exits the process at once (see [CLI](cli.md#diagnostics)). A
+    signal the process ignores (for example under `nohup`) stays ignored. A
+    caller in the same process, an in-process `main()` included, gets its
+    previous handlers back when the run returns; only the command line's own
+    process (`python -m orchestrator`, the `orchestrator` script), once a
+    signal has ended a run, ignores the three signals until it exits. An interrupted attempt keeps its pending `started` row, exactly as
+    an interrupt of a call that shared the terminal's group did, so `resume`
+    starts its next attempt.
+  - Limit: this holds for a run evaluated on the main thread of its process
+    (the command line, the REPL, the Python SDK called from the main thread,
+    and run-reference children), because Python installs signal handlers only
+    there. A program that evaluates a run from another thread must do its own
+    signal handling: a signal to the process does not end that run's calls,
+    which still run in their own groups. A run-reference child is a separate
+    run with its own handlers; a signal sent only to the parent process is not
+    forwarded to it.
   - For an invocation-owned group, teardown succeeds only after the leader has
     been reaped, the owned group is observed empty, and every started stdin and
     stdout/stderr capture worker has joined. Leader exit alone proves none of
@@ -1180,8 +1208,10 @@ per run ([observability](observability.md#report-usage)).
   attempts already use a transport and record usage from it.
 - A metered attempt's `stdout.txt` is the raw transport JSON. The terminal shows what the decoder
   streams: every assistant message as it arrives, joined without a separator, and tool activity lines
-  (`Tool started: <name>`), never the transport lines; a plain template shows only the CLI's final
-  message. A missing-result diagnostic quotes the decoded assistant text.
+  (`Tool started: <name> — <summary>`, then its status; see [observability](observability.md)), never
+  the transport lines; a plain template shows only the CLI's final message. The same text and lines
+  are appended to the attempt's `activity.txt`, with or without `--quiet`: there each tool line, and each
+  whole Claude or Codex message, starts a line of its own (an `agy` reply's deltas stay joined). A missing-result diagnostic quotes the decoded assistant text.
 - Unreadable transport (a line that is not JSON, valid JSON of the wrong shape, nesting too deep to
   decode, a failed turn marker) never fails a metered call that exited 0 and wrote its result; its
   usage is `malformed`. The exit code and the result file decide.

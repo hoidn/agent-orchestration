@@ -174,17 +174,29 @@ Rules:
 the dashboard; its map-item part is the function V2 uses:
 
 ```text
+round 2 · carbon — agy · gemini-4-carbon · high
 r[3] reviews/r4 — agy · gemini-4-carbon · high
 ```
 
-The parts are the map item and its launch directory when the row is inside a map, then the
-provider template, model and effort, or the command name. A row with no `call` is labelled
+The parts are the row's place in the program, when its identity has one; the map item and
+its launch directory when the row is inside a map; then the provider template, model and
+effort, or the command name. The place is the identity's segments after its `workflow:`
+entry, without the structural segments (`then`, `else`, `body`, `#<n>`) and without the map
+items the second part shows; `loop:<name>[N]` reads `round N`, and every other segment (a
+binding name, a call frame `name=callee`, a case variant, `block`, `exhausted`) stays as
+written, joined with ` · `; its last segment is dropped when it is the first name of the part
+that follows (a binding named like its command), so no name is said twice in a row. Two calls with the same provider, model and effort then read
+apart (coordinator's amendment of 2026-11-29, after the approved mock-up's
+`round 1 · carbon — ...` rows). A row with no `call` is labelled
 by its identity. The canonical identity is always shown with the label (a details line in
 `report`, the title and the effect page in the dashboard), because `invalidate` takes it.
 
-**R3. In flight is a set.** `report` prints an "In Flight" section and the dashboard's
-cursor block lists every row whose status is running, settling or suspended, in start
-order, each with its elapsed time, attempt and the path of its readable stream (V3).
+**R3. In flight is a set.** `report` prints an "In Flight" section listing every row whose
+status is running, settling or suspended, in start order, each with its elapsed time,
+attempt and the path of its readable stream (V3). In the dashboard these rows are rows of
+the run page's steps column, each with its attempt and elapsed time, the first of them
+selected so that its readable stream shows in the Activity tab (D2, D3), and the run list's
+`Now` field names the first and how many more (D1); there is no separate cursor block.
 `current_step` stays in the view,
 documented as "the most recent start".
 
@@ -262,7 +274,14 @@ SIGINT, SIGTERM or SIGHUP, the runtime ends the whole process tree of each runni
 on the plain and the metered path alike. The plain path gets the process-group handling
 the session path already has, together with the signal handling that makes a call in its
 own group reachable: a call must never be moved into its own group before the run can
-signal that group.
+signal that group. This holds for a run evaluated on the main thread of its process (the
+command line, the REPL, the Python SDK called from the main thread, and run-reference
+children). Python can install signal handlers only there; a program that evaluates a run
+from another thread must do its own signal handling, and its calls are not ended by a
+signal to the process.
+
+A run-reference child is a separate run with its own handlers; a signal sent only to the
+parent process is not forwarded to it.
 
 **P2. `resume` does not start an attempt beside a live one.** The runtime can already
 tell whether a live process carries a result locator of a run: it scans process
@@ -272,7 +291,9 @@ exit and is safe against process-id reuse (`run_process_alive`, used by `resume
 before `resume` dispatches a new attempt for an effect whose previous attempt did not end,
 it looks for a live process carrying that attempt's locator. If one exists, `resume`
 refuses, names the process ids, prints the command that stops them and writes nothing. It
-does not stop them itself. No new record file is needed.
+does not stop them itself. No new record file is needed. A pending phased provider attempt is
+ended by its own exact-attempt cleanup when `resume` reaches it, so `resume` does not refuse for
+it; `invalidate`, which runs no such cleanup, still refuses beside it.
 
 **P3. An interrupt is reported as an interrupt.** Ctrl-C ends the run with exit status
 130, no traceback, and one `resume` line, in a serial step and inside a parallel map
@@ -288,11 +309,13 @@ alike.
 - A `resume` or `report` hint is location-independent: `cd <workspace> && ...`.
 - The dashboard prints the installed command name, `orchestrator`.
 
-**E2. Missing prompt files and unknown templates fail before the first call.** `compile`
-and `run --dry-run` check that every prompt asset file exists and every provider template
-name resolves. Only existence is checked; a prompt's content stays editable during a run.
+**E2. Missing prompt files and unknown templates fail before the first call.** `run`
+checks before its first call, and `run --dry-run` checks, that every prompt asset file
+exists and every provider template name resolves. Only existence is checked; a prompt's
+content stays editable during a run.
 
-**E3. A run ends with one summary line** on stderr: outcome, elapsed time, run root. The
+**E3. A run ends with one summary line** on stderr: outcome (completed, failed,
+interrupted or waiting), elapsed time, run root. The
 result value stays alone on stdout.
 
 **E4. `inputs.json` beside the source is the default input file**, like the three
@@ -303,6 +326,20 @@ and binds its inputs by flags does not change.
 
 **E5. A quiet provider does not inherit the orchestrator's stdin.** With `--quiet`, an
 argv-mode provider gets a null stdin, as the streaming path already gives it.
+
+## Dashboard Presentation
+
+The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a mock-up of the run list and the run page the same day (a private design artifact; its two source files are kept with the plan's task files). These contracts restyle the two existing pages; they add no route except query parameters.
+
+**D1. The run list is one readable row per run.** A status chip, the workflow as its directory and file name, the workspace and the local start time, what is happening now in words (the in-flight rows' labels, the failing row and its error code, or the result), step counts and elapsed time. The row links to the run page. Filter links narrow the list by status. Raw run ids and ISO timestamps are not on this page.
+
+**D2. The run page shows the run at a glance.** A summary bar (status, workflow, workspace, run id, start, elapsed, steps done, usage), and the steps as cards: a parallel map is one card with its count line and one row per item, each row with a status icon, its label (R2), its produced file or attempt number, and its time.
+
+**D3. The selected step's output sits beside the steps.** One panel with four tabs (Activity, Prompt, Result, Errors), chosen by query parameters. Activity shows the tail of the step's readable stream (V3), labelled as unmasked provider output. The default selection is the first in-flight row, else the last failed row, else the last row.
+
+**D4. A running run's pages refresh themselves.** A page whose run is running reloads every 5 seconds and keeps its selection; a page whose run has ended does not. There is no client framework and no build step. A reload of the whole page is the accepted first form.
+
+**D5. The dashboard stays what it was in every other respect.** It is read-only and executes nothing; every value from a run is escaped; no page makes an external request; path safety, the file route and the link policy are unchanged.
 
 ## What This Makes Harder
 
@@ -329,7 +366,7 @@ argv-mode provider gets a null stdin, as the streaming path already gives it.
 | L1 | `specs/cli.md` (evaluated readers: `report` and the dashboard read file times under `effects/`) |
 | L2 | `specs/observability.md` (monitor classification of evaluated runs) |
 | P1, P2 | `specs/cli.md` (resume preflight and its refusal table), `specs/providers.md` (termination) |
-| E1, E2 | `specs/cli.md` (message texts; what `compile` and `--dry-run` check) |
+| E1, E2 | `specs/cli.md` (message texts; what `run` and `--dry-run` check) |
 | E5 | `specs/providers.md` (stdin of an argv-mode call) |
 | none | Corrections of drift: `specs/observability.md` describes `--stream-output` as the enabling flag while `specs/cli.md` says streaming is the default; `specs/cli.md` and the capability matrix say the SDK `run()` takes no cap, and it accepts the `run` options |
 
@@ -392,8 +429,8 @@ not. That is provider spend and is gated in the plan.
 
 ## Non-Goals
 
-- No new dashboard page, no summary written by a model, no control action from the
-  dashboard, no persistent index.
+- No new dashboard route beyond the two restyled pages of "Dashboard Presentation", no
+  summary written by a model, no control action from the dashboard, no persistent index.
 - No default call deadline and no `:timeout-sec` on `command-result`. Both are reasonable
   and are left as an open question.
 - No token cap as a second kind of cap, and no `--price-table` on `run`.

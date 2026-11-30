@@ -389,7 +389,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--quiet`). This applies to `run`, `compile`, `repl` and `py build`,
   `py check` and `py run`; an explicit flag wins. The chosen path is recorded
   in the resume recipe like an explicit flag; `resume` never looks for
-  defaults. `compile` and `run` print each compile warning on stderr as a
+  defaults. Likewise, for `run` and `py run`, a file named `inputs.json` beside
+  the source is used as the input file only when the command line gives
+  neither `--input-file` nor `--input`, with the same `using` line; it is
+  recorded in the resume recipe as the input file. A launch that passes any
+  input flag never reads it, and the Python SDK `orchestrator.py.run()`
+  applies no default. `compile` and `run` print each compile warning on stderr as a
   rendered diagnostic (`run` not under `--quiet`, `--log-level error`, or
   any level above warnings); `compile` still exits `0` with its JSON on
   stdout, and `--diagnostics-json` output is unchanged.
@@ -413,19 +418,48 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   The flat-route export flags (`--emit-executable-ir`, `--emit-core-ast`,
   `--emit-runtime-plan`, `--emit-semantic-ir`, `--emit-source-map`,
   `--emit-debug-yaml`) refuse with `workflow_lisp_cli_input_unsupported`.
+- Extern targets. `run` checks, after it has built the program and bound
+  its inputs and before it creates the run root or launches any provider or
+  command, that every `asset_file` prompt and every provider template that a
+  provider site of the program uses exists: the prompt file beside a source
+  file of the program or of a program it imports (any one of them; a prompt
+  that sits beside the wrong source passes here and fails when its call reads
+  it, with `asset_file_read_failed`), the template among the built-in provider
+  templates. Every provider site of the program counts, including one in a
+  branch a given run would not take. `run --dry-run` checks the same. Manifest
+  entries no site uses are not checked, so the check never refuses a program
+  whose calls would find their files; neither `compile` nor `resume` checks. Each missing file or unknown template gives one
+  diagnostic at its manifest, naming the externs bound to it:
+  `[prompt_asset_missing] prompt extern <name>: asset file <path> does not
+  exist beside any source file of the program; searched <directories>` (at most
+  five, then `and <n> more`) or
+  `[provider_template_unknown] provider extern <name>: <template> is not a
+  provider template`; the command exits `2` and leaves no run root (the build
+  directory is published, as for any launch refusal). Only existence is
+  checked: a prompt's content is read when its step runs and stays editable
+  during a run.
 - `run` builds the same bundle (publishing the build directory), binds
   `--input` overrides over `--input-file` against the fresh program, takes the
   workspace lock, publishes the run authority under the run writer lock and
   evaluates. `--dry-run` builds (still publishing the build directory) and
-  binds without a lock or a run root, prints one stderr line
+  binds without a lock or a run root, checks the extern targets (above),
+  prints one stderr line
   `checked <entry workflow>  <n> effect sites`, and exits `0`, `2` for a
-  compile or binding error, or `1` for a missing `--input-file`. `--state-dir DIR` places
+  compile, binding or extern-target error, or `1` for a missing `--input-file`. `--state-dir DIR` places
   the run at `DIR/RUN_ID` and records its relationship to the workspace as the
   header `result_root`; `--run-ref-root DIR`, or its default, is recorded as
   `run_ref_root`. Provider stdout and stderr are streamed to the process's
   own stdout and stderr while each provider runs, by default; `--quiet`
   suppresses that stream (for `run` and `resume`), and `--stream-output` is
-  accepted without changing anything. A `print` operator in the program
+  accepted without changing anything. Inside a parallel map each console line
+  of a provider call (its stdout, its stderr, and for a call whose stdout is a
+  transport stream the decoded assistant text and tool notices) is written
+  whole as `<item> | <line>`, where `<item>` is the item label of the reader
+  rows (`r[1]`; for nested maps each enclosing map's, outermost first,
+  separated by a space): a partial line waits for its newline and the call's
+  last partial line is ended by one. A serial call's console bytes carry no
+  prefix. The attempt's `activity.txt` ([state](state.md#attempt-directories))
+  is written whether or not the console is quiet. A `print` operator in the program
   writes its JSON line to the same stdout during the attempt's own evaluation;
   `--quiet` does not affect it, and readers never print. Streaming does not change the bytes
   captured in the attempt's `stdout.txt` and `stderr.txt`, nor the result
@@ -437,10 +471,14 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
-- Spend cap. `--max-cost-usd USD` (on `run`, `py run` and `resume`; a finite
-  number, zero or more) is a limit of this invocation only: it is not stored,
-  a later `resume` without it has none, and the REPL's `:run` and the Python
-  SDK `orchestrator.py.run()` take no cap. Without the flag no usage is read.
+- Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
+  REPL's `:run`) must be a finite number, zero or more: the parser refuses
+  any other value as a usage error (exit `2`). The Python SDK
+  `orchestrator.py.run()` takes it as the keyword `max_cost_usd` and applies
+  the same check before it builds, raising `ValueError` that names
+  `max_cost_usd` and the value. The cap is a limit
+  of this invocation only: it is not stored, and a later `resume` without it
+  has none. Without the flag no usage is read.
   With it, before the `started` row of a provider, phased provider, agent-turn
   or run-reference effect (an agent turn: where a new attempt would be
   allocated, so a completed pending turn is still recovered), the run stops
@@ -480,14 +518,17 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   failed  <identity>  attempt <n>  [<code>]
           stderr: <path>
           | <last ten lines of that file>
-  waiting <identity>  <launcher> input get <run id> [--state-dir DIR]
-  resume  <launcher> resume <run id> [--state-dir DIR]
+  waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
+  resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
+  ended   <outcome>  <elapsed>  <run root>
   ```
 
   `<launcher>` is `orchestrator`, or `<interpreter> -m orchestrator` when
   the program was started as a module, where `<interpreter>` is the path of
   the running Python interpreter, quoted for the shell (`python` when that
-  path is unknown). All of these lines go to stderr. The
+  path is unknown). `<workspace>` is the run's workspace (the directory the
+  command ran in), absolute and quoted for the shell, so the `resume` and
+  `waiting` commands run from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
   stays first. `start` and `commit` follow the journal; effects reused from
@@ -500,8 +541,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   printed after a run or resume that exits `1`, unless its error has a row
   in the recovery table (see [Diagnostics](#diagnostics)), whose lines say
   what to run instead; after exit `2` it is printed only when no refusal was
-  reported (a pending run-ref cleanup); and after Ctrl-C, before the
-  interrupt propagates. A run that suspends on a host request prints one
+  reported (a pending run-ref cleanup); and once after Ctrl-C, SIGTERM or
+  SIGHUP, before the interrupt ends the run. A run that suspends on a host request prints one
   `waiting` line per pending request and no result. A run that returns
   prints its terminal value (not the `{"__result__": ...}` wrapper) as one
   line of compact, sorted-key JSON on stdout, after any `print` lines and
@@ -512,7 +553,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   and `commit` lines and warnings; the failure block, the `[code]` line,
   recovery lines, the `resume` and `waiting` lines and the result are always
   printed, so a failed or interrupted quiet run still names its `resume`
-  command. A write error on stderr (for example a closed pipe) stops the
+  command. The `ended` line is the last stderr line of a `run` or `resume`
+  that evaluated the program (not of a refusal before evaluation, such as a
+  compile, binding or preflight error, nor of `--dry-run`): `<outcome>` is
+  `completed` (it printed its result), `waiting` (it suspended on a host
+  request), `failed` (any other non-zero exit) or `interrupted` (Ctrl-C,
+  SIGTERM or SIGHUP, after the `resume` line), `<elapsed>` is this
+  invocation's time as `H:MM:SS`, counted for `run` from the publication of
+  its run root and for `resume` from the start of its preflight, and `<run root>` is the
+  one the `run` line names. It recaps the run and reports no error (the
+  failure block and the `[code]` line do), so it is non-error output in the
+  sense of `--quiet` ("Suppress non-error output"), which drops it; the
+  result stays alone on stdout. A write error on stderr (for example a closed pipe) stops the
   stderr lines only (only a dead descriptor, `EPIPE`, `EBADF` or `EIO`, is
   pointed at `/dev/null`), and a process started without stderr prints none
   of them; the stdout result is still printed, and neither changes the run or
@@ -593,6 +645,10 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   was dispatched, advanced its native session or is of uncertain outcome
   refuses `invalidate_agent_session_advanced`. A pending agent attempt in the
   suffix always refuses (resume first, so it is reconciled or bootstrapped).
+  Any other pending attempt started at or after the chosen commit, which the
+  range retires, refuses `resume_attempt_process_alive` when a live process
+  carries its result locator, by the check of the resume preflight (step 10
+  of "Resume preflight precedence"), naming the attempts and their process ids.
   Only attempts started at or after the chosen commit are affected; the
   receipts required are those of such attempts closed `failed` with a
   non-dispatched code, and one that is unreadable is `memo_inconsistent`;
@@ -609,17 +665,106 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 - <a id="evaluated-readers"></a>Readers: `report`, `dashboard` and `monitor` recognize an evaluated run
   root and render its [derived view](state.md#derived-view-statejson)
   (`steps` keyed by identity, `current_step`, `next_effect`, `error`,
-  `workflow_outputs`, and `interrupted` from writer-lock liveness). `report`
+  `workflow_outputs`, and `interrupted` from writer-lock liveness).
+  `current_step` is the most recent start; the set in flight is every row
+  whose status is `running`, `settling` or `suspended`, in start order.
+  `report` and the dashboard read the view described
+  (`load_evaluated_view(..., describe=True)`): each row the replay reaches
+  gains `call`, computed on the read path only and never written to
+  `state.json` or the journal. Its fields, each present only when it applies:
+  `source` (the checked node's source position), `provider` (the template id)
+  and `prompt` (the prompt asset) of a provider row, `policy` (those of
+  `model`, `effort` and `timeout_sec` the call sets), `command` (the boundary
+  name) of a command row, `workspace` (the launch directory of a row launched
+  outside the run workspace), and `files` (the path-typed leaves of a
+  committed row's value). Evaluated argv is never included. A row the replay
+  does not reach (a dependent of an invalidated effect, a row of a superseded
+  program) has no `call`. Both label a row by one function:
+  `round 2 · carbon — agy · gemini-4-carbon · high` or
+  `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the row's place
+  in the program (the identity's segments after its `workflow:` entry, less
+  `then`, `else`, `body`, `#<n>` and the parallel-map items, with
+  `loop:<name>[N]` read as `round N` and other segments as written, joined
+  with ` · `, less its last segment when that is the first name of the part
+  that follows; left out when none remains), then the map item and launch
+  directory inside a parallel map, then the provider template, model and
+  effort, or the command name, the parts joined with ` — `; a row without `call`, or whose `call`
+  names neither a provider nor a command, is labelled by its identity. The canonical
+  identity, which `invalidate` takes, is always shown with the label.
+  Durations read `61 ms`, `45s`, `8m 32s` or `2h 5m`, and a row in flight
+  shows its elapsed time so far. `report` markdown is specified in
+  [observability](observability.md#report-markdown). `report`
   previews a row as the `repr` of its committed value from the view; the view
   reads nothing under `effects/`, and `report` additionally reads only
   `attempt-<n>/usage.json` of provider-class steps, or of the attempts a row's
-  `metered_attempts` lists, never a recipe, prompt, stdout or result file. The
-  dashboard shows each effect's attempt, start, completion and duration,
-  links each failed effect with its error code, and links the files of the
-  row's attempt directory: the `result_path` file first, then the other
+  `metered_attempts` lists, and whether the attempt of a row in flight has an
+  `activity.txt`, never a recipe, prompt, stdout or result file. Each row in
+  flight names its readable stream as the snapshot's `stream`: the absolute
+  path of its attempt's `activity.txt` when there is one, else of its
+  `stdout.txt` (a plain-text call or a command), to follow with `tail -f`.
+  The dashboard's run list (`/runs`) is one row per run, the whole row one
+  link to the run page: a status chip (running, settling, completed, failed,
+  interrupted, waiting for a suspended run, retired, unreadable), the
+  workflow as `<parent directory>/<file name>`, the workspace name and the
+  local start time (`HH:MM`, with the date when it is not today), what
+  happens now in words (`Now`: the label of the first row in flight and
+  `+N more`, or the next effect; `Stopped at` for an interrupted run and
+  `Waiting at` for a suspended one; `Failed at`: the last failed row's label
+  and error code, or the run's error code; `Result`: the run's value, a
+  record as `key: value · key: value` (a path-like string by its file name, other
+  values cut at 40 characters, the line at 160), a string as itself and other values as JSON, cut at 80
+  characters; `Note`:
+  the refusal line of a run without a view), step counts by status
+  (`2 done · 1 running`) and the elapsed time (`unknown` for an interrupted run: its
+  last record does not say when its process ended). In both pages a row still in flight
+  in an interrupted run is shown `interrupted`, without a time. Filter links with counts
+  narrow it: `?status=running` (running and settling), `?status=attention`
+  (failed, interrupted, suspended), `?status=completed`, or any one status;
+  `workspace`, `workflow`, `search` and `recency` filter as before. The run
+  list shows no run id and no ISO timestamp. The run page has a summary bar
+  (status, workflow, workspace, run id, start time, elapsed, `N of M done`,
+  and usage: the run's tokens and cost as `report` sums them, `unknown`
+  when no attempt reported, `no provider calls` without provider-class
+  steps), then the steps: each row has a status icon whose accessible name
+  is its status, its label (the link selecting it, with the identity as its
+  title), a second line (a completed row's `files` linked through the
+  workspace file route, a failed row's error code, else its attempt; and its
+  program in a run with several) and its duration or elapsed time. The rows
+  of one parallel map (outermost) fold into one `<details>` card headed
+  `map <name> over <binder>: <n> items — <count> <status>, ...`, open up to 8
+  items and closed above; `loop:` iterations are not grouped. The next
+  effect, when the view names one that has no row, follows as a waiting row.
+  A commands block holds the `report` and `resume` lines (with their `cd`)
+  as selectable text; the content-security policy forbids scripts, so there
+  is no copy button. Beside the steps, the selected row's panel
+  (`?step=<identity>&tab=activity|prompt|result|errors`; by default the
+  first row in flight, else the last failed row, else the last row) shows
+  its label, identity and a link to its effect page, and four tabs:
+  Activity, the last 60 lines of its readable stream (its linked
+  `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
+  Result, its committed value and produced-file links; Errors, its error and
+  the last 60 lines of its `stderr.txt`. The panel is labelled unmasked
+  provider output and lists the row's attempt files (each by its file name, with its label
+  after it when that differs and its `run:` locator as the link's title). The run page reads the
+  attempt files it shows and the `usage.json` files `report` reads, nothing
+  else under `effects/`. A run list with a run running or settling, and the
+  page of a running or settling run, carry `<meta http-equiv="refresh"
+  content="5">`, which reloads the same URL and so keeps the selection; a
+  page whose run has ended carries none. The effect page prints the label,
+  the identity, the source position and, for a completed effect of a run
+  that has a `resume` command, a copyable `invalidate` command line built
+  from it. Every page shares one header bar and one inline stylesheet with a
+  system font stack, and makes no external request. The dashboard links
+  the files of a row's attempt directory on its effect page and in the
+  run page's panel when the row is selected: the `result_path` file first, then the other
   top-level regular files by name, at most 50, never following symlinks;
-  `receipt.json`, and `stdout.txt` of an `agent_turn`, are served by path but
-  not linked, and every skipped entry is a page warning. `monitor` locates
+  `receipt.json`, the `stdout.txt` of an `agent_turn`, and the `stdout.txt` of
+  any attempt that has an `activity.txt` (its stdout is a raw transport stream,
+  which carries tool arguments and results) are served by path but not linked,
+  and every skipped entry is a page warning. `activity.txt`, and the
+  `stdout.txt` of a provider-class row that has none, is the row's readable
+  stream and is labelled `unmasked provider output`: a tool notice's summary
+  can carry a secret the call was given. `monitor` locates
   `stdout.txt` and `stderr.txt` only. `report` exits `1`
   with `memo_inconsistent` when the authority or journal is invalid. Readers
   never repair, resume or reconcile a run. `report` and the dashboard read no
@@ -687,7 +832,7 @@ authority, memo, attempts or views, in this order:
    stored command without argv transport, which step 7 normally refuses
    first with `resume_program_changed`) and interpreter pins (equal to the first program's bare interpreters, a superset of every later program's; `resume_interpreter_missing`; `interpreter_changed` is
    logged and execution continues on the recorded path).
-10. Memo replay: reduce the journal (`memo_inconsistent`). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
+10. Memo replay: reduce the journal (`memo_inconsistent`). Next, before any other check of this step and before a plan is computed: when a live same-user process carries the result locator of a pending attempt (an `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` under that attempt's `<run id>/effects/<sha>/attempt-<n>/`, read from `/proc`) of any class but an agent turn, which has its own recovery below, or a phased provider call, whose exact-attempt cleanup ends its terminal's processes before the rerun ([state](state.md#evaluated-phased-provider-attempts-target-239)), refuse `resume_attempt_process_alive`, naming every such attempt and its process ids; nothing is stopped or written. Where process environments cannot be read, every such pending attempt counts. A process that cleared its environment, or one this user cannot read, is outside the check, as for `closure` in [state](state.md). With `--accept-changes=TOKEN`, for a candidate program or a divergence at a committed effect: compute the plan (rule C10) and its refusals (a run-reference child root never accepts one: `resume_program_changed` names its parent run; a file under the candidate's artifact name that does not verify is `memo_inconsistent`, naming the file), check it by this step's replay over the journal as it will be, and compare its token; a token that names another plan refuses, with what changed and the new plan. Without a token a divergence at a committed effect refuses `effect_input_diverged` as today, and the plan is printed with it. Otherwise replay the active committed prefix in journal order re-resolving every input
     (`effect_input_diverged` at the first divergence, and for a committed
     effect the plan is printed with it; `result_root_missing`
     at a reached result-path form of a header without `result_root`;
@@ -745,14 +890,33 @@ authority, memo, attempts or views, in this order:
 
 Exit `2` is a refusal before execution; exit `1` is a run that executed and
 failed, or stopped without a terminal where noted; exit `0` includes a resume
-that returns the recorded terminal. `run` prints a publication-time refusal
+that returns the recorded terminal. Once evaluation has started, a run or
+resume interrupted by Ctrl-C (SIGINT) exits `130`, and one ended by SIGTERM or
+SIGHUP exits `128` plus the signal number (`143`, `129`), in a serial step and
+inside a parallel map alike,
+without a traceback; the first signal decides the status, and a second one while
+the run ends its calls or exits changes neither the status nor the single
+`resume` line: every running provider call's and command's process group is
+ended first (see [providers](providers.md), Timeouts, and
+[Step IO](io.md#evaluated-command-and-provider-io-target-235)), the interrupted
+attempts stay pending and no terminal is recorded, so `resume` starts their next
+attempt. A third signal kills every running provider call's and command's
+process group and exits immediately with the first signal's status, without
+other cleanup or `resume` line; a run-reference child still running may then be
+left behind.
+Only `run`, `resume` and the routes that evaluate a run (`py`, the REPL's
+`:run`) handle these signals, and only while the run is evaluating; the other
+commands keep their own handling (Python's default unless the command handles
+an interrupt itself). `run` prints a publication-time refusal
 as `Validation error: <message>` without a code; `resume` prints
 `[<code>] <message>`, using `resume_preflight_failed` for a refusal that has
 no code of its own; `invalidate` prints `[<code>] <detail>`.
 
 That first line is stable. Recovery lines follow it on stderr: sentences that
 name what changed, and the commands that continue, each on its own line
-indented by four spaces and ready to run from the run's workspace (the same
+indented by four spaces and starting with `cd <workspace> && `, where
+`<workspace>` is the directory the refused command ran in, absolute and
+quoted for the shell, so the command runs from any directory (the same
 `<launcher>` and `--state-dir` as the refused command; a fresh `run` command
 repeats the recorded source, roots, entry, manifests, input file and
 `--input` values). Whether a step is committed, failed, pending or
@@ -775,10 +939,11 @@ the `resume` command.
 | `invalidate_not_committed` | whether the step has an unfinished attempt, its latest attempt failed, it was invalidated, or no step has that identity | `resume` for an unfinished, failed or invalidated step; then, after the warning that a step and every later one run again and workspace files are not rolled back, one `invalidate` command per committed identity in journal order (at most 20) |
 | `invalidate_coordinator_committed` | the committed run references or agent turns in the suffix | a fresh `run` |
 | `invalidate_must_not_repeat_committed` | the committed never-repeat steps in the suffix | when there is exactly one, `invalidate RUN_ID 'IDENTITY'` of that step itself; a fresh `run` |
-| `resume_result_root_changed`, `resume_run_ref_root_changed` | the recorded value | `resume` with the `--state-dir` or `--run-ref-root` value that matches the run |
+| `resume_result_root_changed`, `resume_run_ref_root_changed` | the recorded value; for `resume_result_root_changed`, also the workspace the run was recorded in, when the current run root ends with the recorded relative path (one without `..`), or that the current run root does not name it | `resume` with the `--state-dir` or `--run-ref-root` value that matches the run; for `resume_result_root_changed`, run in the recorded workspace (`cd <that workspace> && `, or without the prefix when that workspace is not named) |
 | `evaluated_execution_unavailable` | the reason in one sentence | a fresh `run` |
 | `lexical_restore_pending_effect_unsafe` | the step that must not repeat, and that a new run performs it again, so whether the interrupted attempt took effect should be checked first; for a committed step that a plan would cancel: the step, and `invalidate RUN_ID 'IDENTITY'` as the explicit way to let it run again | a fresh `run` |
 | `resume_request_missing` | that the run has no rebuild recipe | none |
+| `resume_attempt_process_alive` | each unfinished attempt with the process ids still running under it; or that this platform cannot show which processes are running | `kill PIDS` (every pid named), then `resume`, which starts the next attempt, or after `invalidate` the same `invalidate` command; where the platform cannot show the processes, a fresh `run` |
 | `spend_cap_reached` | the spent and cap amounts (USD), and that no provider call started | `resume` with `--max-cost-usd` at twice the larger of the two; `resume` without a cap when both are 0 |
 | `spend_cap_unmetered` | why the next call cannot be metered (its template, phased step, unpriced model or run reference), or how many earlier provider attempts were cut off or have no complete priced usage (the first by attempt directory); then `cause <code>` and its fix: `template_unmetered` (bind the step to its `<name>_metered` template and start a new run with the cap), `model_unpriced` (an alias or missing model: set the step's `:model` to a model id the price table prices and start a new run with the cap), `step_uncapped` (a run reference or phased provider step cannot run under a cap), `attempt_unmetered` (an earlier attempt was cut off or has no complete priced usage) | `resume` without a cap |
 | `provider_timeout_nonpositive` | the refused step and that it launched nothing; when the value depends on earlier steps' results, a supposition, not a statement: if it comes from the result of one of them (at most three named in journal order, else the first and "or a later step"; when the journal cannot be read, that their order is not known), correct what that step reads, then invalidate it and resume, since a value's dependencies also hold steps sequenced before it, such as a serial map's earlier items; then, and alone when it has no such dependency, that a value reaching the step through an input, its `:default` included, continues in a new run with it corrected, and one written at or before the step in the source and not an input's default after editing it, through the plan `resume` then prints (no plain `resume` alone is offered: it would reach the same value) | for a supposed result: `invalidate RUN_ID 'IDENTITY'` for each step named, then `resume`; a fresh `run` repeating the recorded inputs, to correct before running; none for the edit, whose `resume` prints `resume --accept-changes=TOKEN` |
@@ -788,7 +953,8 @@ the `resume` command.
 | `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume` | 2 | None; `run` creates no run root |
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
-| Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed`, `resume` prints `[resume_preflight_failed] Workflow input binding failed`; a `: <detail>` suffix follows only for a conversion or non-finite failure, a missing or unknown input prints the bare message | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
+| `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |
+| Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed: <detail>`, `resume` prints `[resume_preflight_failed] Workflow input binding failed: <detail>`; the detail names the input and says why in every case: a missing input is required and has no default, an unknown name is not declared by the workflow (every unknown name is listed), and a value that fails its contract (a mistyped value, a record with a missing or extra field, a missing path, a non-finite `Float`, a failed conversion) gives the violation. When the failing name or value came from the input file (given by `--input-file` or the default `inputs.json`) and no `--input` replaced it, the detail ends with `(from the input file <path>)`; an input file that is not valid JSON or not a JSON object is named in its own `Validation error: Input file <path> ...` | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
 | `resume_preflight_failed` | `resume` refusals without a code of their own: a non-canonical `--run-ref-root`, an input binding failure, an unreadable recipe input file, `--accept-changes` with no unfinished command attempt to accept (last in step 10), or with a token when nothing needs accepting | 2 | None |
 | `command_transport_required`, `command_interpreter_missing` | `run` publication (a checked command without argv transport; a bare interpreter that does not resolve on `PATH` or is not launchable), printed as `Validation error: …` | 2 | None; no run root |
 | `reserved_run_root_changed` | any writer whose locked run root no longer matches its path: publication, execution, `resume` preflight, `invalidate` | publication and execution 1; `resume` preflight and `invalidate` 2 | Nothing written into the substitute root |
@@ -820,7 +986,7 @@ the `resume` command.
 | `invalidate_agent_session_advanced` | `invalidate` over an agent turn attempt whose native session advanced or may have advanced; `resume` whose plan's cancelled range holds such an attempt | 2 | None written |
 | `undefined_variables`, `effect_input_invalid` | a reached command's template or input document before its `started` | 1; 2 in resume preflight at a command with a retry baseline | No `started`, directory or dispatch; failed terminal where the journal permits. Against an active commit the same condition is `effect_input_diverged`; with only a prior start the code is kept |
 | `command_closure_unreadable` | a reached command's closure before a first attempt (missing, unreadable, cyclic or unsupported entry), or a C4 destination overlap (reason `runtime destination overlaps command closure`) | 1 | No `started`, directory or dispatch; failed terminal where the journal permits. Against a prior start or commit a resolution failure is `effect_input_diverged`; a destination overlap keeps this code |
-| `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
+| `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started`; a plain `run` refuses a missing `asset_file` at launch instead (`prompt_asset_missing`, "Extern targets" above), so `asset_file_read_failed` is for one that becomes unreadable after launch or is reached by `resume` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
 | `provider_timeout_nonpositive` | a reached provider or agent turn whose `:timeout-sec` from a name or a field resolves below 1, before its `started` (a literal is checked at compile time) | 1; `resume` reaches the same value and exits 1 again | No `started`, directory or launch; failed terminal where the journal permits |
 | `duplicate_artifact_name`, `prompt_output_position_destination_collision`, `prompt_output_position_contract_mismatch` | a reached provider, phased provider or agent turn about to be started, before its `started` (not a pending agent turn whose completed work is recovered), whose output slot is named like an artifact that every result has (`duplicate_artifact_name`: a record's fields; a union's discriminant, its shared fields and the fields every variant has, while a field that only some variants have is checked after launch against the variant returned), whose two output slots, or one slot and the result bundle, resolve to one destination (`prompt_output_position_destination_collision`), or whose slot path resolves outside the workspace, for example through a link an earlier step made (`prompt_output_position_contract_mismatch`) | 1; on `resume` at an open phased step, 1 after its old attempt is cleaned up, abandoned and, when pending, closed `failed` with this code; 2 in `resume` preflight at a plain provider's pending start, or at an agent turn's pending start with nothing to recover | No `started`, directory or launch; failed terminal where the journal permits. Not checked against an active commit: a row committed before the check replays. Inside `provider_result_invalid`, `duplicate_artifact_name` remains a violation type of the after-launch check |
 | `effect_attempt_path_exists`, `effect_attempt_allocation_failed` | attempt allocation after `started` | 1 | `failed` row with `exit_info {errno}`; the existing directory is preserved; failed terminal where permitted |
@@ -834,6 +1000,17 @@ the `resume` command.
 | `changes_accepted` | `resume --accept-changes=TOKEN`, once its record is durable | diagnostic | Logged with the token, followed by the plan |
 | `effect_rerun` | `resume` retrying an uncommitted attempt | diagnostic | Logged with the earlier attempt ordinals once the retry's `started` row is durable, so after its `run` and `start` lines; a retry whose declared files changed (accepted under step 10) ends with ` changed_files=<names>`, comma-separated |
 | `parallel_workspace_shared` | a parallel map whose items resolve to one working directory, before any item starts | 1 | No `started` row or dispatch; failed terminal |
+| `parallel_workspace_missing` | a parallel map item whose working directory does not exist or is not a directory, before any item starts; the message names the item's index and the directory | 1 | No `started` row or dispatch; failed terminal; `resume` runs the map once the directory exists |
+
+The message of a result that violates its contract (a provider's or command's
+`result.json` or output bundle, for example `provider_result_invalid`) has one
+part per violation, joined by `; `: `<type>: <message>`, followed by
+` (value <v>, path <p>)` with whichever of the two the violation records, so
+`missing_target: relpath target does not exist (value "reviews/x.md")`. Each
+of `<v>` and `<p>` is one line of JSON (a string is quoted; U+0085, U+2028
+and U+2029 are escaped as `\u` sequences, other non-ASCII text is kept), cut to 120
+characters ending in `...`. The `failed` row's `violations` are unchanged; the
+console's `[code]` line, `report` and the dashboard show this message.
 
 <a id="workflow-lisp-repl-targets-235-and-236"></a>
 

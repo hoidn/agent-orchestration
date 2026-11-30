@@ -17,6 +17,7 @@ from tests.test_workflow_evaluated_resume import _resume_cli, _snapshot
 from tests.test_workflow_evaluated_providers import SOURCE
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests.agent_session_shims import closed_path
+from tests.stand_in_kit import kill_processes_under
 
 
 def _public_env() -> dict[str, str]:
@@ -60,6 +61,7 @@ def _start_and_kill(argv: list[str], *, root: Path, env: dict[str, str], marker:
                 )
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate(timeout=5)
+            assert kill_processes_under(root) == []
             return
         if process.poll() is not None:
             stdout, stderr = process.communicate()

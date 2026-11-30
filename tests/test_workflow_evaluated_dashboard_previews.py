@@ -13,7 +13,8 @@ from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp
 from tests.agent_session_shims import install_agent_shims
 from tests.test_workflow_evaluated_agent_turns import PLAN, fixture as agent_fixture
-from tests.test_workflow_evaluated_dashboard import _detail, _forbid_legacy, _timeline
+from tests.dashboard_html import attempt_links, effect_page
+from tests.test_workflow_evaluated_dashboard import _detail, _forbid_legacy
 from tests.test_workflow_evaluated_invalidate import _completed_run, _cli, _tree_bytes, _fixture as _command_fixture
 from tests.test_workflow_evaluated_providers import _fixture, _cli as _provider_cli, _requests
 from tests.test_workflow_evaluated_resume_kills import _run_root
@@ -99,7 +100,7 @@ def test_invalidate_retry_previews_use_new_attempt_and_preserve_old_files(tmp_pa
     before = _tree_bytes(tmp_path)
     invalid = _detail(tmp_path, run_root)
     assert [step.status for step in invalid.steps] == ["completed", "invalidated", "invalidated"]
-    assert invalid.cursor.summary == identities[1] and invalid.workflow_outputs is None
+    assert [node.step_id for node in invalid.cursor.nodes] == [identities[1]] and invalid.workflow_outputs is None
     assert _tree_bytes(tmp_path) == before
     result = _cli(tmp_path, "resume", run_root.name)
     assert result.returncode == 0, result.stderr
@@ -189,7 +190,7 @@ def test_report_dashboard_and_invalidate_share_escaped_loop_identity(tmp_path, m
     _forbid_legacy(monkeypatch)
     before = _tree_bytes(tmp_path)
     invalid = _detail(tmp_path, run_root)
-    assert invalid.cursor.summary == identities[1]
+    assert [node.step_id for node in invalid.cursor.nodes] == [identities[1]]
     assert [step.status for step in invalid.steps] == ["completed", "invalidated"]
     assert _tree_bytes(tmp_path) == before
 
@@ -211,23 +212,25 @@ def _attempt_hrefs(run_root, row):
     """Routes of the attempt directory's top-level regular files that the pages link, read from the disk."""
     attempt = (run_root / row["result_path"]).parent
     hidden = _UNLINKED | _UNLINKED_BY_CLASS.get(row["effect_class"], set())
+    if (attempt / "activity.txt").exists():         # its stdout.txt is a transport stream (design V3)
+        hidden = hidden | {"stdout.txt"}
     return {f"/runs/w0/{run_root.name}/files/run/{quote(path.relative_to(run_root).as_posix())}"
             for path in attempt.iterdir() if path.is_file() and not path.is_symlink() and path.name not in hidden}
 
 
-def _page_rows(workspace, run_root):
-    response = DashboardApp(RunScanner([workspace])).handle("GET", f"/runs/w0/{run_root.name}")
+def _linked(workspace, run_root, identity):
+    """The attempt-file links of the effect's page."""
+    response = DashboardApp(RunScanner([workspace])).handle("GET", effect_page(run_root.name, identity))
     assert response.status == 200
-    return {row["name"]: row for row in _timeline(response)}
+    return attempt_links(response.body.decode())
 
 
 def _assert_attempt_links(workspace, run_root, effect_class):
     state = _detail(workspace, run_root).state
-    rows = _page_rows(workspace, run_root)
     selected = [(name, row) for name, row in state["steps"].items() if row["effect_class"] == effect_class]
     assert selected
     for name, row in selected:
-        assert set(rows[name]["files"]) == _attempt_hrefs(run_root, row)
+        assert set(_linked(workspace, run_root, name)) == _attempt_hrefs(run_root, row)
     return selected
 
 
@@ -268,7 +271,7 @@ def test_agent_turn_receipt_and_raw_stream_are_not_linked_but_served_by_path(tmp
     attempt = (run_root / row["result_path"]).parent.relative_to(run_root).as_posix()
     app = DashboardApp(RunScanner([tmp_path]))
     before = _tree_bytes(tmp_path)
-    pages = [app.handle("GET", f"/runs/w0/{run_root.name}").body.decode(),
+    pages = [app.handle("GET", f"/runs/w0/{run_root.name}?step={quote(name, safe='')}").body.decode(),
              app.handle("GET", f"/runs/w0/{run_root.name}/steps/{quote(name, safe='')}").body.decode()]
     for page in pages:
         assert f"{attempt}/prompt.txt" in page and f"{attempt}/stderr.txt" in page
@@ -299,7 +302,7 @@ def test_dot_dot_suffix_file_name_keeps_every_route_answering(tmp_path):
     app = DashboardApp(RunScanner([tmp_path]))
     assert [response.status for response in _all_routes(app, run_root, step)] == [200] * 6
     href = f"/runs/w0/{run_root.name}/files/run/{step.file_refs['result.json'].route_path.rsplit('/', 1)[0]}/..txt"
-    assert href in _page_rows(tmp_path, run_root)[step.ref]["files"]
+    assert href in _linked(tmp_path, run_root, step.ref)
     assert app.handle("GET", href).status == 200
     assert _tree_bytes(tmp_path) == before
 
@@ -326,7 +329,7 @@ def test_attempt_links_are_top_level_regular_files_only(tmp_path):
     os.mkfifo(attempt / "pipe")
     before = _tree_bytes(tmp_path)
     page = DashboardApp(RunScanner([tmp_path])).handle("GET", f"/runs/w0/{run_root.name}")
-    files = _page_rows(tmp_path, run_root)[step.ref]["files"]
+    files = _linked(tmp_path, run_root, step.ref)
     assert {href.rsplit("/", 1)[1] for href in files} == {"result.json", "stdout.txt", "stderr.txt"}
     body = page.body.decode()
     assert "unsafe memo_link" in body and "unsafe loop" in body and "unsafe pipe" in body
@@ -339,7 +342,7 @@ def test_attempt_links_are_capped_with_a_warning(tmp_path):
     for index in range(300):
         (attempt / f"extra-{index:03}.txt").write_text("x")
     page = DashboardApp(RunScanner([tmp_path])).handle("GET", f"/runs/w0/{run_root.name}")
-    assert len(_page_rows(tmp_path, run_root)[step.ref]["files"]) == 50
+    assert len(_linked(tmp_path, run_root, step.ref)) == 50
     assert "253 more files" in page.body.decode()
 
 
@@ -353,7 +356,8 @@ def test_run_list_and_file_routes_do_not_list_attempt_directories(tmp_path):
         index = app.handle("GET", "/runs")
         memo = app.handle("GET", f"/runs/w0/{run_root.name}/files/run/memo.jsonl")
         page = app.handle("GET", f"/runs/w0/{run_root.name}")
-        rows = RunProjector().project_index(RunScanner([tmp_path]).scan().runs)
+        rows = [RunProjector().project_detail(run, attempt_files=False).row   # as the run list projects
+                for run in RunScanner([tmp_path]).scan().runs]
     finally:
         attempt.chmod(0o700)
     assert index.status == memo.status == page.status == 200

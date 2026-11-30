@@ -329,8 +329,11 @@ to emit when a workflow refers to a named prompt extern.
   prompt assets.
 - Use explicit `input_file` object bindings for workspace-owned or
   runtime-generated prompt material.
-- Runtime prompt existence checks, path-root enforcement, and prompt-read
-  diagnostics still belong to the shared provider/runtime layer.
+- Path-root enforcement and prompt-read diagnostics belong to the shared
+  provider/runtime layer. `run` (before its first call) and `run --dry-run`
+  also check that each `asset_file` prompt and each provider template the
+  program uses exists ([CLI, "Extern targets"](../specs/cli.md#evaluated-execution-target-235));
+  `compile` does not.
 
 Examples:
 
@@ -764,6 +767,22 @@ python -B -m orchestrator run $T/main.orc --entry-workflow main::run \
   --prompt-externs-file $T/prompts.json --command-boundaries-file $T/commands.json \
   --input 'message=typed input'
 ```
+
+The short launch. The three manifests above sit beside the source under their
+default names, and `inputs.json` beside the source is the default input file
+when no input flag is given
+([CLI, "Frontend flags"](../specs/cli.md#evaluated-execution-target-235));
+`main` exports one workflow, so no `--entry-workflow` is needed. With
+`$T/inputs.json` holding `{"message": "typed input"}`, the same run is:
+
+```bash
+cd $T && python -B -m orchestrator run main.orc
+```
+
+Its first stderr lines name each file it used: `using commands.json beside
+main.orc`, then the same for `providers.json`, `prompts.json` and `inputs.json`. Passing `--input` or
+`--input-file` turns the input default off; an explicit manifest flag replaces
+only its own default. The fixture itself passes every flag, as above.
 
 `--dry-run` on the same arguments builds and binds the inputs, exits 0 and
 creates no run root; an invalid input exits 2 the same way
@@ -2148,10 +2167,9 @@ model, effort and timeout at every call of each. Bind each role once with
 ```lisp
 (import std/ask :only (ask))
 ...
-(defworkflow run ((task String) (plan_model String :default "claude-opus-5-5")
-                  (code_model String :default "claude-sonnet-5-5") (timeout Int :default 1800)) -> Verdict
-  (let* ((planner (bind-proc (proc-ref ask) :who providers.claude :model plan_model :effort "high" :timeout timeout))
-         (coder (bind-proc (proc-ref ask) :who providers.claude :model code_model :effort "medium" :timeout timeout))
+(defworkflow run ((task String)) -> Verdict
+  (let* ((planner (bind-proc (proc-ref ask) :who providers.claude :model "claude-opus-5-5" :effort "high" :timeout 1800))
+         (coder (bind-proc (proc-ref ask) :who providers.claude :model "claude-sonnet-5-5" :effort "medium" :timeout 1800))
          (plan (planner (plan-steps :task task)))
          (changes (list/map-effect ((step (list/take plan.steps 4))) :max 4
                     (coder (do-step :task task :step step)))))
@@ -2168,17 +2186,20 @@ It has been run with stand-in providers only.
 
 - **Prerequisites.** Target 2.40; the prompts declared with `defprompt` and a
   result type; each provider extern named in the provider-externs file.
-- **Inputs, not literals, for what a search or an operator varies.** A model,
-  effort or timeout taken from a workflow input is fixed for the run; a
-  `:timeout-sec` value below 1 refuses the call when it is reached
-  (`provider_timeout_nonpositive`).
+- **Literals for fixed models, an input for one that changes per run**
+  ([Default Style: One File](#default-style-one-file)). A role whose model is
+  fixed has it written where the role is bound: `:model "claude-opus-5-5"`.
+  When a search or an operator varies the model from run to run, take it from
+  a workflow input, `((task String) (code_model String))`, and bind
+  `:model code_model`; the value is fixed for the run. A timeout below 1
+  refuses the call when it is reached (`provider_timeout_nonpositive`).
 - **Bind the role in a `let*`, call it by that name.** Its operands are
   evaluated once, at the binding. Do not pass a role to a procedure, return
   it or choose one with `if`: those are refused. Calling it through a second
   name bound to it is refused when the role binds a name or an expression, as
   one bound from inputs does; with only literals and extern names bound the
   call builds. A role used inside a `let-proc` local is bound inside the
-  local. A workflow called with `call` binds its own roles from its inputs.
+  local. A workflow called with `call` binds its own roles.
 - **Your own wrapper** when `ask`'s four options do not fit, for example to
   keep the provider template's default model: a generic `defproc` with a
   `Provider` and a `Prompt[T]` parameter, bound the same way.
@@ -3343,9 +3364,10 @@ What to rely on:
   serial one; `:parallel 1` still uses the parallel identities.
 - **Working directories.** `E` is a pure expression over the item naming an
   existing directory, relative to the run workspace or absolute. Two items
-  that resolve to one directory refuse with `parallel_workspace_shared`
-  before any item starts. Commands and providers launch in the item
-  directory, and a relative argv token is looked up there as written: a
+  that resolve to one directory refuse with `parallel_workspace_shared`,
+  and an item whose directory does not exist with
+  `parallel_workspace_missing`, both before any item starts. Commands and
+  providers launch in the item directory, and a relative argv token is looked up there as written: a
   script in the outer workspace is not found from an item, so name it by an
   absolute path or run it as a package (`python -m ...`). Typed paths,
   artifacts and results stay relative to the outer workspace, which the

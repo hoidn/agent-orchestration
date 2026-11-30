@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
 import logging
+import sys
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
@@ -21,17 +23,19 @@ from orchestrator.workflow.evaluated.values import EvaluatedValue
 from orchestrator.workflow.evaluated.provider_io import WorkflowIOReader
 from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
-from orchestrator.workflow.workspace_files import WorkspaceFiles
+from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.observation import ActivityStream, LabelledLines
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.usage import usage_from_stdout
-from orchestrator.providers.types import (ProviderParams, ProviderSessionMetadataMode, ProviderSessionMode,
+from orchestrator.providers.types import (LiveOutput, ProviderParams, ProviderSessionMetadataMode, ProviderSessionMode,
                                           ProviderSessionRequest)
 from orchestrator.contracts.output_contract import (
     ContractViolation, OutputContractError, validate_expected_outputs,
     validate_prompt_output_position_destinations,
 )
 
+from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
 from .prompts import assemble_provider_prompt_with_cut, provider_expected_outputs
@@ -301,11 +305,16 @@ def launch_provider(
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
     `stream_output` tees the provider's stdout/stderr to this process's streams
-    while it runs; the captured bytes written to the attempt files are the same.
-    `session_request` selects the template's session command variant; `observation_handle`
-    (owned and finalized by the caller) and `control` are forwarded to the executor.
+    while it runs. `stdout.txt` and `stderr.txt` are created before the call and grow as its pipes deliver
+    bytes (design V1); when it ends they hold the execution's stdout (its raw transport when it has one) and
+    stderr. Inside a parallel map each console line carries the item's label (design V2). A call whose stdout is a
+    Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3).
+    `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
+    by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
+    streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
+    consoles = _labelled_consoles(identity) if stream_output else ()
     stdout, stderr, invocation = b"", b"", None
     try:
         if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
@@ -320,6 +329,8 @@ def launch_provider(
                 "provider_preparation_failed", str(error or "provider invocation missing"),
                 exit_info={"error": error},
             )
+        invocation.live_output = LiveOutput(streams[0].append, streams[1].append, *consoles,
+                                            activity=_activity_stream(invocation, attempt_files, streams))
         execution = executor.execute(
             invocation, cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
             **{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
@@ -335,8 +346,11 @@ def launch_provider(
         if execution.exit_code != 0 or execution.error is not None:
             raise _provider_execution_failure(execution)
     finally:
-        attempt_files.create("stdout.txt", stdout, exclusive=True)
-        attempt_files.create("stderr.txt", stderr, exclusive=True)
+        with ExitStack() as closing:        # every stream is closed even when one close fails
+            for console in consoles:
+                closing.callback(console.close)
+            for stream, final in zip(streams, (stdout, stderr, b"")):
+                closing.callback(stream.close, final)
         record_usage(attempt_files, invocation, stdout)
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
@@ -346,6 +360,27 @@ def launch_provider(
             )
         attempt_files.create("result.json", execution.normalized_stdout, exclusive=True)
     return execution
+
+
+_AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
+_READABLE_TRANSPORTS = frozenset(mode.value for mode in (
+    ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
+    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
+
+
+def _activity_stream(invocation, attempt_files: WorkspaceFiles, streams: list) -> ActivityStream | None:
+    """The call's readable stream in a new `activity.txt`, appended to `streams`, when its stdout is a Claude, Codex
+    or `agy` transport (design V3); a plain-text stdout is already readable, and OMP calls have none yet."""
+    if invocation.metadata_mode not in _READABLE_TRANSPORTS:
+        return None
+    streams.append(AttemptStream(attempt_files, "activity.txt"))
+    return ActivityStream(streams[-1].append, whole_messages=invocation.metadata_mode != _AGY)
+
+
+def _labelled_consoles(identity: str) -> tuple[LabelledLines, ...]:
+    """The call's labelled stdout and stderr inside a parallel map (`r[1] | ...`, design V2); none outside one."""
+    label = map_item(identity)
+    return () if label is None else (LabelledLines(sys.stdout, label), LabelledLines(sys.stderr, label))
 
 
 def _provider_execution_failure(execution):

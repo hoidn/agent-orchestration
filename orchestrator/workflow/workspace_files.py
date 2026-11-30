@@ -9,6 +9,7 @@ import os
 import secrets
 import shutil
 import stat
+import threading
 import weakref
 from pathlib import Path
 
@@ -322,7 +323,10 @@ class WorkspaceFiles:
         *,
         exclusive: bool = False,
         mode: int = 0o600,
+        sync: bool = True,
     ) -> None:
+        """Write `content` to a new (`exclusive`, removed again on failure) or truncated file; an exclusive file is
+        synced unless `sync` is false."""
         parent_fd, leaf = self._parent(path, create=True)
         descriptor: int | None = None
         try:
@@ -332,7 +336,7 @@ class WorkspaceFiles:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise OSError(errno.EINVAL, "result path is not a regular file")
             _write_bytes(descriptor, content)
-            if exclusive:
+            if exclusive and sync:
                 os.fsync(descriptor)
         except BaseException:
             if exclusive and descriptor is not None:
@@ -488,3 +492,47 @@ class WorkspaceFiles:
                 os.close(destination_fd)
         finally:
             os.close(source_fd)
+
+
+class AttemptStream:
+    """One attempt output file that grows while its call runs (design V1).
+
+    Created empty and exclusively (mode `0600`) under `files`, unsynced (the call's launch adds no sync point),
+    appended as bytes arrive, and closed once: `close` appends what the call's final bytes hold beyond what was
+    appended, then syncs and closes. `append` may run on a
+    reader thread; after `close` it drops what it is given, so a reader that outlives the call never writes into a
+    reused descriptor. The file is never truncated or rewritten.
+    """
+
+    def __init__(self, files: WorkspaceFiles, path: str | Path) -> None:
+        files.create(path, b"", exclusive=True, sync=False)
+        self._descriptor: int | None = files.open_journal(path)
+        self._appended = 0
+        self._lock = threading.Lock()
+
+    def append(self, chunk: bytes) -> None:
+        with self._lock:
+            if self._descriptor is not None:
+                self._write_locked(chunk)
+
+    def close(self, final: bytes = b"") -> None:
+        """Append `final` beyond the bytes already appended, fsync and close; a second call does nothing."""
+        with self._lock:
+            descriptor = self._descriptor
+            if descriptor is None:
+                return
+            try:
+                self._write_locked(final[self._appended:])
+                os.fsync(descriptor)
+            finally:
+                self._descriptor = None
+                os.close(descriptor)
+
+    def _write_locked(self, chunk: bytes) -> None:
+        remaining = memoryview(chunk)
+        while remaining:
+            written = os.write(self._descriptor, remaining)
+            if written <= 0:
+                raise OSError("attempt file write made no progress")
+            self._appended += written
+            remaining = remaining[written:]

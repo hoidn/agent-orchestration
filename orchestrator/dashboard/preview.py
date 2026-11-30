@@ -85,6 +85,29 @@ class PreviewRenderer:
             headers=headers,
         )
 
+    def tail(self, path: str | Path, lines: int) -> PreviewResult:
+        """The last `lines` lines of the file's last `max_bytes` bytes (a partial first line dropped), escaped;
+        `truncated` when earlier text is left out. For a stream that is still growing; reads only the end."""
+        file_path = Path(path)
+        headers = self.preview_headers()
+        if not file_path.is_file():
+            return PreviewResult(path=file_path, status="missing" if not file_path.exists() else "not_file",
+                                 headers=headers)
+        try:
+            with file_path.open("rb") as handle:
+                size = handle.seek(0, 2)
+                handle.seek(max(0, size - self.max_bytes))
+                data = handle.read(self.max_bytes)
+        except OSError as exc:
+            return PreviewResult(path=file_path, status="unreadable", headers=headers, error=str(exc))
+        if self._looks_binary(data):
+            return PreviewResult(path=file_path, status="binary", size_bytes=size, is_binary=True, headers=headers)
+        text = data.decode("utf-8", errors="replace").splitlines()
+        if size > len(data):
+            text = text[1:]
+        return PreviewResult(path=file_path, status="ok", display_text=html.escape("\n".join(text[-lines:]), quote=False),
+                             size_bytes=size, truncated=size > len(data) or len(text) > lines, headers=headers)
+
     def raw(self, path: str | Path) -> RawFileResult:
         file_path = Path(path)
         try:

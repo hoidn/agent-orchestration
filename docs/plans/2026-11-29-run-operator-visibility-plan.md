@@ -196,6 +196,18 @@ Housekeeping the design does not require; it keeps the document set honest.
 3. The monitoring guide separates the rules of the current runtime from those of retired
    runs.
 
+### Tranche 7: Dashboard presentation (design D1 to D5)
+
+Added 2026-11-29 on the owner's word. After Tranches 1 and 2 (it shows the readable stream and the described rows).
+
+1. One shared page shell and stylesheet, served inline, with a system font stack.
+2. The run list as one row per run, with status filters.
+3. The run page: summary bar, step cards, the selected-step panel with its four tabs.
+4. Self-refresh for a running run by a 5-second page reload; the copy button as the only script, under the existing content-security policy.
+5. `specs/cli.md` in the same change. Presentation pins in dashboard tests are rewritten to facts.
+
+"Last output N s ago" on a running row arrives with Tranche 4.
+
 ## Order And Dependencies
 
 ```text
@@ -205,6 +217,7 @@ T2: in parallel with T0 and T1 (shares only the map-item function)
 T3: after T0 and T1
 T4: after T1, T2 and T3
 T5: any time after T0
+T7: after T1 and T2
 T6: last
 ```
 
@@ -281,3 +294,4 @@ The approval, the commit and the call made are written to the ledger before the 
 | 2026-11-29 | Coordinator's rulings on the review. Major 1 (a call in its own group must be reachable by the run's signals): accepted; P1 names SIGINT, SIGTERM and SIGHUP, D2 and D3 land with D1's P1, Tranche 3 waits for Tranche 0. Major 2 (P2 should use the existing environment scan): accepted; the new record file is dropped and the open prerequisite is now the cleared-environment case. Major 3 (the smoke): accepted; `agy_metered` ran live on 2026-11-24, so the smoke is one Codex call with stated model, effort, cap and limit handling, and the Gemini question is gone. Major 4 (the quiet path): accepted; V1 covers it through D4. Major 5 (spec impact gaps): accepted; rows added for `specs/io.md`, the evaluated readers, E1, E2 and E5. Major 6 (the 2026-11-11 ruling on raw streams): accepted; V3 added as the recommended answer and made an owner decision that gates metering by default. Minors: counts corrected (nine defects, seven tranches); order corrected for shared files; the kit becomes a test fixture (Task K); `--price-table` on `run` marked future; the three imprecise "true today" lines corrected; `plain_call` redirects built-ins only; false stalls stated; the default input file applies only when no input flag is given; the refusal prints the stop command; removal of the summary observers dropped from the plan; a terminal-blocker section added. Not changed: the status wording "Plan, proposed", which is this repository's practice for plans. |
 | 2026-11-29 | Owner, on what a person sees of a running call: "id prefer user to be able to see streams of all agents / providers in a readable form". Design V3 rewritten to it: every provider and agent call, on every CLI, has a readable live stream on the console, in `activity.txt` beside the attempt and in the dashboard; agent turns included; the raw stream stays unlinked. This settles the design's first owner decision as first posed. Left open and asked of the owner: whether a tool notice also carries a truncated one-line summary of the call (the coordinator recommends it); the design keeps today's name-and-status notice until answered. OMP calls, phased providers and confined children are not covered yet. |
 | 2026-11-29 | Owner: "tool summary ok". A tool notice in the readable stream carries a one-line summary of the call, truncated to 120 characters; results and full command bodies stay out. This supersedes, for the readable stream, the argument omission of the 2026-11-11 ruling and of the display contract in `specs/observability.md`, which Tranche 1 amends. The design's first owner decision is closed. The limit of 120 characters is the coordinator's choice. |
+| 2026-11-29 | Owner, on seeing the dashboard: "the ui is absolute ass. are we doing anything abou that?" The plan as written added no view and did not touch presentation. The coordinator published a mock-up of the run list and the run page as a private design artifact; the owner answered "looks fine". Tranche 7 and design section "Dashboard Presentation" (D1 to D5) added; the mock-up's two source files are kept with the task files. The non-goal "no new dashboard page" is narrowed to "no new route beyond the two restyled pages". |

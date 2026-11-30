@@ -110,10 +110,13 @@ def parse_inputs(args: Namespace) -> Dict[str, Any]:
             raise FileNotFoundError(f"Input file not found: {input_file_path}")
 
         with open(input_file_path, 'r') as f:
-            file_inputs = json.load(f)
+            try:
+                file_inputs = json.load(f)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Input file {input_file_path} is not valid JSON: {exc}") from exc
             if not isinstance(file_inputs, dict):
                 raise ValueError(
-                    f"Input file must contain a JSON object, got {type(file_inputs).__name__}"
+                    f"Input file {input_file_path} must contain a JSON object, got {type(file_inputs).__name__}"
                 )
             for key, value in file_inputs.items():
                 inputs[str(key)] = value
