@@ -351,7 +351,7 @@ The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a 
 
 **D2. The run page shows the run at a glance.** A summary bar (status, workflow, workspace, run id, start, elapsed, steps done, usage), and the steps as cards: a parallel map is one card with its count line and one row per item, each row with a status icon, its label (R2), its produced file or attempt number, and its time.
 
-**D3. The selected step's output sits beside the steps.** One panel with four tabs (Activity, Prompt, Result, Errors), chosen by query parameters. Activity shows the tail of the step's readable stream (V3), labelled as unmasked provider output. The default selection is the first in-flight row, else the last failed row, else the last row.
+**D3. The selected step's output sits beside the steps.** One panel with five tabs (Activity, Prompt, Result, Errors, and Chat, designed in [the chat tab design](dashboard_chat.md#level-1-the-command)), chosen by query parameters. Activity shows the tail of the step's readable stream (V3), labelled as unmasked provider output. The default selection is the first in-flight row, else the last failed row, else the last row.
 
 **D4. A running run's pages refresh themselves.** A page whose run is running reloads every 5 seconds and keeps its selection; a page whose run has ended does not. There is no client framework and no build step. A reload of the whole page is the accepted first form.
 

@@ -84,4 +84,3 @@ def test_command_builder_never_uses_state_provided_run_root(tmp_path: Path):
     commands = CommandBuilder().build(_record(tmp_path, "run1", state=state))
 
     assert "/tmp/outside" not in commands.report.shell_text
-    assert commands.tmux == []

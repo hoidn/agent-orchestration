@@ -1,7 +1,7 @@
 """Facts read back from the dashboard's run list and run page (design D1 to D3), for tests.
 
 The parsers return the text a person reads and assert nothing about layout or styling. They find regions by their
-`aria-label` (`Runs`, `Filter by status`, `Run summary`, `Steps`, `Selected step`, `Step output`), a row's status by
+`aria-label` (`Runs`, `Filter by status`, `Run summary`, `Steps`, `Selected step`, `Step output`, `Chat commands`), a row's status by
 its icon's `role="img"` name, labelled figures by `<dt>`/`<dd>` pairs, the selected tab by `aria-current`, and
 attempt-file links by their `/files/` route and `title`. Where the markup gives no accessible name they key on the
 page's own hooks: the class `chip` (status chip), `meta` (the workspace/start line), `what`, `sub` and `time` (a step
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import re
+import shlex
 from urllib.parse import quote
 
 _TAG = re.compile(r"<[^>]+>")
@@ -89,6 +90,16 @@ def panel(body: str) -> dict:
             "tabs": {text(label): html.unescape(href) for href, label in re.findall(r'<a href="([^"]+)"[^>]*>(.*?)</a>', tabs)},
             "selected": text(re.search(r'aria-current="page">(.*?)</a>', tabs)[1]),
             "text": text(section), "links": [html.unescape(href) for href in re.findall(r'href="([^"]+)"', section)]}
+
+
+def chat(body: str) -> dict:
+    """The Chat tab of the selected-step panel: the reason codes of its state line (`data-reason`), each command's argv
+    (`shlex.split` of its text) and the notes in the `Chat commands` group."""
+    section = _section(body, "Selected step")
+    group = section.split('aria-label="Chat commands">', 1)[1].split("</div>", 1)[0]
+    return {"reasons": re.findall(r'data-reason="([^"]*)"', section),
+            "commands": [shlex.split(text(command)) for command in re.findall(r"<pre>(.*?)</pre>", group, re.S)],
+            "notes": [text(note) for note in re.findall(r'<p class="note">(.*?)</p>', group, re.S)]}
 
 
 def refreshes(body: str) -> bool:

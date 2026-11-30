@@ -3,10 +3,11 @@
 Input is a `DashboardRunDetail` from `RunProjector.project_detail` and the `CommandSet` from `CommandBuilder`, plus
 the selection the query names (`step`, an identity, and `tab`). The page is a summary bar, the steps column (one
 card per parallel map, one row per other effect, the next effect when the view knows it, the commands) and the
-selected step's panel with four tabs; a running or settling run's page reloads every 5 seconds. A retired run's page
+selected step's panel with five tabs; a running or settling run's page reloads every 5 seconds. A retired run's page
 holds the summary and its refusal line only. Every value shown is escaped; every file link is a
 `FileReferenceResolver` reference rendered through `file_href`; the panel reads the selected row's linked attempt
-files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files, nothing else.
+files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files; the Chat tab also
+reads what `chat_state` reads (design A5). Nothing else.
 """
 
 from __future__ import annotations
@@ -16,16 +17,17 @@ from pathlib import Path
 from typing import Mapping, Optional
 from urllib.parse import quote
 
+from orchestrator.dashboard.commands import CHAT_REASONS, chat_state
 from orchestrator.dashboard.effect_html import step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
-from orchestrator.workflow.evaluated.views import duration_text, map_groups, map_summary, report_snapshot
+from orchestrator.workflow.evaluated.views import IN_FLIGHT, duration_text, map_groups, map_summary, report_snapshot
 
 LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
-TABS = ("activity", "prompt", "result", "errors")
+TABS = ("activity", "prompt", "result", "errors", "chat")
 STREAM_LINES = 60
 OPEN_GROUP_LIMIT = 8
 _ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": "◷", "failed": "✕", "interrupted": "■", "invalidated": "⊘",
@@ -196,7 +198,7 @@ def _commands_block(commands) -> list[str]:
 
 
 def _panel(detail, step, tab: str) -> list[str]:
-    """D3: the selected row's label and identity, the four tabs as links, the selected tab and the row's files."""
+    """D3: the selected row's label and identity, the five tabs as links, the selected tab and the row's files."""
     if step is None:
         return []
     row = detail.row
@@ -244,7 +246,20 @@ def _errors(detail, step) -> list[str]:
     return lines or ["<p>No errors.</p>"]
 
 
-_TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors}
+def _chat(detail, step) -> list[str]:
+    """A1: the state line with its reason (A2), the readable stream as Activity shows it, then the commands (A3, A4),
+    each with its notes."""
+    row = detail.row
+    reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
+                                  live=step.status in IN_FLIGHT)
+    state = (f'<p class="state" data-reason="{e(reason)}">{e(CHAT_REASONS[reason])}</p>' if reason
+             else '<p class="state">This call accepts messages.</p>')
+    shown = [line for command in commands for line in
+             (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
+    return [state, *_activity(detail, step), '<div role="group" aria-label="Chat commands">', *shown, "</div>"]
+
+
+_TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors, "chat": _chat}
 
 
 def _file_text(ref, read) -> list[str]:

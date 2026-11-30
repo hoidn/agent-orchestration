@@ -1,14 +1,26 @@
-"""Structured copyable operator commands for dashboard runs."""
+"""Structured copyable operator commands for dashboard runs, and the Chat tab's reason and commands of one row."""
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import shlex
+import stat
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional
 
+from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
+from orchestrator.providers._interactive_terminal_lifecycle import (InteractiveTerminalReservation, OwnershipError,
+                                                                    _private)
+from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
+from orchestrator.providers.session_transport import create_session_transport_accumulator
+from orchestrator.providers.types import InputMode
 from orchestrator.workflow.evaluated.authority import RunTargetRetiredError, refuse_retired_run_target
+from orchestrator.workflow.evaluated.views import readable_stream
 
 
 @dataclass(frozen=True)
@@ -27,7 +39,6 @@ class CommandSet:
 
     report: Optional[CommandModel]
     resume: Optional[CommandModel]
-    tmux: list[CommandModel] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -38,7 +49,7 @@ class CommandBuilder:
         warnings = list(run.warnings)
         if run.read_error is not None:
             warnings.append("commands unavailable because state could not be read safely")
-            return CommandSet(report=None, resume=None, tmux=[], warnings=warnings)
+            return CommandSet(report=None, resume=None, warnings=warnings)
 
         mismatch = bool(run.state_run_id and run.state_run_id != run.run_dir_id)
         if mismatch:
@@ -63,7 +74,7 @@ class CommandBuilder:
         except RunTargetRetiredError as exc:  # a run at a 2.35-2.39 label: `report` reads it, nothing continues it
             resume = None
             warnings.append(f"[{exc.code}] {exc}")
-        return CommandSet(report=report, resume=resume, tmux=[], warnings=warnings)
+        return CommandSet(report=report, resume=resume, warnings=warnings)
 
     def _runs_root_arg(
         self,
@@ -84,3 +95,152 @@ class CommandBuilder:
             + " ".join(shlex.quote(token) for token in argv)
         )
         return CommandModel(cwd=cwd, argv=argv, shell_text=shell_text, warnings=warnings)
+
+
+# The Chat tab's state line (design A2): a row that cannot be messaged shows one reason, as one sentence.
+CHAT_REASONS = {
+    "run_without_chat": "This call cannot be messaged: its run was not started with calls that keep their input open.",
+    "prompt_in_argv": "This call cannot be messaged: its CLI takes the prompt as an argument.",
+    "cli_reads_prompt_once": "This call cannot be messaged: its CLI reads the prompt once.",
+    "agent_turn": "An agent turn cannot be messaged, and is not continued from here: a conversation continued outside "
+                  "the run would block the agent's next turn.",
+    "phased": "A phased call cannot be messaged; watch its terminal read-only with the command below.",
+    "no_open_input": "This call cannot be messaged: its provider has no input that stays open.",
+    "not_a_provider_call": "This step is not a provider call; there is nothing to message.",
+    "input_closed": "This call's input has closed; it accepts no more messages.",
+    "call_ended": "This call has ended; continue its conversation in your own terminal with the command below.",
+    "no_session_id": "This call has ended and recorded no session id, so its conversation cannot be continued.",
+}
+_CHAT_CLASSES = ("provider", "provider_phased", "agent_turn")
+
+
+def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: bool,
+               ) -> tuple[Optional[str], list[CommandModel]]:
+    """The Chat tab's reason code and commands for one view row (`effect_class`, `result_path`, `call`, `status`).
+
+    One reason, the first that applies: `not_a_provider_call`; `agent_turn`; for an ended row `call_ended` with its
+    continue command, else `no_session_id`; for a live row `phased`, then the reason of its template; None for a live
+    call that accepts messages. A live row whose readable stream exists has the follow command first (A3).
+    """
+    commands = _follow(run_root, payload) if live else []
+    kind = payload["effect_class"]
+    if kind not in _CHAT_CLASSES:
+        return "not_a_provider_call", commands
+    if kind == "agent_turn":
+        return "agent_turn", commands
+    if not live:
+        continued = _continue(workspace_root, run_root, payload) if kind == "provider" else None
+        return ("call_ended", [continued]) if continued else ("no_session_id", [])
+    attempt = Path(payload["result_path"]).parent
+    if kind == "provider_phased":
+        return "phased", commands + _attach(workspace_root, run_root, attempt)
+    return _live_reason(payload.get("call", {}).get("provider"), Path(run_root) / attempt), commands
+
+
+def _follow(run_root: Path, payload: Mapping) -> list[CommandModel]:
+    """`tail -f` of the path `report` prints for a row in flight (`readable_stream`), when that file exists."""
+    stream = readable_stream(run_root, payload).get("stream")
+    if stream is None or not Path(stream).is_file():
+        return []
+    argv = ["tail", "-f", stream]
+    return [CommandModel(cwd=Path(stream).parent, argv=argv, shell_text=shlex.join(argv))]
+
+
+@cache
+def _builtins() -> ProviderRegistry:
+    return ProviderRegistry()
+
+
+def _template(name):
+    """The built-in template `name` names; None for another value or a template the registry does not know."""
+    return _builtins().get(name) if isinstance(name, str) else None
+
+
+def _live_reason(template_name, attempt: Path) -> Optional[str]:
+    """A live plain call's reason, by its built-in template's CLI and input mode and its attempt's `messages/`."""
+    template = _template(template_name)
+    cli = template.command[0] if template is not None else None
+    if cli not in INTERACTIVE_CONTINUE:
+        return "no_open_input"
+    if template.input_mode == InputMode.ARGV:
+        return "prompt_in_argv"
+    if cli == "codex":
+        return "cli_reads_prompt_once"
+    if not (attempt / "messages").is_dir():
+        return "run_without_chat"
+    return "input_closed" if (attempt / "messages" / "closed").exists() else None
+
+
+_STREAM_HEAD = 64 * 1024
+_APPENDS = "agy cannot fork: this continues the call's own conversation, and what you send is appended to it."
+
+
+def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optional[CommandModel]:
+    """A4: `cd <launch directory> && <command>`, the command from the CLI's row of `INTERACTIVE_CONTINUE`, with the
+    session id its codec reads from the whole lines of the first 64 KiB of the attempt's `stdout.txt` (a file the
+    agent can write), shown only when the id has its CLI's shape. None otherwise; `agy`'s carries a note."""
+    call = payload.get("call", {})
+    template = _template(call.get("provider"))
+    entry = INTERACTIVE_CONTINUE.get(template.command[0]) if template is not None else None
+    if entry is None:
+        return None
+    mode, shape, command = entry
+    stdout = _head(workspace_root, run_root, Path(payload["result_path"]).parent / "stdout.txt", _STREAM_HEAD)
+    session = _session_id(stdout, mode)
+    if session is None or re.fullmatch(shape, session) is None:
+        return None
+    cwd = Path(workspace_root) / call.get("workspace", ".")
+    argv = [session if word == "${SESSION_ID}" else word for word in command]
+    return CommandModel(cwd=cwd, argv=argv, shell_text=f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}",
+                        warnings=[_APPENDS] if command[0] == "agy" else [])
+
+
+def _head(workspace_root: Path, run_root: Path, relative: Path, limit: int) -> Optional[bytes]:
+    """At most `limit` bytes of a run file that is a regular file under the run root, the file itself not followed
+    when it is a symlink (as the attempt-file link policy never follows one); else None."""
+    try:
+        FileReferenceResolver(workspace_root, run_root).run_ref(relative)      # refuses a path that leaves the root
+        with open(Path(run_root) / relative, "rb", opener=_no_follow) as stream:
+            return stream.read(limit) if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) else None
+    except (OSError, UnsafePathError):
+        return None
+
+
+def _no_follow(path, flags: int) -> int:
+    """Open without following a final symlink, and without blocking on a FIFO (which `_head` then refuses)."""
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+
+def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
+    """The one session id the transport codec reads from the whole lines of `head`; None for none or several, and for
+    a line the codec's JSON reader raises on (nested too deeply, an integer of more than 4,300 digits)."""
+    if not head:
+        return None
+    codec = create_session_transport_accumulator(mode)
+    try:
+        codec.feed(head[:head.rfind(b"\n") + 1])
+    except (RecursionError, ValueError):
+        return None
+    snapshot = codec.snapshot()
+    return snapshot.session_ids[0] if snapshot.status == "unique" else None
+
+
+_PHASED_TRANSPORT_ROOT = Path("/tmp")      # where a phased attempt reserves its tmux namespace (effect_inputs.py)
+
+
+def _attach(workspace_root: Path, run_root: Path, attempt: Path) -> list[CommandModel]:
+    """A3: the read-only `tmux attach` of a live phased attempt's pane, built only from a reservation in its
+    `phased-attempt.json` (a file the agent can write) that `InteractiveTerminalReservation.from_dict` accepts and
+    whose namespace directory is this user's private directory with the recorded device and inode."""
+    head = _head(workspace_root, run_root, attempt / "phased-attempt.json", 1024 * 1024)
+    try:
+        reservation = InteractiveTerminalReservation.from_dict(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
+        directory = os.lstat(reservation.path)
+        _private(directory, 0o700, stat.S_ISDIR)
+        if (directory.st_dev, directory.st_ino) != (reservation.namespace_dev, reservation.namespace_ino):
+            return []
+    except (TypeError, ValueError, KeyError, RecursionError, OSError, OwnershipError):
+        return []
+    argv = ["tmux", "-S", str(reservation.path / "tmux.sock"), "attach", "-r",
+            "-t", f"{reservation.session}:provider-interactive"]
+    return [CommandModel(cwd=reservation.path, argv=argv, shell_text=shlex.join(argv))]
