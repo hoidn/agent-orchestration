@@ -103,6 +103,14 @@ def test_a_process_that_ignores_end_of_input_is_ended_after_the_grace_and_the_ca
     assert (elapsed < 10, _group_gone(kit)) == (True, True)
 
 
+def test_a_process_that_keeps_streaming_after_its_input_closed_is_not_ended_by_the_grace(kit):
+    """Design I3.3: the grace counts from the later of the close and the last stream line."""
+    execution, elapsed = _execute(kit, "converse_after_eof", grace=0.5)
+
+    assert (execution.exit_code, execution.error) == (0, None)
+    assert elapsed >= 1.5
+
+
 def test_a_process_that_exits_before_any_result_fails_and_leaves_no_writer_thread(kit):
     execution, _ = _execute(kit, "converse_exit_early")
 

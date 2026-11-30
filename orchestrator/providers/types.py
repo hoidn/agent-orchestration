@@ -866,7 +866,8 @@ class OpenInput:
     is the source of further messages: the writer calls it while the input is open and once more, with `closing`
     true, before it closes the input; it calls `send(text)` for each message, which writes one line and raises
     `OSError` when it cannot. The input closes after `quiet_sec` without a stream event once a `result` was seen;
-    a process still alive `exit_grace_sec` after its input closed is ended and the call fails.
+    a process still alive and silent `exit_grace_sec` after its input closed (counted from the later of the close
+    and its last stream line) is ended and the call fails.
     """
 
     frame: Callable[[str, str], bytes]

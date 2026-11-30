@@ -130,7 +130,8 @@ class _OpenInputWriter:
     prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event.
     Before closing, the message source looks once more; a line it writes then keeps the input open until that line
     is acknowledged or the stream is quiet again. The worker returns when the process ends; a process still alive
-    `exit_grace_sec` after its input closed is ended as a timeout ends it (`not_exited`), and the call fails.
+    and silent for `exit_grace_sec` after its input closed (counted from the later of the close and its last
+    stream line) is ended as a timeout ends it (`not_exited`), and the call fails.
     """
 
     _SLICE_SEC = 0.05
@@ -180,7 +181,7 @@ class _OpenInputWriter:
                 failure = failure or f"stdin writer failed while closing ({type(exc).__name__}): {exc}"
             with stdin_outcome_lock:
                 stdin_outcomes["stdin"] = (failure is None, failure)
-        self._await_exit(process, control)
+        self._await_exit(process, accumulator, control)
 
     def _send(self, pipe: Any, text: str) -> None:
         """Write `text` as one input line; raises `OSError` when it cannot, and the line then counts as unwritten."""
@@ -237,10 +238,15 @@ class _OpenInputWriter:
     def _refuse(text: str) -> None:
         raise OSError("the call's stream is unreadable; its input is closed")
 
-    def _await_exit(self, process: subprocess.Popen, control: ProviderExecutionControl) -> None:
-        deadline = time.monotonic() + self._input.exit_grace_sec
+    def _await_exit(self, process: subprocess.Popen, accumulator: Any, control: ProviderExecutionControl) -> None:
+        """Wait for the process; the grace counts from the later of the close and the last stream line, so a call
+        whose stream goes on after its input closed is not ended while it works."""
+        events, last = accumulator.event_count, time.monotonic()
         while process.returncode is None:
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if accumulator.event_count != events:
+                events, last = accumulator.event_count, now
+            if now >= last + self._input.exit_grace_sec:
                 self.not_exited = True
                 control.request_cancel(reason="open_input_not_exited",
                                        grace=ProviderExecutor._CONTROL_TIMEOUT_GRACE_SEC)
@@ -255,7 +261,7 @@ class _OpenInputWriter:
         result.classification = "failed" if result.classification is not None else None
         result.error = {"type": "provider_open_input_not_exited",
                         "message": f"Provider did not exit within {self._input.exit_grace_sec} seconds after its "
-                                   "input closed",
+                                   "input closed and its stream went quiet",
                         "context": {"exit_grace_sec": self._input.exit_grace_sec,
                                     **({"error": result.error} if result.error else {})}}
         return result

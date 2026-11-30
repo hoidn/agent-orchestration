@@ -249,12 +249,19 @@ today. The line is the captured input line: one JSON object, `type` `user`, the 
    acknowledge several lines. If a `result` has been seen and no stream event arrives for 30
    seconds, it closes the input anyway; lines not acknowledged keep the outcome `offered`.
 3. *After the close.* The process exits by itself (in the captures, 0.3 seconds after the
-   close, with status 0), and its exit code and `result.json` decide the outcome as today. If it
-   has not exited 10 seconds after its input closed, the runtime ends its process group as a
-   timeout does and the call fails.
+   close, with status 0), and its exit code and `result.json` decide the outcome as today. A
+   process may go on after the close: a recorded one-shot call ran two more turns of its own,
+   woken by its background tasks (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`).
+   The 10-second grace therefore counts from the later of the close and the last stream event:
+   a process that is still alive and has printed nothing for 10 seconds after its input closed
+   is ended as a timeout ends it (its process group), and the call fails
+   (`provider_open_input_not_exited`). A process that keeps printing is bounded by
+   `:timeout-sec` alone (I6).
 
-**I4. A call nobody messages behaves as before.** By I3.1 it ends when its first turn ends. It
-commits the same value and leaves the same files, plus `messages/` and its `closed` marker (O2).
+**I4. A call nobody messages behaves as before.** By I3.1 its input closes when its first turn
+ends, and it ends as a one-shot call would: when the CLI exits, after any turns it starts on its
+own (I3.3). It commits the same value and leaves the same files, plus `messages/` and its `closed`
+marker (O2).
 
 **I5. An unreadable stream closes the input at once.** The call then ends as a one-shot call, and
 messages not yet written are `offer_failed`.

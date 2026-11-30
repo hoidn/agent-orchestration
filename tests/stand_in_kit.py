@@ -25,7 +25,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   Variants: `converse_block` (the first turn waits for `Kit.release(name)` and takes up the lines written meanwhile:
   one `result` for all of them), `converse_ignore_later` (answers the first line only), `converse_garbled` (prints
   an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
-  of input), `converse_exit_early` (exits 3 at its first input line, before any `result`).
+  of input), `converse_after_eof` (prints a line every 0.25 s for 2 s after end of input, then exits 0),
+  `converse_exit_early` (exits 3 at its first input line, before any `result`).
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
@@ -128,6 +129,11 @@ def converse():
         raw = lines.get()
     if mode == "converse_ignore_eof":
         wait_release(3600)
+    for turn in range(8 if mode == "converse_after_eof" else 0):     # turns of its own, as a background task's
+        time.sleep(0.25)
+        emit({"type": "assistant", "message": {"model": "stand-in", "id": f"msg_after_{turn}", "type": "message",
+              "role": "assistant", "content": [{"type": "text", "text": f"{name}: after {turn}"}]},
+              "parent_tool_use_id": None, "session_id": SID, "uuid": str(uuid.uuid4())})
     report = Path("reviews") / f"{name}.md"
     (root / report).write_text(f"{name} done\n")
     Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(str(report)))

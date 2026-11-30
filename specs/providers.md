@@ -1359,9 +1359,10 @@ every call of an invocation without the flag launch as described above.
   created before the input closes ([state](state.md#attempt-directories)). No caller writes a line after the
   prompt yet: operator messages are designed, not implemented.
 - After the close the CLI exits by itself, and its exit code and result file decide the outcome as for any call.
-  A process still alive 10 seconds after its input closed is ended as a timeout ends it (its process group is
-  signalled), and the call fails with the error type `provider_open_input_not_exited`. `:timeout-sec` bounds the
-  whole call, the open input included.
+  The CLI may go on printing after the close (turns it starts on its own); the 10-second grace counts from the
+  later of the close and the last stream line. A process still alive and silent for 10 seconds after its input
+  closed is ended as a timeout ends it (its process group is signalled), and the call fails with the error type
+  `provider_open_input_not_exited`. `:timeout-sec` bounds the whole call, the open input included.
 - Usage is read as for the metered call, from the stream's last `result` line. A stream with more than one
   `result` line is read from its last one, as for any Claude stream; whether that line covers the earlier turns
   has not been captured.
