@@ -49,13 +49,17 @@ CLAUDE_SETTINGS = {
     "permissions": {"deny": ["mcp__*", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool",
                              "Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData", "Agent", "Task",
                              "Workflow", "SendMessage", "ListAgents", "RemoteTrigger", "PushNotification",
-                             "DesignSync", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup"]}}
+                             "DesignSync", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup",
+                             # the web tools reach the public repository and its fix commits (seed-set study 2, Task 5)
+                             "WebFetch", "WebSearch"]}}
 # The tools a clean session's init event may list: the 25 built-in tools of CLI 2.1.327's first init event in the
 # study's first paid run (tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl), less the
 # denied ones. Any other tool is an isolation breach (seed_set.units.isolation_breach), so a CLI update that adds a
 # built-in tool shows as an incident until the list is renewed with the CLI pin at the next freeze (intended).
+# WebFetch and WebSearch left the list with their denial; that the real CLI then omits them from its init event is
+# not yet checked on the real CLI (the study-2 plan's Task 5 records that check in its ledger).
 CLAUDE_TOOLS = frozenset(('Bash', 'Edit', 'EnterWorktree', 'ExitWorktree', 'NotebookEdit', 'Read', 'ReportFindings',
-                          'Skill', 'TaskStop', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write'))
+                          'Skill', 'TaskStop', 'ToolSearch', 'Write'))
 BROAD = frozenset(('/', '/home', '/root', '/etc', '/mnt', '/srv', '/opt', '/run', '/var', '/tmp'))
 DEPENDENCY_FIELDS = frozenset(('codex', 'claude', 'readonly', 'path', 'environment', 'catalog', 'skills'))
 UNIT_FIELDS = frozenset(('tree', 'records', 'home', 'home_path', 'clones', 'providers', 'result_root', 'claude_model'))

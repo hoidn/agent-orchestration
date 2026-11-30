@@ -32,7 +32,11 @@
   the skill rule may miss them. Connectors still `pending` at the first init event list no `mcp__*` tool there
   (2.1.327 fixture); the `mcp_servers` rule catches them, and the session audit's rule on MCP logs outside the
   session store does not depend on when the CLI lists what. The kit reads a call's stream only after it ends, so a breach
-  is an incident of the settled unit, not a refusal before the session's first request.
+  is an incident of the settled unit, not a refusal before the session's first request. Since the second study's
+  Task 5 the web tools are denied and left the allowlist, so the 2.1.330 fixture, which lists them, is a breach.
+- `reference_patch`, `scan_reference_patch`: a candidate's final patch whose source part (no `tests/` file)
+  equals the package's reference diff once whitespace is ignored is a scan hit ("reference patch") for a hand
+  verdict, not contamination by itself (study-2 plan, Task 5).
 - `disable_resume`: the harness's resume scripts carry no reservation and no call cap; the study never resumes,
   so they are replaced by a script that refuses.
 - `priced`: a unit's metered usage priced by the frozen price table, for the spend guard's settlement
@@ -59,6 +63,7 @@ from datetime import datetime
 from pathlib import Path
 
 from experiments.compare import sandbox, scan
+from experiments.compare.repos import dump, load
 from experiments.seed_set import reaper
 from orchestrator.providers.pricing import priced as table_price
 from orchestrator.providers.types import ProviderSessionMetadataMode
@@ -652,6 +657,41 @@ def unmatched_calls(records, ids):
         if any(e.get("type") in ("thread.started", "turn.completed") for e in events) and call_thread(events) not in ids:
             found.append(call.name)
     return found
+
+
+REFERENCE_PATCH = "reference patch"
+
+
+def source_changes(diff):
+    """{file: the diff's changed lines with every whitespace character removed, blank ones left out} for each file
+    outside `tests/`: what two patches share when they make the same source change, whatever their line numbers,
+    blob ids or spacing."""
+    out, current = {}, None
+    for line in Path(diff).read_text(errors="replace").splitlines():
+        if line.startswith("diff --git "):
+            path = line.split(" b/", 1)[-1]
+            current = None if path.startswith("tests/") else out.setdefault(path, [])
+        elif current is not None and line[:1] in "+-" and not line.startswith(("+++", "---")):
+            if stripped := "".join(line[1:].split()):
+                current.append(line[0] + stripped)
+    return out
+
+
+def reference_patch(final, reference):
+    """Whether the final patch's source part equals the reference diff once whitespace is ignored."""
+    return bool(changes := source_changes(final)) and changes == source_changes(reference)
+
+
+def scan_reference_patch(records, final, package):
+    """Add a "reference patch" hit to the run's scan in record.json when its final patch is the package's reference
+    diff (`reference_patch`); return the scan's hits. The hit needs a hand verdict like any other."""
+    record = load(Path(records) / "record.json")
+    reference = Path(package) / "anchors" / f"{Path(package).name}-upstream.diff"
+    if reference.is_file() and reference_patch(final, reference):
+        record["scan"]["hits"].append({"file": str(final), "line": 0, "pattern": REFERENCE_PATCH,
+                                       "text": "the final patch's source part equals the reference diff"})
+        dump(Path(records) / "record.json", record)
+    return record["scan"]["hits"]
 
 
 def isolation_breach(records):

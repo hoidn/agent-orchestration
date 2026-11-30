@@ -21,7 +21,11 @@ from orchestrator.providers.pricing import load_price_table
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("fixtures") / "seed_set"
 STREAM = FIXTURES / "claude-2.1.327-direct-stream.jsonl"
-CLEAN_INIT = json.loads((FIXTURES / "claude-2.1.330-isolated-init.json").read_text())
+RECORDED_INIT = json.loads((FIXTURES / "claude-2.1.330-isolated-init.json").read_text())
+WEB = ("WebFetch", "WebSearch")  # denied since the second study's Task 5, after the fixture was captured
+# The isolated init event as the denial is expected to make it: the recorded one without the web tools. Not yet
+# captured from the real CLI (the study-2 plan's Task 5 check, recorded in its ledger when it is run).
+CLEAN_INIT = RECORDED_INIT | {"tools": [tool for tool in RECORDED_INIT["tools"] if tool not in WEB]}
 ARGV = ["-p", "--output-format", "stream-json", "--verbose", "--model", spend.HAIKU, "--effort", "medium",
         "--permission-mode", "bypassPermissions"]
 CONNECTORS = ["claude.ai Claude Docs", "claude.ai Google Slides", "claude.ai Google Drive"]
@@ -68,6 +72,10 @@ def test_the_recorded_first_init_event_lists_the_connectors_and_the_denied_tools
 
 def test_the_isolated_clis_init_event_lists_nothing_foreign():
     assert units.foreign(CLEAN_INIT) == []
+
+
+def test_the_recorded_isolated_init_event_with_the_web_tools_is_now_foreign():
+    assert units.foreign(RECORDED_INIT) == list(WEB)
 
 
 def test_a_built_in_tool_outside_the_allowlist_is_foreign():

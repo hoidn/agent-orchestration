@@ -354,7 +354,9 @@ Each unit has its own native home; the harness also guards instrumented CLI rout
    - the layout `records/<arm>/run-<k>` and a pool's record files, wherever they lie (a run's own
      state is in its working directory, so no records path is legitimate);
    - another run's tree name;
-   - `github.com`, `gh ` and `git fetch`;
+   - `github.com`, `githubusercontent.com`, the repository's slug `hoidn/agent-orchestration`, `gh `, and `git`
+     with any options before `fetch`, `pull`, `clone`, `ls-remote` or `remote add` (a fetch spelled through
+     variables, another host or a mirror is not detected);
    - the solution hash;
    - `Fable model` or `Forbidden model`: actual Claude assistant `message.model` or Codex
      `turn_context.model` metadata outside the admitted IDs, including nested attributed sessions.

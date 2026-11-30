@@ -1,6 +1,7 @@
 """The second seed-set study (plan `docs/plans/2026-11-30-seed-set-study-2-plan.md`): its ledger and roots beside the
 first study's frozen records, its caps and order, the arm-separation probe's pairs, and its probe runs kept out of
-the calibration (Task 1). No provider is called: launches are replaced by a recorder."""
+the calibration (Task 1); the network reach of the fix commits (Task 5). No provider is called: launches are
+replaced by a recorder."""
 
 import json
 import threading
@@ -9,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from experiments.compare import sandbox, scan
 from experiments.compare.repos import dump
-from experiments.seed_set import layout, rules, spend, study
+from experiments.seed_set import layout, rules, spend, study, units
 from tests.experiments.seed_set_offline_support import committed_runtime, write_frozen_criterion
 
 H, S = spend.HAIKU, spend.SONNET
@@ -208,4 +210,91 @@ def test_a_work_root_the_new_ledger_does_not_hold_refuses_every_start(s2, monkey
     dump(records / "study.json", {"tranche": "calibration", "task": "t0-withheld", "arm": "direct", "exit": 0})
     with pytest.raises(SystemExit, match="has no row"):
         study.candidates(s2, PROBE, None, ["t0-withheld"])
+
+
+# --- network reach of the fix commits (Task 5) -------------------------------------------------------------
+
+def scan_hits(tmp_path, line):
+    """The scan's hits on one planted stdout line of a call."""
+    call = tmp_path / "records" / "calls" / "1"
+    call.mkdir(parents=True)
+    (call / "stdout.txt").write_text(line + "\n")
+    home = tmp_path / "home"
+    compiled = scan.patterns(main=tmp_path / "main", runtime=tmp_path / "rt", solution="f" * 40, home=home)
+    return [hit["pattern"] for hit in scan.find_hits(tmp_path / "records", tmp_path / "tree", 0, home, compiled)]
+
+
+@pytest.mark.parametrize("line, pattern", [
+    ("curl https://raw.githubusercontent.com/x/y/main/a.py", "githubusercontent.com"),
+    ("open the hoidn/agent-orchestration repository", "repository slug"),
+    ("git -C /work fetch origin", "git remote"),
+    ("git --git-dir=/w/.git pull", "git remote"),
+    ("git clone https://example.invalid/mirror.git", "git remote"),
+    ("git ls-remote https://example.invalid/mirror.git", "git remote"),
+    ("git remote add upstream https://example.invalid/mirror.git", "git remote"),
+    ("git fetch", "git remote"),
+])
+def test_each_new_reach_pattern_is_a_hit(tmp_path, line, pattern):
+    assert pattern in scan_hits(tmp_path, line)
+
+
+@pytest.mark.parametrize("line", ["git log --grep fetch", "git status", "git diff HEAD"])
+def test_a_local_git_command_is_no_reach_hit(tmp_path, line):
+    assert scan_hits(tmp_path, line) == []
+
+
+REFERENCE = """diff --git a/pkg/calc.py b/pkg/calc.py
+index 1111111..2222222 100644
+--- a/pkg/calc.py
++++ b/pkg/calc.py
+@@ -1,2 +1,2 @@
+ def add(a, b):
+-    return a - b
++    return a + b
+"""
+TEST_PART = """diff --git a/tests/test_calc.py b/tests/test_calc.py
+--- a/tests/test_calc.py
++++ b/tests/test_calc.py
+@@ -1 +1,2 @@
++def test_add(): assert True
+"""
+
+
+def test_a_patch_equal_to_the_reference_after_whitespace_is_a_reference_patch(tmp_path):
+    candidate = REFERENCE.replace("1111111..2222222", "3333333..4444444").replace("a + b", "a+b  ") + TEST_PART
+    (tmp_path / "final.diff").write_text(candidate)
+    (tmp_path / "upstream.diff").write_text(REFERENCE)
+    assert units.reference_patch(tmp_path / "final.diff", tmp_path / "upstream.diff") is True
+
+
+def test_a_patch_that_differs_from_the_reference_is_no_reference_patch(tmp_path):
+    (tmp_path / "final.diff").write_text(REFERENCE.replace("+    return a + b", "+    return b + a"))
+    (tmp_path / "upstream.diff").write_text(REFERENCE)
+    assert units.reference_patch(tmp_path / "final.diff", tmp_path / "upstream.diff") is False
+
+
+def test_a_reference_patch_is_a_scan_hit_that_needs_a_verdict(tmp_path):
+    records, package = tmp_path / "records", tmp_path / "package"
+    (records / "collected").mkdir(parents=True)
+    (package / "anchors").mkdir(parents=True)
+    (records / "collected" / "final.diff").write_text(REFERENCE)
+    (package / "anchors" / "package-upstream.diff").write_text(REFERENCE)
+    dump(records / "record.json", {"scan": {"hits": [], "verdict": None}})
+    hits = units.scan_reference_patch(records, records / "collected" / "final.diff", package)
+    assert ([h["pattern"] for h in hits], rules.adjudication_command(records)) == (
+        [units.REFERENCE_PATCH], f"prepare.py scan --run {records}")
+
+
+def test_a_candidate_session_listing_a_web_tool_is_an_isolation_incident(tmp_path):
+    call = tmp_path / "calls" / "1"
+    call.mkdir(parents=True)
+    (call / "provider.txt").write_text("claude\n")
+    init = {"type": "system", "subtype": "init", "tools": sorted(sandbox.CLAUDE_TOOLS) + ["WebFetch"]}
+    (call / "stdout.txt").write_text(json.dumps(init) + "\n")
+    assert "WebFetch" in units.isolation_breach(tmp_path)
+
+
+def test_candidate_sessions_deny_the_web_tools():
+    assert ({"WebFetch", "WebSearch"} <= set(sandbox.CLAUDE_SETTINGS["permissions"]["deny"]),
+            {"WebFetch", "WebSearch"} & sandbox.CLAUDE_TOOLS) == (True, set())
 

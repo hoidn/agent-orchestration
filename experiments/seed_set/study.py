@@ -434,6 +434,7 @@ def settle(study, records, task, fix, cap, model, status, effort=None):
         out = {key: value for key, value in out.items() if key != "cut"} | {"incident": f"session audit: {reason}"}
     if out.get("outcome") == "completed" and "final" in collected["patches"]:
         out["final_patch"] = str(records / collected["patches"]["final"])
+        out["scan_hits"] = len(units.scan_reference_patch(records, Path(out["final_patch"]), task))  # Task 5 (c)
         out["visible"] = host.visible_check(task, Path(out["final_patch"]), study.runtime, study.host_temp)
     receipt = metering.receipts(records, tree=Path(record["tree"]), since=record["created_at"],
                                 home=Path(record["sandbox"]["home"]))
