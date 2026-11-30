@@ -1,0 +1,17 @@
+{
+ "agy_version": "1.5.20",
+ "argv": [
+  "agy",
+  "--dangerously-skip-permissions",
+  "--model",
+  "gemini-3.8-flash",
+  "--effort",
+  "low",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "-p",
+  ""
+ ]
+}

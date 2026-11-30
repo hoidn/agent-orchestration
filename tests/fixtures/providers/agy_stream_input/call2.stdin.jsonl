@@ -1,0 +1,2 @@
+{"event": "user", "message": {"content": "Run the shell command `sleep 15` with your terminal tool, then reply with the single word FIRST."}}
+{"event": "user", "message": {"content": "Also reply with the single word SECOND, on its own line."}}
