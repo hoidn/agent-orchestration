@@ -301,7 +301,7 @@ def test_replay_a_replayed_user_line_yields_no_text_and_no_tool_notice():
     acc.feed(_capture(2, "stdout"))
 
     assert texts == ["FIRST\nSECOND"]
-    assert [notice.split(":")[0] for notice in activity] == ["Tool started", "Tool completed"]
+    assert [notice.split()[0] for notice in activity] == ["→"]      # the one tool call; the replayed line adds none
 
 
 def test_replay_command_lifecycle_and_rate_limit_lines_are_ignored():
