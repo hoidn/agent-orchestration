@@ -76,13 +76,19 @@ def _unmeterable(node, executor, policy, template, table) -> tuple[str, str] | N
     session = template.session_support
     transport = session.metadata_mode if kind == "agent_turn" and session is not None else template.command_metadata_mode
     if transport not in METERED_TRANSPORTS:
-        metered = f"{template.name.removesuffix('_plain')}_metered"
-        hint = f"`{metered}`" if registry is not None and registry.get(metered) is not None else "a `<name>_metered` template"
-        return TEMPLATE_UNMETERED, f"template {template.name!r} reports no usage; bind the step to {hint}"
+        return TEMPLATE_UNMETERED, f"template {template.name!r} reports no usage; {_bind_hint(template, registry)}"
     model = (policy or {}).get("model") or template.defaults.get("model")
     if not prices_model(table, model):
         return MODEL_UNPRICED, f"model {model!r} has no complete rates in the price table"
     return None
+
+
+def _bind_hint(template, registry) -> str:
+    """The fix for an unmetered template: the built-in name its `<name>_plain` stands for, when there is one."""
+    builtin = template.name.removesuffix("_plain")
+    known = registry is not None and registry.get(f"{builtin}_metered") is not None
+    return (f"bind the built-in name `{builtin}`" if known
+            else "bind the built-in name of a `claude*`, `codex*` or `agy` template")
 
 
 def pending_attempts(snapshot) -> frozenset[str]:

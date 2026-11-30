@@ -304,7 +304,7 @@ _POINTER = "about [{code}]: see \"Diagnostics\" in the CLI contract (specs/cli.m
 
 
 _UNMETERED_FIX = {
-    "template_unmetered": "bind the step to its `<name>_metered` template and start a new run with the cap",
+    "template_unmetered": "bind the built-in name and start a new run with the cap",
     "model_unpriced": "set the step's `:model` to a model id the price table prices and start a new run with the cap",
     "step_uncapped": "a run reference or phased provider step cannot run under a cap",
     "attempt_unmetered": "an earlier attempt was cut off or has no complete priced usage, so the cap cannot be checked",

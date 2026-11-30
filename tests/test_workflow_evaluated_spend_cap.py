@@ -104,7 +104,7 @@ def test_cap_refuses_a_plain_template_before_its_first_call(tmp_path):
     stopped = _run(root, "--max-cost-usd", "1")
     assert (stopped.returncode, _calls(root), _memo(root), "[spend_cap_unmetered]" in stopped.stderr) == (
         1, 0, [], True), stopped.stderr
-    assert ("claude_metered" in stopped.stderr,      # the refusal names the metered template to bind
+    assert ("bind the built-in name `claude`" in stopped.stderr,      # the refusal names the name to bind
             "cause template_unmetered" in stopped.stderr) == (True, True), stopped.stderr
 
 
