@@ -63,8 +63,10 @@ Every surface below is a read-only view; the run's memo is the only authority
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
 - **Send a message to a running call.** A plain call of
-  `claude_unrestricted_workspace` in a run started with `run --chat` (or
-  continued with `resume --chat`) keeps its input open while it works. From
+  `claude_unrestricted_workspace` or `agy` in a run started with `run --chat`
+  (or continued with `resume --chat`) keeps its input open while it works; so
+  does a `:delivery :two-turn` call of either in its task turn, until its
+  contract turn starts. From
   a second terminal, in the workspace:
 
   ```sh
@@ -77,9 +79,10 @@ Every surface below is a read-only view; the run's memo is the only authority
   it to the call's input; `offered` says nothing about whether the model read
   it. It exits 0 only for `offered`. The message shows in the call's readable
   stream as `Operator (<your login>): stop after the first file` (`--by NAME`
-  sets the name), followed by the reply. A message that arrives while a turn
-  runs joins that turn; the call still ends when its turn ends and must still
-  write its result. `report` adds `operator messages: 1 offered, 0
+  sets the name), followed by the reply. A message that arrives while a
+  Claude turn runs joins that turn; one sent to `agy` runs as a turn of its
+  own after the running one, which can rewrite the result. The call still ends
+  when its last turn ends and must still write its result. `report` adds `operator messages: 1 offered, 0
   offer_failed (attempt 1)` to the step's details. A message to a call that
   has stopped is refused (`call_not_running`, `input_closed`); a killed run's
   unanswered message reads `offer_failed (call_ended)`, and `resume` runs the
