@@ -318,13 +318,14 @@ def run_usage(run_root: Path, steps: Iterable[dict], table: dict) -> tuple[dict[
 
 
 def summed_usage(usages: list, table: dict) -> dict:
-    """`{"tokens", "cost_usd", "attempts", "unknown_attempts", "partial"}` summed over attempts' `usage.json`.
+    """`{"tokens", "cost_usd", "attempts", "unknown_attempts", "partial", "models"}` summed over attempts' `usage.json`.
 
     An attempt without readable `reported` usage (absent: killed, still running, or recorded before
     metering) is unknown, never zero. `tokens` is None when no attempt reported. `cost_usd` sums the
     attempts that can be priced (`_attempt_price`) and is None when none can, or when the sum leaves the
     float range. `partial` (the figures are a lower bound) is true when an attempt is unknown, unpriced,
-    `complete: false`, or priced from the CLI's cost alone.
+    `complete: false`, or priced from the CLI's cost alone. `models` (`_models`) lists the model ids served and
+    requested.
     """
     tokens, cost, unknown, partial = None, None, 0, False
     for usage in usages:
@@ -339,7 +340,16 @@ def summed_usage(usages: list, table: dict) -> dict:
     if cost is not None and not math.isfinite(cost):
         cost, partial = None, True
     return {"tokens": tokens, "cost_usd": cost, "attempts": len(usages), "unknown_attempts": unknown,
-            "partial": partial or unknown > 0}
+            "partial": partial or unknown > 0, "models": _models(usages)}
+
+
+def _models(usages: list) -> dict:
+    """`{"served", "requested"}`: sorted model ids the reported rows name (a Codex row names the requested one) and
+    the attempts' `requested_model` (design M2)."""
+    served = {row.get("model") for usage in usages for row in _reported_rows(usage) or ()}
+    requested = {usage.get("requested_model") for usage in usages if isinstance(usage, dict)}
+    return {"served": sorted(model for model in served if isinstance(model, str)),
+            "requested": sorted(model for model in requested if isinstance(model, str))}
 
 
 def _added(tokens: dict | None, rows: list[dict]) -> dict:

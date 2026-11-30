@@ -355,12 +355,14 @@ def test_complete_provider_request_preserves_preparation_and_dispatch_contract(t
         invocation = observed["invocation"]
         assert invocation.prompt == invocation.prepared_prompt == current["prompt_content"]
         assert invocation.env == {**os.environ, **current["env"]}
-        assert invocation.command == ["codex", "exec", "--model", "chosen-model", "--config",
+        # The built-in name launches its metered twin (design M1).
+        assert invocation.command == ["codex", "exec", "--json", "--model", "chosen-model", "--config",
             "model_reasoning_effort=low", "--dangerously-bypass-approvals-and-sandbox"]
         assert invocation.input_mode == "stdin"
         assert invocation.output_file is invocation.session_request is invocation.provider_session_dir is None
         assert invocation.command_variant == "command" and invocation.turn_boundary_resume
-        assert invocation.timeout_sec is invocation.metadata_mode is invocation.omp_transport_expectation is None
+        assert invocation.metadata_mode == "codex_exec_jsonl_stdout"
+        assert invocation.timeout_sec is invocation.omp_transport_expectation is None
         assert invocation.metadata == {} and not invocation.terminate_process_tree
         assert invocation.inherited_fds == () and invocation.inherited_fd_authority is None
         policy = invocation.prepared_provider_policy
@@ -458,8 +460,12 @@ def _assert_public_nested_labels(program, request, commit):
 
 @pytest.mark.parametrize(("extra", "streamed"), [((), True), (("--quiet",), False)], ids=["default", "quiet"])
 def test_provider_output_streams_to_the_terminal_unless_quiet(tmp_path, extra, streamed):
-    """The provider's stdout/stderr reach the CLI's streams live by default; the attempt files are unchanged."""
-    result = _cli(tmp_path, _fixture(tmp_path), extra=extra)
+    """The provider's stdout/stderr reach the CLI's streams live by default; the attempt files are unchanged.
+
+    `codex_plain`: the stand-in prints plain text, which a metered call's console would decode to nothing."""
+    fixture = _fixture(tmp_path)
+    fixture[1].write_text(json.dumps({"providers.review": "codex_plain"}), encoding="utf-8")
+    result = _cli(tmp_path, fixture, extra=extra)
     (run_root,) = (tmp_path / ".orchestrate" / "runs").iterdir()
     (stdout_file,) = run_root.glob("effects/*/attempt-1/stdout.txt")
 

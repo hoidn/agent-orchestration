@@ -1,7 +1,7 @@
 """Usage recorded beside every provider attempt, through `orchestrator run` with stand-in CLIs.
 
-Built-in `claude*`/`codex*` templates stay plain; their `<name>_metered` variants print transport JSON,
-whose usage lands in the attempt's `usage.json`. Nothing else in the run changes.
+A built-in `claude*`/`codex*` name launches its `<name>_metered` twin, which prints transport JSON whose usage
+lands in the attempt's `usage.json` (design M1); `<name>_plain` is the unmetered command. Nothing else in the run changes.
 """
 
 from __future__ import annotations
@@ -139,8 +139,8 @@ def _memo(root: Path) -> list[dict]:
 @pytest.mark.parametrize("messages", [["the reply"], ["Looking at the file.", "the reply"]], ids=["one", "two"])
 @pytest.mark.parametrize("template", PLAIN)
 def test_unmetered_templates_keep_plain_stdout_and_terminal_text(tmp_path, template, messages):
-    """Today's plain call: the CLI prints its final message and a newline; the run then prints the value."""
-    root = _workspace(tmp_path / "w", template)
+    """`<name>_plain`: the CLI prints its final message and a newline; the run then prints the value."""
+    root = _workspace(tmp_path / "w", f"{template}_plain")
     result = _run(root, messages=json.dumps(messages))
     attempt = _attempts(root)[0]
     (call,) = [json.loads(line) for line in (root / "argv.jsonl").read_text().splitlines()]
@@ -157,7 +157,7 @@ def test_provider_step_writes_usage_beside_its_stdout(tmp_path, template, model,
     result = _run(root)
     assert result.returncode == 0, result.stderr
     (attempt,) = _attempts(root)
-    assert (_usage(attempt), (attempt / "stdout.txt").is_file()) == (expected, True)
+    assert (_usage(attempt), (attempt / "stdout.txt").is_file()) == ({**expected, "requested_model": model}, True)
 
 
 def test_wrapper_call_reports_the_usage_of_the_call_written_in_place(tmp_path):
@@ -187,15 +187,36 @@ def test_failed_attempt_keeps_the_usage_it_reported(tmp_path, template, model, e
     assert result.returncode == 1, result.stderr
     assert [row["record"] for row in _memo(root)] == ["started", "failed", "terminal"]
     (attempt,) = _attempts(root)
-    assert _usage(attempt) == expected
+    assert _usage(attempt) == {**expected, "requested_model": model}
 
 
-@pytest.mark.parametrize("template", ["claude", "codex"])
+@pytest.mark.parametrize("template", ["claude_plain", "codex_plain"])
 def test_template_without_transport_records_unknown(tmp_path, template):
     root = _workspace(tmp_path / "w", template)
     assert _run(root).returncode == 0
     (attempt,) = _attempts(root)
-    assert _usage(attempt) == {"status": "unknown", "reason": "no_transport"}
+    assert _usage(attempt) == {"status": "unknown", "reason": "no_transport", "requested_model": "claude-haiku-5-5"}
+
+
+@pytest.mark.parametrize("template", PLAIN)
+def test_a_plain_builtin_name_records_usage(tmp_path, template):
+    """A built-in plain name launches its metered twin (design M1)."""
+    model, expected = ("claude-haiku-5-5", CLAUDE_USAGE) if template.startswith("claude") else (
+        "gpt-5.6-terra", CODEX_USAGE)
+    root = _workspace(tmp_path / "w", template, model)
+    assert _run(root).returncode == 0
+    (attempt,) = _attempts(root)
+    assert _usage(attempt) == {**expected, "requested_model": model}
+
+
+def test_usage_names_the_requested_model_beside_the_served_one(tmp_path):
+    """The stand-in Claude always answers as `claude-haiku-5-5` (design M2)."""
+    root = _workspace(tmp_path / "w", "claude", "claude-sonnet-5-5")
+    assert _run(root).returncode == 0
+    (attempt,) = _attempts(root)
+    usage = _usage(attempt)
+    assert ([row["model"] for row in usage["rows"]], usage["requested_model"]) == (
+        ["claude-haiku-5-5"], "claude-sonnet-5-5")
 
 
 @pytest.mark.parametrize("template", ["claude_metered", "codex_metered"])
@@ -205,7 +226,7 @@ def test_unreadable_transport_never_fails_a_call_that_wrote_its_result(tmp_path,
     assert (result.returncode, _memo(root)[-1]) == (0, {"record": "terminal", "outcome": "completed",
                                                         "value": {"ok": True}}), result.stderr
     (attempt,) = _attempts(root)
-    assert _usage(attempt) == {"status": "unknown", "reason": "malformed"}
+    assert _usage(attempt) == {"status": "unknown", "reason": "malformed", "requested_model": "claude-haiku-5-5"}
 
 
 @pytest.mark.parametrize("template", ["claude_metered", "codex_metered"])
@@ -308,7 +329,8 @@ def _completed_once_and_resumes_without_a_launch(root: Path, result) -> None:
 def test_wrong_shape_transport_never_fails_a_call_that_wrote_its_result(tmp_path, mode):
     root = _workspace(tmp_path / "w", "claude_metered")
     _completed_once_and_resumes_without_a_launch(root, _run(root, mode=mode))
-    assert _usage(_attempts(root)[0]) == {"status": "unknown", "reason": "malformed"}
+    assert _usage(_attempts(root)[0]) == {"status": "unknown", "reason": "malformed",
+                                          "requested_model": "claude-haiku-5-5"}
 
 
 def test_a_failed_usage_write_never_fails_a_call_that_wrote_its_result(tmp_path):
@@ -361,12 +383,14 @@ def test_agy_metered_step_writes_step_usage_and_report_shows_it_unpriced(tmp_pat
     tokens = {"input": 10508, "output": 1, "cache_read": 0, "cache_write": 0}
     assert _usage(_attempts(root)[0]) == {"status": "reported", "source": "step_update.usage",
                                           "reported_cost_usd": None, "complete": True,
-                                          "rows": [{"model": "gemini-3.8-flash", "tokens": tokens}]}
+                                          "rows": [{"model": "gemini-3.8-flash", "tokens": tokens}],
+                                          "requested_model": "gemini-3.8-flash"}
     report = _orchestrator(root, "report", "--format", "json")
     assert report.returncode == 0, report.stderr
     (step,) = json.loads(report.stdout)["steps"]
     assert step["usage"] == {"tokens": tokens, "cost_usd": None, "attempts": 1, "unknown_attempts": 0,
-                             "partial": True}
+                             "partial": True,
+                             "models": {"served": ["gemini-3.8-flash"], "requested": ["gemini-3.8-flash"]}}
 
 
 def test_timed_out_turn_records_incomplete_usage(tmp_path):

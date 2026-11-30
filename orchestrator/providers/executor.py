@@ -333,9 +333,10 @@ class ProviderExecutor:
                 "context": {"error": str(exc)},
             }
 
-        command_template = provider.command
+        plain = self.registry.plain_call(provider_name)    # a built-in's metered twin (design M1)
+        command_template = plain.command
         command_variant = "command"
-        metadata_mode = provider.command_metadata_mode
+        metadata_mode = plain.command_metadata_mode
         if session_request is not None:
             if provider.session_support is None:
                 return None, {

@@ -134,12 +134,13 @@ STREAM = ["--output-format", "stream-json"]
 
 
 @pytest.mark.parametrize(("name", "session", "middle"), [
-    ("agy", None, FLAGS),
+    ("agy_plain", None, FLAGS),
+    ("agy", None, FLAGS + STREAM),          # a built-in name launches its metered twin (design M1)
     ("agy_metered", None, FLAGS + STREAM),
     ("agy", FRESH, FLAGS + STREAM),
     ("agy", RESUME, FLAGS + STREAM + ["--conversation", CONVERSATION]),
     ("agy_metered", RESUME, FLAGS + STREAM + ["--conversation", CONVERSATION]),
-], ids=["plain", "metered", "fresh", "resume", "metered-resume"])
+], ids=["plain", "default", "metered", "fresh", "resume", "metered-resume"])
 @pytest.mark.parametrize(("policy", "model", "effort"), [
     (None, "gemini-3.8-flash", "low"), ({"model": "gemini-x", "effort": "high"}, "gemini-x", "high")],
     ids=["defaults", "policy"])

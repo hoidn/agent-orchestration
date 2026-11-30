@@ -70,13 +70,13 @@ def _unmeterable(node, executor, policy, template, table) -> tuple[str, str] | N
         return STEP_UNCAPPED, "a phased provider step reports no usage"
     registry = getattr(executor, "registry", None)
     if template is None and registry is not None:
-        template = registry.get(node.get("provider"))
+        template = registry.plain_call(node.get("provider"))
     if template is None:
         return TEMPLATE_UNMETERED, f"provider {node.get('provider')!r} has no template"
     session = template.session_support
     transport = session.metadata_mode if kind == "agent_turn" and session is not None else template.command_metadata_mode
     if transport not in METERED_TRANSPORTS:
-        metered = f"{template.name}_metered"
+        metered = f"{template.name.removesuffix('_plain')}_metered"
         hint = f"`{metered}`" if registry is not None and registry.get(metered) is not None else "a `<name>_metered` template"
         return TEMPLATE_UNMETERED, f"template {template.name!r} reports no usage; bind the step to {hint}"
     model = (policy or {}).get("model") or template.defaults.get("model")

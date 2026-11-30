@@ -416,15 +416,17 @@ NO_TRANSPORT_USAGE = {"status": "unknown", "reason": "no_transport"}
 
 def record_usage(attempt_files, invocation, raw_stdout):
     """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), or zero
-    when preparation failed and nothing was dispatched (`invocation` is None)."""
+    when preparation failed and nothing was dispatched (`invocation` is None); with the call's policy model as
+    `requested_model` when it has one (design M2), beside the model ids the rows name."""
+    policy = None if invocation is None else invocation.prepared_provider_policy
+    model = policy.model if policy is not None else None
     try:
-        policy = None if invocation is None else invocation.prepared_provider_policy
         usage = NOT_DISPATCHED_USAGE if invocation is None else usage_from_stdout(
-            invocation.metadata_mode, raw_stdout, model=policy.model if policy is not None else None)
+            invocation.metadata_mode, raw_stdout, model=model)
     except Exception as exc:  # the reader never raises; this keeps a reader bug from deciding an outcome
         usage = {"status": "unknown", "reason": "malformed"}
         logger.warning("[provider_usage_malformed] %s: %s", attempt_files.workspace, exc)
-    write_usage(attempt_files, usage)
+    write_usage(attempt_files, usage if model is None else {**usage, "requested_model": model})
 
 
 def write_usage(attempt_files, usage):
@@ -440,8 +442,8 @@ def write_usage(attempt_files, usage):
 
 
 def provider_transport(executor, node) -> str | None:
-    """The plain-call transport (`command_metadata_mode`) of the template a provider node names."""
-    template = executor.registry.get(node["provider"])
+    """The plain-call transport (`command_metadata_mode`) of the template a provider node launches (`plain_call`)."""
+    template = executor.registry.plain_call(node["provider"])
     return template.command_metadata_mode if template is not None else None
 
 

@@ -359,6 +359,7 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text('{"ok":true}')
 def test_the_result_starts_its_own_line_after_unterminated_provider_output(tmp_path: Path) -> None:
     from tests.test_workflow_evaluated_providers import _fixture
     source, providers, prompts, _ = _fixture(tmp_path, PROVIDER_SOURCE)
+    providers.write_text(json.dumps({"providers.review": "codex_plain"}), encoding="utf-8")     # plain-text stdout
     (tmp_path / "bin" / "codex").write_text(f"#!{sys.executable}\n" + UNTERMINATED_SHIM, encoding="utf-8")
     run_env = {**env(), "PATH": str(tmp_path / "bin") + os.pathsep + env()["PATH"]}
 

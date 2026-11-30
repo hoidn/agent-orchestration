@@ -38,16 +38,28 @@ def _usage_text(usage: Mapping[str, Any]) -> str:
     return f"{bound}{tokens}; cost_usd {cost}; {attempts}"
 
 
+def _model_text(usage: Mapping[str, Any]) -> str | None:
+    """`X (requested Y)` when the served model ids differ from the requested ones, `X` when they agree, None when
+    neither is known (design M2)."""
+    served, requested = usage["models"]["served"], usage["models"]["requested"]
+    if not served and not requested:
+        return None
+    shown = ", ".join(served) or "unknown"
+    return shown if set(requested) <= set(served) else f"{shown} (requested {', '.join(requested)})"
+
+
 def _render_run_usage(usage: Mapping[str, Any] | None) -> list[str]:
     if usage is None:       # no provider-class step
         return []
     table = usage["price_table"]
-    return ["## Usage", _render_kv_lines([("total", _usage_text(usage)),
+    return ["## Usage", _render_kv_lines([("total", _usage_text(usage)), ("model", _model_text(usage)),
                                           ("price_table", f"{table['source']} ({table['date']})")]), ""]
 
 
 def _render_step_usage(step: Mapping[str, Any]) -> list[str]:
-    return [_render_kv_lines([("usage", _usage_text(step["usage"]))])] if "usage" in step else []
+    if "usage" not in step:
+        return []
+    return [_render_kv_lines([("usage", _usage_text(step["usage"])), ("model", _model_text(step["usage"]))])]
 
 
 

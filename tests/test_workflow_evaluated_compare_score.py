@@ -94,7 +94,8 @@ def test_score_returns_one_rating_per_clone_per_batch_in_order(tmp_path, monkeyp
         ("claude", batch["clones"]) for batch in inputs["batches"]]
     assert all(inputs["intent"] in request["prompt"] for request in route.requests)
     assert {tuple(request["argv"]) for request in route.requests} == {
-        ("-p", "--model", JUDGE, "--effort", "high", "--permission-mode", "bypassPermissions")}
+        ("-p", "--output-format", "stream-json", "--verbose", "--model", JUDGE, "--effort", "high",
+         "--permission-mode", "bypassPermissions")}     # the metered command the built-in name launches (design M1)
     assert run_header["bound_inputs"]["criterion_sha256"] == CRITERION
     assert (len(route.paused), set(route.started().values())) == (paused, {1})
     if program == SCORE_REF:
