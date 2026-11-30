@@ -442,12 +442,13 @@ def build_navigation_index(
             key=lambda item: item[0].as_posix(),
         )
     )
-    prompt_tokens = _prompt_tokens_by_path(compile_result)
-    for link in _coverage_links(compile_result, prompt_tokens):
+    syntax = _original_syntax_by_span(compile_result)
+    prompt_tokens = _prompt_tokens_by_path(compile_result, syntax)
+    for link in _coverage_links(compile_result, prompt_tokens, syntax):
         if _span_key(link.reference_span) not in reference_kinds_by_span:
             _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
     hover_views = _typed_hover_views(
-        compile_result, definition_spans, normalized_completions, tuple(definition_links.values()))
+        compile_result, syntax, definition_spans, normalized_completions, tuple(definition_links.values()))
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -469,21 +470,25 @@ def build_navigation_index(
         prompt_tokens_by_path=prompt_tokens,
         call_results=_call_results(typed_procedures),
         semantic_tokens_by_path=_semantic_tokens_by_path(
-            compile_result, prompt_tokens, normalized_symbols,
+            compile_result, syntax, prompt_tokens, normalized_symbols,
             tuple(definition_links.values()), hover_views["hover_targets"]),
-        own_names=_own_names(compile_result, normalized_symbols),
+        own_names=_own_names(compile_result, syntax, normalized_symbols),
         **hover_views,
     )
 
 
 def _own_names(
     compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
     symbols: tuple[tuple[Path, tuple[NavigationSymbol, ...]], ...],
 ) -> tuple[tuple[SourceSpan, SourceSpan], ...]:
-    """Each definition span with its name's: a symbol's selection, a `defprompt` or module name, a binder itself."""
+    """Each definition span with its name's: a symbol's selection, a `defprompt` or module name, a binder itself.
 
-    syntax = _original_syntax_by_span(compile_result)
-    names = {symbol.definition_span: symbol.selection_span for _, rows in symbols for symbol in rows}
+    A module's name belongs to its whole-file span, the target of `import` links, not to its `defmodule` symbol.
+    """
+
+    names = {symbol.definition_span: symbol.selection_span for _, rows in symbols for symbol in rows
+             if symbol.kind != "module"}
     for module_name, source in compile_result.graph.modules_by_name.items():
         compiled = compile_result.compiled_results_by_name.get(module_name)
         directive = source.syntax_module.module_directive
@@ -516,6 +521,7 @@ _TYPE_DEFINITION_KINDS = {RecordDef: "record", UnionDef: "union", EnumDef: "enum
 
 def _typed_hover_views(
     compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
     definition_spans: Mapping[tuple[str, str], SourceSpan],
     completions: tuple[tuple[Path, tuple[NavigationCompletion, ...]], ...],
     links: tuple[DefinitionLink, ...],
@@ -525,7 +531,6 @@ def _typed_hover_views(
     A target is keyed by its definition span, an extern name by its token; a span with two targets gets none.
     """
 
-    syntax = _original_syntax_by_span(compile_result)
     tables, externs = [], []
     for compiled in compile_result.compiled_results_by_name.values():
         bindings = compiled.extern_environment.bindings_by_name
@@ -616,11 +621,12 @@ def _binder_type_lines(
 ) -> dict[SourceSpan, tuple[str, ...]]:
     """A binding name's type: the type of its name at every use, when every use has the same one."""
 
+    by_start = {_start_key(span): rows for span, rows in lines.items()}  # a use's link is its root part
     uses: dict[SourceSpan, set[str | None]] = {}
     for link in links:
         if link.reference_kind == "local-name":
             prefix = f"{link.canonical_target}: "
-            line = next((row for row in lines.get(link.reference_span, ()) if row.startswith(prefix)), None)
+            line = next((row for row in by_start.get(_start_key(link.reference_span), ()) if row.startswith(prefix)), None)
             uses.setdefault(link.definition_span, set()).add(line)
     return {span: (found.pop(),) for span, found in uses.items() if len(found) == 1 and None not in found}
 
@@ -712,11 +718,11 @@ def hover_at_lsp_position(
     if at is None:
         return None
     types = dict(index.expression_types)
-    subject = _link_subject(index, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
+    subject = _link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
     if subject is None:
         return None
-    target, call, token, definition = subject
-    type_block = _fence("text", "\n".join(types[token])) if token in types else None
+    target, call, token, definition, typed = subject
+    type_block = _fence("text", "\n".join(types[typed])) if typed in types else None
     if target is None:
         return type_block, token
     source = accepted_text_by_path.get(Path(definition.start.path).resolve(strict=False))
@@ -726,8 +732,8 @@ def hover_at_lsp_position(
     return body if type_block is None else f"{type_block}\n\n{body}", token
 
 
-# target (None: the token has only types), call line, token, definition
-_HoverSubject = tuple["HoverTarget | None", "str | None", SourceSpan, SourceSpan]
+# target (None: the token has only types), call line, token, definition, span whose type lines lead
+_HoverSubject = tuple["HoverTarget | None", "str | None", SourceSpan, SourceSpan, "SourceSpan | None"]
 
 
 def _cursor(
@@ -753,8 +759,16 @@ def _link_at(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> Defini
                key=lambda link: link.reference_span.start.offset, default=None)
 
 
-def _link_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
-    """The definition link under the cursor: its target decides the answer; a binding shows its line."""
+def _link_subject(
+    index: NavigationIndex,
+    types: Mapping[SourceSpan, tuple[str, ...]],
+    at: Callable[[SourceSpan], bool],
+) -> _HoverSubject | None:
+    """The definition link under the cursor: its target decides the answer; a binding shows its line.
+
+    The type lines are those of the identifier the link starts (a root part: its whole dotted name); an
+    argument keyword's are its parameter's.
+    """
 
     link = _link_at(index, at)
     if link is None:
@@ -763,7 +777,9 @@ def _link_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _
     if target is None and link.target_kind == "binding":
         target = HoverTarget("binding", link.canonical_target)
     call = dict(index.call_results).get(link.canonical_target) if link.reference_kind == "procedure-call" else None
-    return None if target is None else (target, call, link.reference_span, link.definition_span)
+    typed = link.definition_span if link.reference_kind == "argument-keyword" else next(
+        (span for span in types if _start_key(span) == _start_key(link.reference_span)), None)
+    return None if target is None else (target, call, link.reference_span, link.definition_span, typed)
 
 
 def _own_name_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
@@ -772,7 +788,7 @@ def _own_name_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) 
     targets = dict(index.hover_targets)
     found = next(((definition, name) for definition, name in index.own_names
                   if at(name) and definition in targets), None)
-    return None if found is None else (targets[found[0]], None, found[1], found[0])
+    return None if found is None else (targets[found[0]], None, found[1], found[0], found[1])
 
 
 def _typed_subject(
@@ -790,7 +806,7 @@ def _typed_subject(
                    if link.reference_kind == "local-name" and link.definition_span == token), None)
     if target is None and binder is not None:
         target = HoverTarget("binding", binder.canonical_target)
-    return target, None, token, token
+    return target, None, token, token, token
 
 
 _EXTERN_KINDS = frozenset({"provider", "prompt file"})
@@ -894,6 +910,7 @@ _TokenKey = tuple[str, int, int]
 
 def _semantic_tokens_by_path(
     compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
     prompt_tokens: tuple[tuple[Path, tuple[PromptToken, ...]], ...],
     symbols: tuple[tuple[Path, tuple[NavigationSymbol, ...]], ...],
     links: tuple[DefinitionLink, ...],
@@ -907,18 +924,18 @@ def _semantic_tokens_by_path(
     leaves it uncoloured. Like the coverage links, a fact that does not join is skipped.
     """
 
-    syntax = _original_syntax_by_span(compile_result)
     owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
                    for owner in _authored_owners(compiled))
     kinds = _binder_kinds(owners, syntax)
+    identifiers = {_start_key(span): span for span, item in syntax.items() if type(item) is SyntaxIdentifier}
     sources = (
         _prompt_semantic_tokens(prompt_tokens),
         (SemanticToken(symbol.selection_span, _SYMBOL_TOKEN_TYPES.get(symbol.kind, "type"), _DECLARED)
          for _, rows in symbols for symbol in rows),
         _call_semantic_tokens(owners, links, _callees(compile_result)),
-        _binding_semantic_tokens(links, kinds, roles=True),
+        _binding_semantic_tokens(links, kinds, identifiers, roles=True),
         _type_semantic_tokens(compile_result, syntax),
-        _binding_semantic_tokens(links, kinds, roles=False),
+        _binding_semantic_tokens(links, kinds, identifiers, roles=False),
         (SemanticToken(span, "variable", frozenset({"readonly"}))
          for span, target in hover_targets if target.kind in _EXTERN_KINDS),
         _import_semantic_tokens(links, dict(hover_targets)),
@@ -1077,16 +1094,20 @@ def _binder_kinds(owners: tuple[object, ...], syntax: Mapping[SourceSpan, object
 def _binding_semantic_tokens(
     links: tuple[DefinitionLink, ...],
     kinds: Mapping[SourceSpan, str],
+    identifiers: Mapping[tuple[str, int], SourceSpan],
     *,
     roles: bool,
 ) -> Iterator[SemanticToken]:
-    """Binding names (`declaration`, `definition`) and their uses, from the local-name links; roles or the rest."""
+    """Binding names (`declaration`, `definition`) and their uses, from the local-name links; roles or the rest.
+
+    A use is the whole identifier its link starts (`plan.steps` for the link of its root `plan`).
+    """
 
     yield from (SemanticToken(span, kind, _DECLARED) for span, kind in kinds.items() if (kind == "function") == roles)
     for link in links:
         kind = kinds.get(link.definition_span) if link.reference_kind == "local-name" else None
         if kind is not None and (kind == "function") == roles:
-            yield SemanticToken(link.reference_span, kind)
+            yield SemanticToken(identifiers.get(_start_key(link.reference_span), link.reference_span), kind)
 
 
 def _type_semantic_tokens(
@@ -1129,6 +1150,7 @@ def _import_semantic_tokens(
 
 def _prompt_tokens_by_path(
     compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
 ) -> tuple[tuple[Path, tuple[PromptToken, ...]], ...]:
     """Join retained prompt facts to original syntax by exact span.
 
@@ -1136,7 +1158,6 @@ def _prompt_tokens_by_path(
     tokens are presentation and must not fail the navigation index.
     """
 
-    syntax = _original_syntax_by_span(compile_result)
     specializations = _prompt_specializations(compile_result)
     tokens: set[PromptToken] = set()
     for compiled in compile_result.compiled_results_by_name.values():
@@ -1351,6 +1372,7 @@ def _prompt_parameter_tokens(
 def _coverage_links(
     compile_result: LinkedStage3CompileResult,
     prompt_tokens: tuple[tuple[Path, tuple[PromptToken, ...]], ...],
+    syntax: Mapping[SourceSpan, object],
 ) -> tuple[DefinitionLink, ...]:
     """Links for prompt references, type names, local names, imports and exports (plans 2026-11-29, 2026-11-30).
 
@@ -1358,7 +1380,7 @@ def _coverage_links(
     lenient: a fact that does not join is skipped, and a token given two different targets gets none.
     """
 
-    syntax = _original_syntax_by_span(compile_result)
+    keywords = _keywords_before(syntax)
     candidates = [
         DefinitionLink("prompt-reference", token.span, "prompt", "prompt", token.target)
         for _, tokens in prompt_tokens for token in tokens
@@ -1368,8 +1390,8 @@ def _coverage_links(
     candidates.extend(_local_name_links(compile_result, syntax))
     candidates.extend(_import_links(compile_result))
     candidates.extend(_export_links(compile_result))
-    candidates.extend(_field_links(compile_result, syntax))
-    candidates.extend(_keyword_links(compile_result, syntax))
+    candidates.extend(_field_links(compile_result, syntax, keywords))
+    candidates.extend(_keyword_links(compile_result, syntax, keywords))
     candidates.extend(_member_links(compile_result, syntax))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
@@ -1384,13 +1406,13 @@ def _coverage_links(
 def _field_links(
     compile_result: LinkedStage3CompileResult,
     syntax: Mapping[SourceSpan, object],
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
 ) -> Iterator[DefinitionLink]:
     """A field after a dot or as a `record` keyword to its declaration; the record is the type of the row.
 
     For `plan.steps` the row of the base `plan` gives the record of `steps`, and each record type the next.
     """
 
-    keywords = _keywords_before(compile_result)
     for compiled in compile_result.compiled_results_by_name.values():
         for owner in _authored_owners(compiled):
             rows = owner.typed_body.expression_types
@@ -1439,7 +1461,7 @@ def _keyword_field_links(
 def _field_link(span: SourceSpan, record: object, name: str, syntax: Mapping[SourceSpan, object]) -> DefinitionLink | None:
     """A link to field `name` of an authored record, when the field's own name joins the reader's syntax."""
 
-    field_def = next((item for item in getattr(record, "fields", ()) if item.name == name), None)
+    field_def = next((item for item in record.fields if item.name == name), None)
     if field_def is None or not _authored_type(record, syntax) \
             or _identifier_at(syntax.get(field_def.span), 0, name) is None:
         return None
@@ -1465,10 +1487,10 @@ def _segments(identifier: SyntaxIdentifier) -> tuple[SourceSpan, ...]:
 def _keyword_links(
     compile_result: LinkedStage3CompileResult,
     syntax: Mapping[SourceSpan, object],
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
 ) -> Iterator[DefinitionLink]:
     """A prompt fill keyword to its slot; a `bind-proc` or workflow `call` keyword to the parameter it binds."""
 
-    keywords = _keywords_before(compile_result)
     specializations = _prompt_specializations(compile_result)
     callables = {**_procedure_definitions(compile_result), **{
         name: definition for compiled in compile_result.compiled_results_by_name.values()
@@ -1561,7 +1583,7 @@ def _member_links(
 
     The union or enum is the type of the typechecker's row: of the `match` subject, of the form itself. The
     type environment keys enum ownership by its own type objects, so an enum member's row type is matched to
-    the environment's entry for the enum the compiler kept on the node.
+    the environment's entry under the row type's own name (canonical for an imported enum).
     """
 
     for module_name, compiled in compile_result.compiled_results_by_name.items():
@@ -1576,7 +1598,7 @@ def _member_links(
                 elif type(node) is UnionVariantExpr:
                     yield from _variant_link(_identifier_at(syntax.get(node.span), 2, node.variant_name), type_ref, syntax)
                 elif type(node) is EnumMemberExpr:
-                    enum = environment.retained_type_ref(node.enum_name)  # the row's type, by the env's own key
+                    enum = environment.retained_type_ref(type_ref.name)  # the row's type, by its canonical name
                     enum = _enum_definition(enum, environment, compile_result) if enum == type_ref else None
                     yield from _enum_member_link(node, enum, syntax)
 
@@ -1619,15 +1641,15 @@ def _enum_member_link(
         yield DefinitionLink("member-name", segments[1], node.name, "member", value.span)
 
 
-def _keywords_before(compile_result: LinkedStage3CompileResult) -> dict[SourceSpan, SyntaxKeyword]:
+def _keywords_before(syntax: Mapping[SourceSpan, object]) -> dict[SourceSpan, SyntaxKeyword]:
     """The keyword written just before each item of an original list, keyed by that item's span."""
 
-    found: dict[SourceSpan, SyntaxKeyword] = {}
-    for source in compile_result.graph.modules_by_name.values():
-        for form in _original_syntax_lists(source.syntax_module):
-            found.update((item.span, keyword) for keyword, item in zip(form.items, form.items[1:])
-                         if type(keyword) is SyntaxKeyword)
-    return found
+    return {item.span: keyword for form in syntax.values() if type(form) is SyntaxList
+            for keyword, item in zip(form.items, form.items[1:]) if type(keyword) is SyntaxKeyword}
+
+
+def _start_key(span: SourceSpan) -> tuple[str, int]:
+    return Path(span.start.path).resolve(strict=False).as_posix(), span.start.offset
 
 
 def _span_key(span: SourceSpan) -> tuple[str, int, int]:
@@ -1839,7 +1861,7 @@ def _uses(
     scope: tuple,
     syntax: Mapping[SourceSpan, object],
 ) -> Iterator[DefinitionLink]:
-    """Each original identifier naming `binder` free in `scope`; a dotted access counts as a use of its root."""
+    """Each original identifier naming `binder` free in `scope`; of a dotted access, its root part is the use."""
 
     if binder is None:
         return
@@ -1855,7 +1877,10 @@ def _uses(
 
     for expr in scope:
         map_expr(expr, on_name)
-    yield from (DefinitionLink("local-name", item.span, name, "binding", binder.span) for item in found)
+    for item in found:
+        span = item.span if "." not in item.display_name else next(iter(_segments(item)), None)
+        if span is not None:
+            yield DefinitionLink("local-name", span, name, "binding", binder.span)
 
 
 def _import_links(compile_result: LinkedStage3CompileResult) -> Iterator[DefinitionLink]:
@@ -1886,7 +1911,7 @@ def _export_links(compile_result: LinkedStage3CompileResult) -> Iterator[Definit
         directive = source.syntax_module.export_directive
         if compiled is None or surface is None or directive is None:
             continue
-        for name, span in zip(directive.names, directive.name_spans):
+        for name, span in zip(directive.names, directive.name_spans, strict=True):
             binding = surface.binding_for(name)
             target = None if binding is None else _exported_definition_span(compiled, binding)
             if target is not None:
