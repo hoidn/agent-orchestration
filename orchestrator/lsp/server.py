@@ -133,7 +133,6 @@ class WorkflowLispLanguageServer(LanguageServer):
         self.driver: LspCompileDriver | None = None
         self.semantic_tokens_refresh_supported = False
         self._token_snapshots: dict[Path, object] = {}
-        # The index of the last snapshot navigation read, kept by identity: one entry.
         # One built index per open document, for its current snapshot only (`_current_navigation`).
         self._navigation_cache: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex]] = {}
         self._build_in_memory = build_in_memory

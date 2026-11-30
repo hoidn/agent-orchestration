@@ -202,9 +202,12 @@ the declaration (Neovim's does); a use under a dotted name is its root's
 range (`plan` of `plan.steps`). Names are matched by the definition the
 compiler gave them, never by spelling: a shadowed local lists only its own
 uses, and a name the table does not link (inside a macro's arguments, a
-`let-proc` capture) is not listed. The uses come from the compiles of the open
-files: a use in a file that is not open, or that is open without a current
-compile (unsaved, compiling, failing), is not listed.
+`let-proc` capture) is not listed. The uses come from the compiles of the
+files open on the same server: a use in a file that is not open, that is open
+without a current compile (unsaved, compiling, failing), or that another
+server holds (with the [Neovim plugin](#neovim), a file whose options
+differ, such as one in another directory with its own manifests) is not
+listed.
 
 ### Hover
 
