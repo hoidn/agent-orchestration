@@ -1368,6 +1368,41 @@ gives a reference to the rest.
   `bind-proc`. A later binding of a name that a bound value reads does not
   change the value.
 
+**A reference over a generic procedure is called where it is bound.**
+`(name (bind-proc (proc-ref g) :x operand …))` in a `let*`, with `g` a generic
+procedure, may be called by name in the scope of that `let*`, nested `let*`,
+loop and map bodies included. Each call is the direct call of `g` with the
+bound operands and the call's own arguments, and infers `g`'s type parameters
+from them, so one reference is called at several types. Over a wrapper with
+`Provider` and `Prompt[T]` parameters (§8.7.1), such as `ask` of `std/ask`,
+this binds a role once and calls it with prompts of several result types
+([library reference](../lisp_library_reference.md#roles-with-stdask)). The
+`let*` binds each operand that is not a literal, a provider extern's name or a
+`Prompt[T]` or `Provider` parameter once, under a compiler name, just before
+the reference: an operand with an effect runs once, at the binding, and a later
+binding of a name that an operand reads does not change what a call reads. A
+reference that is not called is not rewritten. Limits:
+
+- Only a call by the name the reference is bound under is rewritten when the
+  reference binds such an operand. A call through another name bound to it
+  then keeps the refusal it has without this rule: `type_mismatch`, or
+  `prompt_value_escape` with a prompt argument. When every operand is a
+  literal, an extern's name or such a parameter, a call through another name
+  is the direct call too.
+- A call through a reference over a procedure that is not generic is not
+  rewritten: its arguments are values, so a prompt or a provider passed there
+  is `prompt_value_escape`. A role's wrapper is generic.
+- A bound argument whose type mentions a type parameter is
+  `proc_ref_binding_type_invalid`; the reference passed to a `ProcRef`
+  parameter is `proc_ref_signature_invalid`; one chosen by `if` is
+  `proc_ref_literal_required`.
+- Inside a `let-proc` local, a call through such a reference bound outside the
+  local with a provider bound (an extern's name or a `Provider` parameter) is
+  refused: open defect `let-proc-role-capture` below. A reference bound inside
+  the local, or one whose provider is an argument of the call, builds.
+- The compiler's names for bound operands and for fill parameters contain
+  `;`, which ends a token in source, so no authored name is spelled like one.
+
 Whether two `bind-proc` forms over one procedure are two specializations
 depends on how their bound values are identified:
 
@@ -1559,6 +1594,7 @@ that has no row yet; the ledger gives the smallest program of each finding.
 | `T9.4` | In one `let-proc`, a local with a declared signature and a capture, used in the arguments of the call that gives a sibling its signature | `proc_ref_binding_duplicate` | declare both signatures, or bind the first local's result with `let*` |
 | `T9.3`, `E7-local` | A `let-proc` written in the body of a `list/map-effect` without `:parallel` | `proc_ref_unknown` | write the `let-proc` around the map |
 | `let-proc-generic-capture` | A local that captures a `let*` name bound to a call of a generic procedure | `procedure_call_unknown`, naming the procedure the compiler generated for the call; in a serial map's body the same | a local that calls the generic procedure itself; a captured name bound to another value |
+| `let-proc-provider-capture`, `let-proc-role-capture` | A local that calls a reference bound outside it with a provider extern or a `Provider` parameter bound: over a procedure that is not generic, or over a generic one (a role) | over a procedure that is not generic `compiler_defect`; over a generic one `prompt_value_escape`, or `type_mismatch` with no prompt argument | for a role: bind it inside the local, or pass the provider as an argument of the call; otherwise call the procedure by name in the local |
 | `let-proc-effect-capture` | A local that captures a `let*` name bound to a call of a procedure that has effects, and calls a procedure that has effects | `compiler_defect` | a local whose own body has no effect |
 | `T9.15` | A local whose body is pure, called in the body of a pure `list/map` | `list_map_body_effect_forbidden` | a `defproc` with the same body |
 | `T9.11` | A `defun` called from a workflow, a procedure or a local with the wrong number of arguments (§14) | `compiler_defect` | - |
@@ -1837,12 +1873,52 @@ definition forms. Diagnostics: `macro_arity_error`, `macro_reserved_name`,
   template string (one line: a string literal does not span lines; write `\n`).
   Prompts form their own namespace and are exported and imported like other
   definitions.
-- A prompt is not a value, procedure or `ProcRef`. Its one use is a direct, fully
-  applied application as the `:prompt` of `provider-result` (agent turns
-  included). A bare prompt name or `(proc-ref p)` there refuses; an application
-  anywhere else is an unknown call; `proc-ref` of a prompt is an unknown
-  reference. Diagnostics: `prompt_partial_application_unsupported`,
-  `procedure_call_unknown`, `proc_ref_unknown`.
+- A fully applied prompt, `(name :slot value …)` with `name` a visible
+  `defprompt` declared `-> T`, is a value of type `Prompt[T]`. It is written in
+  two places: applied in place as the `:prompt` of `provider-result` (agent
+  turns included) or as a `request-input` question; and as the argument of a
+  `defproc` parameter of type `Prompt[T]`, written at the call or passed on
+  from such a parameter. Every other position refuses with
+  `prompt_value_escape`: a `let*` binding, a `bind-proc` argument, a record or
+  variant field, a list element, loop state, the value of `if`, `cond` or
+  `match`, a procedure result, a `defun` argument, a workflow input or result.
+  A type parameter is never instantiated to a prompt: `(keep (work …))` with
+  `keep :forall (T) ((x T)) -> T` refuses with the same code. A prompt is not a
+  procedure: a bare prompt name as `:prompt` is
+  `prompt_partial_application_unsupported`, and `(proc-ref p)` is
+  `proc_ref_unknown`.
+- The head. `(name :slot value …)` is a prompt application wherever it is
+  written, whatever else has that name, except that when `name` is also a
+  language form or an operator the form is that form or operator, and `(name)`
+  without fills outside `:prompt` is the application only when no binding,
+  procedure, function or `let-proc` local has that name. `(name)` of a prompt
+  that has slots is `prompt_slot_undischarged`.
+- `Prompt[T]` is the type of a `defproc` parameter and of nothing else: in a
+  record or union field, inside `List`, `Optional`, `Map` or `ProcRef`, in a
+  `defworkflow`, `defun` or `let-proc` signature, or as a result type it
+  refuses with `prompt_value_escape`. A type or type parameter the program
+  declares or imports under the name `Prompt` or `Provider` keeps its meaning.
+- Prompt and provider parameters. In a procedure with a `Prompt[T]` parameter
+  the parameter is given to `:prompt` or passed on to another such parameter.
+  A parameter of the built-in type `Provider` takes the name of a provider
+  extern or a `Provider` parameter passed on, and is given as the provider of
+  `provider-result` or passed on. In code the entry reaches, a provider bound
+  by `let*`, put in a field, chosen by `if` or returned, or a `String` in its
+  place, refuses with `prompt_value_escape`; in a list it is
+  `list_collection_contract_unsupported`, reached or not. Each call of such a procedure builds one procedure per
+  procedure, type arguments, prompt declaration (with its fill types) and
+  provider extern, in the called procedure's module. Its parameters are the
+  value parameters and one per fill, and its declared name carries the
+  prompt's qualified name and the extern's name, `ask<m::work@providers.a>`.
+  The name is part of the call's identity: renaming the prompt or passing
+  another extern moves the identities of its calls, while the prompt's text
+  and the model, effort and timeout arguments move none (they are in the
+  call's `policy` and `values` parts). A `:doc` fill is read at each attempt
+  of the call that uses the prompt, as for a prompt applied in place.
+  A phased call's `:prompt` and a `request-input` question take only an
+  application written in place; a prompt parameter there refuses
+  (`provider_phased_delivery_policy_invalid`, `prompt_value_escape`).
+  Calling a reference bound over such a procedure, the role idiom, is §7.8.
 - Slot kinds are closed: `:doc`, `:text`, `:value`, `:path`. A kind says how the
   fill is delivered, not what type it has: `:value` is not the type `Value` and
   converts nothing. Each slot name is declared once. Diagnostics:
@@ -3697,6 +3773,11 @@ A fragment-backed call applies one `defprompt` (§8.7.1):
   and then the structured-result block are appended last.
 - The rows that render the output positions are the rows that validate them
   (§8.7.2). The validated result, not the provider's prose, is the result.
+- In a procedure, `:prompt` may name a `Prompt[T]` parameter and the first
+  operand a `Provider` parameter (§8.7.1); the call is then the call written
+  in place in each specialization, with the same delivery. A `:prompt` that
+  names any other binding without `:inputs` and `:returns` is
+  `provider_result_prompt_invalid`.
 
 The former text of §22.6 to §22.8 is
 [preserved in the history file](../reports/documentation-history/workflow_lisp_frontend_specification-history.md#226-prompt-sections-former-text).
