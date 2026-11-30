@@ -51,6 +51,16 @@ class TypedExpr:
         hash=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True},
     )
+    # Tooling only (language-server hover): `(node, type, mark)` for each sub-expression typed through
+    # `typecheck_dispatch._typecheck`'s `recurse`, outside any macro expansion, in completion order;
+    # `mark` is the count of rows when the node's typecheck began.
+    expression_types: tuple[tuple[object, TypeRef | LoopControlTypeRef, int], ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+        hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 ValueEnvironment = Mapping[str, TypeRef]

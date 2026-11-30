@@ -575,6 +575,16 @@ local ok, failure = xpcall(function()
   vim.api.nvim_win_set_cursor(0, { 31, assert(line:find("plan-steps", 1, true)) - 1 })
   vim.cmd("redraw")
   if not vim.wait(60000, function() return compiled end, 20) then error("timed out waiting for the compile") end
+  -- `K` on the same name: the hover float's lines.
+  local function float()
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if vim.api.nvim_win_get_config(win).relative ~= "" then return win end
+    end
+  end
+  vim.cmd("normal K")
+  if not vim.wait(30000, function() return float() ~= nil end, 20) then error("timed out waiting for the hover") end
+  result.hover = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(float()), 0, -1, true)
+  vim.api.nvim_win_close(float(), true)
   vim.lsp.buf.definition()
   vim.wait(30000, function() return vim.api.nvim_win_get_cursor(0)[1] ~= 31 end, 20)
   result.cursor = vim.api.nvim_win_get_cursor(0)
@@ -591,7 +601,7 @@ vim.cmd(ok and "qa!" or "cquit 1")
 """
 
 
-def test_neovim_goes_to_the_definition_of_a_prompt_given_to_a_role(tmp_path: Path) -> None:
+def test_neovim_hovers_and_goes_to_the_definition_of_a_prompt_given_to_a_role(tmp_path: Path) -> None:
     nvim = shutil.which("nvim")
     assert nvim is not None, "the go-to-definition acceptance gate requires installed nvim"
     workspace = tmp_path / "workspace"
@@ -622,3 +632,5 @@ def test_neovim_goes_to_the_definition_of_a_prompt_given_to_a_role(tmp_path: Pat
     result = json.loads(result_path.read_text(encoding="utf-8"))
     assert "error" not in result, result["error"]
     assert (result["cursor"], result["line"].lstrip()[:22]) == ([20, 2], "(defprompt plan-steps ")
+    assert result["hover"][0] == "**prompt** `ask_roles::plan-steps` · `ask_roles.orc:20`"
+    assert "(defprompt plan-steps (:fills (task :text)) -> Plan" in result["hover"]

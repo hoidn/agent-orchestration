@@ -33,6 +33,7 @@ from .navigation import (
     build_navigation_index,
     completion_for_document,
     definition_at_lsp_position,
+    hover_at_lsp_position,
     prompt_tokens_for_document,
     symbols_for_document,
 )
@@ -51,6 +52,7 @@ from .state import (
     classify_completion_recovery,
     close_entry,
     current_diagnostic_contributions,
+    hover_reason,
     initialize_lsp_state,
     open_entry,
     save_observed_entry,
@@ -126,6 +128,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         self.driver: LspCompileDriver | None = None
         self.semantic_tokens_refresh_supported = False
         self._token_snapshots: dict[Path, object] = {}
+        # The index of the last snapshot navigation read, kept by identity: one entry.
+        self._navigation_cache: tuple[AcceptedCompileSnapshot, NavigationIndex] | None = None
         self._build_in_memory = build_in_memory
         self._defer_compiles = _defer_compiles
         self._compile_task: asyncio.Task[None] | None = None
@@ -416,6 +420,37 @@ class WorkflowLispLanguageServer(LanguageServer):
             accepted_text_by_path=dict(snapshot.accepted_text_by_path),
         )
 
+    def hover(self, params: types.HoverParams) -> types.Hover | None:
+        """Show the compiler's facts at an exact reference; without a current compile, say why."""
+
+        uri = params.text_document.uri
+        navigation = self._current_navigation(uri)
+        if navigation is None:
+            reason = hover_reason(self._require_driver().state, document_uri=uri)
+            return types.Hover(contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=reason))
+        snapshot, index = navigation
+        source_path = _file_uri_path(uri)
+        texts = dict(snapshot.accepted_text_by_path)
+        state = self._require_driver().state
+        found = hover_at_lsp_position(
+            index,
+            source_path=source_path,
+            line=params.position.line,
+            character=params.position.character,
+            accepted_text_by_path=texts,
+            roots=(state.builtin_stdlib_source_root, state.workspace_root),
+        )
+        if found is None:
+            return None
+        value, token = found
+        try:
+            token_range = _lsp_range(source_span_to_lsp_range(token, texts[source_path]))
+        except CoordinateTranslationError:
+            return None
+        return types.Hover(
+            contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=value), range=token_range
+        )
+
     def document_symbols(
         self,
         params: types.DocumentSymbolParams,
@@ -662,6 +697,9 @@ class WorkflowLispLanguageServer(LanguageServer):
             else:
                 self._emit_transition_effects(driver.drain())
             return None
+        cached = self._navigation_cache
+        if cached is not None and cached[0] is snapshot:
+            return cached
         compile_result = getattr(snapshot.build_value, "compile_result", None)
         try:
             index = build_navigation_index(
@@ -671,7 +709,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         except (TypeError, ValueError) as error:
             self.log_internal_error(error)
             return None
-        return snapshot, index
+        self._navigation_cache = (snapshot, index)
+        return self._navigation_cache
 
     def _drain_and_publish(
         self,
@@ -982,6 +1021,10 @@ def create_server(
     @server.feature(types.TEXT_DOCUMENT_DEFINITION)
     def definition(params: types.DefinitionParams) -> types.Location | None:
         return server.definition(params)
+
+    @server.feature(types.TEXT_DOCUMENT_HOVER)
+    def hover(params: types.HoverParams) -> types.Hover | None:
+        return server.hover(params)
 
     @server.feature(types.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
     def document_symbol(

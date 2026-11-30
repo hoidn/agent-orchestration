@@ -15,6 +15,8 @@ from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.providers.types import ProviderSessionMetadataMode
 from orchestrator.providers.usage import spent
 
+from .prompts import is_two_turn
+
 CAPPED_CLASSES = frozenset({"provider", "provider_phased", "agent_turn", "run_ref"})
 METERED_TRANSPORTS = frozenset({ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
                                 ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
@@ -73,9 +75,7 @@ def _unmeterable(node, executor, policy, template, table) -> tuple[str, str] | N
         template = registry.plain_call(node.get("provider"))
     if template is None:
         return TEMPLATE_UNMETERED, f"provider {node.get('provider')!r} has no template"
-    session = template.session_support
-    transport = session.metadata_mode if kind == "agent_turn" and session is not None else template.command_metadata_mode
-    if transport not in METERED_TRANSPORTS:
+    if _launch_transport(node, template) not in METERED_TRANSPORTS:
         return TEMPLATE_UNMETERED, f"template {template.name!r} reports no usage; {_bind_hint(template, registry)}"
     model = (policy or {}).get("model") or template.defaults.get("model")
     if not prices_model(table, model):
@@ -89,6 +89,15 @@ def _bind_hint(template, registry) -> str:
     known = registry is not None and registry.get(f"{builtin}_metered") is not None
     return (f"bind the built-in name `{builtin}`" if known
             else "bind the built-in name of a `claude*`, `codex*` or `agy` template")
+
+
+def _launch_transport(node, template) -> str | None:
+    """The transport a call launches with: its template's session commands' for an agent turn or a two-turn call,
+    else its plain command's."""
+    session = template.session_support
+    if session is not None and (node["class"] == "agent_turn" or is_two_turn(node)):
+        return session.metadata_mode
+    return template.command_metadata_mode
 
 
 def pending_attempts(snapshot) -> frozenset[str]:

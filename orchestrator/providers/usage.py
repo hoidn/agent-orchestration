@@ -273,6 +273,38 @@ def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: st
     return usage or {"status": "unknown", "reason": "no_usage_event"}
 
 
+# How the launches of one attempt (a two-turn call's resumed launches) merge, per codec: `sum` when a resumed
+# launch reports its own usage, `last` when it reports the session's total (docs/design/
+# provider_two_turn_contract_delivery.md, D6). Claude: `last`, since a resumed launch's `modelUsage` and
+# `total_cost_usd` are the session's totals (the plan's probe T-C, Claude Code 2.1.332). Codex: `last`, since a
+# resumed launch's `turn.completed.usage` is the thread's total (probe T-X2, codex-cli 0.172.0). agy: `sum`,
+# since the reader sums the launch's own steps (probe T-G).
+MERGE_RULES = {_CLAUDE: "last", _CODEX: "last", _AGY: "sum"}
+
+
+def merged_usage(usages: list[dict], rule: str) -> dict:
+    """One attempt's usage from its launches' usages, in launch order (`rule` is `sum` or `last`).
+
+    A single launch's usage is returned as it is. Otherwise: `unknown` (the first launch's) only when no launch
+    reported; else the rows of every reporting launch (`sum`) or of the last one (`last`), `complete` only when
+    every launch reported complete usage, and `reported_cost_usd` the chosen launches' sum when every launch
+    reported and each of them gives one.
+    """
+    reported = [usage for usage in usages if usage.get("status") == "reported"]
+    if len(usages) == 1 or not reported:
+        return usages[0]
+    chosen = reported if rule == "sum" else reported[-1:]
+    every = len(reported) == len(usages)
+    return _reported("+".join(dict.fromkeys(usage["source"] for usage in chosen)),
+                     [row for usage in chosen for row in usage["rows"]], _merged_cost(chosen, every),
+                     complete=every and all(usage["complete"] is True for usage in reported))
+
+
+def _merged_cost(chosen: list[dict], every: bool) -> float | None:
+    costs = [usage.get("reported_cost_usd") for usage in chosen]
+    return sum(costs) if every and all(type(cost) in (int, float) for cost in costs) else None
+
+
 def spent(run_root: Path, table: dict, *, in_flight: frozenset[str] = frozenset()) -> tuple[float, list[str]]:
     """The cap's figure for the run's provider attempts (`pricing.cap_cost`), and the attempts whose spend is unknown.
 

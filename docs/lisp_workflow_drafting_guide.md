@@ -1755,8 +1755,8 @@ may have been written outside the run's workspace.
   permission prompts (`claude_unrestricted_workspace`, the Codex templates) it can
   edit files outside the workspace.
 - Every call pays for the whole inherited context, and a spend cap is checked
-  before a call, not during it: use a `_metered` template under
-  `--max-cost-usd`, leave at least one long call of headroom, and prefer a short
+  before a call, not during it: use a built-in name or its `_metered` twin (not
+  `_plain`) under `--max-cost-usd`, leave at least one long call of headroom, and prefer a short
   or recently compacted session; a parallel map of forks pays per item.
 - An experiment arm uses these operands only when its plan declares the source
   sessions and how the arms get equal context.
@@ -2370,6 +2370,49 @@ session support is insufficient. Missing/malformed capability refuses before
 launch without composed fallback. Agent-valued calls, session/context capture,
 parallel phased workers, supervision/peer groups and confined phased providers
 remain excluded. Historical target-2.23 Q5 fixtures and results remain historical.
+
+### Two-Turn Contract Delivery
+
+To let a model work on the task without the result file's shape in view, and to have a result
+that fails validation corrected in the session that did the work, add `:delivery :two-turn`. Nothing
+else changes, in the source or in `providers.json`:
+
+```lisp
+(fable (provider-result providers.fable :model "claude-fable-5-2" :effort "high" :timeout-sec 2400
+         :delivery :two-turn
+         :prompt (critique :outline s.outline :paper paper :reading reading :rules rules
+                           :out out :round s.round :name "fable")))
+```
+
+The call runs two processes in one session (three if its first result fails validation), under one
+2400-second deadline: the task, then the output contract, then at most one correction quoting the
+validator's message. The template must have session support with a resume command
+(`claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `agy`, their `_metered` and `_plain`
+twins and the built-in `codex` templates), and the call is metered on any of them; any other is refused `provider_two_turn_unsupported` before the step
+starts. The [providers contract](../specs/providers.md#two-turn-contract-delivery) and the
+[design](design/provider_two_turn_contract_delivery.md) own the details.
+
+To write the keyword once per role, carry it in your own role procedure and bind each role with
+`bind-proc` ([Roles](#roles-bind-a-provider-once)); `std/ask` stays composed:
+
+```lisp
+(defproc ask2 :forall (T)
+    ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
+  (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
+```
+
+A run interrupted between the launches runs the whole call again on `resume`, task included, over
+files the task may already have edited. A capped parallel map can overshoot its cap by every item
+running at once, each making up to three launches. A task whose work depends on the result's shape
+should say what the result means, or stay composed.
+
+What ran against the real CLIs (2026-11-30, one probe run each; the
+[capability matrix](capability_status_matrix.md) row has the detail): `claude_unrestricted_workspace`
+(Claude Code `2.1.332`), `codex_unrestricted_workspace` (`codex-cli 0.172.0`) and `agy` (`agy
+1.5.20`) each ran the task and contract launches in one session and committed a word only the task
+launch was given. Not run live: the correction launch, a kill between launches, a parallel map, the
+`_metered` and built-in `codex` templates. A call's recorded usage is the whole call: Claude and Codex
+report a resumed launch's session totals, so their last launch is kept; agy's launches are summed.
 
 ## 8A. Bounded Live Provider Supervision
 

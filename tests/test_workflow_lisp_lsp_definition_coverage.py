@@ -105,7 +105,8 @@ class _Workspace:
                 capabilities={"workspace": {"semanticTokens": {"refreshSupport": True}}},
             )
         )
-        self.process.read_until(lambda item: item.get("id") == 1)
+        initialized, _ = self.process.read_until(lambda item: item.get("id") == 1)
+        self.capabilities = initialized["result"]["capabilities"]
         self.process.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
         self.session = _Session(self.process)
         self.opened: set[str] = set()
