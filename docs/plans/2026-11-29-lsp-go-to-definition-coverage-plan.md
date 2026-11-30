@@ -1,0 +1,120 @@
+# Language Server: Go-To-Definition Coverage
+
+Status: implementation plan, written 2026-11-29 for the owner's report "lsp
+go to definition doesnt work" (Neovim, `gd` = `vim.lsp.buf.definition`). No
+provider call.
+
+## What exists
+
+Go-to-definition reads one table, `NavigationIndex.definition_links`, built
+from the current successful compile of saved text (L5 in the
+[language-server design](../design/workflow_lisp_language_server.md#navigation-index)).
+It has four row kinds: a direct procedure or workflow call head, `(proc-ref
+name)`, and the head of a prompt application written in place in a
+`provider-result` of an unspecialized owner. Everything else answers `null`,
+measured on `workflows/examples/ask_roles.orc` through the owner's Neovim
+block and reproduced at index level on `main` (`1e17aa68`):
+
+| Kind | Why `null` |
+| --- | --- |
+| prompt passed to a role or wrapper, `request-input` question, `Prompt[T]` parameter use | out of L5's scope: those applications live only in specializations or outside `provider-result`, which L5 skips; the prompt token view (same index) already resolves every one of them |
+| type name (signature, `->`, `List[T]`, fields, `:returns`) | out of scope (design non-goal "type navigation"); the compiler keeps each written type as `(type_name, span)` and resolves it with the module's type environment |
+| local name (`let*` binding, parameter, map or `match` binder) | out of scope; the typed tree keeps binder names but not binder spans, and keeps each use as a `NameExpr` with its span |
+| `:only` name, module path in `import` | out of scope; the compiler keeps `ImportDirective(module_name, only, span)` and each module's export surface |
+| field (`plan.steps`), provider extern, standard operator (`list/take`), macro head | out of scope; a dotted access is one reader token, a provider extern is bound by `providers.json` (no source), operators have no source definition, macro heads lack canonical identity (L5) |
+| any name, buffer unsaved | the snapshot is not current, so every navigation request is `null` by design |
+
+Prompts written in place (`plan_review_execute.orc`, `:prompt (draft-plan
+…)`) and across modules (alias-qualified, canonical, `:only`) already answer.
+The three shapes that used to blank the index (`let-proc` local, macro-made
+application, application passed through a macro) are excluded, not raised.
+
+## What an author expects, and the design per kind
+
+Every new row is a `DefinitionLink`: an exact authored token joined by span
+to an original syntax identifier, checked against the compiler fact's own
+name, with a target taken from a compiler fact. No text is parsed or
+resolved by the server. New rows are lenient: a fact that does not join is
+skipped, a token with two different targets gets none, and a token L5
+already links keeps L5's row.
+
+1. **Prompts** (built): every prompt token the token view produces that is a
+   reference goes to its `defprompt` form. The target comes from the
+   `PromptApplicationExpr.prompt` the token was read from; at a call of a
+   prompt specialization, from the specialization's bound prompts, the head
+   resolved by the module's `PromptCatalog` and required to be one of them.
+   An extern prompt name (`prompts.review`) has no source definition; the
+   sensible target is the bound prompt file, which the server would have to
+   locate outside the compile's text. Not built (question 2).
+2. **Type names** (built): each compiler-kept `(type_name, span)` of a
+   procedure, workflow or prompt (parameters, `->` results, slot types),
+   of a record or union field, and of a typed expression (`:returns`,
+   `record`, `variant`), resolved by the module's own compiler type
+   environment (`linked_module_type_environment`). The token goes to the
+   record, union, enum or path definition, across modules, when the resolved
+   type holds exactly one such definition (`List[Change]` → `Change`;
+   `Map[A B]` with two → `null`, since `List[Change]` is one reader token
+   and the compiler keeps no offsets inside it). Variant names in `match`
+   patterns: not built (no compiler fact links an arm to its variant's span).
+3. **Local names** (built): a parameter of an authored procedure or
+   workflow (including `Prompt[T]`), and a binder of an original `let*`,
+   `list/map` or `list/map-effect` (lowered to a `let*` with the form's
+   span) or `match` arm. The binder is joined by the form's span to the
+   original list and its name; each use is a `NameExpr` that
+   `expression_traversal.map_expr` reports free in that binder's scope, so
+   shadowing is the compiler's own. A dotted `plan.steps` goes to `plan`.
+4. **Imports** (built): a module path in `(import M …)` goes to the top of
+   `M`'s file; a name in `:only (…)` to the exported procedure, workflow,
+   prompt or type definition, through the compiler's export surface.
+5. **Extras**: fields, provider externs, macro heads, standard operators:
+   not built (questions 3, 4). A role's head at a call site keeps going to
+   the procedure it wraps (`ask`): the call is a specialization of `ask`
+   and no compiler fact links it to the `let*` binding (question 1).
+
+**Unsaved buffers.** Answering from the last good compile when the cursor's
+line is unchanged would need a line diff to map the cursor back and each
+target forward. It cannot be proven never wrong: an edit on another line can
+add a shadowing binder, rename a definition or change an import, and the old
+compile would still answer with the old binding. Not built; the setup page
+says so in its first paragraph about navigation.
+
+## Order, footprint, tests
+
+Order by value over cost: prompts (reuses the token view, ~30 lines), types
+(~70), locals (~70), imports (~35), all in `orchestrator/lsp/navigation.py`;
+no compiler change. Tests first, failing first:
+`tests/test_workflow_lisp_lsp_definition_coverage.py` drives a real stdio
+server over the prompt-token fixture and a new two-module fixture
+`lsp_definition_coverage/` (types, locals with shadowing, imports), with
+literal `(file, line, column)` targets, and asserts that names next to the
+`let-proc` local and the two macro shapes still answer. The Neovim
+end-to-end test gains `gd` on a prompt passed to a role in a copy of
+`ask_roles.orc`. Regression: all `tests/test_workflow_lisp_lsp_*.py`
+(577 on `main`), semantic tokens unchanged.
+
+## What this makes harder
+
+The table is no longer only exact, fail-closed L5 rows: new rows are
+skipped when they do not join, so a compiler change that drops a span
+silently loses navigation rather than failing a test elsewhere; the literal
+targets in the new tests are the guard. Find-references (L6b) would be the
+reverse of a larger table. Sub-token navigation in `List[A B]` or
+`plan.steps` would need the reader or the type parser to keep offsets.
+
+## Owner questions (default taken)
+
+1. A role's head at a call site: to the `let*` binding (`definition`) and
+   the wrapped procedure (`declaration`)? Default: unchanged (the wrapped
+   procedure); separating them needs the compiler to keep the binding's span
+   on the call.
+2. An extern prompt name: to the bound prompt file? Default: not built.
+3. A field (`plan.steps`) to its `defrecord` field, a provider extern to
+   its `providers.json` entry? Default: not built.
+4. Navigation in an unsaved buffer from the last good compile? Default: no
+   (not provably right).
+
+## Ledger
+
+| Date | Entry |
+| --- | --- |
+| 2026-11-29 | Plan written after measuring `ask_roles.orc`, `plan_review_execute.orc` and the prompt-token fixture at index level on `main` at `1e17aa68`. |
