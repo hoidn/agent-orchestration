@@ -336,8 +336,9 @@ def _committed(run_root: Path) -> list[dict]:
 
 
 def _cause(stderr: str) -> str:
-    """The cause of a failed run: its last line that starts with a `[code]`, else its last non-empty line."""
-    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    """The cause of a failed run: its last line that starts with a `[code]`, else its last non-empty line other than
+    the run's closing `ended` line (specs/cli.md, terminal lines), which names the run, not the cause."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip() and not line.startswith("ended ")]
     return ([line for line in lines if line.startswith("[")] or lines or ["no output"])[-1]
 
 
