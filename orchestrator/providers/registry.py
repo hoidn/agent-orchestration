@@ -239,6 +239,29 @@ class ProviderRegistry:
                 },
             )
 
+        def unrestricted_codex_provider(name: str, defaults: Dict[str, str]) -> ProviderTemplate:
+            """The plain call, and session commands built from its own flags (two-turn design D2): fresh
+            `codex exec --json <flags>`, resume `codex exec resume ${SESSION_ID} - --json <flags>`, where `-` is the
+            prompt argument that reads stdin. Agent turns on them have not run against the real CLI."""
+            flags = ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--model", "${model}",
+                     "--config", "model_reasoning_effort=${reasoning_effort}"]
+            return ProviderTemplate(
+                name=name,
+                command=["codex", "exec", *flags],
+                defaults=defaults,
+                input_mode=InputMode.STDIN,
+                call_policy_bindings={
+                    "model": CallPolicyBinding(target_param="model"),
+                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
+                },
+                session_support=ProviderSessionSupport(
+                    metadata_mode=ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value,
+                    fresh_command=["codex", "exec", "--json", *flags],
+                    resume_command=["codex", "exec", "resume", "${SESSION_ID}", "-", "--json", *flags],
+                    turn_boundary_resume=False,
+                ),
+            )
+
         def agy_provider() -> ProviderTemplate:
             flags = ["--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions"]
             stream = ["--output-format", "stream-json"]
@@ -281,44 +304,9 @@ class ProviderRegistry:
                 interactive_session=True,
             ),
             "codex_gpt55": codex_provider("codex_gpt55", "gpt-5.5"),
-            "codex_unrestricted_workspace": ProviderTemplate(
-                name="codex_unrestricted_workspace",
-                command=[
-                    "codex",
-                    "exec",
-                    "--dangerously-bypass-approvals-and-sandbox",
-                    "--skip-git-repo-check",
-                    "--model",
-                    "${model}",
-                    "--config",
-                    "model_reasoning_effort=${reasoning_effort}",
-                ],
-                defaults={},
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
-                },
-            ),
-            "codex_gpt55_unrestricted_workspace": ProviderTemplate(
-                name="codex_gpt55_unrestricted_workspace",
-                command=[
-                    "codex",
-                    "exec",
-                    "--dangerously-bypass-approvals-and-sandbox",
-                    "--skip-git-repo-check",
-                    "--model",
-                    "${model}",
-                    "--config",
-                    "model_reasoning_effort=${reasoning_effort}",
-                ],
-                defaults={"model": "gpt-5.5", "reasoning_effort": "high"},
-                input_mode=InputMode.STDIN,
-                call_policy_bindings={
-                    "model": CallPolicyBinding(target_param="model"),
-                    "effort": CallPolicyBinding(target_param="reasoning_effort"),
-                },
-            ),
+            "codex_unrestricted_workspace": unrestricted_codex_provider("codex_unrestricted_workspace", {}),
+            "codex_gpt55_unrestricted_workspace": unrestricted_codex_provider(
+                "codex_gpt55_unrestricted_workspace", {"model": "gpt-5.5", "reasoning_effort": "high"}),
             "claude_unrestricted_workspace": ProviderTemplate(
                 name="claude_unrestricted_workspace",
                 command=[
