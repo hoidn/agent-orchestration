@@ -59,6 +59,30 @@ Every surface below is a read-only view; the run's memo is the only authority
   An agent turn has no continue command.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
+- **The browser terminal.** With `ttyd` and tmux installed,
+  `orchestrator dashboard --workspace "$(pwd)" --terminal` also starts
+  `ttyd` on loopback and prints, under its address, the terminal's address,
+  the user `orc` and a password that is new at every launch. Use it only on
+  a machine nobody else uses: other accounts can read the password in the
+  process list. The Chat tab of an ended call with a continue command then
+  has a link above the command; it opens a new browser tab, which asks for
+  the user and password once. If no session is open for the call, the
+  terminal shows the command, its directory and what it does (a new fork of
+  the conversation; for `agy`, the call's own conversation, appended to) and
+  starts it only after `y` and Enter. The conversation runs in a tmux session
+  on the server `orc-chat`, named on the tab. To leave, close the browser tab
+  or press Ctrl-b d: the session keeps running and the link opens it again.
+  Quitting the CLI ends the session, and the link then asks again before it
+  starts a new one. A CLI that exits with an error (or cannot be started:
+  status 127) keeps its last screen and the line `[exited with status N;
+  press Enter to close]`; the link reopens that screen and starts nothing,
+  and Enter ends the session. List the
+  sessions with `tmux -L orc-chat ls`, open one in your own terminal with
+  `tmux -L orc-chat attach -t =<name>`, end one with
+  `tmux -L orc-chat kill-session -t =<name>` and all with
+  `tmux -L orc-chat kill-server`; the dashboard prints
+  these when it stops on Ctrl-C, and its sessions outlive it. A link with a changed
+  value shows one refusal line, `orc-chat: refused: <code>`.
 
 From a stand-in run of a parallel map over two calls bound to the built-in
 names, `{"providers.claude": "claude_unrestricted_workspace", "providers.agy": "agy"}`

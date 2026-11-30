@@ -687,6 +687,11 @@ def create_parser() -> argparse.ArgumentParser:
         default=8765,
         help='Port to bind (default: 8765)'
     )
+    dashboard_parser.add_argument(
+        '--terminal',
+        action='store_true',
+        help='Also start ttyd on loopback: the Chat tab of an ended call links to its continued conversation'
+    )
 
     monitor_parser = subparsers.add_parser('monitor', help='Monitor workflow runs and send notifications')
     monitor_parser.add_argument(
@@ -827,6 +832,7 @@ def _main(args: Optional[list]) -> int:
             workspace=parsed_args.workspace,
             host=parsed_args.host,
             port=parsed_args.port,
+            terminal=parsed_args.terminal,
         )
     elif parsed_args.command == 'monitor':
         from orchestrator.cli.commands import monitor_workflows

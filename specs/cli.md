@@ -227,13 +227,18 @@ this locking rule does not retain workflow supervision or watchdog execution.
     - This controller-only authoring command proves the fixed packaged
       shim/interpreter bootstrap closure. It does not launch a provider and
       does not by itself make provider-phase isolation available.
-  - `orchestrate dashboard --workspace <root> [--workspace <root> ...] [--host 127.0.0.1] [--port <port>]`
+  - `orchestrate dashboard --workspace <root> [--workspace <root> ...] [--host 127.0.0.1] [--port <port>] [--terminal]`
     - Serves a local, read-only dashboard for explicit workspace roots.
     - The dashboard scans `<workspace>/.orchestrate/runs/*/` at request time and keys runs by `(resolved workspace root, run directory name)`. A directory with evaluated authority is rendered from its checked view (see the [readers](#evaluated-readers)); a directory with only a `state.json` entry is a retired run, listed with status `retired` and the `workflow_execution_profile_retired` line, its state never read; a run directory that resolves outside the workspace is listed as `unreadable`; other directories are not listed.
     - The default bind host is `127.0.0.1`; binding to another host is an explicit operator choice.
     - Every request must carry a `Host` header naming `127.0.0.1`, `localhost`, `[::1]` or the bound host, with the bound port (the port may be omitted only on port 80); any other or missing `Host` gets 421 before any route work, so a DNS-rebinding page cannot read the dashboard. With `--host 0.0.0.0` only the loopback names pass, so a LAN client gets 421; to serve a LAN, bind that interface's address.
     - Routes: `/runs`, `/runs/<workspace_id>/<run_dir>` (run page), `.../steps/<identity>` (effect page), `.../state` (derived-view preview) and `.../files/<workspace|run>/<path>` (route-scoped previews, `?raw=1` download). The summary, live-summary and tmux routes are removed and return 404. Every route below a retired run's page returns 404 with the refusal line.
-    - Dashboard routes must not execute `resume`, `report`, tmux, provider CLIs, shell commands, or child processes. Copyable commands are rendered as inert text only.
+    - Dashboard routes must not execute `resume`, `report`, tmux, provider CLIs, shell commands, or child processes. Copyable commands are rendered as inert text only; the one exception is the browser terminal's link on the Chat tab (below), a plain anchor to another program's port.
+    - Without `--terminal` the `dashboard` command starts no process either. With `--terminal` ([design](../docs/design/dashboard_chat.md#level-3-a-terminal-in-the-browser) X1 to X10) it starts one `ttyd` at startup, before it serves, and ends it when it exits; a request to the terminal's port, which is not a dashboard route, can start tmux and, after the operator's answer, the provider CLI command the Chat tab displays. The dashboard's own routes are unchanged: GET only, read-only, no script.
+      - It refuses with the reason on standard error and exit status 2, before it serves, when the address the dashboard bound is not a loopback address, when `ttyd` or `tmux` is not on `PATH` (the message names the missing one), or when `ttyd` has not started within 5 seconds (it counts as started when a GET of its base path answers 401 with `realm="ttyd"` and the process is alive).
+      - `ttyd` runs with `-d 1 -i lo -p <port> -b /<path> -c orc:<password> -O -a -W -t disableLeaveAlert=true -t disableReconnect=true -t titleFixed=<title>`, then the dashboard's interpreter with `-P -m orchestrator.dashboard.terminal` and the resolved workspace roots as one JSON list. The port is a free loopback port; the password (256 random bits, URL-safe base64) and the path (32 hexadecimal digits) are new at every launch. Its environment is the dashboard's without `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every variable whose name starts with `CLAUDE_CODE_`, with `PYTHONPATH` set to the parent directory of the dashboard's `orchestrator` package; its standard error is the dashboard's. It is started from the main thread with the parent-death signal, so it ends with the dashboard however the dashboard ends.
+      - At startup, under the dashboard's address, standard output carries once each: `Terminal listening on http://127.0.0.1:<port>/`, `Terminal user: orc`, `Terminal password: <password>`, and a sentence that every account on the machine can read the password and path in the process list. The path is printed nowhere: it is in the terminal links only. On a normal exit and on Ctrl-C the dashboard ends `ttyd` and prints the commands that list and end the sessions: `tmux -L orc-chat ls`, `tmux -L orc-chat kill-session -t =<name>`, `tmux -L orc-chat kill-server`. There is no signal handler.
+      - The terminal's wrapper, `python -P -m orchestrator.dashboard.terminal <roots> <workspace id> <run directory> <step digest>`, parses no options and takes exactly three request values, each matching `[A-Za-z0-9._-]{1,128}`, the digest 32 lowercase hexadecimal digits (the first 32 of the SHA-256 of the step identity); its input must be a terminal. It finds the run among the roots as the dashboard does, the row by its digest, and takes the row's command from the Chat tab's own function, only under the reason `call_ended`; the launch directory must resolve to a directory inside the workspace root. A refusal prints one line `orc-chat: refused: <code>` (`arguments`, `not_a_terminal`, `unknown_run`, `unknown_step`, `launch_directory`, `no_tmux` when `tmux` is not on `PATH`, the row's reason code, or `call_live` for a live call that accepts messages) and exits 2. When the tmux server `orc-chat` has no session of the row's name it discards pending input, prints the command, its directory and what it means, and reads one line: only `y` goes on (a declined question exits 1 and starts nothing). It resolves `tmux` to an absolute path on `PATH` before it enters the launch directory, so a `tmux` in that directory is never run; it enters the directory and refuses with `launch_directory` unless the directory it entered is the one it checked (one swapped for a symlink after the check is refused). It has removed its `PYTHONPATH`, and replaces itself with `tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH -u <variable> ... sh -c '"$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <command>`: the command's words are arguments of the fixed script, never joined into a string. A CLI that exits 0 ends its session; one that exits with another status (127 when it cannot be started) leaves its screen and `[exited with status N; press Enter to close]` until Enter, and the session then ends. The `-u` names are the result locator and a fixed list of the known variables of a Claude Code session (`CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and the known `CLAUDE_CODE_*` names). No tmux option is set. The session name is `orc-chat-` and 16 hexadecimal digits of the SHA-256 of a JSON array of the resolved workspace root, the run directory name, the step identity and the session id.
   - `orchestrator monitor --config <path> [--once] [--dry-run] [--dry-run-mark-sent] [--ledger <path>]`
     - Monitors explicit workspace roots from the config file and sends email notifications for completed, failed, crashed, or stalled workflow runs.
     - `--once` performs one scan and exits; without it, the monitor polls until interrupted.
@@ -305,6 +310,9 @@ orchestrator report --format md
 
 # Serve local dashboard for one or more explicit workspaces
 orchestrator dashboard --workspace "$(pwd)" --host 127.0.0.1 --port 8765
+
+# The same, with a browser terminal for an ended call's continued conversation (needs ttyd and tmux)
+orchestrator dashboard --workspace "$(pwd)" --terminal
 
 # Monitor configured workspaces once without sending email
 orchestrator monitor --config ~/.config/orchestrator/monitor.json --once --dry-run
@@ -789,7 +797,17 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   64 KiB of the attempt's `stdout.txt`, shown only when it is a canonical
   lowercase UUID (Claude, Codex) or matches `[A-Za-z0-9][A-Za-z0-9_-]*`
   (`agy`). No command carries a permission-bypass flag; an agent turn has
-  no continue command. The run page reads the
+  no continue command. Under `dashboard --terminal`, while its `ttyd` runs,
+  the commands group of a row with the reason `call_ended` starts with a link,
+  `http://127.0.0.1:<port>/<path>/?arg=<workspace id>&arg=<run directory>&arg=<step digest>`,
+  a plain anchor with `target="_blank"` and `rel="noopener noreferrer"`, then
+  one line that names the row's tmux session (its `data-session` attribute)
+  and says how to leave, then the command text and `agy`'s note unchanged;
+  the state line names both the link and the command. A run directory name
+  outside `[A-Za-z0-9._-]{1,128}` gets no link. When `ttyd` has ended the
+  row shows a line that the terminal has stopped (`data-terminal="stopped"`)
+  and no link. Every other row, every other page, and every page of a
+  dashboard started without `--terminal`, is unchanged, headers included. The run page reads the
   attempt files it shows and the `usage.json` files `report` reads and, for
   the Chat tab of the selected row, the first 64 KiB of an ended provider
   row's `stdout.txt` (for its session id only), a live phased row's
