@@ -621,8 +621,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   program) has no `call`. Both label a row by one function:
   `r[3] reviews/r4 — agy · gemini-4-carbon · high`, that is the map item and
   launch directory inside a parallel map, then the provider template, model
-  and effort, or the command name (the effect class when the row has
-  neither); a row without `call` is labelled by its identity. The canonical
+  and effort, or the command name; a row without `call`, or whose `call`
+  names neither a provider nor a command, is labelled by its identity. The canonical
   identity, which `invalidate` takes, is always shown with the label.
   Durations read `61 ms`, `45s`, `8m 32s` or `2h 5m`, and a row in flight
   shows its elapsed time so far. `report` markdown is specified in

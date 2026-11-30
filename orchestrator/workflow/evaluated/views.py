@@ -334,13 +334,14 @@ IN_FLIGHT = ("running", "settling", "suspended")
 
 
 def effect_label(row: Mapping[str, Any]) -> str:
-    """R2: `r[3] reviews/r4 — agy · gemini-4-carbon · high`; the identity when the row has no `call`."""
-    call = row.get("call")
-    if call is None:
+    """R2: `r[3] reviews/r4 — agy · gemini-4-carbon · high`; the identity when the row has no `call` or its
+    `call` names neither a provider nor a command (an agent turn, a run reference, a host-input request)."""
+    call = row.get("call") or {}
+    runs = call.get("provider") or call.get("command")
+    if runs is None:
         return row["identity"]
     policy = call.get("policy", {})
-    what = " · ".join([call.get("provider") or call.get("command") or row["effect_class"],
-                       *(str(policy[key]) for key in ("model", "effort") if key in policy)])
+    what = " · ".join([runs, *(str(policy[key]) for key in ("model", "effort") if key in policy)])
     where = " ".join(part for part in (map_item(row["identity"]), call.get("workspace")) if part)
     return f"{where} — {what}" if where else what
 

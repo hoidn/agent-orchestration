@@ -234,3 +234,14 @@ def test_the_effect_page_prints_the_identity_and_an_invalidate_command_that_work
     words = shlex.split(command)
     assert words[:3] == ["cd", str(root.resolve()), "&&"] and words[5:] == [run_root.name, identity(1)]
     assert _orchestrator(root, *words[4:]).returncode == 0
+
+
+def test_rows_without_a_provider_or_a_command_are_labelled_by_their_identities(tmp_path):
+    from tests.test_workflow_evaluated_cli import _run_cli as run_cli
+    from tests.test_workflow_evaluated_run_ref import _authority, _repeated_fixture
+    parent, source, refs = _repeated_fixture(tmp_path, child_target="2.40", structure="nested", forwarding=True)
+    assert run_cli(parent, str(source), "--run-ref-root", str(refs)).returncode == 0
+    authority, _snapshot = _authority(parent)
+    rows = [row for row in load_evaluated_view(authority.run_root, describe=True)["steps"].values()
+            if "call" in row and "provider" not in row["call"] and "command" not in row["call"]]
+    assert (len(rows), [effect_label(row) for row in rows]) == (2, [row["identity"] for row in rows])
