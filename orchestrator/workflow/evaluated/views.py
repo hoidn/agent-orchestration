@@ -206,7 +206,8 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     return view
 
 
-_POLICY = ("model", "effort", "timeout_sec")
+# The call policy a row carries: what its label names, and what decides whether it opens its input (dashboard_chat I1).
+_POLICY = ("model", "effort", "timeout_sec", "delivery", "fork_session", "continue_session")
 
 
 def _call(reached) -> dict[str, Any]:

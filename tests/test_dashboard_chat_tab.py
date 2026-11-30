@@ -330,6 +330,59 @@ def test_omp_or_unknown_template_of_a_live_call_has_no_open_input(live, template
     assert (reason, [command.argv[:2] for command in commands]) == ("no_open_input", [["tail", "-f"]])
 
 
+# A live call that never opens its input, even under `--chat`, shows `no_open_input`, not `run_without_chat`.
+
+CLAUDE_ITEM = "(provider-result providers.claude :prompt prompts.item :inputs (task r.dir)"
+SERIAL = "(provider-result providers.claude :prompt prompts.serial :inputs (task reports)"
+SOURCE_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def _live_reason(tmp_path, name: str, *, item: str = CLAUDE_ITEM, operand: str = "", bind=None,
+                 **kit_options) -> list[str]:
+    """The Chat tab's reasons for the live call `name` of a `--chat` run of the kit, the call `item` given
+    `operand` and the externs rebound by `bind`."""
+    kit = build_kit(tmp_path, **kit_options)
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(item, f"{item} {operand}"))
+    providers = json.loads((kit.ws / "providers.json").read_text())
+    (kit.ws / "providers.json").write_text(json.dumps({**providers, **(bind or {})}))
+    kit.plan({"serial": "converse", name: "block"})     # the serial call opens its input when it is a plain one
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        kit.wait_started(name, process=process)
+        (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+        return chat(_tab(kit.ws, run_root, _names(run_root)[name]))["reasons"]
+    finally:
+        kit.release(name)
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+
+
+@pytest.mark.parametrize("binding", ["metered", "plain"])
+def test_reason_of_an_explicit_metered_or_plain_claude_name_is_no_open_input(tmp_path, binding):
+    assert _live_reason(tmp_path, "item0", **{binding: True}) == ["no_open_input"]
+
+
+def test_reason_of_a_two_turn_call_is_no_open_input(tmp_path):
+    assert _live_reason(tmp_path, "item0", operand=":delivery :two-turn") == ["no_open_input"]
+
+
+def test_reason_of_a_fork_call_is_no_open_input(tmp_path, monkeypatch):
+    home = tmp_path / "claude-home"
+    source = home / "projects" / "-work-source" / f"{SOURCE_ID}.jsonl"
+    source.parent.mkdir(parents=True)
+    source.write_text(json.dumps({"type": "user", "sessionId": SOURCE_ID}) + "\n")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
+    assert _live_reason(tmp_path / "kit", "item0", operand=f':fork-session "{SOURCE_ID}"') == ["no_open_input"]
+
+
+def test_reason_of_a_continue_session_call_is_no_open_input(tmp_path):
+    """An `agy` append (the serial call, bound to `agy`: a parallel worker cannot reach one)."""
+    reasons = _live_reason(tmp_path, "serial", item=SERIAL, operand=':continue-session "conversation-1"',
+                           clis=("codex",), bind={"providers.claude": "agy"})
+    assert reasons == ["no_open_input"]
+
+
 # A5: level 1 changes no posture
 
 def _response(workspace: Path, target: str, method: str = "GET"):

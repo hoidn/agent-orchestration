@@ -764,12 +764,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   one reason, by its code, the first that applies: `not_a_provider_call` (a
   command, run reference, host request or agent allocation); `agent_turn`;
   for an ended row, `call_ended` when it has a continue command, else
-  `no_session_id`; for a live row, `phased`, then by its built-in template:
-  `no_open_input` (an OMP template, or one the registry does not know),
-  `prompt_in_argv` (the prompt travels as an argument), `cli_reads_prompt_once`
-  (Codex), `run_without_chat` (a Claude call with the prompt on standard
-  input whose attempt has no `messages/`) and `input_closed` (its
-  `messages/closed` exists). A live call that accepts messages has none. The
+  `no_session_id`; for a live row, `phased`, then by its built-in template and
+  call policy: `no_open_input` (an OMP template, one the registry does not know,
+  a `:fork-session`, `:continue-session` or `:delivery :two-turn` call, or a
+  Claude template that does not open its input under `--chat`, such as the
+  explicit `claude_unrestricted_workspace_metered` and `_plain` names; the last
+  is checked after the next two), `prompt_in_argv` (the prompt travels as an
+  argument), `cli_reads_prompt_once` (Codex), `run_without_chat` (a call that
+  opens its input under `--chat`, whose attempt has no `messages/`; its
+  sentence says to stop the run and `resume --chat`) and `input_closed` (its
+  `messages/closed` exists). A workflow template registered under a built-in's
+  name is judged as the built-in, since the row names only the binding. A live
+  call that accepts messages has none. The
   commands: for a live row whose readable stream exists, `tail -f <path>`
   with the path `report` prints; for a live phased row,
   `tmux -S /tmp/<namespace>/tmux.sock attach -r -t <namespace>:provider-interactive`,

@@ -135,7 +135,7 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     attempt = Path(payload["result_path"]).parent
     if kind == "provider_phased":
         return "phased", commands + _attach(workspace_root, run_root, attempt)
-    return _live_reason(payload.get("call", {}).get("provider"), Path(run_root) / attempt), commands
+    return _live_reason(payload.get("call", {}), Path(run_root) / attempt), commands
 
 
 def _follow(run_root: Path, payload: Mapping) -> list[CommandModel]:
@@ -157,20 +157,30 @@ def _template(name):
     return _builtins().get(name) if isinstance(name, str) else None
 
 
-def _live_reason(template_name, attempt: Path) -> Optional[str]:
+def _live_reason(call: Mapping, attempt: Path) -> Optional[str]:
     """A live plain call's reason, by its built-in template's CLI and input mode, whether the registry opens its input
-    under `--chat` (`ProviderRegistry.opens_input`, the CLI's input flags) and its attempt's `messages/`."""
-    template = _template(template_name)
+    under `--chat` (`ProviderRegistry.opens_input`), its call policy and its attempt's `messages/`. A call from a
+    session (`:fork-session`, `:continue-session`) or in two turns never opens its input (design dashboard_chat I1).
+    A workflow template registered under a built-in's name is judged as the built-in: the row does not say which."""
+    template = _template(call.get("provider"))
     cli = template.command[0] if template is not None else None
-    if cli not in INTERACTIVE_CONTINUE:
+    policy = call.get("policy", {})
+    if cli not in INTERACTIVE_CONTINUE or _from_session_or_two_turn(policy):
         return "no_open_input"
     if template.input_mode == InputMode.ARGV:
         return "prompt_in_argv"
-    if not _builtins().opens_input(template_name):
+    if cli == "codex":
         return "cli_reads_prompt_once"
+    if not _builtins().opens_input(call.get("provider")):
+        return "no_open_input"
     if not (attempt / "messages").is_dir():
         return "run_without_chat"
     return "input_closed" if (attempt / "messages" / "closed").exists() else None
+
+
+def _from_session_or_two_turn(policy: Mapping) -> bool:
+    return (policy.get("fork_session") is not None or policy.get("continue_session") is not None
+            or policy.get("delivery") == "two-turn")
 
 
 _STREAM_HEAD = 64 * 1024
