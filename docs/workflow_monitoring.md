@@ -30,8 +30,9 @@ Every surface below is a read-only view; the run's memo is the only authority
   `report` prints. A call of a built-in `claude*`, `codex*` or `agy`
   template (launched through its metered command by default), an agent turn
   and a `:delivery :two-turn` call write `activity.txt`: the assistant's text
-  and one line per tool call, `Tool started: <tool> — <summary>` (one line,
-  at most 120 characters), then `Tool completed: <tool>`, and one
+  and one line per tool call, `→ <tool> <summary>` (the summary at most 80
+  characters, ending in `…` when cut, with your home directory written `~`),
+  nothing more when the call succeeds, `✗ <tool> failed` when it fails, and one
   `Provider error: <message>` line when the CLI reports a failure only in its
   stream. For a plain, unmetered launch, bind `<name>_plain`
   (`{"providers.review": "claude_plain"}`): its plain-text `stdout.txt` is the
@@ -73,15 +74,13 @@ calls run:
 The second call's `activity.txt`, and the same lines on the console:
 
 ```text
-Tool started: write_file — /work/ws/note.txt
-Tool completed: write_file
-Tool started: run_command — cat note.txt
-Tool completed: run_command
+→ write_file /work/ws/note.txt
+→ run_command cat note.txt
 ```
 
 ```text
-r[1] | Tool started: write_file — /work/ws/note.txt
-r[1] | Tool completed: write_file
+r[1] | → write_file /work/ws/note.txt
+r[1] | → run_command cat note.txt
 ```
 
 When it has finished, the same step's details in `report` (the stand-in's

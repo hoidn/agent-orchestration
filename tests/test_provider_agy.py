@@ -60,10 +60,9 @@ def test_codec_binds_the_conversation_and_joins_the_reply_across_chunks():
     assert (metadata["result_subtype"], metadata["is_error"], metadata["event_count"]) == ("SUCCESS", False, 27)
 
 
-def test_codec_reports_each_tool_start_and_completion_once():
+def test_codec_reports_each_tool_start_once_and_nothing_on_completion():
     _, _, _, activity = _decode(_fixture("tools"))
-    assert activity == ["Tool started: write_file — /work/ws/note.txt", "Tool completed: write_file",
-                        "Tool started: run_command — cat note.txt", "Tool completed: run_command"]
+    assert activity == ["→ write_file /work/ws/note.txt", "→ run_command cat note.txt"]
 
 
 def test_codec_resume_matches_the_requested_conversation():

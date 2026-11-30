@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -30,32 +31,43 @@ _TOOL_ITEM_LABELS = {
 # case-insensitively, in this order), else the first string argument; one line, at most this many characters.
 _SUMMARY_KEYS = ("command", "commandline", "cmd", "file_path", "filepath", "path", "pattern", "query", "url",
                  "description")
-_SUMMARY_LIMIT = 120
+_SUMMARY_LIMIT = 80
+_ERROR_LIMIT = 120
 
 
 def tool_call_summary(arguments: Any) -> str:
     """One line naming what a tool call works on (the start of a command, a file path, a search pattern), with
-    newlines and control characters escaped as terminal display escapes them, cut to 120 characters; "" when
-    `arguments` is not a mapping or has no non-empty string value."""
+    newlines and control characters escaped as terminal display escapes them and the home directory written `~`,
+    cut to 80 characters ending in `…` when cut; "" when `arguments` is not a mapping or has no non-empty string
+    value."""
     if not isinstance(arguments, Mapping):
         return ""
     strings = {str(key).lower(): value for key, value in arguments.items() if isinstance(value, str) and value.strip()}
     chosen = next((strings[key] for key in _SUMMARY_KEYS if key in strings), next(iter(strings.values()), ""))
-    return terminal_safe_line(chosen)[:_SUMMARY_LIMIT]
+    summary = terminal_safe_line(chosen)
+    home = os.path.expanduser("~").rstrip("/")
+    if home:
+        summary = summary.replace(home, "~")
+    return summary if len(summary) <= _SUMMARY_LIMIT else summary[:_SUMMARY_LIMIT - 1] + "…"
 
 
 def tool_started_notice(label: str, arguments: Any) -> str:
-    """`Tool started: <label> — <summary>`, or without the summary when the call offers none."""
+    """`→ <label> <summary>`, or `→ <label>` when the call offers no summary."""
     summary = tool_call_summary(arguments)
-    return f"Tool started: {label}" + (f" — {summary}" if summary else "")
+    return f"→ {label}" + (f" {summary}" if summary else "")
+
+
+def tool_failed_notice(label: str) -> str:
+    """`✗ <label> failed`; a call that succeeds gets no notice."""
+    return f"✗ {label} failed"
 
 
 def provider_error_notice(message: Any) -> str | None:
-    """`Provider error: <message>` for a failure the transport reports, on one line and cut like a tool summary
+    """`Provider error: <message>` for a failure the transport reports, on one line and cut to 120 characters
     (design V3: the readable stream also carries a failure that may reach no other stream); None without a message."""
     if not isinstance(message, str) or not message.strip():
         return None
-    return "Provider error: " + terminal_safe_line(message)[:_SUMMARY_LIMIT]
+    return "Provider error: " + terminal_safe_line(message)[:_ERROR_LIMIT]
 
 
 def _codex_failure_notice(event: Mapping[str, Any]) -> str | None:
@@ -643,10 +655,8 @@ class CodexExecJsonlAccumulator:
         if (status in {"failed", "error"}) or (
             type(exit_code) is int and exit_code != 0
         ):
-            return f"Tool failed: {label}"
-        if status in {"success", "succeeded"} or type(exit_code) is int:
-            return f"Tool completed: {label}"
-        return f"Tool finished: {label}"
+            return tool_failed_notice(label)
+        return None
 
     def _failure_notice(self, event: Mapping[str, Any]) -> str | None:
         """The event's failure notice unless the same one was already shown: Codex may report one failure as an

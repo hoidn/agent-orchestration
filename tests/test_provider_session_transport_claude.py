@@ -91,7 +91,7 @@ def test_tool_only_turn_reports_tool_lifecycle_without_normalizing_payloads() ->
     metadata, error = acc.finalize(expected_session_id=None, require_terminal=True)
 
     assert error is None
-    assert activity == ["Tool started: Bash — PRIVATE COMMAND", "Tool completed: Bash"]   # no result body
+    assert activity == ["→ Bash PRIVATE COMMAND"]   # no result body, and no line for a success
     assert metadata["normalized_stdout"] == ""
 
 
@@ -181,12 +181,11 @@ def test_claude_callbacks_preserve_text_and_each_tool_order_in_one_event() -> No
     assert metadata["normalized_stdout"] == "beforebetweenafter"
     assert emissions == [
         ("text", "before"),
-        ("activity", "Tool started: Bash"),
+        ("activity", "→ Bash"),
         ("text", "between"),
-        ("activity", "Tool started: Read"),
+        ("activity", "→ Read"),
         ("text", "after"),
-        ("activity", "Tool completed: Bash"),
-        ("activity", "Tool failed: Read"),
+        ("activity", "✗ Read failed"),
     ]
 
 
@@ -209,7 +208,7 @@ def test_claude_malformed_error_flag_does_not_complete_or_consume_tool_use() -> 
 
     assert error is None
     assert metadata["normalized_stdout"] == ""
-    assert activity == ["Tool started: Bash", "Tool failed: Bash"]
+    assert activity == ["→ Bash", "✗ Bash failed"]
 
 
 def test_missing_result_event_is_an_error_not_a_session() -> None:
