@@ -368,18 +368,67 @@ def test_the_anchor_check_stops_without_an_entry_when_the_scoring_path_changes_d
     assert json.loads((tmp_path / anchors.FILE).read_text()) == kept
 
 
-def verified_kit(out, scoring_path):
-    """A kit directory of one T3 task (both forms) whose packages hash as listed, with stable anchors measured under
-    `scoring_path` (see `stable_anchors`)."""
+AUDITED = ["t.py::test_a", "t.py::test_b", "t.py::test_c"]  # test_b unfit
+STATEMENT = "Adding two numbers returns their sum, and subtracting returns their difference; keep the tests passing.\n"
+
+
+def audited_package(pkg):
+    """An audited check-withheld package (its fit checks test_a and test_c, one existing test) and its sound
+    fitness row."""
+    files = {"hidden_tests.txt": "t.py::test_a\nt.py::test_c\nt.py::test_old\n", "intent.txt": STATEMENT,
+             "seed/dev-check.json": json.dumps({"argv": ["python", "-m", "pytest", "t.py::test_a"]}),
+             "anchors/p-upstream.diff": "+    return a + b  # the sum of both operands\n"}
+    for relative, text in files.items():
+        (pkg / relative).parent.mkdir(parents=True, exist_ok=True)
+        (pkg / relative).write_text(text)
+    checks = [{"node": n, "fit": n != "t.py::test_b", "review": "agree"} for n in AUDITED]
+    return {"id": pkg.name, "checks": checks, "visible": "t.py::test_a", "existing": ["t.py::test_old"],
+            "statement_sha256": repos.sha256_file(pkg / "intent.txt"), "kept": True}
+
+
+def verified_kit(out, scoring_path, edit=None):
+    """A kit directory of one T3 task (both forms) whose packages hash as listed, the check-withheld one audited
+    (`edit(package, fitness row)` changes either first), with stable anchors measured under `scoring_path` (see
+    `stable_anchors`)."""
     rows = manifest_rows({"T3": 1}, smoke=False)
     for row in rows:
         for pid, key in ((row["id"], "package_sha256"), (row["withheld_id"], "withheld_sha256")):
             (out / "tasks" / pid).mkdir(parents=True)
             (out / "tasks" / pid / "f").write_text(pid)
+            if pid == row["withheld_id"]:
+                fitness = audited_package(out / "tasks" / pid)
+                (edit or (lambda *_: None))(out / "tasks" / pid, fitness)
+                (out / tiers.FITNESS).write_text(json.dumps(fitness) + "\n")
             row[key] = b.package_hash(out / "tasks" / pid)
     (out / "tasks.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     stable_anchors(out / "tasks.jsonl", scoring_path=scoring_path)
     return out
+
+
+@pytest.mark.parametrize("edit, why", [
+    (lambda pkg, row: (pkg / "hidden_tests.txt").write_text("t.py::test_a\nt.py::test_b\nt.py::test_c\nt.py::test_old\n"),
+     "hidden_tests.txt is not the row's fit nodes"),
+    (lambda pkg, row: row["checks"][2].update(fit=False, rule="F5"), "kept is True with 1 fit checks"),
+    (lambda pkg, row: row["checks"][2].pop("review"), "no reviewer agreement or ruling on t.py::test_c"),
+    (lambda pkg, row: (pkg / "intent.txt").write_text(STATEMENT + "More.\n"), "statement's sha256 differs"),
+])
+def test_verify_refuses_an_audited_package_that_disagrees_with_its_fitness_row(tmp_path, edit, why):
+    with pytest.raises(SystemExit, match=re.escape(why)):
+        tiers.verify(verified_kit(tmp_path, "current", edit))
+
+
+def test_verify_accepts_a_disputed_check_that_has_a_ruling(tmp_path):
+    def disputed(pkg, row):
+        row["checks"][0] |= {"review": "dispute: pins a name", "ruling": "kept: the name is the asked flag"}
+    assert tiers.verify(verified_kit(tmp_path, "current", disputed)) is None
+
+
+def test_verify_refuses_a_statement_that_names_a_test_function(tmp_path):
+    def naming(pkg, row):
+        (pkg / "intent.txt").write_text(STATEMENT + "Make test_old pass again.\n")
+        row["statement_sha256"] = repos.sha256_file(pkg / "intent.txt")
+    with pytest.raises(SystemExit, match=re.escape("statement names ['test_old']")):
+        tiers.verify(verified_kit(tmp_path, "current", naming))
 
 
 def test_verify_accepts_anchors_measured_under_the_current_scoring_path(tmp_path):
