@@ -1,0 +1,413 @@
+"""Hover through a real stdio server (plan 2026-11-29, language-server hover).
+
+Positions are 0-based LSP (line, UTF-16 character). An expected answer is the hover range
+`(start line, start character, end line, end character)` and the exact Markdown, or `None` for
+a `null` answer.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import shutil
+from types import SimpleNamespace
+
+from lsprotocol import types
+import pytest
+
+from orchestrator.lsp import compile_driver as lsp_compile_driver
+from orchestrator.lsp import server as server_module
+from orchestrator.lsp import state as lsp_state
+from orchestrator.lsp.server import WorkflowLispLanguageServer
+from tests.test_workflow_lisp_lsp_definition_coverage import COVERAGE_ROOT, _Workspace
+from tests.test_workflow_lisp_lsp_semantic_tokens import ROOT as PROMPT_ROOT
+
+
+HOVER_ROOT = PROMPT_ROOT.parent / "lsp_hover"
+ENTRY = "lsp_prompt_tokens/entry.orc"
+GD_ENTRY = "lsp_gd/entry.orc"
+
+ASK = (
+    "procedure (who: Provider, model: String, effort: String, timeout: Int, prompt: Prompt[T]) -> T "
+    "restriction: omitted; inferred effects: (); effect status: complete"
+)
+RELAY = (
+    "procedure (who: Provider, prompt: Prompt[T]) -> T "
+    "restriction: omitted; inferred effects: (); effect status: complete"
+)
+RELAY_ON = (
+    "procedure (who: Provider, asked: Prompt[T]) -> T "
+    "restriction: omitted; inferred effects: (); effect status: complete"
+)
+CONFIRM = (
+    "procedure (message: String) -> std/host::HostReply[Approval] "
+    "restriction: omitted; inferred effects: (host-input); effect status: complete"
+)
+NOTE_CALL = (
+    "this call -> lsp_prompt_tokens/lib::Note "
+    "restriction: omitted; inferred effects: (uses-provider(providers.review)); effect status: complete"
+)
+DESCRIBE = (
+    "procedure (note: Note) -> String "
+    "restriction: omitted; inferred effects: (); effect status: complete"
+)
+
+
+def _hover(head: str, *blocks: tuple[str, str]) -> str:
+    return "\n\n".join((head, *(f"```{info}\n{text}\n```" for info, text in blocks)))
+
+
+LOCAL_ASK = _hover(
+    "**prompt** `lsp_prompt_tokens/entry::local-ask` · `lsp_prompt_tokens/entry.orc:10`",
+    ("lisp", "(defprompt local-ask (:fills (message :text)) -> Note"),
+    ("text", "Answer {message}"),
+)
+SHARED = _hover(
+    "**prompt** `lsp_prompt_tokens/lib::shared` · `lsp_prompt_tokens/lib.orc:9`",
+    ("lisp", "(defprompt shared (:fills (message :text)) -> Note"),
+    ("text", "Review {message}"),
+)
+MESSAGE = _hover(
+    "**binding** `message` · `lsp_prompt_tokens/entry.orc:22`",
+    ("lisp", "(defworkflow exercise ((message String)) -> Note"),
+)
+NOTE = _hover("**record** `Note` · `lsp_prompt_tokens/lib.orc:7`", ("lisp", "(defrecord Note (text String))"))
+
+PROMPT_CASES = {
+    # prompt references, by where the prompt is written
+    "prompt-passed-to-role": ((ENTRY, 29, 28), ((29, 28, 29, 37), LOCAL_ASK)),
+    "prompt-passed-to-wrapper-from-other-module": ((ENTRY, 28, 47), ((28, 47, 28, 53), SHARED)),
+    "prompt-in-provider-result": ((ENTRY, 23, 64), ((23, 64, 23, 73), LOCAL_ASK)),
+    "prompt-after-non-ascii-text": ((ENTRY, 33, 73), ((33, 73, 33, 82), LOCAL_ASK)),
+    "request-input-question": (
+        (ENTRY, 19, 20),
+        (
+            (19, 20, 19, 27),
+            _hover(
+                "**prompt** `lsp_prompt_tokens/entry::approve` · `lsp_prompt_tokens/entry.orc:14`",
+                ("lisp", "(defprompt approve (:fills (message :text)) -> Approval"),
+                ("text", "Approve {message}?"),
+            ),
+        ),
+    ),
+    "prompt-without-fills": (
+        (ENTRY, 41, 43),
+        (
+            (41, 43, 41, 47),
+            _hover(
+                "**prompt** `lsp_prompt_tokens/entry::bare` · `lsp_prompt_tokens/entry.orc:47`",
+                ("lisp", "(defprompt bare (:fills) -> Note"),
+                ("text", "Say something."),
+            ),
+        ),
+    ),
+    # call heads: a role and wrappers show the procedure they were made from, then this call
+    "role-call-head": (
+        (ENTRY, 29, 18),
+        ((29, 18, 29, 26), _hover("**procedure** `std/ask::ask` · `std/ask.orc:6`", ("text", f"{ASK}\n{NOTE_CALL}"))),
+    ),
+    "wrapper-call-head": (
+        (ENTRY, 31, 21),
+        (
+            (31, 21, 31, 26),
+            _hover(
+                "**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`",
+                ("text", f"{RELAY}\n{NOTE_CALL}"),
+            ),
+        ),
+    ),
+    "wrapper-passing-its-prompt-on": (
+        (ENTRY, 28, 20),
+        (
+            (28, 20, 28, 28),
+            _hover(
+                "**procedure** `lsp_prompt_tokens/lib::relay-on` · `lsp_prompt_tokens/lib.orc:15`",
+                ("text", f"{RELAY_ON}\n{NOTE_CALL}"),
+            ),
+        ),
+    ),
+    "plain-call-head": (
+        (ENTRY, 43, 19),
+        (
+            (43, 19, 43, 26),
+            _hover("**procedure** `lsp_prompt_tokens/entry::confirm` · `lsp_prompt_tokens/entry.orc:19`", ("text", CONFIRM)),
+        ),
+    ),
+    "proc-ref-name": (
+        (ENTRY, 22, 42),
+        ((22, 42, 22, 45), _hover("**procedure** `std/ask::ask` · `std/ask.orc:6`", ("text", ASK))),
+    ),
+    "call-inside-a-generic-body": (
+        ("lsp_prompt_tokens/lib.orc", 15, 5),
+        (
+            (15, 5, 15, 10),
+            _hover("**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`", ("text", RELAY)),
+        ),
+    ),
+    # a definition's own name
+    "defproc-name": (
+        (ENTRY, 18, 11),
+        (
+            (18, 11, 18, 18),
+            _hover("**procedure** `lsp_prompt_tokens/entry::confirm` · `lsp_prompt_tokens/entry.orc:19`", ("text", CONFIRM)),
+        ),
+    ),
+    "defworkflow-name": (
+        (ENTRY, 21, 15),
+        (
+            (21, 15, 21, 23),
+            _hover(
+                "**workflow** `lsp_prompt_tokens/entry::exercise` · `lsp_prompt_tokens/entry.orc:22`",
+                ("text", "workflow (message: String) -> lsp_prompt_tokens/lib::Note"),
+            ),
+        ),
+    ),
+    # imports
+    "module-path": ((ENTRY, 4, 10), ((4, 10, 4, 31), "**module** `lsp_prompt_tokens/lib` · `lsp_prompt_tokens/lib.orc:1`")),
+    "stdlib-module-path": ((ENTRY, 5, 10), ((5, 10, 5, 17), "**module** `std/ask` · `std/ask.orc:1`")),
+    "only-procedure": (
+        (ENTRY, 4, 59),
+        (
+            (4, 59, 4, 64),
+            _hover("**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`", ("text", RELAY)),
+        ),
+    ),
+    "only-prompt": ((ENTRY, 4, 52), ((4, 52, 4, 58), SHARED)),
+    "only-type": ((ENTRY, 4, 47), ((4, 47, 4, 51), NOTE)),
+    # type names and local names
+    "prompt-result-type": ((ENTRY, 9, 51), ((9, 51, 9, 55), NOTE)),
+    "name-inside-a-role-call": ((ENTRY, 29, 47), ((29, 47, 29, 54), MESSAGE)),
+    "name-inside-a-generic-body": (
+        ("lsp_prompt_tokens/lib.orc", 12, 33),
+        (
+            (12, 33, 12, 39),
+            _hover(
+                "**binding** `prompt` · `lsp_prompt_tokens/lib.orc:12`",
+                ("lisp", "(defproc relay :forall (T) ((who Provider) (prompt Prompt[T])) -> T"),
+            ),
+        ),
+    ),
+    "name-inside-a-let-proc-local": (
+        (ENTRY, 37, 93),
+        (
+            (37, 93, 37, 94),
+            _hover("**binding** `k` · `lsp_prompt_tokens/entry.orc:37`", ("lisp", "(local (let-proc ((g ((k String)) -> Note")),
+        ),
+    ),
+    # answers nothing
+    "let-proc-local-call-head": ((ENTRY, 38, 21), None),
+    "macro-head": ((ENTRY, 39, 64), None),
+    "name-passed-to-a-macro": ((ENTRY, 39, 71), None),
+    "prompt-passed-to-a-macro": ((ENTRY, 40, 69), None),
+    "string-literal": ((ENTRY, 22, 77), None),
+    "extern-prompt-name": ((ENTRY, 34, 63), None),
+    "form-head": ((ENTRY, 22, 5), None),
+}
+
+COVERAGE_CASES = {
+    "shadowed-name-in-its-own-binding": (
+        (GD_ENTRY, 14, 37),
+        ((14, 37, 14, 42), _hover("**binding** `notes` · `lsp_gd/entry.orc:13`", ("lisp", "(let* ((notes plan.steps)"))),
+    ),
+    "shadowing-binding": (
+        (GD_ENTRY, 15, 28),
+        (
+            (15, 28, 15, 33),
+            _hover(
+                "**binding** `notes` · `lsp_gd/entry.orc:15`",
+                ("lisp", "(let* ((notes (list/map ((note notes)) (describe note))))"),
+            ),
+        ),
+    ),
+    "dotted-access-shows-its-root": (
+        (GD_ENTRY, 12, 18),
+        ((12, 18, 12, 28), _hover("**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String"))),
+    ),
+    "let-proc-parameter": (
+        (GD_ENTRY, 41, 40),
+        ((41, 40, 41, 41), _hover("**binding** `x` · `lsp_gd/entry.orc:42`", ("lisp", "(let-proc ((add ((x Int)) -> Int (+ x n)))"))),
+    ),
+    "union-type": (
+        (GD_ENTRY, 17, 34),
+        (
+            (17, 34, 17, 41),
+            _hover(
+                "**union** `Outcome` · `lsp_gd/types.orc:9`",
+                ("lisp", "(defunion Outcome\n  (DONE (note Note))\n  (FAILED (reason String)))"),
+            ),
+        ),
+    ),
+    "alias-qualified-enum": (
+        (GD_ENTRY, 7, 43),
+        ((7, 43, 7, 53), _hover("**enum** `Mood` · `lsp_gd/types.orc:8`", ("lisp", "(defenum Mood CALM ANGRY)"))),
+    ),
+    "call-head-into-other-module": (
+        (GD_ENTRY, 14, 46),
+        ((14, 46, 14, 54), _hover("**procedure** `lsp_gd/types::describe` · `lsp_gd/types.orc:13`", ("text", DESCRIBE))),
+    ),
+    "let-proc-capture": ((GD_ENTRY, 41, 42), None),
+    "let-proc-call-head": ((GD_ENTRY, 42, 7), None),
+    "builtin-type": ((GD_ENTRY, 11, 39), None),
+    "binding-name-itself": ((GD_ENTRY, 29, 18), None),
+}
+
+WIDE_LINES = "\n".join(("(defrecord Wide", *(f"  (f{index:02} String)" for index in range(1, 11)), "… (+4 lines)"))
+LIMIT_CASES = {
+    "definition-cut-at-twelve-lines": (
+        ("lsp_hover/entry.orc", 25, 38),
+        ((25, 38, 25, 42), f"**record** `Wide` · `lsp_hover/entry.orc:7`\n\n```lisp\n{WIDE_LINES}\n```"),
+    ),
+    "template-with-a-backtick-run": (
+        ("lsp_hover/entry.orc", 26, 47),
+        (
+            (26, 47, 26, 53),
+            "**prompt** `lsp_hover/entry::fenced` · `lsp_hover/entry.orc:23`\n\n"
+            "```lisp\n(defprompt fenced (:fills (task :text)) -> Wide\n```\n\n"
+            "````text\nAnswer in one block:\n```\n{task}\n```\n````",
+        ),
+    ),
+}
+
+
+class _HoverWorkspace(_Workspace):
+    def hover(self, document: str, line: int, character: int) -> dict[str, object] | None:
+        path = self.root / document
+        if document not in self.opened:
+            self.session.open_until_refresh(path)
+            self.opened.add(document)
+        return self.session.request(
+            "textDocument/hover",
+            {"textDocument": {"uri": path.as_uri()}, "position": {"line": line, "character": character}},
+        )["result"]
+
+
+def _answer(result: dict[str, object] | None) -> tuple[tuple[int, int, int, int], str] | None:
+    if result is None:
+        return None
+    assert result["contents"]["kind"] == "markdown"
+    start, end = result["range"]["start"], result["range"]["end"]
+    return (start["line"], start["character"], end["line"], end["character"]), result["contents"]["value"]
+
+
+def _workspace(root: Path, factory: pytest.TempPathFactory, **options: str) -> _HoverWorkspace:
+    return _HoverWorkspace(root, factory.mktemp("hover"), {"provider_externs_path": "providers.json", **options})
+
+
+@pytest.fixture(scope="module")
+def prompt_server(tmp_path_factory: pytest.TempPathFactory):
+    workspace = _workspace(PROMPT_ROOT, tmp_path_factory, prompt_externs_path="prompts.json")
+    yield workspace
+    workspace.close()
+
+
+@pytest.fixture(scope="module")
+def coverage_server(tmp_path_factory: pytest.TempPathFactory):
+    workspace = _workspace(COVERAGE_ROOT, tmp_path_factory)
+    yield workspace
+    workspace.close()
+
+
+@pytest.fixture(scope="module")
+def limits_server(tmp_path_factory: pytest.TempPathFactory):
+    workspace = _workspace(HOVER_ROOT, tmp_path_factory)
+    yield workspace
+    workspace.close()
+
+
+@pytest.mark.parametrize("case", PROMPT_CASES)
+def test_hover_on_prompts_calls_imports_and_locals(prompt_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = PROMPT_CASES[case]
+    assert _answer(prompt_server.hover(*cursor)) == expected
+
+
+@pytest.mark.parametrize("case", COVERAGE_CASES)
+def test_hover_on_types_and_shadowed_locals(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = COVERAGE_CASES[case]
+    assert _answer(coverage_server.hover(*cursor)) == expected
+
+
+@pytest.mark.parametrize("case", LIMIT_CASES)
+def test_hover_cuts_long_blocks_and_fences_backticks(limits_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = LIMIT_CASES[case]
+    assert _answer(limits_server.hover(*cursor)) == expected
+
+
+def test_hover_without_a_current_compile_says_why(tmp_path: Path) -> None:
+    workspace = _HoverWorkspace(
+        COVERAGE_ROOT, tmp_path, {"provider_externs_path": "providers.json"}
+    )
+    try:
+        broken = workspace.root / "lsp_gd" / "broken.orc"
+        broken_text = '(workflow-lisp\n  (defprompt ask (:fills (q :text)) -> String "x {q}")\n'
+        broken.write_text(broken_text, encoding="utf-8")
+        session = workspace.session
+        session.open(broken, broken_text)
+        workspace.opened.add("lsp_gd/broken.orc")
+        session.read_until(
+            lambda item: item.get("method") == "textDocument/publishDiagnostics"
+            and item["params"]["uri"] == broken.as_uri()
+        )
+        assert workspace.hover("lsp_gd/broken.orc", 1, 15) == {
+            "contents": {"kind": "markdown", "value": "No hover: the saved text does not compile; see the diagnostics."}
+        }
+
+        entry = workspace.root / GD_ENTRY
+        assert workspace.hover(GD_ENTRY, 14, 46) is not None
+        session.notify(
+            "textDocument/didChange",
+            {
+                "textDocument": {"uri": entry.as_uri(), "version": 2},
+                "contentChanges": [{"text": "\n" + entry.read_text(encoding="utf-8")}],
+            },
+        )
+        assert workspace.hover(GD_ENTRY, 15, 46) == {
+            "contents": {"kind": "markdown", "value": "No hover: unsaved changes. Save to compile and refresh it."}
+        }
+    finally:
+        workspace.close()
+
+
+def test_server_advertises_hover(tmp_path: Path) -> None:
+    workspace = _HoverWorkspace(COVERAGE_ROOT, tmp_path, {"provider_externs_path": "providers.json"})
+    try:
+        assert workspace.capabilities["hoverProvider"] is True
+    finally:
+        workspace.close()
+
+
+def test_hover_after_definition_reuses_the_index_of_the_same_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    shutil.copytree(COVERAGE_ROOT, root)
+    entry = root / GD_ENTRY
+    driver = lsp_compile_driver.initialize_compile_driver(
+        lsp_state.initialize_lsp_state(
+            root_uri=root.as_uri(),
+            initialization_options={"source_roots": (str(root),), "provider_externs_path": "providers.json"},
+        )
+    )
+    driver.apply_transition(
+        lsp_state.open_entry(
+            driver.state,
+            document_uri=entry.as_uri(),
+            editor_text=entry.read_text(encoding="utf-8"),
+            disk_snapshot=lsp_compile_driver.probe_disk_source(entry),
+        )
+    )
+    driver.drain()
+    server = WorkflowLispLanguageServer()
+    server.driver = driver
+    builds = SimpleNamespace(count=0)
+    build = server_module.build_navigation_index
+
+    def counting_build(*args: object, **kwargs: object) -> object:
+        builds.count += 1
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(server_module, "build_navigation_index", counting_build)
+    document = types.TextDocumentIdentifier(uri=entry.as_uri())
+    position = types.Position(line=14, character=46)
+    assert server.definition(types.DefinitionParams(text_document=document, position=position)) is not None
+    assert server.hover(types.HoverParams(text_document=document, position=position)) is not None
+    assert server.hover(types.HoverParams(text_document=document, position=position)) is not None
+    assert builds.count == 1
