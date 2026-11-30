@@ -94,7 +94,7 @@ def _result(value) -> str:
 
 def _field(value) -> str:
     if isinstance(value, str) and _PATH_LIKE.fullmatch(value):
-        return PurePosixPath(value).name
+        return PurePosixPath(value).name or value
     return _short(value, SHORT_VALUE // 2)
 
 
