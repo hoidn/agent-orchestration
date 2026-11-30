@@ -330,7 +330,7 @@ def test_tool_activity_reaches_observation_before_the_child_exits(
     class _SignalHandle(_RecordingHandle):
         def append_display(self, data: bytes) -> None:
             super().append_display(data)
-            if data.startswith(b"Tool started:"):
+            if data.startswith("→ ".encode()):
                 marker.write_text("seen", encoding="utf-8")
 
     script = (
@@ -360,9 +360,9 @@ def test_tool_activity_reaches_observation_before_the_child_exits(
 
     assert result.exit_code == 0
     assert exited.read_text(encoding="utf-8") == "before-exit"
-    started = "Tool started: command execution — PRIVATE COMMAND\n".encode()
+    started = "→ command execution PRIVATE COMMAND\n".encode()
     assert started in manager.handle.display_chunks[0]
-    assert b"Tool completed: command execution\n" in manager.handle.display_chunks[-1]
+    assert b"".join(manager.handle.display_chunks).count(b"command execution") == 1   # no line for the success
     assert b"PRIVATE RESULT" not in b"".join(manager.handle.display_chunks)
     assert started in stdout.getvalue()
     assert result.normalized_stdout == b""
@@ -400,9 +400,9 @@ def test_tool_activity_sinks_fail_independently(
 
     assert result.exit_code == 0
     if failed_sink == "console":
-        assert b"Tool started: command execution" in b"".join(manager.handle.display_chunks)
+        assert "→ command execution".encode() in b"".join(manager.handle.display_chunks)
     else:
-        assert b"Tool started: command execution" in stdout.getvalue()
+        assert "→ command execution".encode() in stdout.getvalue()
 
 
 def test_identity_mismatch_blocks_tool_activity_from_both_sinks(tmp_path: Path) -> None:
@@ -450,10 +450,10 @@ def test_claude_activity_is_single_line_bounded_and_terminal_safe(tmp_path: Path
 
     display = b"".join(manager.handle.display_chunks)
     assert result.exit_code == 0 and result.normalized_stdout == b""
-    assert b"\x1b" not in display and display.count(b"\n") == 2
+    assert b"\x1b" not in display and display.count(b"\n") == 1      # one line: a success prints none
     assert b"\\nINJECTED" in display and b"\\ud800" in display
-    assert len(max(display.splitlines(), key=len)) < 400       # name cut to 64, summary to 120, then escaped
-    assert "— PRIVATE ARGUMENT\n".encode() in display and b"PRIVATE RESULT" not in display
+    assert len(max(display.splitlines(), key=len)) < 400       # name cut to 64, summary to 80, then escaped
+    assert b" PRIVATE ARGUMENT\n" in display and b"PRIVATE RESULT" not in display
     assert display == stdout.getvalue()
 
 

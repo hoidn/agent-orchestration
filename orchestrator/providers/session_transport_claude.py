@@ -17,6 +17,7 @@ from .session_transport import (
     SessionIdentitySnapshot,
     _freeze_snapshot_error,
     provider_error_notice,
+    tool_failed_notice,
     tool_started_notice,
 )
 
@@ -241,9 +242,8 @@ class ClaudeStreamJsonAccumulator:
                 if "is_error" in block and not isinstance(is_error, bool):
                     continue
                 name = self._tool_uses.pop(tool_id, None)
-                if name is not None:
-                    status = "failed" if is_error is True else "completed"
-                    events.append(("activity", f"Tool {status}: {name}"))
+                if name is not None and is_error is True:
+                    events.append(("activity", tool_failed_notice(name)))
         if text and not any(kind == "text" for kind, _ in events):
             events.append(("text", text))
         return events

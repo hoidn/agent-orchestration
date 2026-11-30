@@ -23,6 +23,7 @@ from orchestrator.dashboard.server import DashboardApp
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.observation import ActivityStream
 from orchestrator.providers.registry import ProviderRegistry
+from orchestrator.providers.session_transport import _TOOL_ITEM_LABELS
 from orchestrator.providers.types import InputMode, LiveOutput, ProviderInvocation, ProviderSessionMetadataMode
 from tests.agent_session_shims import install_agent_shims
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
@@ -95,16 +96,18 @@ def _expected(cli: str) -> dict:
 
 
 def _facts(activity: str, expected: dict) -> dict:
-    """The readable stream's facts: one started notice per call, each on one line with a summary of at most 120
+    """The readable stream's facts: one started notice per call, each on one line with a summary of at most 80
     characters, the assistant text in order, each whole message (an agy reply is one, joined from its deltas)
     starting a line, and no result body."""
-    started = [line for line in activity.splitlines() if line.startswith("Tool started: ")]
-    summaries = [line.split(" — ", 1)[1] for line in started if " — " in line]
+    started = [line[2:] for line in activity.splitlines() if line.startswith("→ ")]
+    labels = [next((label for label in _TOOL_ITEM_LABELS.values() if line.startswith(label)), line.split(" ", 1)[0])
+              for line in started]     # a Codex label holds a space; the other CLIs' tool names do not
+    summaries = [line[len(label) + 1:] for line, label in zip(started, labels) if len(line) > len(label)]
     position, in_order = 0, True
     for text in expected["texts"]:
         found = activity.find(text, position)
         in_order, position = in_order and found >= 0, max(found, position)
-    return {"notices": len(started), "summarized": len(summaries), "longest": max(map(len, summaries), default=0) <= 120,
+    return {"notices": len(started), "summarized": len(summaries), "longest": max(map(len, summaries), default=0) <= 80,
             "texts in order": in_order,
             "messages start lines": all("\n" + text in "\n" + activity for text in expected["texts"]),
             "result bodies": [body for body in expected["results"] if body and body[:60] in activity]}
@@ -159,8 +162,8 @@ def test_two_parallel_items_write_separate_activity_files(tmp_path: Path, cleanu
     _finish(kit, start_cli(kit, *RUN), "item0", "item1")
     first, second = ((kit.attempt_dir(name) / "activity.txt").read_text(encoding="utf-8") for name in ("item0", "item1"))
 
-    assert ("Tool started: Bash" in first, "command execution" in first,
-            "command execution" in second, "Tool started: Bash" in second) == (True, False, True, False)
+    assert ("→ Bash" in first, "command execution" in first,
+            "command execution" in second, "→ Bash" in second) == (True, False, True, False)
 
 
 def test_a_map_item_s_decoded_text_and_notices_are_labelled_on_the_console(tmp_path: Path, cleanup) -> None:
@@ -168,7 +171,7 @@ def test_a_map_item_s_decoded_text_and_notices_are_labelled_on_the_console(tmp_p
     stdout = _finish(kit, process, "item0")
     shown = [line for line in stdout.splitlines() if "command execution" in line]
 
-    assert shown and all(line.startswith("r[0] | Tool ") for line in shown)
+    assert shown and all(line.startswith("r[0] | → ") for line in shown)
 
 
 @pytest.mark.parametrize("cli", sorted(FAILURES))
@@ -261,9 +264,9 @@ def test_agent_turns_write_their_readable_stream(tmp_path: Path, monkeypatch) ->
     assert _cli(tmp_path, "run", *agent_fixture(tmp_path)).returncode == 0
     activities = [path.read_text(encoding="utf-8") for path in _run_root(tmp_path).glob("effects/*/*/activity.txt")]
 
-    assert (len(activities), sorted(text for text in activities if "Tool " in text)) == (sum(map(len, PLAN.values())), [
-        "Tool started: Bash — PRIVATE SHIM COMMAND\nTool completed: Bash\nok",
-        "Tool started: command execution — PRIVATE SHIM COMMAND\nTool completed: command execution\ndone"])
+    assert (len(activities), sorted(text for text in activities if "→ " in text)) == (sum(map(len, PLAN.values())), [
+        "→ Bash PRIVATE SHIM COMMAND\nok",
+        "→ command execution PRIVATE SHIM COMMAND\ndone"])
 
 
 class _BrokenConsole:

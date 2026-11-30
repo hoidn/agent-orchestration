@@ -1295,10 +1295,9 @@ def test_codex_tool_activity_uses_item_kind_and_explicit_completion_status_only(
 
     assert error is None
     assert activity == [        # the call's summary, never its update or result body
-        "Tool started: command execution — PRIVATE COMMAND",
-        "Tool failed: command execution",
-        "Tool started: MCP tool — PRIVATE ARGUMENT",
-        "Tool finished: MCP tool",
+        "→ command execution PRIVATE COMMAND",
+        "✗ command execution failed",
+        "→ MCP tool PRIVATE ARGUMENT",       # finished without a status: no line
     ]
     assert metadata["normalized_stdout"] == ""
 
@@ -1352,7 +1351,7 @@ def test_codex_callbacks_keep_transport_order_within_one_chunk():
 
     assert emissions == [
         ("text", "before"),
-        ("activity", "Tool started: command execution"),
+        ("activity", "→ command execution"),
         ("text", "after"),
     ]
 
@@ -1382,12 +1381,11 @@ def test_codex_explicit_failure_status_and_malformed_completion_correlation():
     assert error is None
     assert metadata["normalized_stdout"] == ""
     assert activity == [
-        "Tool started: command execution",
-        "Tool completed: command execution",
-        "Tool started: web search",
-        "Tool failed: web search",
-        "Tool started: collaboration tool",
-        "Tool failed: collaboration tool",
+        "→ command execution",              # exit code 0: no line
+        "→ web search",
+        "✗ web search failed",
+        "→ collaboration tool",
+        "✗ collaboration tool failed",
     ]
 
 
@@ -1868,10 +1866,10 @@ def _omp_expectation(**overrides: Any) -> Any:
     return OmpTransportExpectation(**base)
 
 
-# The tool notice's one-line summary of the call (design V3): at most 120 characters, newlines and control
-# characters escaped, the first string argument under a known key, never the result.
+# The tool notice's one-line summary of the call (design V3): at most 80 characters, ending in `…` when cut,
+# newlines and control characters escaped, the first string argument under a known key, never the result.
 LONG_COMMAND = "set -e\n" + "echo " + "x" * 200 + "\a"
-LONG_SUMMARY = ("set -e\\necho " + "x" * 200)[:120]
+LONG_SUMMARY = ("set -e\\necho " + "x" * 200)[:79] + "…"
 SUMMARY_STREAMS = {
     "claude_stream_json_stdout": [
         {"type": "system", "subtype": "init", "session_id": "s-1"},
@@ -1902,11 +1900,19 @@ SUMMARY_TOOLS = {"claude_stream_json_stdout": "Bash", "codex_exec_jsonl_stdout":
 
 
 @pytest.mark.parametrize("mode", sorted(SUMMARY_STREAMS))
-def test_a_tool_notice_carries_a_one_line_summary_of_at_most_120_characters(mode: str) -> None:
+def test_a_successful_tool_call_prints_one_line_with_a_summary_of_at_most_80_characters(mode: str) -> None:
     activity: list[str] = []
     accumulator = _session_transport_module().create_session_transport_accumulator(
         mode, tool_activity_callback=activity.append)
     accumulator.feed(b"".join(json.dumps(event).encode() + b"\n" for event in SUMMARY_STREAMS[mode]))
     tool = SUMMARY_TOOLS[mode]
 
-    assert activity == [f"Tool started: {tool} — {LONG_SUMMARY}", f"Tool completed: {tool}"]
+    assert (activity, len(LONG_SUMMARY)) == ([f"→ {tool} {LONG_SUMMARY}"], 80)
+
+
+def test_a_tool_summary_writes_the_home_directory_as_tilde(monkeypatch) -> None:
+    monkeypatch.setenv("HOME", "/home/someone")
+    summary = _session_transport_module().tool_call_summary(
+        {"command": "git -C /home/someone/repo log && ls /home/someone/x.tex"})
+
+    assert summary == "git -C ~/repo log && ls ~/x.tex"

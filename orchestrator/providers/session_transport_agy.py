@@ -192,7 +192,7 @@ class AgyStreamJsonAccumulator:
             return []
         self._tool_states[index] = state
         if state == "DONE":
-            return [("activity", f"Tool completed: {name[:64]}")]
+            return []
         info = step.get("tool_info")
         return [("activity", tool_started_notice(name[:64], info.get("parameters") if isinstance(info, Mapping) else None))]
 
