@@ -567,3 +567,41 @@ def test_deliver_a_sender_skips_a_number_whose_outcome_already_exists(run_root):
     om.message_source(messages, lambda by, text: None)(sent.append, False)
     messages.close()
     assert (number, sent, _states(run_root)) == (2, ["hello"], [(2, "hello", "offered", None)])
+
+
+def test_deliver_decides_from_the_numbers_it_handled_not_from_outcome_files(run_root):
+    """O3: an `offer_failed` outcome that cannot be written leaves no outcome file; a second look offers nothing."""
+    directory = run_root / ATTEMPT / "messages"
+    _send(run_root)
+    (directory / "0001.outcome.json").mkdir()       # the outcome cannot be created
+    calls = []
+
+    def broken(text):
+        calls.append(text)
+        raise OSError("write failed")
+
+    messages = _messages(run_root)
+    source = om.message_source(messages, lambda by, text: None)
+    source(broken, False)
+    source(broken, False)
+    messages.close()
+    assert calls == ["hello"]
+
+
+def test_deliver_the_executor_s_last_look_on_an_early_exit_refuses_with_input_closed(tmp_path):
+    from tests.test_provider_open_input import _execute
+
+    kit, reasons = build_kit(tmp_path), []
+
+    def source(send, closing: bool) -> None:
+        if closing:
+            try:
+                send("too late")
+            except OpenInputRefused as refused:
+                reasons.append(refused.reason)
+
+    try:
+        execution, _ = _execute(kit, "converse_exit_early", messages=source, timeout=20)
+    finally:
+        kill_call_processes(kit)
+    assert (execution.exit_code, reasons) == (3, ["input_closed"])
