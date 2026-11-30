@@ -244,7 +244,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
   - Optional/post-MVP: `orchestrate run-step <step_name> --workflow <workflow.orc>`, `orchestrate watch <workflow.orc>`
 
 - Debugging and recovery flags
-  - `--debug`, `--stream-output`, `--progress` (post-MVP), `--trace` (post-MVP), `--dry-run`
+  - `--debug`, `--progress` (post-MVP), `--trace` (post-MVP), `--dry-run`; `--stream-output` is accepted and changes nothing (provider output streams by default; see [Evaluated execution](#evaluated-execution-target-235))
   - Historical flat observability flags (not read by evaluated execution): `--step-summaries`, `--summary-mode async|sync`, `--summary-provider <name>`, `--summary-timeout-sec <n>`, `--summary-max-input-chars <n>`, `--summary-profile basic|phase-performance`, `--live-agent-notes`, `--live-agent-note-provider <name>`, `--live-agent-note-interval-sec <n>`, `--live-agent-note-timeout-sec <n>`, `--live-agent-note-max-tail-chars <n>`
     - `--summary-profile phase-performance` enables advisory provider-step and phase-boundary summaries with performance judgments. It implies step summaries if `--step-summaries` was not otherwise provided.
     - `--live-agent-notes` enables advisory live notes from bounded tmux pane tails, using `claude_haiku_summary` by default. Provider-session transport may be used as a fallback when tmux pane capture is unavailable. It implies step summaries if `--step-summaries` was not otherwise provided.
@@ -1214,7 +1214,7 @@ behavior and any evidence that public execution legitimately wrote.
 ```bash
 # Debug and observability
 --debug                 # Enable debug logging
---stream-output         # Stream provider stdout/stderr live without full debug side effects
+--stream-output         # Accepted, hidden from help; no effect (provider output streams by default; --quiet stops it)
 --progress              # Show real-time progress (post-MVP)
 --trace                 # Include trace IDs in logs (post-MVP)
 --dry-run               # Validate without execution
