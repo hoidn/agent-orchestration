@@ -599,9 +599,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   was dispatched, advanced its native session or is of uncertain outcome
   refuses `invalidate_agent_session_advanced`. A pending agent attempt in the
   suffix always refuses (resume first, so it is reconciled or bootstrapped).
-  Any other pending attempt but a phased provider call's, started at or after
-  the chosen commit, which the range retires, refuses
-  `resume_attempt_process_alive` when a live process
+  Any other pending attempt started at or after the chosen commit, which the
+  range retires, refuses `resume_attempt_process_alive` when a live process
   carries its result locator, by the check of the resume preflight (step 10
   of "Resume preflight precedence"), naming the attempts and their process ids.
   Only attempts started at or after the chosen commit are affected; the

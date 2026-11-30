@@ -279,7 +279,9 @@ exit and is safe against process-id reuse (`run_process_alive`, used by `resume
 before `resume` dispatches a new attempt for an effect whose previous attempt did not end,
 it looks for a live process carrying that attempt's locator. If one exists, `resume`
 refuses, names the process ids, prints the command that stops them and writes nothing. It
-does not stop them itself. No new record file is needed.
+does not stop them itself. No new record file is needed. A pending phased provider attempt is
+ended by its own exact-attempt cleanup when `resume` reaches it, so `resume` does not refuse for
+it; `invalidate`, which runs no such cleanup, still refuses beside it.
 
 **P3. An interrupt is reported as an interrupt.** Ctrl-C ends the run with exit status
 130, no traceback, and one `resume` line, in a serial step and inside a parallel map
