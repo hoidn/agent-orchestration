@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from experiments.compare import sandbox, scan
-from experiments.compare.repos import dump
+from experiments.compare.repos import dump, sha256_file
 from experiments.seed_set import layout, rules, spend, study, units
 from tests.experiments.seed_set_offline_support import committed_runtime, write_frozen_criterion
 
@@ -298,3 +298,139 @@ def test_candidate_sessions_deny_the_web_tools():
     assert ({"WebFetch", "WebSearch"} <= set(sandbox.CLAUDE_SETTINGS["permissions"]["deny"]),
             {"WebFetch", "WebSearch"} & sandbox.CLAUDE_TOOLS) == (True, set())
 
+
+# --- the arm-probe readout (Task 12) -----------------------------------------------------------------------
+
+@pytest.fixture
+def p16(tmp_path, monkeypatch):
+    """A frozen study whose draw holds 16 probe tasks and 4 calibration-only tasks (t0 to t19 in rank order)."""
+    runtime = tmp_path / "runtime"
+    tasks = committed_runtime(runtime, rows(probe=16, calibration=4))
+    monkeypatch.setattr(rules, "loaded_elsewhere", lambda runtime: [])
+    criterion = tmp_path / "judge-calibration.json"
+    criterion.write_text(json.dumps({"judges": [H, S], "rubric": layout.RUBRIC}))
+    out = layout.Study(runtime, tmp_path / "work", tmp_path / "pools", tmp_path / "results", tasks, criterion,
+                       tmp_path / "state")
+    write_frozen_criterion(out)
+    rules.record_freeze(out)
+    return out
+
+
+def settled(s, task, arm, passed=True, **facts):
+    """A settled arm-probe run of `task` by `arm` whose hidden set passed or not; returns its records."""
+    k = len(list(s.work.glob("records/*/run-*")))
+    records = s.work / "records" / arm / f"run-{k}"
+    records.mkdir(parents=True)
+    dump(records / "record.json", {"scan": {"hits": [], "verdict": None}, "wall_clock_sec": 60.0})
+    hidden = {"passed": passed, "failing": [] if passed else ["tests/t.py::test_a"]}
+    dump(records / "study.json", {"tranche": PROBE, "task": f"t{task}-withheld", "arm": arm,
+                                  "model": S if arm == "direct_sonnet" else H, "calls": 1, "outcome": "completed",
+                                  "scan_hits": 0, "tokens": 1000, "hidden": hidden, **facts})
+    return records
+
+
+def probe_world(s, sonnet, haiku, pairs=16):
+    """Every probe slot settled: Sonnet passes on the first `sonnet` tasks and Haiku on the first `haiku`; the
+    tasks from `pairs` on have an incident in their Haiku run (no complete pair)."""
+    for t in range(16):
+        settled(s, t, "direct_sonnet", t < sonnet)
+        settled(s, t, "direct", t < haiku, **({"incident": "provider: x"} if t >= pairs else {}))
+
+
+def readout(s):
+    from experiments.seed_set import probing
+    return probing.arm_probe_readout(s)
+
+
+@pytest.mark.parametrize("pairs", [12, 16])
+def test_a_probe_passes_at_exactly_the_margin_and_writes_the_calibration_tasks(p16, pairs):
+    probe_world(p16, sonnet=5, haiku=2, pairs=pairs)
+    out = readout(p16)
+    chosen = json.loads((p16.results / layout.CHOSEN).read_text())["tasks"]
+    event = spend.latest(spend.rows(p16.ledger), "probe_readout")
+    assert (out["verdict"], out["pairs"], out["sonnet_passes"] - out["haiku_passes"], [t["id"] for t in chosen],
+            event["chosen_sha256"] == sha256_file(p16.results / layout.CHOSEN)) == (
+        "pass", pairs, 3, [f"t{k}-withheld" for k in range(20)], True)
+
+
+@pytest.mark.parametrize("pairs", [12, 16])
+def test_a_probe_one_below_the_margin_is_a_miss_and_a_stop(p16, pairs):
+    probe_world(p16, sonnet=5, haiku=3, pairs=pairs)
+    out = readout(p16)
+    assert (out["verdict"], spend.latest(spend.rows(p16.ledger), "stop") is not None,
+            (p16.results / layout.CHOSEN).exists()) == ("miss", True, False)
+
+
+def test_eleven_complete_pairs_are_incomplete_and_show_valid_run_counts_only(p16):
+    probe_world(p16, sonnet=8, haiku=1, pairs=11)
+    out = readout(p16)
+    shown = json.dumps(out)
+    assert (out["verdict"], out["valid_runs"], "passes" in shown, "passed" in shown,
+            spend.latest(spend.rows(p16.ledger), "stop") is not None) == (
+        "incomplete", {"direct": 11, "direct_sonnet": 16}, False, False, True)
+
+
+def test_a_sonnet_floor_of_two_passes_is_too_hard_for_both_arms(p16):
+    probe_world(p16, sonnet=2, haiku=0)
+    out = readout(p16)
+    assert (out["verdict"], "too hard for both arms" in spend.latest(spend.rows(p16.ledger), "stop")["reason"]) == (
+        "too_hard", True)
+
+
+@pytest.mark.parametrize("facts", [{"cut": {"text": "limit"}}, {"failure": {"code": "spend_cap_reached"}}])
+def test_a_cut_run_or_one_stopped_at_its_cost_bound_is_invalid_and_voids_its_pair(p16, facts):
+    for t in range(16):
+        settled(p16, t, "direct_sonnet", t < 6, **(facts if t == 0 else {}))
+        settled(p16, t, "direct", False)
+    out = readout(p16)
+    assert (out["pairs"], out["tasks"]["t0-withheld"]["direct_sonnet"]["valid"], out["sonnet_passes"]) == (15, False, 5)
+
+
+def test_a_hidden_node_past_its_bound_fails_that_node_and_the_run_stays_valid(p16, monkeypatch):
+    from experiments.seed_set import host
+    probe_world(p16, sonnet=6, haiku=0)
+    records = p16.work / "records" / "direct" / "run-1"  # t0's Haiku run, its hidden check not yet run
+    facts = json.loads((records / "study.json").read_text())
+    facts.pop("hidden")
+    dump(records / "study.json", facts | {"final_patch": str(records / "final.diff")})
+    monkeypatch.setattr(host, "hidden_check", lambda *a, **k: {"passed": False, "failing": ["slow node"]})
+    out = readout(p16)
+    assert (out["tasks"]["t0-withheld"]["direct"]["valid"], out["pairs"],
+            json.loads((records / "study.json").read_text())["hidden"]["failing"]) == (True, 16, ["slow node"])
+
+
+def test_an_unadjudicated_scan_hit_refuses_the_readout(p16):
+    probe_world(p16, sonnet=6, haiku=0)
+    records = p16.work / "records" / "direct_sonnet" / "run-0"
+    dump(records / "record.json", {"scan": {"hits": [{"pattern": "github.com", "file": "x", "line": 1,
+                                                      "text": "github.com"}], "verdict": None}})
+    with pytest.raises(SystemExit, match="scan hits and no verdict"):
+        readout(p16)
+    assert spend.latest(spend.rows(p16.ledger), PROBE) is None
+
+
+def test_a_slot_neither_settled_nor_named_incomplete_refuses_the_readout(p16):
+    from experiments.seed_set import probing
+    probe_world(p16, sonnet=6, haiku=0)
+    run = p16.work / "records" / "direct" / "run-1"  # t0's Haiku run
+    for path in [run / "study.json", run / "record.json"]:
+        path.unlink()
+    run.rmdir()
+    with pytest.raises(SystemExit, match="neither settled nor named"):
+        probing.arm_probe_readout(p16)
+    out = probing.arm_probe_readout(p16, incomplete=["t0-withheld/direct"], reason="the ceiling refused it")
+    assert (out["pairs"], out["incomplete_slots"]) == (15, ["t0-withheld/direct"])
+
+
+def test_a_second_readout_after_an_outcome_refuses(p16):
+    probe_world(p16, sonnet=5, haiku=2)
+    readout(p16)
+    with pytest.raises(SystemExit, match="final"):
+        readout(p16)
+
+
+def test_the_command_line_runs_the_arm_probe_readout(p16, monkeypatch, tmp_path):
+    probe_world(p16, sonnet=5, haiku=2)
+    monkeypatch.setattr(study, "study_of", lambda a: p16)  # the fixture's study, whatever the default paths
+    study.main(["arm-probe-readout"])
+    assert spend.latest(spend.rows(p16.ledger), PROBE)["verdict"] == "pass"

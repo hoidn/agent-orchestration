@@ -38,6 +38,9 @@ share, in the first study's words where they name its tranches.
 
 - `candidates --tranche arm_probe TASK` launches one probe task's Haiku and Sonnet `direct` runs together (no
   `--arm`); one command a task, in the draw's order (`layout.drawn`: the task list's `draw` field).
+- `arm-probe-readout [--incomplete TASK/ARM ... --reason R]` gives every settled probe run its hidden set, computes the
+  plan's section 3 figures and outcome once, and on a pass writes `results/calibration-tasks.json` from the draw;
+  any other outcome is a stop (`probing.arm_probe_readout`).
 - `stage-count` is the calibration's stage rule: it prints the counted calibration runs and those that cannot be
   rated, and exits 1 when they are 10% or more (`rules.stage_count`).
 

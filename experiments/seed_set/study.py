@@ -11,6 +11,13 @@
   study.py early-look                                     the early judge look on the first three chosen tasks
   study.py candidates --tranche T --arm ARM TASK ...      prepare, launch (two at a time), collect, scan, session
                                                           audit, visible check, metering; delete the agents' tree
+  study.py candidates --tranche arm_probe TASK            the arm probe: one task's Haiku and Sonnet direct runs
+                                                          together (study 2, section 3)
+  study.py arm-probe-readout [--incomplete T/ARM ... --reason R]   the arm probe's hidden checks, figures and
+                                                          outcome, once (`probing.arm_probe_readout`); a pass writes
+                                                          the calibration's tasks, anything else is a stop
+  study.py stage-count                                    the calibration's stage rule: counted calibration runs
+                                                          that cannot be rated; exit 1 when they are 10% or more
   study.py settle RECORDS ...                             settle runs whose runner was interrupted (not probe
                                                           runs: rerunning `probe` recovers those)
   study.py pool --tranche T --kind first|retest TASK ...  one blind pool per task: its usable runs and both anchors
@@ -1275,6 +1282,10 @@ def parser():
                         help="needed when other programs would supersede calibration runs (layout.superseded)")
     sub.add_parser("seed-readout").add_argument("--reason", help="needed once a seed_decision exists: why again")
     sub.add_parser("probe").add_argument("--rung", action="append", help="repeatable; default: the readout's next")
+    arm_probe = sub.add_parser("arm-probe-readout", help="the arm probe's outcome (study-2 plan, section 3), once")
+    arm_probe.add_argument("--incomplete", action="append", default=[], help="<task>/<arm>: a planned slot that will "
+                           "never start (a ceiling refusal); repeatable, with --reason")
+    arm_probe.add_argument("--reason", help="why the slots named --incomplete will never start")
     limit = sub.add_parser("resume-after-limit", help="reopen the starts a usage limit closed (coordinator ruling R2)")
     limit.add_argument("--reset", type=iso_time, required=True, help="the reset the vendor's answer named, ISO 8601 "
                        "with its zone (2026-11-14T08:00:00Z)")
@@ -1332,6 +1343,8 @@ def main(argv=None):
         "smoke-check": lambda: print(json.dumps(rules.smoke_check(study, a.tranche), indent=2)),
         "probe": lambda: probing.probe(study, a.rung),
         "probe-readout": lambda: print(json.dumps(probing.probe_readout(study), indent=2)),
+        "arm-probe-readout": lambda: print(json.dumps(probing.arm_probe_readout(study, a.incomplete, a.reason),
+                                                      indent=2)),
         "record-transcripts": lambda: print(json.dumps(probing.record_transcripts(study, a.fault == "yes", a.note,
                                                                                   a.runs))),
         "early-look": lambda: print(json.dumps(rules.early_look(study), indent=2)),

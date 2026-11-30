@@ -36,9 +36,11 @@ from fractions import Fraction
 from pathlib import Path
 
 from experiments.compare.repos import dump, load, sha256_file
-from experiments.seed_set import host, ladder, rules, spend, units
+from experiments.seed_set import host, ladder, rules, seeds, spend, units
 from experiments.seed_set import study as runner
-from experiments.seed_set.layout import CHOSEN, load_arms, study_runs, task_dir, task_rows
+from experiments.seed_set.layout import (
+    ARM_PROBE, CHOSEN, PLANNED, load_arms, study_runs, task_dir, task_rows, tranche_tasks,
+)
 
 
 RELAUNCHES, MIN_USABLE, RERUNS = 1, 3, 1  # coordinator rulings on review2 M2/M3 and R1
@@ -312,3 +314,132 @@ def record_transcripts(study, fault, note, runs):
     for reason in rules.stop_reasons(study):
         rules.stop(study, reason)
     return row
+
+
+# --- the second study's arm-separation probe (study-2 plan, section 3 and Task 12) -----------------------------
+
+MIN_PAIRS, MARGIN, FLOOR = 12, 3, 2  # complete pairs; Sonnet passes minus Haiku passes; Sonnet's floor (rulings R2, R3)
+
+
+def arm_runs(study):
+    """{(task, arm): (records, facts)} of the settled arm-probe runs (`calls` in their facts): one slot each."""
+    found = {}
+    for path in study_runs(study):
+        facts = load(path)
+        if facts["tranche"] == ARM_PROBE and "calls" in facts:
+            found[(facts["task"], facts["arm"])] = (path.parent, facts)
+    return found
+
+
+def require_slots(study, tasks, runs, incomplete, reason):
+    """Refuse while a planned slot is neither settled nor named by `incomplete` ("<task>/<arm>", with a `reason`), and
+    a named slot that started (a start the ledger holds: `settle` it instead)."""
+    started = {(row.get("task"), row.get("arm")) for row in spend.starts(spend.rows(study.ledger))
+               if row["tranche"] == ARM_PROBE}
+    if incomplete and not (reason or "").strip():
+        raise SystemExit("--incomplete needs --reason: why those slots will never start")
+    named = {tuple(slot.split("/", 1)) for slot in incomplete}
+    if wrong := sorted(f"{t}/{a}" for t, a in named & started):
+        raise SystemExit(f"slots named incomplete were started: {wrong}; settle them instead")
+    if left := [f"{t}/{a}" for t in tasks for a in PLANNED[ARM_PROBE] if (t, a) not in runs and (t, a) not in named]:
+        raise SystemExit(f"planned arm-probe slots are neither settled nor named by --incomplete: {left[:5]} "
+                         f"({len(left)})")
+
+
+def give_hidden(study, records, facts):
+    """The hidden set on a settled run's final patch behind the host guard (a run without one fails it); recorded."""
+    final = facts.get("final_patch")
+    facts["hidden"] = (host.hidden_check(task_dir(study, facts["task"]), Path(final), study.runtime, study.host_temp)
+                       if facts.get("outcome") == "completed" and final
+                       else {"passed": False, "failing": ["no completed final patch"]})
+    dump(records / "study.json", facts)
+
+
+def invalid(records, facts, settle):
+    """Why a settled arm-probe run is no valid observation (section 3, "A valid run"), or None. A hidden node past
+    its bound already failed that node; only the check's own backstop (`timed_out`) makes the run invalid. A run
+    stopped at its cost bound shows the runtime's `spend_cap` refusal or a settlement above its worst case."""
+    code = str((facts.get("failure") or {}).get("code"))
+    reasons = [("incident" in facts, f"incident: {facts.get('incident')}"), ("cut" in facts, "cut by a usage limit"),
+               ("spend_cap" in code or bool(settle.get("over_reserved")), "stopped at its cost bound"),
+               (not rules.scan_clean(records), "scan adjudicated contaminated"),
+               (bool((facts.get("hidden") or {}).get("timed_out")), "the hidden check ran past its backstop")]
+    return next((why for found, why in reasons if found), None)
+
+
+def run_row(records, facts, settled):
+    """One slot's figures: valid or why not, its hidden pass, a call-limit failure, duration, tokens, priced cost
+    (a cut run's placeholder cost apart)."""
+    if facts is None:
+        return {"valid": False, "why": "never started"}
+    settle = settled.get(str(records), {})
+    why = invalid(records, facts, settle)
+    usd = settle.get("usd")
+    return {"valid": why is None, "why": why, "passed": bool((facts.get("hidden") or {}).get("passed")),
+            "call_limit": (facts.get("failure") or {}).get("code") in seeds.CUT_CODES,
+            "wall_clock_sec": load(records / "record.json").get("wall_clock_sec"), "tokens": facts.get("tokens"),
+            "usd": None if "cut" in facts else usd, "cut_usd": usd if "cut" in facts else None}
+
+
+def arm_probe_result(rows):
+    """The outcome over the complete pairs, in section 3's frozen order: incomplete (valid-run counts only, no pass
+    counts), too hard for both arms (Sonnet passes at most `FLOOR` of its valid runs), pass (`S - H >= MARGIN`), miss."""
+    pairs = [task for task, row in rows.items() if all(slot["valid"] for slot in row.values())]
+    valid = {arm: sum(row[arm]["valid"] for row in rows.values()) for arm in PLANNED[ARM_PROBE]}
+    if len(pairs) < MIN_PAIRS:
+        shown = {task: {arm: {k: v for k, v in slot.items() if k != "passed"} for arm, slot in row.items()}
+                 for task, row in rows.items()}
+        return {"verdict": "incomplete", "pairs": len(pairs), "valid_runs": valid, "tasks": shown}
+    sonnet, haiku = (sum(rows[task][arm]["passed"] for task in pairs) for arm in ("direct_sonnet", "direct"))
+    floor = sum(row["direct_sonnet"]["passed"] for row in rows.values() if row["direct_sonnet"]["valid"]) <= FLOOR
+    verdict = "too_hard" if floor else "pass" if sonnet - haiku >= MARGIN else "miss"
+    return {"verdict": verdict, "pairs": len(pairs), "valid_runs": valid, "sonnet_passes": sonnet,
+            "haiku_passes": haiku, "tasks": rows}
+
+
+STOPS = {"incomplete": f"the arm probe is incomplete: fewer than {MIN_PAIRS} complete pairs",
+         "too_hard": f"the arm probe: tasks too hard for both arms (Sonnet passed at most {FLOOR} of its valid runs)",
+         "miss": f"the arm probe missed: Sonnet's passes over Haiku's below {MARGIN} on the complete pairs"}
+
+
+@runner.exclusive
+def arm_probe_readout(study, incomplete=(), reason=None):
+    """`arm-probe-readout` (study-2 plan, Task 12), once: refused after an `arm_probe` event, while a planned slot is
+    neither settled nor named by `incomplete` (`require_slots`) and while a run has a scan hit without a verdict.
+    Every settled run without a hidden result, not an incident and not cut, gets its hidden set (`give_hidden`);
+    then section 3's figures and outcome (`arm_probe_result`) go to `results/arm-probe-readout.json`. A pass writes
+    the calibration's tasks from the draw (`write_calibration_tasks`) and the `probe_readout` event with its sha256;
+    any other outcome records a `stop`. The `arm_probe` event, with the verdict, is recorded last."""
+    if spend.latest(spend.rows(study.ledger), ARM_PROBE):
+        raise SystemExit("the arm probe's outcome is recorded: its readout is final")
+    tasks, runs = tranche_tasks(study, ARM_PROBE), arm_runs(study)
+    require_slots(study, tasks, runs, list(incomplete), reason)
+    rules.refuse_unadjudicated([rules.adjudication_command(records) for records, _ in runs.values()],
+                               "arm-probe-readout")
+    for records, facts in runs.values():
+        if "hidden" not in facts and not ended(facts):
+            give_hidden(study, records, facts)
+    settled = spend.settled(spend.rows(study.ledger))
+    rows = {task: {arm: run_row(*runs.get((task, arm), (None, None)), settled) for arm in PLANNED[ARM_PROBE]}
+            for task in tasks}
+    out = arm_probe_result(rows) | {"incomplete_slots": list(incomplete), "reason": reason}
+    study.results.mkdir(parents=True, exist_ok=True)
+    dump(study.results / "arm-probe-readout.json", out)
+    if out["verdict"] == "pass":
+        write_calibration_tasks(study)
+    else:
+        rules.stop(study, STOPS[out["verdict"]])
+    spend.record(study.ledger, ARM_PROBE, verdict=out["verdict"], pairs=out["pairs"], valid_runs=out["valid_runs"],
+                 **{k: out[k] for k in ("sonnet_passes", "haiku_passes") if k in out})
+    return out
+
+
+def write_calibration_tasks(study):
+    """`results/calibration-tasks.json` from the draw (every probe and calibration row's check-withheld package, in
+    rank order, with its rung) and the `probe_readout` event naming its sha256, which the calibration's starts need."""
+    rows = sorted((row for row in task_rows(study) if row.get("draw") in ("probe", "calibration")),
+                  key=lambda row: row["rank"])
+    path = study.results / CHOSEN
+    dump(path, {"tasks": [{"id": row["withheld_id"], "rung": f"{row['tier']}w"} for row in rows]})
+    spend.record(study.ledger, "probe_readout", answer={ARM_PROBE: "pass"}, chosen_sha256=sha256_file(path),
+                 drawn=ladder.rung_counts([f"{row['tier']}w" for row in rows]))
