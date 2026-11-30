@@ -84,7 +84,8 @@ session of another account or another home is not found.
     :returns Review))
 ```
 
-Run with `providers.json` `{"providers.review": "claude_metered"}` (or `codex_metered`) and
+Run with `providers.json` `{"providers.review": "claude_unrestricted_workspace_metered"}` (or
+`codex_metered`; the template must be able to write the result file in the run's workspace) and
 `orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`. For agy the call
 names `:continue-session conversation` with `agy_metered` instead.
 
@@ -309,7 +310,9 @@ digest above.
   operand with such a template.
 
   When it is not wanted, use `claude_metered`. It passes no bypass flag, so its permission rules
-  come from the owner's Claude settings, and print mode denies an edit that needs approval. Codex
+  come from the owner's Claude settings, and print mode denies an edit that needs approval. That
+  includes the write of the call's own result file: probe P1 failed `provider_result_missing` under
+  this template, so it needs an allow rule for `Write` in the run's workspace. Codex
   has no built-in alternative: `codex exec fork` accepts no `-s/--sandbox`. A sandboxed Codex fork
   would need a workflow template passing the sandbox through `-c`, which is not verified. It inherits the source conversation, and on Claude
   possibly its recorded system prompt (D2), so instructions from the owner's session can pull
