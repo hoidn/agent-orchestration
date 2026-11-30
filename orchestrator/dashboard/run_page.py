@@ -1,60 +1,54 @@
-"""Run page HTML, one function per section.
+"""Run page HTML (design D2 to D4), one function per section.
 
-Input is a `DashboardRunDetail` from `RunProjector.project_detail` and the `CommandSet` from
-`CommandBuilder`. A retired run's page holds the summary and its refusal line only. Every value shown is
-escaped; every file link is a `FileReferenceResolver` reference rendered through `file_href`.
+Input is a `DashboardRunDetail` from `RunProjector.project_detail` and the `CommandSet` from `CommandBuilder`, plus
+the selection the query names (`step`, an identity, and `tab`). The page is a summary bar, the steps column (one
+card per parallel map, one row per other effect, the next effect when the view knows it, the commands) and the
+selected step's panel with four tabs; a running or settling run's page reloads every 5 seconds. A retired run's page
+holds the summary and its refusal line only. Every value shown is escaped; every file link is a
+`FileReferenceResolver` reference rendered through `file_href`; the panel reads the selected row's linked attempt
+files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files, nothing else.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
 from typing import Mapping, Optional
 from urllib.parse import quote
 
-from orchestrator.dashboard.effect_html import effect_timing, failed_effects_section, step_href
-from orchestrator.dashboard.file_pages import e, file_href, json_html
+from orchestrator.dashboard.effect_html import step_href
+from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
+from orchestrator.dashboard.preview import PreviewRenderer
 from orchestrator.workflow.evaluated.attempts import map_group
-from orchestrator.workflow.evaluated.views import map_groups, map_summary
+from orchestrator.workflow.evaluated.views import duration_text, map_groups, map_summary, report_snapshot
+
+LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
+TABS = ("activity", "prompt", "result", "errors")
+STREAM_LINES = 60
+OPEN_GROUP_LIMIT = 8
+_ICONS = {"completed": "✓", "running": "◔", "settling": "◔", "suspended": "◷", "failed": "✕", "invalidated": "⊘",
+          "waiting": "○"}
 
 
-def run_page(detail, commands, *, refresh: Optional[int] = None) -> str:
+def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab: Optional[str] = None) -> str:
     row = detail.row
-    lines = [
-        "<!doctype html>",
-        "<html><head><meta charset=\"utf-8\"><title>Run Detail</title>",
-    ]
-    if refresh is not None:
-        lines.append(f"<meta http-equiv=\"refresh\" content=\"{refresh}\">")
-    lines.extend([
-        "<style>body{font-family:sans-serif;margin:2rem}section{margin-block:1.5rem}pre{background:#f5f5f5;padding:.75rem;overflow:auto}li{margin:.25rem 0}</style>",
-        "</head><body><main>",
-        f"<h1>Run {e(row.run_dir_id)}</h1>",
-        "<section><h2>Summary</h2>",
-        "<dl>",
-        f"<dt>Workspace</dt><dd>{e(str(row.workspace_root))}</dd>",
-        f"<dt>State run id</dt><dd>{e(row.state_run_id or '')}</dd>",
-        f"<dt>Workflow</dt><dd>{e(row.workflow_file or '')}</dd>",
-        f"<dt>Status</dt><dd>{e(row.display_status)}</dd>",
-        "</dl>",
-        "</section>",
-    ])
+    crumbs = (workflow_name(row),)
+    lines = _summary(detail, now)
     if row.display_status == "retired":
-        lines.extend([f"<p>{e(row.failure_summary)}</p>", "</main></body></html>"])
-        return "\n".join(lines)
+        return page(f"{workflow_name(row)} run", [*lines, f"<p>{e(row.failure_summary)}</p>"], crumbs=crumbs)
     pending_host_input = detail.state.get("pending_host_input") if isinstance(detail.state, Mapping) else None
     if isinstance(pending_host_input, Mapping):
         lines.extend(_pending_host_input_section(row, pending_host_input))
     lines.extend(warnings_section(list(detail.warnings) + list(commands.warnings)))
-    lines.extend(_commands_section(commands))
+    selected = _selected(detail, step)
+    tab = tab if tab in TABS else "activity"
+    lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab),
+                  *_panel(detail, selected, tab), "</div>"])
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
         lines.extend(_programs_section(detail.state["programs"]))
-    if detail.cursor is not None:
-        lines.extend(_cursor_section(row, detail.cursor, detail.steps))
-    lines.extend(failed_effects_section(row, detail.steps))
-    lines.extend(_timeline_section(row, detail.steps))
     lines.extend(_values_section(detail))
-    lines.extend(["</main></body></html>"])
-    return "\n".join(lines)
+    return page(f"{workflow_name(row)} run", lines, crumbs=crumbs, refresh=row.display_status in LIVE)
 
 
 def file_links(row, file_refs) -> list[str]:
@@ -70,9 +64,198 @@ def file_links(row, file_refs) -> list[str]:
     return lines
 
 
+def warnings_section(warnings: list[str]) -> list[str]:
+    if not warnings:
+        return []
+    return ['<section class="card box"><h2>Warnings</h2><ul>', *(f"<li>{e(warning)}</li>" for warning in warnings),
+            "</ul></section>"]
+
+
+def _summary(detail, now: datetime) -> list[str]:
+    """D2: status, workflow, workspace (its root as the title), run id, start, elapsed, steps done, usage."""
+    row = detail.row
+    meta = [f'<span title="{e(row.workspace_root)}">{e(row.workspace_label)}</span>', f"run <code>{e(row.run_dir_id)}</code>"]
+    if started := start_time(row.started_at, now):
+        meta.append(f'started <time datetime="{e(row.started_at)}" title="{e(row.started_at)}">{e(started)}</time>')
+    done = sum(step.status == "completed" for step in detail.steps)
+    figures = [("Elapsed", "" if row.elapsed_seconds is None else duration_text(row.elapsed_seconds)),
+               ("Steps", f"{done} of {len(detail.steps)} done"), ("Usage", _usage(detail))]
+    return ['<section class="summary" aria-label="Run summary">',
+            f'<div><div class="title">{chip(row.display_status)}<h1>{e(workflow_name(row))}</h1></div>',
+            f'<p class="meta">{" · ".join(meta)}</p></div>',
+            "<dl>" + "".join(f"<div><dt>{e(term)}</dt><dd>{e(value)}</dd></div>" for term, value in figures) + "</dl>",
+            "</section>"]
+
+
+def _usage(detail) -> str:
+    """The run's tokens and cost as `report` sums them (`report_snapshot`); `unknown` when no attempt reported."""
+    if not isinstance(detail.state, Mapping):
+        return "unknown"
+    usage = report_snapshot(detail.state, detail.row.run_root)["run"].get("usage")
+    if usage is None:
+        return "no provider calls"
+    if usage["tokens"] is None:
+        return "unknown"
+    bound = "≥ " if usage["partial"] else ""
+    cost = "cost unknown" if usage["cost_usd"] is None else f"USD {usage['cost_usd']:.4g}"
+    return f"{bound}{sum(usage['tokens'].values()):,} tokens · {cost}"
+
+
+def _selected(detail, ref: Optional[str]):
+    """The row `ref` names; else the first in flight, the last failed, the last row; None for a run without rows."""
+    by_ref = {step.ref: step for step in detail.steps}
+    if ref in by_ref:
+        return by_ref[ref]
+    nodes = detail.cursor.nodes if detail.cursor is not None else []
+    flying = [by_ref[node.step_id] for node in nodes if node.kind == "in_flight" and node.step_id in by_ref]
+    failed = [step for step in detail.steps if step.status == "failed"]
+    return (flying or failed[-1:] or detail.steps[-1:] or [None])[0]
+
+
+def _select_href(row, ref: str, tab: str) -> str:
+    return e(f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}?step={quote(ref, safe='')}&tab={tab}")
+
+
+def _steps_section(detail, commands, selected, tab: str) -> list[str]:
+    """One row per effect; the rows of one parallel map fold into one `<details>` card headed by its counts, open up
+    to `OPEN_GROUP_LIMIT` items (R4); then the next effect when it has no row, then the commands."""
+    row = detail.row
+    lines = ['<section class="steps" aria-label="Steps">', "<h2>Steps</h2>"]
+    groups = map_groups(detail.steps, lambda step: step.ref)
+    shown = set()
+    for step in detail.steps:
+        group = map_group(step.ref)
+        if group is None:
+            lines.append(_step_row(row, step, selected, tab, card=True))
+        elif group not in shown:
+            shown.add(group)
+            members = groups[group]
+            opened = " open" if len(members) <= OPEN_GROUP_LIMIT else ""
+            summary = map_summary(group, [member.status for member in members])
+            lines.append(f'<details class="card"{opened}><summary>{e(summary)}</summary>')
+            lines.extend(_step_row(row, member, selected, tab) for member in members)
+            lines.append("</details>")
+    lines.extend(_next_rows(detail))
+    lines.extend(_commands_block(commands))
+    lines.append("</section>")
+    return lines
+
+
+def _step_row(row, step, selected, tab: str, *, card: bool = False) -> str:
+    """Status icon (its accessible name the status), the label linking the row's selection (identity as its title),
+    the second line, and the time."""
+    classes = " ".join(name for name in ("card" if card else "", "step", "selected" if step is selected else "") if name)
+    current = ' aria-current="true"' if step is selected else ""
+    return (f'<div class="{classes}">{_icon(step.status)}<span class="what">'
+            f'<a href="{_select_href(row, step.ref, tab)}" title="{e(step.ref)}"{current}>{e(step.label or step.name)}</a>'
+            f'<span class="sub">{_second_line(row, step)}</span></span><span class="time">{e(step.time_text)}</span></div>')
+
+
+def _icon(status: str) -> str:
+    return (f'<span class="icon is-{e(status)}" role="img" aria-label="{e(status.capitalize())}">'
+            f'{_ICONS.get(status, "•")}</span>')
+
+
+def _second_line(row, step) -> str:
+    """A completed row's produced files (R5), a failed row's error code, else its attempt; and its program."""
+    if step.status == "completed" and step.produced:
+        parts = [" ".join(f'<a href="{file_href(row, ref)}">{e(ref.label or ref.route_path)}</a>' for ref in step.produced)]
+    elif step.status == "failed":
+        parts = [e(error_code(step.error))]
+    else:
+        parts = [] if step.attempt is None else [f"attempt {e(step.attempt)}"]
+    if step.program is not None:
+        parts.append(f"program {e(step.program)}")
+    return " · ".join(parts)
+
+
+def error_code(error) -> str:
+    code = error.get("code") if isinstance(error, Mapping) else None
+    return str(code or "unknown")
+
+
+def _next_rows(detail) -> list[str]:
+    """The next effect, shown waiting, when the view knows it and it has no row yet."""
+    refs = {step.ref for step in detail.steps}
+    nodes = detail.cursor.nodes if detail.cursor is not None else []
+    return [f'<div class="card step next">{_icon("waiting")}<span class="what"><span title="{e(node.step_id)}">'
+            f'{e(node.name)}</span><span class="sub">next</span></span><span class="time"></span></div>'
+            for node in nodes if node.kind == "next_effect" and node.step_id not in refs]
+
+
+def _commands_block(commands) -> list[str]:
+    """The location-independent `report` and `resume` lines as selectable text (the CSP allows no script)."""
+    shown = [command for command in (commands.report, commands.resume) if command is not None]
+    return ['<div class="card box commands" role="group" aria-label="Commands"><h3>Commands</h3>',
+            *(f"<pre>{e(command.shell_text)}</pre>" for command in shown),
+            *([] if shown else ["<p>Commands unavailable for this run.</p>"]), "</div>"]
+
+
+def _panel(detail, step, tab: str) -> list[str]:
+    """D3: the selected row's label and identity, the four tabs as links, the selected tab and the row's files."""
+    if step is None:
+        return []
+    row = detail.row
+    current = {name: ' aria-current="page"' if name == tab else "" for name in TABS}
+    links = "".join(f'<a href="{_select_href(row, step.ref, name)}"{current[name]}>{name.capitalize()}</a>' for name in TABS)
+    files = ["<h3>Files</h3>", *file_links(row, step.file_refs)] if step.file_refs else []
+    return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
+            f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
+            '<div class="body">',
+            f'<nav class="tabs" aria-label="Step output">{links}<span class="note">Unmasked provider output</span></nav>',
+            '<div class="content">', *_TAB_CONTENT[tab](detail, step), "</div></div>", *files, "</section>"]
+
+
+def _activity(detail, step) -> list[str]:
+    """The last `STREAM_LINES` lines of the readable stream the link policy links: `activity.txt`, else `stdout.txt`."""
+    ref = step.file_refs.get("activity.txt") or step.file_refs.get("stdout.txt")
+    if ref is None:
+        return ["<p>This step has no readable stream.</p>"]
+    name = Path(ref.route_path).name
+    return [*_file_text(ref, lambda path: PreviewRenderer().tail(path, STREAM_LINES)),
+            f'<p><a href="{file_href(detail.row, ref)}">Open {e(name)}</a></p>']
+
+
+def _prompt(detail, step) -> list[str]:
+    ref = step.file_refs.get("prompt.txt")
+    if ref is None:
+        return ["<p>This step has no prompt file.</p>"]
+    return _file_text(ref, PreviewRenderer().preview)
+
+
+def _result(detail, step) -> list[str]:
+    payload = detail.state["steps"][step.ref]
+    lines = [f"<pre>{json_html(payload['value'])}</pre>"] if "value" in payload else ["<p>No result value yet.</p>"]
+    if step.produced:
+        lines.append("<ul>" + "".join(f'<li><a href="{file_href(detail.row, ref)}">{e(ref.label or ref.route_path)}</a></li>'
+                                      for ref in step.produced) + "</ul>")
+    return lines
+
+
+def _errors(detail, step) -> list[str]:
+    lines = [] if step.error is None else [f"<pre>{json_html(step.error)}</pre>"]
+    ref = step.file_refs.get("stderr.txt")
+    if ref is not None:
+        lines.extend(["<h3>stderr</h3>", *_file_text(ref, lambda path: PreviewRenderer().tail(path, STREAM_LINES))])
+    return lines or ["<p>No errors.</p>"]
+
+
+_TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors}
+
+
+def _file_text(ref, read) -> list[str]:
+    """`read(path)` of a linked file as escaped text, or the file's state when it cannot be shown."""
+    preview = read(ref.absolute_path) if ref.status == "ok" else None
+    status = ref.status if preview is None else preview.status
+    if status != "ok":
+        return [f'<p class="muted">{e(Path(ref.route_path).name)}: {e(status)}</p>']
+    note = ['<p class="muted">Shortened to fit the page.</p>'] if preview.truncated else []
+    return [*note, f"<pre>{preview.display_text}</pre>" if preview.display_text else '<p class="muted">Empty so far.</p>']
+
+
 def _pending_host_input_section(row, pending_host_input) -> list[str]:
     lines = [
-        "<section><h2>Pending Host Input</h2><dl>",
+        '<section class="card box"><h2>Pending Host Input</h2><dl>',
         f"<dt>Request</dt><dd>{e(pending_host_input.get('request_id', ''))}</dd>",
         f"<dt>Question</dt><dd>{e(pending_host_input.get('question', ''))}</dd>",
         f"<dt>Answer type</dt><dd><pre>{json_html(pending_host_input.get('answer_contract'))}</pre></dd>",
@@ -106,29 +289,9 @@ def _shown_evidence(row, shown) -> list[str]:
     return lines
 
 
-def warnings_section(warnings: list[str]) -> list[str]:
-    if not warnings:
-        return []
-    return ["<section><h2>Warnings</h2><ul>", *(f"<li>{e(warning)}</li>" for warning in warnings),
-            "</ul></section>"]
-
-
-def _commands_section(commands) -> list[str]:
-    lines = ["<section><h2>Commands</h2>"]
-    if commands.report is None and commands.resume is None and not commands.tmux:
-        lines.append("<p>Commands unavailable for this run.</p>")
-    if commands.report is not None:
-        lines.append(f"<p>cwd: <code>{e(str(commands.report.cwd))}</code></p>")
-        lines.append(f"<pre>{e(commands.report.shell_text)}</pre>")
-    if commands.resume is not None:
-        lines.append(f"<pre>{e(commands.resume.shell_text)}</pre>")
-    lines.append("</section>")
-    return lines
-
-
 def _programs_section(programs) -> list[str]:
-    """A run with several programs (a `rebased` record); timeline rows name them by index."""
-    lines = ["<section><h2>Programs</h2><ol start=\"0\">"]
+    """A run with several programs (a `rebased` record); step rows name them by index."""
+    lines = ['<section class="card box"><h2>Programs</h2><ol start="0">']
     for item in programs:
         cut = "" if item.get("cut") is None else f", cut at byte {e(item['cut'])}"
         lines.append(f"<li><code>{e(item.get('digest', ''))}</code> since {e(item.get('time', ''))}{cut}</li>")
@@ -136,66 +299,14 @@ def _programs_section(programs) -> list[str]:
     return lines
 
 
-def _cursor_section(row, cursor, steps) -> list[str]:
-    """R3: every effect in flight (label, status, attempt, elapsed time), or the next effect."""
-    by_ref = {step.ref: step for step in steps}
-    lines = ["<section><h2>Active Cursor</h2><ul>"]
-    for node in cursor.nodes:
-        step = by_ref.get(node.step_id)
-        if step is None:        # a next effect that has not started
-            lines.append(f"<li>{e(node.kind)}: <span title=\"{e(node.step_id)}\">{e(node.name)}</span></li>")
-        else:
-            lines.append(f"<li>{e(node.kind)}: {_step_link(row, step)} {e(step.status)} <small>{effect_timing(step)}</small></li>")
-    lines.append("</ul></section>")
-    return lines
-
-
-OPEN_GROUP_LIMIT = 8
-
-
-def _timeline_section(row, steps) -> list[str]:
-    """One line per effect; the rows of one parallel map fold into one `<details>`, open up to
-    `OPEN_GROUP_LIMIT` items, whose rows link their attempt files from the effect page only (R4)."""
-    lines = ["<section><h2>Step Timeline</h2><ul>"]
-    groups = map_groups(steps, lambda step: step.ref)
-    shown = set()
-    for step in steps:
-        group = map_group(step.ref)
-        if group is None:
-            lines.append(_step_line(row, step))
-            if step.file_refs:
-                lines.extend(file_links(row, step.file_refs))
-        elif group not in shown:
-            shown.add(group)
-            members = groups[group]
-            opened = " open" if len(members) <= OPEN_GROUP_LIMIT else ""
-            summary = map_summary(group, [member.status for member in members])
-            lines.append(f"<li><details{opened}><summary>{e(summary)}</summary><ul>")
-            lines.extend(_step_line(row, member) for member in members)
-            lines.append("</ul></details></li>")
-    lines.append("</ul></section>")
-    return lines
-
-
-def _step_link(row, step) -> str:
-    return f"<a href=\"{step_href(row, step)}\" title=\"{e(step.ref)}\">{e(step.label or step.name)}</a>"
-
-
-def _step_line(row, step) -> str:
-    """Label (identity as its title), status, kind, timing, then links to the files the effect produced (R5)."""
-    produced = "".join(f" <a href=\"{file_href(row, ref)}\">{e(ref.label or ref.route_path)}</a>"
-                       for ref in step.produced)
-    return f"<li>{_step_link(row, step)} {e(step.status)} {e(step.kind)} <small>{effect_timing(step)}</small>{produced}</li>"
-
-
 def _values_section(detail) -> list[str]:
     row = detail.row
     return [
-        "<section><h2>Inputs</h2>",
+        '<section class="card box"><h2>Inputs</h2>',
         f"<pre>{json_html(detail.bound_inputs)}</pre></section>",
-        "<section><h2>Outputs</h2>",
+        '<section class="card box"><h2>Outputs</h2>',
         f"<pre>{json_html(detail.workflow_outputs)}</pre></section>",
-        "<section><h2>Run Error</h2>",
+        '<section class="card box"><h2>Run Error</h2>',
         f"<pre>{json_html(detail.error)}</pre></section>",
         f"<p><a href=\"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/state\">State JSON</a></p>",
     ]

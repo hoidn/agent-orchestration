@@ -26,6 +26,7 @@ from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp
 from orchestrator.workflow.evaluated.views import duration_text, effect_label, load_evaluated_view, map_item
 from tests.agent_session_shims import closed_path
+from tests.dashboard_html import details_elements
 
 REPO = Path(__file__).parents[1]
 DEADLINE = 60
@@ -216,14 +217,13 @@ def test_a_map_is_one_open_group_and_its_produced_file_is_served(tmp_path):
     page = _page(root, run_root)
     (href,) = {link for link in re.findall(r'href="([^"]*/files/workspace/[^"]*)"', page) if "i0.md" in link}
     served = DashboardApp(RunScanner([root])).handle("GET", html.unescape(href))
-    assert (page.count("<details open>"), page.count("<details"), served.status, "report of i0" in served.body.decode()) \
-        == (1, 1, 200, True)
+    assert (details_elements(page), served.status, "report of i0" in served.body.decode()) == ([True], 200, True)
 
 
 def test_a_map_of_thirty_items_is_folded_closed(tmp_path):
     root, run_root = _completed(tmp_path, count=30, parallel=8)
     page = _page(root, run_root)
-    assert (page.count("<details>"), page.count("<details open>"), "30 items — 30 completed" in page) == (1, 0, True)
+    assert (details_elements(page), "30 items — 30 completed" in page) == ([False], True)
 
 
 def test_the_effect_page_prints_the_identity_and_an_invalidate_command_that_works(tmp_path):

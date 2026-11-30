@@ -110,6 +110,7 @@ def _two_programs(serial_base, tmp_path):
 def test_report_and_dashboard_list_programs_and_each_row_program(serial_base, tmp_path):
     from orchestrator.dashboard.scanner import RunScanner
     from orchestrator.dashboard.server import DashboardApp
+    from tests.dashboard_html import step_rows
 
     workspace, run_root, record = _two_programs(serial_base, tmp_path)
     header = _header(run_root)
@@ -130,9 +131,8 @@ def test_report_and_dashboard_list_programs_and_each_row_program(serial_base, tm
     page = DashboardApp(RunScanner([workspace])).handle("GET", f"/runs/w0/{run_root.name}").body.decode()
     section = page.split("<h2>Programs</h2>", 1)[1].split("</section>", 1)[0]
     assert record["program_digest"] in section and str(record["from_offset"]) in section and "None" not in section
-    timeline = page.split("<h2>Step Timeline</h2>", 1)[1]
-    assert "program 1" in timeline.split(P + "t3", 1)[1].split("</li>", 1)[0]
-    assert "program 0" in timeline.split(P + "s1", 1)[1].split("</li>", 1)[0]
+    programs = {row["name"]: row["program"] for row in step_rows(page)}
+    assert (programs[P + "t3"], programs[P + "s1"]) == ("1", "0")
     assert _files(run_root) == before
 
 

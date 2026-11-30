@@ -690,22 +690,57 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `activity.txt`, never a recipe, prompt, stdout or result file. Each row in
   flight names its readable stream as the snapshot's `stream`: the absolute
   path of its attempt's `activity.txt` when there is one, else of its
-  `stdout.txt` (a plain-text call or a command), to follow with `tail -f`. The
-  dashboard shows each effect's label (the link to its effect page, with the
-  identity as its title), status, class, attempt, start, completion and
-  duration or elapsed time, and links the row's `files` through the
-  workspace file route. Its cursor block lists the set in flight (label,
-  status, attempt, elapsed time), or else the next effect; the run list's
-  cursor column names the one row in flight, `N in flight`, or the next
-  effect. The rows of one parallel map (outermost) fold into one `<details>`
-  element headed `map <name> over <binder>: <n> items — <count> <status>,
-  ...`, open up to 8 items and closed above; `loop:` iterations are not
-  grouped. The effect page prints the label, the identity, the source
-  position and, for a completed effect of a run that has a `resume` command,
-  a copyable `invalidate` command line built from it. The dashboard
-  links each failed effect with its error code, and links the files of the
-  row's attempt directory (on the effect page only for a row inside a
-  parallel map): the `result_path` file first, then the other
+  `stdout.txt` (a plain-text call or a command), to follow with `tail -f`.
+  The dashboard's run list (`/runs`) is one row per run, the whole row one
+  link to the run page: a status chip (running, settling, completed, failed,
+  interrupted, waiting for a suspended run, retired, unreadable), the
+  workflow as `<parent directory>/<file name>`, the workspace name and the
+  local start time (`HH:MM`, with the date when it is not today), what
+  happens now in words (`Now`: the label of the first row in flight and
+  `+N more`, or the next effect; `Stopped at` for an interrupted run and
+  `Waiting at` for a suspended one; `Failed at`: the last failed row's label
+  and error code, or the run's error code; `Result`: the run's value, a
+  string as itself and other values as JSON, cut at 80 characters; `Note`:
+  the refusal line of a run without a view), step counts by status
+  (`2 done · 1 running`) and the elapsed time. Filter links with counts
+  narrow it: `?status=running` (running and settling), `?status=attention`
+  (failed, interrupted, suspended), `?status=completed`, or any one status;
+  `workspace`, `workflow`, `search` and `recency` filter as before. The run
+  list shows no run id and no ISO timestamp. The run page has a summary bar
+  (status, workflow, workspace, run id, start time, elapsed, `N of M done`,
+  and usage: the run's tokens and cost as `report` sums them, `unknown`
+  when no attempt reported, `no provider calls` without provider-class
+  steps), then the steps: each row has a status icon whose accessible name
+  is its status, its label (the link selecting it, with the identity as its
+  title), a second line (a completed row's `files` linked through the
+  workspace file route, a failed row's error code, else its attempt; and its
+  program in a run with several) and its duration or elapsed time. The rows
+  of one parallel map (outermost) fold into one `<details>` card headed
+  `map <name> over <binder>: <n> items — <count> <status>, ...`, open up to 8
+  items and closed above; `loop:` iterations are not grouped. The next
+  effect, when the view names one that has no row, follows as a waiting row.
+  A commands block holds the `report` and `resume` lines (with their `cd`)
+  as selectable text; the content-security policy forbids scripts, so there
+  is no copy button. Beside the steps, the selected row's panel
+  (`?step=<identity>&tab=activity|prompt|result|errors`; by default the
+  first row in flight, else the last failed row, else the last row) shows
+  its label, identity and a link to its effect page, and four tabs:
+  Activity, the last 60 lines of its readable stream (its linked
+  `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
+  Result, its committed value and produced-file links; Errors, its error and
+  the last 60 lines of its `stderr.txt`. The panel is labelled unmasked
+  provider output and lists the row's attempt files. The run page reads the
+  attempt files it shows and the `usage.json` files `report` reads, nothing
+  else under `effects/`. A run list with a run running or settling, and the
+  page of a running or settling run, carry `<meta http-equiv="refresh"
+  content="5">`, which reloads the same URL and so keeps the selection; a
+  page whose run has ended carries none. The effect page prints the label,
+  the identity, the source position and, for a completed effect of a run
+  that has a `resume` command, a copyable `invalidate` command line built
+  from it. Every page shares one header bar and one inline stylesheet with a
+  system font stack, and makes no external request. The dashboard links
+  the files of a row's attempt directory on its effect page and in the
+  run page's panel when the row is selected: the `result_path` file first, then the other
   top-level regular files by name, at most 50, never following symlinks;
   `receipt.json`, the `stdout.txt` of an `agent_turn`, and the `stdout.txt` of
   any attempt that has an `activity.txt` (its stdout is a raw transport stream,
