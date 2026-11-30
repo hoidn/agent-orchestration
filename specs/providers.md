@@ -1207,10 +1207,13 @@ identity or program digest refers to it, and a run recorded before it existed ha
 unchanged. Like the rest of the run tree it is trusted as found: a hand-edited `usage.json` changes
 what a spend cap counts; a `usage.json` that is not a regular file reads as unmetered. It holds either
 `{"status": "reported", "source", "reported_cost_usd", "complete", "rows": [{"model", "tokens": {"input", "output", "cache_read", "cache_write"}}]}`
-or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed"}`, plus
+(with `reason: "includes_session_history"` when it is an upper bound: see
+[launches with history](#launches-with-history))
+or `{"status": "unknown", "reason": "no_transport" | "no_usage_event" | "malformed" | "baseline_above_total"}`, plus
 `requested_model`, the call's policy model, when the call has one (a row's `model` is the model the
 stream says answered; Claude and `agy` streams name it, a Codex row repeats the requested one). Unknown usage
-is never zero, and `complete: false` marks a lower bound, not a total. `report` sums these files per step and
+is never zero, and `complete: false` marks a lower bound, not a total, except with `reason:
+"includes_session_history"`, which marks an upper bound. `report` sums these files per step and
 per run ([observability](observability.md#report-usage)).
 
 - By default. A provider call without a session that names a built-in plain `claude*`, `codex*` or
@@ -1268,6 +1271,43 @@ per run ([observability](observability.md#report-usage)).
     exits 1). Without step usage, any other stream reads as `unknown` / `no_usage_event`, or
     `malformed` when the `result` line's usage is malformed.
   - `not_dispatched`, `complete: true`, no rows: preparation failed and nothing was launched.
+  - `result.usage` (Claude) and `turn.completed.usage-baseline` (Codex): a launch with history; see
+    the next item.
+- <a id="launches-with-history"></a>**Launches with history.** A launch whose session has history from
+  before its attempt (a `:fork-session` or `:continue-session` call, an agent turn after the agent's
+  first) is read with that history excluded (`usage_from_stdout(..., continued=True)`): only the
+  launch's own usage is recorded. A two-turn call's later launches resume the attempt's own session
+  and are merged instead (see [Two-turn contract delivery](#two-turn-contract-delivery)). What each
+  CLI's stream reports, read from the probes' recorded streams:
+
+  | CLI | Fresh launch | Resume of the attempt's own session (two-turn) | Fork | Agent turn after the first |
+  | --- | --- | --- | --- | --- |
+  | Claude | `result.modelUsage` (per model) and `total_cost_usd` are the launch's; `result.usage` equals their sum | `modelUsage` and `total_cost_usd` are the session's totals, `result.usage` the launch's own (probe T-C, `2.1.332`: launch 2 own 4 / 563 / 70,007 / 2,923, `modelUsage` launch 1's figures plus those) | the same: `modelUsage` is the launch's own `result.usage` plus the source session's, field by field (four forks of seed `580a6c1a`, `2.1.332`) | the same launch shape as a resume (unprobed for agent turns; seen in a recorded `2.1.327` stream of three resumed launches) |
+  | Codex | `turn.completed.usage` is the launch's | `turn.completed.usage` is the thread's total since its start; no per-launch field (probe T-X2, `0.172.0`) | believed the same: each fork's figures exceed its seed's in every field (not measured live) | believed the same (unprobed) |
+  | agy | `step_update` usages are the launch's; `result.usage` too when `num_turns` is 1 | not read: the reader sums the launch's own `step_update` usages; `result.usage` is cumulative | `:fork-session` is not admitted for agy | agy has no agent turns |
+
+  Per-model attribution: Claude's `modelUsage` is per model and `result.usage` is not, so a Claude
+  launch with history records `result.usage` on the one model that answered, with no
+  `reported_cost_usd` (the cost is the session's): the one model `modelUsage` names, or, when it
+  names more (the session's earlier models), the one model every assistant message of this launch
+  names. Otherwise the split is unknown and the launch's own assistant lines are read instead
+  (`assistant.message.usage`, `complete: false`). Whether `result.usage` covers a subagent's
+  requests is not measured live, so a Claude launch with history whose stream shows a subagent (any
+  event with a non-null `parent_tool_use_id`) records the session total as an upper bound (below).
+  Codex: the launch's own figure is its `turn.completed.usage` minus a baseline,
+  the `turn.completed.usage` of the launch that last ended the session. The runtime holds one only
+  for an agent turn: its committed predecessor turn's `stdout.txt`, the session's position being
+  checked equal to that turn's before the launch. Without an own figure (a Codex launch without a
+  baseline: a fork, a predecessor whose stream is gone or has no `turn.completed`; a Claude launch
+  that ran a subagent, or has neither `result.usage` nor assistant usage) the session total the CLI reported is recorded as
+  an upper bound: `complete: false` and `reason: "includes_session_history"`. The spend cap counts
+  it (over-counting is its safe side, and the run goes on); `report` marks it (`upper_bound: true`,
+  a leading `≤`, or `~` beside a lower bound, and a note), never as the call's own cost. A Codex
+  total with a field below its baseline's is `{"status": "unknown", "reason": "baseline_above_total"}`,
+  with no token or cost figure (it is no bound at all): unmetered under a spend cap
+  (`spend_cap_unmetered`). The Codex
+  baseline rule assumes the thread total on resume continues from the predecessor's exactly; that is
+  not measured.
 - `agy` and `agy_metered` calls run with the Google key and cloud-credential variables removed from
   the child environment (see the `agy` profile above). Their prompt travels as one argv string, which
   Linux caps at about 128 KB (`MAX_ARG_STRLEN`): a longer prompt fails at launch. `agy --input-format
@@ -1361,18 +1401,22 @@ in a parallel-map worker, also through called helpers and by the independent che
 - **Paths.** The call runs in the run's workspace with the template's flags, but the copied
   conversation names the source session's directory and paths. Under a template that bypasses
   permission prompts (`claude_unrestricted_workspace`, every built-in Codex template) a fork can read
-  and edit files outside the run's workspace. `claude_metered` passes no bypass flag, so its
-  default permission mode can deny the model's write of the result file (it did in the probe's
-  scratch directory), and the call fails `provider_result_missing`; fork under `claude_unrestricted_workspace` (or its
-  `_metered` variant).
+  and edit files outside the run's workspace. `claude` (launched as `claude_metered`) passes no
+  bypass flag, so its default permission mode can deny the model's write of the result file (it did
+  in the probe's scratch directory), and the call fails `provider_result_missing`; fork under
+  `claude_unrestricted_workspace`.
 - **Claude system prompt.** A fork runs under the source session's recorded system prompt (the
   CLI's default `--system-prompt-snapshot on`), not the launch's. The runtime keeps that default.
   `claude ... --resume ID --fork-session --system-prompt-snapshot off` makes the launch's prompt apply
   instead (Claude Code `2.1.332`). Project instructions travel in the copied transcript whatever the
   flag says.
-- **Metering.** Usage is read as for the template. The inherited context is billed on every call, and
-  the spend cap is checked before a call, not during it, so one call on a long session can overshoot
-  the cap by the price of that whole context.
+- **Metering.** Only the call's own usage is recorded, never the source session's
+  ([launches with history](#launches-with-history)): a Claude fork's `result.usage` (the session
+  total as an upper bound when it ran a subagent); a Codex fork
+  has no baseline, so it records the thread's total as an upper bound (`reason:
+  "includes_session_history"`), which the spend cap counts. The inherited context is billed on every call, and the spend cap
+  is checked before a call, not during it, so one call on a long session can overshoot the cap by
+  the price of that whole context.
 - **Probed** on 2026-11-29 against Claude Code `2.1.332`, `codex-cli 0.172.0` and `agy 1.5.20`:
   - A Claude or Codex fork leaves the source file's size and digest unchanged, repeats no earlier turn
     on stdout, and works from another directory than the source's.
@@ -1432,9 +1476,9 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   and three short commands); agy `sum`, since the reader sums the launch's own `step_update` usages
   and never the cumulative `result.usage` (probe T-G, `agy 1.5.20`). The usage is `complete` only
   when every launch reported complete usage, its `reported_cost_usd` is set only when every launch
-  gave one, and it is `unknown` only when no launch reported. The same cumulative reading makes a
-  Claude fork's usage include its source session's, and probably a resumed agent turn's include its
-  earlier turns'; neither is corrected (defect backlog plan, ledger of 2026-11-30).
+  gave one, and it is `unknown` only when no launch reported. `last` is right because launch 1
+  started the session; a fork or a resumed agent turn, whose session has earlier history, is read
+  as a [launch with history](#launches-with-history) instead.
 - **Spend cap.** A two-turn call is judged by its template's session transport, so it is metered on a
   built-in name, its `_metered` twin and its `_plain` twin alike: `<name>_plain` selects the unmetered
   plain command, which a two-turn call never launches. The cap is checked once,

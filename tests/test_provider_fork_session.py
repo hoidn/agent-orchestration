@@ -75,7 +75,10 @@ if tool == "claude":
         line({"type": "system", "subtype": "init", "session_id": new})
         line({"type": "assistant", "session_id": new, "message": {"id": "m0", "model": "claude-haiku-5-5",
               "content": [{"type": "text", "text": "done"}], "usage": {"input_tokens": 3, "output_tokens": 1}}})
+        # `usage` is the launch's own, as the real CLI's result line carries it (a fork's usage reads it).
         line({"type": "result", "subtype": "success", "is_error": False, "result": "done", "session_id": new,
+              "usage": {"input_tokens": 3, "output_tokens": 1, "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0},
               "modelUsage": {"claude-haiku-5-5": {"inputTokens": 3, "outputTokens": 1, "cacheReadInputTokens": 0,
               "cacheCreationInputTokens": 0, "costUSD": 0.01}}})
 elif tool == "codex":

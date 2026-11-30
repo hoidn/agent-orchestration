@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Mapping
 
+from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.views import effect_label, in_flight, map_groups, map_summary, row_time
 
 
@@ -27,15 +28,17 @@ _TOKEN_FIELDS = ("input", "output", "cache_read", "cache_write")
 
 
 def _usage_text(usage: Mapping[str, Any]) -> str:
-    """Tokens and cost, `unknown` when no attempt reported (never 0); a leading `≥` marks a lower bound."""
+    """Tokens and cost, `unknown` when no attempt reported (never 0), marked by `usage.usage_bound`, with
+    `usage.HISTORY_NOTE` when some attempt's figures include a session's earlier history."""
     unknown = usage["unknown_attempts"]
     attempts = f"attempts {usage['attempts']}" + (f", {unknown} unknown" if unknown else "")
     if usage["tokens"] is None:
         return f"unknown; {attempts}"
-    bound = "≥ " if usage["partial"] else ""
+    bound = usage_bound(usage)
     tokens = ", ".join(f"{key} {usage['tokens'][key]}" for key in _TOKEN_FIELDS)
     cost = "unknown" if usage["cost_usd"] is None else f"{bound}{usage['cost_usd']:.6g}"
-    return f"{bound}{tokens}; cost_usd {cost}; {attempts}"
+    history = f"; {HISTORY_NOTE}" if usage.get("upper_bound") else ""
+    return f"{bound}{tokens}; cost_usd {cost}; {attempts}{history}"
 
 
 def _model_text(usage: Mapping[str, Any]) -> str | None:

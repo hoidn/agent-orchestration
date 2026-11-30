@@ -324,9 +324,12 @@ def _requests(workspace: Path) -> int:
 
 
 def _priced_usd(run_root: Path) -> float | None:
-    """The run's priced cost from its attempts' `usage.json`, or None when no attempt reported usage (a stand-in)."""
+    """The run's priced cost from its attempts' `usage.json`, or None when no attempt reported usage (a stand-in) or
+    an attempt's usage is not `complete` (as `experiments/seed_set/units.py` requires)."""
     usages = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(run_root.rglob("usage.json"))]
-    return summed_usage(usages, load_price_table())["cost_usd"] if usages else None
+    if not usages or any(usage.get("complete") is not True for usage in usages):
+        return None
+    return summed_usage(usages, load_price_table())["cost_usd"]
 
 
 def _committed(run_root: Path) -> list[dict]:
@@ -378,7 +381,7 @@ def recorded_run(seed_dir: Path, program: str, standin: Mapping, scenario: str) 
         priced = _priced_usd(run_root)
         yield {"world": world, "run_root": run_root, "workspace": world / "repo", "program": program,
                "scenario": scenario, "steps": len(steps), "calls": calls, "priced_usd": priced,
-               "priced_reason": None if priced is not None else "no attempt reported usage (stand-in run)"}
+               "priced_reason": None if priced is not None else "no attempt reported complete usage (stand-in run)"}
 
 
 def plan_outcome(run_root: Path, workspace: Path) -> tuple:

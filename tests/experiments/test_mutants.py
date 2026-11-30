@@ -887,3 +887,15 @@ def test_an_uncoded_planner_exception_ends_the_command_with_exit_1(tmp_path):
                            "--out", str(out)], capture_output=True, text=True,
                           env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
     assert done.returncode == 1 and "RuntimeError: injected" in done.stderr and not out.exists()
+
+
+def test_priced_cost_needs_every_attempt_complete(tmp_path):
+    """A run's priced figure is shown only when every attempt's usage is complete, as the seed-set units require."""
+    rows = [{"model": "claude-haiku-5-5", "tokens": {"input": 10, "output": 5, "cache_read": 0, "cache_write": 0}}]
+    complete = {"status": "reported", "source": "result.modelUsage", "reported_cost_usd": None, "complete": True,
+                "rows": rows}
+    for name, usage in (("a", complete), ("b", {**complete, "complete": False,
+                                                "reason": "includes_session_history"})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "usage.json").write_text(json.dumps(usage), encoding="utf-8")
+    assert check._priced_usd(tmp_path) is None

@@ -300,7 +300,7 @@ def launch_provider(
     node, resolved, identity, *, executor: ProviderExecutor,
     attempt_files: WorkspaceFiles, workspace_files: WorkspaceFiles,
     result_path: str, stream_output: bool = False, launch_cwd=None, logical_workspace_root=None,
-    session_request=None, observation_handle=None, control=None,
+    session_request=None, observation_handle=None, control=None, usage_baseline=None,
 ):
     """Prepare once, dispatch at most once, keep exclusive attempt evidence, and return the execution.
 
@@ -310,10 +310,12 @@ def launch_provider(
     stderr. Inside a parallel map each console line carries the item's label (design V2). A call whose stdout is a
     Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3).
     `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
-    by the caller) and `control` are forwarded to the executor.
+    by the caller) and `control` are forwarded to the executor. `usage_baseline` is the transport stdout of the
+    launch that last ended the session this one resumes (an agent turn's predecessor), for the usage reader.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
-    output = _AttemptOutput(attempt_files, identity, stream_output)
+    output = _AttemptOutput(attempt_files, identity, stream_output,
+                            continued=_has_history(resolved.policy, session_request), baseline=usage_baseline)
     try:
         if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
             source = executor.session_source(node["provider"], resolved.policy["fork_session"])
@@ -335,16 +337,25 @@ def launch_provider(
     return execution
 
 
+def _has_history(policy, session_request) -> bool:
+    """Whether the call's session has history from before the attempt: a fork, an append, an agent turn's resume."""
+    resumes = session_request is not None and session_request.mode == ProviderSessionMode.RESUME
+    return resumes or any(policy.get(key) is not None for key in ("fork_session", "continue_session"))
+
+
 class _AttemptOutput:
     """An attempt's `stdout.txt`, `stderr.txt` and, for a readable transport, `activity.txt`: created once, appended
     by every launch of the attempt as its pipes deliver, and closed once with the launches' output joined in order
     (designs V1 to V3; two-turn D6); `usage.json` is then written from each launch's own stdout.
 
-    `launches` holds `[invocation, stdout, stderr]` per launch, in order.
+    `launches` holds `[invocation, stdout, stderr]` per launch, in order; `continued` and `baseline` are passed to
+    the usage reader (`usage.usage_from_stdout`).
     """
 
-    def __init__(self, attempt_files: WorkspaceFiles, identity: str, stream_output: bool) -> None:
+    def __init__(self, attempt_files: WorkspaceFiles, identity: str, stream_output: bool, *, continued: bool = False,
+                 baseline: bytes | None = None) -> None:
         self.attempt_files = attempt_files
+        self.continued, self.baseline = continued, baseline
         self.streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
         self.consoles = _labelled_consoles(identity) if stream_output else ()
         self.activity: ActivityStream | None = None
@@ -367,7 +378,8 @@ class _AttemptOutput:
                 closing.callback(console.close)
             for stream, final in zip(self.streams, (stdout, stderr, b"")):
                 closing.callback(stream.close, final)
-        record_usage(self.attempt_files, [(invocation, out) for invocation, out, _err in self.launches])
+        record_usage(self.attempt_files, [(invocation, out) for invocation, out, _err in self.launches],
+                     continued=self.continued, baseline=self.baseline)
 
 
 def _launch_options(identity, logical_workspace_root=None, observation_handle=None, control=None) -> dict:
@@ -521,15 +533,18 @@ NOT_DISPATCHED_USAGE = {"status": "reported", "source": "not_dispatched", "repor
 NO_TRANSPORT_USAGE = {"status": "unknown", "reason": "no_transport"}
 
 
-def record_usage(attempt_files, launches):
+def record_usage(attempt_files, launches, *, continued=False, baseline=None):
     """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), each launch's own
     stdout read on its own and merged by its codec's rule (`usage.MERGE_RULES`), or zero when preparation failed
     and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty); with the call's policy model
-    as `requested_model` when it has one (design M2), beside the model ids the rows name."""
+    as `requested_model` when it has one (design M2), beside the model ids the rows name. `continued` (the session
+    has history from before the attempt) and `baseline` go to the reader for every launch; an attempt with history
+    has one launch, since a two-turn call can neither fork nor append."""
     model = getattr(launches[-1][0].prepared_provider_policy, "model", None) if launches else None
     try:
         usage = NOT_DISPATCHED_USAGE if not launches else merged_usage(
-            [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=model) for invocation, raw_stdout in launches],
+            [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=model, continued=continued,
+                               baseline=baseline) for invocation, raw_stdout in launches],
             MERGE_RULES.get(launches[-1][0].metadata_mode, "sum"))
     except Exception as exc:  # the reader never raises; this keeps a reader bug from deciding an outcome
         usage = {"status": "unknown", "reason": "malformed"}
