@@ -1155,12 +1155,13 @@ data and the server does not read it. Rules:
 | `orcBuiltin` | a head of kind `core_special` with that tag (`list/take`, `=`, `string/concat`, …) | `Function` |
 | `orcEffect` | a head of kind `core_effect` (`provider-result`, `command-result`, `request-input`, `agent`, `run-ref`, `list/map-effect`, the two live-provider forms) | `Exception` |
 | `orcMacro` | a head of kind `stdlib_extension` (`review-revise-loop`) | `Macro` |
-| `orcKeyword` | a keyword atom (`:who`, `:fills`, `:text`) | `Identifier` |
+| `orcKeyword` | a keyword atom (`:who`, `:fills`, `:text`) | `PreProc` (out of the effect colour's family) |
 | `orcString`, `orcEscape`, `orcPlaceholder` | a string to its closing quote or the end of the line; the reader's four escapes; `{name}` inside a string, not after `{` | `String`, `SpecialChar`, `Special` |
-| `orcNumber`, `orcBoolean`, `orcComment`, `orcParen` | as the reader reads them | `Number`, `Boolean`, `Comment`, `Delimiter` |
+| `orcNumber`, `orcBoolean`, `orcComment` | as the reader reads them | `Number`, `Boolean`, `Comment` |
+| `orcParen` | `(` and `)`; `(` leads to the head groups | none: the normal text colour |
 | `orcType`, `orcConstant` | by spelling only: an atom that starts with a capital letter (with its brackets, `List[String]`); an atom of two or more capitals, digits and `_` | `Type`, `Constant` |
 
-A head is a registered name directly after `(` and before a delimiter:
+A head is a registered name directly after `(` and before a delimiter, matched as a `contained` keyword that only the `(` rule's `nextgroup` reaches (the syntax's `iskeyword` is the atom characters), so a head costs one table lookup:
 `:max` and an argument named `max` are not heads. Every rule is line-local.
 The reader refuses a string that holds a line break, so an unclosed quote
 costs one line and an unbalanced parenthesis costs nothing. The two spelling
@@ -1181,7 +1182,7 @@ modifier ignores it.
 | Name | Token | Fact |
 | --- | --- | --- |
 | a `defproc` or `defworkflow` name; a `defrecord`, `defunion`, `defenum`, `defpath` or `defschema` name; a `defmodule` name | `function`; `type`; `namespace`; each with `declaration`, `definition` | the document symbol's name span |
-| a procedure or workflow call head, the name in `(proc-ref name)` | `function`; with `effect` when the procedure the call names (at a role call, its specialization) has a non-empty inferred effect set | the definition link; the callee's `transitive_effect_summary` |
+| a procedure or workflow call head, the name in `(proc-ref name)` | `function`; with `effect` when the procedure the call names (at a role call, its specialization; at a `let-proc` local's call, the local's generated procedure, joined by the call's exact span) has a non-empty inferred effect set, or is generic and some specialization of it in the program has one | the definition link; the callee's `transitive_effect_summary`; the specializations' `base_name` |
 | a `let*` name bound to a `bind-proc` or `proc-ref` value (a role) and its uses | `function`, `declaration`+`definition` at the binder | the binding's value node |
 | a written type (signature, field, `->`, `:returns`, constructor, slot) | `type` | the compiler-kept `(type name, span)` of the type links, without their one-definition filter |
 | a parameter and its uses; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder and its uses | `parameter`; `variable`; `declaration`+`definition` at the binder | the binders and scope traversal of the local-name links |
@@ -1206,7 +1207,8 @@ is its own `defrecord` or `defunion`. So:
 
 - a specialization's body, which repeats the generic body's spans with one
   caller's meaning, gives no token; the generic body is coloured as written,
-  and a call site takes only the callee's effect set from its specialization;
+  and a call site takes only the callee's effect set from its specialization
+  (a call in the generic body: from any specialization of its callee);
 - a node a macro expansion made carries the template's spans and a stack, so
   a `defmacro` template and the text passed to a macro call get no semantic
   token (the lexical layer colours them); the call head is the one token an

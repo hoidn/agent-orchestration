@@ -254,21 +254,23 @@ compile only adds colours, on names.
 
 The file is generated from the compiler's form registry
 (`python -m orchestrator.lsp.vim_syntax > editors/nvim/syntax/orc.vim`); a
-test fails when a registered form is missing from it. A form head is coloured
-only directly after `(`: `:max`, a string and an argument named `max` are not
-heads. Colours named for seoul256 (dark), the theme it was checked with:
+test fails when a registered form is missing from it. A form head is a
+keyword looked up only directly after `(`: `:max`, a string, an argument named
+`max` and a look-alike such as `my-let*` or `list/map-effect-x` are not heads.
+Colours are those of seoul256 (dark), the theme it was checked with:
 
 | Group | Colours | Default link | seoul256 |
 | --- | --- | --- | --- |
-| `orcDefine` | definition forms: `workflow-lisp`, `defmodule`, `import`, `export`, `defproc`, `defworkflow`, `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath`, `defschema`, `defmacro`, `defun` | `Define` | orange |
-| `orcSpecial` | special forms: `let*`, `if`, `cond`, `match`, `bind-proc`, `proc-ref`, `let-proc`, `loop/recur`, `done`, `continue`, `record`, `variant`, … | `Statement` | bold green |
-| `orcBuiltin` | built-in operators: `list/take`, `list/map`, `=`, `and`, `string/concat`, … | `Function` | pale yellow |
-| `orcEffect` | effect forms: `provider-result`, `command-result`, `request-input`, `agent`, `run-ref`, `list/map-effect`, `with-live-providers`, `with-live-provider-peers` | `Exception` | strong pink |
+| `orcDefine` | definition forms: `workflow-lisp`, `defmodule`, `import`, `export`, `defproc`, `defworkflow`, `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath`, `defschema`, `defmacro`, `defun` | `Define` | orange `#e19972` |
+| `orcSpecial` | special forms: `let*`, `if`, `cond`, `match`, `bind-proc`, `proc-ref`, `let-proc`, `loop/recur`, `done`, `continue`, `record`, `variant`, … | `Statement` | bold green `#98bc99` |
+| `orcBuiltin` | built-in operators: `list/take`, `list/map`, `=`, `and`, `string/concat`, … | `Function` | pale yellow `#dfdebd` |
+| `orcEffect` | effect forms: `provider-result`, `command-result`, `request-input`, `agent`, `run-ref`, `list/map-effect`, `with-live-providers`, `with-live-provider-peers` | `Exception` | strong pink `#e12672`, the effect colour, used for nothing else |
 | `orcMacro` | the library macro `review-revise-loop` | `Macro` | |
-| `orcKeyword` | a keyword: `:who`, `:fills`, `:text` | `Identifier` | light pink |
-| `orcString`, `orcEscape`, `orcPlaceholder` | a string, to the end of the line when its quote is not closed; `\\`, `\"`, `\n`, `\t`; `{name}` in any string (`{{` is a literal brace) | `String`, `SpecialChar`, `Special` | blue-grey; peach for a placeholder |
-| `orcNumber`, `orcBoolean`, `orcComment`, `orcParen` | as the reader reads them (`-2`, `.5`, `1e5`; `true`) | `Number`, `Boolean`, `Comment`, `Delimiter` | |
-| `orcType`, `orcConstant` | guesses by spelling: an atom that starts with a capital (`Verdict`, `List[String]`); an atom of two or more capitals (`APPROVE`) | `Type`, `Constant` | gold; teal |
+| `orcKeyword` | a keyword: `:who`, `:fills`, `:text` | `PreProc` | olive `#bdbb72` |
+| `orcString`, `orcEscape`, `orcPlaceholder` | a string, to the end of the line when its quote is not closed; `\\`, `\"`, `\n`, `\t`; `{name}` in any string (`{{` is a literal brace) | `String`, `SpecialChar`, `Special` | blue-grey `#98bcbd`; peach `#ffbd98` for an escape and a placeholder |
+| `orcNumber`, `orcBoolean`, `orcComment` | as the reader reads them (`-2`, `.5`, `1e5`; `true`) | `Number`, `Boolean`, `Comment` | `#ffde99`; `#999abd`; green-grey `#719872` |
+| `orcParen` | `(` and `)` | none: the normal text colour | `#d9d9d9` |
+| `orcType`, `orcConstant` | guesses by spelling: an atom that starts with a capital (`Verdict`, `List[String]`); an atom of two or more capitals (`APPROVE`) | `Type`, `Constant` | gold `#dfbc72`; teal `#6fbcbd` |
 
 Not coloured: `->`, names (until the server's tokens arrive), retired and
 compiler-private heads. One false colour: a binder spelled like a form head
@@ -297,10 +299,12 @@ A dotted `plan.steps` is one token and has its root's colour. Every token joins
 a compiler fact to an original identifier by exact span; nothing is matched by
 name, and when one fact source gives an identifier two answers it gets none.
 No token: anything inside a `defmacro` or a macro call (its head included),
-a specialization's body (a generic body is coloured as written, and a call in
-it has `effect` only when the generic procedure has effects of its own, not
-those a caller's provider gives it), a `let-proc` local's name and calls,
-field and slot names where declared, variant and enum members, `export` names,
+a specialization's body (a generic body is coloured as written; a call in it
+has `effect` when some specialization of the called procedure in the program
+has effects, and is plain when the program specializes it nowhere), a
+`let-proc` local's name (its call is a call head, with the local's effects,
+joined to the local by the call's exact span; a call that joins to no typed
+procedure gets no token), field and slot names where declared, variant and enum members, `export` names,
 and keywords. Binders and uses get one colour: `declaration` marks the binder
 for a theme that styles it.
 
@@ -389,16 +393,18 @@ What to see, checked in headless Neovim 0.12 with seoul256 on
 
 - On opening, before any compile: the syntax file's colours (definition forms
   orange, `let*` and `bind-proc` bold green, `list/map-effect` pink, `:who`
-  light pink, strings, numbers, `Verdict` gold); names plain.
+  olive, strings, numbers, `Verdict` gold, parentheses plain); names plain.
 - A few seconds later (one compile): names too. `planner` at its call
   `(planner (plan-steps …))` is pink like `provider-result`
   (`@lsp.typemod.function.effect.orc`, which the syntax file links to
   `orcEffect`); `planner` where bound, `run` and `ask` pale yellow
   (`Function`); `Plan`, `String`, `List[String]` gold (`Type`);
   `providers.claude` teal (`@lsp.typemod.variable.readonly.orc`, linked to
-  `Constant`); `ask_roles` and `std/ask` light blue (`Structure`); parameters
-  and locals Neovim's `@variable` (almost the normal text colour; in a
-  256-colour terminal without `termguicolors` no colour at all).
+  `Constant`); `ask_roles` and `std/ask` light blue (`@module`, linked to
+  `Structure`, `#97dddf`, close to the strings' `#98bcbd`; see the optional
+  relink below); parameters and locals Neovim's `@variable` (`#e0e2ea`,
+  almost the normal text colour; in a 256-colour terminal without
+  `termguicolors` no colour at all).
 - An unsaved edit, even one that unbalances the parentheses: the names keep
   their colours, moved with the text; typed text has the syntax file's colours
   at once (a new `(provider-result …` is pink), and a new name is plain until
@@ -415,9 +421,34 @@ example:
 ```lua
 vim.api.nvim_set_hl(0, "orcEffect", { link = "Special" })                 -- effect forms and effectful calls
 vim.api.nvim_set_hl(0, "orcKeyword", { link = "Constant" })               -- :keywords
+vim.api.nvim_set_hl(0, "orcParen", { link = "Delimiter" })                -- parentheses, plain by default
+vim.api.nvim_set_hl(0, "@lsp.type.namespace.orc", { link = "Repeat" })    -- module paths: blue #719cdf in seoul256, not string-like
 vim.api.nvim_set_hl(0, "@lsp.type.parameter.orc", { link = "Identifier" }) -- parameters
 vim.api.nvim_set_hl(0, "@lsp.mod.declaration.orc", { underline = true })  -- every binding and defined name
 ```
+
+The `namespace` default stays Neovim's `@module` (a theme picks its colour);
+in seoul256 that is next to the strings' colour, and the `Repeat` line above
+tells them apart. Module paths appear only in `defmodule` and `import` lines.
+
+Known limit: Neovim draws a name's token over the syntax colour and keeps any
+attribute the token's group does not set. A parameter or local spelled like a
+form head and opening its binding pair (`(defproc pick ((match Int)) …)`)
+therefore keeps the head's bold. A group with `nocombine` replaces instead,
+but it must then name its colour (a link cannot carry `nocombine`); this
+clears the bold and draws parameters and locals in the normal text colour,
+placed after the colour scheme:
+
+```lua
+local normal = vim.api.nvim_get_hl(0, { name = "Normal" })
+for _, group in ipairs({ "@lsp.type.parameter.orc", "@lsp.type.variable.orc" }) do
+  vim.api.nvim_set_hl(0, group, { fg = normal.fg, ctermfg = normal.ctermfg, nocombine = true })
+end
+```
+
+In a 256-colour terminal, `@variable` sets no colour, so without such a line a
+binder spelled like a built-in operator (`list`) also keeps the operator's
+colour.
 
 A syntax group is named in the table above; a name's group is
 `@lsp.type.TYPE.orc`, `@lsp.mod.MODIFIER.orc` or `@lsp.typemod.TYPE.MODIFIER.orc`
