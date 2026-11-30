@@ -54,7 +54,7 @@ def test_a_timeout_ends_a_call_whose_descendant_holds_its_pipes(tmp_path: Path, 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=lambda s: s.name)
 def test_a_signal_ends_every_call_of_a_map_and_resume_starts_attempt_two(tmp_path: Path, cleanup, signum,
                                                                          metered) -> None:
-    kit = build_kit(tmp_path, metered=metered)
+    kit = build_kit(tmp_path, metered=metered, plain=not metered)
     cleanup(kit)
     kit.plan({name: "descendant" for name in ALL_ITEMS})
     process = start_cli(kit, *RUN)

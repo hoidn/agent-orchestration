@@ -56,7 +56,7 @@ MODE_IDS = ["streaming", "quiet", "metered"]
 
 @pytest.mark.parametrize(("flags", "metered"), MODES, ids=MODE_IDS)
 def test_a_blocked_call_s_stdout_already_holds_what_it_printed(tmp_path: Path, cleanup, flags, metered) -> None:
-    kit = build_kit(tmp_path, ("agy",), metered=metered)
+    kit = build_kit(tmp_path, ("agy",), metered=metered, plain=not metered)
     cleanup(kit)
     kit.plan({"item0": "lines"})
     process = start_cli(kit, *RUN, *flags)
@@ -71,7 +71,7 @@ def test_a_blocked_call_s_stdout_already_holds_what_it_printed(tmp_path: Path, c
 
 @pytest.mark.parametrize(("flags", "metered"), MODES, ids=MODE_IDS)
 def test_a_finished_call_s_files_hold_exactly_what_it_printed(tmp_path: Path, cleanup, flags, metered) -> None:
-    kit = build_kit(tmp_path, ("agy",), metered=metered)
+    kit = build_kit(tmp_path, ("agy",), metered=metered, plain=not metered)
     cleanup(kit)
     kit.plan({"item0": "lines"})
     kit.release("item0")
