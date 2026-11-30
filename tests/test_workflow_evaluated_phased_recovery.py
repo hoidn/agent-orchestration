@@ -749,6 +749,44 @@ def test_public_phased_cleanup_refusal_preserves_candidates_and_unrelated_proces
         sentinel.wait(timeout=5)
 
 
+def test_public_invalidate_refuses_beside_a_live_phased_terminal_that_resume_then_cleans(tmp_path):
+    """Design P2: `invalidate` runs no phased cleanup, so it refuses while the pending phased attempt's terminal
+    lives; `resume` then ends that terminal by its exact-attempt cleanup and proceeds."""
+    import os
+    from tests.workflow_evaluated_phased_helpers import (public_case, public_kill, public_run_root,
+        public_snapshot, public_events, public_cli)
+    case = public_case(tmp_path)
+    directory = tmp_path / "tests/fixtures/phased_239"
+    main = directory / "main.orc"
+    main.write_text(main.read_text().replace("(review", '''(before (command-result before
+                    :argv ("python" "tests/fixtures/phased_239/before.py") :returns Int))
+           (review''', 1))
+    (directory / "before.py").write_text("import os\nfrom pathlib import Path\n"
+        "Path(os.environ['ORCHESTRATOR_OUTPUT_BUNDLE_PATH']).write_text('1')\n")
+    commands = json.loads((directory / "commands.json").read_text())
+    commands["before"] = {"stable_command": ["python", "tests/fixtures/phased_239/before.py"],
+                          "closure": ["tests/fixtures/phased_239/before.py"]}
+    (directory / "commands.json").write_text(json.dumps(commands))
+    marker = public_kill(case, "task")
+    run_root = public_run_root(tmp_path)
+    snapshot = public_snapshot(run_root)
+    (commit,) = snapshot.active_commits.values()
+    (pending,) = snapshot.pending_starts.values()
+    receipt_path = (run_root / pending.data["result_path"]).with_name("phased-attempt.json")
+    (provider,) = [row for row in public_events(tmp_path) if row["event"] == "start"]
+    memo = (run_root / "memo.jsonl").read_bytes()
+
+    refused = public_cli(case, ["invalidate", run_root.name, commit.data["identity"]])
+
+    os.kill(provider["pid"], 0)
+    assert (refused.returncode, "[resume_attempt_process_alive]" in refused.stderr,
+            (run_root / "memo.jsonl").read_bytes() == memo) == (2, True, True), refused.stderr
+    resumed = public_cli(case, ["resume", run_root.name])
+    assert (resumed.returncode, json.loads(receipt_path.read_text())["state"],
+            (Path("/tmp") / marker["reservation"]["namespace"] / "tmux.sock").exists()) == (
+        0, "abandoned", False), resumed.stdout + resumed.stderr
+
+
 def test_public_phased_preexisting_candidate_is_preserved_before_backend(tmp_path):
     from tests.workflow_evaluated_phased_helpers import public_case, public_cli, public_events, public_run_root, assert_public_readers
     case = public_case(tmp_path)

@@ -52,7 +52,7 @@ def checked_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
 
 def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, site_classes, confined=None):
     snapshot = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
-    refuse_live_attempts(authority.run_root.name, snapshot)
+    refuse_live_attempts(authority.run_root.name, snapshot, exempt=RESUME_EXEMPT)
     snapshot, prefix = checked_resume_prefix(authority, inputs, run_id=run_id, workspace=workspace,
         provider_io=provider_io, site_classes=site_classes, confined=confined, snapshot=snapshot)
     if authority.accept_changes and not authority.plan_accepted:
@@ -61,16 +61,23 @@ def _replay_resume_prefix(authority, inputs, *, run_id, workspace, provider_io, 
     return snapshot, commits, len(prefix.commits), prefix.value, not prefix.halted
 
 
-def refuse_live_attempts(run_id: str, snapshot, *, since: int = 0, then: tuple[str, ...] = ()) -> None:
+# The classes `resume` leaves to their own recovery: an agent turn quiesces its recorded process group, and a phased
+# provider call's exact-attempt cleanup (`phased_providers.recover_phased_provider_attempt`) ends its terminal's
+# processes before the rerun. `invalidate` runs no such cleanup, so it exempts agent turns only.
+RESUME_EXEMPT = frozenset({"agent_turn", "provider_phased"})
+
+
+def refuse_live_attempts(run_id: str, snapshot, *, exempt: frozenset[str], since: int = 0,
+                         then: tuple[str, ...] = ()) -> None:
     """Design P2: refuse `resume_attempt_process_alive` when a live process carries the result locator of a pending
     attempt started at or after journal offset `since`, which resume (or `invalidate`, from its anchor) would
     otherwise supersede; it names every such attempt and its pids, and stops and writes nothing. `then` is the
     command the recovery lines print after the stop command (empty: `resume`). Where process environments cannot be
-    read, every such pending attempt counts (as `run_process_alive`). An agent turn is left to its own recovery,
-    which quiesces its recorded process group."""
+    read, every such pending attempt counts (as `run_process_alive`). A pending attempt of a class in `exempt` is
+    left to its own recovery (`RESUME_EXEMPT`)."""
     pending = [start for start in sorted(snapshot.pending_starts.values(), key=lambda entry: entry.offset)
                if start.offset >= since and start.data.get("result_path")
-               and snapshot.lineage.class_at(start.offset, start.data["identity"]) != "agent_turn"]
+               and snapshot.lineage.class_at(start.offset, start.data["identity"]) not in exempt]
     directories = [Path(start.data["result_path"]).parent.as_posix() for start in pending]
     found = attempt_processes(run_id, directories) if pending else {}
     attempts = [(start.data["identity"], start.data["attempt"], None if found is None else found[directory])
