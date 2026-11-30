@@ -8,7 +8,7 @@ author asks for it in so many words.
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("i want to be able to
 start an agent / provider call with the llm context of a particular claude, codex or agy session
-(by session id)"), revised the same day after an independent review ("accept after fixes") and two
+(by session id)"), revised twice the same day after independent reviews ("accept after fixes" both times) and two
 owner answers: agy by "Opt-in append", scope "Provider calls first". Not implemented. Until the
 [plan](../plans/2026-11-29-provider-session-context-plan.md) lands, `provider-result` refuses both
 keywords below with `provider_result_keyword_invalid`, and a session is continued by id only
@@ -33,7 +33,7 @@ It does not change [Agent Sessions](workflow_lisp_agent_sessions.md) (D6).
 | `ProviderExecutor.prepare_invocation` (`providers/executor.py`) | For `ProviderSessionMode.RESUME` picks `resume_command`, substitutes `${SESSION_ID}`, and then requires stdout to name that same session (`_expected_session_id`) | Mechanism only; RESUME appends to the named session |
 | Agent Sessions (`workflow/evaluated/agent_turns.py`, `agent_sessions.py`) | First turn FRESH, later turns RESUME on the locator the predecessor committed; before each append the native head must equal the committed position (`agent_session_diverged`) | No: locators are runtime-owned and the design forbids importing a conversation |
 | Native-store adapters (`providers/native_store.py`, `native_store_claude.py`) | Read-only `locate(id)`, `head`, `completed_turn` over `~/.claude/projects/**/<id>.jsonl` and `~/.codex/sessions/**/*<id>.jsonl` (or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`); no agy reader | Can find any session by id; only agent turns call it |
-| `must_not_repeat` commands (`closed/effects.py`, `runtime.prepare_effect`, `effect_inputs`, `rebase.py`, `cli/recovery.py`) | A node with `repeat: never` is refused `lexical_restore_pending_effect_unsafe` once it has any earlier attempt; an edited-program plan may not cancel its commit; `invalidate` is the explicit way to let it run again | Not a session surface; reused by D3 |
+| `must_not_repeat` commands (`closed/effects.py`, `runtime.prepare_effect`, `effect_inputs`, `rebase.py`, `cli/recovery.py`) | A node with `repeat: never` is refused `lexical_restore_pending_effect_unsafe` once it has any earlier attempt; an edited-program plan may not cancel its commit; `invalidate` of the step lets it run again, and so, by an existing defect, does `invalidate` of any earlier step (D8) | Not a session surface; reused by D3 |
 | `prompt resume ID [--in-place]` (`orchestrator/prompt_resume.py`) | Interactive TTY fork or in-place resume of an OMP session linked to a run visit | Yes, but OMP only, interactive, not a workflow step |
 | `:session-artifact`, `:context`, `:capture-context` | Parsed by the frontend, refused by evaluated admission (`closed/effects.py`); portable context is `Retired` in the [capability matrix](../capability_status_matrix.md) | Retired |
 
@@ -78,8 +78,10 @@ files). Compile-time refusals: both on one call
 (`provider_result_session_operands_exclusive`); either on an agent turn
 (`agent_turn_option_unsupported`, the existing code); either with `:delivery phased`
 (`provider_result_session_phased_unsupported`); `:continue-session` inside a parallel worker,
-including through called helpers (`parallel_session_append_boundary`, through the existing
-`refuse_parallel_effects` walk), since two concurrent appends would interleave in one conversation.
+including through called helpers (`parallel_session_append_boundary`, in the compiler's
+`refuse_parallel_effects` walk and in `check_agents.find_parallel_effect`, which matches by effect
+class today and which the independent checker also calls, so a hand-edited closed program is
+refused too), since two concurrent appends would interleave in one conversation.
 
 Roles and wrappers: `std/ask`'s `ask` keeps its signature, so a role made with
 `(bind-proc (proc-ref ask) ...)` cannot fork. The recipe is the author's own `defproc` with
@@ -119,17 +121,37 @@ from its help text, pinned to `codex-cli 0.172.0` in the table; every built-in C
 it. `:continue-session` on a Claude or Codex template is refused before launch
 (`provider_session_continue_unsupported`): the owner chose append for agy only in this slice.
 
-Claude's system prompt. Help says Claude records the system prompt on a conversation's first
-request and resends the record on every resume. A fork of an owner session may therefore run under
-that session's recorded project instructions and tool descriptions rather than the run's. Slice 1
-ships the fork with the CLI default (`on`), for two reasons. That record is part of "the context of
-session X" the owner asked for. And it grants nothing: tools, permission mode, model and working
-directory come from the launch flags, which probe P1 checks in the stream's `init` line; the typed
-result is validated as for any call. Probe P1 also measures whether the fork copies the record and
-whether `--system-prompt-snapshot off` on the fork restores the run's own prompt. The flag becomes a
-fourth token of the Claude fragment only if P1 shows that the inherited record breaks the call
-(tools described that the launch does not provide, or a result contract that the inherited
-instructions override). An author-facing switch is out of scope until a use asks for it.
+Claude's system prompt and project instructions. Two channels carry the source session's
+instructions into a fork, and only one of them is a flag's business:
+
+- **The transcript.** Claude Code delivers project instructions (`CLAUDE.md`) inside the first user
+  message, not in the system prompt, so they are part of the copied history and reach every fork
+  whatever any flag says.
+- **The recorded system prompt.** Help says the prompt is recorded on a conversation's first
+  request, `--system-prompt` and `--append-system-prompt` included, and that every later request
+  and resume sends the record as-is. A fork may therefore run under the source's recorded system
+  prompt and its tool descriptions rather than the run's.
+
+Slice 1 ships the fork with the CLI default (snapshot `on`). That record is part of "the context of
+session X" the owner asked for, and it grants nothing: tools, permission mode, model and working
+directory come from the launch flags, which probe P1 checks in the stream's `init` line, and the
+typed result is validated as for any call. Probe P1 measures both questions with markers set by
+`--append-system-prompt` (so a marker lives only in the recorded system prompt, never in the
+transcript): does the fork reuse the record, and does `--system-prompt-snapshot off` on the fork
+make the launch's prompt apply instead?
+
+- If `off` restores the launch's prompt and the inherited record broke the probe's typed result,
+  `--system-prompt-snapshot off` becomes the fourth token of the Claude fragment.
+- If `off` restores it and nothing broke, the default stays and the spec documents the flag's
+  effect.
+- If `off` still shows the source's marker, a fork always runs under the source's recorded system
+  prompt. The spec states that as a limit. The fallback for an author who needs the run's own system
+  prompt is not to fork: an ordinary call, with what it needs from the session handed over as an
+  artifact.
+- If the typed result failed under the inherited record and `off` does not help, the plan stops and
+  returns to design.
+
+An author-facing switch is out of scope until a use asks for it.
 
 Rejected: a `fork_command` field on `ProviderSessionSupport` (plain `claude` and `claude_metered`
 have no session support, and a session request brings the session-identity check, which a fork
@@ -151,7 +173,8 @@ twice:
   marker of commands; the checker admits `never` on a provider node only with `continue_session`
   in its policy. Every route the runtime already guards for such a node follows: a retry or a
   `resume` after any earlier attempt of the step is refused `lexical_restore_pending_effect_unsafe`
-  before launch, and an edited-program plan may not cancel its commit.
+  before launch, an edited-program plan may not cancel its commit, and (after D8) `invalidate` of
+  an earlier step may not cancel it either.
 - **Crash between launch and commit.** The conversation may already hold the turn. `resume`
   refuses the step with `lexical_restore_pending_effect_unsafe`; the operator sees the existing
   recovery lines: the step "declares that it must not be repeated, and its last attempt did not
@@ -160,8 +183,32 @@ twice:
   must not apply to this step: the `never` refusal runs before attempt allocation in
   `runtime.prepare_effect` and in the resume preflight (`effect_inputs`), and a plan test pins
   that `resume` neither re-dispatches nor adopts the pending attempt.
-- **After commit.** The result is reused. The only way to append again in the same run is an
-  explicit `invalidate` of the step, the existing consent for a `must_not_repeat` effect.
+- **After commit.** The result is reused. `invalidate` of the step itself is the existing explicit
+  consent for a `must_not_repeat` effect: the next `resume` appends exactly once more. `invalidate`
+  of any *earlier* step must not re-append behind the operator's back. Today it does, for every
+  `must_not_repeat` effect, commands included. `invalidate_suffix` (`memo.py`) cancels the chosen
+  commit and every later active commit without reading `repeat`. `_retry_baseline` (`attempts.py`)
+  then returns None for a cancelled commit, so the `never` refusal does not fire and a plain
+  `resume` runs the step again. D8 closes that existing defect for every never-repeat step.
+- **Run references.** An unconfined `run-ref` child is not resumed when the parent's `run_ref`
+  attempt is retried. `prepare_run_ref_lifecycle_allocation` discards the incomplete attempt
+  (`discard_incomplete_attempt_and_rerun_fresh`) and selects the next ordinal. The child process
+  (`run_ref/child.py`, `_execute_closed_path`) then compiles the path program and starts a fresh
+  run with `execute_pure_run`. A `:continue-session` inside the child would have no memo of its
+  earlier append and would append again.
+
+  Slice 1 therefore refuses `:continue-session` in any run started as a run-reference child.
+  Before the child's authority is published, `_execute_closed_path` scans the compiled program's
+  provider nodes and refuses one with `continue_session` (`provider_session_continue_in_run_ref`).
+  No step of the child has run, so nothing was appended; the parent's attempt fails with that code,
+  and a retry is refused the same way. Confined children already refuse provider effects
+  (command-only confinement).
+
+  Rejected: marking the parent's `run_ref` node never-repeat. The parent cannot see the child's
+  program, which compiles in the child process, and the mark would forbid every harmless retry of a
+  child.
+- **A second `orchestrator run`** of the same program with the same conversation id appends again.
+  That is by design: a new run is a new set of effects. The spec and the guide say so.
 - **Id not found.** There is no agy store reader, so existence is not checked before launch;
   only the id's form is. An unknown id fails at launch, from agy's own failure. If probe P3 shows a
   stable signature for it in `agy 1.5.20` (an exit status with a stream `result` status or a stderr
@@ -228,7 +275,18 @@ digest above.
   home cannot see it and gets `provider_session_not_found`; nothing is copied or linked into a
   private home, and no credential file is touched.
 - **What the call can do.** The call runs with the template's own flags (permissions, sandbox,
-  model, effort) in the run's workspace. It inherits the source conversation, and on Claude
+  model, effort), with the run's workspace as its working directory. But the transcript, and
+  probably the recorded prompt's environment block, give the model the source session's working
+  directory and absolute paths into the owner's checkout. Under a template that bypasses permission
+  prompts, a fork can therefore read and edit files outside the run's workspace. Those templates are
+  `claude_unrestricted_workspace` (`bypassPermissions`) and every built-in Codex template
+  (`--dangerously-bypass-approvals-and-sandbox`). That is a limit the author accepts by using the
+  operand with such a template.
+
+  When it is not wanted, use `claude_metered`. It passes no bypass flag, so its permission rules
+  come from the owner's Claude settings, and print mode denies an edit that needs approval. Codex
+  has no built-in alternative: `codex exec fork` accepts no `-s/--sandbox`. A sandboxed Codex fork
+  would need a workflow template passing the sandbox through `-c`, which is not verified. It inherits the source conversation, and on Claude
   possibly its recorded system prompt (D2), so instructions from the owner's session can pull
   against the run's prompt; validation catches a malformed result, not a biased one.
 - **Tests** use stand-in `claude`, `codex` and `agy` on `closed_path(...)`, with `CLAUDE_CONFIG_DIR`
@@ -264,6 +322,29 @@ under a cap; leave headroom of at least one long call below the cap; fork a shor
 compacted session; for a parallel map of forks, remember that each item pays for the context.
 `report`'s ordinary rates understate long-context requests (existing limit).
 
+### D8. `invalidate` refuses a suffix holding another never-repeat commit
+
+For every never-repeat step (`must_not_repeat` commands and `:continue-session` calls):
+`invalidate STEP` refuses `invalidate_must_not_repeat_committed`, naming the steps, when the suffix
+it would cancel holds an active commit of a `repeat: never` node other than `STEP` itself.
+
+- **Where.** In `invalidate_suffix`, next to the existing `invalidate_coordinator_committed`
+  refusal, and before any write.
+- **Which node.** It is read in the program that wrote the commit, with the lookup
+  `rebase._refuse_repeat` already uses (`authority.program_at(offset)`, `site_nodes`, the
+  dynamic-index fallback). That lookup moves into one shared helper for both callers.
+- **What the operator sees.** The recovery line names the refused steps and the remedy: a fresh
+  `run`, or `invalidate` of a never-repeat step itself when no other one lies after it.
+- **Edits.** `resume --accept-changes` plans already refuse to cancel such a commit (`rebase.py`);
+  this makes `invalidate` agree with them.
+- **Existing defect.** This fixes an existing defect of commands, recorded in the defect backlog
+  (the plan's task T7). It changes the outcome of `invalidate` for runs that hold a
+  `must_not_repeat` command behind the chosen step: those runs repeated the command silently, and
+  now `invalidate` refuses.
+
+Rejected: a flag that lets `invalidate` cancel never-repeat commits anyway (no use has asked for
+it; a fresh run does the same openly).
+
 ## What This Makes Harder Later
 
 - A session is a raw `String`. A typed session value (for example returning the fork's id so a
@@ -290,9 +371,11 @@ author switch for Claude's system-prompt snapshot.
 
 ## Spec Impact
 
-In the change that lands the code: [Providers](../../specs/providers.md) (a section on calls from
-an existing session: argv per CLI, the Codex allowlist with its pinned version, the agy append and
-its non-repeat rule, preflight codes, records, metering), the keyword set of
+In the change that lands the code: [CLI](../../specs/cli.md) (the `invalidate` refusal of D8 and
+its diagnostics row), [Providers](../../specs/providers.md) (a section on calls from an existing
+session: argv per CLI, the Codex allowlist with its pinned version, the agy append with its
+non-repeat rule, the run-reference refusal and the second-run rule, the path limit under bypass
+templates, preflight codes, records, metering), the keyword set of
 [frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy),
 the [drafting guide](../lisp_workflow_drafting_guide.md#8-structured-provider-results), a
 [capability matrix](../capability_status_matrix.md) row with the probed CLI versions, and a
