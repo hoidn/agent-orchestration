@@ -24,9 +24,9 @@ scripts/agent_webui.sh status      # proxy 401 and webui 200 mean both are up
 scripts/agent_webui.sh stop        # stops the page and the proxy; agent sessions stay
 ```
 
-Open `http://127.0.0.1:3000`. The first visit creates the admin account; later sign-ups wait for
+Open `http://127.0.0.1:8888`. The first visit creates the admin account; later sign-ups wait for
 that admin's approval. From another machine, forward the port:
-`ssh -L 3000:127.0.0.1:3000 <host>`.
+`ssh -L 8888:127.0.0.1:8888 <host>`.
 
 The model list has four entries (`MODELS` in the proxy):
 
@@ -75,7 +75,7 @@ Environment variables read by `scripts/agent_webui.sh start`:
 | `AGENT_WEBUI_CODEX_CMD` | `codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false` | The command of a Codex session. The proxy appends the model |
 | `AGENT_WEBUI_AGY_CMD` | `agy --dangerously-skip-permissions` | The command of an `agy` session. The proxy appends the model and trusts the workspace for that launch only |
 | `AGENT_WEBUI_IDLE_SEC` | `8` | Seconds of a still terminal that end a reply with no end-of-turn row |
-| `WEBUI_HOST`, `WEBUI_PORT` | `127.0.0.1`, `3000` | Where the page listens |
+| `WEBUI_HOST`, `WEBUI_PORT` | `127.0.0.1`, `8888` | Where the page listens |
 | `AGENT_WEBUI_PORT` | `8770` | The proxy's loopback port |
 | `AGENT_WEBUI_NAME` | `agent-webui` | Names the tmux socket, the container, its data volume, and the configuration and state directories; a second name is a second, separate instance |
 | `AGENT_WEBUI_IMAGE` | `ghcr.io/open-webui/open-webui:main` | The Open WebUI image |

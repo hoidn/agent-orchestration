@@ -6,7 +6,7 @@
 # usage: scripts/agent_webui.sh start|stop|status
 # Settings (environment, read at start): AGENT_WEBUI_NAME (agent-webui), AGENT_WEBUI_WORKSPACE_ROOT
 # ($HOME/agent-webui-workspaces; each Open WebUI user gets one directory in it), AGENT_WEBUI_PORT (8770),
-# WEBUI_HOST (127.0.0.1), WEBUI_PORT (3000), AGENT_WEBUI_IMAGE, and the proxy's own settings (see
+# WEBUI_HOST (127.0.0.1), WEBUI_PORT (8888), AGENT_WEBUI_IMAGE, and the proxy's own settings (see
 # `configure` in the proxy).
 # Secrets: created once in $AGENT_WEBUI_CONF/env (mode 600): the proxy token and Open WebUI's secret key.
 set -euo pipefail
@@ -15,7 +15,7 @@ NAME=${AGENT_WEBUI_NAME:-agent-webui}
 CONF=${AGENT_WEBUI_CONF:-$HOME/.config/$NAME}
 export AGENT_WEBUI_NAME=$NAME AGENT_WEBUI_PORT=${AGENT_WEBUI_PORT:-8770}
 WEBUI_HOST=${WEBUI_HOST:-127.0.0.1}
-WEBUI_PORT=${WEBUI_PORT:-3000}
+WEBUI_PORT=${WEBUI_PORT:-8888}
 IMAGE=${AGENT_WEBUI_IMAGE:-ghcr.io/open-webui/open-webui:main}
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 T=(tmux -L "$NAME")
