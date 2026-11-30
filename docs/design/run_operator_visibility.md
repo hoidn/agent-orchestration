@@ -7,12 +7,13 @@ stall signal, and the messages and exit behavior around failure and interruption
 no new view. It makes the four existing surfaces (the `run` console, `report`, the
 dashboard, `monitor`) answer five questions from data the runtime already has.
 
-**Status.** `Partially implemented`. Implemented on `main`:
+**Status.** `Partially implemented`. Implemented:
 [processes and interruption](#processes-and-interruption) (P1 to P3),
 [live output](#live-output) (V1 to V3), [readable rows](#readable-rows) (R1 to R6, R2 and
-R3 as amended), [messages and launch](#messages-and-launch) (E1 to E5) and the
+R3 as amended), [usage by default](#usage-by-default) (M1 to M3),
+[messages and launch](#messages-and-launch) (E1 to E5) and the
 [dashboard's presentation](#dashboard-presentation) (D1 to D5). Designed, not built:
-[usage by default](#usage-by-default) (M1 to M3) and [liveness](#liveness) (L1, L2). The
+[liveness](#liveness) (L1, L2). The
 owner agreed to the direction ("yes; write up the design and plan"); an independent review
 returned "accept after fixes" (no blocker, six majors), which this text carries. The
 [plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger) records the
@@ -66,9 +67,8 @@ is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that
   (`_activity_stream` in `orchestrator/workflow/evaluated/providers.py`,
   `ActivityStream` in `orchestrator/providers/observation.py`); the dashboard links it in
   place of that call's raw `stdout.txt` (`orchestrator/dashboard/attempt_files.py`).
-  Because usage by default (M1) is not implemented, a plain built-in template is still
-  launched unmetered: its `stdout.txt` is plain text and its readable stream, and the plain
-  `claude -p` command prints nothing until it ends.
+  A failure the transport alone reports adds one `Provider error: <message>` line
+  (`orchestrator/providers/session_transport.py`).
 - Rows (R1 to R6). `load_evaluated_view(..., describe=True)` adds `call` on the read path;
   `effect_label` and `duration_text` in `orchestrator/workflow/evaluated/views.py` label
   rows and times for `report` (`orchestrator/observability/report.py`) and the dashboard.
@@ -77,13 +77,20 @@ is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that
   (`require_extern_targets` in `orchestrator/workflow_lisp/closed/artifact.py`); the
   `ended` line (`TerminalReporter.ended` in `orchestrator/cli/progress.py`); recovery
   commands prefixed `cd <workspace> && ` (`orchestrator/cli/recovery.py`).
+- Usage (M1 to M3). A provider call without a session that names a built-in `claude*`,
+  `codex*` or `agy` template launches its `<name>_metered` twin (`ProviderRegistry.plain_call`
+  in `orchestrator/providers/registry.py`), so it writes `usage.json` and `activity.txt`;
+  `<name>_plain` (`metered_templates`, same module) is the explicit unmetered call. The spend
+  cap's check resolves the template the same way (`_unmeterable` in
+  `orchestrator/workflow/evaluated/spend_cap.py`). `usage.json` records `requested_model`, and
+  `report` prints a `model` line with the requested id beside the served one when they differ
+  (`_model_text` in `orchestrator/observability/report.py`); an unpriced model shows its
+  tokens and cost `unknown`.
 - Dashboard (D1 to D5). The run list and run page of `orchestrator/dashboard/` follow
   D1 to D5; [specs/cli.md](../../specs/cli.md#evaluated-readers) states the layout,
   including that the content-security policy leaves no copy button.
-- Not yet: among plain provider calls, usage is recorded only by `<name>_metered`
-  templates (the others record `{"status": "unknown", "reason": "no_transport"}`); `report`
-  shows no last-output time; `monitor` never classifies an evaluated run as stalled; a
-  provider call has no default deadline.
+- Not yet: `report` shows no last-output time; `monitor` never classifies an evaluated
+  run as stalled; a provider call has no default deadline.
 
 ## Live Output
 
@@ -414,9 +421,9 @@ test of the whole: on a running parallel run, a person can identify the active p
 and model, find the latest failure and its stderr, open a produced file, and copy a
 `report` and a `resume` command that work.
 
-M1 also needs one live Codex call before the default changes: the metered Claude template
-ran live on 2026-11-12 and `agy_metered` on 2026-11-24, and the metered Codex template has
-not. That is provider spend and is gated in the plan.
+M1 also needed one live Codex call before the default changed: the metered Claude template
+ran live on 2026-11-12 and `agy_metered` on 2026-11-24. The Codex call was made under the
+plan's gate on 2026-11-29 ([ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger)).
 
 ## Open Prerequisites
 
@@ -428,10 +435,6 @@ not. That is provider spend and is gated in the plan.
   P2 needs the process-group record this design first proposed.
 - **OMP and V3.** Whether OMP's observation module can feed `activity.txt` is open; OMP
   calls have none.
-- **Served model on Codex** (M2) is inferred from reading the reader, not from a live
-  stream.
-- **Tool content in `stdout.txt`** (M1) is inferred for provider calls from the ruling on
-  agent turns; the live call confirms what the stream holds.
 
 ## Non-Goals
 

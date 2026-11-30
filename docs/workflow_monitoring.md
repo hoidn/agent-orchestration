@@ -22,19 +22,22 @@ Every surface below is a read-only view; the run's memo is the only authority
 - **`report`.** `orchestrator report` (the latest run; `--run-id` picks
   another) labels each step by its place in the program and what it calls,
   and prints its canonical identity, the text `invalidate` takes, in the
-  step's details. Its `## In Flight` section lists every running step with
-  its elapsed time, its attempt and the path of its readable stream.
+  step's details, with its usage and a `model` line once it has run
+  ([tokens and cost](#tokens-and-cost-of-a-run)). Its `## In Flight` section
+  lists every running step with its elapsed time, its attempt and the path of
+  its readable stream.
 - **A call's readable stream.** Follow one call with `tail -f` on the path
-  `report` prints. A call whose stdout is a Claude, Codex or `agy` transport
-  stream (a `<name>_metered` template, an agent turn, a `:delivery :two-turn`
-  call) writes `activity.txt`:
-  the assistant's text and one line per tool call,
-  `Tool started: <tool> — <summary>` (one line, at most 120 characters),
-  then `Tool completed: <tool>`. A call whose stdout is plain text (a
-  built-in template that is not metered, a command) has no `activity.txt`;
-  its `stdout.txt` is the stream, and the plain `claude -p` command prints
-  nothing until it ends. `stdout.txt` and `stderr.txt` exist from launch and
-  grow; a file's existence does not mean the attempt ended. The stream is
+  `report` prints. A call of a built-in `claude*`, `codex*` or `agy`
+  template (launched through its metered command by default), an agent turn
+  and a `:delivery :two-turn` call write `activity.txt`: the assistant's text
+  and one line per tool call, `Tool started: <tool> — <summary>` (one line,
+  at most 120 characters), then `Tool completed: <tool>`, and one
+  `Provider error: <message>` line when the CLI reports a failure only in its
+  stream. For a plain, unmetered launch, bind `<name>_plain`
+  (`{"providers.review": "claude_plain"}`): its plain-text `stdout.txt` is the
+  stream, with no `activity.txt` and no usage, and `claude -p` prints nothing
+  until it ends. A command's stream is its `stdout.txt`. `stdout.txt` and
+  `stderr.txt` exist from launch and grow; a file's existence does not mean the attempt ended. The stream is
   unmasked provider output: a tool summary can carry a secret the call was
   given.
 - **The dashboard.** `orchestrator dashboard --workspace "$(pwd)"` serves a
@@ -46,14 +49,15 @@ Every surface below is a read-only view; the run's memo is the only authority
   stream), Prompt, Result and Errors (its error and the last 60 lines of its
   `stderr.txt`). The pages of a running run reload every 5 seconds.
 
-From a stand-in run of a parallel map over a metered Claude call and a
-metered `agy` call (the kit in `tests/stand_in_kit.py`, on a closed `PATH`),
-`report` while both calls run:
+From a stand-in run of a parallel map over two calls bound to the built-in
+names, `{"providers.claude": "claude_unrestricted_workspace", "providers.agy": "agy"}`
+(the kit in `tests/stand_in_kit.py`, on a closed `PATH`), `report` while both
+calls run:
 
 ```text
 ## In Flight
-- 1. reports — r[0] reviews/item0 — claude_unrestricted_workspace_metered · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/9949…/attempt-1/activity.txt`
-- 2. reports — r[1] reviews/item1 — agy_metered · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/ef38…/attempt-1/activity.txt`
+- 1. reports — r[0] reviews/item0 — claude_unrestricted_workspace · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/9949…/attempt-1/activity.txt`
+- 2. reports — r[1] reviews/item1 — agy · stand-in · low: 2s so far, attempt 1, stream `<workspace>/.orchestrate/runs/<run id>/effects/ef38…/attempt-1/activity.txt`
 ```
 
 The second call's `activity.txt`, and the same lines on the console:
@@ -70,10 +74,19 @@ r[1] | Tool started: write_file — /work/ws/note.txt
 r[1] | Tool completed: write_file
 ```
 
+When it has finished, the same step's details in `report` (the stand-in's
+captured stream names the model that answered; the price table has no rates
+for it, so the cost is unknown and the figure a lower bound):
+
+```text
+- usage: `≥ input 16278, output 1860, cache_read 18328, cache_write 0; cost_usd unknown; attempts 1`
+- model: `gemini-3.8-flash-high (requested stand-in)`
+```
+
 Not yet available: `monitor` does not classify an evaluated run as stalled,
-`report` shows no time of last output, and a built-in template that is not
-metered reports no usage ([design, Liveness and Usage By Default](design/run_operator_visibility.md#liveness),
-not implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
+and `report` shows no time of last output
+([design, Liveness](design/run_operator_visibility.md#liveness), not
+implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
 [report markdown](../specs/observability.md#report-markdown),
 [attempt directories](../specs/state.md#attempt-directories) and the
 [display contract](../specs/observability.md).

@@ -210,9 +210,9 @@ full designs.
   resumes, and its report shows tokens per step and a total.
 - **State:** in execution under its
   [plan](2026-11-11-roadmap-phase-2-qualification-metering-names-plan.md).
-  Usage is recorded only for provider steps bound to the opt-in metered
-  templates, since switching the built-in templates would change what the
-  terminal shows. The Agent Sessions comparison is done: Retire by cost on
+  Usage is recorded for every provider call of a built-in `claude*`,
+  `codex*` or `agy` name, which launches its metered command
+  (run visibility, decision 20); `<name>_plain` is the unmetered call. The Agent Sessions comparison is done: Retire by cost on
   measure-free figures; the owner keeps Agent Sessions for the workflow
   patterns it allows (decision 11).
 - **Spend:** small, as gated tranches. **Effort:** 3–5 weeks.
@@ -944,17 +944,17 @@ After them come the [parked work](#parked-work), the
   digests, memo rows and published views byte-identical. Not done, because each changes a contract:
   dropping the replay after a commit (the remaining quadratic cost) and a build cache that lets
   resume skip compiling.
-- Run visibility for the operator ([decision 20](#owner-decisions)), in execution, read on `main` at `93c56fda` (2026-11-30):
+- Run visibility for the operator ([decision 20](#owner-decisions)), in execution (2026-11-30):
   [design](../design/run_operator_visibility.md) and [plan](2026-11-29-run-operator-visibility-plan.md).
   On `main`: a call's processes end with the call and an interrupt exits 130 with one resume line;
   `resume` and `invalidate` refuse beside a surviving attempt process; attempt files grow while a call
   runs, with a readable `activity.txt` stream and labelled console lines; readable rows in `report`
   and the dashboard; launch defaults and messages (`inputs.json` beside the source, a missing prompt
   file or unknown template refused before the first call, one closing line); the run list and run
-  page restyled. Not on `main`: usage by default (Tranche 3, reviewed on branch `opvis/t3`; its one
-  live Codex call was made on 2026-11-29, two calls priced USD 0.0012, recorded on that branch) and
-  the stall signal (Tranche 4, not started); the records tranche is partly done. The plan's status
-  line and its ledger row of 2026-11-30 list the merge commits.
+  page restyled; usage recorded by default for every call of a built-in `claude*`, `codex*` or `agy`
+  name, with the served and requested model (Tranche 3; its one live Codex call was made on
+  2026-11-29, two calls priced USD 0.0012). Not built: the stall signal (Tranche 4, not started); the
+  records tranche is partly done. The plan's status line and its ledger list the merge commits.
 - Side work, done on the owner's requests of 2026-11-29, read on `main` at `93c56fda` (2026-11-30);
   none has a weight in the table. Provider calls from an existing session (`:fork-session`,
   `:continue-session`; [plan](2026-11-29-provider-session-context-plan.md), merged `d0d006b2`) and
