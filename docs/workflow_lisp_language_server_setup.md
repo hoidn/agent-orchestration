@@ -27,9 +27,10 @@ python -m orchestrator.lsp
 ```
 
 The default install remains free of the LSP transport dependency. There is no
-bundled editor extension or syntax-highlighting grammar; adapt the command and
-initialization fields below to the generic-LSP configuration shape used by
-your editor.
+bundled editor extension; for Vim and Neovim the checkout holds a generated
+syntax file, `editors/nvim/syntax/orc.vim` ([Highlighting](#highlighting)).
+Adapt the command and initialization fields below to the generic-LSP
+configuration shape used by your editor.
 
 ## Workspace And Initialization
 
@@ -127,8 +128,8 @@ The implemented v1 surface is:
   `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`,
   `defresource`, and `deftransition` definitions, with full-form ranges and
   exact name-token selection ranges;
-- semantic tokens (`textDocument/semanticTokens/full`) for prompts, described
-  in [Prompt highlighting](#prompt-highlighting);
+- semantic tokens (`textDocument/semanticTokens/full`) for names and prompts,
+  described in [Highlighting](#highlighting);
 - hover (`textDocument/hover`), described in [Hover](#hover); and
 - deterministic, namespace-preserving completion for compiler-visible
   local/imported procedure and workflow names plus registered form heads.
@@ -183,7 +184,8 @@ first, when the compiler typed the name or the form it heads, a block of
 to the standard-library root or the workspace); then what is there, authored
 text as a `lisp` block (common indentation removed) and compiler text as a
 `text` block. A block holds at most 12 lines and 800 characters; what is cut
-becomes a last line `… (+N lines)`.
+becomes a last line `… (+N lines)`, and a first line longer than 800
+characters is itself cut there and ends in `…`.
 
 | Cursor on | Hover shows |
 | --- | --- |
@@ -233,26 +235,74 @@ callable** rows. Configuration-stale, unavailable, closed, unassociated,
 malformed, and index-failed entries remain empty. Definition and document
 symbols stay closed outside current success.
 
-### Prompt highlighting
+### Highlighting
 
-The server colours prompts through standard semantic tokens, so a client that
-supports them needs no extension or grammar. The legend is
-`tokenTypes = [macro, parameter]`,
-`tokenModifiers = [declaration, definition, prompt]`; `prompt` is a custom
-modifier on every token below, which clients that do not know it ignore:
+An `.orc` file is coloured by two layers
+([design](design/workflow_lisp_language_server.md#highlighting)):
 
-| Source | Token |
+- a Vim syntax file in this repository, `editors/nvim/syntax/orc.vim`,
+  colours what a token's spelling and its place after `(` decide: at once, in
+  any state of the file, without the server;
+- the server's semantic tokens colour names, from the last successful compile
+  of the saved file.
+
+The server sends no token for what the syntax file colours, so a form head, a
+literal or a keyword has one colour whether the file compiles or not; a
+compile only adds colours, on names.
+
+#### What the syntax file colours
+
+The file is generated from the compiler's form registry
+(`python -m orchestrator.lsp.vim_syntax > editors/nvim/syntax/orc.vim`); a
+test fails when a registered form is missing from it. A form head is coloured
+only directly after `(`: `:max`, a string and an argument named `max` are not
+heads. Colours named for seoul256 (dark), the theme it was checked with:
+
+| Group | Colours | Default link | seoul256 |
+| --- | --- | --- | --- |
+| `orcDefine` | definition forms: `workflow-lisp`, `defmodule`, `import`, `export`, `defproc`, `defworkflow`, `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath`, `defschema`, `defmacro`, `defun` | `Define` | orange |
+| `orcSpecial` | special forms: `let*`, `if`, `cond`, `match`, `bind-proc`, `proc-ref`, `let-proc`, `loop/recur`, `done`, `continue`, `record`, `variant`, … | `Statement` | bold green |
+| `orcBuiltin` | built-in operators: `list/take`, `list/map`, `=`, `and`, `string/concat`, … | `Function` | pale yellow |
+| `orcEffect` | effect forms: `provider-result`, `command-result`, `request-input`, `agent`, `run-ref`, `list/map-effect`, `with-live-providers`, `with-live-provider-peers` | `Exception` | strong pink |
+| `orcMacro` | the library macro `review-revise-loop` | `Macro` | |
+| `orcKeyword` | a keyword: `:who`, `:fills`, `:text` | `Identifier` | light pink |
+| `orcString`, `orcEscape`, `orcPlaceholder` | a string, to the end of the line when its quote is not closed; `\\`, `\"`, `\n`, `\t`; `{name}` in any string (`{{` is a literal brace) | `String`, `SpecialChar`, `Special` | blue-grey; peach for a placeholder |
+| `orcNumber`, `orcBoolean`, `orcComment`, `orcParen` | as the reader reads them (`-2`, `.5`, `1e5`; `true`) | `Number`, `Boolean`, `Comment`, `Delimiter` | |
+| `orcType`, `orcConstant` | guesses by spelling: an atom that starts with a capital (`Verdict`, `List[String]`); an atom of two or more capitals (`APPROVE`) | `Type`, `Constant` | gold; teal |
+
+Not coloured: `->`, names (until the server's tokens arrive), retired and
+compiler-private heads. One false colour: a binder spelled like a form head
+that opens its binding pair (`(defproc f ((list Int)) …)`) gets the head's
+colour.
+
+#### What the server colours
+
+The legend is `tokenTypes = [macro, parameter, function, type, variable, namespace]`,
+`tokenModifiers = [declaration, definition, prompt, effect, readonly]`; it only
+grows, so the prompt tokens keep their numbers. `prompt` and `effect` are
+custom modifiers, which clients that do not know them ignore.
+
+| Name | Token |
 | --- | --- |
-| the name in `(defprompt NAME …)` | `macro` with `declaration`, `definition`, `prompt` |
-| a prompt application head, local, `:only`, alias-qualified (`lib.shared`) or canonical, written in `:prompt` (phased or not), as a `request-input` question, inside a `let-proc` local, or as the argument of a `Prompt[T]` parameter at each call (a role from `std/ask`, any wrapper) | `macro` with `prompt` |
-| an extern prompt name in `:prompt` (`prompts.review`) | `macro` with `prompt` |
-| a `Prompt[T]` parameter in a `defproc` parameter list | `parameter` with `declaration`, `definition`, `prompt` |
-| that parameter's uses in the procedure's body | `parameter` with `prompt` |
+| the name in `defproc`, `defworkflow`; in `defrecord`, `defunion`, `defenum`, `defpath`, `defschema`; in `defmodule` | `function`; `type`; `namespace`; each with `declaration`, `definition` |
+| a procedure or workflow call head; the name in `(proc-ref name)` | `function`; a call head with `effect` when the procedure it calls has inferred effects (at a role call, the role's specialization: `planner` in `(planner (plan-steps …))`) |
+| a role: a `let*` name bound to `bind-proc` or `proc-ref` | `function` with `declaration`, `definition`; a use that is not a call, `function` |
+| a written type: a parameter's, `->`, a field's, a prompt slot's, in `record` and `variant`, type arguments (`String`, `List[Change]`) | `type` |
+| a parameter; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder | `parameter`; `variable`; with `declaration`, `definition` where bound, without at each use |
+| a provider extern (`providers.claude`) | `variable` with `readonly` |
+| the module path in `(import M …)`; a name in `:only (…)` | `namespace`; the token type of what it names, without modifiers |
+| prompts | as in [Prompt highlighting](#prompt-highlighting) |
 
-Every token joins a node the compiler kept to its original syntax by exact
-span; nothing is matched by name. Slot names, fill keywords, names in an
-`(import … :only (…))` list, and an application that a macro produces or
-receives as an argument get no token.
+A dotted `plan.steps` is one token and has its root's colour. Every token joins
+a compiler fact to an original identifier by exact span; nothing is matched by
+name, and when one fact source gives an identifier two answers it gets none.
+No token: anything inside a `defmacro` or a macro call (its head included),
+a specialization's body (a generic body is coloured as written, and a call in
+it has `effect` only when the generic procedure has effects of its own, not
+those a caller's provider gives it), a `let-proc` local's name and calls,
+field and slot names where declared, variant and enum members, `export` names,
+and keywords. Binders and uses get one colour: `declaration` marks the binder
+for a theme that styles it.
 
 Tokens come from the current successful compile, like definition. Without one
 (unsaved edits, a compile still running, a syntax error, a file never
@@ -265,6 +315,23 @@ again: colours appear when the first compile after opening finishes and are
 renewed after each save. The server announces `positionEncoding: "utf-16"`
 whatever the client offers; every range it sends is in UTF-16 units.
 
+#### Prompt highlighting
+
+Prompt names and `Prompt[T]` parameters carry the custom modifier `prompt`:
+
+| Source | Token |
+| --- | --- |
+| the name in `(defprompt NAME …)` | `macro` with `declaration`, `definition`, `prompt` |
+| a prompt application head, local, `:only`, alias-qualified (`lib.shared`) or canonical, written in `:prompt` (phased or not), as a `request-input` question, inside a `let-proc` local, or as the argument of a `Prompt[T]` parameter at each call (a role from `std/ask`, any wrapper) | `macro` with `prompt` |
+| an extern prompt name in `:prompt` (`prompts.review`) | `macro` with `prompt` |
+| a `Prompt[T]` parameter in a `defproc` parameter list | `parameter` with `declaration`, `definition`, `prompt` |
+| that parameter's uses in the procedure's body | `parameter` with `prompt` |
+
+Every token joins a node the compiler kept to its original syntax by exact
+span; nothing is matched by name. Slot names, fill keywords and an
+application that a macro produces or receives as an argument get no token; a
+prompt named in an `(import … :only (…))` list is a `macro` without `prompt`.
+
 #### Neovim
 
 Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
@@ -272,26 +339,35 @@ This `init.lua` is complete for a project with a `providers.json` and `.orc`
 files whose prompts are written inline with `defprompt`:
 
 ```lua
-vim.filetype.add({ extension = { orc = "workflow-lisp" } })
+vim.filetype.add({ extension = { orc = "orc" } })
 local REPO = "/path/to/agent-orchestration"
-vim.api.nvim_create_autocmd("FileType", { pattern = "workflow-lisp", callback = function(args)
+vim.opt.runtimepath:prepend(REPO .. "/editors/nvim")  -- syntax/orc.vim
+vim.api.nvim_create_autocmd("FileType", { pattern = "orc", callback = function(args)
   local root = vim.fs.root(args.buf, "providers.json")
   vim.lsp.start({ name = "workflow-lisp", cmd = { "python", "-m", "orchestrator.lsp" },
     cmd_env = { PYTHONPATH = REPO }, root_dir = root,
     init_options = { source_roots = { root }, provider_externs_path = "providers.json" } })
 end })
-vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.workflow-lisp", { link = "Special" })
+vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.orc", { link = "Special" })
 ```
 
 - `vim.filetype.add`: Neovim (0.12 checked) gives `.orc` files no filetype.
-  The filetype names the autocommand's pattern and is the suffix of every
-  highlight group below.
+  The filetype `orc` names the syntax file Neovim loads, the autocommand's
+  pattern, and the suffix of every highlight group below. (Configurations
+  copied from an earlier version of this page used `workflow-lisp`; rename it
+  in all three places.)
+- `runtimepath:prepend`: puts the repository's `editors/nvim` first, so
+  `syntax/orc.vim` is found there; with `syntax on` (Neovim's default) it is
+  loaded for each `orc` buffer. Do not also set `vim.bo.syntax` (for example
+  to `lisp`): that replaces it. An older `syntax/orc.vim` later on the path
+  (such as one in `~/.config/nvim/syntax/`) is passed over.
 - `vim.fs.root(args.buf, "providers.json")`: the nearest directory above the
   file that holds `providers.json` becomes the one workspace root and the
   source root. With none above the file, `root` is `nil`, the server refuses
   to initialize (`lsp_workspace_root_count_invalid: initialization requires
   exactly one distinct canonical workspace root`), Neovim shows that error,
-  and the file gets no diagnostics and no colours.
+  and the file gets no diagnostics and no name colours (the syntax file still
+  colours it).
 - `cmd_env = { PYTHONPATH = REPO }`: needed only when the `orchestrator`
   package is not installed from this checkout; set `REPO` to the checkout.
 - `python` must import `pygls`: `python -m pip install -e '.[lsp]'` from the
@@ -308,30 +384,63 @@ vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.workflow-lisp", { link = "Spec
   theme's colour for `@lsp.type.macro` applies (in the default theme, linked
   to `Constant`).
 
-What to see: a few seconds after the file opens (one compile), prompt names
-are coloured, and they stay through unsaved edits and are renewed after each
-save. To check, put the cursor on a prompt name and run `:Inspect`; under
-"Semantic Tokens" it lists `@lsp.type.macro.workflow-lisp` and
-`@lsp.typemod.macro.prompt.workflow-lisp`, plus
-`@lsp.typemod.macro.declaration.workflow-lisp` and
-`@lsp.typemod.macro.definition.workflow-lisp` on a `defprompt` name; a
-`Prompt[T]` parameter shows `@lsp.type.parameter.workflow-lisp`. "No items
-found" means no compile has succeeded yet: check `:LspInfo` (or
-`:checkhealth vim.lsp`) and the file's diagnostics.
+What to see, checked in headless Neovim 0.12 with seoul256 on
+`workflows/examples/ask_roles.orc`:
+
+- On opening, before any compile: the syntax file's colours (definition forms
+  orange, `let*` and `bind-proc` bold green, `list/map-effect` pink, `:who`
+  light pink, strings, numbers, `Verdict` gold); names plain.
+- A few seconds later (one compile): names too. `planner` at its call
+  `(planner (plan-steps …))` is pink like `provider-result`
+  (`@lsp.typemod.function.effect.orc`, which the syntax file links to
+  `orcEffect`); `planner` where bound, `run` and `ask` pale yellow
+  (`Function`); `Plan`, `String`, `List[String]` gold (`Type`);
+  `providers.claude` teal (`@lsp.typemod.variable.readonly.orc`, linked to
+  `Constant`); `ask_roles` and `std/ask` light blue (`Structure`); parameters
+  and locals Neovim's `@variable` (almost the normal text colour; in a
+  256-colour terminal without `termguicolors` no colour at all).
+- An unsaved edit, even one that unbalances the parentheses: the names keep
+  their colours, moved with the text; typed text has the syntax file's colours
+  at once (a new `(provider-result …` is pink), and a new name is plain until
+  the next successful save.
+- A saved file that does not compile: every line keeps the syntax file's
+  colours (the line after an unclosed quote included: a string ends at its
+  line), the names keep the colours of the last good compile, and the
+  diagnostic says what is wrong. A file that never compiled shows the syntax
+  file's colours only.
+
+To change a colour, link or set a group after the configuration above, for
+example:
+
+```lua
+vim.api.nvim_set_hl(0, "orcEffect", { link = "Special" })                 -- effect forms and effectful calls
+vim.api.nvim_set_hl(0, "orcKeyword", { link = "Constant" })               -- :keywords
+vim.api.nvim_set_hl(0, "@lsp.type.parameter.orc", { link = "Identifier" }) -- parameters
+vim.api.nvim_set_hl(0, "@lsp.mod.declaration.orc", { underline = true })  -- every binding and defined name
+```
+
+A syntax group is named in the table above; a name's group is
+`@lsp.type.TYPE.orc`, `@lsp.mod.MODIFIER.orc` or `@lsp.typemod.TYPE.MODIFIER.orc`
+(the most specific one that sets a colour wins). `:Inspect` on a token lists
+both: under "Syntax" the file's group, under "Semantic Tokens" the server's.
+"No items found" under "Semantic Tokens" means no compile has succeeded yet:
+check `:LspInfo` (or `:checkhealth vim.lsp`) and the file's diagnostics.
 
 No VS Code client extension is documented here; the server works with any
-extension that starts a generic stdio language server. With semantic
-highlighting on (`"editor.semanticHighlighting.enabled": true`), the theme's
-`macro` colour applies, and settings rules select a type, a type with a
-modifier, or any type with a modifier (this has not been checked in VS Code
-here):
+extension that starts a generic stdio language server, and the syntax file is
+for Vim and Neovim only, so VS Code shows the server's names on uncoloured
+text. With semantic highlighting on
+(`"editor.semanticHighlighting.enabled": true`), the theme's colours for the
+token types apply, and settings rules select a type, a type with a modifier,
+or any type with a modifier (this has not been checked in VS Code here):
 
 ```json
 "editor.semanticTokenColorCustomizations": {
   "rules": {
     "macro": "#c586c0",
     "macro.definition": { "foreground": "#c586c0", "bold": true },
-    "*.prompt": { "italic": true }
+    "*.prompt": { "italic": true },
+    "function.effect": "#e12672"
   }
 }
 ```
@@ -369,7 +478,7 @@ static-form recovery response, never stale callables.
 The implemented v1/L0/L1/L2/L3/L4/L5 surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
 compile cache or incrementality, rename, formatting, code
-actions, semantic tokens beyond prompts, multi-root workspace support, or non-default compile
+actions, semantic tokens for members, fields, macros or `export` names, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4
 ships the

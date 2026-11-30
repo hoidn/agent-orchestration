@@ -910,7 +910,7 @@ categories:
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
 | document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
 | completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
-| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current |
+| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current. The other names: [Highlighting](#highlighting) |
 | go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
 | go-to-definition | a compiler-kept `(type_name, span)` (parameters, results, prompt slots, record and union fields, `record`/`variant`/`:returns` in typed bodies) joined to its identifier, resolved by `linked_module_type_environment` to a type holding exactly one record, union, enum or path definition | that definition's span |
 | go-to-definition | a free `NameExpr` (or the root of a dotted access) in the scope of an authored parameter (a `let-proc` local's own included) or of a `let*`, `list/map`, `list/map-effect`, `loop/recur` (body and `:on-exhausted`, specification §13; the `:state` form's binder is its `(fn (name) …)`) or `match` binder, the scope taken from `expression_traversal.map_expr` and the binder joined by the form's span to its original binding name; a `let-proc` capture is not covered | the binding name |
@@ -1113,17 +1113,19 @@ removed; `text` for decoded prompt text and compiler-rendered signatures).
 Everything authored sits in a fenced block or a code span whose delimiter is
 longer than any backtick run inside it, so nothing is escaped and prompt text
 is never read as Markdown. A block holds at most 12 lines and 800 characters;
-what is cut is replaced by a last line `… (+N lines)`. Lines are not cut at a
-column: the hover float wraps. A client that asks for plain text gets the
+what is cut is replaced by a last line `… (+N lines)`. A line is cut at a
+column only when it alone passes 800 characters (one long template line); it
+then ends in `…`. Otherwise the hover float wraps. A client that asks for plain text gets the
 same Markdown.
 
 ### Highlighting
 
-**Status: designed 2026-11-30, not built** (owner request: colour the whole
-language, not only prompts). Slices, tasks, measurements and the owner's
+**Status: designed 2026-11-30; the lexical layer (S1) and names (S2) built
+2026-11-30, the later slice (S3) not selected** (owner request: colour the
+whole language, not only prompts). Slices, tasks, measurements and the owner's
 editor lines are in the
-[plan](../plans/2026-11-30-lsp-whole-language-highlighting-plan.md). Served
-today: the prompt tokens of the navigation index table, nothing else.
+[plan](../plans/2026-11-30-lsp-whole-language-highlighting-plan.md); setup in
+the [setup guide](../workflow_lisp_language_server_setup.md#highlighting).
 
 An `.orc` file is coloured by two layers, each with its own kind of fact.
 
@@ -1194,8 +1196,13 @@ on a local it would say nothing.
 
 Placement. A token is sent only for an identifier of the reader's original
 syntax whose exact span a compiler fact carries and whose text is the name
-that fact carries; nothing is found by searching text. Facts are read from
-authored owners only and from nodes with an empty expansion stack. So:
+that fact carries; nothing is found by searching text. An identifier of the
+original syntax is an item of a list the reader read, or a module name, an
+`import` module path or an `:only` name, whose spans the syntax layer keeps on
+the directive; none lies inside a `defmacro` form. Facts are read from
+authored owners only and from nodes with an empty expansion stack, and a
+record's or union's field types only from a definition whose original form
+is its own `defrecord` or `defunion`. So:
 
 - a specialization's body, which repeats the generic body's spans with one
   caller's meaning, gives no token; the generic body is coloured as written,
@@ -1208,9 +1215,12 @@ authored owners only and from nodes with an empty expansion stack. So:
   at its call site) names no identifier and gives no token.
 
 Sources are read in a fixed order (prompts, declaring names, call heads,
-types, binders and uses, externs, imports) and the first to name an
-identifier decides; when one source gives one identifier two answers it gets
-none. Rows are lenient like the coverage rows: a fact that does not join is
+roles and their uses, types, other binders and uses, externs, imports) and
+the first to name an identifier decides; when one source gives one identifier
+two answers it gets none. A role call is a call head, so it is `function` with
+`effect`, not the plain `function` of a role's other uses. An `:only` name
+takes only the token type of what it names: a prompt there is `macro` without
+`prompt`, so the prompt rows are those of the prompt view. Rows are lenient like the coverage rows: a fact that does not join is
 skipped and never fails the index.
 
 Without a current snapshot the answer stays `ContentModified` and the refresh
