@@ -472,14 +472,21 @@ def statement_problem(pkg, names):
     return b.statement_reason(text, b.added_lines(upstream)) or (f"statement names {named}" if named else None)
 
 
+def is_fit(check):
+    """A check's verdict: the coordinator's ruling's `fit` where there is one, else the auditor's."""
+    return check["ruling"]["fit"] if check.get("ruling") else check["fit"]
+
+
 def fitness_problem(pkg, row):
-    """Why audited package `pkg` disagrees with its fitness row (plan 2026-11-30, Task 7), or None."""
-    fit = [c["node"] for c in row["checks"] if c["fit"]]
+    """Why audited package `pkg` disagrees with its fitness row (plan 2026-11-30, Task 7), or None. A check is
+    settled by a review starting `agree` (a note may follow) or by a ruling."""
+    fit = [c["node"] for c in row["checks"] if is_fit(c)]
     if row["kept"] != (len(fit) >= 2):
         return f"kept is {row['kept']} with {len(fit)} fit checks (a task needs two)"
     if not row["kept"]:
         return None
-    unsettled = [c["node"] for c in row["checks"] if c.get("review") != "agree" and not c.get("ruling")]
+    unsettled = [c["node"] for c in row["checks"]
+                 if not str(c.get("review") or "").startswith("agree") and not c.get("ruling")]
     listed = (pkg / "hidden_tests.txt").read_text().split()
     visible = json.loads((pkg / "seed/dev-check.json").read_text())["argv"][-1]
     if listed != fit + row["existing"]:

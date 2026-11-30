@@ -419,8 +419,21 @@ def test_verify_refuses_an_audited_package_that_disagrees_with_its_fitness_row(t
 
 def test_verify_accepts_a_disputed_check_that_has_a_ruling(tmp_path):
     def disputed(pkg, row):
-        row["checks"][0] |= {"review": "dispute: pins a name", "ruling": "kept: the name is the asked flag"}
+        row["checks"][0] |= {"review": "dispute: pins a name", "ruling": {"fit": True, "reason": "the asked flag"}}
     assert tiers.verify(verified_kit(tmp_path, "current", disputed)) is None
+
+
+def test_verify_accepts_an_agreement_with_a_note(tmp_path):
+    def noted(pkg, row):
+        row["checks"][0]["review"] = "agree, with a note: the visible check depends on a seam"
+    assert tiers.verify(verified_kit(tmp_path, "current", noted)) is None
+
+
+def test_a_ruling_that_drops_a_fit_check_removes_it_from_the_expected_hidden_set(tmp_path):
+    def dropped(pkg, row):
+        row["checks"][2] |= {"review": "dispute", "ruling": {"fit": False, "rule": "F5", "reason": "an internal name"}}
+    with pytest.raises(SystemExit, match=re.escape("kept is True with 1 fit checks")):
+        tiers.verify(verified_kit(tmp_path, "current", dropped))
 
 
 def test_verify_refuses_a_statement_that_names_a_test_function(tmp_path):
