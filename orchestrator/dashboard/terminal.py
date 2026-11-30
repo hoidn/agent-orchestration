@@ -219,34 +219,40 @@ def main(argv: Sequence[str]) -> int:
     line with its code and returns 2; a declined question returns 1."""
     os.environ.pop("PYTHONPATH", None)          # no session inherits the dashboard's import path
     try:
-        command, directory, name = _resolve(argv)
+        command, directory, name, outside = _resolve(argv)
         tmux = _tmux()
-        if not _has_session(tmux, name) and not _confirmed(command, directory):
+        if not _has_session(tmux, name) and not _confirmed(command, directory, outside):
             return 1
         _enter(directory)
     except Refused as refused:
         print(f"orc-chat: refused: {refused.code}", file=sys.stderr, flush=True)
         return 2
-    os.execv(tmux, session_argv(name, command.argv))
+    os.execv(tmux, session_argv(name, directory, command.argv))
     return 0        # not reached
 
 
-# The session's command: the CLI's words travel as "$@" and are never joined into a string. A CLI that exits 0 ends
-# its session; one that exits otherwise (127 when it cannot be started) leaves its error and its status on screen
-# until Enter, and then the session ends.
-SESSION_TAIL = '"$@" || { s=$?; printf "\\n[exited with status %s; press Enter to close] " "$s"; read -r _; }'
+# The session's command. Its first argument is the launch directory: the pane enters it and checks that it is still
+# that directory before anything starts (tmux enters it again by path when it starts the pane, after the wrapper's
+# checks), else it says so and starts nothing. The CLI's words follow and travel as "$@", never joined into a string.
+# A CLI that exits 0 ends its session; one that exits otherwise (127 when it cannot be started) leaves its error and
+# its status on screen until Enter, and then the session ends.
+SESSION_TAIL = ('cd -P -- "$1" && [ "$(pwd -P)" = "$1" ] || { printf "\\n[the launch directory changed; nothing was '
+                'started; press Enter to close] "; read -r _; exit 2; }; shift; '
+                '"$@" || { s=$?; printf "\\n[exited with status %s; press Enter to close] " "$s"; read -r _; }')
 
 
-def session_argv(name: str, words: Sequence[str]) -> list[str]:
-    """X6, X9: the tmux command line that attaches to the session `name` or creates it running `words` through the
-    tail, without the result locator and the known variables of a Claude Code session (`SESSION_UNSET`)."""
+def session_argv(name: str, directory: Path, words: Sequence[str]) -> list[str]:
+    """X6, X9: the tmux command line that attaches to the session `name` or creates it running `words` in `directory`
+    through the tail, without the result locator and the known variables of a Claude Code session
+    (`SESSION_UNSET`)."""
     unset = [word for variable in SESSION_UNSET for word in ("-u", variable)]
     return ["tmux", "-L", SERVER, "new-session", "-A", "-s", name, "--", "env", *unset, "sh", "-c", SESSION_TAIL,
-            "sh", *words]
+            "sh", str(directory), *words]
 
 
-def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str]:
-    """The continue command of the row the three request values name, its launch directory and its session name."""
+def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str, bool]:
+    """The continue command of the row the three request values name, its launch directory, its session name and
+    whether that directory lies outside the run's workspace root."""
     if len(argv) != 4:
         raise Refused("arguments")
     roots, workspace_id, run_dir, digest = argv
@@ -265,7 +271,8 @@ def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str]:
         raise Refused(reason or "call_live")
     (command,) = commands
     directory = _launch_directory(command.cwd)
-    return command, directory, session_name(row.workspace_root, run_dir, step.ref, command.argv)
+    outside = not directory.is_relative_to(row.workspace_root)
+    return command, directory, session_name(row.workspace_root, run_dir, step.ref, command.argv), outside
 
 
 def _detail(roots: str, workspace_id: str, run_dir: str):
@@ -285,10 +292,11 @@ def _detail(roots: str, workspace_id: str, run_dir: str):
 
 def launch_directory(cwd: Path) -> Optional[Path]:
     """X5: the call's recorded launch directory when it is an absolute path that resolves to itself (no component is
-    a symlink) and is a directory; else None. The Chat tab offers a link and the wrapper starts a session only for
-    such a directory, wherever the call's `:workspace` put it."""
+    a symlink), is a directory and does not end in `;` (it is an argument of tmux, which reads a trailing `;` as the
+    end of a command); else None. The Chat tab offers a link and the wrapper starts a session only for such a
+    directory, wherever the call's `:workspace` put it."""
     path = Path(cwd)
-    if not path.is_absolute():
+    if not path.is_absolute() or str(path).endswith(";"):
         return None
     try:
         resolved = path.resolve(strict=True)
@@ -330,11 +338,13 @@ def _has_session(tmux: str, name: str) -> bool:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
 
 
-def _confirmed(command: CommandModel, directory: Path) -> bool:
-    """X6: discard input typed ahead, say what would start and where, and read one line; only `y` goes on."""
+def _confirmed(command: CommandModel, directory: Path, outside: bool) -> bool:
+    """X6: discard input typed ahead, say what would start and where (and when that is outside the run's workspace),
+    and read one line; only `y` goes on."""
     termios.tcflush(0, termios.TCIFLUSH)
+    where = f"in {directory}" + (" (outside the run's workspace)" if outside else "")
     lines = [f"No session is open for this call. Starting one runs {MEANING[command.argv[0]]}:",
-             f"  {shlex.join(command.argv)}", f"in {directory}", *command.warnings]
+             f"  {shlex.join(command.argv)}", where, *command.warnings]
     print("\n".join(_printable(line) for line in lines))
     print("Start it? Type y and Enter: ", end="", flush=True)
     return sys.stdin.buffer.readline().rstrip(b"\r\n") == b"y"
