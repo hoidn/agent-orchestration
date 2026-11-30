@@ -69,7 +69,8 @@ def _launcher() -> Path:
             capture_output=True,
             env={**os.environ, "TMPDIR": str(cache)},
         )
-    launcher.chmod(0o500)
+    if launcher.stat().st_mode & 0o777 != 0o500:   # a chmod changes st_ctime, which a resume running in another
+        launcher.chmod(0o500)                       # worker re-checks around hashing this shared file
     return launcher
 
 
