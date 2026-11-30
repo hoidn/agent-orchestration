@@ -1341,7 +1341,9 @@ provider call is an *open-input call* when it is a plain call (no provider sessi
 `:continue-session`) of a built-in name whose prompt travels on standard input and whose CLI has input flags
 (`ProviderRegistry.opens_input`). Today that is `claude_unrestricted_workspace` alone. Every other call, a
 template registered under that name, the explicit `claude_unrestricted_workspace_metered` and `_plain` names, and
-every call of an invocation without the flag launch as described above.
+every call of an invocation without the flag launch as described above. Agent turns, `:delivery :two-turn` calls
+and phased calls never open their input under `--chat`: they launch by their session or interactive commands, as
+without the flag.
 
 - Command: the built-in's metered command plus Claude's input flags, `--input-format stream-json
   --replay-user-messages` (`_TRANSPORTS`; `ProviderRegistry.plain_call(name, open_input=True)`). The command is
