@@ -392,7 +392,9 @@ def _assert_terminal_or_invalidated_parity(workspace, run_root, status):
     assert payload["run"]["status"] == status
     assert _outputs(response) == run.state["workflow_outputs"] == payload["run"]["workflow_outputs"]
     assert list(run.state["steps"]) == [row["name"] for row in payload["steps"]]
-    assert _dashboard_detail(workspace, run_root).cursor.summary == (run.state["next_effect"] or "")
+    next_effect = run.state["next_effect"]
+    assert [node.step_id for node in _dashboard_detail(workspace, run_root).cursor.nodes] == (
+        [next_effect] if next_effect else [])
     assert _tree_bytes(workspace) == before
     return event
 

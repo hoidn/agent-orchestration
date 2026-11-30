@@ -17,7 +17,7 @@ from orchestrator.dashboard.server import DashboardApp
 from orchestrator.state import StateManager
 from orchestrator.workflow.evaluated.memo import MemoError
 from orchestrator.workflow.workspace_files import WorkspaceFiles
-from orchestrator.workflow.evaluated.views import has_evaluated_authority
+from orchestrator.workflow.evaluated.views import duration_text, has_evaluated_authority
 from tests.test_workflow_evaluated_readers import _pure_run, _scalar_run
 from tests.test_workflow_evaluated_invalidate import _tree_bytes, _completed_run, _cli
 from tests.test_workflow_evaluated_resume_kills import _write_command_case, _run_root
@@ -35,23 +35,38 @@ def _outputs(response):
     return json.loads(html.unescape(match.group(1)))
 
 
-_STEP_LINE = re.compile(r'<li><a href="(?P<href>[^"]*/steps/[^"]*)">(?P<name>[^<]*)</a> '
-                        r'(?P<status>\S+) (?P<kind>\S+) <small>(?P<timing>[^<]*)</small></li>')
+_STEP_LINE = re.compile(r'<li><a href="(?P<href>[^"]*/steps/[^"]*)" title="(?P<identity>[^"]*)">(?P<label>[^<]*)</a> '
+                        r'(?P<status>\S+) (?P<kind>\S+) <small>(?P<timing>[^<]*)</small>.*</li>')
 _FILE_LINE = re.compile(r'<li>[^<]*: <a href="(?P<href>[^"]*/files/[^"]*)">')
+_TIMING_KEYS = ("attempt", "started", "completed", "program")
+
+
+def _timing(text):
+    """`attempt N, started T, completed T, 8m 32s, program P` as facts; the unkeyed part is the time."""
+    facts = {"time": None}
+    for part in html.unescape(text).split(", "):
+        key, _, value = part.partition(" ")
+        if key in _TIMING_KEYS:
+            facts[key] = value
+        elif part:
+            facts["time"] = part
+    return facts
 
 
 def _timeline(response):
-    """Effect rows of the run page's Step Timeline: name, status, kind, attempt, timing and file links."""
+    """Effect rows of the run page's Step Timeline: identity (`name`), label, status, kind, timing and the
+    attempt-file links listed under the row (rows of a parallel map list theirs on the effect page)."""
     section = response.body.decode().split("<h2>Step Timeline</h2>", 1)[1].split("</section>", 1)[0]
     rows = []
     for line in section.splitlines():
         if (step := _STEP_LINE.search(line)) is not None:
-            timing = dict(part.split(" ", 1) for part in html.unescape(step["timing"]).split(", ") if part)
-            rows.append({"name": html.unescape(step["name"]), "status": step["status"], "kind": step["kind"],
-                         "href": html.unescape(step["href"]), "files": [],
+            timing = _timing(step["timing"])
+            rows.append({"name": html.unescape(step["identity"]), "label": html.unescape(step["label"]),
+                         "status": step["status"], "kind": step["kind"], "href": html.unescape(step["href"]),
+                         "files": [],
                          "attempt": int(timing["attempt"]) if "attempt" in timing else None,
                          "started": timing.get("started"), "completed": timing.get("completed"),
-                         "duration": int(timing["duration"].removesuffix(" ms")) if "duration" in timing else None})
+                         "time": timing["time"], "program": timing.get("program")})
         elif (link := _FILE_LINE.search(line)) is not None:
             rows[-1]["files"].append(html.unescape(link["href"]))
     return rows
@@ -117,7 +132,7 @@ def test_dashboard_real_writer_partial_tail_cursor_and_kill(tmp_path, kill_stage
         _wait_marker(process, control / "started")
         run_root = _run_root(workspace)
         initial = _assert_live_dashboard(workspace, run_root, "running")
-        assert initial.cursor.summary == initial.state["current_step"]["identity"]
+        assert [node.step_id for node in initial.cursor.nodes] == [initial.state["current_step"]["identity"]]
         (control / "started.release").touch()
         _wait_marker(process, control / "partial")
         partial = _assert_live_dashboard(workspace, run_root, "running")
@@ -125,7 +140,7 @@ def test_dashboard_real_writer_partial_tail_cursor_and_kill(tmp_path, kill_stage
         (control / "partial.release").touch()
         _wait_marker(process, control / "first")
         current = _assert_live_dashboard(workspace, run_root, "running")
-        assert current.cursor.summary == current.state["next_effect"]
+        assert [node.step_id for node in current.cursor.nodes] == [current.state["next_effect"]]
         if kill_stage == "last":
             (control / "first.release").touch()
             _wait_marker(process, control / "last")
@@ -352,7 +367,7 @@ def test_dashboard_unsettled_coordinator_needs_no_reconciliation(tmp_path, monke
         assert detail.row.display_status == "settling" and detail.workflow_outputs is None
         step, = detail.steps
         assert step.kind == "run_ref" and step.status == "settling"
-        assert detail.cursor.summary == step.ref
+        assert [node.step_id for node in detail.cursor.nodes] == [step.ref]
         assert detail.state["memo_offset"] == snapshot.complete_bytes
         assert _tree_bytes(tmp_path) == before
 
@@ -396,16 +411,16 @@ def test_run_page_shows_attempt_and_timing_per_effect(tmp_path):
     assert _cli(tmp_path, "resume", run_root.name).returncode == 0
     report = _cli(tmp_path, "report", "--run-id", run_root.name, "--runs-root", str(run_root.parent), "--format", "json")
     assert report.returncode == 0, report.stderr
-    expected = [(row["name"], row["attempt"], row["started_at"], row["completed_at"], row["duration_ms"])
+    expected = [(row["name"], row["attempt"], row["started_at"], row["completed_at"], duration_text(row["duration_ms"] / 1000))
                 for row in json.loads(report.stdout)["steps"]]
     before = _tree_bytes(tmp_path)
     app = DashboardApp(RunScanner([tmp_path]))
     rows = _timeline(app.handle("GET", f"/runs/w0/{run_root.name}"))
     assert [row["attempt"] for row in rows] == [1, 2, 2]
-    assert [(row["name"], row["attempt"], row["started"], row["completed"], row["duration"]) for row in rows] == expected
+    assert [(row["name"], row["attempt"], row["started"], row["completed"], row["time"]) for row in rows] == expected
     for name, attempt, started, completed, duration in expected:
         page = app.handle("GET", f"/runs/w0/{run_root.name}/steps/{quote(name, safe='')}").body.decode()
-        assert f"<p>Attempt: {attempt}</p>" in page and f"<p>Duration: {duration} ms</p>" in page
+        assert f"<p>Attempt: {attempt}</p>" in page and f"<p>Duration: {html.escape(duration)}</p>" in page
         assert f"<p>Started: {html.escape(started)}</p>" in page and f"<p>Completed: {html.escape(completed)}</p>" in page
     assert _tree_bytes(tmp_path) == before
 
@@ -456,11 +471,15 @@ def test_parallel_map_items_are_rows_with_item_index(tmp_path):
     assert result.returncode == 1, result.stderr
     run_root = _run_root(tmp_path)
     before = _tree_bytes(tmp_path)
-    rows = _timeline(DashboardApp(RunScanner([tmp_path])).handle("GET", f"/runs/w0/{run_root.name}"))
+    app = DashboardApp(RunScanner([tmp_path]))
+    page = app.handle("GET", f"/runs/w0/{run_root.name}")
+    rows = _timeline(page)
     by_index = {int(re.search(r"par-map:repo\[(\d+)\]", row["name"])[1]): row for row in rows}
     assert sorted(by_index) == [0, 1, 2] and len(rows) == 3
     assert [by_index[index]["status"] for index in range(3)] == ["completed", "failed", "completed"]
-    attempts = [{href.rsplit("/", 1)[0] for href in by_index[index]["files"]} for index in range(3)]
+    assert page.body.decode().count("<details") == 1 and all(not row["files"] for row in rows)
+    effect_pages = [app.handle("GET", by_index[index]["href"]).body.decode() for index in range(3)]
+    attempts = [{html.unescape(link).rsplit("/", 1)[0] for link in _FILE_LINE.findall(body)} for body in effect_pages]
     assert all(len(directory) == 1 for directory in attempts)
     assert len(set.union(*attempts)) == 3
     assert _tree_bytes(tmp_path) == before

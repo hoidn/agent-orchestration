@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Mapping
+
+from orchestrator.workflow.evaluated.views import effect_label, in_flight, map_groups, map_summary, row_time
 
 
 def _render_kv_lines(items: Iterable[tuple[str, Any]]) -> str:
@@ -57,19 +60,21 @@ def _render_programs(programs) -> list[str]:
                              for index, item in enumerate(programs)), ""]
 
 
-def render_status_markdown(snapshot: Dict[str, Any]) -> str:
-    """Render an evaluated run's report snapshot without invented audit data."""
-    return _render_evaluated_status_markdown(snapshot)
+def render_status_markdown(snapshot: Dict[str, Any], now: datetime | None = None) -> str:
+    """Render an evaluated run's report snapshot without invented audit data; `now` (default: the clock)
+    measures the elapsed time of steps in flight."""
+    return _render_evaluated_status_markdown(snapshot, now)
 
 
 
-def _render_evaluated_status_markdown(snapshot: Dict[str, Any]) -> str:
+def _render_evaluated_status_markdown(snapshot: Dict[str, Any], now: datetime | None = None) -> str:
+    now = datetime.now(timezone.utc) if now is None else now
     run = snapshot["run"]
     lines = ["# Workflow Status", "", "## Run", _render_kv_lines(
         (key, run.get(key)) for key in ("run_id", "status", "workflow_file", "started_at",
-                                       "updated_at", "memo_offset", "current_step", "next_effect")), ""]
+                                       "updated_at", "memo_offset", "next_effect")), ""]
     if run.get("bound_inputs"):
-        lines.extend(["## Inputs", _render_kv_lines(sorted(run["bound_inputs"].items())), ""])
+        lines.extend(["## Inputs", _render_json_fence(run["bound_inputs"]), ""])
     pending_input = run.get("pending_host_input")
     if isinstance(pending_input, Mapping):
         lines.extend([
@@ -90,20 +95,56 @@ def _render_evaluated_status_markdown(snapshot: Dict[str, Any]) -> str:
             lines.append('')
     lines.extend(_render_programs(run.get("programs")))
     lines.extend(_render_run_usage(run.get("usage")))
-    lines.extend(["## Progress", _render_kv_lines(snapshot["progress"].items()), "", "## Steps"])
-    for step in snapshot["steps"]:
-        lines.extend([f"### {step['name']} ({step['status']})", _render_kv_lines(
-            (key, step.get(key)) for key in ("kind", "attempt", "result_path", "started_at", "completed_at",
-                                         "agent", "predecessor", "continuation", "locator_present", "program"))])
-        lines.extend(_render_step_usage(step))
-        if "value" in step:
-            lines.append(_render_json_fence(step["value"]))
-        if isinstance(step.get("host_settlement"), Mapping):
-            lines.extend([
-                "Host settlement:",
-                _render_json_fence(step["host_settlement"]),
-            ])
-        if step.get("error"):
-            lines.append(_render_kv_lines(step["error"].items()))
-        lines.append("")
+    lines.extend(["## Progress", _render_kv_lines(snapshot["progress"].items()), ""])
+    lines.extend(_render_in_flight(snapshot["steps"], now))
+    lines.extend(_render_steps(snapshot["steps"], now))
     return "\n".join(lines) + "\n"
+
+
+def _render_in_flight(steps, now) -> list[str]:
+    """R3: every step running, settling or suspended, in start order, numbered as in `## Steps`."""
+    numbers = {step["identity"]: number for number, step in enumerate(steps, 1)}
+    flying = in_flight(steps)
+    if not flying:
+        return []
+    return ["## In Flight", *(f"- {numbers[step['identity']]}. {effect_label(step)}: {row_time(step, now)}, "
+                              f"attempt {step['attempt']}" for step in flying), ""]
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _render_steps(steps, now) -> list[str]:
+    """R4: one count line per parallel map, one table row per effect, then each effect's details."""
+    lines = ["## Steps"]
+    groups = map_groups(steps, lambda step: step["identity"])
+    lines.extend(f"- {map_summary(group, [step['status'] for step in rows])}" for group, rows in groups.items())
+    lines.extend(["", "| # | step | status | time | produced |", "| --- | --- | --- | --- | --- |"])
+    for number, step in enumerate(steps, 1):
+        produced = ", ".join(step.get("call", {}).get("files", []))
+        lines.append(f"| {number} | {_cell(effect_label(step))} | {step['status']} | {row_time(step, now)} "
+                     f"| {_cell(produced)} |")
+    lines.append("")
+    for number, step in enumerate(steps, 1):
+        lines.extend(_render_step_details(number, step))
+    return lines
+
+
+def _render_step_details(number: int, step: Mapping[str, Any]) -> list[str]:
+    lines = [f"### {number}. {effect_label(step)} ({step['status']})", _render_kv_lines(
+        [("identity", step["identity"]), ("source", step.get("call", {}).get("source")),
+         *((key, step.get(key)) for key in ("kind", "attempt", "result_path", "started_at", "completed_at",
+                                            "agent", "predecessor", "continuation", "locator_present", "program"))])]
+    lines.extend(_render_step_usage(step))
+    if "value" in step:
+        lines.append(_render_json_fence(step["value"]))
+    if isinstance(step.get("host_settlement"), Mapping):
+        lines.extend([
+            "Host settlement:",
+            _render_json_fence(step["host_settlement"]),
+        ])
+    if step.get("error"):
+        lines.append(_render_kv_lines(step["error"].items()))
+    lines.append("")
+    return lines

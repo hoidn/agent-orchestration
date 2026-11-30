@@ -13,6 +13,8 @@ from urllib.parse import quote
 from orchestrator.dashboard.effect_html import effect_timing, failed_effects_section, step_href
 from orchestrator.dashboard.file_pages import e, file_href, json_html
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
+from orchestrator.workflow.evaluated.attempts import map_group
+from orchestrator.workflow.evaluated.views import map_groups, map_summary
 
 
 def run_page(detail, commands, *, refresh: Optional[int] = None) -> str:
@@ -47,7 +49,7 @@ def run_page(detail, commands, *, refresh: Optional[int] = None) -> str:
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
         lines.extend(_programs_section(detail.state["programs"]))
     if detail.cursor is not None:
-        lines.extend(_cursor_section(detail.cursor))
+        lines.extend(_cursor_section(row, detail.cursor, detail.steps))
     lines.extend(failed_effects_section(row, detail.steps))
     lines.extend(_timeline_section(row, detail.steps))
     lines.extend(_values_section(detail))
@@ -134,25 +136,56 @@ def _programs_section(programs) -> list[str]:
     return lines
 
 
-def _cursor_section(cursor) -> list[str]:
+def _cursor_section(row, cursor, steps) -> list[str]:
+    """R3: every effect in flight (label, status, attempt, elapsed time), or the next effect."""
+    by_ref = {step.ref: step for step in steps}
     lines = ["<section><h2>Active Cursor</h2><ul>"]
     for node in cursor.nodes:
-        lines.append(f"<li>{e(node.kind)}: {e(node.name)} <pre>{json_html(node.details)}</pre></li>")
+        step = by_ref.get(node.step_id)
+        if step is None:        # a next effect that has not started
+            lines.append(f"<li>{e(node.kind)}: <span title=\"{e(node.step_id)}\">{e(node.name)}</span></li>")
+        else:
+            lines.append(f"<li>{e(node.kind)}: {_step_link(row, step)} {e(step.status)} <small>{effect_timing(step)}</small></li>")
     lines.append("</ul></section>")
     return lines
+
+
+OPEN_GROUP_LIMIT = 8
 
 
 def _timeline_section(row, steps) -> list[str]:
+    """One line per effect; the rows of one parallel map fold into one `<details>`, open up to
+    `OPEN_GROUP_LIMIT` items, whose rows link their attempt files from the effect page only (R4)."""
     lines = ["<section><h2>Step Timeline</h2><ul>"]
+    groups = map_groups(steps, lambda step: step.ref)
+    shown = set()
     for step in steps:
-        lines.append(
-            f"<li><a href=\"{step_href(row, step)}\">{e(step.name)}</a> "
-            f"{e(step.status)} {e(step.kind)} <small>{effect_timing(step)}</small></li>"
-        )
-        if step.file_refs:
-            lines.extend(file_links(row, step.file_refs))
+        group = map_group(step.ref)
+        if group is None:
+            lines.append(_step_line(row, step))
+            if step.file_refs:
+                lines.extend(file_links(row, step.file_refs))
+        elif group not in shown:
+            shown.add(group)
+            members = groups[group]
+            opened = " open" if len(members) <= OPEN_GROUP_LIMIT else ""
+            summary = map_summary(group, [member.status for member in members])
+            lines.append(f"<li><details{opened}><summary>{e(summary)}</summary><ul>")
+            lines.extend(_step_line(row, member) for member in members)
+            lines.append("</ul></details></li>")
     lines.append("</ul></section>")
     return lines
+
+
+def _step_link(row, step) -> str:
+    return f"<a href=\"{step_href(row, step)}\" title=\"{e(step.ref)}\">{e(step.label or step.name)}</a>"
+
+
+def _step_line(row, step) -> str:
+    """Label (identity as its title), status, kind, timing, then links to the files the effect produced (R5)."""
+    produced = "".join(f" <a href=\"{file_href(row, ref)}\">{e(ref.label or ref.route_path)}</a>"
+                       for ref in step.produced)
+    return f"<li>{_step_link(row, step)} {e(step.status)} {e(step.kind)} <small>{effect_timing(step)}</small>{produced}</li>"
 
 
 def _values_section(detail) -> list[str]:
