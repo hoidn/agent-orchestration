@@ -9,8 +9,8 @@ templates the owner's one-file workflows bind (`codex_unrestricted_workspace`,
 `claude_unrestricted_workspace`, `agy`) and needs no interactive terminal.
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("feature request for us
-to be able to use it", about the "second turn for reaction to the output contract"). Not reviewed,
-not implemented. The [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work,
+to be able to use it", about the "second turn for reaction to the output contract"). Reviewed once
+("accept after fixes", applied); not implemented. The [plan](../plans/2026-11-29-two-turn-contract-delivery-plan.md) owns the work,
 the probe tranche and the questions that are the owner's to answer. Not copy-safe guidance. Until
 it lands, `provider-result` refuses `:delivery :two-turn` (`provider_phased_delivery_policy_invalid`)
 and a call gets its contract in the same turn as its task (composed delivery). A second turn exists
@@ -61,6 +61,7 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
 | The cut `T1 \|\| T2 == C` is computed for every provider node, whatever its prompt form; `resolve_provider_input` keeps it only for a phased node | `workflow/evaluated/prompts.py`, `providers.py` |
 | Resume was run against real CLIs for Claude and Codex (Agent Sessions smokes on Claude Code `2.1.300` and `codex-cli 0.162.1`: a second turn returned a secret only the first was given) and for an agy append (`--conversation`, the fork branch's probe P3: the same conversation named, the earlier turn recalled). None of them ran on the versions installed now | the reports and ledgers of those plans |
 | Gap: `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace` have no `session_support` | `providers/registry.py` |
+| Gap: a call launched in its own workspace (a parallel-map item with `:workspace`) gets a block before the cut whose last sentence, "Write the structured result to ORCHESTRATOR_OUTPUT_BUNDLE_PATH.", is contract text; it would land in the task slice | `workflow/evaluated/prompts.py` (`assemble_provider_prompt_with_cut`, `logical_workspace`) |
 | Gap: the spend cap judges a `provider` node by its template's plain transport (`command_metadata_mode`), so it would refuse a two-turn call on a plain template as unmetered although its launches are metered | `workflow/evaluated/spend_cap.py` (`_unmeterable`) |
 
 ## Decisions
@@ -97,6 +98,11 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
   code); with `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`,
   beside the fork branch's phased refusal); with `:materialization-attempts`, which stays a phased
   keyword (the existing refusal). The number of contract turns is fixed (D3).
+- **Which of those refusals is required.** `:continue-session` must be refused: the contract and
+  correction launches would append to the owner's conversation again, against that operand's
+  never-twice rule. `:fork-session` is refused by choice for this slice: a fork followed by resumes
+  of the fork's own new session is sound, and can be admitted once the fork launch hands its new
+  session id to the loop.
 - **Closed program.** Class `provider`, policy `delivery: "two-turn"` as a literal. The independent
   checker admits `composed` or `two-turn` on a `provider` node and refuses `two-turn` beside
   `fork_session` or `continue_session` and on `provider_phased`. A program without the keyword
@@ -139,8 +145,9 @@ inferred from the provider's name, from `interactive_session_support` or from th
   resume the same after `codex exec resume ${SESSION_ID} -`. Every flag is in `codex exec resume
   --help`, and `-` is the prompt argument that help promises reads stdin. The existing `codex` and
   `codex_gpt55` session commands are not touched: they are part of agent-session pins. No agent is
-  pinned to the two unrestricted templates today (an agent on them is refused), so no pin moves;
-  the change also lets agent turns use them.
+  pinned to the two unrestricted templates today (an agent on them is refused), so no pin moves.
+  The change also lets agent turns use them. Nothing new refuses that, and it has not run against
+  the real CLI: the spec and the capability-matrix row say so.
 - A workflow template declares the capability with `session_support` in its definition, as for
   agent turns.
 - The launches use the session commands, which print each CLI's stream, so a two-turn call is
@@ -149,11 +156,12 @@ inferred from the provider's name, from `interactive_session_support` or from th
 ### D3. The launch sequence, inside one attempt
 
 `resolve_provider_input` returns the cut for a two-turn node, rendered with the current file
-rendering (`file/2`). `C` is byte-identical to what the composed twin would send.
+rendering (`file/2`). Without a launch workspace `C` is byte-identical to what the composed twin
+would send; with one, a single sentence sits on the other side of the cut (below).
 
 | Launch | Command | Bytes delivered | After it ends |
 | --- | --- | --- | --- |
-| 1, task | `fresh_command` (`ProviderSessionRequest(FRESH)`) | `T1`: the task as the author wrote it, with its inputs and dependencies | Exit 0 and one session id `S` from the stream, or the attempt fails and no contract launch is made |
+| 1, task | `fresh_command` (`ProviderSessionRequest(FRESH)`) | `T1`: the task as the author wrote it, with its inputs and dependencies (and, with a launch workspace, the sentences that say where relative paths resolve) | Exit 0 and one session id `S` from the stream, or the attempt fails and no contract launch is made |
 | 2, contract | `resume_command` with `S` (`RESUME`) | `T2`: the contract suffix, exactly as composed delivery would append it | `provider_result(...)` validates the result file and the output positions |
 | 3, correction | `resume_command` with `S` | `R \|\| T2`, never `T1` | The same validation; a failure fails the attempt |
 
@@ -161,6 +169,13 @@ rendering (`file/2`). `C` is byte-identical to what the composed twin would send
   model receives over the call is `C`, split at the cut. The phased frames are JSON headers that
   tell a live client which phase it is in and how to submit; without a live client they have no
   function, and they would put protocol text in front of the author's prompt.
+- **A launch workspace.** A call launched in its own workspace (a parallel-map item with
+  `:workspace`) gets a block before the cut: where typed and declared relative paths resolve, and
+  "Write the structured result to ORCHESTRATOR_OUTPUT_BUNDLE_PATH." That last sentence is contract
+  text with no shape. For a two-turn node it is rendered at the end of the contract suffix instead;
+  the path sentences stay in the task slice, where the task needs them. A composed call's bytes do
+  not change, so no existing digest moves. `prompt.txt` is still the two slices joined, but for
+  such a call it is not byte-identical to its composed twin's.
 - **`R`** is one line saying the result did not pass, then the diagnostic the operator would see
   (the validator's code and message), bounded in length. Its wording is the runtime's and is not an
   input: it depends on the failure, and no test asserts it.
@@ -245,22 +260,28 @@ The attempt directory keeps what every provider attempt keeps, and no new file:
   cannot be read as one call). The merge holds the rows of every launch that reported, in order;
   `complete` only when every launch reported complete usage; `reported_cost_usd` their sum when
   every launch gives one; `unknown` only when no launch reported.
-- **The merge rule is per CLI, and the probe selects it.** Summing is right only if a resumed
-  launch reports its own usage and not the session's total. That is not established for any of the
-  three CLIs. The fork branch's Codex probe printed input 8,240, output 407, cache read 49,408 for
-  a seed call and 16,683 / 654 / 80,640 for a fork of it, which is consistent with a
-  `turn.completed.usage` that is cumulative over the thread and does not settle it. The default is
-  `sum`; a CLI the probe shows to be cumulative gets `last` (the last reporting launch is the
-  attempt's usage). A wrong `sum` over-counts, the safe direction under a cap. The same question
-  applies to resumed agent turns and, for Codex, to forks; the probe's answer is reported to their
-  owners.
+- **The merge rule is per CLI, and the probe selects it for Claude and Codex.** Summing is right
+  only if a resumed launch reports its own usage and not the session's total. For agy it does: the
+  reader sums the steps of the launch's own stream and never reads the cumulative `result.usage`,
+  and the fork probe's append reported less input than its seed (4,964 against 12,906), which a
+  total could not. For Claude and Codex it is not established. The fork branch's Codex probe
+  printed input 8,240, output 407, cache read 49,408 for a seed call and 16,683 / 654 / 80,640 for
+  a fork of it, which is consistent with a `turn.completed.usage` that is cumulative over the
+  thread and does not settle it. The default is `sum`; a CLI the probe shows to be cumulative gets
+  `last` (the last reporting launch is the attempt's usage). The probe compares output tokens
+  only, so a CLI whose input is cumulative and whose output is per launch would be judged `sum`
+  and over-count input. A wrong `sum` over-counts, the safe direction under a cap. The same
+  question applies to resumed agent turns and, for Codex, to forks; the probe's answer is reported
+  to their owners.
 - **Spend cap.** For a two-turn node the cap's meterability check reads the session transport, as
   it does for agent turns, so a plain session template is not refused as unmetered. The cap is
   checked once, before `started`. It is not checked between launches: refusing the contract launch
   would throw away a task already paid for and make the rerun pay for it again, and the later
-  launches are the small part of the call. A capped run can overshoot by one call, as today. An
-  attempt cut off before it wrote `usage.json` is unmetered under a cap, as today. agy's Gemini
-  models stay unpriced, so a capped run refuses them.
+  launches are the small part of the call. A capped run can overshoot, as today, because a call
+  that passed the check runs to its end: serially by one call, and in a parallel map by every item
+  running at once, each of which passed the check before its own start and makes up to three
+  launches. An attempt cut off before it wrote `usage.json` is unmetered under a cap, as today.
+  agy's Gemini models stay unpriced, so a capped run refuses them.
 
 ## Rejected Alternatives
 
@@ -293,7 +314,10 @@ The attempt directory keeps what every provider attempt keeps, and no new file:
 - The capability rests on each CLI's resume flag and on the session field of its stream, and the
   merge rule on how each CLI version reports a resumed launch's usage. A rename fails closed at the
   identity check; a change in usage reporting does not fail and needs the probe repeated.
-- Session support on the two unrestricted Codex templates also opens agent turns on them.
+- Session support on the two unrestricted Codex templates also opens agent turns on them, which
+  have not run against the real CLI.
+- The result-locator sentence of a launch workspace now has two places, before the cut for a
+  composed call and after it for a two-turn call. A change to that block must keep both.
 - A header default (D1) would have to decide what it does for calls this design refuses.
 
 ## Out Of Scope
@@ -308,11 +332,13 @@ Python frontend; interactive transports; any claim about result quality.
 
 In the change that lands the code: [Providers](../../specs/providers.md) (a section beside the
 phased one: capability, launch sequence, deadline, records, the merge rule, the crash rule; a
-quick-reference row; the two Codex templates' session commands), [CLI](../../specs/cli.md) (the
+quick-reference row; the two Codex templates' session commands, with the note that agent turns on
+them have not run against the real CLI), [CLI](../../specs/cli.md) (the
 `provider_two_turn_unsupported` row and the spend cap's meterability rule), the delivery keyword of
 [frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy),
 the [drafting guide](../lisp_workflow_drafting_guide.md) (a recipe beside phased delivery, with the
-role procedure), a [capability matrix](../capability_status_matrix.md) row with the probed CLI
+role procedure, the cost of a rerun after a crash between launches, and the cap's overshoot in a
+parallel map), a [capability matrix](../capability_status_matrix.md) row with the probed CLI
 versions, and a [versioning](../../specs/versioning.md) entry under "Source admitted without a new
 target".
 
@@ -320,7 +346,7 @@ target".
 
 The plan's tests with stand-in CLIs (both sides of every refusal, the launch sequence and its bytes
 per CLI, the correction, the deadline, kills between and during launches, committed reuse, a
-parallel map, a role procedure, the capped run, the merge), an `orchestrator run` smoke of a
+parallel map with and without `:workspace`, a role procedure, the capped run, the merge), an `orchestrator run` smoke of a
 one-file workflow, and the [probe tranche](../plans/2026-11-29-two-turn-contract-delivery-plan.md#probe-tranche):
 one run per CLI showing the same session on every launch, the result committed from context the
 contract turn did not restate, and the merge rule each CLI needs. Until the probe passes, the
