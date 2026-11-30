@@ -739,10 +739,13 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def main(args: Optional[list] = None) -> int:
-    """Main entry point for the CLI. An interrupt (Ctrl-C) exits 130 and a run-ending SIGTERM or SIGHUP
-    exits 128 plus its number, without a traceback; a run has printed its `resume` line by then."""
+    """Main entry point for the CLI. Ctrl-C (SIGINT) exits 130 and SIGTERM or SIGHUP exits 128 plus its number,
+    without a traceback; a run has ended its calls and printed its `resume` line by then. The first such signal
+    decides the status: the handlers stay installed until the process exits, and a later signal raises nothing."""
+    from orchestrator.providers.control import signals_end_calls
     try:
-        return _main(args)
+        with signals_end_calls(process_ends=True):
+            return _main(args)
     except KeyboardInterrupt as interrupt:
         return 128 + getattr(interrupt, "signum", signal.SIGINT)
 

@@ -937,17 +937,27 @@ schema notation, not authored workflow files.
     signals the caller's inherited group.
   - A process group of its own is not reached by the terminal's SIGINT or
     SIGHUP, so the run forwards them. While an evaluated run executes on the
-    process's main thread (`execute_pure_run`), SIGINT, SIGTERM and SIGHUP
-    latch cancellation on every running invocation, which ends its group like
-    a timeout (graceful termination, then hard kill after the short grace),
-    and then raise in the run's main thread; an invocation the main thread
+    process's main thread (`execute_pure_run`), the first SIGINT, SIGTERM or
+    SIGHUP latches cancellation on every running invocation, which ends its
+    group with graceful termination and then a hard kill after the short
+    grace, and raises in the run's main thread; an invocation the main thread
     itself runs is ended by the executor's cleanup as the interrupt passes
-    through it. A signal the process ignores (for example under `nohup`)
-    stays ignored, and the previous handlers are restored when the run
-    returns. An interrupted attempt keeps its pending `started` row, exactly
-    as an interrupt of a call that shared the terminal's group did, so
-    `resume` starts its next attempt. A run evaluated off the main thread
-    installs no handlers; the main thread's owner must end its calls.
+    through it. A later signal raises nothing: it hard-kills the remaining
+    invocations of other threads at once and lets that cleanup finish. A
+    signal the process ignores (for example under `nohup`) stays ignored. An
+    embedding program gets its previous handlers back when the run returns;
+    the command line instead ignores the three signals from then until it
+    exits. An interrupted attempt keeps its pending `started` row, exactly as
+    an interrupt of a call that shared the terminal's group did, so `resume`
+    starts its next attempt.
+  - Limit: this holds for a run evaluated on the main thread of its process
+    (the command line, the REPL, the Python SDK called from the main thread,
+    and run-reference children), because Python installs signal handlers only
+    there. A program that evaluates a run from another thread must do its own
+    signal handling: a signal to the process does not end that run's calls,
+    which still run in their own groups. A run-reference child is a separate
+    run with its own handlers; a signal sent only to the parent process is not
+    forwarded to it.
   - For an invocation-owned group, teardown succeeds only after the leader has
     been reaped, the owned group is observed empty, and every started stdin and
     stdout/stderr capture worker has joined. Leader exit alone proves none of

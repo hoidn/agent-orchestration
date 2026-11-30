@@ -11,9 +11,10 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 - `block`: wait until `Kit.release(name)`, then succeed;
 - `lines`: print two stdout lines, then block as above;
 - `descendant`: start a child that inherits stdout and stderr and outlives the leader (it waits for the same release,
-  at most 60 s), then block as above.
+  at most 60 s), then block as above;
+- `stubborn`: as `descendant`, with the leader and the descendant ignoring SIGTERM (only SIGKILL ends them).
 
-Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF, so `Kit.wait_started(name)` proves the
+Every launch writes `kit/started-<name>` (its pid) after reading stdin to EOF and after starting its descendant, so `Kit.wait_started(name)` proves the
 call is running. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
 returns the process; `resume_args(stderr)` reads the run's `resume` line back. `call_processes(kit)` lists the pids whose environment carries a result locator under `ws`
 (the scan `orchestrator/workflow/evaluated/attempt_processes.py` uses).
@@ -55,32 +56,34 @@ WORKFLOW = '''\
         :model "stand-in" :effort "low" :returns Report{timeout}))))
 '''
 
-STAND_IN = r'''import json, os, subprocess, sys, time
+STAND_IN = r'''import json, os, signal, subprocess, sys, time
 from pathlib import Path
 root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 sys.stdin.read()
-(kit / f"started-{name}").write_text(str(os.getpid()))
 release = kit / f"release-{name}"
 def wait_release(limit):
     deadline = time.monotonic() + limit
     while not release.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
+if mode == "stubborn":      # the leader and its descendant (which inherits the disposition) ignore SIGTERM
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = None
+if mode in {"descendant", "stubborn"}:
+    child = subprocess.Popen([sys.executable, "-c", "import sys, time\n"
+        "from pathlib import Path\n"
+        "deadline = time.monotonic() + 60\n"
+        "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)])
+(kit / f"started-{name}").write_text(str(os.getpid()))      # after the descendant exists
 if mode == "fail":
     print(f"{name}: stand-in failure", file=sys.stderr, flush=True)
     sys.exit(3)
 if mode == "lines":
     print(f"{name}: line one", flush=True)
     print(f"{name}: line two", flush=True)
-child = None
-if mode == "descendant":
-    child = subprocess.Popen([sys.executable, "-c", "import sys, time\n"
-        "from pathlib import Path\n"
-        "deadline = time.monotonic() + 60\n"
-        "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)])
-if mode in {"block", "lines", "descendant"}:
+if mode in {"block", "lines", "descendant", "stubborn"}:
     wait_release(3600)
 if child is not None:
     child.wait()

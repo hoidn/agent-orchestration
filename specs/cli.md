@@ -743,10 +743,14 @@ failed, or stopped without a terminal where noted; exit `0` includes a resume
 that returns the recorded terminal. A run or resume interrupted by Ctrl-C
 (SIGINT) exits `130`, and one ended by SIGTERM or SIGHUP exits `128` plus the
 signal number (`143`, `129`), in a serial step and inside a parallel map alike,
-without a traceback: every running provider call's process group is ended
+without a traceback; the first signal decides the status, and a later one while
+the run ends its calls or exits changes neither the status nor the single
+`resume` line: every running provider call's process group is ended
 first (see [providers](providers.md), Timeouts), the interrupted attempts stay
 pending and no terminal is recorded, so `resume` starts their next attempt. Any
-other command interrupted by Ctrl-C also exits `130` without a traceback. `run` prints a publication-time refusal
+other command ended by Ctrl-C, SIGTERM or SIGHUP also exits `130` or `128` plus
+the signal number without a traceback (a command that handles an interrupt
+itself, such as `monitor` or `dashboard`, returns its own status). `run` prints a publication-time refusal
 as `Validation error: <message>` without a code; `resume` prints
 `[<code>] <message>`, using `resume_preflight_failed` for a refusal that has
 no code of its own; `invalidate` prints `[<code>] <detail>`.

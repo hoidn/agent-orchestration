@@ -82,17 +82,37 @@ def test_ctrl_c_exits_130_with_one_resume_line_and_no_traceback(tmp_path: Path, 
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP], ids=lambda s: s.name)
-def test_a_terminating_signal_exits_128_plus_its_number(tmp_path: Path, cleanup, signum) -> None:
+def test_a_terminating_signal_exits_128_plus_its_number_and_ends_the_serial_call(tmp_path: Path, cleanup,
+                                                                                signum) -> None:
     kit = build_kit(tmp_path)
     cleanup(kit)
-    kit.plan({"serial": "block"})
+    kit.plan({"serial": "descendant"})
     process = start_cli(kit, *RUN)
     kit.wait_started("serial", process=process)
 
     process.send_signal(signum)
     stderr = finish(process)
 
-    assert process.returncode == 128 + signum, stderr
+    assert (process.returncode, wait_no_call_processes(kit, timeout=5)) == (128 + signum, []), stderr
+
+
+@pytest.mark.parametrize("gap", [0.005, 0.05], ids=["5ms", "50ms"])
+@pytest.mark.parametrize("where", ["map", "serial"])
+def test_a_second_ctrl_c_still_ends_the_run_with_130_and_no_survivor(tmp_path: Path, cleanup, where, gap) -> None:
+    kit = build_kit(tmp_path)
+    cleanup(kit)
+    names = ALL_ITEMS if where == "map" else ("serial",)
+    kit.plan({name: "descendant" if where == "map" else "stubborn" for name in names})
+    process = start_cli(kit, *RUN)
+    kit.wait_started(*names, process=process)
+
+    process.send_signal(signal.SIGINT)
+    time.sleep(gap)
+    process.send_signal(signal.SIGINT)
+    stderr = finish(process)
+
+    assert (process.returncode, wait_no_call_processes(kit, timeout=5), len(resume_lines(stderr)),
+            "Traceback" in stderr) == (130, [], 1, False), stderr
 
 
 def test_ctrl_c_in_a_serial_call_is_resumed_as_attempt_two(tmp_path: Path, cleanup) -> None:
