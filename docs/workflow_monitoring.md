@@ -46,9 +46,19 @@ Every surface below is a read-only view; the run's memo is the only authority
   labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
   status), and a run page: a summary bar, the steps (a parallel map folded
   into one card), the `report` and `resume` commands, and the selected
-  step's panel with five tabs: Activity (the last 60 lines of its readable
+  step's panel with six tabs: Activity (the last 60 lines of its readable
   stream), Prompt, Result, Errors (its error and the last 60 lines of its
-  `stderr.txt`) and Chat. The pages of a running run reload every 5 seconds.
+  `stderr.txt`), Chat and Source. The pages of a running run reload every 5 seconds.
+  The Source tab shows the `.orc` file that holds the step's form, coloured,
+  scrolled to that form and marked in blue (its line numbers with a bar).
+  The other forms that start a step are marked too: grey when their latest
+  step completed, light red when it failed, light blue while it runs, and
+  dotted underlined when no step has reached them yet. Click a form's head to
+  select its latest step; click steps in the list to walk through the code;
+  hover a step or a form to see the other. A line above the code says when
+  the entry file changed after the run (the code is then shown unmarked), when
+  an imported file is shown as it is now, or why a file is not shown (missing,
+  too large, or outside the workspace and the standard library).
   The Chat tab sends nothing itself. It shows one line that says why the
   call cannot be messaged, when it cannot; the messages its attempts
   received, each with its state; and the commands that apply to the step, as
