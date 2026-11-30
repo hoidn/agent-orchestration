@@ -89,10 +89,11 @@ parity merely because an `.orc` version compiles.
 
 ## Editor Diagnostics And Navigation
 
-Evaluated targets have source/helper selection parity only; evaluated LSP
-snapshot/navigation and terminal diagnostic parity remain unqualified. The
-features below describe the established full-Stage-3 editor lane, not a promise
-of evaluated-run editor support. See the
+The features below work on any saved source at target 2.40, the one target,
+which runs on the evaluated runtime. What stays open is the formal
+qualification F2 (**OPEN_NOT_WAIVED**): the server's diagnostics are not yet
+proved equal to the CLI's, so treat them as editor help and let `compile` or
+`run --dry-run` decide. See the
 [language-server owner](design/workflow_lisp_language_server.md) and
 [capability matrix](capability_status_matrix.md) for exact scope.
 
@@ -109,7 +110,10 @@ definition, and exact final unexpanded direct-retained `proc-ref` name
 definition in authored non-generated, non-specialized owners. Go-to-definition
 also answers on a prompt passed to a role or a `Prompt[T]` parameter, a type
 name, a local name and an import; hover shows a name's type, its binding line
-or its `defprompt`; prompt names are coloured through semantic tokens. The
+or its `defprompt`. A Vim syntax file generated from the compiler's form
+registry colours form heads, literals and keywords, and semantic tokens colour
+names: definitions, calls, types, parameters, local names and prompts
+([highlighting](workflow_lisp_language_server_setup.md#highlighting)). The
 [setup guide](workflow_lisp_language_server_setup.md#what-go-to-definition-covers)
 lists what each covers and what answers nothing. It also provides
 document symbols for the ten directly authored module, procedure, workflow,
@@ -216,7 +220,7 @@ Do not author brittle gates, pointer plumbing, report parsers, candidate-path
 selectors, or manual state-file choreography.
 
 Good high-level workflow code composes typed provider/command results, pure
-helpers and bounded control. See [Section 13.3](#137-improve) for the exercised
+helpers and bounded control. See [Section 13.3](#133-improve) for the exercised
 review/revise composition. Low-level state-file choreography, report parsing
 and pointer plumbing should not dominate authored Lisp.
 
@@ -438,7 +442,7 @@ current authoring.
 with inferred lexical captures and incomplete signatures
 inferred from exactly one authored direct consumer site. Complete signatures
 retain reuse. Nested local definitions and recursion remain excluded. See
-[Section 13.3](#137-improve) for the maintained proposal recipe.
+[Section 13.3](#133-improve) for the maintained proposal recipe.
 
 The [macro contract](design/workflow_lisp_macro_surface_contract.md),
 [parametric type contract](design/workflow_lisp_parametric_type_system.md), and
@@ -724,7 +728,8 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
 ```
 
 **Manifests**: the command boundary with its closure, the provider extern
-and the prompt extern.
+and the prompt extern. The prompt is an extern, not an inline `defprompt`,
+because the recipe reproduces the test's fixture as it is.
 
 ```json
 // $T/commands.json
@@ -1633,6 +1638,14 @@ Rules:
 
 Use `provider-result` when a provider produces structured state.
 
+The examples in this section call a prompt extern with call-site `:inputs`
+and `:returns`, to show those keywords; that is the extern-backed form the
+[one-file default](#default-style-one-file) keeps for a call that needs its
+own `:inputs`, `:prompt-dependencies` or `:returns`. For a new workflow,
+write the prompt inline: a `defprompt` declares the same inputs in its
+`:fills` and the result after `->`
+([Authoring Prompt Fragments](#authoring-prompt-fragments)).
+
 `:returns` may name a record, a union, or any currently transportable
 narrower type directly — `Bool`, `Int`, `Float`,
 `String`, an enum, a declared path, `Optional[T]`, `List[T]`, or
@@ -1729,10 +1742,11 @@ Probed against the real CLIs on 2026-11-29; the
     :returns Review))
 ```
 
-Bind `providers.review` to `claude_unrestricted_workspace_metered` (or
-`codex_metered`) and pass the session's UUID: `--input source_session=<uuid>`.
-Under plain `claude_metered` the default permission mode can deny the write of
-the result file, and the step fails `provider_result_missing`. A Claude fork
+Bind `providers.review` to `claude_unrestricted_workspace` (or `codex`); a
+built-in name records usage by default. Pass the session's UUID:
+`--input source_session=<uuid>`. Under plain `claude` the default permission
+mode can deny the write of the result file, and the step fails
+`provider_result_missing`. A Claude fork
 keeps the source's recorded system prompt. The source is looked up in
 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (or `~/.claude`, `~/.codex`) before the step
 starts; a missing, malformed or unsupported one refuses before `started`, and
@@ -1750,7 +1764,7 @@ each call of a role bound from it is its own step with its own fork:
   (provider-result who :model model :fork-session session :prompt prompt))
 ```
 
-`agy` cannot fork. `:continue-session conversation` with `agy_metered` appends
+`agy` cannot fork. `:continue-session conversation` with `agy` appends
 your prompt and the reply to that conversation, so the step never repeats in a
 run: after a failed or interrupted attempt, `resume` refuses it
 (`lexical_restore_pending_effect_unsafe`); check the conversation and start a
@@ -2111,10 +2125,7 @@ contract:
     (review_focus :text)
     (checks_report :path WorkReportPath))
   -> ReviewDecision
-  "Review the injected target using this focus:
-   {review_focus}
-   Context document paths: {context_docs}
-   Checks report path: {checks_report}")
+  "Review the injected target using this focus: {review_focus}\nContext document paths: {context_docs}\nChecks report path: {checks_report}")
 
 (provider-result providers.review
   :prompt
@@ -2257,8 +2268,7 @@ one required UTF-8 file and the runtime must validate that same path:
     (target_doc :doc DesignDocPath)
     (review_report_target_path :path :out ReviewReportTargetPath))
   -> ReviewDecision
-  "Review the injected target.
-   Write the review to {review_report_target_path}.")
+  "Review the injected target. Write the review to {review_report_target_path}.")
 
 (provider-result providers.review
   :prompt
@@ -2847,7 +2857,8 @@ says so, instead of leaving it to invent a value or fail the attempt:
 `match` routes it to a typed outcome of the loop (here the workflow's own
 `GameOutcome` union). Authored prompts carry no transport instructions, such as
 result-file paths or environment variables: the runtime renders the delivery
-contract for the transport it selects. The full example is
+contract for the transport it selects. The full example, whose prompts are
+externs, is
 [`experiments/agent_chess/chess.orc`](../experiments/agent_chess/chess.orc).
 
 ## 11. Contexts And Derived State
@@ -3044,7 +3055,7 @@ version with them is git tag `archive/pre-one-target-2026-11-12`.
 This ordinary stdlib composition is usable only when its selected hooks and
 generated effects are admitted by the evaluated graph. Its context/publication
 recipe is not a current copy target. The [frontend review-loop baseline](design/workflow_lisp_frontend_specification.md#27-review-revise-loop)
-owns the promoted schemas; the original integration delta is historical; use [Section 13.3](#137-improve) for the
+owns the promoted schemas; the original integration delta is historical; use [Section 13.3](#133-improve) for the
 publicly exercised evaluated review/revise recipe.
 
 <a id="137-improve"></a>
@@ -3135,8 +3146,10 @@ overall callable guidance: it becomes top-level `result_guidance`, survives
 shared IR, and is deliberately not injected into a provider prompt. Neither
 form changes runtime validation, artifacts, routing, checkpoints, or resume.
 
-Build a typed prompt-input record and pass that record to `:inputs`. This keeps
-provider inputs named, typed, and separate from runtime bookkeeping:
+For an extern-backed call, build a typed prompt-input record and pass that
+record to `:inputs` (with an inline `defprompt`, the record is a `:value`
+fill). This keeps provider inputs named, typed, and separate from runtime
+bookkeeping:
 
 ```lisp
 (defrecord ImplementationRequest
@@ -3748,8 +3761,9 @@ small subset before introducing procedures, macros, loops, or library forms
 Context/library helpers have independent effect admission; they are not part
 of this conservative runnable subset merely because their types import.
 
-Minimal syntax example (provider/prompt extern bindings are supplied by the
-caller; use the complete lifecycle recipe for an executable package):
+Minimal syntax example, with its prompt inline
+([Default Style: One File](#default-style-one-file)); the provider binding is
+supplied by `providers.json` beside the source:
 
 ```lisp
 (workflow-lisp
@@ -3779,6 +3793,9 @@ caller; use the complete lifecycle recipe for an executable package):
       (progress-report WorkReport)
       (blocker-class BlockerClass)))
 
+  (defprompt execute (:fills (design :path WorkReport) (plan :path WorkReport)) -> ImplementationAttempt
+    "Carry out the plan at {plan} for the design at {design} and write your report under artifacts/work.")
+
   (defworkflow implementation-execute
     ((design WorkReport)
      (plan WorkReport))
@@ -3786,9 +3803,7 @@ caller; use the complete lifecycle recipe for an executable package):
 
     (let* ((attempt
              (provider-result providers.execute
-               :prompt prompts.implementation.execute
-               :inputs (design plan)
-               :returns ImplementationAttempt)))
+               :prompt (execute :design design :plan plan))))
 
       (match attempt
         ((COMPLETED c)

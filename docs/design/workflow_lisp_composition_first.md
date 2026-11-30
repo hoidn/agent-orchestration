@@ -389,7 +389,7 @@ known failures.
   `workflow_boundary_type_invalid`.
 
 The caller shape is in the
-[drafting guide](../lisp_workflow_drafting_guide.md#137-improve). Its
+[drafting guide](../lisp_workflow_drafting_guide.md#133-improve). Its
 [rejection table](../lisp_workflow_drafting_guide.md#improve-rejections) lists
 the compile-time rejections a caller of `improve` may hit, with each code,
 where it points, and whether it is a rule or a defect.
