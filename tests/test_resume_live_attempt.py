@@ -151,3 +151,17 @@ def test_the_scan_cannot_rule_out_a_process_where_environments_are_unreadable(tm
     monkeypatch.setattr(attempt_processes, "_PROC", tmp_path)
 
     assert attempt_processes.attempt_processes("run", ["effects/x/attempt-1"]) is None
+
+
+def test_accepting_a_plan_beside_a_surviving_call_refuses_before_the_plan_is_written(tmp_path: Path, cleanup) -> None:
+    kit, run_root, _ = killed_run(tmp_path, cleanup, {"item0": "descendant"})
+    source = kit.ws / "main.orc"
+    source.write_text(source.read_text().replace(':prompt prompts.serial :inputs (task reports)\n        :model "stand-in"',
+                                                 ':prompt prompts.serial :inputs (task reports)\n        :model "edited"'))
+    _, planned = resume(kit, run_root)
+    (token,) = {word.split("=", 1)[1] for word in planned.split() if word.startswith("--accept-changes=")}
+    memo = (run_root / "memo.jsonl").read_bytes()
+
+    status, stderr = finish(start_cli(kit, "resume", run_root.name, f"--accept-changes={token}"))
+
+    assert (status, CODE in stderr, (run_root / "memo.jsonl").read_bytes() == memo) == (2, True, True), stderr
