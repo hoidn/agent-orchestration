@@ -12,7 +12,7 @@ known navigation failures remain represented in its verification population.
 Header refusal or successful source selection does not waive those failures.
 
 - **Status:** current tooling contract through L0–L5; L6 remains an unselected
-  accepted utility design. Hover is designed and not built ([Hover](#hover)).
+  accepted utility design. Hover is built (H1, H2; [Hover](#hover)).
 - **Kind:** feature / developer tooling architecture decision
 - **Owner:** Workflow Lisp frontend (tooling consumer)
 - **Related docs / plans:**
@@ -87,7 +87,7 @@ unexpanded direct-retained `proc-ref` name tokens in authored non-generated,
 non-specialized owners.
 Capabilities P1, P2, P4 and P5 (multi-diagnostic error recovery, as-you-type
 checking, and incrementality) remain wholly deferred. Hover, with a narrowed
-P3, is designed and not built ([Hover](#hover)).
+P3, is built ([Hover](#hover)).
 
 ## L4 Shipped Amendment: Current Diagnostics And Compile Progress
 
@@ -1009,7 +1009,7 @@ The LSP neither parses the head nor approximates it with the whole-form span.
 
 ### Hover
 
-**Status: designed 2026-11-29, not built** (owner request "implement hover";
+**Status: designed 2026-11-29; H1 and H2 built 2026-11-29, H3 not selected** (owner request "implement hover";
 Neovim's `K` sends `textDocument/hover`). Slices, tasks and measurements are
 in the [plan](../plans/2026-11-29-lsp-hover-plan.md); the
 [capability matrix](../capability_status_matrix.md) says what is served. This
@@ -1073,6 +1073,20 @@ A type is shown only for the text the compiler typed:
    or two owners disagree, no type is shown.
 4. A node made by a macro expansion has no row, so text inside an expansion
    has no type.
+
+As built (2026-11-29), three refinements keep these rules from showing a
+wrong fact: a name node at a list's span is one the compiler made for the
+form (inside `list/map` a call is lowered to a generated argument name at the
+call's span), so it labels nothing; a type whose rendering holds a generated
+name (a `loop/recur` `:state` record) is not shown; a `done` or `continue`
+form has no type. A binding name answers with the type its name has at every
+use (the local-name links reversed), and an extern name with its binding.
+`recurse` is not the only typing path: record and variant field values and
+two other forms in `typecheck_dispatch`, and the operands `provider-result`
+types itself, call the typecheck directly and record nothing, so a field
+access written as a `record` field value shows only its root's type (the
+plan's known gap). Recording there too is a second recording point, which
+this design does not take.
 
 Rejected: types of `let*` bindings kept on the binding form (names only, and
 one change per binding form instead of one recording point); typechecking

@@ -2,7 +2,7 @@
 
 Status: implementation plan, written 2026-11-29 for the owner's request
 "feature request: implement hover" (Neovim, `K` = `vim.lsp.buf.hover`).
-Nothing is built. No provider call. The rules are in the
+H1 and H2 are built (ledger); H3 is not selected. No provider call. The rules are in the
 [language-server design, Hover](../design/workflow_lisp_language_server.md#hover);
 this plan holds what exists, the slices, the tasks and the measurements.
 
