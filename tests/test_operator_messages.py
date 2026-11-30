@@ -605,3 +605,16 @@ def test_deliver_the_executor_s_last_look_on_an_early_exit_refuses_with_input_cl
     finally:
         kill_call_processes(kit)
     assert (execution.exit_code, reasons) == (3, ["input_closed"])
+
+
+def test_files_a_sender_refuses_a_messages_directory_it_can_list_but_not_search(run_root):
+    directory = run_root / ATTEMPT / "messages"
+    messages = _messages(run_root)
+    directory.chmod(0o400)
+    try:
+        with pytest.raises(om.MessageRefused) as refused:
+            om.send(messages, "hello", by="tester", via="cli")
+    finally:
+        directory.chmod(0o700)
+        messages.close()
+    assert (refused.value.code, sorted(path.name for path in directory.iterdir())) == ("input_closed", [])

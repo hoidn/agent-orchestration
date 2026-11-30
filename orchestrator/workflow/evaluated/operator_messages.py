@@ -67,10 +67,14 @@ def open_messages(run_root: Path, attempt: Path) -> WorkspaceFiles | None:
 
 
 def _present(messages: WorkspaceFiles, name: str) -> bool:
+    """Whether an entry `name` exists; one that cannot be looked up (a directory without search permission) counts
+    as present, so an attempt whose `closed` cannot be ruled out reads as closed."""
     try:
         os.stat(name, dir_fd=messages.root_fd, follow_symlinks=False)
     except FileNotFoundError:
         return False
+    except OSError:
+        return True
     return True
 
 
