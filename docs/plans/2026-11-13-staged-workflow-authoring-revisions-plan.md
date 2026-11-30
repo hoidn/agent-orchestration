@@ -282,7 +282,7 @@ expression node, the head rule and the refusals, and must show that nothing else
 
 ### Task P3: A reference over a generic procedure is called where it is bound (8 h)
 
-- [ ] `tests/test_workflow_lisp_generic_references.py::test_bound_generic_procedure_is_called_at_two_types`
+- [x] `tests/test_workflow_lisp_generic_references.py::test_bound_generic_procedure_is_called_at_two_types`
       (today `type_mismatch`);
       `::test_role_bound_once_is_called_with_prompts_of_three_result_types`;
       `::test_name_bound_into_a_reference_and_rebound_before_the_call_keeps_its_binding_site_value`
@@ -297,22 +297,22 @@ expression node, the head rule and the refusals, and must show that nothing else
       `::test_type_parameter_is_never_a_prompt_or_a_provider` (`(keep (work …))`:
       `prompt_value_escape`);
       `::test_role_bound_inside_a_procedure_from_its_parameter`.
-- [ ] `tests/test_workflow_evaluated_prompt_values.py::test_edited_role_literal_plans_a_cut_at_that_roles_first_step`
+- [x] `tests/test_workflow_evaluated_prompt_values.py::test_edited_role_literal_plans_a_cut_at_that_roles_first_step`
       (plain `resume` after the edit: no identity moves; the cut names `policy` and `values`; the
       commits before it are kept).
-- [ ] Invariants identical; `tests/test_workflow_lisp_callables_coherence.py` passes unedited.
+- [x] Invariants identical; `tests/test_workflow_lisp_callables_coherence.py` passes unedited.
 - Reviewer: a reference called only inside a nested `let*`, a loop body, a map body or a
   `let-proc` local (the prototype decides "called" by walking the `let*` it is bound in); two
   roles over one wrapper sharing an operand name; a role bound in a macro expansion.
 
 ### Task P5: `std/ask` and the role idiom (4 h)
 
-- [ ] `orchestrator/workflow_lisp/stdlib_modules/std/ask.orc`: `ask`, with the signature of
+- [x] `orchestrator/workflow_lisp/stdlib_modules/std/ask.orc`: `ask`, with the signature of
       design §4.4.
-- [ ] `tests/test_workflow_lisp_std_ask.py::test_ask_is_importable_and_bindable_across_modules`;
+- [x] `tests/test_workflow_lisp_std_ask.py::test_ask_is_importable_and_bindable_across_modules`;
       `::test_macro_over_a_role_call_compiles_and_a_template_that_writes_the_call_refuses`
       (`macro_hidden_effect` for the second).
-- [ ] One example under `workflows/examples/` with its registry row and a stand-in smoke run.
+- [x] One example under `workflows/examples/` with its registry row and a stand-in smoke run.
 - Reviewer: a role with a template that needs no model; the import line's cost in a short
   program.
 
