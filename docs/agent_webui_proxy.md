@@ -81,7 +81,8 @@ Environment variables read by `scripts/agent_webui.sh start`:
 | `AGENT_WEBUI_IMAGE` | `ghcr.io/open-webui/open-webui:main` | The Open WebUI image |
 
 The launcher creates `~/.config/agent-webui/env` (mode 600) once, with the token Open WebUI
-presents to the proxy and Open WebUI's secret key. Open WebUI's settings are the launcher's
+presents to the proxy and Open WebUI's secret key. A setting from the table written in that file,
+one `NAME=value` per line, is the instance's at every start and wins over the environment. Open WebUI's settings are the launcher's
 `-e` values at every start (`ENABLE_PERSISTENT_CONFIG=false`), so a change made on its admin
 settings page lasts until the next start. Its title, tag and follow-up generation are off:
 they are extra prompts to the "model", which here would be typed into the agent.
@@ -92,8 +93,11 @@ The agents run with permission prompts bypassed, so a person who can send a chat
 commands as this user. That holds for every Open WebUI account: all agents run as one operating
 system user, and a user's workspace directory separates files by convention only. Three things stand between the network and that: the page and the proxy
 listen on loopback only; Open WebUI requires a login; the proxy requires the token. Setting
-`WEBUI_HOST=0.0.0.0` exposes the login page to the network and leaves the Open WebUI password as
-the only barrier; prefer an SSH tunnel or a TLS reverse proxy with its own authentication. To run
+`WEBUI_HOST=0.0.0.0` makes the page reachable from other machines, over plain HTTP: the Open WebUI
+password is then the only barrier, and it crosses the network unencrypted at each login. Anyone
+who reaches the page can also sign up; a new account is `pending` and cannot chat until the admin
+approves it, and approving one gives that person a shell as this user. On a network you do not
+control, prefer an SSH tunnel or a TLS reverse proxy with its own authentication. To run
 the agents with prompts instead, replace the three commands; a permission dialog then ends the
 reply with the terminal's text and is answered by the next message.
 

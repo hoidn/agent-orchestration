@@ -8,11 +8,13 @@
 # ($HOME/agent-webui-workspaces; each Open WebUI user gets one directory in it), AGENT_WEBUI_PORT (8770),
 # WEBUI_HOST (127.0.0.1), WEBUI_PORT (8888), AGENT_WEBUI_IMAGE, and the proxy's own settings (see
 # `configure` in the proxy).
-# Secrets: created once in $AGENT_WEBUI_CONF/env (mode 600): the proxy token and Open WebUI's secret key.
+# $AGENT_WEBUI_CONF/env (mode 600, created once) holds the proxy token and Open WebUI's secret key. A
+# setting written there (`WEBUI_HOST=0.0.0.0`) is this instance's at every start and wins over the environment.
 set -euo pipefail
 
 NAME=${AGENT_WEBUI_NAME:-agent-webui}
 CONF=${AGENT_WEBUI_CONF:-$HOME/.config/$NAME}
+if [ -f "$CONF/env" ]; then set -a; . "$CONF/env"; set +a; fi
 export AGENT_WEBUI_NAME=$NAME AGENT_WEBUI_PORT=${AGENT_WEBUI_PORT:-8770}
 WEBUI_HOST=${WEBUI_HOST:-127.0.0.1}
 WEBUI_PORT=${WEBUI_PORT:-8888}
