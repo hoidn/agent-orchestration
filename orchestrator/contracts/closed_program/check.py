@@ -4590,9 +4590,11 @@ class _Checker:
                     self._check_timeout_operand(value, effect_class, node)
                 if "delivery" in policy:
                     value = policy["delivery"]
-                    expected_delivery = "phased" if effect_class == "provider_phased" else "composed"
-                    if not isinstance(value, Mapping) or value.get("k") != "lit" or value.get("v") != expected_delivery:
+                    expected_delivery = {"phased"} if effect_class == "provider_phased" else {"composed", "two-turn"}
+                    if not isinstance(value, Mapping) or value.get("k") != "lit" or value.get("v") not in expected_delivery:
                         self.fail("effect_shape", f"{effect_class} delivery policy is mismatched", node)
+                    if value["v"] == "two-turn" and {"fork_session", "continue_session"} & set(policy):
+                        self.fail("effect_shape", "two-turn delivery cannot start from a session", node)
                     actual = self._value(value, env, owner=owner, loops=loops, scope=scope, allow_effect=False, provider_origins=provider_origins, command_roots=command_roots, command_index=command_index)
                     self._require_type(actual, string_type, "effect_shape", node)
                 elif effect_class == "provider_phased":

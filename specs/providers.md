@@ -326,6 +326,13 @@ schema notation, not authored workflow files.
     call-policy bindings as `codex_unrestricted_workspace`, with defaults
     `model: gpt-5.5` and `reasoning_effort: high`. Call-policy values retain
     ordinary override precedence.
+  - Both declare `session_support` built from their own flags: metadata mode
+    `codex_exec_jsonl_stdout`, `turn_boundary_resume: false`, fresh command
+    `["codex", "exec", "--json", <the flags after "exec">]` and resume command
+    `["codex", "exec", "resume", "${SESSION_ID}", "-", "--json", <the same flags>]`,
+    where `-` is the prompt argument that reads stdin. Two-turn calls use them
+    ([Two-turn contract delivery](#two-turn-contract-delivery)); so can agent
+    turns, which have not run on these two templates against the real CLI.
   - `claude_unrestricted_workspace` has no defaults, uses stdin, binds
     `model -> model` and `effort -> effort`, and has exact command
     `["claude", "-p", "--model", "${model}", "--effort", "${effort}",
@@ -1181,6 +1188,7 @@ steps:
 | claude_unrestricted_workspace | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt via stdin) | stdin | Session-capable (`claude_stream_json_stdout`); used by agent sessions at 2.38. |
 | agy | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | argv | Google Antigravity CLI. Defaults `model: gemini-3.8-flash`, `effort: low`. Session-capable (`agy_stream_json_stdout`; resume by `--conversation ${SESSION_ID}`). Google key and cloud-credential variables are removed from the child environment. Trusted workspaces only (permission prompts bypassed). |
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. See [Metered templates and usage](#metered-templates-and-usage). |
+| a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
@@ -1358,3 +1366,72 @@ in a parallel-map worker, also through called helpers and by the independent che
   - An unknown agy id is not probed.
 
   The [capability matrix](../docs/capability_status_matrix.md) row says what ran.
+
+## Two-turn contract delivery
+
+`:delivery :two-turn` on `provider-result` gives a call its output contract in a second turn of the
+call's own session ([design](../docs/design/provider_two_turn_contract_delivery.md)). It is an ordinary
+`provider` effect (policy `delivery: "two-turn"`), admitted wherever a composed call is: any prompt
+form, a `Prompt[T]` parameter (so a role procedure can carry it), any `:timeout-sec` form or none, a
+parallel-map item. It is refused at compile time on an agent turn (`agent_turn_option_unsupported`),
+beside `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`, also by
+the independent checker) and with `:materialization-attempts`, which stays a phased keyword.
+
+- **Capability.** The template, looked up as it will be launched, needs `session_support` with a
+  `fresh_command`, a `resume_command` and the metadata mode `claude_stream_json_stdout`,
+  `codex_exec_jsonl_stdout` or `agy_stream_json_stdout`. Built-ins that have it:
+  `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`,
+  `codex`, `codex_gpt55`, `agy` and their `_metered` twins. Any other template (plain `claude*`,
+  `gemini`, OMP) is refused `provider_two_turn_unsupported`, naming it, before `started`: no memo row,
+  no launch, no one-turn fallback.
+- **Launches**, one attempt, one working directory and one environment
+  (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH` included). The canonical prompt `C` is cut into the task `T1`
+  and the contract suffix `T2` (`T1 || T2 == C`, the bytes a composed call sends). Launch 1 runs the
+  fresh command with exactly `T1`. Launch 2 runs the resume command with the session id launch 1
+  printed and exactly `T2`. When the result then fails validation, launch 3 resumes the same session
+  with one line saying the result did not pass, the validator's code and message (at most 2,000
+  characters), and `T2`; never `T1`. A valid result ends the sequence and commits as for any call;
+  one still invalid after launch 3 fails the attempt with the validator's code
+  (`provider_result_missing`, `provider_result_invalid`, ...). A launch that exits nonzero, times out,
+  prints no session id, names another session on a resume, or exits 0 with its stream ending in an
+  error (`is_error`, a failed turn, an agy status other than `SUCCESS`) fails the attempt
+  (`provider_exit_nonzero` or `provider_timeout`) and no later launch is made.
+- **A launch workspace.** In a parallel-map item with `:workspace`, the sentences saying where
+  relative paths resolve stay in `T1`; the sentence naming `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the
+  result's destination ends `T2` instead. Such a call's `C` differs from its composed twin's in that
+  sentence's place only; composed calls' bytes are unchanged.
+- **One deadline.** With a timeout, the deadline is taken before launch 1; each launch's process
+  timeout is the whole seconds left, and no launch starts with less than one second left
+  (`provider_timeout`). Without one, no launch has a timeout.
+- **Records.** `prompt.txt` is `C`. `stdout.txt`, `stderr.txt` and `activity.txt` are opened once
+  and every launch appends to them, so `stdout.txt` is each launch's raw stream in order. `usage.json`
+  reads each launch's stdout on its own and merges them by the codec's rule
+  (`orchestrator/providers/usage.py`, `MERGE_RULES`): `sum` keeps the rows of every launch that
+  reported, in order; `last` keeps the last reporting launch's (a launch that reported nothing, such
+  as a correction cut off, falls back to the latest one that did, never to zero). The rules, each
+  from a probe (plan ledger): Claude `last`, since a resumed launch's `result.modelUsage` and
+  `total_cost_usd`, which the reader takes, are the session's totals (probe T-C, Claude Code
+  `2.1.332`: the contract launch reported launch 1's figures plus its own `result.usage`); Codex
+  `last`, since a resumed launch's `turn.completed.usage` is the thread's total (probe T-X2,
+  `codex-cli 0.172.0`: the contract launch reported 1,450 output tokens after a task launch of 1,122
+  and three short commands); agy `sum`, since the reader sums the launch's own `step_update` usages
+  and never the cumulative `result.usage` (probe T-G, `agy 1.5.20`). The usage is `complete` only
+  when every launch reported complete usage, its `reported_cost_usd` is set only when every launch
+  gave one, and it is `unknown` only when no launch reported. The same cumulative reading makes a
+  Claude fork's usage include its source session's, and probably a resumed agent turn's include its
+  earlier turns'; neither is corrected (defect backlog plan, ledger of 2026-11-30).
+- **Spend cap.** A two-turn call is judged by its template's session transport, so a plain template
+  with session support (such as `claude_unrestricted_workspace`) is metered. The cap is checked once,
+  before `started`; later launches are not gated, so a capped run can overshoot by a whole call, and in
+  a parallel map by every item running at once.
+- **Crash and `resume`.** The ordinary provider rule: an attempt interrupted before its commit, between
+  launches included, is rerun on `resume` (`effect_rerun`) at the next ordinal, in a fresh session,
+  with the task again, over the workspace as the first attempt left it. A committed step is reused
+  without a launch. Re-sending only the contract to the old session is not done.
+- **Probed** on 2026-11-30, one run per CLI, no correction launch (plan ledger): Claude Code
+  `2.1.332` under `claude_unrestricted_workspace`, `codex-cli 0.172.0` under
+  `codex_unrestricted_workspace` (the resumed launch read its prompt through `-`) and `agy 1.5.20`
+  under `agy`. Each committed a code word only the task launch was given, with both launches naming
+  one session. Not run against the real CLIs: a correction launch, a kill between launches, a
+  parallel map, the `_metered` and built-in `codex` templates, and agent turns on the two
+  unrestricted Codex templates.

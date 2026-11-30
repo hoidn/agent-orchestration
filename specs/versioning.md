@@ -1470,6 +1470,12 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   holds another committed never-repeat step; such a run used to repeat a `must_not_repeat` command
   on the next `resume` (defect backlog row `E28`).
 
+- **Two-turn contract delivery.** `provider-result` accepts `:delivery :two-turn` (before:
+  `provider_phased_delivery_policy_invalid`), lowered to a `provider` node whose `policy` holds
+  `delivery: "two-turn"` ([providers](providers.md#two-turn-contract-delivery)). It is refused on an
+  agent turn and beside `:fork-session` or `:continue-session`. A program without it builds the same
+  closed program, digest and effect identities, and a composed call's prompt bytes are unchanged.
+
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
   may hold an effect when every part of the value is simple, and a `continue` value and a `match`
