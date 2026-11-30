@@ -708,8 +708,10 @@ def create_session_transport_accumulator(
     assistant_text_callback: Callable[[str], None] | None = None,
     tool_activity_callback: Callable[[str], None] | None = None,
     expectation: OmpTransportExpectation | None = None,
+    acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None,
 ) -> SessionTransportAccumulator | None:
-    """Select a session codec structurally from the declared metadata mode."""
+    """Select a session codec structurally from the declared metadata mode. `acknowledgment_callback` is read by
+    the Claude codec only (`ClaudeStreamJsonAccumulator`)."""
     if metadata_mode == ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value:
         return CodexExecJsonlAccumulator(
             assistant_text_callback=assistant_text_callback,
@@ -720,6 +722,7 @@ def create_session_transport_accumulator(
         return ClaudeStreamJsonAccumulator(
             assistant_text_callback=assistant_text_callback,
             tool_activity_callback=tool_activity_callback,
+            acknowledgment_callback=acknowledgment_callback,
         )
     if metadata_mode == ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value:
         from .session_transport_agy import AgyStreamJsonAccumulator

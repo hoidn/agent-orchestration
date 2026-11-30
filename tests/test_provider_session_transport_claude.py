@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
+from orchestrator.providers.session_transport_claude import frame_user_line
 from orchestrator.providers.types import ProviderSessionMetadataMode
 
 SID = "1930ae6b-5267-4eec-b1e1-b430dad86844"
@@ -249,3 +253,77 @@ def test_claude_unrestricted_workspace_declares_session_support_without_changing
     assert "${PROMPT}" not in support.fresh_command + support.resume_command
     assert template.validate() == []
     assert ProviderRegistry().get("claude").session_support is None
+
+
+# Stream input (dashboard_chat I2, I3, I5): the user line framed, and each `result` line's acknowledgments
+
+STREAM_INPUT = Path(__file__).parent / "fixtures/providers/claude_stream_input"
+
+
+def _capture(call: int, name: str) -> bytes:
+    return (STREAM_INPUT / f"call{call}.{name}.jsonl").read_bytes()
+
+
+def _sent(call: int) -> tuple:
+    return tuple(json.loads(line)["uuid"] for line in _capture(call, "stdin").splitlines())
+
+
+@pytest.mark.parametrize("call", [1, 2])
+def test_acknowledgment_of_each_result_lists_the_uuids_sent_in_the_fixture(call):
+    acknowledged = []
+    acc = create_session_transport_accumulator("claude_stream_json_stdout", acknowledgment_callback=acknowledged.append)
+    acc.feed(_capture(call, "stdout"))
+
+    assert acknowledged == [_sent(call)]
+    assert acc.finalize(expected_session_id=None, require_terminal=True)[1] is None
+
+
+def test_acknowledgment_reports_an_unreadable_stream_once():
+    acknowledged = []
+    acc = create_session_transport_accumulator("claude_stream_json_stdout", acknowledgment_callback=acknowledged.append)
+    acc.feed(_events(_init()) + b"not json\n" + _events(_result()) + b"still not json\n")
+    acc.finalize(expected_session_id=None, require_terminal=True)
+
+    assert acknowledged == [None]
+
+
+def test_acknowledgment_of_a_result_without_uuids_is_empty():
+    acknowledged = []
+    acc = create_session_transport_accumulator("claude_stream_json_stdout", acknowledgment_callback=acknowledged.append)
+    acc.feed(_events(_init(), _result()))
+
+    assert acknowledged == [()]
+
+
+def test_replay_a_replayed_user_line_yields_no_text_and_no_tool_notice():
+    texts, activity = [], []
+    acc = create_session_transport_accumulator("claude_stream_json_stdout", assistant_text_callback=texts.append,
+                                               tool_activity_callback=activity.append)
+    acc.feed(_capture(2, "stdout"))
+
+    assert texts == ["FIRST\nSECOND"]
+    assert [notice.split(":")[0] for notice in activity] == ["Tool started", "Tool completed"]
+
+
+def test_replay_command_lifecycle_and_rate_limit_lines_are_ignored():
+    texts, activity, acknowledged = [], [], []
+    ignored = [line for line in _capture(1, "stdout").splitlines(keepends=True)
+               if json.loads(line)["type"] in {"command_lifecycle", "rate_limit_event"}]
+    acc = create_session_transport_accumulator("claude_stream_json_stdout", assistant_text_callback=texts.append,
+                                               tool_activity_callback=activity.append,
+                                               acknowledgment_callback=acknowledged.append)
+    acc.feed(b"".join(ignored))
+
+    assert (len(ignored), texts, activity, acknowledged, acc.snapshot().status) == (4, [], [], [], "unique")
+
+
+def test_frame_text_with_a_newline_a_quote_and_a_control_character_is_one_line_of_the_same_text():
+    text = 'first line\nsecond "quoted" \x07 \u00e9 end'
+    line = frame_user_line(text, "784db8cb-f5f4-48b0-a05e-c3c88e887dc8")
+    captured = json.loads(_capture(1, "stdin"))
+
+    assert (line.endswith(b"\n"), line.count(b"\n")) == (True, 1)
+    decoded = json.loads(line)
+    assert (decoded["message"]["content"], list(decoded)) == (text, list(captured))
+    assert {key: value for key, value in decoded.items() if key != "message"} == {
+        **{key: value for key, value in captured.items() if key != "message"}, "uuid": decoded["uuid"]}

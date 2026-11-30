@@ -3,6 +3,11 @@
 Binds one `session_id` (from `system/init` and later events), the assistant text
 (from `assistant` events) and completion (from the terminal `result` event).
 Stdout itself is never altered; this codec only observes it.
+
+For a call whose input is a stream (`--input-format stream-json`, design dashboard_chat I2 and I3),
+`frame_user_line` frames one input line, and the optional `acknowledgment_callback` receives each
+`result` event's `user_message_uuids` (a tuple, empty without them), or None, once, when the stream
+becomes unreadable (I5). A user line the CLI re-emits (`isReplay`) is neither text nor a tool notice.
 """
 
 from __future__ import annotations
@@ -21,6 +26,18 @@ from .session_transport import (
 )
 
 _TERMINAL_TYPE = "result"
+
+
+def frame_user_line(text: str, uuid: str) -> bytes:
+    """One input line carrying `text` as a user message with its own `uuid`: one JSON object and a newline,
+    whatever `text` holds (the shape G1a captured)."""
+    line = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": uuid}
+    return (json.dumps(line) + "\n").encode("utf-8")
+
+
+def _acknowledged(result: Mapping[str, Any]) -> tuple[str, ...]:
+    uuids = result.get("user_message_uuids")
+    return tuple(uuid for uuid in uuids if isinstance(uuid, str)) if isinstance(uuids, list) else ()
 
 
 def _assistant_text(event: Mapping[str, Any]) -> str:
@@ -46,9 +63,11 @@ class ClaudeStreamJsonAccumulator:
         *,
         assistant_text_callback: Callable[[str], None] | None = None,
         tool_activity_callback: Callable[[str], None] | None = None,
+        acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None,
     ) -> None:
         self._callback = assistant_text_callback
         self._tool_activity_callback = tool_activity_callback
+        self._acknowledgment_callback = acknowledgment_callback
         self._buffer = bytearray()
         self._session_ids: set[str] = set()
         self._text_parts: list[str] = []
@@ -73,7 +92,7 @@ class ClaudeStreamJsonAccumulator:
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
             raise TypeError("session transport chunks must be bytes")
-        emitted: list[tuple[str, str]] = []
+        emitted: list[tuple[str, Any]] = []
         with self._lock:
             if self._finalized:
                 raise RuntimeError("session transport accumulator is finalized")
@@ -111,7 +130,7 @@ class ClaudeStreamJsonAccumulator:
         require_terminal: bool,
     ) -> tuple[Mapping[str, Any] | None, Mapping[str, Any] | None]:
         """Parse the EOF tail and return normalized metadata or an error."""
-        emitted: list[tuple[str, str]] = []
+        emitted: list[tuple[str, Any]] = []
         with self._lock:
             if not self._finalized:
                 self._finalized = True
@@ -159,7 +178,7 @@ class ClaudeStreamJsonAccumulator:
             "is_error": bool(terminal.get("is_error", False)),
         }, None
 
-    def _consume(self, raw: bytes) -> tuple[str, list[tuple[str, str]]]:
+    def _consume(self, raw: bytes) -> tuple[str, list[tuple[str, Any]]]:
         """Parse one line; return normalized text and ordered display callbacks."""
         if not raw.strip():
             return "", []
@@ -171,13 +190,13 @@ class ClaudeStreamJsonAccumulator:
                 "Session transport is not valid stream-json",
                 {"line": self._line_number, "error": str(exc)},
             )
-            return "", []
+            return "", [("acknowledgment", None)]
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             self._invalid = self._error(
                 "Session transport event must be a JSON object with a string type",
                 {"line": self._line_number},
             )
-            return "", []
+            return "", [("acknowledgment", None)]
         self._event_count += 1
         session_id = event.get("session_id")
         if isinstance(session_id, str) and session_id:
@@ -185,7 +204,7 @@ class ClaudeStreamJsonAccumulator:
         if event["type"] == _TERMINAL_TYPE:
             self._terminal = event
             self._tool_uses.clear()
-            return "", _failure_events(event)
+            return "", [*_failure_events(event), ("acknowledgment", _acknowledged(event))]
         text = _assistant_text(event) if event["type"] == "assistant" else ""
         if text:
             self._text_parts.append(text)
@@ -248,12 +267,12 @@ class ClaudeStreamJsonAccumulator:
             events.append(("text", text))
         return events
 
-    def _emit_events(self, events: list[tuple[str, str]]) -> None:
+    def _emit_events(self, events: list[tuple[str, Any]]) -> None:
+        callbacks = {"text": self._callback, "activity": self._tool_activity_callback,
+                     "acknowledgment": self._acknowledgment_callback}
         for kind, text in events:
-            callback = (
-                self._callback if kind == "text" else self._tool_activity_callback
-            )
-            if callback is None or not text:
+            callback = callbacks[kind]
+            if callback is None or (kind != "acknowledgment" and not text):
                 continue
             try:
                 callback(text)
@@ -279,4 +298,4 @@ def _failure_events(result: Mapping[str, Any]) -> list[tuple[str, str]]:
     return [("activity", notice)] if result.get("is_error") is True and notice else []
 
 
-__all__ = ["ClaudeStreamJsonAccumulator"]
+__all__ = ["ClaudeStreamJsonAccumulator", "frame_user_line"]
