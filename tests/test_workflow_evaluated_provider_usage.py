@@ -366,7 +366,7 @@ def test_agy_metered_step_writes_step_usage_and_report_shows_it_unpriced(tmp_pat
     assert report.returncode == 0, report.stderr
     (step,) = json.loads(report.stdout)["steps"]
     assert step["usage"] == {"tokens": tokens, "cost_usd": None, "attempts": 1, "unknown_attempts": 0,
-                             "partial": True}
+                             "partial": True, "upper_bound": False}
 
 
 def test_timed_out_turn_records_incomplete_usage(tmp_path):
