@@ -118,6 +118,24 @@ def test_a_second_ctrl_c_still_ends_the_run_with_130_and_no_survivor(tmp_path: P
             "Traceback" in stderr) == (130, [], 1, False), stderr
 
 
+@pytest.mark.parametrize("gap", [0.005, 0.02], ids=["5ms", "20ms"])
+@pytest.mark.parametrize("where", ["map", "serial"])
+def test_a_third_ctrl_c_kills_every_call_before_the_process_exits(tmp_path: Path, cleanup, where, gap) -> None:
+    kit = build_kit(tmp_path)
+    cleanup(kit)
+    names = ALL_ITEMS if where == "map" else ("serial",)
+    kit.plan({name: "stubborn" for name in names})
+    process = start_cli(kit, *RUN)
+    kit.wait_started(*names, process=process)
+
+    for _ in range(3):
+        process.send_signal(signal.SIGINT)
+        time.sleep(gap)
+    finish(process)
+
+    assert (process.returncode, wait_no_call_processes(kit, timeout=2)) == (130, [])
+
+
 COMMAND_MAP = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run)
   (defrecord Item (dir String) (cli String))

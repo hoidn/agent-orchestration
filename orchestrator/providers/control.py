@@ -1028,8 +1028,8 @@ def _cancel(control: ProviderExecutionControl) -> None:
 
 @contextmanager
 def live_invocation(control: ProviderExecutionControl):
-    """Register a bound invocation while its executor runs it on this thread; cancel it at once when the run is
-    already ending (the handler may have read the registry before this registration)."""
+    """Register a bound invocation while its executor runs and cleans it up on this thread; cancel it at once when
+    the run is already ending (the handler may have read the registry before this registration)."""
     _live_invocations[control] = threading.get_ident()
     try:
         if _signals_received:
@@ -1043,13 +1043,19 @@ def _end_run(signum: int, _frame: Any) -> None:
     """First signal: latch cancellation on every invocation another thread runs and raise `RunSignal` in the main
     thread; the main thread's own invocation is ended by the executor's cleanup as the exception passes through
     it. Second: raise nothing, so that cleanup is neither cut short nor escaped; kill the other threads'
-    invocations at once (no grace). Third: exit at once with the first signal's status, without cleanup, for
-    work no registry ends (a command step, a run-reference child)."""
+    invocations at once (no grace). Third: SIGKILL every registered invocation's group, the main thread's own
+    included, then exit at once with the first signal's status, without other cleanup; work no registry ends
+    (a command step, a run-reference child) may be left behind."""
     global _signals_received, _first_signum
     _signals_received += 1
     if _signals_received == 1:
         _first_signum = signum
     elif _signals_received >= 3:
+        for control in list(_live_invocations):
+            try:
+                os.killpg(control._pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         os._exit(128 + _first_signum)
     main = threading.main_thread().ident
     for control, thread in list(_live_invocations.items()):

@@ -944,7 +944,8 @@ schema notation, not authored workflow files.
     itself runs is ended by the executor's cleanup as the interrupt passes
     through it. A second signal raises nothing: it hard-kills the remaining
     invocations of other threads at once and lets that cleanup finish; a
-    third exits the process at once (see [CLI](cli.md#diagnostics)). A
+    third SIGKILLs every running invocation's group, the main thread's own
+    included, and exits the process at once (see [CLI](cli.md#diagnostics)). A
     signal the process ignores (for example under `nohup`) stays ignored. A
     caller in the same process, an in-process `main()` included, gets its
     previous handlers back when the run returns; only the command line's own

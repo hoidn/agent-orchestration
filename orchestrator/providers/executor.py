@@ -1503,8 +1503,8 @@ class ProviderExecutor:
             Tuple[bool, Optional[str]],
         ] = {}
         stdin_outcome_lock = threading.Lock()
-        try:
-            with live_invocation(control):
+        with live_invocation(control):   # through the cleanup too: a third signal kills every registered group
+            try:
                 return self._run_bound_controlled_invocation(
                     invocation=invocation,
                     process=process,
@@ -1526,47 +1526,47 @@ class ProviderExecutor:
                     observation_handle=observation_handle,
                     controlled=controlled,
                 )
-        except BaseException as exc:
-            failure_result = self._fail_bound_controlled_invocation(
-                invocation=invocation,
-                process=process,
-                stdin_input=stdin_input,
-                start_time=start_time,
-                control=control,
-                accumulator=accumulator,
-                expected_session_id=expected_session_id,
-                stdout_buf=stdout_buf,
-                stderr_buf=stderr_buf,
-                capture_threads=capture_threads,
-                capture_outcomes=capture_outcomes,
-                capture_outcome_lock=capture_outcome_lock,
-                stdin_threads=stdin_threads,
-                stdin_outcomes=stdin_outcomes,
-                stdin_outcome_lock=stdin_outcome_lock,
-                error=exc,
-                controlled=controlled,
-            )
-            if not controlled:
-                failure_result.error["type"] = "provider_process_cleanup_failed"
-                if invocation.session_request is None and invocation.metadata_mode is None:
-                    failure_result.stdout = bytes(stdout_buf)
-            if control.cancellation_reason == "timeout":
-                failure_result.exit_code = 124
-                failure_result.error["context"]["timeout_sec"] = invocation.timeout_sec
-            if control.cancellation_reason == "timeout" and (
-                not controlled or accumulator is None
-            ):
-                failure_result.error = {
-                    "type": "timeout",
-                    "message": f"Provider timed out after {invocation.timeout_sec} seconds",
-                    "context": {
-                        "timeout_sec": invocation.timeout_sec,
-                        "cleanup_error": failure_result.error["message"],
-                    },
-                }
-            if not isinstance(exc, Exception):
-                raise
-            return failure_result
+            except BaseException as exc:
+                failure_result = self._fail_bound_controlled_invocation(
+                    invocation=invocation,
+                    process=process,
+                    stdin_input=stdin_input,
+                    start_time=start_time,
+                    control=control,
+                    accumulator=accumulator,
+                    expected_session_id=expected_session_id,
+                    stdout_buf=stdout_buf,
+                    stderr_buf=stderr_buf,
+                    capture_threads=capture_threads,
+                    capture_outcomes=capture_outcomes,
+                    capture_outcome_lock=capture_outcome_lock,
+                    stdin_threads=stdin_threads,
+                    stdin_outcomes=stdin_outcomes,
+                    stdin_outcome_lock=stdin_outcome_lock,
+                    error=exc,
+                    controlled=controlled,
+                )
+                if not controlled:
+                    failure_result.error["type"] = "provider_process_cleanup_failed"
+                    if invocation.session_request is None and invocation.metadata_mode is None:
+                        failure_result.stdout = bytes(stdout_buf)
+                if control.cancellation_reason == "timeout":
+                    failure_result.exit_code = 124
+                    failure_result.error["context"]["timeout_sec"] = invocation.timeout_sec
+                if control.cancellation_reason == "timeout" and (
+                    not controlled or accumulator is None
+                ):
+                    failure_result.error = {
+                        "type": "timeout",
+                        "message": f"Provider timed out after {invocation.timeout_sec} seconds",
+                        "context": {
+                            "timeout_sec": invocation.timeout_sec,
+                            "cleanup_error": failure_result.error["message"],
+                        },
+                    }
+                if not isinstance(exc, Exception):
+                    raise
+                return failure_result
 
     @staticmethod
     def _controlled_launch_failure_result(
