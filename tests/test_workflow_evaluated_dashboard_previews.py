@@ -211,6 +211,8 @@ def _attempt_hrefs(run_root, row):
     """Routes of the attempt directory's top-level regular files that the pages link, read from the disk."""
     attempt = (run_root / row["result_path"]).parent
     hidden = _UNLINKED | _UNLINKED_BY_CLASS.get(row["effect_class"], set())
+    if (attempt / "activity.txt").exists():         # its stdout.txt is a transport stream (design V3)
+        hidden = hidden | {"stdout.txt"}
     return {f"/runs/w0/{run_root.name}/files/run/{quote(path.relative_to(run_root).as_posix())}"
             for path in attempt.iterdir() if path.is_file() and not path.is_symlink() and path.name not in hidden}
 

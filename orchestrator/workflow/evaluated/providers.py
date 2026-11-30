@@ -25,7 +25,7 @@ from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
-from orchestrator.providers.observation import LabelledLines
+from orchestrator.providers.observation import ActivityStream, LabelledLines
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.usage import usage_from_stdout
 from orchestrator.providers.types import LiveOutput, ProviderParams, ProviderSessionMetadataMode
@@ -306,7 +306,8 @@ def launch_provider(
     `stream_output` tees the provider's stdout/stderr to this process's streams
     while it runs. `stdout.txt` and `stderr.txt` are created before the call and grow as its pipes deliver
     bytes (design V1); when it ends they hold the execution's stdout (its raw transport when it has one) and
-    stderr. Inside a parallel map each console line carries the item's label (design V2). `session_request` selects the template's session command variant; `observation_handle`
+    stderr. Inside a parallel map each console line carries the item's label (design V2). A call whose stdout is a
+    Claude, Codex or `agy` transport also writes its readable stream to `activity.txt` (design V3). `session_request` selects the template's session command variant; `observation_handle`
     (owned and finalized by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
@@ -322,7 +323,8 @@ def launch_provider(
                 "provider_preparation_failed", str(error or "provider invocation missing"),
                 exit_info={"error": error},
             )
-        invocation.live_output = LiveOutput(streams[0].append, streams[1].append, *consoles)
+        invocation.live_output = LiveOutput(streams[0].append, streams[1].append, *consoles,
+                                            activity=_activity_stream(invocation, attempt_files, streams))
         execution = executor.execute(
             invocation, cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
             **{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
@@ -341,7 +343,7 @@ def launch_provider(
         with ExitStack() as closing:        # every stream is closed even when one close fails
             for console in consoles:
                 closing.callback(console.close)
-            for stream, final in zip(streams, (stdout, stderr)):
+            for stream, final in zip(streams, (stdout, stderr, b"")):
                 closing.callback(stream.close, final)
         record_usage(attempt_files, invocation, stdout)
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
@@ -352,6 +354,20 @@ def launch_provider(
             )
         attempt_files.create("result.json", execution.normalized_stdout, exclusive=True)
     return execution
+
+
+_READABLE_TRANSPORTS = frozenset(mode.value for mode in (
+    ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
+    ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
+
+
+def _activity_stream(invocation, attempt_files: WorkspaceFiles, streams: list) -> ActivityStream | None:
+    """The call's readable stream in a new `activity.txt`, appended to `streams`, when its stdout is a Claude, Codex
+    or `agy` transport (design V3); a plain-text stdout is already readable, and OMP calls have none yet."""
+    if invocation.metadata_mode not in _READABLE_TRANSPORTS:
+        return None
+    streams.append(AttemptStream(attempt_files, "activity.txt"))
+    return ActivityStream(streams[-1].append)
 
 
 def _labelled_consoles(identity: str) -> tuple[LabelledLines, ...]:

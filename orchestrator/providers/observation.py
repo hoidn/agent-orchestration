@@ -111,6 +111,33 @@ class LabelledLines:
         self._output.flush()
 
 
+class ActivityStream:
+    """The readable stream of one call (design V3): its assistant text as the console shows it, and each tool
+    notice on a line of its own, appended through `append` (the attempt's `activity.txt`)."""
+
+    def __init__(self, append: Callable[[bytes], None]) -> None:
+        self._append = append
+        self._at_line_start = True
+        self._lock = threading.Lock()
+
+    def text(self, text: str) -> None:
+        self._write(terminal_safe_text(text).encode("utf-8"))
+
+    def notice(self, line: bytes) -> None:
+        """`line` is one display line, ended by a newline."""
+        with self._lock:
+            self._write_locked(line if self._at_line_start else b"\n" + line)
+
+    def _write(self, data: bytes) -> None:
+        with self._lock:
+            self._write_locked(data)
+
+    def _write_locked(self, data: bytes) -> None:
+        if data:
+            self._append(data)
+            self._at_line_start = data.endswith(b"\n")
+
+
 class TerminalSafeWriter:
     """Incrementally project one byte stream through the shared projection."""
 

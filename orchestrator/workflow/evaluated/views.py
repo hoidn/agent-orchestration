@@ -365,6 +365,15 @@ def row_time(row: Mapping[str, Any], now: datetime) -> str:
     return ""
 
 
+def readable_stream(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
+    """`{"stream": path}` for a row in flight (design V3): its attempt's `activity.txt` when the call has one (a
+    transport stream), else its `stdout.txt`; `{}` for any other row. Reads one file's existence, no content."""
+    if row["status"] not in IN_FLIGHT or not row.get("result_path"):
+        return {}
+    attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
+    return {"stream": str(attempt / ("activity.txt" if (attempt / "activity.txt").exists() else "stdout.txt"))}
+
+
 def in_flight(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """R3: every row running, settling or suspended, in start order."""
     return sorted((row for row in rows if row["status"] in IN_FLIGHT),
@@ -394,14 +403,15 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     """Adapt real effect rows to the existing public report envelope.
 
     Provider-class steps gain `usage` and, when there is one, the run `run.usage`, read from the attempts' `usage.json`
-    (`run_usage`) and priced with `table` (default: the packaged price table); the view stays memo-only.
+    (`run_usage`) and priced with `table` (default: the packaged price table); a step in flight gains `stream`, the
+    absolute path of its readable stream (`readable_stream`); the view stays memo-only.
     """
     table = load_price_table() if table is None else table
     run = {key: value for key, value in view.items() if key != "steps"}
     run["run_root"] = str(run_root)
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
-                         "duration_ms": row.get("duration_ms")}}
+                         "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row)}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]
     per_step, total = run_usage(run_root, metered, table)

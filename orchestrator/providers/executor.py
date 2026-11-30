@@ -1401,6 +1401,7 @@ class ProviderExecutor:
                 observation_handle,
                 assistant_text.encode("utf-8"),
             )
+            self._append_activity_text(invocation, assistant_text)
 
         def _emit_tool_activity(activity: str) -> None:
             if accumulator is None:
@@ -1414,8 +1415,11 @@ class ProviderExecutor:
                 stream_output=stream_output,
                 observation_handle=observation_handle,
                 console=self._console(invocation, "stdout"),
+                readable=getattr(invocation.live_output, "activity", None),
             )
 
+        shown = (stream_output or observation_handle is not None
+                 or getattr(invocation.live_output, "activity", None) is not None)
         try:
             control.claim_spawn()
         except Exception as exc:
@@ -1438,16 +1442,8 @@ class ProviderExecutor:
             expected_session_id = self._expected_session_id(invocation)
             accumulator = create_session_transport_accumulator(
                 invocation.metadata_mode,
-                assistant_text_callback=(
-                    _emit_assistant_text
-                    if stream_output or observation_handle is not None
-                    else None
-                ),
-                tool_activity_callback=(
-                    _emit_tool_activity
-                    if stream_output or observation_handle is not None
-                    else None
-                ),
+                assistant_text_callback=_emit_assistant_text if shown else None,
+                tool_activity_callback=_emit_tool_activity if shown else None,
                 expectation=invocation.omp_transport_expectation,
             )
             if accumulator is not None and controlled:
@@ -3178,6 +3174,13 @@ class ProviderExecutor:
         return getattr(invocation.live_output, f"console_{stream_name}", None) or getattr(sys, stream_name)
 
     @staticmethod
+    def _append_activity_text(invocation: ProviderInvocation, assistant_text: str) -> None:
+        """Append assistant text to the call's readable stream (design V3), when the caller gave one."""
+        readable = getattr(invocation.live_output, "activity", None)
+        if readable is not None:
+            readable.text(assistant_text)
+
+    @staticmethod
     def _emit_session_assistant_text(assistant_text: str, console: Any = None) -> None:
         stream = sys.stdout if console is None else console
         output = stream.buffer if hasattr(stream, "buffer") else stream
@@ -3191,6 +3194,7 @@ class ProviderExecutor:
         stream_output: bool,
         observation_handle: Optional[ProviderObservationHandle],
         console: Any = None,
+        readable: Any = None,
     ) -> None:
         if not isinstance(activity, str):
             return
@@ -3201,3 +3205,5 @@ class ProviderExecutor:
             except Exception:
                 pass
         self._append_observation_display(observation_handle, display)
+        if readable is not None:
+            readable.notice(display)

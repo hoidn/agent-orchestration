@@ -10,6 +10,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 - `fail`: print to stderr and exit 3;
 - `block`: wait until `Kit.release(name)`, then succeed;
 - `lines`: print two stdout lines, then block as above;
+- `replay`: print the bytes `Kit.stream(name, data)` stored (a captured transport stream), then block as above;
 - `descendant`: start a child that inherits stdout and stderr and outlives the leader (it waits for the same release,
   at most 60 s), then block as above;
 - `stubborn`: as `descendant`, with the leader and the descendant ignoring SIGTERM (only SIGKILL ends them);
@@ -88,7 +89,10 @@ if mode == "fail":
 if mode == "lines":
     print(f"{name}: line one", flush=True)
     print(f"{name}: line two", flush=True)
-if mode in {"block", "lines", "descendant", "stubborn", "interrupt"}:
+if mode == "replay":
+    sys.stdout.buffer.write((kit / f"stream-{name}").read_bytes())
+    sys.stdout.flush()
+if mode in {"block", "lines", "replay", "descendant", "stubborn", "interrupt"}:
     wait_release(3600)
 if child is not None:
     child.wait()
@@ -116,6 +120,9 @@ class Kit:
 
     def plan(self, modes: dict[str, str]) -> None:
         (self.control / "plan.json").write_text(json.dumps(modes), encoding="utf-8")
+
+    def stream(self, name: str, data: bytes) -> None:
+        (self.control / f"stream-{name}").write_bytes(data)
 
     def release(self, name: str) -> None:
         (self.control / f"release-{name}").write_text("", encoding="utf-8")

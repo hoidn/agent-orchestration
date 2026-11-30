@@ -846,13 +846,16 @@ class LiveOutput:
 
     `stdout` and `stderr` receive each chunk of the pipe as it arrives, before any other reader of the chunk.
     `console_stdout` and `console_stderr`, when set, replace `sys.stdout` and `sys.stderr` for the call's console
-    output (a labelling writer inside a parallel map, design V2); the caller closes them.
+    output (a labelling writer inside a parallel map, design V2); the caller closes them. `activity`, when set,
+    receives the call's readable stream (an `ActivityStream`: assistant text and tool notices, design V3) whether
+    or not the console shows it.
     """
 
     stdout: Optional[Callable[[bytes], None]] = None
     stderr: Optional[Callable[[bytes], None]] = None
     console_stdout: Any = None
     console_stderr: Any = None
+    activity: Any = None
 
 
 @dataclass
