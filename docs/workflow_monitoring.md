@@ -49,9 +49,12 @@ Every surface below is a read-only view; the run's memo is the only authority
   step's panel with five tabs: Activity (the last 60 lines of its readable
   stream), Prompt, Result, Errors (its error and the last 60 lines of its
   `stderr.txt`) and Chat. The pages of a running run reload every 5 seconds.
-  The Chat tab sends nothing: a running call cannot be messaged yet. It
-  shows one line that says why, and the commands that apply to the step, as
-  text to copy into your own terminal: `tail -f` on a live call's stream; a
+  The Chat tab sends nothing itself. It shows one line that says why the
+  call cannot be messaged, when it cannot; the messages its attempts
+  received, each with its state; and the commands that apply to the step, as
+  text to copy into your own terminal: `tail -f` on a live call's stream; for
+  a call that accepts messages, the `orchestrator message` line below with
+  the run and the step filled in; a
   read-only `tmux attach` for a live phased call; and, for an ended plain
   call that recorded a session id, the command that continues its
   conversation (`claude --resume <id> --fork-session`, `codex fork <id>`, or
@@ -59,6 +62,28 @@ Every surface below is a read-only view; the run's memo is the only authority
   An agent turn has no continue command.
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
+- **Send a message to a running call.** A plain call of
+  `claude_unrestricted_workspace` in a run started with `run --chat` (or
+  continued with `resume --chat`) keeps its input open while it works. From
+  a second terminal, in the workspace:
+
+  ```sh
+  orchestrator message RUN_ID "stop after the first file"
+  ```
+
+  It sends the text to the only call that accepts messages (name one with
+  `--step <identity>` when several do), waits up to 10 seconds, and prints
+  `message 0001 to <identity> (attempt 1): offered` once the run has written
+  it to the call's input; `offered` says nothing about whether the model read
+  it. It exits 0 only for `offered`. The message shows in the call's readable
+  stream as `Operator (<your login>): stop after the first file` (`--by NAME`
+  sets the name), followed by the reply. A message that arrives while a turn
+  runs joins that turn; the call still ends when its turn ends and must still
+  write its result. `report` adds `operator messages: 1 offered, 0
+  offer_failed (attempt 1)` to the step's details. A message to a call that
+  has stopped is refused (`call_not_running`, `input_closed`); a killed run's
+  unanswered message reads `offer_failed (call_ended)`, and `resume` runs the
+  call again without it. [CLI](../specs/cli.md) lists every refusal.
 - **The browser terminal.** With `ttyd` and tmux installed,
   `orchestrator dashboard --workspace "$(pwd)" --terminal` also starts
   `ttyd` on loopback and prints, under its address, the terminal's address,

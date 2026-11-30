@@ -1358,8 +1358,12 @@ without the flag.
   line once every written line's `uuid` has appeared in a `result` line's `user_message_uuids`, 30 seconds after
   the last stream line once a `result` line has been seen, and at once when the stream becomes unreadable (the
   call then ends as a one-shot call: its exit code and result file decide). The attempt's `messages/closed` is
-  created before the input closes ([state](state.md#attempt-directories)). No caller writes a line after the
-  prompt yet: operator messages are designed, not implemented.
+  created before the input closes ([state](state.md#attempt-directories)). The lines written after the prompt
+  are operator messages (`orchestrator message`, [CLI](cli.md)): the runtime looks for new message files twice a
+  second while the input is open and once more after creating `closed`, writes each as one user line of the same
+  shape, and a line written at that last look keeps the input open until it is acknowledged or the stream is
+  quiet. A failure to write an operator line never fails the call (its outcome is `offer_failed`,
+  `write_failed`); an `offered` outcome that cannot be recorded cancels it.
 - After the close the CLI exits by itself, and its exit code and result file decide the outcome as for any call.
   The CLI may go on printing after the close (turns it starts on its own); the 10-second grace counts from the
   later of the close and the last stream line. A process still alive and silent for 10 seconds after its input

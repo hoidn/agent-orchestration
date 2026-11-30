@@ -177,6 +177,26 @@ this locking rule does not retain workflow supervision or watchdog execution.
       before locks/writes. [Historical state](state.md#durable-host-input-state-and-recovery)
       remains unchanged. `input get` prints the pending evaluated request or
       retained historical request as JSON (exit 0); absent/invalid request exits 2.
+  - `orchestrator message <run_id> <text> [--step <identity>] [--by <name>] [--state-dir <runs-root>]`
+    - Sends `<text>` to the live attempt of a call launched under `run --chat` or `resume --chat`
+      ([design](../docs/design/dashboard_chat.md#operator-messages) O1 to O3): it creates one message file in
+      the attempt's `messages/` ([state](state.md#attempt-directories)), and the run's own process writes the
+      text to the call's input as one user message and records the outcome. Without `--step` it addresses the
+      only row in flight whose attempt has `messages/` and no `messages/closed`. `--by` is the sender's name
+      recorded with the message and shown in the readable stream (default: the login name); it is attribution,
+      not proof. The text is UTF-8 without NUL, at most 8,000 bytes; the name at most 200 bytes; an attempt
+      takes at most 100 messages. The command takes no lock; whoever may write in the run directory may send.
+    - It waits up to 10 seconds for the outcome and prints one line on stdout,
+      `message NNNN to <identity> (attempt K): <state>`: `offered` (the run wrote it to the call's input;
+      nothing says it was read), `offer_failed (<reason>)` with the reason `input_closed`, `stream_unreadable`,
+      `write_failed` or `call_ended`, or `recorded (the run has not answered yet)`. It exits 0 for `offered`
+      and 1 otherwise.
+    - A refusal writes nothing, prints one stderr line `message: [<code>] <detail>` and exits 1:
+      `unknown_run`; `call_not_running` (the run's writer does not hold the run lock, or the step is not in
+      flight); `unknown_step`; `no_open_input` (the step's attempt has no `messages/`); `input_closed` (its
+      `messages/closed` exists); `no_call_accepts_messages` and `several_calls_accept_messages` (which names
+      every such step) without `--step`; `message_invalid` (a text or name over its limit, not UTF-8 or
+      holding NUL); `too_many_messages`.
   - `orchestrate report [--run-id <id>] [--runs-root <dir>] [--format md|json] [--output <path>] [--price-table <path>]`
     - Reads evaluated runs only (see the [readers](#evaluated-readers)). Without
       `--run-id` it reports the evaluated run with the greatest directory name;
@@ -189,6 +209,8 @@ this locking rule does not retain workflow supervision or watchdog execution.
       [observability](observability.md#report-usage). A `--price-table` file
       that cannot be read or is not a valid table exits 2 with one stderr line
       `Error: price_table_invalid: <path>: <reason>`, before the run is read.
+    - Operator messages: a provider-class step whose attempts have message files carries their counts, and the
+      run their totals ([observability](observability.md#operator-messages)).
     - A run directory with a `state.json` entry and no evaluated authority
       (`run.json`, `closed_program.json`, `memo.jsonl`) was written by the
       retired runtime: `report` exits 2 with one stderr line
@@ -286,7 +308,7 @@ followed by `-m orchestrator` when the module was invoked (see
 [the terminal lines](#evaluated-execution-target-235)). The spelling
 `orchestrate` elsewhere in this contract names the same program. `--help`
 lists the public commands (`run`, `py`, `compile`, `repl`, `resume`,
-`invalidate`, `input`, `report`, `dashboard`, `monitor`). The retired and
+`invalidate`, `input`, `message`, `report`, `dashboard`, `monitor`). The retired and
 maintainer commands (`prompt`, `explain`,
 `workflow-lisp-route-readiness`, `provider-materialization-submit`,
 `provider-isolation-environment-manifest`) and the flags evaluated execution
@@ -486,7 +508,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
   ([state](state.md#attempt-directories)). Every other call launches as without the flag. The flag belongs to the
   invocation: it is not stored, changes no digest and no committed value, and a run started without it can be
-  resumed with it, and the reverse. Nothing sends a message to such a call yet.
+  resumed with it, and the reverse. `orchestrator message` sends such a call a message while it runs
+  (above).
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
   any other value as a usage error (exit `2`). The Python SDK
@@ -783,9 +806,15 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   sentence says to stop the run and `resume --chat`) and `input_closed` (its
   `messages/closed` exists). A workflow template registered under a built-in's
   name is judged as the built-in, since the row names only the binding. A live
-  call that accepts messages has none. The
+  call that accepts messages has none. After the stream, the tab lists the
+  operator messages of each of the row's attempts that has message files,
+  under `Attempt K`, each with its sender, its text (escaped) and its state
+  (`recorded`, `offered`, or `offer_failed` with its reason, as `report`
+  reads them); a row without message files lists none. The
   commands: for a live row whose readable stream exists, `tail -f <path>`
-  with the path `report` prints; for a live phased row,
+  with the path `report` prints; for a live call that accepts messages, then
+  `cd <workspace root> && orchestrator message <run id> --step <identity> '<your message>'`
+  (with `--state-dir` when the runs root is not the default); for a live phased row,
   `tmux -S /tmp/<namespace>/tmux.sock attach -r -t <namespace>:provider-interactive`,
   built only from a reservation in its `phased-attempt.json` that
   `InteractiveTerminalReservation.from_dict` accepts; for an ended plain
@@ -811,8 +840,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   attempt files it shows and the `usage.json` files `report` reads and, for
   the Chat tab of the selected row, the first 64 KiB of an ended provider
   row's `stdout.txt` (for its session id only), a live phased row's
-  `phased-attempt.json`, and whether a live row's attempt has `messages/`
-  and `messages/closed`; nothing else under `effects/`. A run list with a run running or settling, and the
+  `phased-attempt.json`, whether a live row's attempt has `messages/`
+  and `messages/closed`, and the message and outcome files of the row's
+  attempts' `messages/`; nothing else under `effects/`. A run list with a run running or settling, and the
   page of a running or settling run, carry `<meta http-equiv="refresh"
   content="5">`, which reloads the same URL and so keeps the selection; a
   page whose run has ended carries none. The effect page prints the label,
