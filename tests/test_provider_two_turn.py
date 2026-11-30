@@ -66,8 +66,8 @@ def line(row):
     sys.stdout.write(json.dumps(row) + "\n")
 ids = {} if step.get("no_session") else {"session_id": sid}
 out = step.get("out", 1)
-if tool == "claude" and session_command and step.get("die"):    # cut off before any usage line
-    line({"type": "system", "subtype": "init", **ids})
+if tool in ("claude", "codex") and session_command and step.get("die"):    # cut off before any usage line
+    line({"type": "system", "subtype": "init", **ids} if tool == "claude" else {"type": "thread.started", "thread_id": sid})
     sys.stdout.flush()
     sys.exit(1)
 if tool == "claude" and session_command:
@@ -90,8 +90,13 @@ elif tool == "codex" and session_command:
         line({"type": "thread.started", "thread_id": sid})
     line({"type": "turn.started"})
     line({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": "done"}})
-    usage = {"input_tokens": 3, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": out,
-             "reasoning_output_tokens": 0}
+    # As codex-cli 0.172.0 reports (probe T-X2): a resumed launch's `turn.completed.usage` is the thread's total.
+    totals_path = Path(f"{log}.codex-{sid}.json")
+    before = json.loads(totals_path.read_text()) if totals_path.exists() else {}
+    own = {"input_tokens": 3, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": out,
+           "reasoning_output_tokens": 0}
+    usage = {key: before.get(key, 0) + value for key, value in own.items()}
+    totals_path.write_text(json.dumps(usage))
     line({"type": "turn.failed", "error": {"message": "boom"}} if step.get("error")
          else {"type": "turn.completed", **({"usage": usage} if step.get("usage", True) else {})})
 elif tool == "agy" and session_command:
@@ -362,7 +367,8 @@ CLIS = ["claude_unrestricted_workspace", "codex_unrestricted_workspace", "agy"]
 def test_two_launches_deliver_the_two_slices_of_the_composed_prompt(tmp_path, template):
     """6. The fresh command gets exactly the task, the resume command (with the id the first printed) exactly the
     contract; joined they are `prompt.txt`, the composed twin's prompt; the result commits; `usage.json` holds a
-    row of each launch, or for Claude, whose resumed launch reports the session's totals, the last launch's."""
+    row of each launch (agy), or the last launch's (Claude and Codex, whose resumed launch reports the session's
+    totals)."""
     root = workspace(tmp_path / "w", TWO_TURN, template)
     done = run(root)
     assert done.returncode == 0, done.stderr
@@ -376,7 +382,7 @@ def test_two_launches_deliver_the_two_slices_of_the_composed_prompt(tmp_path, te
     assert (task["resumed"], contract["resumed"], task["prompt"], task["prompt"] + contract["prompt"],
             without_result_path(prompt), committed_value(root), len(usage["rows"]), usage["complete"]) == (
         None, task["sid"], TASK, prompt, without_result_path((twin_attempt / "prompt.txt").read_text()),
-        {"ok": True}, 1 if template.startswith("claude") else 2, True)
+        {"ok": True}, 2 if template == "agy" else 1, True)
 
 
 def test_codex_resume_reads_the_contract_from_stdin(tmp_path):
@@ -529,24 +535,30 @@ def _tokens(usage: dict) -> list[tuple[int, int]]:
     return [(row["tokens"]["input"], row["tokens"]["output"]) for row in usage["rows"]]
 
 
-def test_capped_run_counts_a_claude_session_once(tmp_path):
+SESSION_TOTALS = {"claude_unrestricted_workspace": 1.01, "codex_unrestricted_workspace": None}
+
+
+@pytest.mark.parametrize("template", sorted(SESSION_TOTALS))
+def test_capped_run_counts_a_session_once(tmp_path, template):
     """15. Under `--max-cost-usd` a plain template with session support is admitted (its launches are metered).
-    Claude's resumed launch reports the session's totals (task 3 in / 1000 out, contract 3 in / 10 out, so the
-    second reports 6 / 1010 and USD 1.01): the call's usage is that last figure, and `spent` counts it once."""
-    root = workspace(tmp_path / "w", TWO_TURN, "claude_unrestricted_workspace")
+    A resumed Claude or Codex launch reports the session's totals (task 3 in / 1000 out, contract 3 in / 10 out,
+    so the second reports 6 / 1010, and Claude USD 1.01): the call's usage is that last figure, and `spent` counts
+    it once."""
+    root = workspace(tmp_path / "w", TWO_TURN, template)
     done = run(root, "--max-cost-usd", "5", plan=[{"out": 1000}, {"out": 10}])
     assert done.returncode == 0, done.stderr
     usage = _call_usage(root)
     table = load_price_table()
     total, unmetered = spent(run_root(root), table)
     assert (_tokens(usage), usage["reported_cost_usd"], usage["complete"], unmetered, total) == (
-        [(6, 1010)], pytest.approx(1.01), True, [], cap_cost(usage, table))
+        [(6, 1010)], pytest.approx(SESSION_TOTALS[template]), True, [], cap_cost(usage, table))
 
 
-def test_claude_correction_that_dies_keeps_the_last_reported_totals(tmp_path):
-    """15 and 16. A Claude correction launch cut off before it reports usage: the call's usage falls back to the
-    contract launch's session totals (6 in / 1010 out), marked incomplete; never zero, never unknown."""
-    root = workspace(tmp_path / "w", TWO_TURN, "claude_unrestricted_workspace")
+@pytest.mark.parametrize("template", sorted(SESSION_TOTALS))
+def test_correction_that_dies_keeps_the_last_reported_totals(tmp_path, template):
+    """15 and 16. A Claude or Codex correction launch cut off before it reports usage: the call's usage falls back
+    to the contract launch's session totals (6 in / 1010 out), marked incomplete; never zero, never unknown."""
+    root = workspace(tmp_path / "w", TWO_TURN, template)
     done = run(root, plan=[{"out": 1000}, {"out": 10, "result": "invalid"}, {"die": True}])
     usage = _call_usage(root)
     assert (done.returncode, len(requests(root)), usage["status"], _tokens(usage), usage["complete"]) == (

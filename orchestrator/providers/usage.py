@@ -276,9 +276,10 @@ def usage_from_stdout(metadata_mode: str | None, raw_stdout: bytes, *, model: st
 # How the launches of one attempt (a two-turn call's resumed launches) merge, per codec: `sum` when a resumed
 # launch reports its own usage, `last` when it reports the session's total (docs/design/
 # provider_two_turn_contract_delivery.md, D6). Claude: `last`, since a resumed launch's `modelUsage` and
-# `total_cost_usd` are the session's totals (the plan's probe T-C, Claude Code 2.1.332). agy: `sum`, since the
-# reader sums the launch's own steps. Codex: `sum` until a probe decides; a wrong `sum` over-counts.
-MERGE_RULES = {_CLAUDE: "last", _CODEX: "sum", _AGY: "sum"}
+# `total_cost_usd` are the session's totals (the plan's probe T-C, Claude Code 2.1.332). Codex: `last`, since a
+# resumed launch's `turn.completed.usage` is the thread's total (probe T-X2, codex-cli 0.172.0). agy: `sum`,
+# since the reader sums the launch's own steps (probe T-G).
+MERGE_RULES = {_CLAUDE: "last", _CODEX: "last", _AGY: "sum"}
 
 
 def merged_usage(usages: list[dict], rule: str) -> dict:
