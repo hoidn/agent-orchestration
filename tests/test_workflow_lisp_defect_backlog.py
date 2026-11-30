@@ -69,7 +69,8 @@ branch, in a subject that lowers typed) by its re-review. Row request-input-subj
 prompt question as a `match` subject) was found by the review of that plan's Task P1.
 Rows let-proc-provider-capture (a `let-proc` local calling a reference with a provider extern bound) and
 let-proc-role-capture (the same through a reference over a generic procedure, the role idiom) were found by
-that plan's Task P3.
+that plan's Task P3. Row role-provider-parameter-shadowed (a role bound from a `Provider` parameter whose name an
+inner `let*` binds again before the call) was found by the review of that plan's documents task.
 Row D18 (a provider extern used as a value in reached code, design D7 of the staged-authoring design) was listed
 without a program until that plan's Task P1 gave it one and fixed it.
 Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let-pure and D10-rebound-*
@@ -189,6 +190,7 @@ KNOWN: dict[str, tuple] = {
     "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
     "let-proc-provider-capture": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-role-capture": refused("prompt_value_escape"),
+    "role-provider-parameter-shadowed": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -321,6 +323,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-effect-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Builder.call"),
     "let-proc-provider-capture": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-role-capture": ("refused", "prompt_value_escape"),
+    "role-provider-parameter-shadowed": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -497,6 +500,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-effect-capture": ("value", 6, "q", "q"),
     "let-proc-provider-capture": ("ran", 0, 0, 0),
     "let-proc-role-capture": ("ran", 0, 1, 0),
+    "role-provider-parameter-shadowed": ("refused", "prompt_value_escape"),
     "E8": ("value", 3),
     "E9": ("value", 1),
     "E9-local": ("value", 5),
@@ -1247,6 +1251,17 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
   (defworkflow run ((message String)) -> Result
     (let* ((r (bind-proc (proc-ref role) :who providers.review :model "chosen-model")))
       (let-proc ((g ((t String)) -> Result (r (work :task t)))) (g message)))))'''),
+    # Found by the review of the staged-authoring documents task (2026-11-29): a role bound from a `Provider`
+    # parameter and called where an inner `let*` binds that parameter's name to another value. The operand kept as
+    # written is read where the call is made; wanted: the refusal the same shape gives over an extern's name.
+    "role-provider-parameter-shadowed": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
+    (provider-result who :model model :prompt prompt))
+  (defproc f2 ((w Provider)) -> Result
+    (let* ((r (bind-proc (proc-ref role) :who w :model "m"))) (let* ((w 5)) (r (work :task "x")))))
+  (defworkflow run ((message String)) -> Result (f2 providers.review)))'''),
 }
 
 # E27 (tenth batch): `resume` of a run whose committed step has other inputs prints two commands "to run this

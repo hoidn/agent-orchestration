@@ -246,6 +246,16 @@ schema notation, not authored workflow files.
     mapping orders present keys as `model`, `effort`, `delivery`, then
     `materialization_attempts`; timeout remains the existing common
     `timeout_sec` field.
+  - The timeout operand of a composed call or an agent turn is an `Int`
+    literal of at least 1, or an effect-free `Int` name or field (a workflow
+    input, a `let*` name, a record field, a procedure or `bind-proc`
+    parameter); a phased call takes a literal only, since its deadline is read
+    before its inputs. A name or field is resolved with the step's input: a
+    value below 1 refuses the step before its `started` record with
+    `provider_timeout_nonpositive`, launches nothing and is never clamped. The
+    resolved value is part of the step's `policy` input, so a timeout that
+    differs between a run and its resume diverges the step as a changed model
+    does.
   - Model and effort are provider-bound. Delivery and materialization attempts
     are runtime-only call policy: they are not legal
     `call_policy_bindings`, are never merged into provider parameters, and

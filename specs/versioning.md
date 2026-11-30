@@ -1624,8 +1624,10 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   provider extern's name or a `Prompt[T]` or `Provider` parameter once, under a compiler name, just
   before the reference: an operand with an effect runs once, at the binding, and a name rebound
   before a call does not change what the call reads. Only a reference that is called is rewritten,
-  and only a call by the name the reference is bound under: a call through an alias of it keeps
-  the refusal it had (`type_mismatch`).
+  and, when the `let*` binds an operand so, only a call by the name the reference is bound under:
+  a call through an alias of it keeps the refusal it had (`type_mismatch`, or
+  `prompt_value_escape` with a prompt argument). An alias of a reference whose operands are all
+  literals, extern names or such parameters is called as the reference is.
   Passing such a reference to a `ProcRef` parameter stays `proc_ref_signature_invalid`, binding an
   argument whose type is a type parameter `proc_ref_binding_type_invalid`, and a prompt (in reached
   code, a provider) as a type parameter's argument `prompt_value_escape`. A `match` subject that calls through such a
