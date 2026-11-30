@@ -71,6 +71,8 @@ Rows let-proc-provider-capture (a `let-proc` local calling a reference with a pr
 let-proc-role-capture (the same through a reference over a generic procedure, the role idiom) were found by
 that plan's Task P3. Row role-provider-parameter-shadowed (a role bound from a `Provider` parameter whose name an
 inner `let*` binds again before the call) was found by the review of that plan's documents task.
+Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
+control were found by the review of the language-server go-to-definition coverage plan.
 Row D18 (a provider extern used as a value in reached code, design D7 of the staged-authoring design) was listed
 without a program until that plan's Task P1 gave it one and fixed it.
 Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let-pure and D10-rebound-*
@@ -200,6 +202,7 @@ KNOWN: dict[str, tuple] = {
     "E24": refused("path_join_under_type_invalid"),
     "E26": refused("procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
+    "bound-argument-loop-state": value(9),
 }
 
 # Frozen at T0, spelled out and never edited: the signature each known row had when it was entered. A row
@@ -336,6 +339,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "E26": ("refused", "procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
     "E28": ("ran", 0, 2, 0),
+    "bound-argument-loop-state": ("value", 9),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -529,6 +533,8 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "E27-plain-resume": ("ran", 0, 2, 0),
     "E28": ("ran", 2, 1, 0, "invalidate_must_not_repeat_committed"),
     "E28-invalidate-itself": ("ran", 0, 2, 0),
+    "bound-argument-loop-state": ("value", 2),
+    "bound-argument-loop-state-distinct": ("value", 2),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -733,6 +739,11 @@ E24_VALUE = {"p": "artifacts/work/x.json"}
 E24_LIB = ('(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  (defmodule m/lib) (export P Box mk)\n'
            '  (defpath P :kind relpath :under "artifacts/work" :must-exist false)\n  (defrecord Box (p P))\n'
            '  (defproc mk () -> Box (record Box :p (path/join-under P "x.json"))))\n')
+
+
+BOUND_LOOP = ("(defproc count-from ((n Int) (k Int)) -> Int (loop/recur ((STATE 0)) :max 2 :on-exhausted STATE"
+              " (if (> STATE k) (done STATE) (continue (+ STATE 1)))))")
+BOUND_LOOP_RUN = "((k Int)) -> Int (let* ((f (bind-proc (proc-ref count-from) :n 9))) (f k))"
 
 
 def c1(*definitions: str, head: str) -> dict[str, str]:
@@ -1132,6 +1143,11 @@ ROWS: dict[str, Row] = {
                f'((r (list "a"))) :max 1 :parallel 1 :workspace r {E("p", 1, "Int")})) 1) 1 0)'),
     "E26": row(None, f"() -> Int (apply1 (bind-proc (proc-ref add2) :n {E('e', 1, 'Int')}) 1)", AP,
                "(defproc add2 ((n Int) (x Int)) -> Int (+ n x))"),
+    # The loop state counts 0, 1 and is exhausted at 2; a bound argument of the same name is 9, which the
+    # body and `:on-exhausted` read instead (the body then finishes with 9).
+    "bound-argument-loop-state": row(value(2), BOUND_LOOP_RUN, BOUND_LOOP.replace("STATE", "n"), inputs=("k=7",)),
+    "bound-argument-loop-state-distinct": row(value(2), BOUND_LOOP_RUN, BOUND_LOOP.replace("STATE", "s"),
+                                               inputs=("k=7",)),
 }
 
 

@@ -2,23 +2,34 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from orchestrator.workflow_lisp.authored_symbols import (
     project_authored_symbols,
 )
-from orchestrator.workflow_lisp.compiler import LinkedStage3CompileResult
+from orchestrator.workflow_lisp.compiler import (
+    LinkedStage3CompileResult,
+    linked_module_type_environment,
+)
+from orchestrator.workflow_lisp.definitions import EnumDef, PathDef, RecordDef, UnionDef
+from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.effects import render_effect_set
 from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
 from orchestrator.workflow_lisp.expressions import (
+    LetStarExpr,
+    ListMapEffectExpr,
+    ListMapExpr,
+    LoopRecurExpr,
+    MatchExpr,
     NameExpr,
     ProcedureCallExpr,
     ProcRefLiteralExpr,
     ProviderResultExpr,
     RequestInputExpr,
 )
+from orchestrator.workflow_lisp.result_guidance import ReturnSpec
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
     ProcedureDef,
@@ -37,7 +48,18 @@ from orchestrator.workflow_lisp.syntax import (
     WorkflowLispSyntaxModule,
     ensure_syntax_datum,
 )
-from orchestrator.workflow_lisp.type_env import PromptTypeRef, TypeRef, render_type_ref
+from orchestrator.workflow_lisp.type_env import (
+    ListTypeRef,
+    MapTypeRef,
+    OptionalTypeRef,
+    PathTypeRef,
+    PrimitiveTypeRef,
+    PromptTypeRef,
+    RecordTypeRef,
+    TypeRef,
+    UnionTypeRef,
+    render_type_ref,
+)
 from orchestrator.workflow_lisp.workflows import (
     AuthoredDirectCall,
     PromptExtern,
@@ -95,11 +117,14 @@ class PromptToken:
 
     `kind` is `prompt` (a `defprompt` name, an application head or an extern
     prompt name) or `prompt-parameter`; `definition` marks the declaring name.
+    `target` is the `defprompt` form a prompt reference names, when the compiler fact it was read
+    from proves one; it feeds go-to-definition and plays no part in the token itself.
     """
 
     span: SourceSpan
     kind: str
     definition: bool
+    target: SourceSpan | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,6 +390,10 @@ def build_navigation_index(
             key=lambda item: item[0].as_posix(),
         )
     )
+    prompt_tokens = _prompt_tokens_by_path(compile_result)
+    for link in _coverage_links(compile_result, prompt_tokens):
+        if _span_key(link.reference_span) not in reference_kinds_by_span:
+            _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -383,7 +412,7 @@ def build_navigation_index(
         ),
         symbols_by_path=normalized_symbols,
         completions_by_path=normalized_completions,
-        prompt_tokens_by_path=_prompt_tokens_by_path(compile_result),
+        prompt_tokens_by_path=prompt_tokens,
     )
 
 
@@ -416,7 +445,7 @@ def _prompt_tokens_by_path(
         for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
             for node in walk_expr(owner.typed_body.expr):
                 if type(node) is ProcedureCallExpr:
-                    tokens.update(_call_site_prompt_tokens(node, syntax, specializations))
+                    tokens.update(_call_site_prompt_tokens(node, syntax, specializations, compiled.prompt_catalog))
                     continue
                 token = _prompt_reference_token(node, syntax, externs)
                 if token is not None:
@@ -503,21 +532,25 @@ def _prompt_reference_token(
         operand = node
     if getattr(operand, "expansion_stack", ()):
         return None
+    target = None
     if type(operand) is PromptApplicationExpr:
         head = _identifier_at(syntax.get(operand.span), 0)
+        declaration = operand.prompt.declaration
+        target = None if declaration.expansion_stack else declaration.span
     elif type(operand) is NameExpr and operand is not node and isinstance(
         externs.get(operand.name), PromptExtern
     ):
         head = _named_identifier(syntax, operand.span, operand.name)
     else:
         return None
-    return None if head is None else PromptToken(head.span, "prompt", False)
+    return None if head is None else PromptToken(head.span, "prompt", False, target)
 
 
 def _call_site_prompt_tokens(
     call: ProcedureCallExpr,
     syntax: Mapping[SourceSpan, object],
     specializations: Mapping[str, object],
+    catalog: object = None,
 ) -> tuple[PromptToken, ...]:
     """The head of each prompt application written as an argument of a call of a prompt specialization.
 
@@ -538,7 +571,16 @@ def _call_site_prompt_tokens(
     heads = _heads_of_lists_without(form, values)
     if len(heads) != len(prompts) or None in heads:
         return ()
-    return tuple(PromptToken(head.span, "prompt", False) for head in heads)
+    bound = {bound.prompt.qualified_name: bound.prompt.declaration for bound in prompts}
+    return tuple(PromptToken(head.span, "prompt", False, _bound_prompt_target(head, catalog, bound)) for head in heads)
+
+
+def _bound_prompt_target(head: SyntaxIdentifier, catalog: object, bound: Mapping[str, object]) -> SourceSpan | None:
+    """The `defprompt` a call's prompt argument names: resolved by the caller's catalog, one of the bound prompts."""
+
+    resolved = catalog.resolve(head.resolved_name) if isinstance(catalog, PromptCatalog) else None
+    declaration = None if resolved is None else bound.get(resolved.qualified_name)
+    return None if declaration is None or declaration.expansion_stack else declaration.span
 
 
 def _heads_of_lists_without(form: SyntaxList, values: tuple) -> list[SyntaxIdentifier | None]:
@@ -578,6 +620,286 @@ def _prompt_parameter_tokens(
     map_expr(procedure.typed_body.expr, on_name)
     return tuple(PromptToken(identifier.span, "prompt-parameter", is_definition)
                  for identifier, is_definition in found if identifier is not None)
+
+
+def _coverage_links(
+    compile_result: LinkedStage3CompileResult,
+    prompt_tokens: tuple[tuple[Path, tuple[PromptToken, ...]], ...],
+) -> tuple[DefinitionLink, ...]:
+    """Links for prompt references, type names, local names and imports (plan 2026-11-29, gd coverage).
+
+    Each joins a compiler fact by exact span to an original identifier. Unlike the L5 rows these are
+    lenient: a fact that does not join is skipped, and a token given two different targets gets none.
+    """
+
+    syntax = _original_syntax_by_span(compile_result)
+    candidates = [
+        DefinitionLink("prompt-reference", token.span, "prompt", "prompt", token.target)
+        for _, tokens in prompt_tokens for token in tokens
+        if token.kind == "prompt" and not token.definition and token.target is not None
+    ]
+    candidates.extend(_type_name_links(compile_result, syntax))
+    candidates.extend(_local_name_links(compile_result, syntax))
+    candidates.extend(_import_links(compile_result))
+    targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
+    for link in candidates:
+        targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
+    unique: dict[tuple[str, int, int], DefinitionLink] = {}
+    for link in candidates:
+        if len(targets[_span_key(link.reference_span)]) == 1:
+            unique.setdefault(_span_key(link.reference_span), link)
+    return tuple(unique.values())
+
+
+def _span_key(span: SourceSpan) -> tuple[str, int, int]:
+    return (Path(span.start.path).resolve(strict=False).as_posix(), span.start.offset, span.end.offset)
+
+
+def _authored_owners(compiled: object) -> Iterator[object]:
+    """Typed procedures and workflows written by the author, `let-proc` locals included: not specialized or expanded."""
+
+    for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
+        if owner.specialization is None and not owner.definition.expansion_stack:
+            yield owner
+
+
+def _type_name_links(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """A written type name to its record, union, enum or path definition, resolved by the module's type environment."""
+
+    for module_name, compiled in compile_result.compiled_results_by_name.items():
+        source = compile_result.graph.modules_by_name.get(module_name)
+        if source is None:
+            continue
+        path = source.path.resolve(strict=False)
+        environment = linked_module_type_environment(compile_result, module_name)
+        for type_name, span, type_params in _written_types(compiled):
+            identifier = _type_identifier(syntax, span, type_name)
+            if identifier is None or Path(span.start.path).resolve(strict=False) != path:
+                continue
+            try:
+                type_ref = environment.resolve_type(
+                    type_name, span=span, form_path=(), local_type_params=type_params, prompt_parameter=True
+                )
+            except LispFrontendCompileError:
+                continue
+            spans = _nominal_definition_spans(type_ref, environment, compile_result)
+            if len(spans) == 1:
+                yield DefinitionLink("type-name", identifier.span, type_name, "type", spans.pop())
+
+
+def _written_types(compiled: object) -> Iterator[tuple[str, SourceSpan, frozenset[str]]]:
+    """Each `(type name, span, type parameters in scope)` the compiler kept for one module."""
+
+    for definition in compiled.module.definitions:
+        if type(definition) is RecordDef:
+            yield from ((item.type_name, item.span, frozenset()) for item in definition.fields)
+        elif type(definition) is UnionDef:
+            params = frozenset(getattr(definition, "type_params", ()))
+            yield from ((item.type_name, item.span, params) for variant in definition.variants
+                        for item in variant.fields)
+    for owner in _authored_owners(compiled):
+        yield from _owner_types(owner)
+    yield from _prompt_types(compiled.prompt_catalog)
+
+
+def _prompt_types(catalog: object) -> Iterator[tuple[str, SourceSpan, frozenset[str]]]:
+    """The result and slot types of each authored `defprompt` (imported ones are filtered by path later)."""
+
+    for prompt in catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ():
+        declaration = prompt.declaration
+        if not declaration.expansion_stack:
+            yield declaration.return_spec.type_name, declaration.return_spec.span, frozenset()
+            yield from ((slot.refinement_type_name, slot.span, frozenset()) for slot in declaration.slots
+                        if slot.refinement_type_name is not None)
+
+
+def _owner_types(owner: object) -> Iterator[tuple[str, SourceSpan, frozenset[str]]]:
+    """The types of a procedure's or workflow's parameters and result, and those written in its body."""
+
+    definition = owner.definition
+    params = frozenset(param.name for param in getattr(definition, "type_params", ()))
+    yield from ((param.type_name, param.span, params) for param in definition.params)
+    if definition.return_spec is not None:
+        yield definition.return_spec.type_name, definition.return_spec.span, params
+    for node in walk_expr(owner.typed_body.expr):
+        if getattr(node, "expansion_stack", ()):
+            continue
+        if isinstance(getattr(node, "type_name", None), str):
+            yield node.type_name, node.span, params
+        if isinstance(getattr(node, "return_spec", None), ReturnSpec):
+            yield node.return_spec.type_name, node.return_spec.span, params
+
+
+def _type_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, type_name: str) -> SyntaxIdentifier | None:
+    """The identifier spelling `type_name` at `span`, or the one such item after the head of the list at `span`."""
+
+    form = syntax.get(span)
+    if type(form) is SyntaxIdentifier:
+        return form if form.resolved_name == type_name else None
+    if type(form) is not SyntaxList:
+        return None
+    found = [item for item in form.items[1:] if type(item) is SyntaxIdentifier and item.resolved_name == type_name]
+    return found[0] if len(found) == 1 else None
+
+
+def _nominal_definition_spans(
+    type_ref: object,
+    environment: object,
+    compile_result: LinkedStage3CompileResult,
+) -> set[SourceSpan]:
+    """The definition spans of the records, unions, enums and paths a resolved type is built from."""
+
+    if isinstance(type_ref, (RecordTypeRef, UnionTypeRef, PathTypeRef)):
+        spans = {type_ref.definition.span}
+        for argument in getattr(type_ref, "type_args", ()):
+            spans |= _nominal_definition_spans(argument, environment, compile_result)
+        return spans
+    if isinstance(type_ref, (ListTypeRef, OptionalTypeRef, PromptTypeRef)):
+        return _nominal_definition_spans(type_ref.item_type_ref, environment, compile_result)
+    if isinstance(type_ref, MapTypeRef):
+        return (_nominal_definition_spans(type_ref.key_type_ref, environment, compile_result)
+                | _nominal_definition_spans(type_ref.value_type_ref, environment, compile_result))
+    if isinstance(type_ref, PrimitiveTypeRef) and type_ref.allowed_values:
+        owner = compile_result.compiled_results_by_name.get(environment.declaring_module(type_ref))
+        name = environment.declaring_name(type_ref)
+        return {definition.span for definition in (owner.module.definitions if owner is not None else ())
+                if type(definition) is EnumDef and definition.name == name}
+    return set()
+
+
+def _local_name_links(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """Each use of a parameter or a local binder to its binding name, scoped by the compiler's traversal."""
+
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in _authored_owners(compiled):
+            body = owner.typed_body.expr
+            for param in owner.definition.params:
+                binder = None if param.expansion_stack else _identifier_at(syntax.get(param.span), 0, param.name)
+                yield from _uses(binder, (body,), syntax)
+            for node in walk_expr(body):
+                for binder, scope in _binders(node, syntax):
+                    yield from _uses(binder, scope, syntax)
+
+
+def _binders(node: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SyntaxIdentifier | None, tuple]]:
+    """Each binder a typed node introduces, joined to its original name, with the expressions it scopes over."""
+
+    if getattr(node, "expansion_stack", ()):
+        return
+    if type(node) is LetStarExpr:
+        yield from _let_binders(node, syntax)
+    elif type(node) in (ListMapExpr, ListMapEffectExpr):
+        yield _binding_heads(syntax.get(node.span)).get(node.binder_name), (node.body_expr,)
+    elif type(node) is LoopRecurExpr:  # `:on-exhausted` is in the binder's scope (specification §13)
+        scope = (node.body_expr,) if node.on_exhausted_result_expr is None else (
+            node.body_expr, node.on_exhausted_result_expr)
+        yield _loop_binder(node, syntax.get(node.span)), scope
+    elif type(node) is MatchExpr:
+        for arm in node.arms:
+            pattern = syntax.get(arm.span)
+            pattern = pattern.items[0] if type(pattern) is SyntaxList and pattern.items else None
+            yield _identifier_at(pattern, 1, arm.binding_name), (arm.body,)
+
+
+def _let_binders(node: LetStarExpr, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple]:
+    """Each `let*` binding scopes over the later bindings and the body, up to a rebinding of its name."""
+
+    heads = _binding_heads(syntax.get(node.span))
+    names = [name for name, _ in node.bindings]
+    for index, name in enumerate(names):
+        later = [expr for _, expr in node.bindings[index + 1:]]
+        if name in names[index + 1:]:
+            yield heads.get(name), tuple(later[: names.index(name, index + 1) - index])
+        else:
+            yield heads.get(name), (*later, node.body)
+
+
+def _loop_binder(node: LoopRecurExpr, form: object) -> SyntaxIdentifier | None:
+    """The binder of `(loop/recur ((name init)) …)`, or of the `:state` form's `(fn (name) …)`."""
+
+    binder = _binding_heads(form).get(node.binding_name)
+    if binder is not None or type(form) is not SyntaxList:
+        return binder
+    functions = [item for item in form.items if _identifier_at(item, 0, "fn") is not None and len(item.items) > 1]
+    return _identifier_at(functions[0].items[1], 0, node.binding_name) if len(functions) == 1 else None
+
+
+def _binding_heads(form: object) -> dict[str, SyntaxIdentifier]:
+    """In `(head ((name expr) …) …)`, each binding name written once."""
+
+    if type(form) is not SyntaxList or len(form.items) < 2 or type(form.items[1]) is not SyntaxList:
+        return {}
+    heads = [_identifier_at(item, 0) for item in form.items[1].items]
+    names = [head.resolved_name for head in heads if head is not None]
+    return {head.resolved_name: head for head in heads if head is not None and names.count(head.resolved_name) == 1}
+
+
+def _uses(
+    binder: SyntaxIdentifier | None,
+    scope: tuple,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """Each original identifier naming `binder` free in `scope`; a dotted access counts as a use of its root."""
+
+    if binder is None:
+        return
+    name = binder.resolved_name
+    found: list[SyntaxIdentifier] = []
+
+    def on_name(expr: NameExpr) -> NameExpr:
+        item = syntax.get(expr.span)
+        if expr.name == name and not expr.expansion_stack and type(item) is SyntaxIdentifier \
+                and item is not binder and item.resolved_name.split(".")[0] == name:
+            found.append(item)
+        return expr
+
+    for expr in scope:
+        map_expr(expr, on_name)
+    yield from (DefinitionLink("local-name", item.span, name, "binding", binder.span) for item in found)
+
+
+def _import_links(compile_result: LinkedStage3CompileResult) -> Iterator[DefinitionLink]:
+    """The module path of an `import` to its file, and each `:only` name to the exported definition."""
+
+    for compiled in compile_result.compiled_results_by_name.values():
+        for directive in compiled.module.imports:
+            imported = compile_result.compiled_results_by_name.get(directive.module_name)
+            surface = compile_result.graph.export_surfaces_by_name.get(directive.module_name)
+            if imported is None or surface is None or directive.module_name_span is None:
+                continue
+            yield DefinitionLink(
+                "import-name", directive.module_name_span, directive.module_name, "module", imported.module.span
+            )
+            for name, span in zip(directive.only, directive.only_spans, strict=True):
+                binding = surface.binding_for(name)
+                target = None if binding is None else _exported_definition_span(imported, binding)
+                if target is not None:
+                    yield DefinitionLink("import-name", span, binding.canonical_name, "export", target)
+
+
+def _exported_definition_span(imported: object, binding: object) -> SourceSpan | None:
+    """The definition an export-surface binding names: a procedure, workflow, prompt or type of its module."""
+
+    if binding.kind in ("procedure", "workflow"):
+        catalog = imported.procedure_catalog if binding.kind == "procedure" else imported.workflow_catalog
+        return _authored_span(catalog.definitions_by_name.get(binding.canonical_name))
+    if binding.kind == "prompt" and isinstance(imported.prompt_catalog, PromptCatalog):
+        prompt = imported.prompt_catalog.resolve(binding.member_name)
+        return None if prompt is None else _authored_span(prompt.declaration)
+    if binding.kind == "type":
+        return next((item.span for item in imported.module.definitions
+                     if type(item) in (RecordDef, UnionDef, EnumDef, PathDef) and item.name == binding.member_name), None)
+    return None
+
+
+def _authored_span(definition: object) -> SourceSpan | None:
+    return None if definition is None or definition.expansion_stack else definition.span
 
 
 def definition_at_lsp_position(
@@ -1139,9 +1461,13 @@ _REFERENCE_KINDS = frozenset(
         "workflow-call",
         "prompt-application",
         "proc-ref",
+        "prompt-reference",
+        "type-name",
+        "local-name",
+        "import-name",
     }
 )
-_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt"})
+_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export"})
 
 
 def _procedure_completion(

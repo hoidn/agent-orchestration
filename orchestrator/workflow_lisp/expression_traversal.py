@@ -547,8 +547,9 @@ def map_expr(
             if rewritten is not current:
                 changed_updates[field_name] = rewritten
         if expr.on_exhausted_result_expr is not None:
+            # the loop binder is in scope in `:on-exhausted` (specification §13)
             current = expr.on_exhausted_result_expr
-            rewritten = map_expr(current, on_name, bound=bound, on_free_callee=on_free_callee)
+            rewritten = map_expr(current, on_name, bound=bound | {expr.binding_name}, on_free_callee=on_free_callee)
             changed = changed or rewritten is not current
             if rewritten is not current:
                 changed_updates["on_exhausted_result_expr"] = rewritten
