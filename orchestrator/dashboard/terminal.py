@@ -183,7 +183,7 @@ def _wait_started(process: subprocess.Popen, port: int, path: str) -> None:
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise TerminalError(f"ttyd exited with status {process.returncode} before it started")
-        if _answers(port, path):
+        if _answers(port, path) and process.poll() is None:     # alive also after it answered
             return
         time.sleep(0.05)
     raise TerminalError(f"ttyd did not start within {START_SECONDS} seconds")

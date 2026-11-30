@@ -854,7 +854,7 @@ def test_ttyd_on_a_taken_port_exits_and_names_the_bind_error(tmp_path):
 
 # T6.4: `dashboard --terminal` (X1 to X3, X8, X9), through `python -m orchestrator dashboard`, with a stand-in `ttyd`
 
-STAND_IN_TTYD = r'''import http.server, json, os, sys
+STAND_IN_TTYD = r'''import http.server, json, os, signal, sys, time
 from pathlib import Path
 control = Path(os.environ["STAND_IN_TTYD"])
 mode = (control / "mode").read_text() if (control / "mode").exists() else "401"
@@ -864,8 +864,18 @@ print("stand-in ttyd: a line on standard error", file=sys.stderr, flush=True)
 if mode == "exit":
     sys.exit(1)
 port = int(sys.argv[sys.argv.index("-p") + 1])
+parent = os.getpid()
+if mode == "answer-then-die" and os.fork() != 0:     # the parent, the dashboard's child, waits to be killed
+    time.sleep(60)
+    sys.exit(0)
+if mode == "answer-then-die":
+    (control / "ttyd-child-pid").write_text(str(os.getpid()))
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if mode == "answer-then-die":       # the dashboard's child is gone before the answer arrives
+            os.kill(parent, signal.SIGKILL)
+            while os.getppid() == parent:
+                time.sleep(0.01)
         self.send_response(200 if mode == "200" else 401)
         if mode != "200":
             self.send_header("WWW-Authenticate", 'Basic realm="ttyd"')
@@ -943,8 +953,10 @@ def _end_every_dashboard():
             dashboard.process.send_signal(signal.SIGKILL)
             dashboard.process.wait(timeout=10)
         call = _ttyd_call(dashboard.kit)      # a stand-in `ttyd` the dashboard failed to end
-        if call is not None and not _gone(call["pid"]):
-            os.kill(call["pid"], signal.SIGKILL)
+        child = dashboard.kit["capture"] / "ttyd-child-pid"
+        for pid in ([call["pid"]] if call else []) + ([int(child.read_text())] if child.exists() else []):
+            if not _gone(pid):
+                os.kill(pid, signal.SIGKILL)
 
 
 def _ttyd_call(kit) -> dict | None:
@@ -996,7 +1008,7 @@ def test_start_refuses_when_ttyd_or_tmux_is_missing_and_names_it(dashboard_kit, 
         2, True, None)
 
 
-@pytest.mark.parametrize("mode", ["exit", "200"])
+@pytest.mark.parametrize("mode", ["exit", "200", "answer-then-die"])
 def test_start_fails_with_exit_2_when_ttyd_does_not_start(dashboard_kit, mode):
     (dashboard_kit["capture"] / "mode").write_text(mode)
     dashboard = Dashboard(dashboard_kit, "--terminal")
