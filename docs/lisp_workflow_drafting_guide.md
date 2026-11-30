@@ -2411,8 +2411,8 @@ What ran against the real CLIs (2026-11-30, one probe run each; the
 (Claude Code `2.1.332`), `codex_unrestricted_workspace` (`codex-cli 0.172.0`) and `agy` (`agy
 1.5.20`) each ran the task and contract launches in one session and committed a word only the task
 launch was given. Not run live: the correction launch, a kill between launches, a parallel map, the
-`_metered` and built-in `codex` templates. A Claude two-turn call's recorded usage over-counts (a
-resumed launch reports the session's totals); Codex metering is unverified; agy's is per launch.
+`_metered` and built-in `codex` templates. A call's recorded usage is the whole call: Claude and Codex
+report a resumed launch's session totals, so their last launch is kept; agy's launches are summed.
 
 ## 8A. Bounded Live Provider Supervision
 

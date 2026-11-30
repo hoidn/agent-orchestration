@@ -1407,14 +1407,19 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   and every launch appends to them, so `stdout.txt` is each launch's raw stream in order. `usage.json`
   reads each launch's stdout on its own and merges them by the codec's rule
   (`orchestrator/providers/usage.py`, `MERGE_RULES`): `sum` keeps the rows of every launch that
-  reported, in order; `last` keeps the last reporting launch's. Every codec is `sum` today. The usage
-  is `complete` only when every launch reported complete usage, its `reported_cost_usd` is set only
-  when every launch gave one, and it is `unknown` only when no launch reported. A resumed Claude
-  launch's `result.modelUsage` and `total_cost_usd`, which the reader takes, are the session's totals
-  (probe T-C, Claude Code `2.1.332`), so a Claude two-turn call's usage over-counts under `sum`
-  (about 1.8 times in the probe) until its rule changes; agy's step sums are per launch, so `sum` is
-  right for agy; for Codex the probe did not decide. A wrong `sum` over-counts, the safe direction
-  under a cap.
+  reported, in order; `last` keeps the last reporting launch's (a launch that reported nothing, such
+  as a correction cut off, falls back to the latest one that did, never to zero). The rules, each
+  from a probe (plan ledger): Claude `last`, since a resumed launch's `result.modelUsage` and
+  `total_cost_usd`, which the reader takes, are the session's totals (probe T-C, Claude Code
+  `2.1.332`: the contract launch reported launch 1's figures plus its own `result.usage`); Codex
+  `last`, since a resumed launch's `turn.completed.usage` is the thread's total (probe T-X2,
+  `codex-cli 0.172.0`: the contract launch reported 1,450 output tokens after a task launch of 1,122
+  and three short commands); agy `sum`, since the reader sums the launch's own `step_update` usages
+  and never the cumulative `result.usage` (probe T-G, `agy 1.5.20`). The usage is `complete` only
+  when every launch reported complete usage, its `reported_cost_usd` is set only when every launch
+  gave one, and it is `unknown` only when no launch reported. The same cumulative reading makes a
+  Claude fork's usage include its source session's, and probably a resumed agent turn's include its
+  earlier turns'; neither is corrected (defect backlog plan, ledger of 2026-11-30).
 - **Spend cap.** A two-turn call is judged by its template's session transport, so a plain template
   with session support (such as `claude_unrestricted_workspace`) is metered. The cap is checked once,
   before `started`; later launches are not gated, so a capped run can overshoot by a whole call, and in
