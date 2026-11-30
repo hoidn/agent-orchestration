@@ -71,6 +71,10 @@ _STRINGS_AND_LINKS = (
     "highlight default link orcBuiltin Function",
     "highlight default link orcEffect Exception",
     "highlight default link orcMacro Macro",
+    '" Two server tokens without a standard meaning: a call with effects looks like an effect form; an extern',
+    '" like a constant.',
+    "highlight default link @lsp.typemod.function.effect.orc orcEffect",
+    "highlight default link @lsp.typemod.variable.readonly.orc Constant",
     'let b:current_syntax = "orc"',
 )
 

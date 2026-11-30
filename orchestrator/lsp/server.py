@@ -34,7 +34,7 @@ from .navigation import (
     completion_for_document,
     definition_at_lsp_position,
     hover_at_lsp_position,
-    prompt_tokens_for_document,
+    semantic_tokens_for_document,
     symbols_for_document,
 )
 from .progress import (
@@ -81,15 +81,16 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
 }
 
 # Standard LSP types, so any theme colours them without editor configuration: a prompt is a
-# compile-time template (`macro`); a `Prompt[T]` parameter is a `parameter`. The custom modifier
-# `prompt`, on every token, lets a user style prompts apart; clients ignore modifiers they do not know.
+# compile-time template (`macro`); a `Prompt[T]` parameter is a `parameter`; the other names are
+# `function`, `type`, `variable` and `namespace` (design, "Highlighting"). The custom modifiers `prompt`
+# and `effect` let a user style prompts and effectful calls apart; clients ignore modifiers they do not
+# know. Append-only: clients and tests hold the numbers.
 SEMANTIC_TOKENS_LEGEND = types.SemanticTokensLegend(
-    token_types=["macro", "parameter"],
-    token_modifiers=["declaration", "definition", "prompt"],
+    token_types=["macro", "parameter", "function", "type", "variable", "namespace"],
+    token_modifiers=["declaration", "definition", "prompt", "effect", "readonly"],
 )
-_SEMANTIC_TOKEN_TYPE_BY_KIND = {"prompt": 0, "prompt-parameter": 1}
-_SEMANTIC_PROMPT_MODIFIER = 0b100
-_SEMANTIC_DEFINITION_MODIFIERS = 0b011
+_SEMANTIC_TOKEN_TYPES = {name: index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_types)}
+_SEMANTIC_MODIFIER_BITS = {name: 1 << index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_modifiers)}
 
 
 class _Utf16Protocol(LanguageServerProtocol):
@@ -502,7 +503,7 @@ class WorkflowLispLanguageServer(LanguageServer):
         self,
         params: types.SemanticTokensParams,
     ) -> types.SemanticTokens:
-        """Encode the prompt tokens of a current snapshot.
+        """Encode the coloured names, prompts included, of a current snapshot.
 
         Without one (unsaved edits, a compile in flight or failed, never compiled) the answer is
         `ContentModified`: clients keep the marks they have (VS Code clears them on `null`, Neovim on
@@ -520,20 +521,20 @@ class WorkflowLispLanguageServer(LanguageServer):
             raise JsonRpcContentModified("no current compile for this document")
         data: list[int] = []
         previous_line = previous_character = 0
-        for token in prompt_tokens_for_document(index, source_path=source_path):
+        for token in semantic_tokens_for_document(index, source_path=source_path):
             try:
                 token_range = source_span_to_lsp_range(token.span, accepted_text)
             except CoordinateTranslationError as error:
                 self.log_internal_error(error)
-                raise JsonRpcContentModified("prompt token outside the compiled text") from error
+                raise JsonRpcContentModified("semantic token outside the compiled text") from error
             start, end = token_range["start"], token_range["end"]
             line, character = start["line"], start["character"]
             data.extend((
                 line - previous_line,
                 character - previous_character if line == previous_line else character,
                 end["character"] - character,
-                _SEMANTIC_TOKEN_TYPE_BY_KIND[token.kind],
-                _SEMANTIC_PROMPT_MODIFIER | (_SEMANTIC_DEFINITION_MODIFIERS if token.definition else 0),
+                _SEMANTIC_TOKEN_TYPES[token.token_type],
+                sum(_SEMANTIC_MODIFIER_BITS[modifier] for modifier in token.modifiers),
             ))
             previous_line, previous_character = line, character
         return types.SemanticTokens(data=data)

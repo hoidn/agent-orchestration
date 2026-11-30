@@ -634,3 +634,166 @@ def test_neovim_hovers_and_goes_to_the_definition_of_a_prompt_given_to_a_role(tm
     assert (result["cursor"], result["line"].lstrip()[:22]) == ([20, 2], "(defprompt plan-steps ")
     assert result["hover"][0] == "**prompt** `ask_roles::plan-steps` · `ask_roles.orc:20`"
     assert "(defprompt plan-steps (:fills (task :text)) -> Plan" in result["hover"]
+
+
+# Whole-language highlighting (plan 2026-11-30): the repository's syntax file and the server's name tokens.
+# A row is (line, text, syntax group, semantic token as "type modifier…"), read with `vim.inspect_pos`.
+_HIGHLIGHTING_SCRIPT = r"""
+local result_path = assert(vim.env.ORC_NEOVIM_RESULT)
+local workspace = assert(vim.env.ORC_NEOVIM_WORKSPACE)
+vim.opt.runtimepath:prepend(assert(vim.env.ORC_NEOVIM_EDITOR_DIR))
+vim.o.lines = 60
+vim.o.columns = 200
+vim.cmd("syntax on")
+local result = {}
+
+local function rows(bufnr, first, last)
+  vim.cmd("redraw")
+  local out = {}
+  for l = first, last do
+    local text = vim.api.nvim_buf_get_lines(bufnr, l - 1, l, true)[1]
+    local from = 1
+    while true do
+      local s, e = text:find("[^%s()]+", from)
+      if not s then break end
+      local info = vim.inspect_pos(bufnr, l - 1, s - 1)
+      local syntax = info.syntax[#info.syntax]
+      local token, modifiers = "", {}
+      for _, item in ipairs(info.semantic_tokens) do
+        local group = item.opts.hl_group
+        token = group:match("^@lsp%.type%.(.-)%.orc$") or token
+        table.insert(modifiers, group:match("^@lsp%.mod%.(.-)%.orc$"))
+      end
+      table.sort(modifiers)
+      table.insert(out, { l, text:sub(s, e), syntax and syntax.hl_group or "",
+        vim.trim(token .. " " .. table.concat(modifiers, " ")) })
+      from = e + 1
+    end
+  end
+  return out
+end
+
+local ok, failure = xpcall(function()
+  vim.cmd("edit " .. vim.fn.fnameescape(workspace .. "/ask_roles.orc"))
+  local bufnr = vim.api.nvim_get_current_buf()
+  vim.bo[bufnr].filetype = "orc"
+  result.lexical = rows(bufnr, 27, 34)
+  local client_id = assert(vim.lsp.start({
+    name = "workflow-lisp-highlighting",
+    cmd = { vim.env.ORC_NEOVIM_PYTHON, "-m", "orchestrator.lsp" },
+    root_dir = workspace,
+    init_options = { source_roots = { workspace }, provider_externs_path = "providers.json" },
+  }, { bufnr = bufnr }))
+  local function compiled()
+    vim.cmd("redraw")
+    return #vim.inspect_pos(bufnr, 30, 18).semantic_tokens > 0
+  end
+  if not vim.wait(90000, compiled, 20) then error("timed out waiting for the tokens") end
+  result.compiled = rows(bufnr, 27, 34)
+  result.effect_link = vim.api.nvim_get_hl(0, { name = "@lsp.typemod.function.effect.orc" }).link
+  result.readonly_link = vim.api.nvim_get_hl(0, { name = "@lsp.typemod.variable.readonly.orc" }).link
+
+  -- An unsaved edit that unbalances the parentheses: a new effect line before line 34.
+  vim.api.nvim_buf_set_lines(bufnr, 33, 33, false,
+    { "      (provider-result providers.claude :prompt (judge :task task) :returns Verdict" })
+  vim.wait(1500, function() return false end, 50)
+  result.edited = rows(bufnr, 27, 35)
+
+  -- Saved, the file does not compile: the marks of the last good compile stay.
+  vim.cmd("write")
+  if not vim.wait(60000, function() return #vim.diagnostic.get(bufnr) > 0 end, 20) then
+    error("timed out waiting for the diagnostic")
+  end
+  vim.wait(1000, function() return false end, 50)
+  result.broken = rows(bufnr, 27, 35)
+
+  vim.lsp.stop_client(client_id)
+  vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
+end, debug.traceback)
+if not ok then
+  result.error = failure
+end
+vim.fn.writefile({ vim.json.encode(result) }, result_path)
+vim.cmd(ok and "qa!" or "cquit 1")
+"""
+
+_D = "declaration definition"
+_ROLE_LINE = (
+    (":who", "orcKeyword", ""), ("providers.claude", "", "variable readonly"), (":model", "orcKeyword", ""),
+)
+# fmt: off
+ASK_ROLES_HIGHLIGHT_ROWS = [
+    [27, "defworkflow", "orcDefine", ""], [27, "run", "", f"function {_D}"], [27, "task", "", f"parameter {_D}"],
+    [27, "String", "orcType", "type"], [27, "->", "", ""], [27, "Verdict", "orcType", "type"],
+    *(
+        [line, *row]
+        for line, role, model, effort in (
+            (28, "planner", '"claude-opus-5-5"', '"high"'),
+            (29, "coder", '"claude-sonnet-5-5"', '"medium"'),
+            (30, "reviewer", '"claude-opus-5-5"', '"high"'),
+        )
+        for row in (
+            *((("let*", "orcSpecial", ""),) if line == 28 else ()),
+            (role, "", f"function {_D}"), ("bind-proc", "orcSpecial", ""), ("proc-ref", "orcSpecial", ""),
+            ("ask", "", "function"), *_ROLE_LINE, (model, "orcString", ""), (":effort", "orcKeyword", ""),
+            (effort, "orcString", ""), (":timeout", "orcKeyword", ""), ("1800", "orcNumber", ""),
+        )
+    ),
+    [31, "plan", "", f"variable {_D}"], [31, "planner", "", "function effect"],
+    [31, "plan-steps", "", "macro prompt"], [31, ":task", "orcKeyword", ""], [31, "task", "", "parameter"],
+    [32, "changes", "", f"variable {_D}"], [32, "list/map-effect", "orcEffect", ""],
+    [32, "step", "", f"variable {_D}"], [32, "list/take", "orcBuiltin", ""], [32, "plan.steps", "", "variable"],
+    [32, "4", "orcNumber", ""], [32, ":max", "orcKeyword", ""], [32, "4", "orcNumber", ""],
+    [33, "coder", "", "function effect"], [33, "do-step", "", "macro prompt"], [33, ":task", "orcKeyword", ""],
+    [33, "task", "", "parameter"], [33, ":step", "orcKeyword", ""], [33, "step", "", "variable"],
+    [34, "reviewer", "", "function effect"], [34, "judge", "", "macro prompt"], [34, ":task", "orcKeyword", ""],
+    [34, "task", "", "parameter"], [34, ":steps", "orcKeyword", ""], [34, "plan.steps", "", "variable"],
+    [34, ":changes", "orcKeyword", ""], [34, "changes", "", "variable"],
+]
+# The new line: lexical colours only, the effect form coloured at once.
+INSERTED_ROWS = [
+    [34, "provider-result", "orcEffect", ""], [34, "providers.claude", "", ""], [34, ":prompt", "orcKeyword", ""],
+    [34, "judge", "", ""], [34, ":task", "orcKeyword", ""], [34, "task", "", ""],
+    [34, ":returns", "orcKeyword", ""], [34, "Verdict", "orcType", ""],
+]
+# fmt: on
+
+
+def test_neovim_colours_the_whole_language_through_compile_edit_and_a_broken_save(tmp_path: Path) -> None:
+    nvim = shutil.which("nvim")
+    assert nvim is not None, "the highlighting acceptance gate requires installed nvim"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    examples = REPO_ROOT / "workflows/examples"
+    shutil.copy(examples / "ask_roles.orc", workspace / "ask_roles.orc")
+    shutil.copy(examples / "inputs/ask_roles/providers.json", workspace / "providers.json")
+    script_path = tmp_path / "highlighting.lua"
+    script_path.write_text(_HIGHLIGHTING_SCRIPT, encoding="utf-8")
+    result_path = tmp_path / "highlighting.json"
+    environment = {
+        **os.environ,
+        "ORC_NEOVIM_RESULT": str(result_path),
+        "ORC_NEOVIM_WORKSPACE": str(workspace),
+        "ORC_NEOVIM_EDITOR_DIR": str(REPO_ROOT / "editors" / "nvim"),
+        "ORC_NEOVIM_PYTHON": sys.executable,
+        "PYTHONPATH": os.pathsep.join((str(REPO_ROOT), os.environ.get("PYTHONPATH", ""))).rstrip(os.pathsep),
+    }
+    completed = subprocess.run(
+        (nvim, "--clean", "--headless", "-n", "-u", "NONE", "-c", f"luafile {script_path}"),
+        cwd=workspace, env=environment, text=True, capture_output=True, timeout=240, check=False,
+    )
+    assert result_path.is_file(), f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert "error" not in result, result["error"]
+
+    lexical = [[line, text, group, ""] for line, text, group, _ in ASK_ROLES_HIGHLIGHT_ROWS]
+    kept = [
+        *(row for row in ASK_ROLES_HIGHLIGHT_ROWS if row[0] < 34),
+        *INSERTED_ROWS,
+        *([line + 1, *rest] for line, *rest in ASK_ROLES_HIGHLIGHT_ROWS if line == 34),
+    ]
+    assert result["lexical"] == lexical
+    assert result["compiled"] == ASK_ROLES_HIGHLIGHT_ROWS
+    assert (result["effect_link"], result["readonly_link"]) == ("orcEffect", "Constant")
+    assert result["edited"] == kept
+    assert result["broken"] == kept
