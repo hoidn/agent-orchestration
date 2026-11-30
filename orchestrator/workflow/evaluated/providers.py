@@ -319,23 +319,27 @@ def launch_provider(
     closes and before the attempt's terminal record (O2).
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
-    messages = _chat_messages(executor, node, resolved, attempt_files, session_request) if chat else None
-    output = _AttemptOutput(attempt_files, identity, stream_output,
-                            continued=_has_history(resolved.policy, session_request), baseline=usage_baseline)
+    messages = None
     try:
-        if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
-            source = executor.session_source(node["provider"], resolved.policy["fork_session"])
-            attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
-                                 exclusive=True)
-        execution = _launch_once(node, resolved, output, session_request, executor=executor,
-                                 cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
-                                 options=_launch_options(identity, logical_workspace_root, observation_handle, control),
-                                 open_input=_open_input(messages))
-    finally:
+        messages = _chat_messages(executor, node, resolved, attempt_files, session_request) if chat else None
+        output = _AttemptOutput(attempt_files, identity, stream_output,
+                                continued=_has_history(resolved.policy, session_request), baseline=usage_baseline)
         try:
-            output.close()
+            if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
+                source = executor.session_source(node["provider"], resolved.policy["fork_session"])
+                attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
+                                     exclusive=True)
+            execution = _launch_once(node, resolved, output, session_request, executor=executor,
+                                     cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
+                                     options=_launch_options(identity, logical_workspace_root, observation_handle,
+                                                             control),
+                                     open_input=_open_input(messages))
         finally:
-            _close_messages(messages)
+            output.close()
+    except BaseException:
+        _close_messages(messages, in_flight=True)      # the error already in flight is the attempt's
+        raise
+    _close_messages(messages)
     invocation = output.launches[-1][0]
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
@@ -435,12 +439,17 @@ def _create_closed(messages: WorkspaceFiles) -> None:
         pass
 
 
-def _close_messages(messages: WorkspaceFiles | None) -> None:
-    """`closed` (when the last look did not create it) before the attempt's terminal record; then the handle."""
+def _close_messages(messages: WorkspaceFiles | None, *, in_flight: bool = False) -> None:
+    """`closed` (when the last look did not create it) before the attempt's terminal record; then the handle. With
+    an error `in_flight`, a failure to create it is logged and the error in flight stays the attempt's."""
     if messages is None:
         return
     try:
         _create_closed(messages)
+    except OSError as exc:
+        if not in_flight:
+            raise
+        logger.warning("[provider_messages_closed_unwritten] %s: %s", messages.workspace, exc)
     finally:
         messages.close()
 

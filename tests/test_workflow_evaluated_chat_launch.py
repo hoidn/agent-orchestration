@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, resume_args, start_cli
 
 INPUT_FLAGS = ["--input-format", "stream-json", "--replay-user-messages"]
@@ -130,3 +131,33 @@ def test_closed_exists_after_commit_failure_timeout_and_an_unreadable_stream(tmp
     finally:
         kit.release("item0")
         kill_call_processes(kit)
+
+
+def test_a_failure_to_create_closed_after_a_failed_call_does_not_replace_its_error(tmp_path, monkeypatch):
+    """The attempt's `failed` row names the call's own error when `closed` cannot be created in the launch's
+    cleanup (the writer's closing look created it first, as it does on every path)."""
+    from orchestrator.cli.main import main
+    from orchestrator.workflow.evaluated import providers
+
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "converse_exit_early"})
+    calls, create = [], providers._create_closed
+
+    def create_once(messages):
+        calls.append(messages)
+        if len(calls) > 1:
+            raise OSError("closed cannot be created")
+        create(messages)
+
+    monkeypatch.setattr(providers, "_create_closed", create_once)
+    monkeypatch.chdir(kit.ws)
+    monkeypatch.setenv("PATH", closed_path(kit.bin))
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    try:
+        assert main([*RUN, "--chat", "--quiet"]) == 1
+    finally:
+        kill_call_processes(kit)
+    (run,) = _runs(kit)
+    failed = [json.loads(line) for line in (run / "memo.jsonl").read_text().splitlines()
+              if json.loads(line)["record"] == "failed"]
+    assert (len(calls), [row["code"] for row in failed]) == (2, ["provider_exit_nonzero"])
