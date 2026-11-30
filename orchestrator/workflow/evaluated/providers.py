@@ -313,45 +313,18 @@ def launch_provider(
     by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
-    streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
-    consoles = _labelled_consoles(identity) if stream_output else ()
-    stdout, stderr, invocation = b"", b"", None
+    output = _AttemptOutput(attempt_files, identity, stream_output)
     try:
         if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
             source = executor.session_source(node["provider"], resolved.policy["fork_session"])
             attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
                                  exclusive=True)
-        invocation, error = _prepare_provider_invocation(
-            node, resolved, str(attempt_files.workspace / "result.json"), executor,
-            session_request=session_request)
-        if error is not None or invocation is None:
-            raise ProviderPerformerError(
-                "provider_preparation_failed", str(error or "provider invocation missing"),
-                exit_info={"error": error},
-            )
-        invocation.live_output = LiveOutput(streams[0].append, streams[1].append, *consoles,
-                                            activity=_activity_stream(invocation, attempt_files, streams))
-        execution = executor.execute(
-            invocation, cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
-            **{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
-                ("observation_handle", observation_handle), ("control", control)) if value is not None},
-            session_runtime=None, execution_env_overlay={
-                "ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY": (
-                    "sha256:" + sha256(identity.encode("utf-8")).hexdigest()
-                )
-            },
-        )
-        stdout = execution.raw_stdout if execution.raw_stdout is not None else execution.stdout
-        stderr = execution.stderr
-        if execution.exit_code != 0 or execution.error is not None:
-            raise _provider_execution_failure(execution)
+        execution = _launch_once(node, resolved, output, session_request, executor=executor,
+                                 cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
+                                 options=_launch_options(identity, logical_workspace_root, observation_handle, control))
     finally:
-        with ExitStack() as closing:        # every stream is closed even when one close fails
-            for console in consoles:
-                closing.callback(console.close)
-            for stream, final in zip(streams, (stdout, stderr, b"")):
-                closing.callback(stream.close, final)
-        record_usage(attempt_files, invocation, stdout)
+        output.close()
+    invocation = output.launches[-1][0]
     if invocation.metadata_mode == ProviderSessionMetadataMode.OMP_JSON_STDOUT.value:
         if not execution.normalized_stdout:
             raise ProviderPerformerError(
@@ -362,7 +335,68 @@ def launch_provider(
     return execution
 
 
-_AGY = ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
+class _AttemptOutput:
+    """An attempt's `stdout.txt`, `stderr.txt` and, for a readable transport, `activity.txt`: created once, appended
+    by every launch of the attempt as its pipes deliver, and closed once with the launches' output joined in order
+    (designs V1 to V3; two-turn D6); `usage.json` is then written from each launch's own stdout.
+
+    `launches` holds `[invocation, stdout, stderr]` per launch, in order.
+    """
+
+    def __init__(self, attempt_files: WorkspaceFiles, identity: str, stream_output: bool) -> None:
+        self.attempt_files = attempt_files
+        self.streams = [AttemptStream(attempt_files, name) for name in ("stdout.txt", "stderr.txt")]
+        self.consoles = _labelled_consoles(identity) if stream_output else ()
+        self.activity: ActivityStream | None = None
+        self.launches: list[list] = []
+
+    def live_output(self, invocation) -> LiveOutput:
+        if self.activity is None:
+            self.activity = _activity_stream(invocation, self.attempt_files, self.streams)
+        self.launches.append([invocation, b"", b""])
+        return LiveOutput(self.streams[0].append, self.streams[1].append, *self.consoles, activity=self.activity)
+
+    def ended(self, execution) -> None:
+        self.launches[-1][1:] = [execution.raw_stdout if execution.raw_stdout is not None else execution.stdout,
+                                 execution.stderr]
+
+    def close(self) -> None:
+        stdout, stderr = (b"".join(launch[index] for launch in self.launches) for index in (1, 2))
+        with ExitStack() as closing:        # every stream is closed even when one close fails
+            for console in self.consoles:
+                closing.callback(console.close)
+            for stream, final in zip(self.streams, (stdout, stderr, b"")):
+                closing.callback(stream.close, final)
+        record_usage(self.attempt_files, [(invocation, out) for invocation, out, _err in self.launches])
+
+
+def _launch_options(identity, logical_workspace_root=None, observation_handle=None, control=None) -> dict:
+    """The executor keywords every launch of one attempt shares."""
+    return {**{key: value for key, value in (("logical_workspace_root", logical_workspace_root),
+                                             ("observation_handle", observation_handle), ("control", control))
+               if value is not None},
+            "session_runtime": None,
+            "execution_env_overlay": {
+                "ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY": "sha256:" + sha256(identity.encode("utf-8")).hexdigest()}}
+
+
+def _launch_once(node, resolved, output: _AttemptOutput, session_request, *, executor, cwd, stream_output, options):
+    """One process of the attempt: `resolved.prompt` by the command `session_request` selects, its output appended
+    to `output`; raises `ProviderPerformerError` when it cannot be prepared, exits nonzero or its transport fails."""
+    invocation, error = _prepare_provider_invocation(
+        node, resolved, str(output.attempt_files.workspace / "result.json"), executor, session_request=session_request)
+    if error is not None or invocation is None:
+        raise ProviderPerformerError(
+            "provider_preparation_failed", str(error or "provider invocation missing"), exit_info={"error": error})
+    invocation.live_output = output.live_output(invocation)
+    execution = executor.execute(invocation, cwd=cwd, stream_output=stream_output, **options)
+    output.ended(execution)
+    if execution.exit_code != 0 or execution.error is not None:
+        raise _provider_execution_failure(execution)
+    return execution
+
+
+_AGY =ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value     # its assistant texts are deltas of one reply
 _READABLE_TRANSPORTS = frozenset(mode.value for mode in (
     ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT, ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT,
     ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT))
@@ -423,13 +457,15 @@ NOT_DISPATCHED_USAGE = {"status": "reported", "source": "not_dispatched", "repor
 NO_TRANSPORT_USAGE = {"status": "unknown", "reason": "no_transport"}
 
 
-def record_usage(attempt_files, invocation, raw_stdout):
+def record_usage(attempt_files, launches):
     """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), or zero
-    when preparation failed and nothing was dispatched (`invocation` is None)."""
+    when preparation failed and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty)."""
     try:
-        policy = None if invocation is None else invocation.prepared_provider_policy
-        usage = NOT_DISPATCHED_USAGE if invocation is None else usage_from_stdout(
-            invocation.metadata_mode, raw_stdout, model=policy.model if policy is not None else None)
+        usage = NOT_DISPATCHED_USAGE
+        for invocation, raw_stdout in launches:
+            policy = invocation.prepared_provider_policy
+            usage = usage_from_stdout(
+                invocation.metadata_mode, raw_stdout, model=policy.model if policy is not None else None)
     except Exception as exc:  # the reader never raises; this keeps a reader bug from deciding an outcome
         usage = {"status": "unknown", "reason": "malformed"}
         logger.warning("[provider_usage_malformed] %s: %s", attempt_files.workspace, exc)
