@@ -1,7 +1,11 @@
 """Facts read back from the dashboard's run list and run page (design D1 to D3), for tests.
 
-Each parser locates an element by its accessible name or its role in the page and returns the text a person reads;
-it asserts nothing about layout or styling.
+The parsers return the text a person reads and assert nothing about layout or styling. They find regions by their
+`aria-label` (`Runs`, `Filter by status`, `Run summary`, `Steps`, `Selected step`, `Step output`), a row's status by
+its icon's `role="img"` name, labelled figures by `<dt>`/`<dd>` pairs, the selected tab by `aria-current`, and
+attempt-file links by their `/files/` route and `title`. Where the markup gives no accessible name they key on the
+page's own hooks: the class `chip` (status chip), `meta` (the workspace/start line), `what`, `sub` and `time` (a step
+row's label, second line and time), and the `<strong>`/`<h1>` holding the workflow.
 """
 from __future__ import annotations
 
@@ -19,6 +23,11 @@ def text(fragment: str) -> str:
     return html.unescape(_TAG.sub("", fragment))
 
 
+def _section(body: str, name: str) -> str:
+    """The `<section>` whose `aria-label` is `name`."""
+    return body.split(f'aria-label="{name}">', 1)[1].split("</section>", 1)[0]
+
+
 def _pairs(fragment: str) -> dict[str, str]:
     return {text(term): text(value) for term, value in _PAIR.findall(fragment)}
 
@@ -27,7 +36,7 @@ def list_rows(body: str) -> dict[str, dict[str, str]]:
     """Run-list rows keyed by the run page each links: status chip, workflow, the workspace and start line, and the
     labelled fields (`Now`, `Failed at`, `Result`, `Steps`, `Elapsed`, ...)."""
     rows = {}
-    for href, inner in re.findall(r'<a class="run" href="([^"]+)">(.*?)</a>\n', body):
+    for href, inner in re.findall(r'<a [^>]*href="([^"]+)">(.*?)</a>\n', _section(body, "Runs")):
         rows[html.unescape(href)] = {"status": text(_CHIP.search(inner)[1]),
                                      "workflow": text(re.search(r"<strong>(.*?)</strong>", inner)[1]),
                                      "meta": text(re.search(r'<span class="meta">(.*?)</span>', inner)[1]),
@@ -41,10 +50,6 @@ def filters(body: str) -> dict[str, str]:
     return {text(label): html.unescape(href) for href, label in re.findall(r'<a href="([^"]+)"[^>]*>(.*?)</a>', nav)}
 
 
-def _section(body: str, name: str) -> str:
-    return body.split(f'aria-label="{name}">', 1)[1].split("</section>", 1)[0]
-
-
 def summary(body: str) -> dict[str, str]:
     """The run page's summary bar: status, workflow, the workspace/run/start line and its figures."""
     section = _section(body, "Run summary")
@@ -52,7 +57,7 @@ def summary(body: str) -> dict[str, str]:
             "meta": text(re.search(r'<p class="meta">(.*?)</p>', section, re.S)[1]), **_pairs(section)}
 
 
-_STEP = re.compile(r'<div class="[^"]*\bstep\b[^"]*"><span [^>]*aria-label="(?P<status>[^"]*)"[^>]*>.*?</span>'
+_STEP = re.compile(r'<span [^>]*role="img" aria-label="(?P<status>[^"]*)"[^>]*>[^<]*</span>'
                    r'<span class="what">(?:<a href="(?P<href>[^"]*)" title="(?P<identity>[^"]*)"[^>]*>|'
                    r'<span title="(?P<waiting>[^"]*)">)(?P<label>[^<]*)</(?:a|span)>'
                    r'<span class="sub">(?P<sub>.*?)</span></span><span class="time">(?P<time>[^<]*)</span></div>')
@@ -100,8 +105,8 @@ def attempt_links(body: str) -> list[str]:
 
 def attempt_list(body: str) -> list[tuple[str, str, str]]:
     """The attempt-file list as (link text, title, the label shown after it or "")."""
-    return [(html.unescape(text), html.unescape(title), html.unescape(label))
-            for _href, title, text, label in _ATTEMPT_FILE.findall(body)]
+    return [(html.unescape(name), html.unescape(title), html.unescape(label))
+            for _href, title, name, label in _ATTEMPT_FILE.findall(body)]
 
 
 def effect_page(run_name: str, identity: str, workspace_id: str = "w0") -> str:
