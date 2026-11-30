@@ -84,6 +84,14 @@ COVERAGE_CASES = {
     "bind-proc-keyword": ((GD_ENTRY, 51, 44), (GD_ENTRY, 47, 19)),
     "workflow-call-keyword": ((GD_ENTRY, 55, 14), (GD_ENTRY, 25, 21)),
     "builtin-form-keyword": ((GD_ENTRY, 29, 27), None),
+    # variant and enum members: in a `match` pattern, in a `variant` form, after the dot of `Enum.MEMBER`
+    "match-pattern-variant": ((GD_ENTRY, 19, 8), (GD_TYPES, 9, 4)),
+    "second-match-pattern-variant": ((GD_ENTRY, 20, 8), (GD_TYPES, 10, 4)),
+    "variant-form-member": ((GD_ENTRY, 23, 21), (GD_TYPES, 9, 4)),
+    "enum-member": ((GD_ENTRY, 60, 17), (GD_ENTRY, 57, 21)),
+    "enum-name-before-a-member": ((GD_ENTRY, 60, 12), None),
+    "variant-field-keyword": ((GD_ENTRY, 23, 26), None),
+    "member-declaration": ((GD_ENTRY, 57, 21), None),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }

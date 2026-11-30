@@ -243,6 +243,8 @@ PROMPT_CASES = {
 PLAN_STEPS = _typed(("Plan.steps: List[Note]",), _hover(
     "**field** `Plan.steps` · `lsp_gd/entry.orc:8`", ("lisp", "(defrecord Plan (steps List[Note]) (mood types.Mood))")))
 
+DONE_MEMBER = _hover("**member** `Outcome.DONE` · `lsp_gd/types.orc:10`", ("lisp", "(DONE (note Note))"))
+
 COVERAGE_CASES = {
     "shadowed-name-in-its-own-binding": (
         (GD_ENTRY, 14, 37),
@@ -318,6 +320,14 @@ COVERAGE_CASES = {
     "workflow-call-keyword": (
         (GD_ENTRY, 55, 14),
         ((55, 14, 55, 19), _hover("**binding** `task` · `lsp_gd/entry.orc:26`", ("lisp", "(defworkflow run ((task String)) -> Plan"))),
+    ),
+    # variant and enum members, and a member's own name
+    "match-pattern-variant": ((GD_ENTRY, 19, 8), ((19, 8, 19, 12), DONE_MEMBER)),
+    "variant-form-member": ((GD_ENTRY, 23, 21), ((23, 21, 23, 25), DONE_MEMBER)),
+    "variant-declaration": ((GD_TYPES, 9, 5), ((9, 5, 9, 9), DONE_MEMBER)),
+    "enum-member": (
+        (GD_ENTRY, 60, 17),
+        ((60, 17, 60, 21), _hover("**member** `Pace.FAST` · `lsp_gd/entry.orc:58`", ("lisp", "(defenum Pace SLOW FAST)"))),
     ),
     "defmodule-name": ((GD_ENTRY, 3, 13), ((3, 13, 3, 25), "**module** `lsp_gd/entry` · `lsp_gd/entry.orc:1`")),
 }

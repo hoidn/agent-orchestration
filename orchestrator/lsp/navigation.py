@@ -22,6 +22,7 @@ from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
 from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
     CallExpr,
+    EnumMemberExpr,
     LetStarExpr,
     ListMapEffectExpr,
     ListMapExpr,
@@ -34,6 +35,7 @@ from orchestrator.workflow_lisp.expressions import (
     RecordExpr,
     RequestInputExpr,
     FieldAccessExpr,
+    UnionVariantExpr,
 )
 from orchestrator.workflow_lisp.result_guidance import ReturnSpec
 from orchestrator.workflow_lisp.loops import LoopControlTypeRef
@@ -673,12 +675,15 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
 
 
 def _member_targets(module: object) -> Iterator[tuple[SourceSpan, HoverTarget]]:
-    """Each record field of a module, with its `Record.field: Type` line as written."""
+    """Each record field of a module, with its `Record.field: Type` line as written; each variant and enum value."""
 
     for definition in module.definitions:
         for field_def in definition.fields if type(definition) is RecordDef else ():
             name = f"{definition.name}.{field_def.name}"
             yield field_def.span, HoverTarget("field", name, f"{name}: {field_def.type_name}")
+        members = {UnionDef: "variants", EnumDef: "values"}.get(type(definition))
+        yield from ((member.span, HoverTarget("member", f"{definition.name}.{member.name}"))
+                    for member in (getattr(definition, members) if members else ()))
 
 
 def _slot_line(slot: object) -> str:
@@ -1200,10 +1205,13 @@ def _named_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, nam
 
 
 def _member_names(module: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, SourceSpan]]:
-    """Each record field's declaration with its name."""
+    """Each record field's and union variant's declaration with its name; an enum value is its own name."""
 
     for definition in module.definitions:
         yield from _list_names(definition.fields if type(definition) is RecordDef else (), syntax)
+        yield from _list_names(definition.variants if type(definition) is UnionDef else (), syntax)
+        yield from ((value.span, value.span) for value in (definition.values if type(definition) is EnumDef else ())
+                    if _named_identifier(syntax, value.span, value.name) is not None)
 
 
 def _list_names(items: Iterable[object], syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, SourceSpan]]:
@@ -1362,6 +1370,7 @@ def _coverage_links(
     candidates.extend(_export_links(compile_result))
     candidates.extend(_field_links(compile_result, syntax))
     candidates.extend(_keyword_links(compile_result, syntax))
+    candidates.extend(_member_links(compile_result, syntax))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
         targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
@@ -1544,6 +1553,72 @@ def _argument_keywords(
     return None, []
 
 
+def _member_links(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """A variant in a `match` pattern or a `variant` form, and the member of `Enum.MEMBER`, to its declaration.
+
+    The union or enum is the type of the typechecker's row: of the `match` subject, of the form itself. The
+    type environment keys enum ownership by its own type objects, so an enum member's row type is matched to
+    the environment's entry for the enum the compiler kept on the node.
+    """
+
+    for module_name, compiled in compile_result.compiled_results_by_name.items():
+        environment = linked_module_type_environment(compile_result, module_name)
+        for owner in _authored_owners(compiled):
+            rows = owner.typed_body.expression_types
+            typed = {id(node): type_ref for node, type_ref, _ in rows}
+            for node, type_ref, _ in rows:
+                if type(node) is MatchExpr:
+                    yield from (link for arm in node.arms for link in _variant_link(
+                        _pattern_variant(syntax.get(arm.span), arm.variant_name), typed.get(id(node.subject)), syntax))
+                elif type(node) is UnionVariantExpr:
+                    yield from _variant_link(_identifier_at(syntax.get(node.span), 2, node.variant_name), type_ref, syntax)
+                elif type(node) is EnumMemberExpr:
+                    enum = environment.retained_type_ref(node.enum_name)  # the row's type, by the env's own key
+                    enum = _enum_definition(enum, environment, compile_result) if enum == type_ref else None
+                    yield from _enum_member_link(node, enum, syntax)
+
+
+def _pattern_variant(arm: object, name: str) -> SyntaxIdentifier | None:
+    """The variant name of a `match` arm `((VARIANT binder) body)`."""
+
+    return _identifier_at(arm.items[0], 0, name) if type(arm) is SyntaxList and arm.items else None
+
+
+def _variant_link(
+    identifier: SyntaxIdentifier | None,
+    union: object,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """An identifier naming a variant of an authored union type to that variant's declaration."""
+
+    if identifier is None or not isinstance(union, UnionTypeRef) or not _authored_type(union.definition, syntax):
+        return
+    name = identifier.resolved_name
+    variant = next((item for item in union.definition.variants if item.name == name), None)
+    if variant is not None and _identifier_at(syntax.get(variant.span), 0, name) is not None:
+        yield DefinitionLink("member-name", identifier.span, f"{union.definition.name}.{name}", "member", variant.span)
+
+
+def _enum_member_link(
+    node: EnumMemberExpr,
+    enum: EnumDef | None,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """The member segment of `Enum.MEMBER` to the value in its `defenum`."""
+
+    item = syntax.get(node.span)
+    value = None if enum is None else next((value for value in enum.values if value.name == node.member_name), None)
+    if type(item) is not SyntaxIdentifier or item.resolved_name != node.name or value is None \
+            or _named_identifier(syntax, value.span, value.name) is None:
+        return
+    segments = _segments(item)
+    if len(segments) == 2:
+        yield DefinitionLink("member-name", segments[1], node.name, "member", value.span)
+
+
 def _keywords_before(compile_result: LinkedStage3CompileResult) -> dict[SourceSpan, SyntaxKeyword]:
     """The keyword written just before each item of an original list, keyed by that item's span."""
 
@@ -1674,12 +1749,19 @@ def _nominal_definition_spans(
     if isinstance(type_ref, MapTypeRef):
         return (_nominal_definition_spans(type_ref.key_type_ref, environment, compile_result)
                 | _nominal_definition_spans(type_ref.value_type_ref, environment, compile_result))
-    if isinstance(type_ref, PrimitiveTypeRef) and type_ref.allowed_values:
-        owner = compile_result.compiled_results_by_name.get(environment.declaring_module(type_ref))
-        name = environment.declaring_name(type_ref)
-        return {definition.span for definition in (owner.module.definitions if owner is not None else ())
-                if type(definition) is EnumDef and definition.name == name}
-    return set()
+    enum = _enum_definition(type_ref, environment, compile_result)
+    return set() if enum is None else {enum.span}
+
+
+def _enum_definition(type_ref: object, environment: object, compile_result: LinkedStage3CompileResult) -> EnumDef | None:
+    """The `defenum` an enum type was declared by, from the type environment's declaring module and name."""
+
+    if not isinstance(type_ref, PrimitiveTypeRef) or not type_ref.allowed_values:
+        return None
+    owner = compile_result.compiled_results_by_name.get(environment.declaring_module(type_ref))
+    name = environment.declaring_name(type_ref)
+    return next((definition for definition in (owner.module.definitions if owner is not None else ())
+                 if type(definition) is EnumDef and definition.name == name), None)
 
 
 def _local_name_links(
@@ -2409,9 +2491,11 @@ _REFERENCE_KINDS = frozenset(
         "field-name",
         "fill-keyword",
         "argument-keyword",
+        "member-name",
     }
 )
-_TARGET_KINDS = frozenset({"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field", "slot"})
+_TARGET_KINDS = frozenset(
+    {"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field", "slot", "member"})
 
 
 def _procedure_completion(

@@ -438,6 +438,9 @@ COVERAGE_ROWS = [
     (55, "again", "function", "d"), (55, "task", "parameter", "d"), (55, "String", "type", ""),
     (55, "Plan", "type", ""),
     (56, "run", "function", "effect"), (56, "task", "parameter", ""),
+    (58, "Pace", "type", "d"),
+    (60, "fast?", "function", "d"), (60, "pace", "parameter", "d"), (60, "Pace", "type", ""), (60, "Bool", "type", ""),
+    (61, "pace", "parameter", ""),
 ]
 # fmt: on
 

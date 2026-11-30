@@ -51,6 +51,10 @@ COVERAGE_CASES = {
     "parameter-with-a-call-keyword": (
         (GD_ENTRY, 25, 21, True), [(GD_ENTRY, 25, 21), (GD_ENTRY, 26, 59), (GD_ENTRY, 55, 14)],
     ),
+    "from-a-match-pattern": (
+        (GD_ENTRY, 19, 8, True), [(GD_TYPES, 9, 5), (GD_ENTRY, 19, 8), (GD_ENTRY, 23, 21)],
+    ),
+    "from-an-enum-member-declaration": ((GD_ENTRY, 57, 21, True), [(GD_ENTRY, 57, 21), (GD_ENTRY, 60, 17)]),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
     "form-head": ((GD_ENTRY, 11, 3, True), None),
     "builtin-type": ((GD_ENTRY, 11, 39, True), None),

@@ -54,4 +54,9 @@
 
   (defworkflow again ((task String)) -> Plan
     (call run :task task))
+
+  (defenum Pace SLOW FAST)
+
+  (defproc fast? ((pace Pace)) -> Bool
+    (= pace Pace.FAST))
 )
