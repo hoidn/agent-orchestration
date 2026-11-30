@@ -130,8 +130,16 @@ def test_a_line_acknowledged_by_a_later_result_closes_the_input_at_that_result(k
     assert (kit.control / "eof-serial").read_text() == "2" and elapsed < 10
 
 
+def test_a_result_without_acknowledgments_closes_the_input_at_once_when_nothing_else_was_written(kit):
+    """Design I3.1: the first `result` closes the input, whatever else the stream shows."""
+    execution, elapsed = _execute(kit, "converse_no_uuids", quiet=30.0, timeout=20)
+
+    assert (execution.exit_code, (kit.control / "eof-serial").read_text()) == (0, "1")
+    assert elapsed < 10
+
+
 def test_an_undecodable_line_closes_the_input_at_once_and_the_call_ends_as_a_one_shot_call(kit):
-    execution, elapsed = _execute(kit, "converse_garbled")
+    execution, elapsed = _execute(kit, "converse_garbled", timeout=20)
 
     assert (execution.exit_code, execution.error) == (0, None)
     assert ((kit.control / "eof-serial").read_text(), elapsed < 10) == ("0", True)

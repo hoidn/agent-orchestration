@@ -26,7 +26,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   Variants: `converse_block` (the first turn waits for `Kit.release(name)` and takes up the lines written meanwhile:
   one `result` for all of them), `converse_ignore_later` (answers the first line only), `converse_garbled` (prints
   an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
-  of input), `converse_after_eof` (prints a line every 0.25 s for 2 s after end of input, then exits 0),
+  of input), `converse_no_uuids` (its `result` lines carry no `user_message_uuids`), `converse_after_eof` (prints a line every 0.25 s for 2 s after end of input, then exits 0),
   `converse_exit_early` (exits 3 at its first input line, before any `result`).
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
@@ -91,10 +91,13 @@ def answer(batch, turn):
           "parent_tool_use_id": None, "session_id": SID, "uuid": str(uuid.uuid4()),
           "user_message_uuid": batch[0]["uuid"], "user_message_uuids": [line["uuid"] for line in batch]})
     printed.append(text)        # before the line: a reader of the line may close the input at once
-    emit({"duration_api_ms": 1, "session_id": SID, "total_cost_usd": 0.0, "modelUsage": {"stand-in": {
-          "inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}},
-          "is_error": False, "subtype": "success", "result": text, "type": "result", "uuid": str(uuid.uuid4()),
-          "user_message_uuids": [line["uuid"] for line in batch]})
+    result = {"duration_api_ms": 1, "session_id": SID, "total_cost_usd": 0.0, "modelUsage": {"stand-in": {
+              "inputTokens": 1, "outputTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}},
+              "is_error": False, "subtype": "success", "result": text, "type": "result", "uuid": str(uuid.uuid4()),
+              "user_message_uuids": [line["uuid"] for line in batch]}
+    if mode == "converse_no_uuids":
+        del result["user_message_uuids"]
+    emit(result)
 def converse():
     """Claude's stream input as G1a captured it, by `mode`: see the module docstring."""
     lines, received = queue.Queue(), kit / f"received-{name}.jsonl"
