@@ -548,3 +548,77 @@ def test_neovim_keeps_prompt_colours_through_attach_edit_and_save(tmp_path: Path
     assert result["dirty_kept"] is True
     assert result["saved"]["definition"]["end_col"] == 22
     assert result["saved"]["stale"] is False
+
+
+_ROLE_DEFINITION_SCRIPT = r"""
+local result_path = assert(vim.env.ORC_NEOVIM_RESULT)
+local workspace = assert(vim.env.ORC_NEOVIM_WORKSPACE)
+local result = {}
+local compiled = false
+
+local ok, failure = xpcall(function()
+  vim.cmd("edit " .. vim.fn.fnameescape(workspace .. "/ask_roles.orc"))
+  local bufnr = vim.api.nvim_get_current_buf()
+  vim.bo[bufnr].filetype = "workflow-lisp"
+  vim.api.nvim_create_autocmd("LspTokenUpdate", {
+    buffer = bufnr,
+    callback = function() compiled = true end,
+  })
+  local client_id = assert(vim.lsp.start({
+    name = "workflow-lisp-definition",
+    cmd = { vim.env.ORC_NEOVIM_PYTHON, "-m", "orchestrator.lsp" },
+    root_dir = workspace,
+    init_options = { source_roots = { workspace }, provider_externs_path = "providers.json" },
+  }, { bufnr = bufnr }))
+  -- `gd` on `plan-steps`, the prompt given to the `planner` role, once its token is drawn (a current compile).
+  local line = vim.api.nvim_buf_get_lines(bufnr, 30, 31, true)[1]
+  vim.api.nvim_win_set_cursor(0, { 31, assert(line:find("plan-steps", 1, true)) - 1 })
+  vim.cmd("redraw")
+  if not vim.wait(60000, function() return compiled end, 20) then error("timed out waiting for the compile") end
+  vim.lsp.buf.definition()
+  vim.wait(30000, function() return vim.api.nvim_win_get_cursor(0)[1] ~= 31 end, 20)
+  result.cursor = vim.api.nvim_win_get_cursor(0)
+  result.line = vim.api.nvim_get_current_line()
+
+  vim.lsp.stop_client(client_id)
+  vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
+end, debug.traceback)
+if not ok then
+  result.error = failure
+end
+vim.fn.writefile({ vim.json.encode(result) }, result_path)
+vim.cmd(ok and "qa!" or "cquit 1")
+"""
+
+
+def test_neovim_goes_to_the_definition_of_a_prompt_given_to_a_role(tmp_path: Path) -> None:
+    nvim = shutil.which("nvim")
+    assert nvim is not None, "the go-to-definition acceptance gate requires installed nvim"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    examples = REPO_ROOT / "workflows/examples"
+    shutil.copy(examples / "ask_roles.orc", workspace / "ask_roles.orc")
+    shutil.copy(examples / "inputs/ask_roles/providers.json", workspace / "providers.json")
+    script_path = tmp_path / "role-definition.lua"
+    script_path.write_text(_ROLE_DEFINITION_SCRIPT, encoding="utf-8")
+    result_path = tmp_path / "role-definition.json"
+    environment = {
+        **os.environ,
+        "ORC_NEOVIM_RESULT": str(result_path),
+        "ORC_NEOVIM_WORKSPACE": str(workspace),
+        "ORC_NEOVIM_PYTHON": sys.executable,
+        "PYTHONPATH": os.pathsep.join((str(REPO_ROOT), os.environ.get("PYTHONPATH", ""))).rstrip(os.pathsep),
+    }
+    completed = subprocess.run(
+        (nvim, "--clean", "--headless", "-n", "-u", "NONE", "-c", f"luafile {script_path}"),
+        cwd=workspace,
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=180,
+        check=False,
+    )
+    assert result_path.is_file(), f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert "error" not in result, result["error"]
+    assert (result["cursor"], result["line"].lstrip()[:22]) == ([20, 2], "(defprompt plan-steps ")
