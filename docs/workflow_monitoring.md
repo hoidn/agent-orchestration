@@ -45,9 +45,19 @@ Every surface below is a read-only view; the run's memo is the only authority
   labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
   status), and a run page: a summary bar, the steps (a parallel map folded
   into one card), the `report` and `resume` commands, and the selected
-  step's panel with four tabs: Activity (the last 60 lines of its readable
-  stream), Prompt, Result and Errors (its error and the last 60 lines of its
-  `stderr.txt`). The pages of a running run reload every 5 seconds.
+  step's panel with five tabs: Activity (the last 60 lines of its readable
+  stream), Prompt, Result, Errors (its error and the last 60 lines of its
+  `stderr.txt`) and Chat. The pages of a running run reload every 5 seconds.
+  The Chat tab sends nothing: a running call cannot be messaged yet. It
+  shows one line that says why, and the commands that apply to the step, as
+  text to copy into your own terminal: `tail -f` on a live call's stream; a
+  read-only `tmux attach` for a live phased call; and, for an ended plain
+  call that recorded a session id, the command that continues its
+  conversation (`claude --resume <id> --fork-session`, `codex fork <id>`, or
+  `agy --conversation <id>`, which appends to the call's own conversation).
+  An agent turn has no continue command.
+  [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
+  exact commands.
 
 From a stand-in run of a parallel map over two calls bound to the built-in
 names, `{"providers.claude": "claude_unrestricted_workspace", "providers.agy": "agy"}`

@@ -77,11 +77,10 @@ edit lands with the code.
 - A call whose stdout is a Claude, Codex or `agy` transport writes its readable stream to
   `activity.txt` (`launch_provider`, `orchestrator/workflow/evaluated/providers.py`), and its
   codec reads the native session id (`create_session_transport_accumulator`,
-  `orchestrator/providers/session_transport.py`). A plain built-in template has no transport:
-  only its `<name>_metered` twin does (`metered_templates`, `registry.py`). Run visibility's M1,
-  which makes the twin the default through `ProviderRegistry.plain_call`, is tranche 3 of
-  [its plan](../plans/2026-11-29-run-operator-visibility-plan.md#tranche-3-usage-by-default-design-m1-to-m3)
-  and has not landed.
+  `orchestrator/providers/session_transport.py`). A call bound to a built-in name launches its
+  `<name>_metered` twin, which has the transport (`ProviderRegistry.plain_call`, run visibility's
+  M1; `metered_templates`, `registry.py`). A call bound to `<name>_plain` has no transport, and
+  so no `activity.txt` and no session id.
 
 **The interactive tmux mode serves one consumer.**
 
@@ -126,8 +125,8 @@ edit lands with the code.
   `script-src 'none'` and `frame-ancestors 'none'` (`orchestrator/dashboard/preview.py`).
   [CLI](../../specs/cli.md#evaluated-readers) says the routes "must not execute `resume`,
   `report`, tmux, provider CLIs, shell commands, or child processes".
-- `CommandSet.tmux` exists and `CommandBuilder.build` always leaves it empty
-  (`orchestrator/dashboard/commands.py`).
+- A run's command set holds `report` and `resume` (`CommandSet`); a step's Chat commands are
+  built by `chat_state`, as inert text (both in `orchestrator/dashboard/commands.py`).
 - The run page has five tabs (`TABS`, `orchestrator/dashboard/run_page.py`); the fifth, Chat, is
   level 1 of this design: one reason and the commands to copy, and it sends nothing. The page reloads a live
   run's page every 5 seconds (`page`, `orchestrator/dashboard/file_pages.py`), which would
@@ -363,9 +362,9 @@ named live check passes.
 | OMP call | follow command where it has a stream; reason `no_open_input` | no | none: `prompt resume` needs a link the evaluated runtime does not write |
 | Command, run reference, host request, agent allocation | reason `not_a_provider_call` | | |
 
-A plain call records a session id only when it ran with a transport: a `<name>_metered` template
-today, every plain built-in call once M1 has landed. Without one, the ended row shows the reason
-`no_session_id`.
+A plain call records a session id only when it ran with a transport: every call bound to a
+built-in name does; a call bound to `<name>_plain`, or to a template the workflow registers,
+does not. Without one, the ended row shows the reason `no_session_id`.
 
 ## Level 1: The Command
 
@@ -706,16 +705,14 @@ The [plan](../plans/2026-11-29-dashboard-chat-plan.md) splits each into tasks. O
 mergeable alone, with its spec text and matrix row in the same change, the
 narrow selectors, the sampled suite and one end-to-end run through the public command line.
 
-1. **Level 1 (A1 to A5).** The tab, the reasons, the commands.
-   - *Works without M1:* the tab and its reasons; the follow command of every live row; the
-     phased attach command; the continue command of a call that ran with a transport, which
-     today is a call bound to a `<name>_metered` template.
-   - *Needs M1:* the continue command on plain calls of plain template names, which record no
-     session id until M1 has landed.
-   - *Needs the fork probes:* the continue command on agent turns (A4).
+1. **Level 1 (A1 to A5).** The tab, the reasons, the commands. Built.
+   - The tab and its reasons; the follow command of every live row; the phased attach command;
+     the continue command of an ended call that ran with a transport, which is every call bound
+     to a built-in name (M1).
+   - *Not built; needs the fork probes:* the continue command on agent turns (A4).
    - The message list of A1 appears with tranche 3.
    - *Gate:* the A tests; no response differs in headers from today's.
-2. **Open input (I1 to I6).** After M1. One argument of `plain_call`, the kept-open input, the
+2. **Open input (I1 to I6).** Builds on M1. One argument of `plain_call`, the kept-open input, the
    Claude line codec and close rule, `--chat`. *Gate:* the I tests with the `converse` stand-in,
    whose stream is the captured one; an unattended `--chat` run equals a plain one.
 3. **Operator messages (O1 to O6).** The message module, delivery in the launch, the `message`
