@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
+import stat
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -12,7 +14,8 @@ from typing import Mapping, Optional
 
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
-from orchestrator.providers._interactive_terminal_lifecycle import InteractiveTerminalReservation, OwnershipError
+from orchestrator.providers._interactive_terminal_lifecycle import (InteractiveTerminalReservation, OwnershipError,
+                                                                    _private)
 from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
@@ -163,8 +166,6 @@ def _live_reason(template_name, attempt: Path) -> Optional[str]:
         return "prompt_in_argv"
     if cli == "codex":
         return "cli_reads_prompt_once"
-    if cli != "claude":
-        return "no_open_input"
     if not (attempt / "messages").is_dir():
         return "run_without_chat"
     return "input_closed" if (attempt / "messages" / "closed").exists() else None
@@ -195,41 +196,50 @@ def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optiona
 
 
 def _head(workspace_root: Path, run_root: Path, relative: Path, limit: int) -> Optional[bytes]:
-    """At most `limit` bytes of a run file, when it resolves to a regular file under the run root; else None."""
+    """At most `limit` bytes of a run file that is a regular file under the run root, the file itself not followed
+    when it is a symlink (as the attempt-file link policy never follows one); else None."""
     try:
-        reference = FileReferenceResolver(workspace_root, run_root).run_ref(relative)
-        if reference.status != "ok":
-            return None
-        with reference.absolute_path.open("rb") as stream:
-            return stream.read(limit)
+        FileReferenceResolver(workspace_root, run_root).run_ref(relative)      # refuses a path that leaves the root
+        with open(Path(run_root) / relative, "rb", opener=_no_follow) as stream:
+            return stream.read(limit) if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) else None
     except (OSError, UnsafePathError):
         return None
 
 
+def _no_follow(path, flags: int) -> int:
+    """Open without following a final symlink, and without blocking on a FIFO (which `_head` then refuses)."""
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+
 def _session_id(head: Optional[bytes], mode: str) -> Optional[str]:
     """The one session id the transport codec reads from the whole lines of `head`; None for none or several, and for
-    a line nested too deeply for the codec to decode."""
+    a line the codec's JSON reader raises on (nested too deeply, an integer of more than 4,300 digits)."""
     if not head:
         return None
     codec = create_session_transport_accumulator(mode)
     try:
         codec.feed(head[:head.rfind(b"\n") + 1])
-    except RecursionError:
+    except (RecursionError, ValueError):
         return None
     snapshot = codec.snapshot()
     return snapshot.session_ids[0] if snapshot.status == "unique" else None
 
 
-_PHASED_TRANSPORT_ROOT = Path("/tmp")      # the root a phased attempt reserves its tmux namespace under (effect_execution)
+_PHASED_TRANSPORT_ROOT = Path("/tmp")      # where a phased attempt reserves its tmux namespace (effect_inputs.py)
 
 
 def _attach(workspace_root: Path, run_root: Path, attempt: Path) -> list[CommandModel]:
     """A3: the read-only `tmux attach` of a live phased attempt's pane, built only from a reservation in its
-    `phased-attempt.json` (a file the agent can write) that `InteractiveTerminalReservation.from_dict` accepts."""
+    `phased-attempt.json` (a file the agent can write) that `InteractiveTerminalReservation.from_dict` accepts and
+    whose namespace directory is this user's private directory with the recorded device and inode."""
     head = _head(workspace_root, run_root, attempt / "phased-attempt.json", 1024 * 1024)
     try:
         reservation = InteractiveTerminalReservation.from_dict(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
-    except (TypeError, ValueError, KeyError, RecursionError, OwnershipError):
+        directory = os.lstat(reservation.path)
+        _private(directory, 0o700, stat.S_ISDIR)
+        if (directory.st_dev, directory.st_ino) != (reservation.namespace_dev, reservation.namespace_ino):
+            return []
+    except (TypeError, ValueError, KeyError, RecursionError, OSError, OwnershipError):
         return []
     argv = ["tmux", "-S", str(reservation.path / "tmux.sock"), "attach", "-r",
             "-t", f"{reservation.session}:provider-interactive"]

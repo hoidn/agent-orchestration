@@ -165,18 +165,39 @@ def test_continue_shows_no_session_id_without_an_id_of_its_cli_s_shape(ended, na
     assert (facts["reasons"], facts["commands"]) == (["no_session_id"], [])
 
 
-@pytest.mark.parametrize("stdout", [b"[" * 60_000 + b"\n", b'{"a":' * 12_000 + b"\n", b"\xff\xfe\n"],
-                         ids=["deep-array", "deep-object", "not-utf8"])
-def test_continue_shows_no_session_id_for_a_stdout_its_codec_cannot_read(ended, stdout):
+def _stdout(run_root: Path, identity: str) -> Path:
+    return (run_root / load_evaluated_view(run_root)["steps"][identity]["result_path"]).with_name("stdout.txt")
+
+
+@pytest.mark.parametrize(("name", "stdout"), [         # each file is restored after its one read
+    ("item6", b"[" * 60_000 + b"\n"), ("item6", b'{"a":' * 12_000 + b"\n"), ("item6", b"\xff\xfe\n"),
+    ("item1", b'{"type": "thread.started", "thread_id": ' + b"1" * 5_000 + b"}\n")],
+    ids=["deep-array", "deep-object", "not-utf8", "codex-long-integer"])
+def test_continue_shows_no_session_id_for_a_stdout_its_codec_cannot_read(ended, name, stdout):
     kit, run_root = ended
-    identity = _names(run_root)["item6"]      # a stream without an id: its expected reason holds while it is replaced
-    path = (run_root / load_evaluated_view(run_root)["steps"][identity]["result_path"]).with_name("stdout.txt")
+    identity = _names(run_root)[name]
+    path = _stdout(run_root, identity)
     original = path.read_bytes()
     path.write_bytes(stdout)
     try:
         facts = chat(_tab(kit.ws, run_root, identity))
     finally:
         path.write_bytes(original)
+    assert (facts["reasons"], facts["commands"]) == (["no_session_id"], [])
+
+
+def test_continue_shows_no_session_id_when_stdout_is_a_symlink(ended):
+    kit, run_root = ended
+    identity = _names(run_root)["item0"]      # its stdout names a good id; the link points at the same bytes
+    path = _stdout(run_root, identity)
+    copy = path.with_name("stdout-copy.txt")
+    path.rename(copy)
+    path.symlink_to(copy.name)
+    try:
+        facts = chat(_tab(kit.ws, run_root, identity))
+    finally:
+        path.unlink()
+        copy.rename(path)
     assert (facts["reasons"], facts["commands"]) == (["no_session_id"], [])
 
 
@@ -240,8 +261,10 @@ def _forged(**fields):
     _forged(adapter_token="../" + "a" * 29, namespace="orc-peer-../" + "a" * 29),
     _forged(namespace="orc-peer-" + "b" * 32),
     _forged(boot_id="00000000-0000-0000-0000-000000000000"),
-    lambda record: b"[" * 100_000], ids=["token", "namespace", "boot-id", "deep-json"])
-def test_phased_reservation_that_from_dict_refuses_shows_no_attach_line(phased_live, forge):
+    lambda record: b"[" * 100_000,
+    lambda record: _forged(namespace_ino=record["transport"]["namespace_ino"] + 1)(record)],
+    ids=["token", "namespace", "boot-id", "deep-json", "other-directory"])
+def test_phased_reservation_that_is_not_this_attempt_s_shows_no_attach_line(phased_live, forge):
     root, run_root, identity = phased_live
     receipt = _receipt(run_root, identity)
     original = receipt.read_bytes()
