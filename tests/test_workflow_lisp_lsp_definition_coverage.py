@@ -51,6 +51,14 @@ COVERAGE_CASES = {
     "loop-binder": ((GD_ENTRY, 30, 13), (GD_ENTRY, 29, 18)),
     "parameter-inside-a-loop": ((GD_ENTRY, 30, 18), (GD_ENTRY, 28, 22)),
     "binding-name-itself": ((GD_ENTRY, 29, 18), None),
+    # `:on-exhausted` is in the loop binder's scope (specification §13), not the parameter of the same name
+    "loop-binder-in-on-exhausted": ((GD_ENTRY, 33, 45), (GD_ENTRY, 33, 18)),
+    "loop-binder-in-body-over-parameter": ((GD_ENTRY, 34, 13), (GD_ENTRY, 33, 18)),
+    "fn-loop-state-in-on-exhausted": ((GD_ENTRY, 37, 67), (GD_ENTRY, 38, 11)),
+    "fn-loop-state-in-body": ((GD_ENTRY, 38, 25), (GD_ENTRY, 38, 11)),
+    "fn-loop-state-in-like": ((GD_ENTRY, 38, 79), (GD_ENTRY, 38, 11)),
+    "let-proc-parameter": ((GD_ENTRY, 41, 40), (GD_ENTRY, 41, 22)),
+    "let-proc-capture-not-covered": ((GD_ENTRY, 41, 42), None),  # a capture is a hidden parameter, no binder span
     # imports
     "import-module-path": ((GD_ENTRY, 4, 10), (GD_TYPES, 0, 0)),
     "import-only-type": ((GD_ENTRY, 4, 40), (GD_TYPES, 6, 2)),

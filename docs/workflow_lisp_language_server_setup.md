@@ -154,7 +154,7 @@ renamed definition) and the old answer would then be wrong.
 | `(proc-ref name)`'s name | the `defproc` |
 | a prompt application's head: in `:prompt`, a `request-input` question, passed to a role or a `Prompt[T]` parameter; local, `:only`, alias-qualified or canonical spelling | the `defprompt` form |
 | a type name written as a type: parameters, `->` results, prompt slot types, record and union fields, `record` and `variant` forms, `List[T]` and other type arguments | the `defrecord`, `defunion`, `defenum` or `defpath` form, when the type holds exactly one such definition (`List[Change]` goes to `Change`; `Map[A B]` with two answers `null`) |
-| a local name: a parameter (a `Prompt[T]` one included), a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder, at each use | the binding name, the innermost binding in scope; a dotted `plan.steps` goes to `plan` |
+| a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; a dotted `plan.steps` goes to `plan`. Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
 | the module path in `(import M …)` | the top of `M`'s file |
 | a name in `:only (…)` | the exported procedure, workflow, prompt or type |
 

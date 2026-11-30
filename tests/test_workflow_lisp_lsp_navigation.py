@@ -589,14 +589,16 @@ def test_prompt_application_navigation_is_exactly_head_token_bounded(
     assert lookup_offset(
         entry_text.index(":message", application.span.start.offset)
     ) is None
-    # the fill's value is a local name with its own target (go-to-definition coverage plan)
-    assert lookup_offset(
+    # the fill's value goes to the workflow parameter `message` (go-to-definition coverage plan)
+    parameter = entry_text.index("((message String))") + len("((")
+    fill_value = lookup_offset(
         entry_text.index(
             "message",
             entry_text.index(":message", application.span.start.offset)
             + len(":message"),
         )
-    ) != link.definition_span
+    )
+    assert (fill_value.start.offset, fill_value.end.offset) == (parameter, parameter + len("message"))
     assert lookup_offset(application.span.end.offset - 1) is None
 
 
@@ -2075,6 +2077,31 @@ def test_definition_has_no_whole_form_or_other_identifier_fallback(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("line", "character", "expected"),
+    (
+        (12, 32, (CALLABLE_ENTRY, 9, 6)),  # procedure argument `report_path`: the workflow parameter
+        (4, 10, (CALLABLE_TYPES, 0, 0)),  # imported module `neurips/types`: the top of its file
+        (14, 16, (CALLABLE_ENTRY, 11, 12)),  # workflow call argument `checks`: its `let*` binder
+    ),
+)
+def test_arguments_and_imported_modules_answer_since_the_coverage_plan(
+    callable_result: LinkedStage3CompileResult,
+    line: int,
+    character: int,
+    expected: tuple[Path, int, int],
+) -> None:
+    target = _definition_at(
+        _build_index(callable_result),
+        source_path=CALLABLE_ENTRY.resolve(),
+        line=line,
+        character=character,
+        accepted_text_by_path=_accepted_texts(callable_result),
+    )
+    assert (Path(target.start.path), target.start.line - 1, target.start.column - 1) == (
+        expected[0].resolve(), expected[1], expected[2])
 
 
 def test_null_or_generated_call_provenance_is_never_indexed(

@@ -656,12 +656,10 @@ def _span_key(span: SourceSpan) -> tuple[str, int, int]:
 
 
 def _authored_owners(compiled: object) -> Iterator[object]:
-    """Typed procedures and workflows written by the author: not specialized, generated or expanded."""
+    """Typed procedures and workflows written by the author, `let-proc` locals included: not specialized or expanded."""
 
     for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
-        definition = owner.definition
-        if owner.specialization is None and not definition.expansion_stack \
-                and getattr(definition, "generated_local_procedure", None) is None:
+        if owner.specialization is None and not owner.definition.expansion_stack:
             yield owner
 
 
@@ -798,8 +796,10 @@ def _binders(node: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tupl
         yield from _let_binders(node, syntax)
     elif type(node) in (ListMapExpr, ListMapEffectExpr):
         yield _binding_heads(syntax.get(node.span)).get(node.binder_name), (node.body_expr,)
-    elif type(node) is LoopRecurExpr:
-        yield _binding_heads(syntax.get(node.span)).get(node.binding_name), (node.body_expr,)
+    elif type(node) is LoopRecurExpr:  # `:on-exhausted` is in the binder's scope (specification §13)
+        scope = (node.body_expr,) if node.on_exhausted_result_expr is None else (
+            node.body_expr, node.on_exhausted_result_expr)
+        yield _loop_binder(node, syntax.get(node.span)), scope
     elif type(node) is MatchExpr:
         for arm in node.arms:
             pattern = syntax.get(arm.span)
@@ -818,6 +818,16 @@ def _let_binders(node: LetStarExpr, syntax: Mapping[SourceSpan, object]) -> Iter
             yield heads.get(name), tuple(later[: names.index(name, index + 1) - index])
         else:
             yield heads.get(name), (*later, node.body)
+
+
+def _loop_binder(node: LoopRecurExpr, form: object) -> SyntaxIdentifier | None:
+    """The binder of `(loop/recur ((name init)) …)`, or of the `:state` form's `(fn (name) …)`."""
+
+    binder = _binding_heads(form).get(node.binding_name)
+    if binder is not None or type(form) is not SyntaxList:
+        return binder
+    functions = [item for item in form.items if _identifier_at(item, 0, "fn") is not None and len(item.items) > 1]
+    return _identifier_at(functions[0].items[1], 0, node.binding_name) if len(functions) == 1 else None
 
 
 def _binding_heads(form: object) -> dict[str, SyntaxIdentifier]:

@@ -29,4 +29,16 @@
   (defproc count-up ((limit Int)) -> Int
     (loop/recur ((step 0)) :max 6 :on-exhausted 99
       (if (> step limit) (done step) (continue (+ step 1)))))
+
+  (defproc count-to ((s Int)) -> Int
+    (loop/recur ((s 0)) :max 3 :on-exhausted s
+      (if (> s 1) (done s) (continue (+ s 1)))))
+
+  (defproc state-loop ((state String)) -> Int
+    (loop/recur :max 3 :state (loop-state (i Int 0)) :on-exhausted state.i
+      (fn (state) (if (> state.i 1) (done state.i) (continue (loop-state :like state :i (+ state.i 1)))))))
+
+  (defproc local-add ((n Int)) -> Int
+    (let-proc ((add ((x Int)) -> Int (+ x n)))
+      (add 1)))
 )
