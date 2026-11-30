@@ -26,7 +26,7 @@ import pytest
 
 from experiments.compare import pool as pooling, prepare, scan
 from experiments.compare.repos import sha256_file
-from experiments.seed_set import forms, host, layout, probing, readout, rules, seeds, spend, study, units
+from experiments.seed_set import forms, gates, host, layout, probing, readout, rules, seeds, spend, study, units
 from tests.experiments.compare_harness_support import (
     OUTSIDE_SANDBOX_MOUNTS, commit, git, open_up, skip_without_sandbox, write_test_sandbox_config,
 )
@@ -765,6 +765,42 @@ def test_offline_judge_cut_by_a_usage_limit_rebuilds_the_pool_once_from_the_same
     assert (len(results["clones"]), all(set(c["ratings"]) == {H, S} for c in results["clones"].values()),
             sorted(judges), (s.pools / task / "first" / "clones").exists()) == (
         8, True, [(H, "first"), (H, "first.2"), (S, "first.2")], False)
+    with pytest.raises(SystemExit, match="built once"):
+        study.build_pools(s, "calibration", "first", [task])
+
+
+def fault_haiku_judge(pool):
+    """The Haiku judge of `pool` ended with a provider error that is no usage limit (its facts name an incident)."""
+    path = pool / "records" / f"study-{H}.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"incident": "provider: provider_result_invalid"}))
+
+
+def test_offline_a_first_pool_lost_to_a_judging_fault_is_rebuilt_once_and_lost_again_leaves_v2(world, monkeypatch):
+    """Study-2 plan, Task 4: a judging fault at `summarize` keeps the task's first pool from an incident and has
+    `pool` rebuild it once (`first.2`) from the same run records, judged by both judges; the rebuild lost again is
+    an incident marked `judging_fault`, which the readout counts as a task left out of V2; a third build refuses."""
+    s, task = world.study, "a0a0a0a0a0"
+    monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    choose(s, [task])
+    spend.record(s.ledger, "smoke", passed=True)
+    study.candidates(s, "calibration", "direct", [task])
+    study.candidates(s, "calibration", "direct_sonnet", [task])
+    study.build_pools(s, "calibration", "first", [task])
+    study.judge(s, "calibration", "first", [task])
+    fault_haiku_judge(s.pools / task / "first")
+    study.summarize_pools(s, "first", [task])
+    assert ((s.results / "pools" / f"{task}-first").exists(), (s.pools / task / "first" / "clones").exists(),
+            (s.pools / task / "first" / "records" / layout.FAULT).is_file()) == (False, False, True)
+    study.build_pools(s, "calibration", "first", [task])
+    study.judge(s, "calibration", "first", [task])
+    fault_haiku_judge(s.pools / task / "first.2")
+    study.summarize_pools(s, "first", [task])
+    judges = sorted((r["model"], Path(r["unit"].partition("#")[0]).name) for r in spend.starts(spend.rows(s.ledger))
+                    if r["kind"] == "judge")
+    incident = json.loads((s.results / "pools" / f"{task}-first" / "incident.json").read_text())
+    _, pools = study.load_records(s, {"direct": H, "direct_sonnet": S}, [task])
+    assert (judges, incident["judging_fault"], gates.judging_faults(pools, [task])) == (
+        [(H, "first"), (H, "first.2"), (S, "first"), (S, "first.2")], True, [task])
     with pytest.raises(SystemExit, match="built once"):
         study.build_pools(s, "calibration", "first", [task])
 

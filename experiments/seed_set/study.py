@@ -590,18 +590,22 @@ def probe_only(tranche):
         raise SystemExit("the redraw cap serves the ladder probe only: it builds no pool and runs no judge")
 
 
-def pool_incident(study, task, kind, reason, failed_judges=()):
+def pool_incident(study, task, kind, reason, failed_judges=(), judging_fault=False):
+    """A pool's incident in the results; `judging_fault` marks a first pool lost to a judging fault after its one
+    rebuild, which leaves V2 (`gates.judging_faults`) instead of failing it."""
     dest = study.results / "pools" / f"{task}-{kind}"
     dest.mkdir(parents=True)
-    dump(dest / "incident.json", {"reason": reason, "failed_judges": list(failed_judges)})
+    dump(dest / "incident.json", {"reason": reason, "failed_judges": list(failed_judges),
+                                  **({"judging_fault": True} if judging_fault else {})})
     print(f"POOL INCIDENT {task}/{kind}: {reason}")
 
 
 def pool_target(study, task, kind):
     """Where `pool` would build (task, kind), or None: the first pool, or once its rebuild when a usage limit cut one
-    of its judges. None for a pool built or rebuilt before, or ended as an incident."""
+    of its judges or its summary failed on a judging fault (`layout.rebuilds`). None for a pool built or rebuilt
+    before, or ended as an incident: there is no third build."""
     out = layout.current_pool(study, task, kind)
-    if out.exists() and layout.cut_judges(out) and out.name == kind:
+    if out.exists() and out.name == kind and layout.rebuilds(out):
         out = out.with_name(kind + layout.REBUILT)
     return None if out.exists() or (study.results / "pools" / f"{task}-{kind}").exists() else out
 
@@ -611,7 +615,7 @@ def pool_to_build(study, task, kind):
     out = pool_target(study, task, kind)
     if out is None:
         raise SystemExit(f"{layout.current_pool(study, task, kind)} exists or ended as an incident; a pool is built "
-                         "once (and rebuilt once after a usage limit)")
+                         "once (and rebuilt once after a usage limit or a judging fault)")
     if out.name != kind and (out.with_name(kind) / "clones").exists():
         retire(out.with_name(kind))
     return out
@@ -842,7 +846,10 @@ def failed_judges(out, criterion):
 @exclusive
 def summarize_pools(study, kind, tasks):
     """summarize.py per pool behind the guard, then keep its records and delete its clones. A pool it refuses is an
-    incident naming the judges that failed; only its task loses its numbers."""
+    incident naming the judges that failed; only its task loses its numbers. A first pool refused on a judging fault
+    (`judged_wrong`) is no incident yet: `judging_fault` records it in the pool, whose clones go, and `pool` rebuilds it
+    once from the same run records (study-2 plan, Task 4). The rebuilt pool lost again is an incident marked
+    `judging_fault`, which leaves V2."""
     load_criterion(study)
     rules.refuse_unadjudicated([rules.adjudication_command(judge) for task in dict.fromkeys(tasks) for judge in
                                 sorted((layout.current_pool(study, task, kind) / "records" / "judges").glob("*"))],
@@ -852,9 +859,9 @@ def summarize_pools(study, kind, tasks):
         dest = study.results / "pools" / f"{task}-{kind}"
         if dest.exists():
             raise SystemExit(f"{dest} exists; a pool is summarized once")
-        if layout.cut_judges(out) and out.name == kind:
-            raise SystemExit(f"{out}: {layout.cut_judges(out)} cut by a usage limit; after resume-after-limit, `pool` "
-                             "rebuilds it once from the same records")
+        if layout.rebuilds(out) and out.name == kind:
+            raise SystemExit(f"{out}: {layout.cut_judges(out) or 'a judging fault'} (cut by a usage limit: after "
+                             "resume-after-limit); `pool` rebuilds it once from the same records")
         criterion = layout.pool_criterion(study, kind)
         failed = failed_judges(out, criterion)
         try:
@@ -862,7 +869,11 @@ def summarize_pools(study, kind, tasks):
                 raise SystemExit(f"judge run failed: {failed}")
             host.summarize(out, criterion, study.host_temp)
         except SystemExit as error:
-            pool_incident(study, task, kind, str(error), failed)
+            fault = judged_wrong(out, failed, error)
+            if fault and out.name == kind == "first":
+                judging_fault(out, str(error), failed)
+                continue
+            pool_incident(study, task, kind, str(error), failed, judging_fault=fault and out.name != kind)
             shutil.copyfile(out / "records" / "mapping.json", dest / "mapping.json")
         else:
             dest.mkdir(parents=True)
@@ -871,6 +882,23 @@ def summarize_pools(study, kind, tasks):
                 shutil.copyfile(path, dest / path.name)
             shutil.copytree(out / "records" / "patches", dest / "patches")
         retire(out)
+
+
+def judged_wrong(out, failed, error):
+    """Whether a pool's refused summary is a judging fault (study-2 plan, Task 4): a judge that failed without a
+    usage-limit cut (a provider error such as `provider_result_invalid`, a scoring run summarize.py cannot join), or
+    summarize.py refusing the pool's ratings. A harness that hung or a provider attempt in the hidden tests is not."""
+    if failed:
+        return not set(failed) & set(layout.cut_judges(out))
+    return str(error).startswith("summarize refused")
+
+
+def judging_fault(out, reason, failed):
+    """Record a first pool's judging fault in its records (`layout.FAULT`) and retire its clones; `pool` rebuilds it
+    once."""
+    dump(out / "records" / layout.FAULT, {"reason": reason, "failed_judges": failed})
+    retire(out)
+    print(f"JUDGING FAULT {out}: {reason}; `pool` rebuilds it once from the same records, judged by both judges")
 
 
 def judged_of(directory):
@@ -901,7 +929,8 @@ def summarized_pool(directory, models):
     if (directory / "incident.json").is_file():
         incident = load(directory / "incident.json")
         return [], {"task": task, "pool": kind, "incident": incident["reason"],
-                    "excluded_judges": dict.fromkeys(incident["failed_judges"], "judge_failed")}
+                    "excluded_judges": dict.fromkeys(incident["failed_judges"], "judge_failed"),
+                    "judging_fault": incident.get("judging_fault", False)}
     results = load(directory / "results.json")
     hashes = {cid: sha256_file(directory / "patches" / f"{cid}.diff") for cid in results["clones"]}
     return gates.pool_records(task, kind, results, hashes, models, judged_of(directory))

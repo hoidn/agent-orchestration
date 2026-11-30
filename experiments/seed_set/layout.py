@@ -305,6 +305,13 @@ def judge_units(study):
 
 
 REBUILT = ".2"  # a pool with a judge cut by a usage limit is rebuilt once, from the same records, as <kind>.2
+FAULT = "judging-fault.json"  # in a first pool's records: its summary failed on a judging fault (study 2, Task 4)
+
+
+def rebuilds(pool):
+    """Whether `pool`, a first build, is rebuilt once as <kind>.2: a judge cut by a usage limit, or a judging fault
+    recorded by `summarize` (`FAULT`)."""
+    return bool(cut_judges(pool)) or (Path(pool) / "records" / FAULT).is_file()
 
 
 def current_pool(study, task, kind):
