@@ -7,6 +7,7 @@ a `null` answer.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import shutil
 from types import SimpleNamespace
@@ -18,6 +19,13 @@ from orchestrator.lsp import compile_driver as lsp_compile_driver
 from orchestrator.lsp import server as server_module
 from orchestrator.lsp import state as lsp_state
 from orchestrator.lsp.server import WorkflowLispLanguageServer
+from orchestrator.workflow_lisp.build_manifest_io import _json_data
+from orchestrator.workflow_lisp.compiler import compile_stage3_entrypoint
+from orchestrator.workflow_lisp.expressions import NameExpr
+from orchestrator.workflow_lisp.procedure_typecheck import _semantic_identity
+from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
+from orchestrator.workflow_lisp.syntax import SyntaxIdentifier
+from orchestrator.workflow_lisp.type_env import PrimitiveTypeRef, render_type_ref
 from tests.test_workflow_lisp_lsp_definition_coverage import COVERAGE_ROOT, _Workspace
 from tests.test_workflow_lisp_lsp_semantic_tokens import ROOT as PROMPT_ROOT
 
@@ -54,6 +62,16 @@ DESCRIBE = (
 
 def _hover(head: str, *blocks: tuple[str, str]) -> str:
     return "\n\n".join((head, *(f"```{info}\n{text}\n```" for info, text in blocks)))
+
+
+def _types(*lines: str) -> str:
+    """The block of `name: Type` lines (H2) that leads a hover."""
+
+    return "```text\n" + "\n".join(lines) + "\n```"
+
+
+def _typed(lines: tuple[str, ...], rest: str) -> str:
+    return f"{_types(*lines)}\n\n{rest}"
 
 
 LOCAL_ASK = _hover(
@@ -103,45 +121,40 @@ PROMPT_CASES = {
     # call heads: a role and wrappers show the procedure they were made from, then this call
     "role-call-head": (
         (ENTRY, 29, 18),
-        ((29, 18, 29, 26), _hover("**procedure** `std/ask::ask` · `std/ask.orc:6`", ("text", f"{ASK}\n{NOTE_CALL}"))),
+        ((29, 18, 29, 26), _typed(("(reviewer …): lsp_prompt_tokens/lib::Note",), _hover(
+            "**procedure** `std/ask::ask` · `std/ask.orc:6`", ("text", f"{ASK}\n{NOTE_CALL}")))),
     ),
     "wrapper-call-head": (
         (ENTRY, 31, 21),
         (
             (31, 21, 31, 26),
-            _hover(
+            _typed(("(relay …): lsp_prompt_tokens/lib::Note",), _hover(
                 "**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`",
                 ("text", f"{RELAY}\n{NOTE_CALL}"),
-            ),
+            )),
         ),
     ),
     "wrapper-passing-its-prompt-on": (
         (ENTRY, 28, 20),
         (
             (28, 20, 28, 28),
-            _hover(
+            _typed(("(relay-on …): lsp_prompt_tokens/lib::Note",), _hover(
                 "**procedure** `lsp_prompt_tokens/lib::relay-on` · `lsp_prompt_tokens/lib.orc:15`",
                 ("text", f"{RELAY_ON}\n{NOTE_CALL}"),
-            ),
+            )),
         ),
     ),
     "plain-call-head": (
         (ENTRY, 43, 19),
         (
             (43, 19, 43, 26),
-            _hover("**procedure** `lsp_prompt_tokens/entry::confirm` · `lsp_prompt_tokens/entry.orc:19`", ("text", CONFIRM)),
+            _typed(("(confirm …): std/host::HostReply[Approval]",), _hover(
+                "**procedure** `lsp_prompt_tokens/entry::confirm` · `lsp_prompt_tokens/entry.orc:19`", ("text", CONFIRM))),
         ),
     ),
     "proc-ref-name": (
         (ENTRY, 22, 42),
         ((22, 42, 22, 45), _hover("**procedure** `std/ask::ask` · `std/ask.orc:6`", ("text", ASK))),
-    ),
-    "call-inside-a-generic-body": (
-        ("lsp_prompt_tokens/lib.orc", 15, 5),
-        (
-            (15, 5, 15, 10),
-            _hover("**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`", ("text", RELAY)),
-        ),
     ),
     # a definition's own name
     "defproc-name": (
@@ -175,7 +188,7 @@ PROMPT_CASES = {
     "only-type": ((ENTRY, 4, 47), ((4, 47, 4, 51), NOTE)),
     # type names and local names
     "prompt-result-type": ((ENTRY, 9, 51), ((9, 51, 9, 55), NOTE)),
-    "name-inside-a-role-call": ((ENTRY, 29, 47), ((29, 47, 29, 54), MESSAGE)),
+    "name-inside-a-role-call": ((ENTRY, 29, 47), ((29, 47, 29, 54), _typed(("message: String",), MESSAGE))),
     "name-inside-a-generic-body": (
         ("lsp_prompt_tokens/lib.orc", 12, 33),
         (
@@ -190,41 +203,46 @@ PROMPT_CASES = {
         (ENTRY, 37, 93),
         (
             (37, 93, 37, 94),
-            _hover("**binding** `k` · `lsp_prompt_tokens/entry.orc:37`", ("lisp", "(local (let-proc ((g ((k String)) -> Note")),
+            _typed(("k: String",), _hover(
+                "**binding** `k` · `lsp_prompt_tokens/entry.orc:37`", ("lisp", "(local (let-proc ((g ((k String)) -> Note"))),
         ),
     ),
     # answers nothing
-    "let-proc-local-call-head": ((ENTRY, 38, 21), None),
+    # a `let-proc` local's call: its type, never its generated name
+    "let-proc-local-call-head": ((ENTRY, 38, 21), ((38, 21, 38, 22), _types("(g …): lsp_prompt_tokens/lib::Note"))),
     "macro-head": ((ENTRY, 39, 64), None),
     "name-passed-to-a-macro": ((ENTRY, 39, 71), None),
     "prompt-passed-to-a-macro": ((ENTRY, 40, 69), None),
     "string-literal": ((ENTRY, 22, 77), None),
-    "extern-prompt-name": ((ENTRY, 34, 63), None),
-    "form-head": ((ENTRY, 22, 5), None),
+    # with H2: an extern name and a form head
+    "extern-prompt-name": (
+        (ENTRY, 34, 63),
+        ((34, 63, 34, 77), _typed(("prompts.review: Prompt",),
+                                  "**prompt file** `prompts.review`\n\n```text\nasset_file: prompts/review.md\n```")),
+    ),
+    "form-head": ((ENTRY, 22, 5), ((22, 5, 22, 9), _types("(let* …): lsp_prompt_tokens/lib::Note"))),
 }
 
 COVERAGE_CASES = {
     "shadowed-name-in-its-own-binding": (
         (GD_ENTRY, 14, 37),
-        ((14, 37, 14, 42), _hover("**binding** `notes` · `lsp_gd/entry.orc:13`", ("lisp", "(let* ((notes plan.steps)"))),
+        ((14, 37, 14, 42), _typed(("notes: List[Note]",), _hover(
+            "**binding** `notes` · `lsp_gd/entry.orc:13`", ("lisp", "(let* ((notes plan.steps)")))),
     ),
     "shadowing-binding": (
         (GD_ENTRY, 15, 28),
         (
             (15, 28, 15, 33),
-            _hover(
+            _typed(("notes: List[String]",), _hover(
                 "**binding** `notes` · `lsp_gd/entry.orc:15`",
                 ("lisp", "(let* ((notes (list/map ((note notes)) (describe note))))"),
-            ),
+            )),
         ),
-    ),
-    "dotted-access-shows-its-root": (
-        (GD_ENTRY, 12, 18),
-        ((12, 18, 12, 28), _hover("**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String"))),
     ),
     "let-proc-parameter": (
         (GD_ENTRY, 41, 40),
-        ((41, 40, 41, 41), _hover("**binding** `x` · `lsp_gd/entry.orc:42`", ("lisp", "(let-proc ((add ((x Int)) -> Int (+ x n)))"))),
+        ((41, 40, 41, 41), _typed(("x: Int",), _hover(
+            "**binding** `x` · `lsp_gd/entry.orc:42`", ("lisp", "(let-proc ((add ((x Int)) -> Int (+ x n)))")))),
     ),
     "union-type": (
         (GD_ENTRY, 17, 34),
@@ -240,14 +258,15 @@ COVERAGE_CASES = {
         (GD_ENTRY, 7, 43),
         ((7, 43, 7, 53), _hover("**enum** `Mood` · `lsp_gd/types.orc:8`", ("lisp", "(defenum Mood CALM ANGRY)"))),
     ),
+    # inside `list/map` the call is lowered to a compiler-made name at its span: no type
     "call-head-into-other-module": (
         (GD_ENTRY, 14, 46),
         ((14, 46, 14, 54), _hover("**procedure** `lsp_gd/types::describe` · `lsp_gd/types.orc:13`", ("text", DESCRIBE))),
     ),
-    "let-proc-capture": ((GD_ENTRY, 41, 42), None),
-    "let-proc-call-head": ((GD_ENTRY, 42, 7), None),
+    # a capture has no binding span, so no binding line; with H2 its type, and the local's call its type
+    "let-proc-capture": ((GD_ENTRY, 41, 42), ((41, 42, 41, 43), _types("n: Int"))),
+    "let-proc-call-head": ((GD_ENTRY, 42, 7), ((42, 7, 42, 10), _types("(add …): Int"))),
     "builtin-type": ((GD_ENTRY, 11, 39), None),
-    "binding-name-itself": ((GD_ENTRY, 29, 18), None),
 }
 
 WIDE_LINES = "\n".join(("(defrecord Wide", *(f"  (f{index:02} String)" for index in range(1, 11)), "… (+4 lines)"))
@@ -411,3 +430,118 @@ def test_hover_after_definition_reuses_the_index_of_the_same_snapshot(
     assert server.hover(types.HoverParams(text_document=document, position=position)) is not None
     assert server.hover(types.HoverParams(text_document=document, position=position)) is not None
     assert builds.count == 1
+
+
+# H2: expression types recorded during typecheck.
+
+
+TYPE_CASES = {
+    "parameter-use": (
+        (GD_ENTRY, 26, 59),
+        ((26, 59, 26, 63), _typed(("task: String",), _hover(
+            "**binding** `task` · `lsp_gd/entry.orc:26`", ("lisp", "(defworkflow run ((task String)) -> Plan")))),
+    ),
+    "dotted-access-and-its-root": (
+        (GD_ENTRY, 12, 18),
+        ((12, 18, 12, 28), _typed(("plan.steps: List[Note]", "plan: Plan"), _hover(
+            "**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String")))),
+    ),
+    "form-head": ((GD_ENTRY, 13, 19), ((13, 19, 13, 30), _types("(list/length …): Int"))),
+    "form-head-of-a-body": ((GD_ENTRY, 15, 9), ((15, 9, 15, 16), _types("(or-else …): String"))),
+    "let-binder": (
+        (GD_ENTRY, 12, 12),
+        ((12, 12, 12, 17), _typed(("notes: List[Note]",), _hover(
+            "**binding** `notes` · `lsp_gd/entry.orc:13`", ("lisp", "(let* ((notes plan.steps)")))),
+    ),
+    "parameter-binder": (
+        (GD_ENTRY, 11, 24),
+        ((11, 24, 11, 28), _typed(("plan: Plan",), _hover(
+            "**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String")))),
+    ),
+    "map-binder": (
+        (GD_ENTRY, 14, 32),
+        ((14, 32, 14, 36), _typed(("note: lsp_gd/types::Note",), _hover(
+            "**binding** `note` · `lsp_gd/entry.orc:15`",
+            ("lisp", "(let* ((notes (list/map ((note notes)) (describe note))))")))),
+    ),
+    "loop-binder": (
+        (GD_ENTRY, 29, 18),
+        ((29, 18, 29, 22), _typed(("step: Int",), _hover(
+            "**binding** `step` · `lsp_gd/entry.orc:30`", ("lisp", "(loop/recur ((step 0)) :max 6 :on-exhausted 99")))),
+    ),
+    "provider-extern": (
+        (GD_ENTRY, 26, 21),
+        ((26, 21, 26, 37), _typed(("providers.review: Provider",), "**provider** `providers.review`\n\n```text\nclaude\n```")),
+    ),
+    "binder-with-no-use": ((GD_ENTRY, 13, 12), None),
+    "builtin-type-still-nothing": ((GD_ENTRY, 11, 39), None),
+    # a loop-state record's name is generated: `state` gets no type, its field does
+    "generated-type-not-shown": (
+        (GD_ENTRY, 38, 25),
+        ((38, 25, 38, 32), _typed(("state.i: Int",), _hover(
+            "**binding** `state` · `lsp_gd/entry.orc:39`",
+            ("lisp", "(fn (state) (if (> state.i 1) (done state.i) (continue (loop-state :like state :i (+ state.i 1)))))))")))),
+    ),
+}
+
+GENERIC_CASES = {
+    "generic-body-shows-its-type-parameter": (
+        ("lsp_prompt_tokens/lib.orc", 15, 5),
+        ((15, 5, 15, 10), _typed(("(relay …): T",), _hover(
+            "**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`", ("text", RELAY)))),
+    ),
+    "call-site-shows-the-callers-type": (
+        (ENTRY, 31, 21),
+        ((31, 21, 31, 26), _typed(("(relay …): lsp_prompt_tokens/lib::Note",), _hover(
+            "**procedure** `lsp_prompt_tokens/lib::relay` · `lsp_prompt_tokens/lib.orc:12`",
+            ("text", f"{RELAY}\n{NOTE_CALL}")))),
+    ),
+    "name-inside-a-macro-expansion": ((ENTRY, 39, 71), None),
+    "macro-head": ((ENTRY, 39, 64), None),
+}
+
+
+@pytest.mark.parametrize("case", TYPE_CASES)
+def test_hover_shows_expression_types(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = TYPE_CASES[case]
+    assert _answer(coverage_server.hover(*cursor)) == expected
+
+
+@pytest.mark.parametrize("case", GENERIC_CASES)
+def test_hover_types_generic_bodies_and_call_sites_apart(prompt_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = GENERIC_CASES[case]
+    assert _answer(prompt_server.hover(*cursor)) == expected
+
+
+def test_typed_bodies_carry_expression_types_outside_their_identity(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    shutil.copytree(COVERAGE_ROOT, root)
+    result = compile_stage3_entrypoint(
+        root / GD_ENTRY, source_roots=(root,), provider_externs={"providers.review": "claude"},
+        prompt_externs={}, command_boundaries={}, validate_shared=False, workspace_root=root,
+    )
+    [run] = [workflow for workflow in result.compiled_results_by_name["lsp_gd/entry"].typed_workflows
+             if workflow.definition.name == "lsp_gd/entry::run"]
+    body = run.typed_body
+    rows = {(type(node).__name__, getattr(node, "name", None), node.span.start.line, node.span.start.column,
+             render_type_ref(type_ref)) for node, type_ref, _mark in body.expression_types}
+    assert ("NameExpr", "task", 27, 60, "String") in rows
+    bare = replace(body, expression_types=())
+    assert (bare, repr(bare), _json_data(bare), _semantic_identity(bare)) == (
+        body, repr(body), _json_data(body), _semantic_identity(body))
+
+
+def _row(type_name: str, mark: int) -> tuple[object, object, int]:
+    span = SourceSpan(SourcePosition("m.orc", 1, 11, 10), SourcePosition("m.orc", 1, 12, 11))
+    return NameExpr(name="a", span=span, form_path=()), PrimitiveTypeRef(name=type_name), mark
+
+
+def test_a_name_typed_twice_with_two_results_or_by_two_owners_has_no_type() -> None:
+    from orchestrator.lsp.navigation import _type_lines_by_span
+
+    first, second = _row("Int", 0), _row("String", 1)
+    identifier = SyntaxIdentifier("a", "a", first[0].span, "m.orc", (), ())
+    syntax = {first[0].span: identifier}
+    assert _type_lines_by_span(((first, second),), syntax) == {}
+    assert _type_lines_by_span(((first,), (second,)), syntax) == {}
+    assert _type_lines_by_span(((first,), (first,)), syntax) == {first[0].span: ("a: Int",)}

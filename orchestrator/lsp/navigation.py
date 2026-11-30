@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import textwrap
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,8 +30,10 @@ from orchestrator.workflow_lisp.expressions import (
     ProcRefLiteralExpr,
     ProviderResultExpr,
     RequestInputExpr,
+    FieldAccessExpr,
 )
 from orchestrator.workflow_lisp.result_guidance import ReturnSpec
+from orchestrator.workflow_lisp.loops import LoopControlTypeRef
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
     ProcedureDef,
@@ -65,6 +67,7 @@ from orchestrator.workflow_lisp.type_env import (
 from orchestrator.workflow_lisp.workflows import (
     AuthoredDirectCall,
     PromptExtern,
+    ProviderExtern,
     WorkflowSignature,
 )
 
@@ -133,9 +136,9 @@ class PromptToken:
 class HoverTarget:
     """What hover says about one definition span (language-server design, "Hover").
 
-    `kind` is `procedure`, `workflow`, `prompt`, `module`, `record`, `union`, `enum` or `path`;
-    `text` is a callable's compiler-rendered signature and effects, or a prompt's decoded template,
-    whose span `template_span` ends the prompt's header.
+    `kind` is `procedure`, `workflow`, `prompt`, `module`, `record`, `union`, `enum`, `path`, `binding`,
+    `provider` or `prompt file`; `text` is a callable's compiler-rendered signature and effects, a prompt's
+    decoded template (whose span `template_span` ends the prompt's header) or what an extern is bound to.
     """
 
     kind: str
@@ -148,8 +151,10 @@ class HoverTarget:
 class NavigationIndex:
     """Immutable compiler-derived navigation views for one build result.
 
-    `hover_targets` maps a definition span to what hover says about it; `call_results` maps a
-    specialization's generated name to the result and effects line of the calls naming it.
+    `hover_targets` maps a definition span (an extern name: its token) to what hover says about it;
+    `call_results` maps a specialization's generated name to the result and effects line of the calls
+    naming it; `expression_types` maps an original identifier to its `name: Type` lines (a form head:
+    its form's too; a binding name: its uses' type).
     """
 
     definition_links: tuple[DefinitionLink, ...]
@@ -161,6 +166,7 @@ class NavigationIndex:
     prompt_tokens_by_path: tuple[tuple[Path, tuple[PromptToken, ...]], ...] = ()
     hover_targets: tuple[tuple[SourceSpan, HoverTarget], ...] = ()
     call_results: tuple[tuple[str, str], ...] = ()
+    expression_types: tuple[tuple[SourceSpan, tuple[str, ...]], ...] = ()
 
 
 def project_form_completion_rows(
@@ -436,8 +442,8 @@ def build_navigation_index(
         symbols_by_path=normalized_symbols,
         completions_by_path=normalized_completions,
         prompt_tokens_by_path=prompt_tokens,
-        hover_targets=_hover_targets(compile_result, definition_spans, normalized_completions),
         call_results=_call_results(typed_procedures),
+        **_typed_hover_views(compile_result, definition_spans, normalized_completions, tuple(definition_links.values())),
     )
 
 
@@ -454,17 +460,132 @@ def _call_results(typed_procedures: Mapping[str, TypedProcedureDef]) -> tuple[tu
 _TYPE_DEFINITION_KINDS = {RecordDef: "record", UnionDef: "union", EnumDef: "enum", PathDef: "path"}
 
 
-def _hover_targets(
+def _typed_hover_views(
     compile_result: LinkedStage3CompileResult,
     definition_spans: Mapping[tuple[str, str], SourceSpan],
     completions: tuple[tuple[Path, tuple[NavigationCompletion, ...]], ...],
-) -> tuple[tuple[SourceSpan, HoverTarget], ...]:
-    """Each authored callable, prompt, module and type definition, by its span; a span with two targets gets none."""
+    links: tuple[DefinitionLink, ...],
+) -> dict[str, tuple]:
+    """`hover_targets` and `expression_types` of the index; types come from the rows of authored owners only.
 
+    A target is keyed by its definition span, an extern name by its token; a span with two targets gets none.
+    """
+
+    syntax = _original_syntax_by_span(compile_result)
+    tables, externs = [], []
+    for compiled in compile_result.compiled_results_by_name.values():
+        bindings = compiled.extern_environment.bindings_by_name
+        for owner in _authored_owners(compiled):
+            tables.append(owner.typed_body.expression_types)
+            externs.extend(_extern_targets(owner.typed_body.expression_types, bindings, syntax))
     found: dict[SourceSpan, set[HoverTarget]] = {}
-    for span, target in (*_callable_targets(definition_spans, completions), *_declared_targets(compile_result)):
+    for span, target in (*_callable_targets(definition_spans, completions), *_declared_targets(compile_result), *externs):
         found.setdefault(span, set()).add(target)
-    return tuple((span, targets.pop()) for span, targets in found.items() if len(targets) == 1)
+    lines = _type_lines_by_span(tables, syntax)
+    return {
+        "hover_targets": tuple((span, targets.pop()) for span, targets in found.items() if len(targets) == 1),
+        "expression_types": tuple({**_binder_type_lines(links, lines), **_by_token(lines, syntax)}.items()),
+    }
+
+
+def _type_lines_by_span(
+    tables: Iterable[tuple[tuple[object, object, int], ...]],
+    syntax: Mapping[SourceSpan, object],
+) -> dict[SourceSpan, tuple[str, ...]]:
+    """The `name: Type` lines of each original identifier or list span (design, "Expression types", rules 2 and 3).
+
+    Each table is one authored owner's rows; a span whose tables give different lines gets none.
+    """
+
+    found: dict[SourceSpan, set[tuple[str, ...]]] = {}
+    for rows in tables:
+        by_span: dict[SourceSpan, list[tuple[int, object, object, int]]] = {}
+        for index, (node, type_ref, mark) in enumerate(rows):
+            if node.span in syntax and not isinstance(type_ref, LoopControlTypeRef):  # `done`, `continue`: no type
+                by_span.setdefault(node.span, []).append((index, node, type_ref, mark))
+        for span, at_span in by_span.items():
+            found.setdefault(span, set()).add(_span_type_lines(at_span, syntax[span]))
+    return {span: lines.pop() for span, lines in found.items() if len(lines) == 1 and () not in lines}
+
+
+def _span_type_lines(rows: list[tuple[int, object, object, int]], item: object) -> tuple[str, ...]:
+    """The row holding every other row at one span, under its label; then each name typed there, under that name."""
+
+    *inner, (_, node, type_ref, mark) = rows
+    label = _type_label(node, item) if all(mark <= index for index, *_ in inner) else None
+    lines = {} if label is None else {label: render_type_ref(type_ref)}
+    names: dict[str, set[str]] = {}
+    for _, row_node, row_type, _ in rows:
+        if type(row_node) is NameExpr and _type_label(row_node, item) is not None:
+            names.setdefault(row_node.name, set()).add(render_type_ref(row_type))
+    lines.update((name, types.pop()) for name, types in names.items() if len(types) == 1 and name not in lines)
+    return tuple(f"{name}: {rendered}" for name, rendered in lines.items() if "%" not in rendered)  # no generated type
+
+
+def _type_label(node: object, item: object) -> str | None:
+    """`(head …)` for a list; for an identifier, the name a name or field-access node carries, if the token spells it.
+
+    A name node at a list's span is one the compiler made for the form (a lowered call's argument): it gets no label.
+    """
+
+    if type(item) is SyntaxList:
+        head = _identifier_at(item, 0)
+        named = type(node) in (NameExpr, FieldAccessExpr)
+        return None if head is None or named else f"({head.display_name} …)"
+    if type(node) is NameExpr:
+        name = node.name
+    elif type(node) is FieldAccessExpr:
+        name = ".".join((node.base.name, *node.fields))
+    else:
+        return None
+    token = item.resolved_name
+    return name if token == name or token.startswith(f"{name}.") else None
+
+
+def _by_token(
+    lines: Mapping[SourceSpan, tuple[str, ...]],
+    syntax: Mapping[SourceSpan, object],
+) -> dict[SourceSpan, tuple[str, ...]]:
+    """The lines of each identifier, then of the list it heads, keyed by the identifier's span."""
+
+    by_token = {span: rows for span, rows in lines.items() if type(syntax[span]) is SyntaxIdentifier}
+    for span, rows in lines.items():
+        head = _identifier_at(syntax[span], 0)
+        if head is not None:
+            by_token[head.span] = (*by_token.get(head.span, ()), *rows)
+    return by_token
+
+
+def _binder_type_lines(
+    links: tuple[DefinitionLink, ...],
+    lines: Mapping[SourceSpan, tuple[str, ...]],
+) -> dict[SourceSpan, tuple[str, ...]]:
+    """A binding name's type: the type of its name at every use, when every use has the same one."""
+
+    uses: dict[SourceSpan, set[str | None]] = {}
+    for link in links:
+        if link.reference_kind == "local-name":
+            prefix = f"{link.canonical_target}: "
+            line = next((row for row in lines.get(link.reference_span, ()) if row.startswith(prefix)), None)
+            uses.setdefault(link.definition_span, set()).add(line)
+    return {span: (found.pop(),) for span, found in uses.items() if len(found) == 1 and None not in found}
+
+
+def _extern_targets(
+    rows: tuple[tuple[object, object, int], ...],
+    bindings: Mapping[str, object],
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[tuple[SourceSpan, HoverTarget]]:
+    """A provider or prompt extern named in an authored body: what it is bound to, keyed by its token."""
+
+    for node, _type_ref, _mark in rows:
+        binding = bindings.get(node.name) if type(node) is NameExpr else None
+        if type(syntax.get(node.span)) is not SyntaxIdentifier or binding is None:
+            continue
+        if isinstance(binding, ProviderExtern):
+            yield node.span, HoverTarget("provider", node.name, binding.provider_id)
+        elif isinstance(binding, PromptExtern):
+            yield node.span, HoverTarget("prompt file", node.name, f"{binding.source_kind}: {binding.path}")
 
 
 def _callable_targets(
@@ -520,17 +641,23 @@ def hover_at_lsp_position(
         return Path(span.start.path).resolve(strict=False) == path and lsp_position_in_source_span(
             span, line=line, character=character, accepted_text=text)
 
-    subject = _link_subject(index, at) or _own_name_subject(index, path, at)
+    types = dict(index.expression_types)
+    subject = _link_subject(index, at) or _own_name_subject(index, path, at) or _typed_subject(index, types, at)
     if subject is None:
         return None
     target, call, token, definition = subject
+    type_block = _fence("text", "\n".join(types[token])) if token in types else None
+    if target is None:
+        return type_block, token
     source = accepted_text_by_path.get(Path(definition.start.path).resolve(strict=False))
     if not isinstance(source, str):
         return None
-    return _render_hover(target, definition, call, source.replace("\r\n", "\n").replace("\r", "\n"), roots), token
+    body = _render_hover(target, definition, call, source.replace("\r\n", "\n").replace("\r", "\n"), roots)
+    return body if type_block is None else f"{type_block}\n\n{body}", token
 
 
-_HoverSubject = tuple[HoverTarget, "str | None", SourceSpan, SourceSpan]  # target, call line, token, definition
+# target (None: the token has only types), call line, token, definition
+_HoverSubject = tuple["HoverTarget | None", "str | None", SourceSpan, SourceSpan]
 
 
 def _link_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
@@ -555,9 +682,32 @@ def _own_name_subject(index: NavigationIndex, path: Path, at: Callable[[SourceSp
     return None if target is None else (target, None, symbol.selection_span, symbol.definition_span)
 
 
+def _typed_subject(
+    index: NavigationIndex,
+    types: Mapping[SourceSpan, tuple[str, ...]],
+    at: Callable[[SourceSpan], bool],
+) -> _HoverSubject | None:
+    """A typed token no link starts from: an extern name, a binding name, or a form head."""
+
+    token = next((span for span in types if at(span)), None)
+    if token is None:
+        return None
+    target = dict(index.hover_targets).get(token)
+    binder = next((link for link in index.definition_links
+                   if link.reference_kind == "local-name" and link.definition_span == token), None)
+    if target is None and binder is not None:
+        target = HoverTarget("binding", binder.canonical_target)
+    return target, None, token, token
+
+
+_EXTERN_KINDS = frozenset({"provider", "prompt file"})
+
+
 def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None, source: str, roots: tuple[Path, ...]) -> str:
     """`**kind** name · file:line`, then what is there: authored text as `lisp`, compiler text as `text`."""
 
+    if target.kind in _EXTERN_KINDS:  # bound in the extern files: no source span
+        return f"**{target.kind}** {_code_span(target.name)}\n\n{_fence('text', target.text)}"
     parts = [f"**{target.kind}** {_code_span(target.name)} · "
              f"{_code_span(f'{_display_path(definition, roots)}:{definition.start.line}')}"]
     if target.kind == "prompt" and target.template_span is not None:
