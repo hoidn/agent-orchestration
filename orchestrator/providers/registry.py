@@ -22,12 +22,15 @@ from .types import (
 logger = logging.getLogger(__name__)
 
 # Structured-output flags per CLI, inserted at an index of the plain command: after the subcommand prefix
-# (`claude -p`, `codex exec`), or before the trailing `-p ${PROMPT}` (`agy`, whose `-p` takes the next argument).
+# (`claude -p`, `codex exec`), or before the trailing `-p ${PROMPT}` (`agy`, whose `-p` takes the next argument);
+# then the input flags that keep the CLI's standard input open as a stream of messages (design dashboard_chat I1),
+# appended to the metered command of a template whose prompt travels on standard input. Only Claude has them.
 _TRANSPORTS = {
     "claude": (2, ("--output-format", "stream-json", "--verbose"),
-               ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value),
-    "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value),
-    "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value),
+               ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
+               ("--input-format", "stream-json", "--replay-user-messages")),
+    "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ()),
+    "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value, ()),
 }
 # A call that forks a session named by its id (provider_call_fork_session design D2), by the template's CLI
 # (`command[0]`): the native-store mode its sessions are looked up in. Claude appends `--resume ${SESSION_ID}
@@ -130,7 +133,7 @@ def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, Provid
         transport = _TRANSPORTS.get(template.command[0])
         if transport is None or template.command_metadata_mode is not None:
             continue
-        at, flags, mode = transport
+        at, flags, mode, _input = transport
         if at < 0 and template.command[at:] != ["-p", "${PROMPT}"]:
             raise ValueError(f"template {name!r} must end in `-p ${{PROMPT}}` to take metered flags before it")
         command = [*template.command[:at], *flags, *template.command[at:]]
@@ -138,6 +141,16 @@ def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, Provid
                                              command_metadata_mode=mode)
         metered[f"{name}_plain"] = replace(template, name=f"{name}_plain")
     return metered
+
+
+def open_input_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
+    """The open-input command of each plain built-in whose prompt travels on standard input and whose CLI has input
+    flags (design dashboard_chat I1): its `<name>_metered` twin with the flags appended, keyed by the plain name. Not
+    registered: `ProviderRegistry.plain_call(name, open_input=True)` alone returns it, so template data is unchanged."""
+    return {name: replace(twin, command=[*twin.command, *_TRANSPORTS[twin.command[0]][3]])
+            for name, template in builtins.items()
+            if (twin := builtins.get(f"{name}_metered")) is not None and template.input_mode == InputMode.STDIN
+            and _TRANSPORTS[twin.command[0]][3]}
 
 
 class ProviderRegistry:
@@ -155,6 +168,7 @@ class ProviderRegistry:
         for provider in builtin_providers.values():
             self._raise_if_invalid(provider)
         self._builtin_providers = builtin_providers
+        self._open_input = open_input_templates(builtin_providers)
 
     def _load_builtin_providers(self) -> Dict[str, ProviderTemplate]:
         """
@@ -513,12 +527,19 @@ class ProviderRegistry:
         # Check workflow providers first, then built-in
         return self._providers.get(name) or self._builtin_providers.get(name)
 
-    def plain_call(self, name: str) -> Optional[ProviderTemplate]:
+    def plain_call(self, name: str, open_input: bool = False) -> Optional[ProviderTemplate]:
         """The template a call of `name` without a provider session launches (design M1): a built-in's
         `<name>_metered` twin when it has one, so the call records usage; otherwise what `get` returns. A template
-        registered under a built-in's name is used as registered."""
-        twin = None if name in self._providers else self._builtin_providers.get(f"{name}_metered")
-        return twin or self.get(name)
+        registered under a built-in's name is used as registered. With `open_input`, a built-in that `opens_input`
+        launches its open-input command (design dashboard_chat I1); every other name resolves as without it."""
+        if name in self._providers:
+            return self._providers[name]
+        opened = self._open_input.get(name) if open_input else None
+        return opened or self._builtin_providers.get(f"{name}_metered") or self._builtin_providers.get(name)
+
+    def opens_input(self, name: str) -> bool:
+        """Whether a call of `name` launches with its input kept open under `run --chat` (`plain_call`)."""
+        return name not in self._providers and name in self._open_input
 
     def exists(self, name: str) -> bool:
         """

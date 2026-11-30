@@ -6,6 +6,7 @@ substitution, and error handling.
 """
 
 import ctypes
+import json
 import pytest
 import tempfile
 import time
@@ -504,6 +505,38 @@ class TestProviderExecutor:
     def test_a_template_registered_under_a_builtin_name_is_launched_as_registered(self):
         self.registry.register(ProviderTemplate(name="claude", command=["tool", "${PROMPT}"]))
         assert self._prepared("claude") == (["tool", "p"], None)
+
+    def test_open_input_argv_equals_the_captured_argv_but_for_the_model_effort_and_budget_values(self):
+        """Design dashboard_chat I1: the metered command plus Claude's input flags; CLI options in any order."""
+        captured = json.loads((Path(__file__).parent / "fixtures/providers/claude_stream_input/argv.json")
+                              .read_text())["argv"]
+        budget = captured.index("--max-budget-usd")
+        expected = [{"claude-haiku-5-5": "${model}", "low": "${effort}"}.get(token, token)
+                    for token in captured[:budget] + captured[budget + 2:]]
+        command = self.registry.plain_call("claude_unrestricted_workspace", open_input=True).command
+
+        assert (command[:2], sorted(command)) == (expected[:2], sorted(expected))
+        assert self.registry.opens_input("claude_unrestricted_workspace")
+
+    def test_open_input_every_other_builtin_resolves_as_without_the_argument(self):
+        others = [name for name in self.registry.list_providers() if name != "claude_unrestricted_workspace"]
+        assert [name for name in others
+                if self.registry.plain_call(name, open_input=True) is not self.registry.plain_call(name)
+                or self.registry.opens_input(name)] == []
+
+    def test_open_input_of_a_template_registered_under_the_builtin_name_resolves_as_registered(self):
+        registered = ProviderTemplate(name="claude_unrestricted_workspace", command=["tool"],
+                                      input_mode=InputMode.STDIN)
+        self.registry.register(registered)
+        assert (self.registry.plain_call("claude_unrestricted_workspace", open_input=True),
+                self.registry.opens_input("claude_unrestricted_workspace")) == (registered, False)
+
+    def test_open_input_leaves_template_data_unchanged(self):
+        """No registered or built-in template carries the input flags: template data and digests do not change."""
+        assert [name for name in self.registry.list_providers()
+                if "--input-format" in self.registry.get(name).command] == []
+        assert self.registry.get("claude_unrestricted_workspace").command == [
+            "claude", "-p", "--model", "${model}", "--effort", "${effort}", "--permission-mode", "bypassPermissions"]
 
     def test_at9_stdin_mode_execution(self):
         """AT-9: Provider with stdin mode receives prompt via stdin."""
