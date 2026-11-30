@@ -31,9 +31,11 @@ start)
   if "${T[@]}" has-session -t =service 2>/dev/null; then echo "$NAME is already running"; exit 0; fi
   # The windows get this shell's settings by name; the secrets are read from the file inside each window.
   mapfile -t SETTINGS < <(env | grep -E '^(AGENT_WEBUI|WEBUI)_[A-Z_]+=' | grep -v -E '^(AGENT_WEBUI_TOKEN|WEBUI_SECRET_KEY)=' | sed 's/^/-e\n/')
+  (secrets)  # create the file once here: the two windows start together and would each write their own
   # A window whose command fails stays open, with its output, until Enter.
-  "${T[@]}" new-session -d -s service -n proxy "${SETTINGS[@]}" "$SELF _proxy || read -r -p '[proxy exited; Enter closes] '"
-  "${T[@]}" new-window -d -t =service: -n webui "${SETTINGS[@]}" "$SELF _webui || read -r -p '[webui exited; Enter closes] '"
+  Q=$(printf %q "$SELF")
+  "${T[@]}" new-session -d -s service -n proxy "${SETTINGS[@]}" "$Q _proxy || read -r -p '[proxy exited; Enter closes] '"
+  "${T[@]}" new-window -d -t =service: -n webui "${SETTINGS[@]}" "$Q _webui || read -r -p '[webui exited; Enter closes] '"
   echo "Open WebUI: http://$WEBUI_HOST:$WEBUI_PORT   (first visit: create the admin account)"
   echo "Watch:      tmux -L $NAME attach -t service     Agents: tmux -L $NAME ls"
   ;;

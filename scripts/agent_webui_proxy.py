@@ -68,6 +68,7 @@ def configure(env=os.environ) -> dict:
         state=Path(env.get("AGENT_WEBUI_STATE", Path.home() / ".local/state" / name / "sessions.json")),
         idle=float(env.get("AGENT_WEBUI_IDLE_SEC", "8")), poll=float(env.get("AGENT_WEBUI_POLL_SEC", "0.5")),
         cmd={b: env.get(f"AGENT_WEBUI_{b.split('-')[0].upper()}_CMD", BACKENDS[b].cmd) for b in BACKENDS},
+        homes={var: env.get(var) for var in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")},  # as set for this proxy, or unset
         claude=Path(env.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")),
         codex=Path(env.get("CODEX_HOME", Path.home() / ".codex")),
         agy=Path(env.get("AGENT_WEBUI_AGY_HOME", Path.home() / ".gemini/antigravity-cli")),
@@ -87,7 +88,22 @@ def _jsonl(path: str, pos: int | None) -> tuple[list[dict], int]:
         f.seek(pos or 0)
         data = f.read()
     end = data.rfind(b"\n") + 1
-    return [json.loads(line) for line in data[:end].split(b"\n") if line.strip()], (pos or 0) + end
+    return _rows(data[:end].split(b"\n"), path), (pos or 0) + end
+
+
+def _rows(lines: list, path: object) -> list[dict]:
+    """The JSON objects among `lines`; a line that is not one (a crash mid-write) is reported and skipped,
+    because raising here would stop every later reply of the chat at the same line."""
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line) if line.strip() else None
+        except ValueError:
+            print(f"agent-webui: skipped a line that is not JSON in {path}: {line[:80]!r}", file=sys.stderr, flush=True)
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
 
 
 def claude_read(path: str, pos: int | None) -> Read:
@@ -204,6 +220,11 @@ def agy_read(path: str, pos: int | None) -> Read:
     return out, pos, done
 
 
+def _same(stored: str, sent: str) -> bool:
+    """A TUI may change the whitespace of a pasted message before it stores it."""
+    return stored.split() == sent.split()
+
+
 def _first(pattern: str) -> str | None:
     return next(iter(glob.glob(pattern)), None)
 
@@ -213,9 +234,8 @@ def codex_find(text: str, since: float, known: set[str]) -> str | None:
     history = CFG["codex"] / "history.jsonl"
     if not history.exists():
         return None
-    for line in reversed(history.read_text(encoding="utf-8").splitlines()[-200:]):
-        row = json.loads(line)
-        if row.get("ts", 0) >= since - 5 and row.get("text", "").strip() == text and row.get("session_id") not in known:
+    for row in reversed(_rows(history.read_text(encoding="utf-8").splitlines()[-200:], history)):
+        if row.get("ts", 0) >= since - 5 and _same(row.get("text", ""), text) and row.get("session_id") not in known:
             return row["session_id"]
     return None
 
@@ -233,7 +253,7 @@ def agy_find(text: str, since: float, known: set[str]) -> str | None:
                 db.close()
         except sqlite3.OperationalError:  # another agy session is mid-write on its own database
             continue
-        if row and any(n == 2 and _text(v).strip() == text for n, v in _pb_sub(row[0], 19)):
+        if row and any(n == 2 and _same(_text(v), text) for n, v in _pb_sub(row[0], 19)):
             return Path(path).stem
     return None
 
@@ -282,7 +302,7 @@ class Session:
 
 
 SESSIONS: dict[str, Session] = {}
-_GUARD = threading.Lock()  # SESSIONS and the state file
+_GUARD = threading.RLock()  # SESSIONS, the state file, and the claim of a newly found session id
 
 
 def _tmux(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -331,13 +351,16 @@ def _ensure(key: str, name: str, cwd: str, session: Session) -> None:
         return
     backend = BACKENDS[name]
     resume = bool(session.sid and backend.locate(session.sid))
-    if not resume:
-        session.pos = None
+    if not resume:  # a new conversation; an id whose store is gone is dropped, so the new one can be found
+        session.pos = session.sid = None
         if backend.own_id:
             _remember(key, session, str(uuid.uuid4()))
     argv = backend.argv(shlex.split(CFG["cmd"][name]), session.sid or "", resume, cwd)
-    unset = [arg for var in os.environ if var in STRIP or var.startswith("CLAUDE_CODE_") for arg in ("-u", var)]
-    command = shlex.join(["env", *unset, *argv])
+    unset = [var for var in os.environ if var in STRIP or var.startswith("CLAUDE_CODE_")]
+    # The CLI must write the stores this proxy reads, whatever the tmux server's environment holds.
+    unset += [var for var, home in CFG["homes"].items() if not home]
+    homes = [f"{var}={home}" for var, home in CFG["homes"].items() if home]
+    command = shlex.join(["env", *(arg for var in unset for arg in ("-u", var)), *homes, *argv])
     started = _tmux("new-session", "-d", "-s", key, "-x", "200", "-y", "50", "-c", cwd, command)
     if started.returncode != 0:
         raise RuntimeError(f"tmux could not start {key}: {started.stderr.strip()}")
@@ -356,10 +379,9 @@ def _send(key: str, text: str) -> None:
 def _unread(key: str, backend: Backend, session: Session, text: str, since: float) -> tuple[list[str], bool]:
     """What the store gained since the cursor, and whether the turn ended; finds the store of a new session."""
     if not session.sid:
-        with _GUARD:
-            known = set(_state().values())
-        if sid := backend.find(text, since, known):
-            _remember(key, session, sid)
+        with _GUARD:  # two new chats with one first message must not claim the same session
+            if sid := backend.find(text, since, set(_state().values())):
+                _remember(key, session, sid)
     path = backend.locate(session.sid) if session.sid else None
     if not path:
         return [], False

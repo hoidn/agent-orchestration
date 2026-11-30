@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.agent_session_shims import closed_path
+
 _SPEC = importlib.util.spec_from_file_location("agent_webui_proxy", Path(__file__).parents[1] / "scripts" / "agent_webui_proxy.py")
 assert _SPEC and _SPEC.loader
 proxy = importlib.util.module_from_spec(_SPEC)
@@ -137,11 +139,17 @@ def test_codex_find_matches_a_new_history_row_and_skips_known_sessions(tmp_path,
     monkeypatch.setitem(proxy.CFG, "codex", tmp_path)
     now = time.time()
     _jsonl(tmp_path / "history.jsonl", [
-        {"session_id": "old", "ts": now - 3600, "text": "hello"},
-        {"session_id": "taken", "ts": now, "text": "hello"},
-        {"session_id": "mine", "ts": now, "text": "hello"},
+        {"session_id": "old", "ts": now - 3600, "text": "two\nlines"},
+        {"session_id": "taken", "ts": now, "text": "two\nlines"},
+        {"session_id": "mine", "ts": now, "text": "two\r lines "},
     ])
-    assert proxy.codex_find("hello", now, {"taken"}) == "mine"
+    assert proxy.codex_find("two\nlines", now, {"taken"}) == "mine"
+
+
+def test_a_stored_line_that_is_not_json_is_skipped_and_the_reply_continues(tmp_path):
+    path = tmp_path / "s.jsonl"
+    path.write_text('{"type": "assis\n{"type": "assistant", "message": {"content": [{"type": "text", "text": "after"}]}}\n')
+    assert proxy.claude_read(str(path), None)[0] == ["after"]
 
 
 def test_last_user_text_joins_text_parts_and_drops_control_characters():
@@ -158,7 +166,7 @@ def served(tmp_path, monkeypatch):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     socket = f"awp-test-{uuid.uuid4().hex[:8]}"
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))  # inherited by the tmux server, so by the stand-in
+    monkeypatch.setenv("PATH", closed_path())  # the tmux server, and so the stand-in, can reach no provider CLI
     proxy.SESSIONS.clear()
     proxy.configure({
         "AGENT_WEBUI_NAME": socket, "AGENT_WEBUI_TOKEN": "secret", "AGENT_WEBUI_WORKSPACES": str(workspace),
