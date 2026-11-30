@@ -142,8 +142,9 @@ inferred from the provider's name, from `interactive_session_support` or from th
   executor's own template lookup, before `started`: a template without it is refused
   `provider_two_turn_unsupported`, naming the template. No memo row, no launch, no fallback to one
   turn. OMP templates, plain `claude*` and `gemini` are refused.
-- Built-ins that pass today: `claude_unrestricted_workspace`, `agy`, `codex`, `codex_gpt55` and
-  their `_metered` twins.
+- Built-ins that pass today: `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
+  `codex_gpt55_unrestricted_workspace`, `agy`, `codex`, `codex_gpt55` and their `_metered` and
+  `_plain` twins (a twin keeps its template's session commands).
 - `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace` gain `session_support`
   built from their own flags: fresh `codex exec --json --dangerously-bypass-approvals-and-sandbox
   --skip-git-repo-check --model ${model} --config model_reasoning_effort=${reasoning_effort}`;
@@ -156,7 +157,7 @@ inferred from the provider's name, from `interactive_session_support` or from th
 - A workflow template declares the capability with `session_support` in its definition, as for
   agent turns.
 - The launches use the session commands, which print each CLI's stream, so a two-turn call is
-  metered on a plain template too (D6).
+  metered on a `<name>_plain` binding too (D6).
 
 ### D3. The launch sequence, inside one attempt
 

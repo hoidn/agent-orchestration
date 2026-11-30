@@ -9,6 +9,8 @@
 > ([observability](../../../specs/observability.md#report-usage)). Not taken from the proposal
 > below: the stderr `tokens used` fallback, per-step statistics, matching calls to the CLIs'
 > session stores, and fields in run state (usage is a view beside each attempt, not memo authority).
+> Since 2026-11-30 metering is the default: a built-in `claude*`, `codex*` or `agy` name records
+> usage and `<name>_plain` is the unmetered call ([providers](../../../specs/providers.md#metered-templates-and-usage)).
 > The notices below are history.
 
 > **2026-11-11 disposition:** moved to [Phase 2](../../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#phase-2-qualification-metering-and-stable-names) of the
