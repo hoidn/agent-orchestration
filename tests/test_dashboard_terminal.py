@@ -304,7 +304,8 @@ def test_wrapper_refuses_a_phased_row(tmp_path, tmux_stand_in):
 
 
 @pytest.mark.parametrize("change", ["missing", "symlink-outside"])
-def test_wrapper_refuses_a_launch_directory_outside_the_workspace(ended, tmux_stand_in, tmp_path, change):
+def test_wrapper_refuses_a_launch_directory_missing_or_reached_through_a_symlink(ended, tmux_stand_in, tmp_path,
+                                                                                  change):
     kit, run_root = ended
     directory = kit.ws / "reviews" / "item0"
     aside = directory.with_name("item0-aside")
@@ -1142,6 +1143,8 @@ def _terminal_facts(body: str) -> dict:
     return {"links": [(html.unescape(href), attributes) for href, attributes in LINK.findall(group)],
             "sessions": re.findall(r'data-session="([^"]*)"', group),
             "stopped": 'data-terminal="stopped"' in group,
+            "unavailable": 'data-terminal="unavailable"' in group,
+            "login": re.findall(r'<p class="login" data-user="([^"]*)"', group),
             "link_first": group.find("<a ") < group.find("<pre>") if "<a " in group else None}
 
 
@@ -1311,3 +1314,84 @@ def test_ttyd_end_to_end_the_link_starts_the_session_and_the_dashboard_s_end_lea
         connection.close()
     assert (status, launch["argv"][0], len(clients), ended_all,
             _tmux(tmux_env, "has-session", "-t", f"={session}").returncode) == (101, "--resume", 1, True, 0)
+
+
+# A call launched in a `:workspace` outside the run's workspace root (design X5): the link runs the displayed command
+# in exactly the directory the tab displays; a recorded directory reached through a symlink gets no link.
+
+@pytest.fixture(scope="module")
+def outside(tmp_path_factory):
+    """A metered kit run of two Claude items whose `:workspace` is an absolute directory outside the workspace root:
+    `elsewhere`, a real directory, and `linked`, a symlink to the real directory `linked-target`. Both replay the
+    captured stream, so both rows end with the reason `call_ended`."""
+    root = tmp_path_factory.mktemp("outside")
+    kit = build_kit(root, ("claude", "claude"), metered=True)
+    real, target = root / "elsewhere", root / "linked-target"
+    for directory in (real, target):
+        directory.mkdir()
+    (root / "linked").symlink_to(target)
+    inputs = json.loads((kit.ws / "inputs.json").read_text())
+    inputs["items"][0]["dir"], inputs["items"][1]["dir"] = str(real), str(root / "linked")
+    (kit.ws / "inputs.json").write_text(json.dumps(inputs))
+    kit.plan({"elsewhere": "replay", "linked-target": "replay", "serial": "lines"})
+    for name in ("elsewhere", "linked-target"):
+        kit.stream(name, CLAUDE_STREAM.encode())
+    for name in ("elsewhere", "linked-target", "serial"):
+        kit.release(name)
+    run = start_cli(kit, *RUN)
+    try:
+        _out, err = run.communicate(timeout=120)
+        assert run.returncode == 0, err
+    finally:
+        kill_call_processes(kit)
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    return kit, run_root, real, root / "linked"
+
+
+def _outside_row(run_root: Path, index: int) -> str:
+    from orchestrator.workflow.evaluated.attempts import map_item
+    return next(identity for identity in load_evaluated_view(run_root)["steps"]
+                if map_item(identity) is not None and str(map_item(identity)[2]) == str(index))
+
+
+def test_outside_tab_links_a_call_launched_outside_the_workspace_root(outside):
+    kit, run_root, real, _linked = outside
+    identity = _outside_row(run_root, 0)
+    body = _chat_page(kit.ws, run_root, identity, _running())
+    facts = _terminal_facts(body)
+    assert ([href for href, _ in facts["links"]], facts["unavailable"], chat(body)["commands"][0][:2]) == (
+        [terminal.link(4321, PATH, "w0", run_root.name, identity)], False, ["cd", str(real)])
+
+
+def test_outside_wrapper_starts_the_command_in_the_displayed_directory_outside_the_workspace(outside, tmux_stand_in):
+    kit, run_root, real, _linked = outside
+    identity = _outside_row(run_root, 0)
+    process = _spawn([kit.ws], _request(run_root, identity), tmux_stand_in, cwd=kit.ws)
+    process.wait_for(CLAUDE_ID.encode())
+    process.write(b"y\r")
+    status = process.finish()
+    (call,) = [call for call in _calls(tmux_stand_in[1]) if "new-session" in call["argv"]]
+    assert (status, call["cwd"], call["argv"][-4:]) == (0, str(real), ["claude", "--resume", CLAUDE_ID, "--fork-session"])
+
+
+def test_outside_tab_of_a_launch_directory_reached_through_a_symlink_has_no_link_and_keeps_the_command(outside):
+    kit, run_root, _real, linked = outside
+    identity = _outside_row(run_root, 1)
+    body = _chat_page(kit.ws, run_root, identity, _running())
+    facts = _terminal_facts(body)
+    assert (facts["links"], facts["login"], facts["unavailable"], chat(body)["commands"][0][:2],
+            chat(body)["reasons"]) == ([], [], True, ["cd", str(linked)], ["call_ended"])
+
+
+def test_outside_wrapper_refuses_a_launch_directory_reached_through_a_symlink(outside, tmux_stand_in):
+    kit, run_root, _real, _linked = outside
+    process = _spawn([kit.ws], _request(run_root, _outside_row(run_root, 1)), tmux_stand_in, cwd=kit.ws)
+    assert (*_refusal(process), _calls(tmux_stand_in[1])) == (2, [b"launch_directory"], [])
+
+
+def test_tab_login_line_names_the_user_with_the_link_and_is_absent_without_a_terminal(ended):
+    kit, run_root = ended
+    identity = _names(run_root)["item0"]
+    with_terminal = _terminal_facts(_chat_page(kit.ws, run_root, identity, _running()))
+    without = _chat_page(kit.ws, run_root, identity, None)
+    assert (with_terminal["login"], 'class="login"' in without) == ([terminal.USER], False)

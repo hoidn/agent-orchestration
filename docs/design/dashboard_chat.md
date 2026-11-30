@@ -615,8 +615,16 @@ shell (*observed*).
 - The rules of level 1 hold because the code is the same: the session id only in its CLI's
   shape, no permission-bypass flag.
 - Two rules are added because the command is now executed, not read:
-  - the launch directory must resolve inside the workspace root, and the wrapper enters it
-    itself: tmux starts a session in a missing directory without an error (*observed*). After
+  - the link runs the displayed command in exactly the directory the tab displays: the call's
+    recorded launch directory, accepted only when it is an absolute path that resolves to itself
+    (no component is a symlink) and is a directory, and the wrapper enters it itself: tmux starts
+    a session in a missing directory without an error (*observed*). The directory need not lie in
+    the workspace root. An earlier form required that, and refused a legitimate row: the runtime
+    launches a call in the `:workspace` its program chooses (a `list/map-effect ... :workspace
+    dir` item may name a directory outside the run's workspace), and the record of that
+    directory comes from the run's own journal, so containment added nothing: an agent that can
+    rewrite the journal already acts as the operator. The Chat tab applies the same check and
+    offers no link where the wrapper would refuse (X10). After
     entering it, the wrapper refuses unless the directory it is in is the one it checked, so a
     directory swapped for a symlink while the question waits is refused (*tested*). It resolves
     `tmux` to an absolute path before it enters the directory, so a `tmux` planted there is not
@@ -731,9 +739,11 @@ group shows, in order:
 
 1. the link, a plain anchor with `target="_blank"` and `rel="noopener noreferrer"`: no script,
    no form and no frame, and the content policy does not change;
-2. one line: the row's session name; closing the tab or Ctrl-b d keeps the session; quitting the
+2. one line: the terminal asks for a login, the user `orc`, with the password the dashboard
+   printed once where it was started; the password is never on the page;
+3. one line: the row's session name; closing the tab or Ctrl-b d keeps the session; quitting the
    CLI ends it; the link then asks before it starts again;
-3. the command text of level 1, unchanged, and under it `agy`'s note that it appends to the
+4. the command text of level 1, unchanged, and under it `agy`'s note that it appends to the
    call's own conversation, which now applies to the link as well.
 
 Where the link shows, the ended row's state line no longer speaks only of "your own terminal".
@@ -745,6 +755,7 @@ Otherwise:
 | `ttyd` has ended since startup | No link; one line that the terminal has stopped and the dashboard must be restarted |
 | The row has no continue command (an agent turn, a live call, a phased row, `no_session_id`) | No link; what level 1 shows |
 | The run directory's name does not match X4's pattern | No link; the command text stays |
+| The call's launch directory is missing, is not a directory, or is reached through a symlink (X5) | No link; one line that the terminal is unavailable for that reason; the command text stays below it |
 
 **X11 is withdrawn.** It was a read-only link to a live phased call's pane
 ([Not Chosen](#not-chosen)).
@@ -760,7 +771,7 @@ not what that person can do.
 | A page of another site, open in the owner's browser | Nothing: it cannot name the terminal | It does not know the path of X3, so whatever it makes the browser request answers 404 with the cached password and 401 without it, and starts no wrapper. It can therefore not navigate to the terminal, frame it or flood it with connections. It cannot read the path: the dashboard's pages are closed to another site, and the path is in no `Referer`. Behind the path stand the run directory's name, whose suffix is random, and for the websocket `-O` |
 | A DNS-rebinding page, whose host name resolves to 127.0.0.1 | Nothing | It knows neither the path nor the password. `ttyd` checks no `Host` (*observed*), so these two are the guard, not `-O` |
 | Another account on the machine | **Read the password and the path in the process list and use the terminal as the owner** | Not prevented, and accepted with the printed warning (X3) |
-| The run's own agent | Write the files the wrapper reads. One confined to the workspace can also write project configuration in the launch directory, which the CLI runs on the host after the operator confirms | Level 1 shares both: a session id of another shape gives no command, and the level 1 command enters the same directory. An agent that is not confined already acts as the operator |
+| The run's own agent | Write the files the wrapper reads, the journal that records a call's launch directory among them. One confined to the workspace can also write project configuration in the launch directory, which the CLI runs on the host after the operator confirms | Level 1 shares both: a session id of another shape gives no command, and the level 1 command enters the same directory. The launch directory is the one the runtime recorded, wherever the program's `:workspace` put it; the wrapper enters it only when it resolves to itself, and shows it in its question before anything starts. An agent that can rewrite the journal, or is not confined, already acts as the operator |
 
 ### `ttyd` And tmux, As Probed
 

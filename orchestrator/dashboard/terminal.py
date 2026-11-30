@@ -264,7 +264,7 @@ def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str]:
     if reason != "call_ended":
         raise Refused(reason or "call_live")
     (command,) = commands
-    directory = _launch_directory(row.workspace_root, command.cwd)
+    directory = _launch_directory(command.cwd)
     return command, directory, session_name(row.workspace_root, run_dir, step.ref, command.argv)
 
 
@@ -283,15 +283,25 @@ def _detail(roots: str, workspace_id: str, run_dir: str):
     raise Refused("unknown_run")
 
 
-def _launch_directory(workspace_root: Path, cwd: Path) -> Path:
-    """X5: the launch directory, resolved, when it is a directory inside the (resolved) workspace root."""
+def launch_directory(cwd: Path) -> Optional[Path]:
+    """X5: the call's recorded launch directory when it is an absolute path that resolves to itself (no component is
+    a symlink) and is a directory; else None. The Chat tab offers a link and the wrapper starts a session only for
+    such a directory, wherever the call's `:workspace` put it."""
+    path = Path(cwd)
+    if not path.is_absolute():
+        return None
     try:
-        resolved = Path(cwd).resolve(strict=True)
-    except OSError:
-        raise Refused("launch_directory") from None
-    if not resolved.is_dir() or not resolved.is_relative_to(workspace_root):
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return resolved if resolved == Path(os.path.abspath(path)) and resolved.is_dir() else None
+
+
+def _launch_directory(cwd: Path) -> Path:
+    directory = launch_directory(cwd)
+    if directory is None:
         raise Refused("launch_directory")
-    return resolved
+    return directory
 
 
 def _tmux() -> str:
