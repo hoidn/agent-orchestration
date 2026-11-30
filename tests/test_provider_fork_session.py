@@ -198,6 +198,11 @@ def first_code(done: subprocess.CompletedProcess[str]) -> str:
     return next(line[1:].split("]", 1)[0] for line in done.stderr.splitlines() if line.startswith("["))
 
 
+def plan_refusal(done: subprocess.CompletedProcess[str]) -> str:
+    """The code of an edited program's refused plan (`no plan can be accepted: [code] ...`)."""
+    return done.stderr.split("no plan can be accepted: [", 1)[1].split("]", 1)[0]
+
+
 def build(root: Path, source: str, template: str = "claude_metered"):
     workspace(root, source, template)
     return build_closed_program_bundle(FrontendBuildRequest(source_path=root / "main.orc", source_roots=(root,),
@@ -231,12 +236,12 @@ def test_program_without_the_operands_keeps_its_digest(tmp_path):
 
 
 PHASED = HEAD + '''  (defworkflow run ((session String)) -> Result
-    (provider-result providers.review :prompt (work :task "t") :delivery :phased :timeout-sec 60 OPERAND))'''
+    (provider-result providers.review :prompt (work :task "t") :delivery :phased :timeout-sec 60 OPERAND)))'''
 AGENT_TURN = HEAD + '''  (defworkflow run ((session String)) -> Result
-    (let* ((a (agent providers.review))) (provider-result a :prompt (work :task "t") OPERAND)))'''
+    (let* ((a (agent providers.review))) (provider-result a :prompt (work :task "t") OPERAND))))'''
 PARALLEL = HEAD + '''  WORKER
   (defworkflow run ((session String)) -> List[Result]
-    (list/map-effect ((item (list "a" "b"))) :max 2 :parallel 2 :workspace (string/concat item "/w") BODY))'''
+    (list/map-effect ((item (list "a" "b"))) :max 2 :parallel 2 :workspace (string/concat item "/w") BODY)))'''
 DIRECT_BODY = '(provider-result providers.review :prompt prompts.base :inputs (item) OPERAND :returns Result)'
 HELPER = ('(defproc helper ((item String) (session String)) -> Result '
           '(provider-result providers.review :prompt prompts.base :inputs (item) OPERAND :returns Result))')
@@ -401,8 +406,8 @@ def test_agy_stream_naming_another_conversation_fails_the_call(tmp_path):
 
 # ---- 8: an append never repeats ------------------------------------------------------------------------------------
 
-def _refused_resume(root: Path, *flags: str) -> subprocess.CompletedProcess[str]:
-    return cli(root, "resume", run_root(root).name, *flags)
+def _refused_resume(root: Path, *flags: str, **standin) -> subprocess.CompletedProcess[str]:
+    return cli(root, "resume", run_root(root).name, *flags, **standin)
 
 
 @pytest.mark.parametrize("mode", ["fail", "no-result"])
@@ -412,7 +417,7 @@ def test_failed_append_is_not_resumed(tmp_path, mode):
     assert run(root, AGY_ID, mode=mode).returncode == 1
     resumed = _refused_resume(root)
     assert (resumed.returncode, first_code(resumed), appends(root), len(requests(root))) == (
-        1, "lexical_restore_pending_effect_unsafe", 1, 1), resumed.stderr
+        2, "lexical_restore_pending_effect_unsafe", 1, 1), resumed.stderr
 
 
 def test_append_killed_before_its_commit_is_not_resumed(tmp_path):
@@ -468,7 +473,7 @@ def test_edited_program_plan_is_refused(tmp_path, edit):
         source = replace_exact(source, old, new)
     (root / "main.orc").write_text(source)
     resumed = _refused_resume(root, "--accept-changes")
-    assert (resumed.returncode, first_code(resumed), appends(root)) == (
+    assert (resumed.returncode, plan_refusal(resumed), appends(root)) == (
         2, "lexical_restore_pending_effect_unsafe", 1), resumed.stderr
 
 

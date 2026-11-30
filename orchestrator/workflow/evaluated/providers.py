@@ -25,7 +25,8 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.usage import usage_from_stdout
-from orchestrator.providers.types import ProviderParams, ProviderSessionMetadataMode
+from orchestrator.providers.types import (ProviderParams, ProviderSessionMetadataMode, ProviderSessionMode,
+                                          ProviderSessionRequest)
 from orchestrator.contracts.output_contract import (
     ContractViolation, OutputContractError, validate_expected_outputs,
     validate_prompt_output_position_destinations,
@@ -305,6 +306,10 @@ def launch_provider(
     (owned and finalized by the caller) and `control` are forwarded to the executor.
     """
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
+    if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
+        source = executor.session_preflight(node["provider"], fork_session=resolved.policy["fork_session"])
+        attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode("utf-8"),
+                             exclusive=True)
     stdout, stderr, invocation = b"", b"", None
     try:
         invocation, error = _prepare_provider_invocation(
@@ -356,6 +361,9 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         node["prompt"].get("path")
         if node["prompt"].get("source_kind") == "input_file" else None
     )
+    if resolved.policy.get("continue_session") is not None:   # an agy append, through its resume command (D3)
+        session_request = ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
+                                                 session_id=resolved.policy["continue_session"])
     return executor.prepare_invocation(
         provider_name=node["provider"],
         params=ProviderParams(params={}, input_file=input_file),
@@ -371,6 +379,7 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         },
         provider_session_dir=None,
         provider_session_identity=None,
+        **{key: resolved.policy[key] for key in ("fork_session",) if key in resolved.policy},
     )
 
 
