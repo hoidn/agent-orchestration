@@ -1199,7 +1199,8 @@ metered command (next section); `<name>_plain` launches the row's command as wri
 
 Every evaluated provider, agent-turn and phased attempt writes `usage.json` beside its `stdout.txt`
 in `effects/<sha>/attempt-<n>/`, failed attempts included, with two exceptions: an attempt whose
-process was killed before its evidence was written (it holds only `prompt.txt`), and one whose
+process was killed before its evidence was written (it holds `prompt.txt` and the output files written
+so far, [state](state.md#attempt-directories)), and one whose
 `usage.json` write failed (logged as `provider_usage_unrecorded`; the call's own outcome stands).
 Either reads as unmetered under a spend cap. The file is a view: no memo row, input part, effect
 identity or program digest refers to it, and a run recorded before it existed has none and resumes
