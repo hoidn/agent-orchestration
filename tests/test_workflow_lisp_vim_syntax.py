@@ -138,6 +138,8 @@ VECTOR_ROWS = [
     (20, "y", ""), (20, "done", "orcSpecial"),
     (21, "let*", "orcSpecial"),
     (22, "x", ""),
+    # look-alikes of heads stay plain; a head right before `)` is a head
+    (23, "my-let*", ""), (23, "a", ""), (23, "list/map-effect-x", ""), (23, "b", ""), (23, "let*", "orcSpecial"),
 ]
 
 ASK_ROLES_ROWS = [
@@ -192,9 +194,9 @@ def test_head_group_of_a_registered_head(head: str, group: str | None) -> None:
 def test_every_registered_head_is_in_exactly_one_rule_or_is_private() -> None:
     alternatives = {}
     for line in render_vim_syntax().splitlines():
-        match = re.match(r"syntax match (orc\w+) /\\V\(\\@1<=\\%\((.*?)\\\)\\%", line)
+        match = re.match(r"syntax keyword (orc\w+) contained (.*)", line)
         if match:
-            alternatives[match.group(1)] = [name.replace("\\/", "/").replace("\\\\", "\\") for name in match.group(2).split("\\|")]
+            alternatives[match.group(1)] = match.group(2).split()
     placed = {head: [group for group, names in alternatives.items() if head in names] for head in registered_form_heads()}
     private = {head for head in registered_form_heads() if get_form_spec(head).kind is FormKind.TEMP_COMPILER_INTRINSIC}
     assert sorted(alternatives) == sorted(HEAD_GROUPS)
@@ -275,3 +277,48 @@ def test_each_string_group_ends_where_the_reader_ends_the_string(tmp_path: Path)
             if line_ == line and group_ in ("orcString", "orcEscape", "orcPlaceholder") and column_ >= column
         ]
         assert max(string_columns) == expected_end, (line, column)
+
+
+_GROUPS_LUA = r"""
+vim.opt.runtimepath:prepend(vim.env.ORC_RTP)
+vim.cmd('syntax on')
+vim.o.lines = 60
+vim.cmd('edit ' .. vim.fn.fnameescape(vim.env.ORC_FILE))
+vim.bo.filetype = 'orc'
+vim.cmd('syntime on')
+vim.cmd('redraw!')
+local report = vim.api.nvim_exec2('syntime report', { output = true }).output
+local links = {}
+for _, group in ipairs({ 'orcParen', 'orcKeyword', 'orcPlaceholder', 'orcEffect' }) do
+  local definition = vim.api.nvim_get_hl(0, { name = group, link = true })
+  links[group] = definition.link or (next(definition) and 'attributes' or '')
+end
+vim.fn.writefile({ vim.json.encode({ report = report, links = links }) }, vim.env.ORC_OUT)
+vim.cmd('qa!')
+"""
+
+
+def _groups_and_syntime(tmp_path: Path) -> dict:
+    script = tmp_path / "groups.lua"
+    script.write_text(_GROUPS_LUA, encoding="utf-8")
+    out = tmp_path / "groups.json"
+    env = {"ORC_RTP": str(SYNTAX_DIR), "ORC_FILE": str(ASK_ROLES), "ORC_OUT": str(out), "PATH": "/usr/bin:/bin"}
+    completed = subprocess.run(
+        (shutil.which("nvim"), "--clean", "--headless", "-n", "-u", "NONE", "-c", f"luafile {script}"),
+        capture_output=True, text=True, timeout=120, env=env, check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_form_heads_are_looked_up_not_tried_as_patterns_at_each_position(tmp_path: Path) -> None:
+    """A head is a keyword reached from `(`; an alternation of 41 names tried everywhere made a redraw slow."""
+
+    tried = {line.split()[5] for line in _groups_and_syntime(tmp_path)["report"].splitlines()[1:] if len(line.split()) > 5}
+    assert tried & set(HEAD_GROUPS) == set()
+
+
+def test_parentheses_are_plain_and_keywords_are_not_in_the_effect_colour(tmp_path: Path) -> None:
+    assert _groups_and_syntime(tmp_path)["links"] == {
+        "orcParen": "", "orcKeyword": "PreProc", "orcPlaceholder": "Special", "orcEffect": "Exception",
+    }

@@ -25,8 +25,6 @@ _KIND_GROUPS = {
     FormKind.CORE_EFFECT: "orcEffect",
     FormKind.STDLIB_EXTENSION: "orcMacro",
 }
-# Inside `\V`: a head ends before a blank, a parenthesis, a bracket, `;`, `"` or the end of the line.
-_ATOM_END = r'\%(\[ \t()[\];"]\|\$\)\@='
 _ATOM_START = r"\%(^\|[ \t(]\)\@1<="  # magic: after the line start, a blank or `(`
 _ATOM_AFTER = r'\%([ \t()\[\];"]\|$\)\@='  # magic: before a delimiter or the end of the line
 _TYPE_AFTER = r'\%([ \t();"]\|$\)\@='  # a type's brackets are part of it
@@ -44,7 +42,11 @@ _PRELUDE = (
     "  finish",
     "endif",
     "syntax case match",
-    "syntax match orcParen /[()]/",
+    '" A head is a keyword reached only from the `(` before it: one table lookup, not a pattern tried at each',
+    '" position. Keyword characters are those of an atom: not a blank, `"`, `(`, `)`, `;`, `[` or `]`.',
+    "syntax iskeyword 33-126,^34,^40,^41,^59,^91,^93,128-255",
+    f"syntax match orcParen /(/ nextgroup={','.join(_HEAD_GROUPS)}",
+    "syntax match orcParen /)/",
     _atom_rule("orcKeyword", r':[^ \t()\[\];"]\+', after=""),
     _atom_rule("orcNumber", r"-\=\%(\d\+\.\=\d*\|\.\d\+\)\%([eE][+-]\=\d\+\)\="),
     _atom_rule("orcBoolean", r"\%(true\|false\)"),
@@ -56,14 +58,13 @@ _STRINGS_AND_LINKS = (
     r'syntax match orcEscape contained /\\[\\"nt]/',
     r"syntax match orcPlaceholder contained /{\@1<!{[A-Za-z_][A-Za-z0-9_-]*}/",
     "syntax match orcComment /;.*$/ contains=@Spell",
-    "highlight default link orcParen Delimiter",
     "highlight default link orcComment Comment",
     "highlight default link orcString String",
     "highlight default link orcEscape SpecialChar",
     "highlight default link orcPlaceholder Special",
     "highlight default link orcNumber Number",
     "highlight default link orcBoolean Boolean",
-    "highlight default link orcKeyword Identifier",
+    "highlight default link orcKeyword PreProc",
     "highlight default link orcType Type",
     "highlight default link orcConstant Constant",
     "highlight default link orcDefine Define",
@@ -91,9 +92,7 @@ def head_group(name: str) -> str | None:
 
 
 def _head_rule(group: str, names: list[str]) -> str:
-    ordered = sorted(names, key=lambda name: (-len(name), name))
-    alternatives = r"\|".join(name.replace("\\", "\\\\").replace("/", r"\/") for name in ordered)
-    return f"syntax match {group} /\\V(\\@1<=\\%({alternatives}\\){_ATOM_END}/"
+    return f"syntax keyword {group} contained {' '.join(sorted(names))}"
 
 
 def render_vim_syntax() -> str:

@@ -5,29 +5,32 @@ if exists("b:current_syntax")
   finish
 endif
 syntax case match
-syntax match orcParen /[()]/
+" A head is a keyword reached only from the `(` before it: one table lookup, not a pattern tried at each
+" position. Keyword characters are those of an atom: not a blank, `"`, `(`, `)`, `;`, `[` or `]`.
+syntax iskeyword 33-126,^34,^40,^41,^59,^91,^93,128-255
+syntax match orcParen /(/ nextgroup=orcDefine,orcSpecial,orcBuiltin,orcEffect,orcMacro
+syntax match orcParen /)/
 syntax match orcKeyword /\%(^\|[ \t(]\)\@1<=:[^ \t()\[\];"]\+/
 syntax match orcNumber /\%(^\|[ \t(]\)\@1<=-\=\%(\d\+\.\=\d*\|\.\d\+\)\%([eE][+-]\=\d\+\)\=\%([ \t()\[\];"]\|$\)\@=/
 syntax match orcBoolean /\%(^\|[ \t(]\)\@1<=\%(true\|false\)\%([ \t()\[\];"]\|$\)\@=/
 syntax match orcType /\%(^\|[ \t(]\)\@1<=\u[A-Za-z0-9_]*\%(\[[^();"]*\]\)\=\%([ \t();"]\|$\)\@=/
 syntax match orcConstant /\%(^\|[ \t(]\)\@1<=\u[A-Z0-9_]\+\%([ \t();"]\|$\)\@=/
-syntax match orcDefine /\V(\@1<=\%(workflow-lisp\|defworkflow\|defmodule\|defprompt\|defrecord\|defschema\|defmacro\|defunion\|defenum\|defpath\|defproc\|export\|import\|defun\)\%(\[ \t()[\];"]\|\$\)\@=/
-syntax match orcSpecial /\V(\@1<=\%(provider-bundle-path\|workflow-ref\|loop-state\|loop\/recur\|bind-proc\|continue\|let-proc\|proc-ref\|variant\|record\|match\|call\|cond\|done\|let*\|fn\|if\)\%(\[ \t()[\];"]\|\$\)\@=/
-syntax match orcBuiltin /\V(\@1<=\%(path\/join-under\|record-update\|string\/concat\|string\/empty?\|int\/to-float\|float\/floor\|float\/round\|list\/append\|list\/empty?\|list\/length\|symbol\/name\|float\/sqrt\|float\/abs\|float\/log\|list\/head\|list\/rest\|list\/take\|list\/all\|list\/any\|list\/map\|int\/div\|int\/mod\|or-else\|print\|some?\|list\|and\|max\|min\|not\|!=\|<=\|>=\|or\|*\|+\|-\|\/\|<\|=\|>\)\%(\[ \t()[\];"]\|\$\)\@=/
-syntax match orcEffect /\V(\@1<=\%(with-live-provider-peers\|with-live-providers\|list\/map-effect\|provider-result\|command-result\|request-input\|run-ref\|agent\)\%(\[ \t()[\];"]\|\$\)\@=/
-syntax match orcMacro /\V(\@1<=\%(review-revise-loop\)\%(\[ \t()[\];"]\|\$\)\@=/
+syntax keyword orcDefine contained defenum defmacro defmodule defpath defproc defprompt defrecord defschema defun defunion defworkflow export import workflow-lisp
+syntax keyword orcSpecial contained bind-proc call cond continue done fn if let* let-proc loop-state loop/recur match proc-ref provider-bundle-path record variant workflow-ref
+syntax keyword orcBuiltin contained != * + - / < <= = > >= and float/abs float/floor float/log float/round float/sqrt int/div int/mod int/to-float list list/all list/any list/append list/empty? list/head list/length list/map list/rest list/take max min not or or-else path/join-under print record-update some? string/concat string/empty? symbol/name
+syntax keyword orcEffect contained agent command-result list/map-effect provider-result request-input run-ref with-live-provider-peers with-live-providers
+syntax keyword orcMacro contained review-revise-loop
 syntax region orcString start=/"/ skip=/\\./ end=/"/ end=/$/ oneline contains=orcEscape,orcPlaceholder,@Spell
 syntax match orcEscape contained /\\[\\"nt]/
 syntax match orcPlaceholder contained /{\@1<!{[A-Za-z_][A-Za-z0-9_-]*}/
 syntax match orcComment /;.*$/ contains=@Spell
-highlight default link orcParen Delimiter
 highlight default link orcComment Comment
 highlight default link orcString String
 highlight default link orcEscape SpecialChar
 highlight default link orcPlaceholder Special
 highlight default link orcNumber Number
 highlight default link orcBoolean Boolean
-highlight default link orcKeyword Identifier
+highlight default link orcKeyword PreProc
 highlight default link orcType Type
 highlight default link orcConstant Constant
 highlight default link orcDefine Define
