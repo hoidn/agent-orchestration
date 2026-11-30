@@ -52,14 +52,13 @@ def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab
 
 
 def file_links(row, file_refs) -> list[str]:
-    """A `<ul>` of attempt-file links; the effect page shares it."""
+    """A `<ul>` of attempt-file links, each its file name (its label after it when that differs, as for unmasked
+    provider output) with the `scope:route` locator as its title; the effect page shares it."""
     lines = ["<ul>"]
     for name, file_ref in file_refs.items():
-        lines.append(
-            f"<li>{e(name)} ({e(file_ref.label or '')}): "
-            f"<a href=\"{file_href(row, file_ref)}\">"
-            f"{e(file_ref.scope)}:{e(file_ref.route_path)}</a></li>"
-        )
+        label = f" ({e(file_ref.label)})" if file_ref.label and file_ref.label != name else ""
+        lines.append(f'<li><a href="{file_href(row, file_ref)}" title="{e(file_ref.scope)}:{e(file_ref.route_path)}">'
+                     f"{e(name)}</a>{label}</li>")
     lines.append("</ul>")
     return lines
 

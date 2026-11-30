@@ -13,7 +13,7 @@ from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import DashboardApp
 from orchestrator.workflow.evaluated.attempts import map_item
 from orchestrator.workflow.evaluated.views import load_evaluated_view
-from tests.dashboard_html import filters, list_rows, panel, refreshes, step_rows, summary
+from tests.dashboard_html import attempt_list, filters, list_rows, panel, refreshes, step_rows, summary
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 from tests.test_dashboard_server import _failing_run, _new_run, _run_names
 from tests.test_workflow_evaluated_invalidate import _completed_run, _tree_bytes
@@ -264,3 +264,11 @@ def test_a_completed_record_result_reads_as_its_fields_with_paths_by_file_name(t
     (run_root,) = (tmp_path / ".orchestrate" / "runs").iterdir()
     row = list_rows(_get(tmp_path, "/runs"))[f"/runs/w0/{run_root.name}"]
     assert row["Result"] == "ok: true · report: review.md · rounds: 2"
+
+
+def test_attempt_files_are_listed_by_name_with_a_differing_label_and_the_locator_as_title(held):
+    kit, run_root = held
+    page = _get(kit.ws, f"/runs/w0/{run_root.name}")
+    attempt = kit.attempt_dir("item1").relative_to(run_root).as_posix()
+    assert attempt_list(page) == [(name, f"run:{attempt}/{name}", suffix) for name, suffix in (
+        ("result.json", ""), ("prompt.txt", ""), ("stderr.txt", ""), ("stdout.txt", "unmasked provider output"))]

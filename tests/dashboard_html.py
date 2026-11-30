@@ -90,9 +90,18 @@ def refreshes(body: str) -> bool:
     return '<meta http-equiv="refresh" content="5">' in body
 
 
+_ATTEMPT_FILE = re.compile(r'<li><a href="([^"]*/files/[^"]*)" title="([^"]*)">([^<]*)</a>(?: \(([^)<]*)\))?</li>')
+
+
 def attempt_links(body: str) -> list[str]:
-    """The attempt-file links of an effect page (or of the run page's selected step): `name (label): <a>`."""
-    return [html.unescape(href) for href in re.findall(r'<li>[^<]*: <a href="([^"]*/files/[^"]*)">', body)]
+    """The hrefs of the attempt-file list of an effect page (or of the run page's selected step)."""
+    return [html.unescape(match[0]) for match in _ATTEMPT_FILE.findall(body)]
+
+
+def attempt_list(body: str) -> list[tuple[str, str, str]]:
+    """The attempt-file list as (link text, title, the label shown after it or "")."""
+    return [(html.unescape(text), html.unescape(title), html.unescape(label))
+            for _href, title, text, label in _ATTEMPT_FILE.findall(body)]
 
 
 def effect_page(run_name: str, identity: str, workspace_id: str = "w0") -> str:

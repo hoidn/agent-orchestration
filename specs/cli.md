@@ -737,7 +737,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
   Result, its committed value and produced-file links; Errors, its error and
   the last 60 lines of its `stderr.txt`. The panel is labelled unmasked
-  provider output and lists the row's attempt files. The run page reads the
+  provider output and lists the row's attempt files (each by its file name, with its label
+  after it when that differs and its `run:` locator as the link's title). The run page reads the
   attempt files it shows and the `usage.json` files `report` reads, nothing
   else under `effects/`. A run list with a run running or settling, and the
   page of a running or settling run, carry `<meta http-equiv="refresh"
