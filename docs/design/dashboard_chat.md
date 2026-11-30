@@ -551,8 +551,11 @@ ttyd -d 1 -i lo -p <port> -b /<path> -c orc:<password> -O -a -W
 `ttyd`'s environment is the dashboard's, with three changes. `PYTHONPATH` is the parent directory
 of the dashboard's own `orchestrator` package: with `-P`, the wrapper imports the code the
 dashboard runs and never an `orchestrator/` package in the working directory (a worktree, a
-workflow that edits this repository). The wrapper removes that variable before it starts tmux,
-so no session inherits it. `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` is absent, and so are the variables
+workflow that edits this repository). `PYTHONPATH` precedes the standard library on the import
+path, so a module planted in that parent directory (a `json.py` beside the package) is imported
+by the wrapper too, and the wrapper loads the package's files fresh at each connection: a writer
+of that checkout runs code in the next terminal session, as they already control the dashboard's
+next start. The wrapper removes that variable before it starts tmux, so no session inherits it. `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` is absent, and so are the variables
 of a Claude Code session the dashboard may have been started from (X9).
 
 **X3. A password and a path, both new at every launch, guard the terminal. Neither is a secret
@@ -638,7 +641,7 @@ shell (*observed*).
 - In both cases it then replaces itself with tmux:
 
   ```text
-  tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH -u <name> ...
+  tmux -L orc-chat new-session -A -s <name> -- env -u ORCHESTRATOR_OUTPUT_BUNDLE_PATH -u <variable> ...
        sh -c '"$@" || { s=$?; printf "\n[exited with status %s; press Enter to close] " "$s"; read -r _; }' sh <command>
   ```
 
