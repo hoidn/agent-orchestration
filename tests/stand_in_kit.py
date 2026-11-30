@@ -21,7 +21,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   prints a `system/init` line, then for each input line, as a turn, re-emits it with `isReplay`, answers in one
   `assistant` line and prints a `result` line (the fixture's key order) whose `user_message_uuids` list the lines the
   turn took up. It appends each input line it receives to `kit/received-<name>.jsonl`; at end of input it writes
-  `kit/eof-<name>` (the number of `result` lines printed before it), the report and the result bundle, and exits 0.
+  `kit/eof-<name>` (the number of `result` lines printed before it) and `kit/closed-at-eof-<name>` (`yes` when
+  `messages/closed` exists beside its result locator), the report and the result bundle, and exits 0.
   Variants: `converse_block` (the first turn waits for `Kit.release(name)` and takes up the lines written meanwhile:
   one `result` for all of them), `converse_ignore_later` (answers the first line only), `converse_garbled` (prints
   an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
@@ -103,6 +104,8 @@ def converse():
                 log.write(raw)
             lines.put(raw)
         (kit / f"eof-{name}").write_text(str(len(printed)))     # the result lines printed before end of input
+        closed = Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent / "messages" / "closed"
+        (kit / f"closed-at-eof-{name}").write_text("yes" if closed.exists() else "no")
         lines.put(None)
     threading.Thread(target=read, daemon=True).start()
     (kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))

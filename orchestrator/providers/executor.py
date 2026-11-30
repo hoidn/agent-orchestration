@@ -144,6 +144,7 @@ class _OpenInputWriter:
         self._acknowledged: set[str] = set()
         self._results = 0
         self._unreadable = False
+        self._closing_looked = False
         self.not_exited = False
 
     @classmethod
@@ -175,6 +176,7 @@ class _OpenInputWriter:
             failure = f"stdin writer failed ({type(exc).__name__}): {exc}"
             control.request_cancel(reason="stdin_writer_failure", grace=ProviderExecutor._CONTROL_STDIN_FAILURE_GRACE_SEC)
         finally:
+            failure = self._last_look(failure)
             try:
                 pipe.close()
             except OSError as exc:
@@ -230,13 +232,26 @@ class _OpenInputWriter:
             return False
         with self._condition:
             before, unreadable = len(self._written), self._unreadable
+        self._closing_looked = self._closing_looked or closing
         self._input.messages(self._refuse if unreadable else partial(self._send, pipe), closing)
         with self._condition:
             return len(self._written) > before
 
+    def _last_look(self, failure: Optional[str]) -> Optional[str]:
+        """The closing look on a path that ended before the close rule's own (an early exit, `:timeout-sec`, a
+        signal, a writer failure), so the source can mark the input closed before it closes (design O2)."""
+        if self._closing_looked or self._input.messages is None:
+            return failure
+        self._closing_looked = True
+        try:
+            self._input.messages(self._refuse, True)
+        except Exception as exc:
+            return failure or f"stdin writer's closing look failed ({type(exc).__name__}): {exc}"
+        return failure
+
     @staticmethod
     def _refuse(text: str) -> None:
-        raise OSError("the call's stream is unreadable; its input is closed")
+        raise OSError("the call's input is closed to further messages")
 
     def _await_exit(self, process: subprocess.Popen, accumulator: Any, control: ProviderExecutionControl) -> None:
         """Wait for the process; the grace counts from the later of the close and the last stream line, so a call

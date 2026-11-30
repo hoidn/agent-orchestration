@@ -73,6 +73,47 @@ def test_the_input_closes_at_the_first_result_and_the_call_exits_0(kit):
     assert (_received(kit), (kit.control / "eof-serial").read_text()) == ([PROMPT], "1")
 
 
+def _closing_source(kit):
+    """A message source that sends nothing and creates `messages/closed` (beside the result locator) when asked
+    with `closing`, as `run --chat`'s does; it records each look."""
+    looks = []
+
+    def source(send, closing: bool) -> None:
+        looks.append(closing)
+        if closing:
+            (kit.ws / "messages").mkdir(exist_ok=True)
+            (kit.ws / "messages" / "closed").touch()
+    source.looks = looks
+    return source
+
+
+def test_closed_exists_when_the_process_reads_end_of_input(kit):
+    execution, _ = _execute(kit, "converse", messages=_closing_source(kit))
+
+    assert (execution.exit_code, (kit.control / "closed-at-eof-serial").read_text()) == (0, "yes")
+
+
+def test_a_line_written_at_the_last_look_is_delivered_and_waits_for_its_turn(kit):
+    """Design O3: the look made before the close may still write; the input then stays open for that turn."""
+    def source(send, closing: bool) -> None:
+        if closing:
+            send("a late line")
+
+    execution, _ = _execute(kit, "converse", messages=source)
+
+    assert (execution.exit_code, _received(kit)) == (0, [PROMPT, "a late line"])
+    assert (kit.control / "eof-serial").read_text() == "2"
+
+
+@pytest.mark.parametrize(("mode", "timeout"), [("converse_exit_early", None), ("converse_block", 1)])
+def test_the_source_is_asked_with_closing_when_the_call_ends_before_the_close_rule(kit, mode, timeout):
+    """Design O2: `closed` before the input closes on every path: an early exit, `:timeout-sec`."""
+    source = _closing_source(kit)
+    execution, _ = _execute(kit, mode, messages=source, timeout=timeout)
+
+    assert execution.exit_code != 0 and source.looks[-1] is True and source.looks.count(True) == 1
+
+
 def test_an_unacknowledged_line_closes_the_input_after_the_quiet_period(kit):
     source = _later_line("a later line")
     execution, elapsed = _execute(kit, "converse_ignore_later", messages=source, quiet=1.0)
