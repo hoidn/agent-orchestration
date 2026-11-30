@@ -128,7 +128,9 @@ The implemented v1 surface is:
 - document symbols for directly authored `defmodule`, `defproc`,
   `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`,
   `defresource`, and `deftransition` definitions, with full-form ranges and
-  exact name-token selection ranges; and
+  exact name-token selection ranges;
+- semantic tokens (`textDocument/semanticTokens/full`) for prompts, described
+  in [Prompt highlighting](#prompt-highlighting); and
 - deterministic, namespace-preserving completion for compiler-visible
   local/imported procedure and workflow names plus registered form heads.
   Procedure/workflow rows remain distinct even at the same label and show
@@ -158,6 +160,40 @@ language-failed, or server-failed open entries receive only the
 callable** rows. Configuration-stale, unavailable, closed, unassociated,
 malformed, and index-failed entries remain empty. Definition and document
 symbols stay closed outside current success.
+
+### Prompt highlighting
+
+The server colours prompts through standard semantic tokens, so a client that
+supports them needs no extension or grammar. The legend is
+`tokenTypes = [macro, parameter]`, `tokenModifiers = [declaration, definition]`:
+
+| Source | Token |
+| --- | --- |
+| the name in `(defprompt NAME …)` | `macro`, `declaration` and `definition` |
+| a prompt application head, local, `:only`, alias-qualified (`lib.shared`) or canonical, written in `:prompt` (phased or not), as a `request-input` question, or as the argument of a `Prompt[T]` parameter (a role from `std/ask`, any wrapper) | `macro` |
+| an extern prompt name in `:prompt` (`prompts.review`) | `macro` |
+| a `Prompt[T]` parameter in a `defproc` parameter list | `parameter`, `declaration` and `definition` |
+| that parameter's uses in the procedure's body | `parameter` |
+
+Every token joins a node the compiler kept to its original syntax by exact
+span; nothing is matched by name. Tokens come from the current successful
+compile, like definition: a dirty, pending or failed document (a syntax error
+included) answers `{"data": []}`, so highlighting returns on save. Slot names,
+fill keywords and names in an `(import … :only (…))` list get no token.
+
+Neovim (0.9 and later) applies the tokens as soon as the client attaches; the
+groups are `@lsp.type.macro`, `@lsp.typemod.macro.definition` and
+`@lsp.type.parameter`, and `:Inspect` on a prompt name shows them. To give
+prompts their own colour, for example:
+
+```lua
+vim.api.nvim_set_hl(0, "@lsp.type.macro.workflow-lisp", { link = "Special" })
+vim.api.nvim_set_hl(0, "@lsp.typemod.macro.definition.workflow-lisp", { link = "Function", bold = true })
+```
+
+In VS Code, a generic LSP client extension shows them with the theme's
+`macro` colour; `editor.semanticTokenColorCustomizations` with the rule
+`"macro"` changes it.
 
 ## Freshness And Restart Rules
 
@@ -192,7 +228,7 @@ static-form recovery response, never stale callables.
 The implemented v1/L0/L1/L2/L3/L4/L5 surface intentionally has no unsaved-buffer
 analysis. It has no multi-diagnostic recovery,
 hover/type sidecar, compile cache or incrementality, rename, formatting, code
-actions, semantic tokens, multi-root workspace support, or non-default compile
+actions, semantic tokens beyond prompts, multi-root workspace support, or non-default compile
 policy. These are not partial server features. L3 ships immutable exact
 per-source entry selection over the MR-4 reentrant compiler substrate. L4
 ships the

@@ -114,3 +114,4 @@ walk inside `definition_links`, not a second index.
 | Date | Entry |
 | --- | --- |
 | 2026-11-29 | Plan written after tracing the server and the prompt nodes on `main` at `837bb7fc`. Production footprint under 200 lines in two existing modules; implementation follows. |
+| 2026-11-29 | Built at `43e3d53b`: 178 non-blank production lines (`navigation.py`, `server.py`). Failing first: the new module failed to collect (no `prompt_tokens_for_document`), then with the index built the stdio test failed on the missing `semanticTokensProvider`. Fresh: the new module 3 passed; all `tests/test_workflow_lisp_lsp_*.py` 575 passed (Neovim end-to-end included). A one-off headless Neovim 0.12 run on the fixture showed `@lsp.type.macro` and `@lsp.typemod.macro.definition` on prompt names. Documents: setup guide section, design navigation table and non-goals, capability matrix row. |

@@ -405,7 +405,8 @@ Non-Goals (intentionally excluded from v1):
   the typecheck helpers and reader recovery (prerequisites P1/P2). v1
   publishes what the pipeline produces — usually one blocking diagnostic —
   and states so in its documentation.
-- **Rename, formatting, code actions, semantic tokens.**
+- **Rename, formatting, code actions, semantic tokens other than those for
+  prompts** (navigation index table below).
 - **Non-default editor lint/lowering configuration.** V1 fixes both values to
   unchanged `run --dry-run` production defaults; a shared CLI/workspace
   configuration surface is a separate design.
@@ -901,6 +902,7 @@ categories:
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
 | document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
 | completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
+| semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens, `declaration`+`definition` at a declaring name; empty data without a current snapshot |
 | any other node, identifier, definition kind, field, variant, type, macro head, erased/expanded/generated-owner/specialized-owner `proc-ref`, extern, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
