@@ -280,11 +280,18 @@ def binds(argument: object, type_ref: TypeRef, context: Any) -> bool:
         kind == "provider" and _is_provider_extern(argument, context))
 
 
+# The separator of the compiler's names below: the reader ends a token at `;` (a comment), so no authored name
+# holds one, and no authored binding or parameter can be spelled like these names.
+HIDDEN_SEPARATOR = ";"
+_FILL_PREFIX = f"%prompt{HIDDEN_SEPARATOR}"
+
+
 def fill_parameter(param_index: int, slot_index: int) -> str:
     """The specialization's value parameter that carries fill `slot_index` of the prompt bound to parameter
-    `param_index`: named by position, so no authored parameter or slot name can make two of them one."""
+    `param_index`: named by position, so no authored parameter or slot name can make two of them one, and with
+    `HIDDEN_SEPARATOR`, so no authored parameter can be spelled like it."""
 
-    return f"%prompt__{param_index}__{slot_index}"
+    return f"{_FILL_PREFIX}{param_index}{HIDDEN_SEPARATOR}{slot_index}"
 
 
 def bind_compile_time_arguments(args: tuple, params: tuple, context: Any) -> tuple[dict[str, object], list, list]:
@@ -325,7 +332,7 @@ def fill_parameters(definition: Any, remaining_params: tuple[tuple[str, TypeRef]
 
     return tuple(ProcedureParam(name=name, type_name=render_type_ref(type_ref), span=definition.span,
                                 form_path=definition.form_path) for name, type_ref in remaining_params
-                 if name.startswith("%prompt__"))
+                 if name.startswith(_FILL_PREFIX))
 
 
 def compile_time_label(bindings: Mapping[str, object]) -> str:
@@ -455,7 +462,7 @@ def lowers_only_typed(subject: Any, context: Any) -> bool:
 # call does. A reference that is never called is left as written: a call through one was refused before, so no
 # program that built before changes.
 
-_BOUND_OPERAND = "%bound__"
+_BOUND_OPERAND = f"%bound{HIDDEN_SEPARATOR}"
 
 
 def _generic_reference(value: object, procedure_catalog: Any) -> bool:
@@ -528,7 +535,7 @@ def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inser
     for operand in value.bindings:
         kept = operand.value_expr
         if not _operand_kept(kept, context):
-            hidden = f"{_BOUND_OPERAND}{name}__{operand.name}"
+            hidden = f"{_BOUND_OPERAND}{name}{HIDDEN_SEPARATOR}{operand.name}"
             inserted.add(len(bindings))
             bindings.append((hidden, kept))
             kept = NameExpr(name=hidden, span=kept.span, form_path=kept.form_path,
@@ -539,8 +546,8 @@ def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inser
 
 def generic_reference_call(expr: Any, reference: Any, context: Any) -> Any:
     """The direct call of the generic procedure `reference` is bound over, with its bound operands and the call's
-    arguments in parameter order, when `expr` calls through such a reference whose operands are kept as written
-    (pre-bound where they were not); None for any other call, which is typed as before."""
+    arguments in parameter order, when `expr` calls through such a reference by the name its operands were kept
+    under (`_called_by_its_name`); None for any other call, which is typed as before."""
 
     from dataclasses import replace
 
@@ -550,11 +557,37 @@ def generic_reference_call(expr: Any, reference: Any, context: Any) -> Any:
     if signature is None or not signature.type_params or len(expr.args) != len(reference.residual_params):
         return None
     bound = {binding.name: binding.value_expr for binding in reference.bound_args}
-    if not all(_operand_kept(operand, context) for operand in bound.values()):
+    if not _called_by_its_name(expr.callee_name, bound.values(), context) or _captured_with_a_provider(
+            expr.callee_name, reference, context):
         return None
     residual = iter(expr.args)
     return replace(expr, callee_name=signature.name,
                    args=tuple(bound[name] if name in bound else next(residual) for name, _type in signature.params))
+
+
+def _called_by_its_name(callee: str, operands: Any, context: Any) -> bool:
+    """Every operand is kept as written, and each pre-bound one under `callee`'s own name. A call through an alias
+    reads the hidden names where the call is made, where an inner `let*` that rebinds the role's name rebinds them
+    too; such a call is typed as before (review of P3, finding 1)."""
+
+    from .expressions import NameExpr
+
+    own = f"{_BOUND_OPERAND}{callee}{HIDDEN_SEPARATOR}"
+    return all(_operand_kept(operand, context) and not (
+        isinstance(operand, NameExpr) and operand.name.startswith(_BOUND_OPERAND) and not operand.name.startswith(own))
+        for operand in operands)
+
+
+def _captured_with_a_provider(callee: str, reference: Any, context: Any) -> bool:
+    """`callee`, in a `let-proc` local's body, is a reference of the scope the local is written in (the local
+    captures it, or binds a copy of it, `procedure_typecheck._bind_captured_references`), with a provider bound:
+    the closed build cannot lower that capture (record row let-proc-role-capture), so the call keeps the base's
+    refusal (the coordinator's ruling on the review of P3, finding 2). A role bound in the local itself is
+    another reference and is rewritten."""
+
+    captured = context.session_state.captured_references.get(callee)
+    return captured is not None and captured == reference and any(compile_time_kind(binding.type_ref) == "provider"
+                                         for binding in reference.bound_args)
 
 
 def _calls_a_generic_reference(node: object, context: Any) -> bool:

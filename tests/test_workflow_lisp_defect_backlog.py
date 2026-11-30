@@ -188,7 +188,7 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
     "let-proc-provider-capture": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
-    "let-proc-role-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder._bound_name_capture"),
+    "let-proc-role-capture": refused("prompt_value_escape"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -320,7 +320,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-generic-capture": ("refused", "procedure_call_unknown"),
     "let-proc-effect-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Builder.call"),
     "let-proc-provider-capture": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
-    "let-proc-role-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Builder._bound_name_capture"),
+    "let-proc-role-capture": ("refused", "prompt_value_escape"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -1227,8 +1227,9 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
   (defworkflow run ((message String)) -> Result
     (let* ((p providers.review)) (provider-result providers.review :prompt prompts.base :inputs (message) :returns Result))))'''),
     # Found by Task P3 of the staged-authoring plan (2026-11-29): a `let-proc` local that calls a reference with a
-    # provider extern bound. Not caused by P3: a plain reference fails so on the base; the role idiom of P3 reaches
-    # the same path when its role is called in a local.
+    # provider extern bound. Not caused by P3: a plain reference fails so on the base. The role idiom of P3 reaches
+    # the same closed-build path when its role is called in a local, so that call keeps the base's refusal
+    # (`prompt_values._captured_with_a_provider`, the coordinator's ruling on the review of P3); wanted: it runs.
     "let-proc-provider-capture": ProviderRow(("ran", 0, 0, 0), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run)
   (defproc take ((w Provider) (k Int)) -> Int k)

@@ -153,6 +153,35 @@ def test_edited_role_literal_plans_a_cut_at_that_roles_first_step(tmp_path):
     assert f"the cut is at {second}: its input changed (parts: policy, values; files: none)" in lines
 
 
+SPELLED_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule lib) (export spelled)
+  (defproc spelled :forall (T) ((p Prompt[T]) (%prompt__0__0 String)) -> T
+    (provider-result providers.review :model %prompt__0__0 :prompt p)))
+'''
+SPELLED_CALLS = {
+    "wrapped": '(spelled (work :task message) "claude-haiku-5-5")',
+    "in-place": '(provider-result providers.review :model "claude-haiku-5-5" :prompt (work :task message))',
+}
+
+
+def test_an_authored_parameter_spelled_like_a_fill_parameter_keeps_its_own_value(tmp_path):
+    """Review of P3, finding 3: a fill parameter's name holds a character no authored name can, so a parameter
+    written `%prompt__0__0` is not the fill of the prompt bound to parameter 0."""
+    launched = {}
+    for label, body in SPELLED_CALLS.items():
+        root = _workspace(tmp_path / label, "claude_metered")
+        (root / "lib.orc").write_text(SPELLED_LIB, encoding="utf-8")
+        (root / "main.orc").write_text(MAIN.replace("(import lib :only (wrap))", "(import lib :only (spelled))")
+                                       .replace("-> Int", "-> Result").replace("BODY", body), encoding="utf-8")
+        done = _run(root)
+        assert done.returncode == 0, done.stderr
+        (row,) = _committed(root)
+        argv = json.loads((root / "argv.jsonl").read_text(encoding="utf-8").splitlines()[0])["argv"]
+        launched[label] = (_prompt_text(root, row), argv[argv.index("--model") + 1])
+
+    assert launched["wrapped"] == launched["in-place"]
+
+
 def _launches(root: Path) -> int:
     path = root / "argv.jsonl"
     return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0

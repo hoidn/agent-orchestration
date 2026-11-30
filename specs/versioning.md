@@ -1614,15 +1614,23 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   prompts of several result types. The `let*` first binds each operand that is not a literal, a
   provider extern's name or a `Prompt[T]` or `Provider` parameter once, under a compiler name, just
   before the reference: an operand with an effect runs once, at the binding, and a name rebound
-  before a call does not change what the call reads. Only a reference that is called is rewritten.
+  before a call does not change what the call reads. Only a reference that is called is rewritten,
+  and only a call by the name the reference is bound under: a call through an alias of it keeps
+  the refusal it had (`type_mismatch`).
   Passing such a reference to a `ProcRef` parameter stays `proc_ref_signature_invalid`, binding an
   argument whose type is a type parameter `proc_ref_binding_type_invalid`, and a prompt (in reached
   code, a provider) as a type parameter's argument `prompt_value_escape`. A `match` subject that calls through such a
   reference builds. `proc_lowering_cycle` and `procedure_return_type_invalid` name a procedure
   specialized for a prompt or provider as declared (`m::rw<m::ask@providers.a>`), not by an internal
-  name. A call through such a reference with a provider extern bound, inside a `let-proc` local, is
-  `compiler_defect` (record row let-proc-role-capture). Every program that compiled before keeps its
-  closed program, digest and identities.
+  name. Inside a `let-proc` local, a call through such a reference of the enclosing scope with a
+  provider bound (an extern's name or a `Provider` parameter) keeps the refusal it had
+  (`prompt_value_escape`, or `type_mismatch` with no prompt argument; record row
+  let-proc-role-capture). The compiler's names for pre-bound operands and for P2's fill parameters
+  hold `;`, which ends a token, so no authored name is spelled like one: an authored binding or
+  parameter named `%bound__f__x` or `%prompt__0__0` is an ordinary name. A wrapper whose authored
+  parameter was spelled like a fill parameter, which compiled to a call that read the fill for the
+  parameter (P2), now compiles to the program it was written as; every other program that compiled
+  before keeps its closed program, digest and identities.
 - **P5, `std/ask`.** The packaged library gains the module `std/ask` (before: `module_not_found`),
   which exports `ask`, `:forall (T) ((who Provider) (model String) (effort String) (timeout Int)
   (prompt Prompt[T])) -> T`, one `provider-result` with those four options and that prompt. A role

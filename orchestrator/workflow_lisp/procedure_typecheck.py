@@ -1551,8 +1551,9 @@ def _typecheck_let_proc_expr_impl(
             kind="param",
             name=name,
         )
-    previous_proc_ref_env = session_state.proc_ref_value_env
+    previous_proc_ref_env, previous_captured = session_state.proc_ref_value_env, session_state.captured_references
     session_state.proc_ref_value_env = local_proc_ref_env
+    session_state.captured_references = dict(previous_proc_ref_env)  # each reference in scope at the local
     previous_workflow_signature = session_state.workflow_signature
     previous_hidden_context_signature = session_state.procedure_hidden_context_signature
     # A `let-proc` local's generated defproc-equivalent must typecheck under
@@ -1591,6 +1592,7 @@ def _typecheck_let_proc_expr_impl(
             )
     finally:
         session_state.proc_ref_value_env = previous_proc_ref_env
+        session_state.captured_references = previous_captured
         session_state.workflow_signature = previous_workflow_signature
         session_state.procedure_hidden_context_signature = previous_hidden_context_signature
     if not type_refs_compatible(return_type_ref, typed_local_body.type_ref):
@@ -1811,7 +1813,8 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                     local_ids, form_path=binding.form_path, kind="param", name=param.name)
             session = creator["session_state"]
             previous = (session.workflow_signature, session.procedure_hidden_context_signature,
-                        session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer)
+                        session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer,
+                        session.captured_references)
             local_signature = ProcedureSignature(name=name, params=tuple(local_env.items()),
                 return_type_ref=expected_return or returns[0], declared_effects=None,
                 requested_lowering_mode=ProcedureLoweringMode.INLINE,
@@ -1821,6 +1824,7 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                 local_signature if eligible_private_context_source_param_names(local_signature) else None)
             session.proc_ref_value_env = {capture: creator["creator_proc_refs"][capture]
                 for capture in binding.capture_names if capture in creator["creator_proc_refs"]}
+            session.captured_references = dict(creator["creator_proc_refs"])  # each reference in scope
             session.value_expr_env = creator["creator_values"]
             session.pending_local_hook_preparer = None
             try:
@@ -1843,8 +1847,8 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                     options["expected_type"] = expected_return
                 typed_body = _typecheck_owner(binding.local_body, **options)
             finally:
-                (session.workflow_signature, session.procedure_hidden_context_signature,
-                 session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer) = previous
+                (session.workflow_signature, session.procedure_hidden_context_signature, session.proc_ref_value_env,
+                 session.value_expr_env, session.pending_local_hook_preparer, session.captured_references) = previous
             if authored_return is not None and not type_refs_compatible(
                 substitute_type_params(authored_return, type_bindings), typed_body.type_ref
             ):

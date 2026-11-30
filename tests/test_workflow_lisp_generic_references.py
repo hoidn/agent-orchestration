@@ -20,7 +20,7 @@ import pytest
 
 from tests.test_workflow_evaluated_provider_usage import _orchestrator, _workspace
 from tests.test_workflow_lisp_prompt_values import ASK, build, outcome, specializations
-from tests.workflow_lisp_cli_run_helpers import COMMAND, command_log
+from tests.workflow_lisp_cli_run_helpers import COMMAND, command_log, run_workflow
 
 PICK = "(defproc pick :forall (T) ((n Int) (x T)) -> T x)"
 KEEP = "(defproc keep :forall (T) ((x T)) -> T x)"
@@ -143,6 +143,94 @@ def test_role_bound_inside_a_procedure_from_its_parameter(tmp_path):
     built = build(tmp_path, "(stage providers.b model)", ROLE, stage, result="Pair")
 
     assert "role<m::ask@providers.b>" in specializations(built, module="m")
+
+
+# Review of P3 (2026-11-29), finding 1: a call is rewritten only through the name its reference's operands were
+# pre-bound under. Through an alias the hidden name was read where the call is made, so after an inner `let*`
+# rebound the role's name the alias read the other role's operand (102020 and 2020 here, for 101020 and 1020).
+G = "(defproc g :forall (T) ((x Int) (y T)) -> Int x)"
+ALIAS = {
+    "a let*": ('(let* ((a 10) (b 20) (f (bind-proc (proc-ref g) :x a)) (r1 (f "p1")) (k f))'
+               ' (let* ((f (bind-proc (proc-ref g) :x b)) (r2 (k "p2")) (r3 (f "p3")))'
+               ' (+ (* 10000 r1) (+ (* 100 r2) r3))))'),
+    "a loop body": ('(let* ((a 10) (b 20) (f (bind-proc (proc-ref g) :x a)) (r1 (f "p1")) (k f))'
+                    ' (loop/recur ((s 0)) :max 1 :on-exhausted 0'
+                    ' (let* ((f (bind-proc (proc-ref g) :x b))) (done (+ (* 100 (k "p2")) (f "p3"))))))'),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(ALIAS))
+def test_call_through_an_alias_of_a_pre_bound_reference_stays_refused(tmp_path, shape):
+    """As on the base: an alias is not the name the reference was bound under."""
+    assert outcome(tmp_path, ALIAS[shape], G) == ("refused", "type_mismatch")
+
+
+# Finding 2 (the coordinator's ruling): inside a `let-proc` local, a call through a captured reference over a
+# generic procedure with a provider bound keeps the base's refusal; the closed build cannot lower that capture.
+GP = "(defproc gp :forall (T) ((w Provider) (y T)) -> T y)"
+LOCAL = '(let-proc ((h ((t String)) -> Pair (r (ask :q t)))) (h "x"))'
+IN_A_LOCAL_REFUSED = {
+    "an extern bound": (f"(let* ((r {BIND_ROLE})) {LOCAL})", (), "prompt_value_escape"),
+    "inside a procedure": ("(stage model)", ("(defproc stage ((m String)) -> Pair\n"
+                           f"    (let* ((r (bind-proc (proc-ref role) :who providers.a :model m))) {LOCAL}))",),
+                           "prompt_value_escape"),
+    "a Provider parameter bound": ("(stage providers.b model)", (
+        "(defproc stage ((w Provider) (m String)) -> Pair\n"
+        f"    (let* ((r (bind-proc (proc-ref role) :who w :model m))) {LOCAL}))",), "prompt_value_escape"),
+    "a generic procedure without a prompt": (
+        "(let* ((r (bind-proc (proc-ref gp) :w providers.a))) (let-proc ((h ((q Int)) -> Int (r q))) (h 1)))",
+        (GP,), "type_mismatch"),
+    "the local called in a map body": (
+        f'(let* ((r {BIND_ROLE})) (let-proc ((h ((t String)) -> Pair (r (ask :q t))))'
+        ' (list/map-effect ((x (list "a" "b"))) :max 2 (h x))))', (), "prompt_value_escape"),
+}
+LOCAL_RESULT = {"a generic procedure without a prompt": "Int", "the local called in a map body": "List[Pair]"}
+
+
+@pytest.mark.parametrize("shape", sorted(IN_A_LOCAL_REFUSED))
+def test_role_with_a_provider_bound_called_in_a_local_keeps_the_base_refusal(tmp_path, shape):
+    body, definitions, code = IN_A_LOCAL_REFUSED[shape]
+
+    assert outcome(tmp_path, body, ROLE, *definitions, result=LOCAL_RESULT.get(shape, "Pair")) == ("refused", code)
+
+
+EACH = '(list/map-effect ((x (list "a" "b"))) :max 2 MODE CALL)'
+BUILDS_BESIDE_THE_GUARD = {
+    "a local with a literal bound": (
+        '(let* ((r (bind-proc (proc-ref role) :model "m"))) (let-proc ((h ((t String)) -> Pair'
+        ' (r providers.a (ask :q t)))) (h "x")))', "Pair"),
+    "a local with a name bound": (
+        "(let* ((r (bind-proc (proc-ref role) :model model))) (let-proc ((h ((t String)) -> Pair"
+        ' (r providers.a (ask :q t)))) (h "x")))', "Pair"),
+    "a role bound inside the local": (
+        f'(let-proc ((h ((t String)) -> Pair (let* ((r {BIND_ROLE})) (r (ask :q t))))) (h "x"))', "Pair"),
+    **{f"a {mode} map body, {bound}": (f"(let* ((r {role})) {EACH.replace('MODE', flag).replace('CALL', call)})",
+                                       "List[Pair]")
+       for mode, flag in (("serial", ""), ("parallel", ":parallel 2 :workspace x"))
+       for bound, role, call in (("an extern bound", BIND_ROLE, "(r (ask :q x))"),
+                                 ("no extern bound", "(bind-proc (proc-ref role) :model model)",
+                                  "(r providers.a (ask :q x))"))},
+    **{f"a loop body, {bound}": (f"(let* ((r {role})) (loop/recur ((s 0)) :max 1 :on-exhausted 0"
+                                 f" (let* ((p {call})) (done p.a))))", "Int")
+       for bound, role, call in (("an extern bound", BIND_ROLE, f"(r {ASK})"),
+                                 ("no extern bound", "(bind-proc (proc-ref role) :model model)",
+                                  f"(r providers.a {ASK})"))},
+}
+
+
+@pytest.mark.parametrize("shape", sorted(BUILDS_BESIDE_THE_GUARD))
+def test_role_calls_outside_the_guard_build(tmp_path, shape):
+    body, result = BUILDS_BESIDE_THE_GUARD[shape]
+
+    assert outcome(tmp_path, body, ROLE, result=result)[0] == "builds"
+
+
+# Finding 3: a compiler name holds a character no authored name can, so an authored binding cannot shadow it.
+def test_an_authored_name_spelled_like_a_pre_bound_operand_does_not_shadow_it(tmp_path):
+    (tmp_path / "w").mkdir()
+    body = '(let* ((a 7) (f (bind-proc (proc-ref g) :x a))) (let* ((%bound__f__x 99)) (f "s")))'
+
+    assert run_workflow(tmp_path / "w", f"() -> Int {body}", definitions=(G,)) == (7, [])
 
 
 V = ("(defunion V (A (k Int)) (B (j Int)))", '(defprompt pv (:fills (q :text)) -> V "V {q}.")')

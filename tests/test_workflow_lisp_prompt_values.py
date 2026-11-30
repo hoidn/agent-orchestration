@@ -656,11 +656,16 @@ def test_effect_ceiling_refusal_through_a_wrapper_names_the_specialization_as_de
 NAMES_THE_SPECIALIZATION = {
     "proc_lowering_cycle": (f"(rw providers.a {ASK} model)", "Pair",
                             "(defproc rw ((w Provider) (p Prompt[Pair]) (model String)) -> Pair (rw w p model))"),
-    "procedure_return_type_invalid": (
-        f"(w2 providers.a {ASK} 1)", "Int",
-        "(defproc w2 ((who Provider) (p Prompt[Pair]) (%prompt__1__0 Int)) -> Int\n"
-        "    (let* ((r (provider-result who :prompt p))) %prompt__1__0))"),
 }
+# `procedure_return_type_invalid` named the specialization by its internal name when an authored parameter was
+# spelled like a fill parameter (the fill's `String` was read for the authored `Int`). The review of P3 (finding
+# 3) made those names unwritable, so the program builds; the message keeps `shown_name` for any other route.
+SPELLED_LIKE_A_FILL = ("(defproc w2 ((who Provider) (p Prompt[Pair]) (%prompt__1__0 Int)) -> Int\n"
+                       "    (let* ((r (provider-result who :prompt p))) %prompt__1__0))")
+
+
+def test_an_authored_parameter_spelled_like_a_fill_parameter_is_its_own(tmp_path):
+    assert outcome(tmp_path, f"(w2 providers.a {ASK} 1)", SPELLED_LIKE_A_FILL)[0] == "builds"
 
 
 @pytest.mark.parametrize("code", sorted(NAMES_THE_SPECIALIZATION))
