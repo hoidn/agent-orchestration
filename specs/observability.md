@@ -38,7 +38,7 @@
     same way: a Claude `result` with `is_error` true (its `result` text, else
     its `subtype`), an `agy` `result` whose `status` is not `SUCCESS` (its
     `error`), and a Codex `error` event (its `message`) or `turn.failed` (its
-    `error.message`); a Codex failure that sends both shows the message twice.
+    `error.message`); a Codex failure that sends both shows the message once.
     Tool results, update bodies, full command bodies beyond
     the cut and thinking/reasoning payloads are omitted. The summary
     supersedes, by owner decision of 2026-11-29 (design

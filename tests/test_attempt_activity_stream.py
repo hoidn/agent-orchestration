@@ -188,6 +188,25 @@ def test_a_failure_the_stream_reports_reaches_the_console_and_the_activity_file(
     assert (shown in activity, shown in console) == (True, True), (activity, console)
 
 
+_CODEX_FAILURE_EVENTS = {"error": {"type": "error", "message": CODEX_FAILURE},
+                         "turn.failed": {"type": "turn.failed", "error": {"message": CODEX_FAILURE}}}
+
+
+@pytest.mark.parametrize("events", [("error", "turn.failed"), ("error",), ("turn.failed",)],
+                         ids=["both", "error-only", "turn-failed-only"])
+def test_a_codex_failure_is_shown_once_whichever_events_carry_it(tmp_path: Path, cleanup, events) -> None:
+    kit = build_kit(tmp_path, ("codex",))
+    cleanup(kit)
+    kit.stream("item0", b"".join([*_CODEX_LINES[:2], *(
+        json.dumps(_CODEX_FAILURE_EVENTS[name]).encode() + b"\n" for name in events)]))
+    kit.plan({"item0": "replay"})
+    kit.release("item0")
+    console = start_cli(kit, *RUN).communicate(timeout=120)[0]
+    activity = (kit.attempt_dir("item0") / "activity.txt").read_text(encoding="utf-8")
+
+    assert (activity.count(CODEX_FAILURE), console.count(CODEX_FAILURE)) == (1, 1), (activity, console)
+
+
 def test_a_plain_call_has_no_activity_file(tmp_path: Path, cleanup) -> None:
     kit = build_kit(tmp_path, ("claude",), plain=True)
     cleanup(kit)

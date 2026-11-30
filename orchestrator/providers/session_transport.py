@@ -390,6 +390,8 @@ class CodexExecJsonlAccumulator:
         self._line_number = 0
         self._tool_items: dict[str, str] = {}
         self._invalid_error: dict[str, Any] | None = None
+        self._failed_turn_line: int | None = None   # a `turn.failed` invalidates once its notice is emitted
+        self._failure_shown: str | None = None      # the failure notice emitted, so that a repeat is not shown
         self._finalized = False
         self._lock = threading.RLock()
 
@@ -407,7 +409,7 @@ class CodexExecJsonlAccumulator:
             if self._invalid_error is not None:
                 return
             self._buffer.extend(chunk)
-            while self._invalid_error is None:
+            while self._invalid_error is None and self._failed_turn_line is None:
                 newline_offset = self._buffer.find(b"\n")
                 if newline_offset < 0:
                     break
@@ -421,6 +423,7 @@ class CodexExecJsonlAccumulator:
                     emitted.append(("activity", tool_activity))
 
         self._emit_events(emitted)
+        self._invalidate_failed_turn()
 
     def snapshot(self) -> SessionIdentitySnapshot:
         """Return the current provisional identity and exact-terminal state."""
@@ -474,6 +477,7 @@ class CodexExecJsonlAccumulator:
                         emitted.append(("activity", tool_activity))
 
         self._emit_events(emitted)
+        self._invalidate_failed_turn()
 
         snapshot = self.snapshot()
         if snapshot.status == "invalid":
@@ -577,12 +581,9 @@ class CodexExecJsonlAccumulator:
         event_type = event.get("type")
         if event_type == _FAILED_TERMINAL_EVENT_TYPE:
             self._terminal_seen = True
-            self._invalidate(
-                "Session transport reported a failed provider turn",
-                {"line": self._line_number},
-            )
+            self._failed_turn_line = self._line_number      # invalid after this line's events are shown
             self._tool_items.clear()
-            return None, _codex_failure_notice(event)
+            return None, self._failure_notice(event)
         if (
             isinstance(event_type, str)
             and event_type in _TERMINAL_EVENT_TYPES
@@ -617,7 +618,7 @@ class CodexExecJsonlAccumulator:
             "item.started",
             "item.completed",
         } or not isinstance(item, Mapping):
-            return _codex_failure_notice(event)
+            return self._failure_notice(event)
         item_type = item.get("type")
         item_id = item.get("id")
         label = _TOOL_ITEM_LABELS.get(item_type) if isinstance(item_type, str) else None
@@ -646,6 +647,23 @@ class CodexExecJsonlAccumulator:
         if status in {"success", "succeeded"} or type(exit_code) is int:
             return f"Tool completed: {label}"
         return f"Tool finished: {label}"
+
+    def _failure_notice(self, event: Mapping[str, Any]) -> str | None:
+        """The event's failure notice unless the same one was already shown: Codex may report one failure as an
+        `error` event and then a `turn.failed`."""
+        notice = _codex_failure_notice(event)
+        if notice is None or notice == self._failure_shown:
+            return None
+        self._failure_shown = notice
+        return notice
+
+    def _invalidate_failed_turn(self) -> None:
+        """Invalidate for a `turn.failed` once its notice has been emitted: the display drops events of an invalid
+        transport."""
+        with self._lock:
+            if self._failed_turn_line is not None:
+                self._invalidate("Session transport reported a failed provider turn",
+                                 {"line": self._failed_turn_line})
 
     def _invalidate(self, message: str, context: Mapping[str, Any]) -> None:
         if self._invalid_error is None:
