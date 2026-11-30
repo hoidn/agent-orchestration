@@ -533,7 +533,7 @@ schema notation, not authored workflow files.
   - Read exactly one base prompt source:
     - `input_file` literally from WORKSPACE for workspace-owned or runtime-generated prompt material, or
     - `asset_file` literally from the directory containing the authored workflow file for bundled reusable-workflow assets.
-    - A declared source that is missing or cannot be read (a directory, no permission) fails the step before `started` with `input_file_read_failed` or `asset_file_read_failed`, naming the path; no provider is launched. An empty file is a valid, empty prompt source.
+    - A declared source that is missing or cannot be read (a directory, no permission) fails the step before `started` with `input_file_read_failed` or `asset_file_read_failed`, naming the path; no provider is launched. An empty file is a valid, empty prompt source. A plain `run` refuses an `asset_file` that a provider site uses and that is missing or not a file at launch, before any call, with `prompt_asset_missing` ([CLI, "Extern targets"](cli.md#evaluated-execution-target-235)); `asset_file_read_failed` applies to an asset that becomes unreadable after the launch (and on `resume`, which does not repeat the launch check).
     - A step committed while its prompt file was absent (possible only in runs recorded before this rule) is refused by `resume` with `effect_input_diverged` whether or not the file exists now; `invalidate` that step, create the file (an empty file is a valid prompt), then `resume`.
   - `asset_depends_on` source assets are injected in-memory as deterministic content blocks in declared order.
   - Apply workspace dependency injection in-memory if `depends_on.inject` is enabled (see `dependencies.md`).

@@ -295,11 +295,13 @@ alike.
 - A `resume` or `report` hint is location-independent: `cd <workspace> && ...`.
 - The dashboard prints the installed command name, `orchestrator`.
 
-**E2. Missing prompt files and unknown templates fail before the first call.** `compile`
-and `run --dry-run` check that every prompt asset file exists and every provider template
-name resolves. Only existence is checked; a prompt's content stays editable during a run.
+**E2. Missing prompt files and unknown templates fail before the first call.** `run`
+checks before its first call, and `run --dry-run` checks, that every prompt asset file
+exists and every provider template name resolves. Only existence is checked; a prompt's
+content stays editable during a run.
 
-**E3. A run ends with one summary line** on stderr: outcome, elapsed time, run root. The
+**E3. A run ends with one summary line** on stderr: outcome (completed, failed,
+interrupted or waiting), elapsed time, run root. The
 result value stays alone on stdout.
 
 **E4. `inputs.json` beside the source is the default input file**, like the three

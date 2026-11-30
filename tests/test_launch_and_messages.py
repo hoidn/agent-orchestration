@@ -2,6 +2,7 @@
 with stand-in providers on a closed PATH."""
 from __future__ import annotations
 
+import json
 import re
 import signal
 from pathlib import Path
@@ -136,3 +137,57 @@ def test_quiet_drops_the_summary_line(tmp_path: Path) -> None:
     _, stderr = start_cli(build_kit(tmp_path, ("claude",)), *RUN, "--quiet").communicate(timeout=120)
 
     assert not any(line.startswith("ended") for line in stderr.splitlines()), stderr
+
+
+def _broken_kit(tmp_path: Path, broken: str):
+    """The kit with `prompts.item`'s asset file removed (`prompt`) or made a directory (`prompt-directory`), or
+    `providers.codex` bound to no template (`template`)."""
+    kit = build_kit(tmp_path, ("claude",))
+    if broken.startswith("prompt"):
+        (kit.ws / "item.md").unlink()
+        if broken == "prompt-directory":
+            (kit.ws / "item.md").mkdir()
+    else:
+        providers = json.loads((kit.ws / "providers.json").read_text())
+        (kit.ws / "providers.json").write_text(json.dumps({**providers, "providers.codex": "no_such_template"}))
+    return kit
+
+
+EARLY_CHECKS = {"run": RUN, "dry-run": (*RUN, "--dry-run")}
+
+
+@pytest.mark.parametrize("broken", ["prompt", "prompt-directory"])
+@pytest.mark.parametrize("command", EARLY_CHECKS)
+def test_a_missing_prompt_asset_fails_before_any_call_naming_the_extern_and_path(tmp_path: Path, command,
+                                                                                 broken) -> None:
+    kit = _broken_kit(tmp_path, broken)
+    process = start_cli(kit, *EARLY_CHECKS[command])
+    _, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, "prompts.item" in stderr, "item.md" in stderr) == (2, True, True), stderr
+
+
+@pytest.mark.parametrize("command", EARLY_CHECKS)
+def test_an_unknown_provider_template_fails_before_any_call_naming_the_extern_and_name(tmp_path: Path,
+                                                                                       command) -> None:
+    kit = _broken_kit(tmp_path, "template")
+    process = start_cli(kit, *EARLY_CHECKS[command])
+    _, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, "providers.codex" in stderr, "no_such_template" in stderr) == (2, True, True), stderr
+
+
+@pytest.mark.parametrize("broken", ["prompt", "prompt-directory", "template"])
+def test_a_run_refused_for_an_extern_launches_nothing_and_leaves_no_run_root(tmp_path: Path, broken) -> None:
+    kit = _broken_kit(tmp_path, broken)
+    start_cli(kit, *RUN).communicate(timeout=120)
+
+    assert ((kit.ws / ".orchestrate" / "runs").exists(), sorted(kit.control.glob("started-*"))) == (False, [])
+
+
+@pytest.mark.parametrize("broken", ["prompt", "template"])
+def test_compile_accepts_a_program_whose_externs_do_not_resolve(tmp_path: Path, broken) -> None:
+    process = start_cli(_broken_kit(tmp_path, broken), "compile", "main.orc")
+    _, stderr = process.communicate(timeout=120)
+
+    assert process.returncode == 0, stderr

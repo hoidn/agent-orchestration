@@ -47,8 +47,8 @@ from tests.workflow_lisp_improve_example_sources import (
 
 ENTRY = "improve_experiment_proposal::run-experiment"
 PROVIDERS = {
-    "providers.proposal.review": "methods",
-    "providers.proposal.revise": "reviser",
+    "providers.proposal.review": "codex",     # built-in templates: a launch checks they exist; the executor is
+    "providers.proposal.revise": "claude",    # patched (`_Agents`), so neither CLI runs
 }
 
 
@@ -184,11 +184,11 @@ def _launched(root: Path) -> list[dict]:
 
 # Expected hook operations and executor inputs per scenario.
 
-APPROVED_CALLS = [("methods", "warmup", None), ("reviser", "warmup", "methods:add-1"), ("methods", "warmup+r", None)]
+APPROVED_CALLS = [("codex", "warmup", None), ("claude", "warmup", "methods:add-1"), ("codex", "warmup+r", None)]
 EXHAUSTED_CALLS = [
-    ("methods", "warmup", None), ("reviser", "warmup", "methods:add-1"),
-    ("methods", "warmup+r", None), ("reviser", "warmup+r", "methods:add-2"),
-    ("methods", "warmup+r+r", None), ("reviser", "warmup+r+r", "methods:add-3"),
+    ("codex", "warmup", None), ("claude", "warmup", "methods:add-1"),
+    ("codex", "warmup+r", None), ("claude", "warmup+r", "methods:add-2"),
+    ("codex", "warmup+r+r", None), ("claude", "warmup+r+r", "methods:add-3"),
 ]
 
 
@@ -226,7 +226,7 @@ def test_documented_command_dry_runs_the_example(tmp_path: Path) -> None:
 )
 def test_executor_consumes_the_returned_proposal(workspace: Path, reviewer, calls, launched, status) -> None:
     files = _install(workspace, MAINTAINED_EXAMPLE.read_text(encoding="utf-8"))
-    agents = _Agents({"methods": reviewer, "reviser": _reviser})
+    agents = _Agents({"codex": reviewer, "claude": _reviser})
 
     result = _run(files, agents)
 
@@ -239,7 +239,7 @@ def test_executor_consumes_the_returned_proposal(workspace: Path, reviewer, call
 
 def test_resume_after_the_final_continue_projects_the_latest_proposal(workspace: Path) -> None:
     files = _install(workspace, MAINTAINED_EXAMPLE.read_text(encoding="utf-8"))
-    agents = _Agents({"methods": _revise("methods"), "reviser": _reviser})
+    agents = _Agents({"codex": _revise("methods"), "claude": _reviser})
     from orchestrator.workflow.evaluated import runtime
     class AfterLastProvider(BaseException):
         pass

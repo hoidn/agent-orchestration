@@ -15,6 +15,7 @@ from ..build import FrontendBuildRequest
 from ..build import _load_imported_workflow_bundle_manifest
 from ..build_manifest_io import (
     ConfigurationReadTrace,
+    _cli_request_diagnostic,
     _json_data,
     _load_command_boundaries_manifest_payload,
     _load_prompt_extern_mapping,
@@ -25,7 +26,7 @@ from ..build_manifest_io import (
 )
 from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
 from ..effects import EffectSummary
-from ..workflows import Stage3CompileResult
+from ..workflows import PromptExtern, ProviderExtern, Stage3CompileResult
 from ..reader import SourceReadTrace
 from .build import Builder, build_closed_program
 from .effects import require_command_closures
@@ -84,6 +85,66 @@ def refuse_confined_run_ref_sites(program: ClosedProgram) -> None:
             "confined run-ref children with provider effects have no qualified transport yet: "
             + ", ".join(names)
         )
+
+
+def _perform_nodes(value: object):
+    if isinstance(value, Mapping):
+        if value.get("k") == "perform":
+            yield value
+        for item in value.values():
+            yield from _perform_nodes(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _perform_nodes(item)
+
+
+def _named(kind: str, externs, value: str, matches) -> str:
+    """`<kind> extern <names>` for the externs bound to `value`, or `<kind>` when none is."""
+    names = sorted(extern.name for extern in externs if matches(extern, value))
+    return f"{kind} extern {', '.join(names)}" if names else kind
+
+
+def _binds_asset(extern, path: str) -> bool:
+    return isinstance(extern, PromptExtern) and extern.source_kind == "asset_file" and extern.path == path
+
+
+def _binds_template(extern, template: str) -> bool:
+    return isinstance(extern, ProviderExtern) and extern.provider_id == template
+
+
+def require_extern_targets(built: ClosedProgramBuildResult, request: FrontendBuildRequest) -> None:
+    """`run` and `run --dry-run` (design E2): every `asset_file` prompt and every provider template that a
+    provider site of the program uses exists, before any call. Existence only: a prompt's content is read when its
+    step runs. One diagnostic per missing file or unknown template, at its manifest, naming the extern.
+
+    Depends on the files beside the program's sources and on `ProviderRegistry()` (the templates a run resolves)."""
+    from orchestrator.providers.registry import ProviderRegistry
+
+    nodes = list(_perform_nodes(built.program.tree))
+    templates = sorted({node["provider"] for node in nodes if isinstance(node.get("provider"), str)})
+    assets = sorted({node["prompt"]["path"] for node in nodes if isinstance(node.get("prompt"), Mapping)
+                     and node["prompt"].get("source_kind") == "asset_file"})
+    externs = tuple(built.typed_program.externs.values())
+    # ponytail: an asset passes when it exists beside any source file of the program, since one manifest serves
+    # every module and each resolves it from its own directory; per-module checking needs each site's module.
+    source_dirs = {Path(path).parent for path in built.typed_program._io_source_paths.values()}
+    source_dirs.add(request.source_path.parent)
+    diagnostics = [
+        _cli_request_diagnostic(
+            code="prompt_asset_missing", path=request.prompt_externs_path or request.source_path,
+            message=f"{_named('prompt', externs, asset, _binds_asset)}: "
+                    f"asset file {asset} does not exist beside the workflow source {request.source_path}")
+        for asset in assets if not any((directory / asset).is_file() for directory in source_dirs)
+    ]
+    registry = ProviderRegistry()
+    diagnostics.extend(
+        _cli_request_diagnostic(
+            code="provider_template_unknown", path=request.provider_externs_path or request.source_path,
+            message=f"{_named('provider', externs, template, _binds_template)}: {template} is not a provider template")
+        for template in templates if not registry.exists(template)
+    )
+    if diagnostics:
+        raise LispFrontendCompileError(tuple(diagnostics))
 
 
 def closed_build_key(

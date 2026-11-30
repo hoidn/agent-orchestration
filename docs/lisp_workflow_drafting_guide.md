@@ -259,8 +259,11 @@ to emit when a workflow refers to a named prompt extern.
   prompt assets.
 - Use explicit `input_file` object bindings for workspace-owned or
   runtime-generated prompt material.
-- Runtime prompt existence checks, path-root enforcement, and prompt-read
-  diagnostics still belong to the shared provider/runtime layer.
+- Path-root enforcement and prompt-read diagnostics belong to the shared
+  provider/runtime layer. `run` (before its first call) and `run --dry-run`
+  also check that each `asset_file` prompt and each provider template the
+  program uses exists ([CLI, "Extern targets"](../specs/cli.md#evaluated-execution-target-235));
+  `compile` does not.
 
 Examples:
 

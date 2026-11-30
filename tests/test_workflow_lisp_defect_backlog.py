@@ -529,7 +529,10 @@ AMENDED: dict[str, tuple[tuple | None, str]] = {
     "D9-ref": (None, "2026-11-13, coordinator ruling: D9-ref's remaining outcome is E9, entered as E9-local"),
     "E8": (KNOWN["E8"], "2026-11-14, staged-authoring Task 0b: D5 of that plan, not fixed, refused by name"),
 }
-AMENDED_WANTED: dict[str, tuple[tuple | None, str]] = {}
+AMENDED_WANTED: dict[str, tuple[tuple | None, str]] = {
+    "E15-missing": (("ran", 2, 0, 0, "prompt_asset_missing"),
+                    "2026-11-29, run-operator-visibility T5 (design E2): `run` refuses a missing asset_file at launch"),
+}
 
 # Rows the plan names as needing a control whatever their signature.
 PAIRED = frozenset({"A2-C", "A2-G", "A2-M", "A3-path", "A3-string", "A4-abs", "A4-dotdot", "A4-symlink", "B1",
@@ -1198,9 +1201,10 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     "A4-asset-abs": ProviderRow(ASSET_LEAVES_SOURCE_TREE, prompt=("asset_file", "OUTSIDE")),
     "A4-asset-dotdot": ProviderRow(ASSET_LEAVES_SOURCE_TREE, prompt=("asset_file", "../outside.md")),
     "A4-asset-symlink": ProviderRow(ASSET_LEAVES_SOURCE_TREE, prompt=("asset_file", "link.md")),
-    # Not planned (E15): the extern's path is checked when the call runs; the build does not read it. Its
-    # second spelling, an `asset_file` outside the source tree, is the row `A4-asset-dotdot`.
-    "E15-missing": ProviderRow(ASSET_LEAVES_SOURCE_TREE, prompt=("asset_file", "missing.md")),
+    # E15, fixed by run-operator-visibility design E2: the build still does not read the extern's path, and `run`
+    # refuses a missing one at launch (exit 2, no run root, no launch). Its second spelling, an `asset_file`
+    # outside the source tree, is the row `A4-asset-dotdot`.
+    "E15-missing": ProviderRow(("ran", 2, 0, 0, "prompt_asset_missing"), prompt=("asset_file", "missing.md")),
     # D18: the provider extern bound by `let*` in the entry's body; fixed by Task P1 of the staged-authoring plan.
     "D18": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run) (defrecord Result (ok Bool))
@@ -1297,8 +1301,9 @@ def observe_provider(row_id: str, tmp_path: Path) -> tuple[tuple, str]:
 
 
 def _ran(done: subprocess.CompletedProcess, launches: int, leaks: int) -> tuple:
-    """A provider row's outcome; a run that fails adds the diagnostic codes it prints."""
-    codes = re.findall(r"^\[([a-z_0-9]+)\]", done.stderr, re.MULTILINE) if done.returncode else []
+    """A provider row's outcome; a run that fails adds the diagnostic codes it prints, as `[code] ...` lines or as
+    rendered diagnostics (`<path>:<line>:<column>: [code] ...`, a launch refusal)."""
+    codes = re.findall(r"^(?:\S+:\d+:\d+: )?\[([a-z_0-9]+)\]", done.stderr, re.MULTILINE) if done.returncode else []
     return ("ran", done.returncode, launches, leaks, *codes)
 
 

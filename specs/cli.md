@@ -418,13 +418,30 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   The flat-route export flags (`--emit-executable-ir`, `--emit-core-ast`,
   `--emit-runtime-plan`, `--emit-semantic-ir`, `--emit-source-map`,
   `--emit-debug-yaml`) refuse with `workflow_lisp_cli_input_unsupported`.
+- Extern targets. `run` checks, after it has built the program and bound
+  its inputs and before it creates the run root or launches any provider or
+  command, that every `asset_file` prompt and every provider template that a
+  provider site of the program uses exists: the prompt file beside a source
+  file of the program (the entry's directory or an imported module's), the
+  template among the built-in provider templates. `run --dry-run` checks the
+  same. Manifest entries no site uses are not checked, and neither `compile`
+  nor `resume` checks. Each missing file or unknown template gives one
+  diagnostic at its manifest, naming the externs bound to it:
+  `[prompt_asset_missing] prompt extern <name>: asset file <path> does not
+  exist beside the workflow source <source>` or
+  `[provider_template_unknown] provider extern <name>: <template> is not a
+  provider template`; the command exits `2` and leaves no run root (the build
+  directory is published, as for any launch refusal). Only existence is
+  checked: a prompt's content is read when its step runs and stays editable
+  during a run.
 - `run` builds the same bundle (publishing the build directory), binds
   `--input` overrides over `--input-file` against the fresh program, takes the
   workspace lock, publishes the run authority under the run writer lock and
   evaluates. `--dry-run` builds (still publishing the build directory) and
-  binds without a lock or a run root, prints one stderr line
+  binds without a lock or a run root, checks the extern targets (above),
+  prints one stderr line
   `checked <entry workflow>  <n> effect sites`, and exits `0`, `2` for a
-  compile or binding error, or `1` for a missing `--input-file`. `--state-dir DIR` places
+  compile, binding or extern-target error, or `1` for a missing `--input-file`. `--state-dir DIR` places
   the run at `DIR/RUN_ID` and records its relationship to the workspace as the
   header `result_root`; `--run-ref-root DIR`, or its default, is recorded as
   `run_ref_root`. Provider stdout and stderr are streamed to the process's
@@ -856,6 +873,7 @@ the `resume` command.
 | `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume` | 2 | None; `run` creates no run root |
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
+| `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |
 | Workflow input binding failure (a missing, unknown, mistyped or non-finite input): no named code; `run` and `--dry-run` print `Validation error: Workflow input binding failed: <detail>`, `resume` prints `[resume_preflight_failed] Workflow input binding failed: <detail>`; the detail names the input and says why in every case: a missing input is required and has no default, an unknown name is not declared by the workflow (every unknown name is listed), and a value that fails its contract (a mistyped value, a record with a missing or extra field, a missing path, a non-finite `Float`, a failed conversion) gives the violation | `run`; the fresh inputs of `resume` | 2 | None; `run` creates no run root |
 | `resume_preflight_failed` | `resume` refusals without a code of their own: a non-canonical `--run-ref-root`, an input binding failure, an unreadable recipe input file, `--accept-changes` with no unfinished command attempt to accept (last in step 10), or with a token when nothing needs accepting | 2 | None |
 | `command_transport_required`, `command_interpreter_missing` | `run` publication (a checked command without argv transport; a bare interpreter that does not resolve on `PATH` or is not launchable), printed as `Validation error: …` | 2 | None; no run root |
@@ -887,7 +905,7 @@ the `resume` command.
 | `invalidate_agent_session_advanced` | `invalidate` over an agent turn attempt whose native session advanced or may have advanced; `resume` whose plan's cancelled range holds such an attempt | 2 | None written |
 | `undefined_variables`, `effect_input_invalid` | a reached command's template or input document before its `started` | 1; 2 in resume preflight at a command with a retry baseline | No `started`, directory or dispatch; failed terminal where the journal permits. Against an active commit the same condition is `effect_input_diverged`; with only a prior start the code is kept |
 | `command_closure_unreadable` | a reached command's closure before a first attempt (missing, unreadable, cyclic or unsupported entry), or a C4 destination overlap (reason `runtime destination overlaps command closure`) | 1 | No `started`, directory or dispatch; failed terminal where the journal permits. Against a prior start or commit a resolution failure is `effect_input_diverged`; a destination overlap keeps this code |
-| `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
+| `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started`; a plain `run` refuses a missing `asset_file` at launch instead (`prompt_asset_missing`, "Extern targets" above), so `asset_file_read_failed` is for one that becomes unreadable after launch or is reached by `resume` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
 | `provider_timeout_nonpositive` | a reached provider or agent turn whose `:timeout-sec` from a name or a field resolves below 1, before its `started` (a literal is checked at compile time) | 1; `resume` reaches the same value and exits 1 again | No `started`, directory or launch; failed terminal where the journal permits |
 | `duplicate_artifact_name`, `prompt_output_position_destination_collision`, `prompt_output_position_contract_mismatch` | a reached provider, phased provider or agent turn about to be started, before its `started` (not a pending agent turn whose completed work is recovered), whose output slot is named like an artifact that every result has (`duplicate_artifact_name`: a record's fields; a union's discriminant, its shared fields and the fields every variant has, while a field that only some variants have is checked after launch against the variant returned), whose two output slots, or one slot and the result bundle, resolve to one destination (`prompt_output_position_destination_collision`), or whose slot path resolves outside the workspace, for example through a link an earlier step made (`prompt_output_position_contract_mismatch`) | 1; on `resume` at an open phased step, 1 after its old attempt is cleaned up, abandoned and, when pending, closed `failed` with this code; 2 in `resume` preflight at a plain provider's pending start, or at an agent turn's pending start with nothing to recover | No `started`, directory or launch; failed terminal where the journal permits. Not checked against an active commit: a row committed before the check replays. Inside `provider_result_invalid`, `duplicate_artifact_name` remains a violation type of the after-launch check |
 | `effect_attempt_path_exists`, `effect_attempt_allocation_failed` | attempt allocation after `started` | 1 | `failed` row with `exit_info {errno}`; the existing directory is preserved; failed terminal where permitted |

@@ -36,7 +36,7 @@ from orchestrator.workflow.type_descriptor import transport_schema_for_descripto
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import (
     ConfinedRunRefUnavailable, build_closed_program_bundle, prepare_closed_program_bundle,
-    refuse_confined_run_ref_sites,
+    refuse_confined_run_ref_sites, require_extern_targets,
 )
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, render_diagnostic
 from orchestrator.workflow_lisp.reader import SourceReadTrace
@@ -360,7 +360,9 @@ def run_evaluated_workflow(
         logger.error("[%s] %s", exc.code, exc)
         return 2, None, None, {}
     _show_compile_warnings(built, args)
-    bound_inputs = _bind_initial_inputs(built.program, args, resume_request, workspace) if reserved else _bind_recipe(built.program, resume_request, workspace)
+    bound_inputs = _bind_launch_inputs(built.program, args, resume_request, workspace, reserved)
+    if _externs_unresolved(built, request):
+        return 2, None, None, {}
     if getattr(args, "dry_run", False):
         if getattr(args, "terminal_lines", False):
             say(f"checked {built.program.tree['entry']}  {len(built.program.sites)} effect sites")
@@ -409,6 +411,24 @@ def _durable_locator(path: Path, workspace: Path) -> str:
         return resolved.relative_to(workspace).as_posix()
     except ValueError:
         return resolved.as_posix()
+
+
+def _bind_launch_inputs(program, args, recipe, workspace, reserved):
+    if reserved:
+        return _bind_initial_inputs(program, args, recipe, workspace)
+    return _bind_recipe(program, recipe, workspace)
+
+
+def _externs_unresolved(built, request) -> bool:
+    """Design E2, after binding and before any run state or call: log one diagnostic per missing prompt file or
+    unknown template that the program's provider sites use; True when there was one."""
+    try:
+        require_extern_targets(built, request)
+    except LispFrontendCompileError as exc:
+        for diagnostic in exc.diagnostics:
+            logger.error(render_diagnostic(diagnostic))
+        return True
+    return False
 
 
 def _bind_initial_inputs(program, args, recipe, workspace):
