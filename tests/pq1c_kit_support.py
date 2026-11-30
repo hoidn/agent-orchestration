@@ -42,8 +42,10 @@ PLAN = {"claude": [
 FAILING_PLAN = {"claude": [{"mode": "nonzero-before-append"}]}
 
 _RESULT = '"session_id": session, "result": "ok"}'
+# `usage` is the turn's own, as the real CLI's result line carries it (a resumed turn's usage reads it).
 _USAGE = (', "total_cost_usd": 0.0042, "modelUsage": {"claude-haiku-5-5": {"inputTokens": 1000, "outputTokens": 200,'
-          ' "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "costUSD": 0.0042}}')
+          ' "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "costUSD": 0.0042}}, "usage": {"input_tokens":'
+          ' 1000, "output_tokens": 200, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}')
 _INIT = '"session_id": session, "model": "fake"}'
 _STORE = 'Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "ws"'
 assert FAKE_CLAUDE.count(_RESULT) == FAKE_CLAUDE.count(_INIT) == FAKE_CLAUDE.count(_STORE) == 1

@@ -262,7 +262,8 @@ python -m orchestrator resume <run_id>
 ```
 
 A read-only language server over the same compiler gives editors diagnostics,
-go-to-definition, hover, prompt highlighting and symbols: install the `[lsp]`
+go-to-definition, hover, symbols and highlighting (names from the server, the
+rest from a Vim syntax file generated from the compiler): install the `[lsp]`
 extra and run `python -m orchestrator.lsp`
 ([setup](docs/workflow_lisp_language_server_setup.md)).
 

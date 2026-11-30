@@ -17,6 +17,9 @@ from importlib import resources
 
 FIELDS = ('input', 'output', 'cache_read', 'cache_write')
 UNAVAILABLE = 'unavailable'
+# The `reason` of a `usage.json` whose rows are an upper bound: a session total that includes the session's history
+# from before the launch (`usage.usage_from_stdout`, `continued`). The cap counts it; `report` marks it.
+UPPER_BOUND = 'includes_session_history'
 
 
 def number(value, *, positive=False):
@@ -121,9 +124,12 @@ def _highest_tier(table: Mapping) -> Mapping:
 def cap_cost(usage, table: Mapping) -> float | None:
     """The cap's figure for one `usage.json`: the larger of the CLI's reported cost and the highest-tier price.
 
-    None (unmetered) unless the usage is `reported` and `complete` with priced rows.
+    None (unmetered) unless the usage is `reported` with priced rows and either `complete` or an upper bound
+    (`reason` `UPPER_BOUND`), which over-counts, the cap's safe side.
     """
-    if not isinstance(usage, Mapping) or usage.get('status') != 'reported' or usage.get('complete') is not True:
+    if not isinstance(usage, Mapping) or usage.get('status') != 'reported':
+        return None
+    if usage.get('complete') is not True and usage.get('reason') != UPPER_BOUND:
         return None
     rows = usage.get('rows')
     if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):

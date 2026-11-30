@@ -27,6 +27,7 @@ from orchestrator.providers.native_store import NativePosition, NativeStoreError
 from orchestrator.providers.registry import ProviderRegistry
 from orchestrator.providers.types import ProviderSessionMode, ProviderSessionRequest
 from orchestrator.workflow.run_ref.contracts import canonical_json_bytes, canonical_sha256
+from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from .agent_sessions import (
     AgentBinding, Receipt, effective_cwd, merged_receipt, pinned_config_digest, read_receipt, resolve_agent_reference,
@@ -253,9 +254,24 @@ def _launch(attempt, resolved: ResolvedTurn, request, handle):
             executor=attempt.provider_executor, attempt_files=attempt.attempt_files, workspace_files=attempt.workspace_files,
             result_path=_result_path(attempt), stream_output=attempt.stream_output, launch_cwd=attempt.launch_cwd,
             logical_workspace_root=attempt.workspace if attempt.launch_cwd is not None else None,
-            session_request=request, observation_handle=handle, control=control)
+            session_request=request, observation_handle=handle, control=control,
+            usage_baseline=_predecessor_stdout(attempt, resolved))
         control.attach_execution_future(future)
         return future.result()
+
+
+def _predecessor_stdout(attempt, resolved: ResolvedTurn) -> bytes | None:
+    """The committed predecessor turn's transport stdout: where the session stood when this turn resumes it (the
+    native head is checked equal to that turn's position first, D1), the baseline of a session-total usage figure.
+    None for a first turn, or when the file is gone or unreadable: a Codex turn then records the thread's total as an
+    upper bound (`usage.usage_from_stdout`), never as its own figure."""
+    if resolved.predecessor is None:
+        return None
+    run_files = attempt.authority.run_files or WorkspaceFiles(attempt.authority.run_root)
+    try:
+        return run_files.read(Path(resolved.predecessor.data["result_path"]).parent / "stdout.txt")
+    except (OSError, ValueError):
+        return None
 
 
 def perform_turn(attempt, *, views=None):

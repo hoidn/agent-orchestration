@@ -62,7 +62,8 @@ class Plan:
     commits are cancelled and pending starts retired, or None. `unproven` lists the unfinished command attempts the
     acceptance covers: identity, attempt, and the digest of their declared files as rehashed now, None when replay
     does not reach them yet, and `unproven_reasons` why each is not proven clean. `waiting` holds the pending host
-    requests the plan keeps; `costs` each cancelled provider-class commit's priced cost (None: unknown)."""
+    requests the plan keeps; `costs` each cancelled provider-class commit's priced cost (None: unknown) and the
+    mark it is shown with (`usage.usage_bound`)."""
 
     record: str
     program: ClosedProgram | None
@@ -77,7 +78,7 @@ class Plan:
     token: str
     unproven_reasons: tuple[str, ...] = ()
     waiting: tuple[str, ...] = ()
-    costs: tuple[tuple[str, float | None], ...] = ()
+    costs: tuple[tuple[str, float | None, str], ...] = ()
     # The `_EffectInputDiverged` at the cut when a changed input is why it is there; None otherwise.
     divergence: Exception | None = field(default=None, compare=False, repr=False)
 
@@ -514,16 +515,18 @@ def _request_id(snapshot, entry) -> str | None:
     return start.data.get("host_request", {}).get("request_id")
 
 
-def _costs(authority, snapshot, cancelled) -> tuple[tuple[str, float | None], ...]:
-    """Each cancelled provider-class step's attempts so far, priced as `report` prices a step (None: not metered)."""
+def _costs(authority, snapshot, cancelled) -> tuple[tuple[str, float | None, str], ...]:
+    """Each cancelled provider-class step's attempts so far, priced and marked as `report` prices and marks a step
+    (None: not metered)."""
     metered = [entry.data for entry in cancelled if snapshot.lineage.class_at(entry.offset, _id(entry)) in _PROVIDER_CLASSES]
     if not metered:
         return ()
     from orchestrator.providers.pricing import load_price_table
-    from orchestrator.providers.usage import run_usage
+    from orchestrator.providers.usage import run_usage, usage_bound
 
     per_step, _total = run_usage(authority.run_root, metered, load_price_table())
-    return tuple((row["identity"], per_step[row["identity"]]["cost_usd"]) for row in metered)
+    return tuple((row["identity"], per_step[row["identity"]]["cost_usd"], usage_bound(per_step[row["identity"]]))
+                 for row in metered)
 
 
 # ---- acceptance: step 10's gate and step 11's write (design §4, §6) ------------------------------------------------

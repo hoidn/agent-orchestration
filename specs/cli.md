@@ -491,7 +491,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   or run-reference effect (an agent turn: where a new attempt would be
   allocated, so a completed pending turn is still recovered), the run stops
   with `spend_cap_unmetered` when that call cannot be metered: its template
-  reports no usage (`<name>_plain`, `gemini`, an OMP template or a workflow-registered template; bind the
+  reports no usage (`<name>_plain`, `gemini`, an OMP template or the plain command of a workflow-registered template, which declares no transport; bind the
   built-in name; an agent turn or a `:delivery :two-turn` call is judged by the template's session
   commands, which it launches), it is a
   phased provider step, its model (the step's `:model` or the template
@@ -504,7 +504,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   when this invocation began (the invocation records that set once, at its
   start, and reads no clock). Any counted attempt whose usage is unknown,
   `complete: false` (a lower bound, e.g. a killed, timed-out or terminated
-  turn), unpriced or not a regular file, and any attempt without a
+  turn; an upper bound, `reason: "includes_session_history"`, is counted
+  instead: [launches with history](providers.md#launches-with-history)),
+  unpriced or not a regular file, and any attempt without a
   `usage.json` that is not in flight (a call cut off by a kill: its own retry
   stops), stops the run with `spend_cap_unmetered`. Spend at or over the cap stops it with
   `spend_cap_reached`. The cap prices conservatively: an attempt's figure is
@@ -968,7 +970,7 @@ the `resume` command.
 
 | Code | Recovery lines name | Commands printed |
 | --- | --- | --- |
-| `resume_program_changed` | each effect site added, removed or changed between the recorded and the current program, by identity (provenance ignored), or that only code between effects changed; then the plan (kept, cancelled with recorded cost, the commit at the cut and what differed, asked again, unfinished steps retried, what runs first) and the command that accepts it, all before the restore line, or the reason no plan can be accepted | `resume --accept-changes=TOKEN` when a plan can be accepted; `resume` after restoring the source (not offered when the installed orchestrator differs from the one the run's run references recorded); or a fresh `run`, in which every step runs again |
+| `resume_program_changed` | each effect site added, removed or changed between the recorded and the current program, by identity (provenance ignored), or that only code between effects changed; then the plan (kept, cancelled with recorded cost, marked `≥`, `≤` or `~` as `report` marks it, the commit at the cut and what differed, asked again, unfinished steps retried, what runs first) and the command that accepts it, all before the restore line, or the reason no plan can be accepted | `resume --accept-changes=TOKEN` when a plan can be accepted; `resume` after restoring the source (not offered when the installed orchestrator differs from the one the run's run references recorded); or a fresh `run`, in which every step runs again |
 | any failure of `resume --accept-changes=TOKEN` after the program artifact is stored (window W4) or after its record is durable | that the accepted change may be, or is, in force and that nothing was dispatched | `report --run-id RUN_ID`, which lists the run's programs; `resume`, which continues under the program in force |
 | `resume_inputs_changed` | the inputs whose bound value differs | `resume` after restoring them; or a fresh `run` with the new values |
 | `effect_input_diverged`, a step the memo shows committed, when no step whose latest attempt is pending or failed uses a changed file (a step invalidated and not yet run again does not count) | the identity, the changed input parts and implementation files; then the plan C10 computes and the command that accepts it, or the reason no plan can be accepted | `resume --accept-changes=TOKEN`, which does both; or `invalidate RUN_ID 'IDENTITY'` then `resume`; this step and all later ones run again and workspace files are not rolled back |

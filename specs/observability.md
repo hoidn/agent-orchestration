@@ -201,7 +201,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     its latest class, so a cut refunds nothing:
     `{"tokens": {"input", "output", "cache_read", "cache_write"} | null,
     "cost_usd": float | null, "attempts": n, "unknown_attempts": k,
-    "partial": bool, "models": {"served": [...], "requested": [...]}}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
+    "partial": bool, "upper_bound": bool, "models": {"served": [...], "requested": [...]}}`. Other steps, except a row with `metered_attempts`, have no `usage`; a run with no
     provider-class step has no `run.usage` key and its markdown no `## Usage`
     section.
     - Unknown attempts: an attempt whose `usage.json` is absent (killed before
@@ -225,14 +225,22 @@ derives solely from the validated `.orc` executable and `state.json`.
       so the two figures differ by design.
     - `partial` is true when the figures are a lower bound: some attempt is
       unknown, unpriced, priced from `reported_cost_usd` alone, or its usage
-      is `complete: false`.
+      is `complete: false` for a reason other than an upper bound.
+    - `upper_bound` is true when some attempt's figures overstate its own
+      usage: `reason: "includes_session_history"`, a session total that
+      includes a forked or resumed session's earlier history
+      ([providers](providers.md#launches-with-history)).
     - `models` lists, sorted, the model ids the attempts' reported rows name
       (`served`; a Codex row names the requested model, since its stream does
       not name one) and the attempts' `requested_model` values (`requested`).
     - Markdown prints a step's `usage` line and a `## Usage` section with the
       run total and the table's source and date: `unknown` when no attempt
       reported, `cost_usd unknown` when nothing could be priced, a leading `≥`
-      on partial figures, and never `0` for an unmetered step. A `model` line
+      on partial figures, a leading `≤` on upper-bound ones and `~` when both
+      (`usage.usage_bound`), the last two with a note that they include a
+      session's earlier history, and never `0` for an unmetered step. The
+      dashboard's usage figure and the edit plan's cost of a cancelled step
+      carry the same mark (and the dashboard the same note). A `model` line
       follows each `usage` line and the total: the served ids (`unknown` when
       none was reported), then `(requested ...)` when a requested id is not
       among them; no line when neither is known.

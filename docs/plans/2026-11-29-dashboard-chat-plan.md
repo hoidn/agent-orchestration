@@ -1,6 +1,7 @@
 # A Chat Tab On The Run Page: Implementation Plan
 
-**Status: Plan, proposed 2026-11-29.** The owner asked for the tab on 2026-11-29; the
+**Status: Plan in execution.** T1 (level 1) is built, reviewed and on `main`; T2 is in
+implementation; T3 to T5 are not started. The owner asked for the tab on 2026-11-29; the
 [ledger](#ledger) holds the request and the coordinator's rulings. It plans levels 1 and 2 of the
 [design](../design/dashboard_chat.md) and the open-input launch mode they need. Level 3, a
 terminal in the tab, is not built: it is an [open owner decision](#user-input-conditions). It is
@@ -17,7 +18,7 @@ argv and are in the "other" column.
 
 | After | Claude plain call | Codex plain call, `agy` call, other Claude templates | Agent turn | Phased call, OMP call |
 | --- | --- | --- | --- | --- |
-| **T1** level 1 | On the Chat tab of a step: the readable stream, one line that says why the call cannot be messaged, and commands to copy. Live: `tail -f` on the stream. Ended: `claude --resume <id> --fork-session`, when the call recorded a session id (today a call bound to `claude_unrestricted_workspace_metered`; every plain call once M1 has landed) | The same. Ended: `codex fork <id>`, or `agy --conversation <id>` with the note that it appends to the conversation, on the same condition | The stream and the reason `agent_turn`. No continue command until the fork probes pass | Phased, live: a read-only `tmux attach` line. OMP: the stream where there is one. No continue command |
+| **T1** level 1 | On the Chat tab of a step: the readable stream, one line that says why the call cannot be messaged, and commands to copy. Live: `tail -f` on the stream. Ended: `claude --resume <id> --fork-session`, when the call recorded a session id (every call bound to a built-in name records one; a `<name>_plain` call does not) | The same. Ended: `codex fork <id>`, or `agy --conversation <id>` with the note that it appends to the conversation, on the same condition | The stream and the reason `agent_turn`. No continue command until the fork probes pass | Phased, live: a read-only `tmux attach` line. OMP: the stream where there is one. No continue command |
 | **T2** open input | Nothing new to do. `run --chat` and `resume --chat` exist; a call launched under them keeps its input open, ends as before and leaves `messages/` in its attempt directory. The tab's line for a run started without the flag says to stop it and `resume --chat` | Unchanged: `--chat` does not change how these launch | Unchanged | Unchanged |
 | **T3** operator messages | **Send a message from a terminal** to a live call of a `--chat` run: `orchestrator message RUN_ID "text"`. The message shows in the stream as `Operator (name): text`, the reply follows, `report` counts it, and the tab lists it with its state and shows the command with the run and step filled in | Cannot be messaged. The tab says why | Cannot be messaged | Cannot be messaged |
 | **T4** web form | **Send it from the tab**, under `dashboard --write`, from a browser on the same machine (or through an SSH port forward that keeps the port number), after entering the secret the dashboard printed | Unchanged | Unchanged | Unchanged |
@@ -50,9 +51,9 @@ terminal; `codex app-server`; open input as the default.
 | --- | --- | --- |
 | The redesigned run page (run visibility Tranche 7) | On `main` | T1 |
 | The readable stream `activity.txt` (run visibility Tranche 1) | On `main` | T1 |
-| **M1**: metering by default through `ProviderRegistry.plain_call` ([run visibility plan, Tranche 3](2026-11-29-run-operator-visibility-plan.md#tranche-3-usage-by-default-design-m1-to-m3)) | **Not landed**; in implementation on another branch | T2.4, T2.5 and T2.7 directly; T3 through T2. T1 does not need it |
+| **M1**: metering by default through `ProviderRegistry.plain_call` ([run visibility plan, Tranche 3](2026-11-29-run-operator-visibility-plan.md#tranche-3-usage-by-default-design-m1-to-m3)) | On `main` | T2.4, T2.5 and T2.7 directly; T3 through T2. T1 does not need it |
 | G1a, the scripted capture of Claude's stream input | Run; [result](#ledger) | T2 |
-| The fork design's `_FORKS` table ([plan](2026-11-29-provider-session-context-plan.md)) | Not implemented | Nothing. T1 task 2 adds the interactive commands beside `_TRANSPORTS`; whichever lands second moves them into one table |
+| The fork design's `_FORKS` table ([plan](2026-11-29-provider-session-context-plan.md)) | On `main` | Nothing. T1 task 2 added the interactive commands (`INTERACTIVE_CONTINUE`) beside `_TRANSPORTS`, and `_FORKS` landed beside them; the move into one table is not done ([ledger](#ledger)) |
 
 ## Rules For Every Task
 
@@ -138,7 +139,7 @@ no response differs in headers from today's.
 is launched with its input kept open and closed by the rule of I3. Nobody can send a message yet;
 an unattended run behaves as before.
 
-**Prerequisites.** M1 for tasks 4, 5 and 7. Before M1 lands: tasks 1, 2, 3 and 6 can be built.
+**Prerequisites.** M1 for tasks 4, 5 and 7; it is on `main`. Without it, tasks 1, 2, 3 and 6 could be built.
 Tasks 1, 2 and 6 can also be merged (a test fixture, a codec callback nobody passes, and a usage
 rule for a stream shape no call produces today). Task 3 is reviewed on the tranche branch and
 merges with tasks 4 and 5: a kept-open input path is not put on `main` without its caller.
@@ -182,7 +183,7 @@ merge (it changes what a launch does).
 it, records what it did, shows it in the stream, and `report` and the tab say the step was
 steered.
 
-**Prerequisites.** T2, and through it M1. Before M1 lands: task 1 and the `report` half of task
+**Prerequisites.** T2, and through it M1 (on `main`). Before T2 lands: task 1 and the `report` half of task
 4 can be built against `messages/` directories a test makes by hand; they merge with the
 tranche, since nothing creates such a directory before T2.
 
@@ -274,8 +275,8 @@ agent turn's row shows `agent_turn`.
 ## Order And Dependencies
 
 ```text
-T1: now (four tasks; no M1)
-T2: T2.1, T2.2, T2.3, T2.6 now  →  [M1 lands]  →  T2.4 → T2.5 → T2.7
+T1: done, on main (four tasks; no M1)
+T2: in implementation; M1 has landed, so T2.1 to T2.7 run in the table's order
 T3: T3.1 buildable now; after T2: T3.2 → T3.3 → T3.4 → T3.5 → T3.6  then G1b (not approved)
 T4: after T3 is merged; merges after G1b or the owner's own use
 T5: after G2 or G3 is approved and passed, and a design revision
@@ -359,4 +360,8 @@ The models, calls and caps are the [design's](../design/dashboard_chat.md#gated-
 | 2026-11-29 | **G1a run**, started 21:41 local: 2 `claude-haiku-5-5` calls, effort `low`, subscription login, `claude` 2.1.332; priced USD 0.00394 and 0.00461, USD 0.00855 of the 0.50 cap. Gate passed. The captures are kept, untracked, under `.tmp/chat-g1a-2026-11-29/` of the main checkout (`sent<n>.jsonl`, `out<n>.tsv`, `exit<n>`, `closed<n>`, `second2`); they hold the owner's hook output and tool lists and are not committed as they are (T2.1). Shown: the input line is accepted; every sent line is re-emitted with its `uuid` and `isReplay: true`; each `result` line lists the uuids it consumed; a line written during a tool call joined the running turn (one `result`, `num_turns` 2, one reply to both); the process stayed alive while its input was open and exited 0 about 0.3 s after the close; the one `result` line's usage covers both model requests of its turn; `--max-budget-usd` and `--effort low` are accepted. The script's pattern for the `result` line never matched, because that line's first key is not `type`, so both calls kept their input open until the wait ran out (120 s and 103 s after the `result`); the pattern is corrected in the design. |
 | 2026-11-29 | `main` merged into `opvis/chat` (`fa789c1c`). Design updated with the captured facts (`ac49cec2`): I2, I3 and I6 restated as established. One reading differs from the coordinator's summary of G1a: neither call produced a second `result` line, so "usage is cumulative" is shown inside one turn only; I6 keeps `complete: false` for a stream with two `result` lines, and a third scripted call is proposed above, not approved. |
 | 2026-11-29 | This plan written (planning agent, no code, no provider call). Found while planning and carried as tasks or conditions: B3's fragment-only reload (T4.3, T4.5); A2 names more than one reason for some rows, and T1's reasons name commands that later tranches add (T1's decisions); the captures hold owner data (T2.1); `complete: false` and the spend cap (T2). |
+| 2026-11-30 | **T1 built and reviewed** on `opvis/chat` (T1.1 `a94a19e9`, T1.2 `3977ecd6`, T1.3 `ecb96262` and `7f85c7ff`, T1.4 `35cf40d7`, review fixes `fe088666`; review by an agent that did not write it). `main` merged in with five conflicts, both sides kept; `main` fast-forwarded to `adf6c82e`. Checks before the merge: the dashboard modules (159 passed), the fork-session and Chat modules (126 passed), the sampled suite (seed 661670: 2,591 passed, 104 skipped). The whole suite, which [Verification](#verification) requires before a merge, was not run before it; it was run after it, on the merged tip (the "Whole suite" row below). |
+| 2026-11-30 | **Whole suite** on `main` at `65d2f40c` (T1 merged, later changes documents only), `pytest -q -n 16 --dist=worksteal`: 26,058 passed, 1,021 skipped, 2 xfailed, 4 failed in 25 min 21 s under load from other sessions' suites. The four failures are the nanobragg reference-harness tests (`tests/test_demo_nanobragg_reference_harness.py`, `tests/test_demo_nanobragg_entrypoint_reference_harness.py`), which fail on `main` without this work. |
+| 2026-11-30 | M1 and the fork design's `_FORKS` table are on `main`. `INTERACTIVE_CONTINUE` and `_FORKS` stand side by side in `orchestrator/providers/registry.py`; the prerequisite table's "whichever lands second moves them into one table" is not done. Coordinator's reading: they hold different things (the interactive command a person runs; the native store a headless fork is looked up in), so the move is left until a task needs both. |
+| 2026-11-30 | T2 dispatched (Opus 5.5 high) on branch `chat/t2`, from `main` at `adf6c82e`: stand-ins only, no provider call. |
 | open | **Owner decision, level 3:** stop at the level 1 command (recommended), a browser terminal, or a terminal-backed launch mode. |

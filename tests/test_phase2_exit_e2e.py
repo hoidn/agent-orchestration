@@ -156,13 +156,16 @@ def _assert_step_usage(usage: dict, table: dict, coder_cost: float | None) -> No
     assert set(usage) == {*coders, JUDGE}
     for identity in coders:
         assert usage[identity] == ({"tokens": TOKENS, "cost_usd": pytest.approx(coder_cost), "attempts": 2,
-                                    "unknown_attempts": 1, "partial": True, "models": models} if identity in killed
+                                    "unknown_attempts": 1, "partial": True, "upper_bound": False, "models": models}
+                                   if identity in killed
                                    else {"tokens": TOKENS, "cost_usd": pytest.approx(coder_cost), "attempts": 1,
-                                         "unknown_attempts": 0, "partial": False, "models": models}), identity
+                                         "unknown_attempts": 0, "partial": False, "upper_bound": False,
+                                         "models": models}), identity
     # The program's judge model has no rates in the price table: tokens are shown, its cost is not.
     assert JUDGE_MODEL not in table["models"]
     assert usage[JUDGE] == {"tokens": JUDGE_TOKENS, "cost_usd": None, "attempts": 1, "unknown_attempts": 0,
-                            "partial": True, "models": {"served": [JUDGE_MODEL], "requested": [JUDGE_MODEL]}}
+                            "partial": True, "upper_bound": False,
+                            "models": {"served": [JUDGE_MODEL], "requested": [JUDGE_MODEL]}}
 
 
 def _assert_report(root: Path, run_id: str, env: dict) -> None:
@@ -178,7 +181,7 @@ def _assert_report(root: Path, run_id: str, env: dict) -> None:
     total = snapshot["run"]["usage"]
     assert total == {"tokens": {key: 4 * TOKENS[key] + JUDGE_TOKENS[key] for key in TOKENS},
                      "cost_usd": pytest.approx(len(REPOS) * coder_cost), "attempts": len(usage) + len(HELD),
-                     "unknown_attempts": len(HELD), "partial": True,
+                     "unknown_attempts": len(HELD), "partial": True, "upper_bound": False,
                      "models": {"served": [CODER_MODEL, JUDGE_MODEL], "requested": [CODER_MODEL, JUDGE_MODEL]},
                      "price_table": {"source": table["source"], "date": table["date"]}}
     markdown = subprocess.run(["orchestrator", "report", "--run-id", run_id], cwd=root, env=env,
