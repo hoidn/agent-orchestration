@@ -284,6 +284,16 @@ LIMIT_CASES = {
             "````text\nAnswer in one block:\n```\n{task}\n```\n````",
         ),
     ),
+    # one template line of 1,000 characters is itself cut at 800
+    "template-line-cut-at-800-characters": (
+        ("lsp_hover/entry.orc", 32, 47),
+        (
+            (32, 47, 32, 51),
+            "**prompt** `lsp_hover/entry::long` · `lsp_hover/entry.orc:29`\n\n"
+            "```lisp\n(defprompt long (:fills (task :text)) -> Wide\n```\n\n"
+            f"```text\n{{task}} {'y' * 793}…\n```",
+        ),
+    ),
 }
 
 
