@@ -339,54 +339,79 @@ prompt named in an `(import … :only (…))` list is a `macro` without `prompt`
 #### Neovim
 
 Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
-This `init.lua` is complete for a project with a `providers.json` and `.orc`
-files whose prompts are written inline with `defprompt`:
+The checkout's `editors/nvim` is a Neovim plugin: it gives `*.orc` files the
+filetype `orc`, sets `commentstring` to `; %s`, and starts the server for each
+`orc` buffer with the options the CLI would use for that file. It sets no key
+mapping and no colour, and needs Neovim 0.10 or later (checked on 0.12). In
+`init.lua`:
 
 ```lua
-vim.filetype.add({ extension = { orc = "orc" } })
-local REPO = "/path/to/agent-orchestration"
-vim.opt.runtimepath:prepend(REPO .. "/editors/nvim")  -- syntax/orc.vim
-vim.api.nvim_create_autocmd("FileType", { pattern = "orc", callback = function(args)
-  local root = vim.fs.root(args.buf, "providers.json")
-  vim.lsp.start({ name = "workflow-lisp", cmd = { "python", "-m", "orchestrator.lsp" },
-    cmd_env = { PYTHONPATH = REPO }, root_dir = root,
-    init_options = { source_roots = { root }, provider_externs_path = "providers.json" } })
-end })
+vim.opt.runtimepath:prepend("/path/to/agent-orchestration/editors/nvim")
+-- Optional: the interpreter (default { "python", "-m", "orchestrator.lsp" }).
+vim.g.workflow_lisp_cmd = { "/path/to/python", "-m", "orchestrator.lsp" }
+-- Optional: absolute source roots added after the file's own (default none).
+vim.g.workflow_lisp_source_roots = { "/path/to/project/lib" }
+-- Optional: prompts in their own colour.
 vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.orc", { link = "Special" })
 ```
 
-- `vim.filetype.add`: Neovim (0.12 checked) gives `.orc` files no filetype.
-  The filetype `orc` names the syntax file Neovim loads, the autocommand's
-  pattern, and the suffix of every highlight group below. (Configurations
-  copied from an earlier version of this page used `workflow-lisp`; rename it
-  in all three places.)
-- `runtimepath:prepend`: puts the repository's `editors/nvim` first, so
-  `syntax/orc.vim` is found there; with `syntax on` (Neovim's default) it is
-  loaded for each `orc` buffer. Do not also set `vim.bo.syntax` (for example
-  to `lisp`): that replaces it. An older `syntax/orc.vim` later on the path
-  (such as one in `~/.config/nvim/syntax/`) is passed over.
-- `vim.fs.root(args.buf, "providers.json")`: the nearest directory above the
-  file that holds `providers.json` becomes the one workspace root and the
-  source root. With none above the file, `root` is `nil`, the server refuses
-  to initialize (`lsp_workspace_root_count_invalid: initialization requires
-  exactly one distinct canonical workspace root`), Neovim shows that error,
-  and the file gets no diagnostics and no name colours (the syntax file still
-  colours it).
-- `cmd_env = { PYTHONPATH = REPO }`: needed only when the `orchestrator`
-  package is not installed from this checkout; set `REPO` to the checkout.
-- `python` must import `pygls`: `python -m pip install -e '.[lsp]'` from the
-  checkout installs both the package and `pygls` (then `PYTHONPATH` is not
-  needed); with only `PYTHONPATH`, install `python -m pip install
-  'pygls>=2.1.1,<3'` into that interpreter.
-- `provider_externs_path`: the project's provider bundle, as `--provider-externs-file`
-  gives it to the CLI. A project that also has a `prompts.json` (extern prompt
-  names such as `prompts.review`) adds `prompt_externs_path = "prompts.json"`
-  to `init_options`. Name only a file that exists: a named file that is
-  missing refuses initialization (`workflow_lisp_manifest_missing` with its
-  path), as the CLI refuses it, and Neovim shows that error.
+- `runtimepath:prepend`: the line must run while `init.lua` loads, before
+  Neovim reads the filetype rules (`ftdetect/orc.lua`). It also puts
+  `syntax/orc.vim` first, so with `syntax on` (Neovim's default) it is loaded
+  for each `orc` buffer; an older `syntax/orc.vim` later on the path (such as
+  one in `~/.config/nvim/syntax/`) is passed over. Do not also set
+  `vim.bo.syntax` (for example to `lisp`): that replaces it. The server starts
+  from `ftplugin/orc.lua`, so `filetype plugin on` (Neovim's default) is
+  needed.
+- `vim.g.workflow_lisp_cmd`: the server command. Its `python` must import
+  `pygls`: `python -m pip install -e '.[lsp]'` from the checkout, or `python
+  -m pip install 'pygls>=2.1.1,<3'` into that interpreter. `PYTHONPATH` is
+  set to the checkout that holds the plugin, so the `orchestrator` package
+  comes from that checkout whatever is installed.
 - `nvim_set_hl` (optional): gives prompts their own colour. Without it the
   theme's colour for `@lsp.type.macro` applies (in the default theme, linked
   to `Constant`).
+
+For the file of a buffer, the plugin finds the options in this order:
+
+1. **Source root.** The first `(defmodule a/b/c)` in the buffer: when the
+   file's path ends in `a/b/c.orc`, the source root is the path with that
+   suffix removed (`experiments/agent_chess/chess.orc`, module
+   `agent_chess/chess`, has the source root `experiments`); otherwise, and
+   without a `defmodule`, the file's directory.
+2. **Manifests.** For each of `providers.json`, `prompts.json` and
+   `commands.json` (the CLI's default names): the file of that name beside the
+   source, else `inputs/<stem>/<name>` beside it (for
+   `workflows/examples/improve_experiment_proposal.orc`, the `commands.json`
+   in `inputs/improve_experiment_proposal/`). They become `provider_externs_path`,
+   `prompt_externs_path` and `command_boundaries_path`; a file that does not
+   exist is not named.
+3. **Workspace root.** The nearest directory at or above the source root that
+   holds `.git`; else the source root.
+4. **Extra source roots.** Each path of `vim.g.workflow_lisp_source_roots`
+   that is inside the workspace root, after the file's own source root; a
+   path outside it is left out.
+5. **Command.** `vim.g.workflow_lisp_cmd`, with `PYTHONPATH` set to the
+   plugin's checkout.
+6. **One client per option set.** Buffers with equal workspace root and
+   options share one server; a buffer whose options differ starts another.
+   The client's name lists the source roots and manifests relative to the
+   workspace root (`:checkhealth vim.lsp` shows it), for example
+   `workflow-lisp (experiments, experiments/agent_chess/providers.json, …)`.
+
+When no manifest is found for a file that uses providers, prompts or commands
+(a manifest under another name, or one the workflow's README passes by flag),
+the server still starts, and a use the manifest would have declared gets a
+diagnostic, for example `` `command-result` `dev-check` is missing
+command boundary metadata. Add it to commands.json beside the source, or name
+the manifest with --command-boundaries-file ``. An import that the source root
+does not reach gets `unable to resolve imported module`; add its root to
+`vim.g.workflow_lisp_source_roots`. Options are fixed for a server's life:
+after adding or moving a manifest, stop the buffer's client
+(`:lua vim.lsp.stop_client(vim.lsp.get_clients({ bufnr = 0 }))`) and `:edit`
+the file, which starts it again with the options found now. When
+`cmp_nvim_lsp` is installed, the client announces its completion
+capabilities; otherwise Neovim's defaults.
 
 What to see, checked in headless Neovim 0.12 with seoul256 on
 `workflows/examples/ask_roles.orc`:
