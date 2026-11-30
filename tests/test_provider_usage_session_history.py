@@ -50,6 +50,10 @@ CLAUDE_FORK_OWN = tokens(4, 750, 47550, 19047)
 # Codex fork, by the cumulative pattern (not measured live): seed `01a22b1b` 57,648 / 49,408 / 407, its fork
 # `01a22b1c` 97,323 / 80,640 / 654.
 CODEX_FORK = codex_completed((97323, 80640, 654))
+# Without a baseline the fork records what the CLI reported, the thread's total, as an upper bound.
+CODEX_FORK_UPPER = {"status": "reported", "source": "turn.completed.usage", "reported_cost_usd": None,
+                    "complete": False, "reason": "includes_session_history",
+                    "rows": [{"model": "gpt-6-luna", "tokens": tokens(16683, 654, 80640)}]}
 # Probe T-C: one Claude session, the first launch fresh, the second resumed.
 CLAUDE_TURNS = [claude_result((2, 2159, 11837, 21948), (2, 2159, 11837, 21948), 0.0055876699999999994),
                 claude_result((4, 563, 70007, 2923), (6, 2722, 81844, 24871), 0.007154239999999999)]
@@ -104,15 +108,37 @@ def test_codex_launch_with_history_records_the_difference_from_its_baseline():
                      "complete": True, "rows": [{"model": "gpt-6-luna", "tokens": tokens(3656, 328, 80896)}]}
 
 
-def test_codex_launch_with_history_and_no_baseline_is_unknown():
+def test_codex_launch_with_history_and_no_baseline_records_the_session_total_as_an_upper_bound():
     usage = usage_from_stdout(CODEX, _codex_stream(CODEX_FORK), model="gpt-6-luna", continued=True)
-    assert usage == {"status": "unknown", "reason": "session_total"}
+    assert usage == CODEX_FORK_UPPER
 
 
-def test_codex_baseline_above_the_total_is_unknown():
+def test_codex_baseline_above_the_total_is_an_incomplete_record_of_the_raw_figures():
     usage = usage_from_stdout(CODEX, _codex_stream(CODEX_TURNS[0]), model="m", continued=True,
                               baseline=_codex_stream(CODEX_TURNS[1]))
-    assert usage == {"status": "unknown", "reason": "session_total"}
+    assert usage == {"status": "reported", "source": "turn.completed.usage", "reported_cost_usd": None,
+                     "complete": False, "reason": "baseline_above_total",
+                     "rows": [{"model": "m", "tokens": tokens(7103, 1122, 11648)}]}
+
+
+def test_claude_launch_with_history_and_no_own_figure_records_the_session_total_as_an_upper_bound():
+    # No `result.usage` and no assistant usage: only the session's `modelUsage` and cost were reported.
+    result = {key: value for key, value in CLAUDE_FORK.items() if key != "usage"}
+    raw = _stream({"type": "system", "subtype": "init", "session_id": "s"},
+                  {"type": "result", "subtype": "success", "is_error": False, "session_id": "s", **result})
+    assert usage_from_stdout(CLAUDE, raw, model=None, continued=True) == {
+        "status": "reported", "source": "result.modelUsage", "reported_cost_usd": 0.008625260000000001,
+        "complete": False, "reason": "includes_session_history",
+        "rows": [{"model": HAIKU, "tokens": tokens(6, 777, 59396, 38211)}]}
+
+
+def test_the_cap_counts_an_upper_bound_and_report_marks_it():
+    from orchestrator.providers.usage import summed_usage
+
+    table = load_price_table()
+    summary = summed_usage([CODEX_FORK_UPPER], table)
+    assert (cap_cost(CODEX_FORK_UPPER, table) is not None, summary["partial"], summary["upper_bound"]) == (
+        True, False, True)
 
 
 # ---- runs: a wrapper gives a stand-in's usage lines the probes' figures --------------------------------------------
@@ -165,20 +191,36 @@ def test_claude_fork_run_records_its_own_usage_and_the_cap_counts_only_it(tmp_pa
     assert (_usage(attempt), spent(run_root(root), table)) == (own, (cap_cost(own, table), []))
 
 
-def test_codex_fork_run_without_a_baseline_records_no_session_total(tmp_path, monkeypatch):
-    """Not measured live: the fork's figures follow the cumulative pattern of a resumed Codex launch."""
-    from tests.test_provider_fork_session import CODEX_ID, FORK, attempts, run, run_root, seed_codex, workspace
+FORK_THEN_CALL = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defrecord Result (ok Bool))
+  (defworkflow run ((message String) (session String)) -> Result
+    (let* ((forked (provider-result providers.review :prompt prompts.base :inputs (message) :fork-session session
+                     :model "gpt-6-luna" :returns Result))
+           (after (provider-result providers.review :prompt prompts.base :inputs (message) :model "gpt-6-luna"
+                    :returns Result)))
+      after)))'''
+
+
+def test_capped_codex_fork_run_counts_the_session_total_as_an_upper_bound(tmp_path, monkeypatch):
+    """Not measured live: the fork's figures follow the cumulative pattern of a resumed Codex launch. Under a cap
+    the next call still launches, `spent` counts the upper bound, and `report` marks it."""
+    from tests.test_provider_fork_session import CODEX_ID, attempts, cli, run, run_root, seed_codex, workspace
 
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     seed_codex(tmp_path / "codex-home")
-    root = workspace(tmp_path / "w", FORK, "codex_metered")
-    wrap(root / "bin", {"codex": [CODEX_FORK]}, monkeypatch)
-    done = run(root, CODEX_ID)
+    root = workspace(tmp_path / "w", FORK_THEN_CALL, "codex_metered")
+    wrap(root / "bin", {"codex": [CODEX_FORK, codex_completed((18751, 11648, 1122))]}, monkeypatch)
+    done = run(root, CODEX_ID, "--max-cost-usd", "1")
     assert done.returncode == 0, done.stderr
-    (attempt,) = attempts(root)
-    relative = attempt.relative_to(run_root(root)).as_posix()
-    assert (_usage(attempt), spent(run_root(root), load_price_table())) == (
-        {"status": "unknown", "reason": "session_total"}, (0.0, [relative]))
+    usages = [_usage(attempt) for attempt in attempts(root)]
+    fork = next(usage for usage in usages if usage["complete"] is False)
+    table = load_price_table()
+    report = cli(root, "report", run_root(root).name, "--format", "json")
+    text = cli(root, "report", run_root(root).name)
+    assert (len(usages), fork, spent(run_root(root), table),
+            json.loads(report.stdout)["run"]["usage"]["upper_bound"], "≤" in text.stdout) == (
+        2, CODEX_FORK_UPPER, (sum(cap_cost(usage, table) for usage in usages), []), True, True)
 
 
 def test_resumed_agent_turns_record_their_own_usage(tmp_path, monkeypatch):
