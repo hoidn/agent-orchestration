@@ -413,6 +413,21 @@ def _refuse(authority, snapshot, candidate, cut, cancelled, retired, written) ->
                               "the source and resume, so that it settles under the program that started it", _id(start))
 
 
+def declares_never(entry: JournalEntry, programs, tables: dict[str, dict]) -> bool:
+    """Whether `entry`'s node is `repeat: never` in any of `programs` (`tables` caches their site nodes by digest).
+
+    Shared by plans (`_refuse_repeat`) and `invalidate` (`memo.invalidate_suffix`), which read the node in the
+    program that wrote the row, with the dynamic-index fallback for rows written inside a map."""
+    for program in programs:
+        if program.digest not in tables:
+            tables[program.digest] = site_nodes(program)
+        table = tables[program.digest]
+        node = table.get(_id(entry)) or table.get(_DYNAMIC_INDEX.sub("[*]", _id(entry))) or {}
+        if node.get("repeat") == "never":
+            return True
+    return False
+
+
 def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
     """Decisions 3a and 3b: `must_not_repeat` read in the program that wrote the row and in the edited program."""
     from .attempts import _retry_baseline
@@ -420,14 +435,7 @@ def _refuse_repeat(authority, snapshot, candidate, cancelled) -> None:
     tables: dict[str, dict] = {}
 
     def never(entry) -> bool:
-        for program in (authority.program_at(entry.offset), candidate):
-            if program.digest not in tables:
-                tables[program.digest] = site_nodes(program)
-            table = tables[program.digest]
-            node = table.get(_id(entry)) or table.get(_DYNAMIC_INDEX.sub("[*]", _id(entry))) or {}
-            if node.get("repeat") == "never":
-                return True
-        return False
+        return declares_never(entry, (authority.program_at(entry.offset), candidate), tables)
 
     for commit in cancelled:
         if never(commit):

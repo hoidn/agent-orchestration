@@ -242,6 +242,22 @@ def _uncommitted_state(snapshot: MemoSnapshot, identity: str) -> str | None:
     return "invalidated" if any(row["record"] == "committed" for row in rows) else None
 
 
+def _refuse_never_repeat_suffix(authority, chosen: JournalEntry, suffix: list[JournalEntry]) -> None:
+    """Design D8: the cancelled range may hold no `repeat: never` commit other than the chosen step's own (whose
+    `invalidate` is the explicit consent to repeat it); its node is read in the program that wrote the commit."""
+    from .rebase import declares_never
+
+    tables: dict[str, dict] = {}
+    steps = [item.data["identity"] for item in suffix
+             if item is not chosen and declares_never(item, (authority.program_at(item.offset),), tables)]
+    if steps:
+        error = MemoError("invalidate_must_not_repeat_committed",
+                          f"the steps from this one on include a committed step that must not be repeated: "
+                          f"{', '.join(steps)}")
+        error.steps = steps
+        raise error
+
+
 def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str], *, run_files: WorkspaceFiles | None = None,
                       checked_authority=None) -> dict[str, Any]:
     """Append one C8 range after validating its active commit suffix; caller owns the lock."""
@@ -260,6 +276,7 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
         error.coordinators = coordinators
         raise error
     if checked_authority is not None:
+        _refuse_never_repeat_suffix(checked_authority, chosen, suffix)
         from .run_ref import guard_confined_invalidation
         guard_confined_invalidation(checked_authority, snapshot, chosen.offset)
     from .agent_guards import check_invalidation_suffix

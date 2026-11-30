@@ -240,6 +240,15 @@ def _coordinator_committed(exc, context: _Context) -> list[str]:
             *context.fresh_run("they cannot be invalidated; start a new run:")]
 
 
+def _never_repeat_committed(exc, context: _Context) -> list[str]:
+    steps = list(getattr(exc, "steps", ()))
+    lines = [f"the steps from this one on include a committed step that must not be repeated: {', '.join(steps)}"]
+    if len(steps) == 1:     # no other never-repeat commit lies after it, so its own invalidate is admitted
+        lines += ["to run it and every later step again, invalidate it explicitly:",
+                  context.command("invalidate", context.run_id, steps[0])]
+    return lines + context.fresh_run("or start a new run, which performs every step again:")
+
+
 def _result_root_changed(exc, context: _Context) -> list[str]:
     recorded = (context.header or {}).get("result_root")
     if recorded is None:
@@ -340,6 +349,7 @@ _RECOVERY = {
     "effect_input_diverged": _effect_diverged,
     "invalidate_not_committed": _not_committed,
     "invalidate_coordinator_committed": _coordinator_committed,
+    "invalidate_must_not_repeat_committed": _never_repeat_committed,
     "resume_result_root_changed": _result_root_changed,
     "resume_run_ref_root_changed": _run_ref_root_changed,
     "evaluated_execution_unavailable": _with_fresh_run("evaluated runs cannot be restarted in place"),

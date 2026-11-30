@@ -198,7 +198,6 @@ KNOWN: dict[str, tuple] = {
     "E24": refused("path_join_under_type_invalid"),
     "E26": refused("procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
-    "E28": ("ran", 0, 2, 0),
 }
 
 # Frozen at T0, spelled out and never edited: the signature each known row had when it was entered. A row

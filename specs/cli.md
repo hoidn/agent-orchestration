@@ -583,7 +583,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   acknowledgment, reports `invalidate_not_committed` and leaves the run
   resumable with the whole suffix cancelled. A suffix containing a committed
   run reference or a committed agent turn refuses whole with
-  `invalidate_coordinator_committed`; a suffix (by journal order of starts,
+  `invalidate_coordinator_committed`. A suffix holding an active commit of a
+  `repeat: never` step (a `must_not_repeat` command, a `:continue-session`
+  provider call) other than the chosen step itself refuses whole with
+  `invalidate_must_not_repeat_committed`, naming those steps; the node is read
+  in the program that wrote the commit. Invalidating a never-repeat step itself
+  is the explicit consent to run it again. A suffix (by journal order of starts,
   including abandoned bootstrap attempts) containing an agent turn attempt that
   was dispatched, advanced its native session or is of uncertain outcome
   refuses `invalidate_agent_session_advanced`. A pending agent attempt in the
@@ -769,6 +774,7 @@ the `resume` command.
 | `effect_input_diverged`, a step without an active commit whose files are missing or unreadable, or whose other inputs changed | that its inputs changed | `resume` after restoring what changed; otherwise a fresh `run` |
 | `invalidate_not_committed` | whether the step has an unfinished attempt, its latest attempt failed, it was invalidated, or no step has that identity | `resume` for an unfinished, failed or invalidated step; then, after the warning that a step and every later one run again and workspace files are not rolled back, one `invalidate` command per committed identity in journal order (at most 20) |
 | `invalidate_coordinator_committed` | the committed run references or agent turns in the suffix | a fresh `run` |
+| `invalidate_must_not_repeat_committed` | the committed never-repeat steps in the suffix | when there is exactly one, `invalidate RUN_ID 'IDENTITY'` of that step itself; a fresh `run` |
 | `resume_result_root_changed`, `resume_run_ref_root_changed` | the recorded value | `resume` with the `--state-dir` or `--run-ref-root` value that matches the run |
 | `evaluated_execution_unavailable` | the reason in one sentence | a fresh `run` |
 | `lexical_restore_pending_effect_unsafe` | the step that must not repeat, and that a new run performs it again, so whether the interrupted attempt took effect should be checked first; for a committed step that a plan would cancel: the step, and `invalidate RUN_ID 'IDENTITY'` as the explicit way to let it run again | a fresh `run` |
@@ -806,6 +812,7 @@ the `resume` command.
 | `spend_cap_reached`, `spend_cap_unmetered` | `run`, `py run`, `resume` with `--max-cost-usd`, before a provider, phased provider, agent-turn or run-reference `started` | 1 | No row; stops without a terminal; prior commits kept |
 | `memo_busy` | `invalidate` | 2 | None |
 | `invalidate_not_committed`, `invalidate_coordinator_committed` | `invalidate`; `invalidate_coordinator_committed` also `resume` whose plan's cancelled range holds a committed coordinator | 2 | None |
+| `invalidate_must_not_repeat_committed` | `invalidate` of a step whose suffix holds another committed never-repeat step | 2 | None |
 | `agent_session_unavailable`, `agent_session_diverged`, `agent_policy_mismatch` | a reached agent turn (target 2.38) before its `started` and dispatch of a new turn | 1 during execution; 2 in `resume` preflight | No dispatch; failed terminal where the journal permits |
 | `agent_turn_unresolved` | a dispatched agent turn attempt whose completion or result cannot be established | 1 during execution; 2 in `resume` preflight | The `started` stays pending: no `failed` row and no terminal; `resume` reconciles the attempt |
 | `agent_turn_result_invalid` | a later agent turn that completed natively with a missing/invalid result | 1 when first classified (`run` or `resume` continuation); 2 on subsequent `resume` preflight | `failed` row with `exit_info {}` and no `violations`; public validation diagnostic contains only logical agent identity and safe code; the attempt files kept |
