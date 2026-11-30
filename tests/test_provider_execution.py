@@ -2635,3 +2635,70 @@ def test_no_tools_private_conf_carrier_rejects_swap_before_first_open(tmp_path) 
     )
     assert invocation is None
     assert error and error["type"] == "validation_error"
+
+
+# The interactive launch table and its environment (interactive provider calls design N3, N11; plan T1.3).
+
+CLAUDE_ROW = ("claude", "--model", "m", "--effort", "e", "--permission-mode", "bypassPermissions", "--session-id",
+              "u", "the task")
+
+
+def _prepare_interactive(registry, tmp_path, name="claude_unrestricted_workspace", policy=(("model", "m"),
+                         ("effort", "e")), **extra):
+    return ProviderExecutor(tmp_path, registry).prepare_interactive_invocation(
+        provider_name=name, params={}, context={}, prompt_content="the task", invocation_id="invocation",
+        member_id="task", attempt_scope_key="scope", attempt_ordinal=1, cwd=tmp_path,
+        provider_call_policy=dict(policy) if policy else None, **extra)
+
+
+def test_interactive_call_argv_equals_the_table_row_with_the_call_values(tmp_path):
+    invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, session_id="u")
+
+    assert error is None, error
+    assert (invocation.resolved_command, invocation.support) == (CLAUDE_ROW, None)
+
+
+def test_interactive_call_is_a_built_in_row_only(tmp_path):
+    registry = ProviderRegistry()
+    assert registry.interactive_call("claude_unrestricted_workspace")[-2:] == ("${SESSION_ID}", "${PROMPT}")
+    assert registry.interactive_call("codex_unrestricted_workspace") is None
+    registry.register(ProviderTemplate(name="claude_unrestricted_workspace", command=["claude", "-p"],
+                                       input_mode=InputMode.STDIN))
+
+    assert registry.interactive_call("claude_unrestricted_workspace") is None
+    _invocation, error = _prepare_interactive(registry, tmp_path, session_id="u")
+    assert error["type"] == "interactive_unsupported_template"
+
+
+def test_interactive_row_leaves_the_template_out_of_phased_delivery(tmp_path):
+    template = ProviderRegistry().get("claude_unrestricted_workspace")
+
+    assert template.interactive_session_support is None
+    _invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path)
+    assert error["type"] == "interactive_session_capability_invalid"
+
+
+def test_interactive_invocation_environment_drops_env_unset_and_claude_session_names(tmp_path, monkeypatch):
+    from orchestrator.dashboard.terminal import LOCATOR, SESSION_UNSET
+    from orchestrator.providers.types import InteractiveSessionSupport
+
+    for name in SESSION_UNSET:
+        monkeypatch.setenv(name, f"value-of-{name}")
+    monkeypatch.setenv("CLAUDE_CODE_NOT_A_SESSION_NAME", "kept")
+    monkeypatch.setenv("TEMPLATE_SECRET", "unset by the template")
+    registry = ProviderRegistry()
+    registry.register(ProviderTemplate(
+        name="queued", command=["tool", "${PROMPT}"], input_mode=InputMode.ARGV, env_unset=("TEMPLATE_SECRET",),
+        interactive_session_support=InteractiveSessionSupport(
+            schema_version="interactive_terminal_turn_queue.v1", turn_boundary_messages=True,
+            command=("tool", "${PROMPT}"), message_submit_keys=("ENTER",), graceful_close_text="/exit",
+            graceful_close_submit_keys=("ENTER",))))
+
+    for (invocation, error), unset in ((_prepare_interactive(registry, tmp_path, session_id="u"), set()),
+                                       (_prepare_interactive(registry, tmp_path, name="queued", policy=None),
+                                        {"TEMPLATE_SECRET"})):
+        assert error is None, error
+        dropped = {*SESSION_UNSET, *unset} - {LOCATOR}
+        assert dropped.isdisjoint(invocation.env) and dropped <= set(os.environ)
+        assert invocation.env[LOCATOR] == os.environ[LOCATOR]
+        assert invocation.env["CLAUDE_CODE_NOT_A_SESSION_NAME"] == "kept"
