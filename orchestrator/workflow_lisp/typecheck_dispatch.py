@@ -65,7 +65,7 @@ from .procedure_refs import (
     resolve_proc_ref_name,
 )
 from .phase import PhaseScope, build_phase_scope
-from .prompt_values import denotes_provider, refuse_prompt_application, refuse_prompt_name
+from .prompt_values import mark_provider_name, refuse_prompt_application, refuse_prompt_name
 from .prompts import PromptApplicationExpr
 from .parametric_constraints import SharedUnionFieldCapability
 from .typecheck_calls import (
@@ -497,9 +497,8 @@ def _typecheck(
                 form_path=expr.form_path,
                 expansion_stack=expr.expansion_stack,
             )
-        refuse_prompt_name(expr, type_ref, session_state.compile_time_arguments)
-        if denotes_provider(type_ref, binding_env.get(expr.name)):
-            expr = replace(expr, denotes_provider=True)
+        refuse_prompt_name(expr, type_ref)
+        expr = mark_provider_name(expr, type_ref, binding_env.get(expr.name), session_state.compile_time_arguments)
         return _typed(expr=expr, type_ref=type_ref, effect=EMPTY_EFFECT_SUMMARY)
     if isinstance(expr, WorkflowRefLiteralExpr):
         if workflow_catalog is None:

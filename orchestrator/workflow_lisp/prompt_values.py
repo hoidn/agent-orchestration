@@ -11,7 +11,7 @@ A procedure with `Prompt[T]` or `Provider` parameters is specialized for their a
 
 Dependencies: the prompt catalog and syntax of the elaborator (`is_prompt_application`), the fill typecheck of
 `prompts.py`, the typecheck session's `compile_time_arguments`, and the procedure catalog
-(`calls_with_compile_time_arguments`). Every function here either returns a fact or raises one
+(`lowers_only_typed`). Every function here either returns a fact or raises one
 `LispFrontendCompileError`.
 """
 
@@ -105,30 +105,46 @@ def refuse_prompt_application(application: PromptApplicationExpr, *, recurse: Ca
             span=application.span, form_path=application.form_path, expansion_stack=application.expansion_stack)
 
 
-def refuse_prompt_name(expr: NameExpr, type_ref: TypeRef, arguments: Mapping[str, object]) -> None:
-    """A name whose type is `Prompt[T]` (a `defproc` parameter) used as a value; or a `Provider` parameter used as
-    a value in a specialization, whose `arguments` bind it (in the definition itself the name is left to the
-    lowering, which never reaches a definition the entry does not call)."""
+def refuse_prompt_name(expr: NameExpr, type_ref: TypeRef) -> None:
+    """A name whose type is `Prompt[T]` (a `defproc` parameter) used as a value."""
 
     if isinstance(type_ref, PromptTypeRef):
         _refuse(f"`{expr.name}` is a prompt value of type `{type_ref.name}` and is not admitted here: "
                 f"{_ONLY_IN_PROMPT}", span=expr.span, form_path=expr.form_path,
                 expansion_stack=expr.expansion_stack)
-    if arguments.get(expr.name) is not None and compile_time_kind(type_ref) == "provider":
-        _refuse(_not_a_provider_value(expr.name), span=expr.span, form_path=expr.form_path,
-                expansion_stack=expr.expansion_stack)
 
 
-def _not_a_provider_value(name: str) -> str:
-    return (f"provider `{name}` (type `Provider`) is not a value: it is written only as the provider of "
-            "`provider-result` or `agent`, or as the argument of a `Provider` parameter")
+def mark_provider_name(expr: NameExpr, type_ref: TypeRef, binding: Any, arguments: Mapping[str, object]) -> NameExpr:
+    """A name of the built-in type `Provider` bound at the root of the definition being typed, a provider extern or
+    a `Provider` parameter, typed as a value: marked `denotes_provider` for `refuse_provider_value`, and, for a
+    parameter of a specialization, replaced by its extern at the name's place. The lowering refuses it in code the
+    entry reaches (design §4.4); a definition the entry does not reach builds as before."""
+
+    from dataclasses import replace
+
+    if compile_time_kind(type_ref) != "provider" or getattr(binding, "kind", None) != "root":
+        return expr
+    bound = arguments.get(expr.name)
+    if bound is not None:
+        expr = replace(bound, span=expr.span, form_path=expr.form_path, expansion_stack=expr.expansion_stack,
+                       authored_span=expr.authored_span)
+    return replace(expr, denotes_provider=True)
 
 
-def denotes_provider(type_ref: TypeRef, binding: Any) -> bool:
-    """A name of the built-in type `Provider` bound at the root of the definition being typed: a provider extern or
-    a `Provider` parameter. Either is a provider, never a value; typecheck marks the name with it."""
+def carry_provider_marks(authored: Any, typed: Any) -> Any:
+    """`authored` with the `denotes_provider` marks typecheck set on the same names in `typed`: a `match` that keeps
+    its subject as written still refuses a provider used as a value there."""
 
-    return type_ref == PrimitiveTypeRef(name="Provider") and getattr(binding, "kind", None) == "root"
+    from dataclasses import replace
+
+    from .expression_traversal import map_expr, walk_expr
+    from .expressions import NameExpr
+
+    marked = {(node.name, node.span) for node in walk_expr(typed) if isinstance(node, NameExpr) and node.denotes_provider}
+    if not marked:
+        return authored
+    return map_expr(authored, lambda node: replace(node, denotes_provider=True)
+                    if (node.name, node.span) in marked else node)
 
 
 def refuse_provider_value(expr: NameExpr) -> None:
@@ -143,8 +159,9 @@ def refuse_provider_value(expr: NameExpr) -> None:
     """
 
     if expr.denotes_provider:
-        _refuse(_not_a_provider_value(expr.name), span=expr.authored_span or expr.span, form_path=expr.form_path,
-                expansion_stack=expr.expansion_stack)
+        _refuse(f"provider `{expr.name}` (type `Provider`) is not a value: it is written only as the provider of "
+                "`provider-result` or `agent`, or as the argument of a `Provider` parameter",
+                span=expr.authored_span or expr.span, form_path=expr.form_path, expansion_stack=expr.expansion_stack)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -202,8 +219,8 @@ def type_compile_time_argument(arg_expr: Any, param_type: TypeRef, *, context: A
                                typed_factory: Callable) -> Any:
     """The argument of a `Prompt[T]` or `Provider` parameter, typed; its expression is what the specialization is
     made for. A prompt application written at the call, a provider extern's name, or a compile-time parameter
-    passed on: its argument in a specialization, the name itself in the definition (`has_unbound_argument`).
-    Anything else is `prompt_value_escape` at the argument."""
+    passed on: its argument in a specialization, the name itself in the definition (`has_unbound_argument`). Another
+    expression of type `Provider` is typed as a value; anything else is `prompt_value_escape` at the argument."""
 
     from .effects import EMPTY_EFFECT_SUMMARY, merge_effect_summaries
     from .prompts import PromptApplicationExpr, typecheck_prompt_application
@@ -219,10 +236,26 @@ def type_compile_time_argument(arg_expr: Any, param_type: TypeRef, *, context: A
                              effect=merge_effect_summaries(*effects))
     if kind == "provider" and (named or _is_provider_extern(argument, context)):
         return typed_factory(expr=argument, type_ref=PrimitiveTypeRef(name="Provider"), effect=EMPTY_EFFECT_SUMMARY)
+    if kind == "provider" and (typed := recurse(arg_expr)).type_ref == PrimitiveTypeRef(name="Provider"):
+        return typed  # a provider value: the call is not specialized and the lowering refuses it where reached
     wanted = ("a prompt application written at the call or a `Prompt[T]` parameter passed on" if kind == "prompt"
               else "the name of a provider extern or a `Provider` parameter passed on")
     _refuse(f"the argument of a `{render_type_ref(param_type)}` parameter is {wanted}", span=arg_expr.span,
             form_path=arg_expr.form_path, expansion_stack=getattr(arg_expr, "expansion_stack", ()))
+
+
+def takes_compile_time_arguments(signature: Any, args: tuple, context: Any) -> bool:
+    """A call, as written, passes some compile-time parameter of `signature` a prompt application, a provider
+    extern's name or a compile-time parameter of the definition being typed; such a call is specialized. Any other
+    call of a non-generic procedure is typed as before P2 (a provider value as an argument included)."""
+
+    from .expressions import NameExpr
+    from .prompts import PromptApplicationExpr
+
+    arguments = context.session_state.compile_time_arguments
+    return any(isinstance(arg, PromptApplicationExpr) or _is_provider_extern(arg, context)
+               or (isinstance(arg, NameExpr) and arg.name in arguments)
+               for arg, (_name, type_ref) in zip(args, signature.params) if compile_time_kind(type_ref))
 
 
 def has_unbound_argument(args: tuple, session_state: Any) -> bool:
@@ -235,13 +268,25 @@ def has_unbound_argument(args: tuple, session_state: Any) -> bool:
     return any(isinstance(arg, NameExpr) and arg.name in arguments and arguments[arg.name] is None for arg in args)
 
 
-def fill_parameter(param_name: str, fill_name: str) -> str:
-    """The specialization's value parameter that carries one fill of the prompt bound to `param_name`."""
+def binds(argument: object, type_ref: TypeRef, context: Any) -> bool:
+    """A typed argument the specialization is made for: of a `Prompt[T]` parameter, a prompt application; of a
+    `Provider` parameter, a provider extern's name. Any other argument (a provider value) stays a value."""
 
-    return f"%prompt__{param_name}__{fill_name}"
+    from .prompts import PromptApplicationExpr
+
+    kind = compile_time_kind(type_ref)
+    return (kind == "prompt" and isinstance(argument, PromptApplicationExpr)) or (
+        kind == "provider" and _is_provider_extern(argument, context))
 
 
-def bind_compile_time_arguments(args: tuple, params: tuple) -> tuple[dict[str, object], list, list]:
+def fill_parameter(param_index: int, slot_index: int) -> str:
+    """The specialization's value parameter that carries fill `slot_index` of the prompt bound to parameter
+    `param_index`: named by position, so no authored parameter or slot name can make two of them one."""
+
+    return f"%prompt__{param_index}__{slot_index}"
+
+
+def bind_compile_time_arguments(args: tuple, params: tuple, context: Any) -> tuple[dict[str, object], list, list]:
     """What a specialization holds for each compile-time argument of a typed call, by parameter: the extern's
     name, or the prompt application whose fills read fill parameters; and those fill parameters, with the call's
     fill operands as their arguments, to follow the value parameters."""
@@ -249,13 +294,13 @@ def bind_compile_time_arguments(args: tuple, params: tuple) -> tuple[dict[str, o
     bindings: dict[str, object] = {}
     fill_params: list[tuple[str, TypeRef]] = []
     fill_args: list[object] = []
-    for argument, (name, type_ref) in zip(args, params, strict=True):
-        if compile_time_kind(type_ref):
-            bindings[name] = _bind_to_fill_parameters(name, argument, fill_params, fill_args)
+    for index, (argument, (name, type_ref)) in enumerate(zip(args, params, strict=True)):
+        if binds(argument, type_ref, context):
+            bindings[name] = _bind_to_fill_parameters(index, argument, fill_params, fill_args)
     return bindings, fill_params, fill_args
 
 
-def _bind_to_fill_parameters(param_name: str, argument: Any, fill_params: list, fill_args: list) -> object:
+def _bind_to_fill_parameters(param_index: int, argument: Any, fill_params: list, fill_args: list) -> object:
     from dataclasses import replace
 
     from .expressions import NameExpr
@@ -264,8 +309,8 @@ def _bind_to_fill_parameters(param_name: str, argument: Any, fill_params: list, 
     if not isinstance(argument, PromptApplicationExpr):
         return argument
     fills = []
-    for fill in argument.fills:
-        name = fill_parameter(param_name, fill.name)
+    for slot_index, fill in enumerate(argument.fills):
+        name = fill_parameter(param_index, slot_index)
         fill_params.append((name, fill.static_type_ref))
         fill_args.append(fill.value_expr)
         fills.append(replace(fill, value_expr=NameExpr(name=name, span=fill.span, form_path=argument.form_path)))
@@ -313,6 +358,15 @@ def declared_name(declaration: Any, specialization: Any) -> Any:
 
     bindings = getattr(specialization, "prompt_bindings", None)
     return f"{declaration}{compile_time_label(bindings)}" if bindings and isinstance(declaration, str) else declaration
+
+
+def shown_name(name: str, specialization: Any) -> str:
+    """The name a diagnostic gives a procedure: a specialization for compile-time arguments as declared,
+    `m::wrap<m::ask@providers.a>`, never its internal name."""
+
+    if not getattr(specialization, "prompt_bindings", None):
+        return name
+    return declared_name(specialization.base_name, specialization)
 
 
 def bind_compile_time_operands(expr: Any, *, context: Any, recurse: Callable, typed_factory: Callable) -> tuple:
@@ -370,12 +424,20 @@ def refuse_prompt_question(question: object, value_env: Mapping[str, TypeRef]) -
                 expansion_stack=question.expansion_stack)
 
 
-def calls_with_compile_time_arguments(expr: Any, procedure_catalog: Any) -> bool:
-    """`expr` holds a call of a procedure with compile-time parameters, which lowers only as its specialization."""
+def lowers_only_typed(subject: Any, context: Any) -> bool:
+    """`subject` holds a call of a procedure with compile-time parameters, or a provider call whose provider or
+    `:prompt` names one: each lowers only as typecheck rewrote it (the specialization's call, the argument)."""
 
     from .expression_traversal import walk_expr
-    from .expressions import ProcedureCallExpr
+    from .expressions import NameExpr, ProcedureCallExpr, ProviderResultExpr
 
-    signatures = getattr(procedure_catalog, "signatures_by_name", {})
-    return any(isinstance(node, ProcedureCallExpr) and node.callee_name in signatures
-               and has_compile_time_params(signatures[node.callee_name]) for node in walk_expr(expr))
+    signatures = getattr(context.procedure_catalog, "signatures_by_name", {})
+    arguments = context.session_state.compile_time_arguments
+
+    def names_parameter(operand: object) -> bool:
+        return isinstance(operand, NameExpr) and operand.name in arguments
+
+    return any((isinstance(node, ProcedureCallExpr) and node.callee_name in signatures
+                and has_compile_time_params(signatures[node.callee_name]))
+               or (isinstance(node, ProviderResultExpr) and (names_parameter(node.provider) or names_parameter(node.prompt)))
+               for node in walk_expr(subject))

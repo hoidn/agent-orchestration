@@ -398,7 +398,8 @@ def _reached_unlowerable(expr, *, in_let_proc: bool = False) -> bool:
 def _kept_match_subject(expr: MatchExpr, typed_subject_expr, *, context):
     """Return the subject the typed `match` node carries.
 
-    The authored subject, so every program that compiled before lowers as it did.
+    The authored subject, so every program that compiled before lowers as it did,
+    with the provider marks of its typed form (`prompt_values.carry_provider_marks`).
     Subjects that cannot lower in their authored form carry their typechecked
     form instead, as the same subject bound with `let*` does:
     - a call of a generic procedure through a hook whose type uses a type
@@ -409,8 +410,9 @@ def _kept_match_subject(expr: MatchExpr, typed_subject_expr, *, context):
       identity, and the authored application, which has none, is rejected with
       `compiled_prompt_fragment_identity_missing` (a provider call) or ends in
       `compiler_defect` (a question);
-    - a call of a procedure with `Prompt[T]` or `Provider` parameters: it lowers
-      only as its specialization (Task P2 of the staged-authoring plan);
+    - a call of a procedure with `Prompt[T]` or `Provider` parameters, or a
+      provider call naming such a parameter: it lowers only as typecheck
+      rewrote it (Task P2 of the staged-authoring plan);
     - an external command with omitted argv: typecheck resolves its static
       command, and the authored empty argv cannot cross into the closed program;
     - a subject whose constructor, list, `list/map` source or path child holds an
@@ -425,7 +427,7 @@ def _kept_match_subject(expr: MatchExpr, typed_subject_expr, *, context):
     from .expression_traversal import walk_expr
     from .expressions import CommandResultExpr, ProviderResultExpr, RequestInputExpr
     from .procedure_typecheck import calls_generic_procedure_through_type_dependent_hook
-    from .prompt_values import calls_with_compile_time_arguments
+    from .prompt_values import carry_provider_marks, lowers_only_typed
     from .prompts import PromptApplicationExpr
 
     if _typed_subject_records_more(typed_subject_expr):
@@ -441,9 +443,9 @@ def _kept_match_subject(expr: MatchExpr, typed_subject_expr, *, context):
         and calls_generic_procedure_through_type_dependent_hook(
             expr.subject, procedure_catalog=context.procedure_catalog
         )
-    ) or calls_with_compile_time_arguments(expr.subject, context.procedure_catalog):
+    ) or lowers_only_typed(expr.subject, context):
         return typed_subject_expr
-    return expr.subject
+    return carry_provider_marks(expr.subject, typed_subject_expr)
 
 
 def _branch_types_differ(first: TypeRef, second: TypeRef) -> bool:

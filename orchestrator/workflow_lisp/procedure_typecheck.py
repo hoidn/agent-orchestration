@@ -68,8 +68,9 @@ from .prompt_values import (
     compile_time_arguments,
     compile_time_kind,
     compile_time_specialization_name,
-    has_compile_time_params,
+    binds,
     has_unbound_argument,
+    takes_compile_time_arguments,
     type_compile_time_argument,
 )
 from .type_env import (
@@ -620,7 +621,7 @@ def typecheck_procedure_call_expr(
     if signature is None:
         return _typecheck_unknown_callee(expr, context=context, recurse=recurse, typed_factory=typed_factory,
                                          raise_error=raise_error)
-    if signature.type_params or has_compile_time_params(signature):
+    if signature.type_params or takes_compile_time_arguments(signature, expr.args, context):
         return _typecheck_parametric_procedure_call(
             expr,
             signature=signature,
@@ -898,7 +899,7 @@ def _typecheck_parametric_procedure_call(
         if isinstance(param_type, ProcRefTypeRef) and param_name in proc_ref_bindings:
             retained_reference_actuals.append((param_name, arg_expr))
             continue
-        if compile_time_kind(param_type):
+        if binds(arg_expr, param_type, context):
             continue
         ensure_no_type_params(
             concrete_param_type,
@@ -907,7 +908,7 @@ def _typecheck_parametric_procedure_call(
         )
         remaining_params.append((param_name, concrete_param_type))
         remaining_args.append(arg_expr)
-    prompt_bindings, fill_params, fill_args = bind_compile_time_arguments(expr.args, signature.params)
+    prompt_bindings, fill_params, fill_args = bind_compile_time_arguments(expr.args, signature.params, context)
     remaining_params.extend(fill_params)
     remaining_args.extend(fill_args)
 

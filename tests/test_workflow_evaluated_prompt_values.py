@@ -91,7 +91,7 @@ def test_wrapper_calls_have_the_policy_parts_and_prompt_texts_of_calls_written_i
 
 PAIR_LIB = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule lib) (export pair)
-  (defproc pair ((p__x Prompt[Result]) (p Prompt[Result])) -> Result
+  (defproc pair :forall (T) ((p__x Prompt[T]) (p Prompt[T])) -> T
     (let* ((first (provider-result providers.review :model "claude-haiku-5-5" :prompt p__x)))
       (provider-result providers.review :model "claude-haiku-5-5" :prompt p))))
 '''
