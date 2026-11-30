@@ -506,3 +506,30 @@ def test_build_refuses_without_the_no_provider_stubs_first_on_path(tmp_path, mon
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(SystemExit, match="first on PATH"):
         tiers.build(work, 1, 5, out=out, repo=tmp_path, tip="TIP")
+
+
+def test_rehide_rewrites_an_old_hidden_set_as_one_node_per_function_and_drops_the_file_node(tmp_path):
+    from tests.experiments.test_seed_set_build_tasks import MESSAGE, THREE_BUGS, THREE_FIXED, THREE_NEW, TWO_OLD
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    commit(repo, {".gitignore": ".orchestrate/\n", "orchestrator/__init__.py": "", "orchestrator/calc.py": THREE_BUGS,
+                  "tests/test_calc.py": TWO_OLD}, "init", "2026-06-01T00:00:00+0000")
+    broken = THREE_NEW.replace("def test_neg_of_zero():\n    assert neg(0) == 0",  # an existing test the fix breaks
+                               "def test_neg_of_zero():\n    assert neg(0) == 0\n\n\ndef test_neg_is_identity():\n"
+                               "    assert neg(1) == 1")
+    commit(repo, {"orchestrator/calc.py": THREE_FIXED, "tests/test_calc.py": broken}, MESSAGE)
+    cand = b.mine(repo, "HEAD")[0][0]
+    pkg = tmp_path / "pkg"
+    f2p = [f"tests/test_calc.py::{n}" for n in ("test_add_is_sum", "test_neg_negates", "test_sub_is_difference")]
+    b.write_package(cand, f2p[0], f2p[1:], pkg)
+    (pkg / "hidden_tests.txt").write_text("".join(f"{n}\n" for n in [*f2p[1:], "tests/test_calc.py"]))  # old layout
+    record = tiers.rehide_package(pkg, f2p, tmp_path / "work", runtime=repo)
+    assert ((pkg / "hidden_tests.txt").read_text().split(), record["dropped_existing"]) == (
+        [*f2p, "tests/test_calc.py::test_import", "tests/test_calc.py::test_neg_of_zero"],
+        ["tests/test_calc.py::test_neg_is_identity"])
+
+
+def test_rehide_takes_the_usable_t3_and_t4_rows_and_the_smoke():
+    rows = manifest_rows({"T2": 1, "T3": 2, "T4": 1}) + [{"id": "r", "tier": "T3", "withheld_id": "rw",
+                                                           "rejected": "leak", "set": "ladder"}]
+    assert [r["id"] for r in tiers.rehide_rows(rows)] == ["T3-00", "T3-01", "T4-00", "smoke"]

@@ -29,7 +29,9 @@ Outputs: `tasks/<id>/` (in-tree), `tasks/<id>-withheld/`, `tasks/<id>-t0/`; `tas
 with tier, form and both forms' sha256; `verify` rechecks them); `ladder_screening.jsonl` (every commit and run
 considered, its tier and reason, and wall times). `rebuild --tier T` evaluates one tier again and replaces only
 its packages, rows and screening records (a T2 rebuild moves the smoke to the new T2's first task that is not a
-probe task, ruling 1). Depends on `build_tasks`, `forms` and git.
+probe task, ruling 1). `rehide` rewrites the check-withheld packages of the usable T3 and T4 rows and of the smoke
+with one hidden node per test function (the second study's plan, Task 6), recorded in `hidden_sets.jsonl`.
+Depends on `build_tasks`, `forms`, `anchors` and git.
 """
 
 import argparse
@@ -37,7 +39,8 @@ import json
 import os
 import re
 import shutil
-from concurrent.futures import ProcessPoolExecutor
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 from experiments.seed_set import anchors, build_tasks as b, forms, leak_audit
@@ -391,6 +394,70 @@ def rebuild(tier, work, workers, runs, out=b.HERE, repo=b.ROOT, tip=b.TIP, prior
     verify(out)
 
 
+REHIDE_TIERS, HIDDEN_SETS = ("T3", "T4"), "hidden_sets.jsonl"
+
+
+def rehide_rows(rows):
+    """The rows whose check-withheld package `rehide` rewrites (plan 2026-11-30, Task 6): usable T3 and T4 rows
+    and the smoke."""
+    return [r for r in rows if not r.get("rejected") and r.get("withheld_id")
+            and (r.get("tier") in REHIDE_TIERS or r.get("set") == "smoke")]
+
+
+def collectable(source):
+    """Function node names ('Class::func' or 'func') pytest collects by its default names."""
+    return [name for name in b.test_functions(source)
+            if name.split("::")[-1].startswith("test") and all(c.startswith("Test") for c in name.split("::")[:-1])]
+
+
+def rehide_package(pkg, f2p, work, runtime=b.ROOT):
+    """Rewrite `pkg`'s `hidden_tests.txt` as `f2p` (visible first), then every other collectable function of its
+    touched test files (in `hidden/`) that passes as its own node on both anchors, scored as the anchors score
+    them (`anchors.check`, one repetition). The record: node counts, the existing nodes kept and dropped, and one
+    repetition's seconds and outcomes on the final set."""
+    from experiments.seed_set import anchors
+    hidden = pkg / "hidden"
+    files = sorted(rel for p in hidden.rglob("*.py") if b.TEST_FILE.match(rel := p.relative_to(hidden).as_posix()))
+    found = [f"{f}::{name}" for f in files for name in collectable((hidden / f).read_text())]
+    if missing := set(f2p) - set(found):
+        raise SystemExit(f"{pkg.name}: fail-to-pass functions not in its hidden test files: {sorted(missing)}")
+    others = [n for n in found if n not in f2p]
+    listed = pkg / "hidden_tests.txt"
+    listed.write_text("".join(f"{n}\n" for n in [*f2p, *others]))
+    run = anchors.check(pkg, work, runtime, reps=1)["runs"][0]
+    if "error" in run:
+        raise SystemExit(f"{pkg.name}: scoring the candidate set failed: {run['error']}")
+    failing = set(run[f"{pkg.name}-upstream"]) | set(run[f"{pkg.name}-base"])
+    existing = [n for n in others if n not in failing]
+    listed.write_text("".join(f"{n}\n" for n in [*f2p, *existing]))
+    started = time.monotonic()
+    final = anchors.check(pkg, work, runtime, reps=1)["runs"][0]
+    return {"id": pkg.name, "nodes": len(f2p) + len(existing), "f2p": list(f2p), "existing": existing,
+            "dropped_existing": [n for n in others if n in failing],
+            "seconds_one_rep": round(time.monotonic() - started), "final": final}
+
+
+def rehide(work, out=b.HERE, runtime=b.ROOT, workers=4):
+    """`rehide_package` on every `rehide_rows` package not yet in `HIDDEN_SETS` (resumable); each row's
+    `withheld_sha256` is updated in `tasks.jsonl`."""
+    manifest, record = out / "tasks.jsonl", out / HIDDEN_SETS
+    done = {r["id"] for r in map(json.loads, record.read_text().splitlines())} if record.is_file() else set()
+    todo = [r for r in rehide_rows([json.loads(line) for line in manifest.read_text().splitlines()])
+            if r["withheld_id"] not in done]
+    with ThreadPoolExecutor(workers) as pool_:
+        results = pool_.map(lambda r: rehide_package(out / "tasks" / r["withheld_id"], [r["visible"], *r["hidden"]],
+                                                     work, runtime), todo)
+        for row, result in zip(todo, results):
+            lines = [json.loads(line) for line in manifest.read_text().splitlines()]
+            for line in lines:
+                if line["id"] == row["id"]:
+                    line["withheld_sha256"] = b.package_hash(out / "tasks" / row["withheld_id"])
+            manifest.write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
+            with record.open("a") as handle:
+                handle.write(json.dumps(result, sort_keys=True) + "\n")
+            print(result["id"], result["nodes"], "nodes", result["seconds_one_rep"], "s", flush=True)
+
+
 UNSTABLE = "anchor not stable under study conditions: "
 
 
@@ -461,6 +528,9 @@ if __name__ == "__main__":
         command.add_argument("--runs", type=int, default=b.RUNS)
         command.add_argument("--prior", action="append", default=[],
                              help="screening.jsonl or rows.jsonl of an earlier build")
+    hide = sub.add_parser("rehide", help="one node per test function in the T3, T4 and smoke check-withheld packages")
+    hide.add_argument("--work", type=Path, required=True)
+    hide.add_argument("--workers", type=int, default=4)
     sub.add_parser("verify")
     sub.add_parser("reject-unstable", help="reject the rows anchor_stability.json shows unstable, then verify")
     args = parser.parse_args()
@@ -472,6 +542,8 @@ if __name__ == "__main__":
                                 json.loads((b.HERE / anchors.FILE).read_text()), b.HERE / "tasks")
         manifest.write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
         verify()
+    elif args.cmd == "rehide":
+        rehide(args.work.resolve(), workers=args.workers)
     elif args.cmd == "build":
         build(args.work.resolve(), args.workers, args.runs, prior=args.prior)
     else:
