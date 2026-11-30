@@ -18,12 +18,14 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from orchestrator.providers.types import OpenInputRefused
+from orchestrator.run_lock import run_writer_active
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 logger = logging.getLogger(__name__)
@@ -218,3 +220,99 @@ def _offer(messages: WorkspaceFiles, number: int, send: Callable[[str], None], s
         return
     if outcome[0] == "offered":
         show(message["by"], message["text"])
+
+
+# Readers and senders over a run's derived view: `report`, the dashboard and `orchestrator message`.
+
+LIVE_RUN = ("running", "settling")      # a run whose writer holds the run lock (`views._status`)
+OUTCOME_WAIT_SEC = 10.0                  # how long `orchestrator message` waits for the run's answer (O1)
+
+
+def attempt_directory(result_path: str, attempt: int | None = None) -> Path:
+    """The attempt directory of a view row's `result_path` (its latest attempt), or of its attempt `attempt`."""
+    directory = Path(result_path).parent
+    return directory if attempt is None else directory.with_name(f"attempt-{attempt}")
+
+
+def attempt_ended(run_status: str, row: Mapping[str, Any], attempt: int) -> bool:
+    """Whether attempt `attempt` of a view row has ended for a reader (O3): it is not the row's latest, the row has a
+    terminal record, or the run is not live."""
+    return not (attempt == row.get("attempt") and row.get("status") == "running" and run_status in LIVE_RUN)
+
+
+def row_messages(run_root: Path, row: Mapping[str, Any], run_status: str) -> list[tuple[int, list[dict[str, Any]]]]:
+    """`(attempt, states)` for each attempt of a view row that has `messages/`, in attempt order (O6, A1)."""
+    if not row.get("result_path") or not isinstance(row.get("attempt"), int):
+        return []
+    found = []
+    for attempt in range(1, row["attempt"] + 1):
+        messages = open_messages(run_root, attempt_directory(row["result_path"], attempt))
+        if messages is not None:
+            try:
+                found.append((attempt, states(messages, ended=attempt_ended(run_status, row, attempt))))
+            finally:
+                messages.close()
+    return found
+
+
+def counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """The number of messages in each state."""
+    return {name: sum(row["state"] == name for row in rows) for name in ("offered", "offer_failed", "recorded")}
+
+
+def _accepts(run_root: Path, row: Mapping[str, Any], *, closed_too: bool = False) -> bool:
+    """Whether the row's latest attempt has `messages/` and, unless `closed_too`, no `closed`."""
+    messages = open_messages(run_root, attempt_directory(row["result_path"]))
+    if messages is None:
+        return False
+    try:
+        return closed_too or not is_closed(messages)
+    finally:
+        messages.close()
+
+
+def addressed_row(view: Mapping[str, Any], run_root: Path, step: str | None) -> Mapping[str, Any]:
+    """The row `orchestrator message` addresses (O1): the row `step` names, else the only in-flight call whose
+    attempt has `messages/` and no `closed`. Refuses (`MessageRefused`) `call_not_running` when the run's writer does
+    not hold the run lock or the row is not in flight, `unknown_step`, `no_open_input` for a row whose attempt has no
+    `messages/`, and `no_call_accepts_messages` or `several_calls_accept_messages` (naming them) without `step`."""
+    if view["status"] not in LIVE_RUN:
+        raise MessageRefused("call_not_running", f"run {view['run_id']} is {view['status']}: its writer is not running")
+    rows = view["steps"]
+    if step is not None:
+        row = rows.get(step)
+        if row is None:
+            raise MessageRefused("unknown_step", f"run {view['run_id']} has no step {step}")
+        if row["status"] != "running":
+            raise MessageRefused("call_not_running", f"step {step} is {row['status']}, not in flight")
+        if not _accepts(run_root, row, closed_too=True):
+            raise MessageRefused("no_open_input", f"step {step} was not launched with its input open (run --chat)")
+        return row
+    accepting = [row for row in rows.values() if row["status"] == "running" and row.get("result_path")
+                 and _accepts(run_root, row)]
+    if not accepting:
+        raise MessageRefused("no_call_accepts_messages", f"no call of run {view['run_id']} accepts messages")
+    if len(accepting) > 1:
+        raise MessageRefused("several_calls_accept_messages", "name one with --step: "
+                             + ", ".join(row["identity"] for row in accepting))
+    return accepting[0]
+
+
+def send_and_wait(run_root: Path, row: Mapping[str, Any], text: str, *, by: str, via: str,
+                  ended: Callable[[], bool], wait: float = OUTCOME_WAIT_SEC) -> tuple[int, str, str | None]:
+    """Send `text` to the latest attempt of `row` and wait up to `wait` seconds for its outcome: `(number, state,
+    reason)`. Without an outcome by then, or once the run's writer is gone, the reader's state, `ended()` saying
+    whether the attempt has ended. Takes no lock."""
+    messages = open_messages(run_root, attempt_directory(row["result_path"]))
+    if messages is None:
+        raise MessageRefused("no_open_input", f"step {row['identity']} was not launched with its input open")
+    try:
+        number = send(messages, text, by=by, via=via)
+        deadline = time.monotonic() + wait
+        while (outcome := read_outcome(messages, number)) is None:
+            if time.monotonic() >= deadline or not run_writer_active(run_root):
+                return (number, *state(messages, number, ended=ended()))
+            time.sleep(0.1)
+        return (number, *outcome)
+    finally:
+        messages.close()

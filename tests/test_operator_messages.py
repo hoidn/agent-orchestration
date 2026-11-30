@@ -328,3 +328,95 @@ def test_deliver_an_unreadable_stream_refuses_the_closing_look_with_stream_unrea
     finally:
         kill_call_processes(kit)
     assert (execution.exit_code, reasons) == (0, ["stream_unreadable"])
+
+
+# T3.3: `orchestrator message` (O1)
+
+def _message(kit, monkeypatch, capsys, *arguments: str) -> tuple[int, str, str]:
+    """`orchestrator message RUN_ID ARGUMENTS` through `main()`, from the kit's workspace."""
+    from orchestrator.cli.main import main
+
+    monkeypatch.chdir(kit.ws)
+    capsys.readouterr()
+    code = main(["message", _run_root(kit).name, *arguments])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def _identities(kit) -> dict[str, str]:
+    from orchestrator.workflow.evaluated.attempts import map_item
+    from orchestrator.workflow.evaluated.views import load_evaluated_view
+
+    rows = load_evaluated_view(_run_root(kit))["steps"]
+    return {("serial" if map_item(identity) is None else f"item{map_item(identity)[2]}"): identity for identity in rows}
+
+
+def test_command_a_message_sent_while_the_call_blocks_prints_offered_and_exits_0(chat_kit, monkeypatch, capsys):
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    code, out, err = _message(kit, monkeypatch, capsys, TEXT, "--by", "ollie")
+    kit.release("item0")
+    _stdout, stderr = process.communicate(timeout=120)
+
+    assert (code, out.split()[-1], err) == (0, "offered", ""), out
+    assert (process.returncode, _received(kit)[1:]) == (0, [TEXT]), stderr
+
+
+def test_command_two_in_flight_calls_without_step_are_refused_and_named(tmp_path, monkeypatch, capsys):
+    kit = build_kit(tmp_path, ("claude", "claude"))
+    kit.plan({"item0": "converse_block", "item1": "converse_block", "serial": "converse"})
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        kit.wait_started("item0", "item1", process=process)
+        names = _identities(kit)
+        refused = _message(kit, monkeypatch, capsys, "hello")
+        stepped = _message(kit, monkeypatch, capsys, "hello", "--step", names["item1"])
+    finally:
+        for name in ("item0", "item1", "serial"):
+            kit.release(name)
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+
+    assert (refused[0], "[several_calls_accept_messages]" in refused[2]) == (1, True)
+    assert all(names[name] in refused[2] for name in ("item0", "item1"))
+    assert (stepped[0], stepped[1].split()[-1], _received(kit, "item1")[1:], _received(kit, "item0")[1:]) == (
+        0, "offered", ["hello"], [])
+
+
+def test_command_a_run_without_chat_has_no_call_that_accepts_messages(tmp_path, monkeypatch, capsys):
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "block"})
+    process = start_cli(kit, *RUN)
+    try:
+        kit.wait_started("item0", process=process)
+        code, _out, err = _message(kit, monkeypatch, capsys, "hello")
+        stepped = _message(kit, monkeypatch, capsys, "hello", "--step", _identities(kit)["item0"])
+    finally:
+        kit.release("item0")
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+
+    assert (code, "[no_call_accepts_messages]" in err) == (1, True)
+    assert (stepped[0], "[no_open_input]" in stepped[2]) == (1, True)
+
+
+def test_command_a_killed_run_answers_call_not_running_and_its_left_message_reads_call_ended(chat_kit, monkeypatch,
+                                                                                          capsys):
+    from orchestrator.workflow.evaluated.views import load_evaluated_view
+
+    kit = chat_kit
+    process = start_cli(kit, *RUN, "--chat")
+    kit.wait_started("item0", process=process)
+    identity = _identities(kit)["item0"]
+    process.kill()
+    process.communicate(timeout=30)
+    kill_call_processes(kit)
+    _deliver(kit, "left behind")
+    code, _out, err = _message(kit, monkeypatch, capsys, "hello", "--step", identity)
+
+    view = load_evaluated_view(_run_root(kit))
+    (attempt, rows), = om.row_messages(_run_root(kit), view["steps"][identity], view["status"])
+    assert (code, "[call_not_running]" in err) == (1, True), err
+    assert (attempt, [(row["text"], row["state"], row["reason"]) for row in rows]) == (
+        1, [("left behind", "offer_failed", "call_ended")])
