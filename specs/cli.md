@@ -483,7 +483,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   or run-reference effect (an agent turn: where a new attempt would be
   allocated, so a completed pending turn is still recovered), the run stops
   with `spend_cap_unmetered` when that call cannot be metered: its template
-  reports no usage (`<name>_plain`, `gemini`, an OMP template or a workflow-registered template; bind the
+  reports no usage (`<name>_plain`, `gemini`, an OMP template or the plain command of a workflow-registered template, which declares no transport; bind the
   built-in name; an agent turn or a `:delivery :two-turn` call is judged by the template's session
   commands, which it launches), it is a
   phased provider step, its model (the step's `:model` or the template

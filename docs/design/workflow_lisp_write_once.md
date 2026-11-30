@@ -344,7 +344,7 @@ Illustrative fragments; domain types, agent operations, imports and effect
 annotations are omitted in both versions, so these fragments are not standalone
 programs. The after form uses the selected 2.36 grammar and the single authored
 call that supplies both incomplete hooks' expectations. The maintained
-[proposal recipe](../lisp_workflow_drafting_guide.md#137-improve) supplies the
+[proposal recipe](../lisp_workflow_drafting_guide.md#133-improve) supplies the
 actual provider bodies, imports and execution prerequisites.
 
 ```lisp

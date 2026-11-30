@@ -1401,10 +1401,10 @@ in a parallel-map worker, also through called helpers and by the independent che
 - **Paths.** The call runs in the run's workspace with the template's flags, but the copied
   conversation names the source session's directory and paths. Under a template that bypasses
   permission prompts (`claude_unrestricted_workspace`, every built-in Codex template) a fork can read
-  and edit files outside the run's workspace. `claude_metered` passes no bypass flag, so its
-  default permission mode can deny the model's write of the result file (it did in the probe's
-  scratch directory), and the call fails `provider_result_missing`; fork under `claude_unrestricted_workspace` (or its
-  `_metered` variant).
+  and edit files outside the run's workspace. `claude` (launched as `claude_metered`) passes no
+  bypass flag, so its default permission mode can deny the model's write of the result file (it did
+  in the probe's scratch directory), and the call fails `provider_result_missing`; fork under
+  `claude_unrestricted_workspace`.
 - **Claude system prompt.** A fork runs under the source session's recorded system prompt (the
   CLI's default `--system-prompt-snapshot on`), not the launch's. The runtime keeps that default.
   `claude ... --resume ID --fork-session --system-prompt-snapshot off` makes the launch's prompt apply

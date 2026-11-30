@@ -56,8 +56,9 @@ is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that
   `resume_attempt_process_alive` while a process carrying a pending attempt's result
   locator is alive (`refuse_live_attempts` in
   `orchestrator/workflow/evaluated/resume_prefix.py`, over `attempt_processes` in
-  `orchestrator/workflow/evaluated/attempt_processes.py`); `resume` leaves a pending phased
-  provider attempt to its own cleanup (`RESUME_EXEMPT`), `invalidate` does not.
+  `orchestrator/workflow/evaluated/attempt_processes.py`). Both skip a pending agent turn,
+  which has its own recovery (`RESUME_EXEMPT`; the `exempt` argument in `memo.py`); `resume`
+  also leaves a pending phased provider attempt to its own cleanup, `invalidate` does not.
 - Live output (V1 to V3). `stdout.txt` and `stderr.txt` of a provider call, agent turn and
   command are created at launch and grow (`launch_provider` in
   `orchestrator/workflow/evaluated/providers.py`; `StepExecutor.execute_command` in
@@ -309,7 +310,8 @@ it looks for a live process carrying that attempt's locator. If one exists, `res
 refuses, names the process ids, prints the command that stops them and writes nothing. It
 does not stop them itself. No new record file is needed. A pending phased provider attempt is
 ended by its own exact-attempt cleanup when `resume` reaches it, so `resume` does not refuse for
-it; `invalidate`, which runs no such cleanup, still refuses beside it.
+it; `invalidate`, which runs no such cleanup, still refuses beside it. Neither command
+refuses for a pending agent turn: its recovery reads the turn's own record and settles it.
 
 **P3. An interrupt is reported as an interrupt.** Ctrl-C ends the run with exit status
 130, no traceback, and one `resume` line, in a serial step and inside a parallel map
