@@ -673,7 +673,7 @@ def hover_at_lsp_position(
     accepted_text_by_path: Mapping[Path, str],
     roots: tuple[Path, ...],
 ) -> tuple[str, SourceSpan] | None:
-    """The Markdown hover for an exact reference or a callable's own name, and the token it covers.
+    """The Markdown hover for an exact reference or a definition's own name, and the token it covers.
 
     A file is shown relative to the first of `roots` that holds it.
     """
@@ -683,7 +683,7 @@ def hover_at_lsp_position(
     if at is None:
         return None
     types = dict(index.expression_types)
-    subject = _link_subject(index, at) or _own_name_subject(index, path, at) or _typed_subject(index, types, at)
+    subject = _link_subject(index, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
     if subject is None:
         return None
     target, call, token, definition = subject
@@ -737,13 +737,13 @@ def _link_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _
     return None if target is None else (target, call, link.reference_span, link.definition_span)
 
 
-def _own_name_subject(index: NavigationIndex, path: Path, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
-    """The name of a `defproc` or `defworkflow` under the cursor."""
+def _own_name_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
+    """A definition's own name under the cursor: what a reference to that definition shows."""
 
-    symbol = next((symbol for symbol in symbols_for_document(index, source_path=path)
-                   if symbol.kind in ("procedure", "workflow") and at(symbol.selection_span)), None)
-    target = None if symbol is None else dict(index.hover_targets).get(symbol.definition_span)
-    return None if target is None else (target, None, symbol.selection_span, symbol.definition_span)
+    targets = dict(index.hover_targets)
+    found = next(((definition, name) for definition, name in index.own_names
+                  if at(name) and definition in targets), None)
+    return None if found is None else (targets[found[0]], None, found[1], found[0])
 
 
 def _typed_subject(

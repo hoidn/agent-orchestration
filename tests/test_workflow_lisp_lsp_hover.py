@@ -33,6 +33,7 @@ from tests.test_workflow_lisp_lsp_semantic_tokens import ROOT as PROMPT_ROOT
 HOVER_ROOT = PROMPT_ROOT.parent / "lsp_hover"
 ENTRY = "lsp_prompt_tokens/entry.orc"
 GD_ENTRY = "lsp_gd/entry.orc"
+GD_TYPES = "lsp_gd/types.orc"
 
 ASK = (
     "procedure (who: Provider, model: String, effort: String, timeout: Int, prompt: Prompt[T]) -> T "
@@ -174,6 +175,8 @@ PROMPT_CASES = {
             ),
         ),
     ),
+    # a definition's own name: a prompt
+    "defprompt-name": ((ENTRY, 9, 13), ((9, 13, 9, 22), LOCAL_ASK)),
     # imports
     "module-path": ((ENTRY, 4, 10), ((4, 10, 4, 31), "**module** `lsp_prompt_tokens/lib` · `lsp_prompt_tokens/lib.orc:1`")),
     "stdlib-module-path": ((ENTRY, 5, 10), ((5, 10, 5, 17), "**module** `std/ask` · `std/ask.orc:1`")),
@@ -272,6 +275,27 @@ COVERAGE_CASES = {
     "let-proc-capture": ((GD_ENTRY, 41, 42), ((41, 42, 41, 43), _types("n: Int"))),
     "let-proc-call-head": ((GD_ENTRY, 42, 7), ((42, 7, 42, 10), _types("(add …): Int"))),
     "builtin-type": ((GD_ENTRY, 11, 39), None),
+    # a definition's own name: a type, a module
+    "defrecord-name": (
+        (GD_ENTRY, 7, 13),
+        ((7, 13, 7, 17), _hover(
+            "**record** `Plan` · `lsp_gd/entry.orc:8`", ("lisp", "(defrecord Plan (steps List[Note]) (mood types.Mood))"))),
+    ),
+    "defunion-name": (
+        (GD_TYPES, 8, 12),
+        (
+            (8, 12, 8, 19),
+            _hover(
+                "**union** `Outcome` · `lsp_gd/types.orc:9`",
+                ("lisp", "(defunion Outcome\n  (DONE (note Note))\n  (FAILED (reason String)))"),
+            ),
+        ),
+    ),
+    "defenum-name": (
+        (GD_TYPES, 7, 11),
+        ((7, 11, 7, 15), _hover("**enum** `Mood` · `lsp_gd/types.orc:8`", ("lisp", "(defenum Mood CALM ANGRY)"))),
+    ),
+    "defmodule-name": ((GD_ENTRY, 3, 13), ((3, 13, 3, 25), "**module** `lsp_gd/entry` · `lsp_gd/entry.orc:1`")),
 }
 
 WIDE_LINES = "\n".join(("(defrecord Wide", *(f"  (f{index:02} String)" for index in range(1, 11)), "… (+4 lines)"))
