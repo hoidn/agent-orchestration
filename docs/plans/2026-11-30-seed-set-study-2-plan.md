@@ -363,7 +363,10 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   every node. `S` and `H` are Sonnet's and Haiku's passes over the complete pairs, `n` their number.
 - **Outcomes, in this order (frozen):**
   1. **Incomplete:** fewer than 12 complete pairs. The readout shows valid-run counts only, never passes; the line
-     ends with Option 1's report; no top-up and no second probe.
+     ends with Option 1's report; no top-up and no second probe. The readout first counts the pairs valid before any
+     hidden check; with fewer than 12 it runs no hidden check and saves no pass. A hidden check past its backstop
+     still makes its run invalid afterwards, and if that leaves fewer than 12 the probe is incomplete in the same
+     way (review ruling 4, 2026-11-30).
   2. **Too hard for both arms (the floor):** Sonnet passes at most 2 of its valid runs. Reported as "tasks too hard
      for both arms", not as "no separation"; the line ends with Option 1's report.
   3. **Pass:** `S − H ≥ 3`, for every `n` from 12 to 16. The result is reported to the owner, then section 4 may be

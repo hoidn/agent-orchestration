@@ -527,6 +527,34 @@ def test_two_settled_runs_of_one_slot_refuse_the_readout(p16):
         readout(p16)
 
 
+def unchecked(s, records):
+    """`records`' run as settled before its hidden check: no hidden result, a final patch."""
+    facts = json.loads((records / "study.json").read_text())
+    facts.pop("hidden")
+    dump(records / "study.json", facts | {"final_patch": str(records / "final.diff")})
+
+
+def test_under_twelve_valid_pairs_before_the_hidden_checks_none_is_run(p16, monkeypatch):
+    from experiments.seed_set import host
+    probe_world(p16, sonnet=8, haiku=1, pairs=11)
+    for records in p16.work.glob("records/*/run-*"):
+        unchecked(p16, records)
+    checked = []
+    monkeypatch.setattr(host, "hidden_check", lambda *a, **k: checked.append(a) or {"passed": True, "failing": []})
+    out = readout(p16)
+    kept = [json.loads(path.read_text()) for path in p16.work.glob("records/*/run-*/study.json")]
+    assert (out["verdict"], checked, [facts for facts in kept if "hidden" in facts]) == ("incomplete", [], [])
+
+
+def test_a_hidden_check_past_its_backstop_that_leaves_eleven_pairs_shows_counts_only(p16, monkeypatch):
+    from experiments.seed_set import host
+    probe_world(p16, sonnet=8, haiku=1, pairs=12)
+    unchecked(p16, p16.work / "records" / "direct" / "run-1")  # t0's Haiku run
+    monkeypatch.setattr(host, "hidden_check", lambda *a, **k: {"passed": False, "failing": [], "timed_out": True})
+    out = readout(p16)
+    assert (out["verdict"], out["pairs"], "passe" in json.dumps(out)) == ("incomplete", 11, False)
+
+
 def test_a_second_readout_after_an_outcome_refuses(p16):
     probe_world(p16, sonnet=5, haiku=2)
     readout(p16)

@@ -421,10 +421,21 @@ def run_row(records, facts, settled):
             "usd": None if "cut" in facts else usd, "cut_usd": usd if "cut" in facts else None}
 
 
+def probe_rows(tasks, runs, settled):
+    """{task: {arm: its slot's figures (`run_row`)}} in the frozen order."""
+    return {task: {arm: run_row(*runs.get((task, arm), (None, None)), settled) for arm in PLANNED[ARM_PROBE]}
+            for task in tasks}
+
+
+def complete_pairs(rows):
+    """The tasks whose two runs are both valid."""
+    return [task for task, row in rows.items() if all(slot["valid"] for slot in row.values())]
+
+
 def arm_probe_result(rows):
     """The outcome over the complete pairs, in section 3's frozen order: incomplete (valid-run counts only, no pass
     counts), too hard for both arms (Sonnet passes at most `FLOOR` of its valid runs), pass (`S - H >= MARGIN`), miss."""
-    pairs = [task for task, row in rows.items() if all(slot["valid"] for slot in row.values())]
+    pairs = complete_pairs(rows)
     valid = {arm: sum(row[arm]["valid"] for row in rows.values()) for arm in PLANNED[ARM_PROBE]}
     if len(pairs) < MIN_PAIRS:
         shown = {task: {arm: {k: v for k, v in slot.items() if k != "passed"} for arm, slot in row.items()}
@@ -446,22 +457,25 @@ STOPS = {"incomplete": f"the arm probe is incomplete: fewer than {MIN_PAIRS} com
 def arm_probe_readout(study, incomplete=(), reason=None):
     """`arm-probe-readout` (study-2 plan, Task 12), once: refused after an `arm_probe` event, while a planned slot is
     neither settled nor named by `incomplete` (`require_slots`) and while a run has a scan hit without a verdict.
-    Every settled run without a hidden result, not an incident and not cut, gets its hidden set (`give_hidden`);
-    then section 3's figures and outcome (`arm_probe_result`) go to `results/arm-probe-readout.json`. A pass writes
-    the calibration's tasks from the draw (`write_calibration_tasks`) and the `probe_readout` event with its sha256;
-    any other outcome records a `stop`. The `arm_probe` event, with the verdict, is recorded last."""
+    With at least `MIN_PAIRS` pairs valid before any hidden check (review ruling 4), every settled run without a
+    hidden result, not an incident and not cut, gets its hidden set (`give_hidden`); with fewer, no hidden check
+    runs and no pass is saved. Then section 3's figures and outcome (`arm_probe_result`) go to
+    `results/arm-probe-readout.json`. A pass writes the calibration's tasks from the draw (`write_calibration_tasks`)
+    and the `probe_readout` event with its sha256; any other outcome records a `stop`. The `arm_probe` event, with
+    the verdict, is recorded last."""
     if spend.latest(spend.rows(study.ledger), ARM_PROBE):
         raise SystemExit("the arm probe's outcome is recorded: its readout is final")
     tasks, runs = tranche_tasks(study, ARM_PROBE), arm_runs(study)
     require_slots(study, tasks, runs, list(incomplete), reason)
     rules.refuse_unadjudicated([rules.adjudication_command(records) for records, _ in runs.values()],
                                "arm-probe-readout")
-    for records, facts in runs.values():
-        if "hidden" not in facts and not ended(facts):
-            give_hidden(study, records, facts)
     settled = spend.settled(spend.rows(study.ledger))
-    rows = {task: {arm: run_row(*runs.get((task, arm), (None, None)), settled) for arm in PLANNED[ARM_PROBE]}
-            for task in tasks}
+    rows = probe_rows(tasks, runs, settled)
+    if len(complete_pairs(rows)) >= MIN_PAIRS:
+        for records, facts in runs.values():
+            if "hidden" not in facts and not ended(facts):
+                give_hidden(study, records, facts)
+        rows = probe_rows(tasks, runs, settled)  # a check past its backstop voids its pair now
     out = arm_probe_result(rows) | {"incomplete_slots": list(incomplete), "reason": reason}
     study.results.mkdir(parents=True, exist_ok=True)
     dump(study.results / "arm-probe-readout.json", out)
