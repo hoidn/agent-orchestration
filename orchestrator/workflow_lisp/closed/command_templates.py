@@ -1135,6 +1135,9 @@ class CommandScopeContext:
                 if row[1] == source_identity and row[2] == source_type)
             retained = next(matches, None)
             if retained is None:
+                from ..prompt_values import refuse_captured_provider
+
+                refuse_captured_provider(expr, source_type)
                 raise ValueError("command capture has no retained binder in its lexical frame")
             value = retained[3]
         elif self.owner in {"surface", "loop"}:
