@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from orchestrator.workflow.run_ref.contracts import RUN_REF_CONFINED_LIMITS, RUN_REF_CONFINED_NETWORKS
+from orchestrator.lsp.navigation import NavigationIndex, hover_at_lsp_position
 from orchestrator.workflow_lisp.agent_forms import _AGENT_KEYWORDS
 from orchestrator.workflow_lisp.definitions import WorkflowLispModule
 from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT, registered_form_heads
@@ -27,6 +28,9 @@ from tests.test_workflow_lisp_lsp_hover import _answer, _form, _type
 
 ROOT = Path(__file__).parent / "fixtures" / "workflow_lisp" / "modules" / "valid" / "lsp_builtin_hover"
 ENTRY = "lsp_builtin_hover/entry.orc"
+NAMES = "lsp_builtin_hover/names.orc"
+KINDS = "lsp_builtin_hover/kinds.orc"
+JOINS = "lsp_builtin_hover/joins.orc"
 
 
 class _BuiltinWorkspace(_Workspace):
@@ -51,7 +55,8 @@ class _BuiltinWorkspace(_Workspace):
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory):
-    workspace = _BuiltinWorkspace(ROOT, tmp_path_factory.mktemp("builtin"), {"provider_externs_path": "providers.json"})
+    workspace = _BuiltinWorkspace(ROOT, tmp_path_factory.mktemp("builtin"), {
+        "provider_externs_path": "providers.json", "command_boundaries_path": "commands.json"})
     yield workspace
     workspace.close()
 
@@ -141,6 +146,69 @@ def test_hover_in_an_unsaved_buffer_still_gives_the_reason(tmp_path: Path) -> No
         workspace.close()
 
 
+# Review fixes: a name the author chose is no form and holds no form's keywords.
+
+NAME_CASES = {
+    # a keyword in the value of `run-ref :inputs` or `:setup … :env` names the child's input or a variable
+    "child-input-named-like-a-run-ref-keyword": ((21, 62), None),
+    "second-child-input": ((21, 74), None),
+    "environment-variable-named-like-a-keyword": ((22, 100), None),
+    "run-ref-keyword-of-the-program": ((21, 26), ((21, 26, 21, 31), _keyword(":path", "run-ref"))),
+    "run-ref-keyword-inside-setup": ((22, 94), ((22, 94, 22, 98), _keyword(":env", "run-ref"))),
+    # a list whose first atom is a name the author chose is no form
+    "loop-state-field-named-list": ((25, 27), None),
+    "loop-state-field-named-agent": ((25, 40), None),
+    "command-input-named-max": ((26, 51), None),
+    # and the keyword inside it belongs to the form around it
+    "default-of-a-parameter-named-agent": ((19, 51), ((19, 51, 19, 59), _keyword(":default", "defworkflow", nested=True))),
+    "kind-of-a-slot-named-run-ref": ((11, 54), ((11, 54, 11, 59), _keyword(":text", "defprompt", nested=True))),
+}
+
+
+@pytest.mark.parametrize("case", NAME_CASES)
+def test_names_the_author_chose_are_not_forms(server: _BuiltinWorkspace, case: str) -> None:
+    cursor, expected = NAME_CASES[case]
+    assert _answer(server.hover(NAMES, *cursor)) == expected
+
+
+@pytest.mark.parametrize(("cursor", "form"), (((25, 15), "loop-state"), ((20, 15), "run-ref"), ((26, 15), "command-result")))
+def test_a_form_around_the_authors_names_keeps_its_text(server: _BuiltinWorkspace, cursor: tuple, form: str) -> None:
+    token, value = _answer(server.hover(NAMES, *cursor))
+    assert (token[:2], value.endswith(_form(form))) == (cursor, True)
+
+
+@pytest.mark.parametrize(("cursor", "form"), (((8, 5), "cond"), ((11, 63), "fn"), ((12, 15), "let-proc")))
+def test_forms_that_leave_no_node_at_their_span_still_answer(server: _BuiltinWorkspace, cursor: tuple, form: str) -> None:
+    token, value = _answer(server.hover(JOINS, *cursor))
+    assert (token[:2], value.endswith(_form(form))) == (cursor, True)
+
+
+def test_a_form_in_a_helper_body_answers_nothing_since_the_body_is_inlined_at_each_call(server: _BuiltinWorkspace) -> None:
+    assert server.hover(JOINS, 9, 33) is None
+
+
+def test_an_alias_qualified_library_form_shows_the_forms_text(server: _BuiltinWorkspace) -> None:
+    token, value = _answer(server.hover(NAMES, 29, 5))
+    assert (token, value.endswith(_form("review-revise-loop"))) == ((29, 5, 29, 26), True)
+
+
+def test_a_module_without_typed_bodies_still_answers_on_its_heads(server: _BuiltinWorkspace) -> None:
+    assert _answer(server.hover(KINDS, 6, 3)) == ((6, 3, 6, 12), _form("defrecord"))
+
+
+def test_type_lines_of_one_token_ignore_a_built_in_row_at_another() -> None:
+    # Two rows under the cursor at different spans: the type-only token keeps its lines alone.
+    path = str(ROOT / "unit.orc")
+    text = "(f :model)"
+    wide = SourceSpan(SourcePosition(path, 1, 1, 0), SourcePosition(path, 1, 11, 10))
+    keyword = SourceSpan(SourcePosition(path, 1, 4, 3), SourcePosition(path, 1, 10, 9))
+    index = NavigationIndex(definition_links=(), symbols_by_path=(), completions_by_path=(),
+                            expression_types=((wide, ("x: Int",)),), builtin_hovers=((keyword, "**keyword**"),))
+    found = hover_at_lsp_position(index, source_path=path, line=0, character=4,
+                                  accepted_text_by_path={Path(path).resolve(strict=False): text}, roots=())
+    assert found == ("```text\nx: Int\n```", wide)
+
+
 # The registry text itself.
 
 
@@ -167,7 +235,9 @@ def test_the_type_table_names_exactly_the_built_in_primitives_and_constructors()
                     "ProcRef": "ProcRef[() -> String]"}
     parsed = {name: type(parse_type_expression(text, span=span, form_path=())) for name, text in constructors.items()}
     assert primitives == PRELUDE_PRIMITIVE_TYPE_NAMES | {"Value", "Agent"}
+    # The parser keeps its constructor heads in code, not data: a name outside the table parses as an application.
     assert not {kind for kind in parsed.values() if kind in (NamedTypeExpr, AppliedTypeExpr)}
+    assert type(parse_type_expression("Box[String]", span=span, form_path=())) is AppliedTypeExpr
     assert set(BUILTIN_TYPE_TEXT) == primitives | set(constructors)
 
 

@@ -43,6 +43,7 @@ from orchestrator.workflow_lisp.loops import LoopControlTypeRef
 from orchestrator.workflow_lisp.macros import collect_macro_catalog
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
+    GeneratedLocalProcedure,
     ProcedureDef,
     ProcedureSignature,
     TypedProcedureDef,
@@ -717,74 +718,155 @@ def _builtin_hovers(
 ) -> tuple[tuple[SourceSpan, str], ...]:
     """The registry text of each built-in head, keyword and type name in the original syntax of the compile.
 
-    Nothing inside a `defmacro` or a macro call's arguments; a library form called as a macro
-    (`review-revise-loop`) answers on its head only. A token that is a definition's own name or a link's
-    reference keeps that answer: a binder or field spelled like a form, a fill keyword spelled like a form's.
+    A list is a form only where the compiler elaborated one at its span (`_elaborated_spans`): a list whose
+    first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
+    name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
+    called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
+    token that is a definition's own name or a link's reference keeps that answer.
     """
 
+    elaborated = _elaborated_spans(compile_result)
     rows: dict[SourceSpan, str] = {}
     for module_name, source in compile_result.graph.modules_by_name.items():
         compiled = compile_result.compiled_results_by_name.get(module_name)
         if compiled is None:
             continue
-        macros = _macro_names(compile_result, source, compiled)
+        walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated)
         for form in source.syntax_module.forms:
-            rows.update(_form_rows(syntax_node_datum(form), (), macros))
+            rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
     taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
     return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
 
 
-def _macro_names(compile_result: LinkedStage3CompileResult, source: object, compiled: object) -> frozenset[str]:
-    """The macros a module can call: its own `defmacro` names and the macros it imports."""
+@dataclass(frozen=True, slots=True)
+class _FormWalk:
+    """What the walk of one module's original syntax needs: its macros (name to the library form each one
+    is, if any) and the spans where the compiler elaborated a form."""
 
-    local = collect_macro_catalog(source.syntax_module).definitions_by_name
+    macros: Mapping[str, str | None]
+    elaborated: frozenset[SourceSpan]
+
+
+def _elaborated_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
+    """The spans of every typed expression node, definition, prompt and `let-proc` local the compile holds."""
+
+    spans: set[SourceSpan] = set()
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
+            local = getattr(owner.definition, "generated_local_procedure", None)  # workflows have none
+            spans.update((owner.definition.span, *((local.origin_span,) if isinstance(local, GeneratedLocalProcedure) else ())))
+            spans.update(node.span for node in walk_expr(owner.typed_body.expr))
+        spans.update(definition.span for definition in (*compiled.module.definitions, *compiled.module.schemas))
+        catalog = compiled.prompt_catalog
+        spans.update(prompt.declaration.span for prompt in (
+            catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ()))
+    return frozenset(spans)
+
+
+def _macro_forms(compile_result: LinkedStage3CompileResult, source: object, compiled: object) -> dict[str, str | None]:
+    """The macros a module can call, each with the library form it is (`review-revise-loop` under any
+    spelling its import allows), or None for the module's own and other macros."""
+
+    forms: dict[str, str | None] = dict.fromkeys(collect_macro_catalog(source.syntax_module).definitions_by_name)
     if compiled.module.module_name is None:
-        return frozenset(local)
+        return forms
     scope = build_import_scope(compiled.module, export_surfaces_by_name=compile_result.graph.export_surfaces_by_name)
-    return frozenset((*local, *scope.macro_bindings))
+    for name, binding in scope.macro_bindings.items():
+        spec = get_form_spec(binding.member_name)
+        library = spec is not None and spec.kind is FormKind.STDLIB_EXTENSION and (
+            spec.owner_module == f"stdlib_modules/{binding.module_name}.orc")
+        forms.setdefault(name, binding.member_name if library else None)
+    return forms
+
+
+# Keywords of a form whose value is a keyword-headed list of the author's names (a child run's inputs,
+# environment variables): the keywords in that list are no form's.
+_AUTHOR_KEYWORD_LISTS = {"run-ref": frozenset({":inputs", ":env"})}
 
 
 def _form_rows(
     datum: object,
-    enclosing: tuple[SyntaxList, ...],
-    macros: frozenset[str],
+    chain: tuple[tuple[SyntaxList, str | None], ...],
+    walk: _FormWalk,
+    names: bool = False,
 ) -> Iterator[tuple[SourceSpan, str]]:
-    """The head and keyword rows of one original list and the lists inside it."""
+    """The head and keyword rows of one original list and the lists inside it.
+
+    `chain` holds the enclosing lists, innermost first, each with the form it is (None: no form); `names`
+    marks a list of the author's keywords.
+    """
 
     if type(datum) is not SyntaxList:
         return
     head = _identifier_at(datum, 0)
     name = None if head is None else head.resolved_name
-    text = FORM_TEXT.get(name)
-    if name in macros or name == "defmacro":  # a template or a macro's arguments: not the forms they become
-        if text is not None and (name == "defmacro" or get_form_spec(name).kind is FormKind.STDLIB_EXTENSION):
-            yield head.span, _form_markdown(name, text)
+    if name in walk.macros or name == "defmacro":  # a template or a macro's arguments: not the forms they become
+        form = "defmacro" if name == "defmacro" else walk.macros[name]
+        if form is not None:
+            yield head.span, _form_markdown(form, FORM_TEXT[form])
         return
-    if text is not None:
-        yield head.span, _form_markdown(name, text)
-    chain = (datum, *enclosing)
+    form = name if name in FORM_TEXT and _is_form(datum, name, chain, walk.elaborated) else None
+    if form is not None:
+        yield head.span, _form_markdown(form, FORM_TEXT[form])
+    yield from _item_rows(datum, ((datum, form), *chain), walk, names)
+
+
+def _item_rows(
+    datum: SyntaxList,
+    chain: tuple[tuple[SyntaxList, str | None], ...],
+    walk: _FormWalk,
+    names: bool,
+) -> Iterator[tuple[SourceSpan, str]]:
+    """The keyword rows of one list's items and the rows of the lists among them."""
+
+    author_lists = _AUTHOR_KEYWORD_LISTS.get(next((found for _, found in chain if found), None), frozenset())
+    previous = None
     for item in datum.items:
-        owner = _keyword_owner(item.value, chain) if type(item) is SyntaxKeyword else None
+        owner = _keyword_owner(item.value, chain) if type(item) is SyntaxKeyword and not names else None
         if owner is not None:
             yield item.span, f"**keyword** {_code_span(item.value)} · {_code_span(owner[0])}\n\n{owner[1]}"
-        yield from _form_rows(item, chain, macros)
+        yield from _form_rows(item, chain, walk, type(previous) is SyntaxKeyword and previous.value in author_lists)
+        previous = item
 
 
-def _keyword_owner(keyword: str, chain: tuple[SyntaxList, ...]) -> tuple[str, str] | None:
+def _is_form(
+    datum: SyntaxList,
+    name: str,
+    chain: tuple[tuple[SyntaxList, str | None], ...],
+    elaborated: frozenset[SourceSpan],
+) -> bool:
+    """Whether a list headed by a registered name is that form: the compiler elaborated one at its span, or
+    it is a top-level form. Three forms leave no node at their own span: `fn` is the body of the `loop/recur`
+    around it; `cond` becomes an `if` at its first clause's span; a `let-proc` is joined through its locals,
+    whose own spans the compiler keeps. A `defun` body is inlined at each call with the call's span, so the
+    forms in it join nothing and answer nothing."""
+
+    if datum.span in elaborated or not chain:
+        return True
+    if name == "fn":
+        return chain[0][1] == "loop/recur"
+    if name == "cond":
+        return len(datum.items) > 1 and datum.items[1].span in elaborated
+    bindings = datum.items[1] if name == "let-proc" and len(datum.items) > 1 else None
+    return type(bindings) is SyntaxList and any(item.span in elaborated for item in bindings.items)
+
+
+def _keyword_owner(keyword: str, chain: tuple[tuple[SyntaxList, str | None], ...]) -> tuple[str, str] | None:
     """The built-in form a keyword belongs to, and its line.
 
-    The form is the head of the nearest enclosing list headed by an identifier; when that head is a name the
-    author chose (a prompt slot, a binding), the next such list's form, through its nested keywords.
+    The nearest enclosing list headed by an identifier decides: a form, through its keywords; a list headed
+    by a name the author chose (a prompt slot, a parameter), the next such list's form, through its nested
+    keywords.
     """
 
-    heads = [head.resolved_name for head in (_identifier_at(item, 0) for item in chain) if head is not None]
-    if heads and heads[0] in FORM_TEXT:
-        line = FORM_TEXT[heads[0]].keywords.get(keyword)
-        return None if line is None else (heads[0], line)
-    if len(heads) > 1 and heads[1] in FORM_TEXT:
-        line = FORM_TEXT[heads[1]].nested_keywords.get(keyword)
-        return None if line is None else (heads[1], line)
+    named = [form for item, form in chain if _identifier_at(item, 0) is not None]
+    if named and named[0] is not None:
+        line = FORM_TEXT[named[0]].keywords.get(keyword)
+        return None if line is None else (named[0], line)
+    if len(named) > 1 and named[1] is not None:
+        line = FORM_TEXT[named[1]].nested_keywords.get(keyword)
+        return None if line is None else (named[1], line)
     return None
 
 
