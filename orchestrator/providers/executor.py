@@ -40,7 +40,7 @@ from .types import (
 )
 from .interactive_terminal import InteractiveMemberInvocation
 from .registry import (CLAUDE_SESSION_NAMES, ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv,
-                       fork_store)
+                       fork_store, open_input_argv)
 from .control import ProviderExecutionControl, live_invocation
 from .observation import (
     ProviderObservationHandle,
@@ -129,9 +129,12 @@ class _OpenInputWriter:
     """The standard input of an open-input call (design dashboard_chat I2, I3, I5), the stdin worker of its launch.
 
     It writes the prompt as the first input line, under the one-shot writer's failure rule, and keeps the pipe.
-    The Claude codec reports each `result` event's acknowledged uuids, or an unreadable stream, through
-    `acknowledge`. The input closes at once on an unreadable stream; else, once a `result` was seen, when only the
-    prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event.
+    The codec reports each `result` event's acknowledged uuids, or an unreadable stream, through `acknowledge`; for
+    an input acknowledged `by_count` (`agy`), a `result` reports `k` entries, and the first `k` lines written are
+    acknowledged (`k` the turns the CLI began on an input line so far). The input
+    closes at once on an unreadable stream; else, once a `result` was seen, when only the
+    prompt was written, when every written line is acknowledged, or after `quiet_sec` without a stream event (not
+    for a `by_count` input, whose every written line ends in a `result`).
     Before closing, the message source looks once more; a line it writes then keeps the input open until that line
     is acknowledged or the stream is quiet again. The worker returns when the process ends; a process still alive
     and silent for `exit_grace_sec` after its input closed (counted from the later of the close and its last
@@ -144,7 +147,7 @@ class _OpenInputWriter:
     def __init__(self, open_input: OpenInput) -> None:
         self._input = open_input
         self._condition = threading.Condition()
-        self._written: set[str] = set()
+        self._written: list[str] = []         # in the order written
         self._acknowledged: set[str] = set()
         self._results = 0
         self._unreadable = False
@@ -162,7 +165,7 @@ class _OpenInputWriter:
                 self._unreadable = True
             else:
                 self._results += 1
-                self._acknowledged.update(uuids)
+                self._acknowledged.update(self._written[:len(uuids)] if self._input.by_count else uuids)
             self._condition.notify_all()
 
     def run(self, process: subprocess.Popen, accumulator: Any, pipe: Any, stdin_input: bytes, *,
@@ -194,7 +197,7 @@ class _OpenInputWriter:
         line_id = str(uuid.uuid4())
         data = memoryview(self._input.frame(text, line_id))
         with self._condition:
-            self._written.add(line_id)      # first: its `result` can arrive before the write returns
+            self._written.append(line_id)   # first: its `result` can arrive before the write returns
         try:
             while data:
                 written = pipe.write(data)
@@ -203,7 +206,7 @@ class _OpenInputWriter:
                 data = data[written:]
         except BaseException:
             with self._condition:
-                self._written.discard(line_id)
+                self._written.remove(line_id)
             raise
 
     def _hold(self, pipe: Any, process: subprocess.Popen, accumulator: Any) -> None:
@@ -227,8 +230,11 @@ class _OpenInputWriter:
         with self._condition:
             if self._unreadable:
                 return True
-            return self._results > 0 and (len(self._written) == 1 or self._written <= self._acknowledged
-                                          or quiet_for >= self._input.quiet_sec)
+            # A count-acknowledged input (`agy`) runs every written line as a turn of its own that ends in a
+            # `result`, so the quiet close does not apply to it while a line is unacknowledged (its turn may run a
+            # silent tool); the unreadable stream, `:timeout-sec` and the process's exit still bound it.
+            return self._results > 0 and (len(self._written) == 1 or self._acknowledged.issuperset(self._written)
+                                          or (not self._input.by_count and quiet_for >= self._input.quiet_sec))
 
     def _look(self, pipe: Any, *, closing: bool) -> bool:
         """Ask the message source for lines to write; whether it wrote one."""
@@ -471,8 +477,9 @@ class ProviderExecutor:
 
         `fork_session` launches the call as a fork of that session (`registry.fork_argv`); the caller has
         judged it with `session_preflight` first. `open_input` launches a plain call by its open-input command
-        (`registry.plain_call(..., open_input=True)`) with its input kept open; the caller passes it only for a
-        plain call of a template that `opens_input`.
+        (`registry.plain_call(..., open_input=True)`), or a fresh-session launch by its fresh command with the
+        input flags (`registry.open_input_argv`), with the prompt on standard input and the input kept open; the
+        caller passes it only for such a launch of a template that `opens_input`.
 
         Args:
             provider_name: Name of the provider to invoke
@@ -566,6 +573,7 @@ class ProviderExecutor:
             }
 
         plain = self.registry.plain_call(provider_name, open_input=open_input is not None)    # design M1, I1
+        input_mode = provider.input_mode if open_input is None else InputMode.STDIN
         command_template = plain.command
         command_variant = "command"
         metadata_mode = plain.command_metadata_mode
@@ -579,6 +587,8 @@ class ProviderExecutor:
             metadata_mode = provider.session_support.metadata_mode
             if session_request.mode == ProviderSessionMode.FRESH:
                 command_template = provider.session_support.fresh_command
+                if open_input is not None:      # a two-turn call's task launch (design dashboard_chat I1)
+                    command_template = open_input_argv(command_template)
                 command_variant = "fresh_command"
             else:
                 if provider.session_support.resume_command is None:
@@ -616,7 +626,7 @@ class ProviderExecutor:
         # Build command with substitution
         command, missing_placeholders, invalid_prompt = self._build_command(
             command_template=command_template,
-            input_mode=provider.input_mode,
+            input_mode=input_mode,
             params=substituted_params,
             context=context,
             prompt=prompt_content,
@@ -729,8 +739,8 @@ class ProviderExecutor:
         try:
             invocation = ProviderInvocation(
                 command=command,
-                input_mode=provider.input_mode,
-                prompt=prompt_content if provider.input_mode == InputMode.STDIN else None,
+                input_mode=input_mode,
+                prompt=prompt_content if input_mode == InputMode.STDIN else None,
                 output_file=params.output_file,
                 env=secrets_context.child_env,  # Use composed environment
                 timeout_sec=timeout_sec,

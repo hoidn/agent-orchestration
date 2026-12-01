@@ -24,14 +24,16 @@ logger = logging.getLogger(__name__)
 # Structured-output flags per CLI, inserted at an index of the plain command: after the subcommand prefix
 # (`claude -p`, `codex exec`), or before the trailing `-p ${PROMPT}` (`agy`, whose `-p` takes the next argument);
 # then the input flags that keep the CLI's standard input open as a stream of messages (design dashboard_chat I1),
-# appended to the metered command of a template whose prompt travels on standard input. Only Claude has them.
+# which `open_input_argv` adds to a command. Claude and `agy` have them; Codex has none.
 _TRANSPORTS = {
     "claude": (2, ("--output-format", "stream-json", "--verbose"),
                ProviderSessionMetadataMode.CLAUDE_STREAM_JSON_STDOUT.value,
                ("--input-format", "stream-json", "--replay-user-messages")),
     "codex": (2, ("--json",), ProviderSessionMetadataMode.CODEX_EXEC_JSONL_STDOUT.value, ()),
-    "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value, ()),
+    "agy": (-2, ("--output-format", "stream-json"), ProviderSessionMetadataMode.AGY_STREAM_JSON_STDOUT.value,
+            ("--input-format", "stream-json")),
 }
+_ARGV_PROMPT = ["-p", "${PROMPT}"]
 # A call that forks a session named by its id (provider_call_fork_session design D2), by the template's CLI
 # (`command[0]`): the native-store mode its sessions are looked up in. Claude appends `--resume ${SESSION_ID}
 # --fork-session`; Codex turns `exec` into `exec fork ${SESSION_ID}` and appends `-` (fork reads stdin only for `-`).
@@ -148,7 +150,7 @@ def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, Provid
         if transport is None or template.command_metadata_mode is not None:
             continue
         at, flags, mode, _input = transport
-        if at < 0 and template.command[at:] != ["-p", "${PROMPT}"]:
+        if at < 0 and template.command[at:] != _ARGV_PROMPT:
             raise ValueError(f"template {name!r} must end in `-p ${{PROMPT}}` to take metered flags before it")
         command = [*template.command[:at], *flags, *template.command[at:]]
         metered[f"{name}_metered"] = replace(template, name=f"{name}_metered", command=command,
@@ -157,14 +159,23 @@ def metered_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, Provid
     return metered
 
 
+def open_input_argv(command: List[str]) -> List[str]:
+    """`command` (a metered or fresh-session command) with its CLI's input flags: appended, or for a command that
+    ends in `-p ${PROMPT}` (`agy`) put before `-p ""`, since the prompt is then the first input line (design
+    dashboard_chat I1, I2)."""
+    flags = list(_TRANSPORTS[command[0]][3])
+    return [*command[:-2], *flags, "-p", ""] if command[-2:] == _ARGV_PROMPT else [*command, *flags]
+
+
 def open_input_templates(builtins: Dict[str, ProviderTemplate]) -> Dict[str, ProviderTemplate]:
-    """The open-input command of each plain built-in whose prompt travels on standard input and whose CLI has input
-    flags (design dashboard_chat I1): its `<name>_metered` twin with the flags appended, keyed by the plain name. Not
-    registered: `ProviderRegistry.plain_call(name, open_input=True)` alone returns it, so template data is unchanged."""
-    return {name: replace(twin, command=[*twin.command, *_TRANSPORTS[twin.command[0]][3]])
+    """The open-input command of each plain built-in whose CLI has input flags and whose prompt travels on standard
+    input or as the trailing `-p ${PROMPT}` (`agy`) (design dashboard_chat I1): its `<name>_metered` twin by
+    `open_input_argv`, reading standard input, keyed by the plain name. Not registered:
+    `ProviderRegistry.plain_call(name, open_input=True)` alone returns it, so template data is unchanged."""
+    return {name: replace(twin, command=open_input_argv(twin.command), input_mode=InputMode.STDIN)
             for name, template in builtins.items()
-            if (twin := builtins.get(f"{name}_metered")) is not None and template.input_mode == InputMode.STDIN
-            and _TRANSPORTS[twin.command[0]][3]}
+            if (twin := builtins.get(f"{name}_metered")) is not None and _TRANSPORTS[twin.command[0]][3]
+            and (template.input_mode == InputMode.STDIN or template.command[-2:] == _ARGV_PROMPT)}
 
 
 class ProviderRegistry:
