@@ -26,6 +26,9 @@ from tests.agent_session_shims import closed_path
 FETCH = Path(__file__).resolve().parents[2] / "experiments" / "mle_bench_tasks" / "fetch.sh"
 FLOOR = 20 * 10**9  # the ladder's free-disk floor, 20 GB (family plan M9)
 DONE, FAILED, NO_ROOM = "done", "rules not accepted or download failed", "no room"
+# The fixed line after every search (what it cannot read).
+NOT_SEARCHED = ("  not searched: the inside of compressed archives, and text in encodings other than ASCII and UTF-8"
+                " (UTF-16 among them)")
 
 # Slug suffixes pick the stand-in's behaviour: `-fail` fails noisily, `-ask` asks the rules question, `-killed` kills
 # itself with SIGKILL, `-hang` starts a child in its process group and sleeps, `-stubborn` does the same ignoring
@@ -70,6 +73,36 @@ if slug.endswith("-ask"):
 private = pathlib.Path(data, slug, "prepared", "private")
 private.mkdir(parents=True)
 (private / "answers.csv").write_text("id\n1\n")
+if slug.endswith("-named"):  # the account name in the prepared data: in a file's content, in another case, and in a name
+    public = pathlib.Path(data, slug, "prepared", "public")
+    public.mkdir(parents=True)
+    (public / "train.csv").write_text("id,owner\n1," + cred["username"].upper() + "\n")
+    (public / ("by-" + cred["username"] + ".txt")).write_text("x\n")
+if slug.endswith("-unreadable"):
+    (private / "answers.csv").chmod(0)
+'''
+
+# Stand-ins for grep and find, first on PATH: each records its arguments and environment, then runs the real one.
+RECORDER = r'''
+import json, os, pathlib, sys
+with open(pathlib.Path(__file__).parent / "children.jsonl", "a") as out:
+    out.write(json.dumps({"argv": sys.argv, "env": dict(os.environ)}) + "\n")
+os.execv("/usr/bin/" + pathlib.Path(sys.argv[0]).name, sys.argv)
+'''
+
+# A stand-in for rm that does what a race would: the log is removed, and a readable file is put back in its place.
+RACING_RM = r'''
+import os, sys
+path = sys.argv[-1]
+if not os.path.basename(path).startswith("fetch-"):
+    if os.path.lexists(path):
+        os.unlink(path)
+    sys.exit(0)
+if os.path.lexists(path):
+    os.unlink(path)
+with open(path, "w"):
+    pass
+os.chmod(path, 0o644)
 '''
 
 STAND_IN_DF = r'''
@@ -231,7 +264,7 @@ def test_refuses_a_temporary_directory_in_the_token_directory_that_is_a_link(box
 
 def test_prints_one_fixed_line_per_competition_when_the_tool_fails_noisily_or_asks(box):
     done = box.run("leaf-classification", "birds-fail", "patent-ask")
-    want = (1, [f"leaf-classification: {DONE}", f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"], "")
+    want = (1, [f"leaf-classification: {DONE}", NOT_SEARCHED, f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"], "")
     assert (done.returncode, done.stdout.splitlines(), done.stderr) == want
 
 
@@ -259,7 +292,8 @@ def test_an_unreadable_disk_reading_counts_as_no_room(tmp_path):
 
 def test_runs_the_benchmark_s_python_and_never_a_mlebench_found_on_path(box):
     done = box.run("leaf-classification")
-    assert (done.stdout.splitlines(), (box.bin / "decoy-called").exists()) == ([f"leaf-classification: {DONE}"], False)
+    assert (done.stdout.splitlines(), (box.bin / "decoy-called").exists()) == (
+        [f"leaf-classification: {DONE}", NOT_SEARCHED], False)
 
 
 # --- where the key and the account name can go -----------------------------------------------------------------
@@ -404,10 +438,281 @@ def _run_on_a_terminal(box: Box, *slugs: str) -> tuple[int, bytes]:
 
 def test_on_a_terminal_the_pane_shows_only_the_fixed_lines(box):
     code, shown = _run_on_a_terminal(box, "leaf-classification", "birds-fail", "patent-ask")
-    want = [f"leaf-classification: {DONE}", f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"]
+    want = [f"leaf-classification: {DONE}", NOT_SEARCHED, f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"]
     assert (code, shown.decode().splitlines()) == (1, want)
 
 
 def test_on_a_terminal_the_tool_can_neither_read_nor_open_it(box):
     _run_on_a_terminal(box, "patent-ask")
     assert [(r["stdin_tty"], r["dev_tty"]) for r in box.reports()] == [(False, False)]
+
+
+# --- the account-name search (family plan M10, ruling R-j) -----------------------------------------------------
+
+FOUND = "account name found in {} files"
+REDACTED = "[account name]"
+
+
+def _shows_the_name(box: Box, *texts: str) -> bool:
+    return any(box.username.lower() in t.lower() for t in texts)
+
+
+def test_a_competition_whose_prepared_data_holds_the_account_name_is_dropped_with_a_count_and_its_paths(box):
+    done = box.run("leaf-named")
+    lines = done.stdout.splitlines()
+    want = [f"leaf-named: {FOUND.format(2)}", f"  prepared/public/{REDACTED}", "  prepared/public/train.csv"]
+    assert (done.returncode, lines[0], sorted(lines[1:3]), lines[3:]) == (1, want[0], sorted(want[1:]), [NOT_SEARCHED])
+
+
+def test_a_competition_with_the_name_is_not_reported_done(box):
+    done = box.run("leaf-named", "mlsp-2013-birds")
+    assert [l for l in done.stdout.splitlines() if l.endswith(DONE)] == [f"mlsp-2013-birds: {DONE}"]
+
+
+def test_the_account_name_found_in_the_data_is_shown_on_no_line_and_written_to_no_file_outside_the_token_dir(box):
+    done = box.run("leaf-named")
+    planted = box.home / "mle-cache" / "prepared" / "leaf-named" / "prepared" / "public"
+    written = [p for p in box.leaks_outside_token_dir() if planted not in Path(p).parents]
+    assert (done.returncode, _shows_the_name(box, done.stdout, done.stderr), written) == (1, False, [])
+
+
+def test_on_a_terminal_the_name_found_in_the_data_is_not_shown(box):
+    code, shown = _run_on_a_terminal(box, "leaf-named")
+    assert (code, FOUND.format(2) in shown.decode(), _shows_the_name(box, shown.decode())) == (1, True, False)
+
+
+def test_the_search_gives_the_name_to_no_child_s_arguments_or_environment(box):
+    for tool in ("grep", "find"):
+        box._tool(box.bin / tool, RECORDER)
+    box.run("leaf-named")
+    children = [json.loads(l) for l in (box.bin / "children.jsonl").read_text().splitlines()]
+    seen = [c for c in children if _shows_the_name(box, json.dumps(c))]
+    assert (sorted({Path(c["argv"][0]).name for c in children}), seen) == (["find", "grep"], [])
+
+
+def test_an_unreadable_file_in_the_prepared_data_fails_the_search_and_drops_the_competition(box):
+    done = box.run("leaf-unreadable")
+    assert (done.returncode, done.stdout.splitlines(), done.stderr) == (
+        1, ["leaf-unreadable: account name search failed", NOT_SEARCHED], "")
+
+
+def _contexts(box: Box) -> tuple[Path, Path]:
+    clean, named = box.root / "contexts" / "agent-context", box.root / "contexts" / "verifier-context"
+    (clean / "data").mkdir(parents=True)
+    (clean / "data" / "train.csv").write_text("id,y\n1,2\n")
+    (named / "data").mkdir(parents=True)
+    (named / "data" / "notes.txt").write_text("by " + box.username.title() + "\n")
+    return clean, named
+
+
+def test_search_reports_each_build_context_with_a_count_and_its_paths(box):
+    clean, named = _contexts(box)
+    done = box.run("--search", str(clean), str(named))
+    want = [f"{clean}: no account name", NOT_SEARCHED, f"{named}: {FOUND.format(1)}", "  data/notes.txt", NOT_SEARCHED]
+    assert (done.returncode, done.stdout.splitlines(), done.stderr) == (1, want, "")
+
+
+def test_search_exits_zero_when_no_context_holds_the_name(box):
+    clean, _ = _contexts(box)
+    done = box.run("--search", str(clean))
+    assert done.returncode == 0
+
+
+def test_search_starts_no_download(box):
+    clean, named = _contexts(box)
+    done = box.run("--search", str(clean), str(named))
+    assert (done.returncode, box.calls()) == (1, [])
+
+
+def test_search_replaces_each_path_component_that_holds_the_name_whole(box):
+    ctx = box.root / "ctx"
+    (ctx / f"sub-{box.username}-x").mkdir(parents=True)
+    (ctx / f"sub-{box.username}-x" / "train.csv").write_text("id\n1\n")
+    (ctx / "data").mkdir()
+    (ctx / "data" / f"by-{box.username.upper()}.txt").write_text("x\n")
+    done = box.run("--search", str(ctx))
+    lines = done.stdout.splitlines()
+    assert (lines[0], sorted(lines[1:4]), lines[4:]) == (f"{ctx}: {FOUND.format(3)}",
+        sorted([f"  data/{REDACTED}", f"  {REDACTED}", f"  {REDACTED}/train.csv"]), [NOT_SEARCHED])
+
+
+@pytest.mark.parametrize("given", ["relative-ctx", "/nonexistent-ctx-dir", ""])
+def test_search_refuses_what_is_not_an_absolute_directory(box, given):
+    done = box.run("--search", given)
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+def test_search_refuses_when_no_directory_is_named(box):
+    done = box.run("--search")
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+@pytest.mark.parametrize("content", ['{"key": "abc"}', '{"username": "", "key": "abc"}',
+                                     '{"username": "a b", "key": "abc"}', "not json"])
+def test_refuses_a_token_file_without_an_account_name_of_the_expected_form(box, content):
+    (box.token_dir / "kaggle.json").write_text(content)
+    done = box.run("leaf-classification")
+    assert (done.returncode, done.stdout, box.calls()) == (2, "", [])
+
+
+# --- Task 10a's three deferred guards, added with the search ---------------------------------------------------
+
+def test_refuses_before_anything_starts_when_a_directory_stands_at_a_log_path(box):
+    (box.token_dir / "fetch-birds-fail.log").mkdir()
+    done = box.run("leaf-classification", "birds-fail")
+    assert (done.returncode, done.stdout, box.calls()) == (2, "", [])
+
+
+def test_refuses_a_token_file_with_another_hard_link(box):
+    os.link(box.token_dir / "kaggle.json", box.root / "second-name.json")
+    done = box.run("leaf-classification")
+    assert (done.returncode, box.calls()) == (2, [])
+
+
+def test_a_log_put_back_after_its_removal_is_not_written_and_the_tool_is_not_started(box):
+    box._tool(box.bin / "rm", RACING_RM)
+    done = box.run("birds-fail")
+    log = box.token_dir / "fetch-birds-fail.log"
+    assert (done.stdout.splitlines(), done.stderr, box.calls(), log.read_text()) == (
+        [f"birds-fail: {FAILED}"], "", [], "")
+
+
+# --- the review's findings (2026-11-30) ---------------------------------------------------------------------------
+
+TRACE_WAYS = [((), {"SHELLOPTS": "xtrace"}), (("/bin/bash",), {"SHELLOPTS": "xtrace"}), (("/bin/bash", "-x"), {}),
+              ((), {"BASH_ENV": "set -x"}), (("/bin/bash",), {"BASH_ENV": "set -x"})]
+
+
+@pytest.mark.parametrize("prefix, extra", TRACE_WAYS, ids=["shellopts", "bash-shellopts", "bash-x", "bash_env",
+                                                           "bash-bash_env"])
+def test_a_trace_the_caller_turns_on_shows_neither_the_key_nor_the_name(box, prefix, extra):
+    if "BASH_ENV" in extra:
+        rc = box.root / "trace-rc"
+        rc.write_text(extra["BASH_ENV"] + "\n")
+        extra = {"BASH_ENV": str(rc)}
+    done = box.run("leaf-named", prefix=prefix, **extra)
+    shown = done.stdout + done.stderr
+    assert (FOUND.format(2) in shown, box.key in shown, _shows_the_name(box, shown)) == (True, False, False)
+
+
+def test_a_utf8_locale_does_not_let_another_spelling_of_the_name_through_to_the_pane(box):
+    box.username = "ki" + box.username
+    (box.token_dir / "kaggle.json").write_text(json.dumps({"username": box.username, "key": box.key}))
+    other = "Kİ" + box.username[2:]  # KELVIN SIGN, I WITH DOT ABOVE: a UTF-8 locale folds them to "ki"
+    ctx = box.root / "ctx"
+    ctx.mkdir()
+    (ctx / f"by-{other}.txt").write_text("x\n")
+    done = box.run("--search", str(ctx), LC_ALL="C.UTF-8")
+    assert other not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "//"])
+def test_search_refuses_a_directory_that_is_a_link(box, suffix):
+    real = box.root / "real-ctx"
+    real.mkdir()
+    (real / f"by-{box.username}.txt").write_text("x\n")
+    (box.root / "link-ctx").symlink_to(real)
+    done = box.run("--search", str(box.root / "link-ctx") + suffix)
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+def test_refuses_a_token_file_with_two_account_names(box):
+    (box.token_dir / "kaggle.json").write_text(
+        '{"username": "decoy", "username": "' + box.username + '", "key": "' + box.key + '"}')
+    done = box.run("leaf-classification")
+    assert (done.returncode, done.stdout, box.calls()) == (2, "", [])
+
+
+def test_every_search_ends_with_the_line_of_what_it_cannot_read(box):
+    clean, _ = _contexts(box)
+    lines = box.run("leaf-classification", "leaf-named", "leaf-unreadable").stdout.splitlines()
+    lines += box.run("--search", str(clean)).stdout.splitlines()
+    assert lines.count(NOT_SEARCHED) == 4
+
+
+def _mark(box: Box, slug: str) -> Path:
+    return box.home / "mle-cache" / "prepared" / f".clean-{slug}"
+
+
+def test_a_clean_search_leaves_an_empty_mark_beside_the_competition_s_directory(box):
+    box.run("leaf-classification")
+    mark = _mark(box, "leaf-classification")
+    assert (mark.is_file(), mark.read_bytes()) == (True, b"")
+
+
+@pytest.mark.parametrize("slug", ["leaf-named", "leaf-unreadable", "leaf-killed", "birds-fail"])
+def test_a_matching_failed_or_killed_run_leaves_no_mark_and_removes_an_old_one(box, slug):
+    mark = _mark(box, slug)
+    mark.parent.mkdir(parents=True)
+    mark.write_text("")
+    box.run(slug)
+    assert not mark.exists()
+
+
+def test_a_run_stopped_while_the_tool_runs_leaves_no_mark(box):
+    mark = _mark(box, "leaf-hang")
+    mark.parent.mkdir(parents=True)
+    mark.write_text("")
+    _stop_while_running(box, "leaf-hang")
+    assert not mark.exists()
+
+
+# --- the re-check's findings (2026-11-30) -------------------------------------------------------------------------
+
+def test_refuses_a_token_file_with_an_escaped_second_username_and_does_not_echo_it(box):
+    (box.token_dir / "kaggle.json").write_text(
+        '{"username": "decoy", "key": "' + box.key + '", "user\\u006eame": "' + box.username + '"}')
+    done = box.run("leaf-classification")
+    assert (done.returncode, box.calls(), _shows_the_name(box, done.stdout, done.stderr)) == (2, [], False)
+
+
+def _search_mark(ctx: Path) -> Path:
+    return ctx.parent / (ctx.name + ".clean")
+
+
+def test_search_leaves_an_empty_mark_beside_each_directory_it_found_clean(box):
+    clean, _ = _contexts(box)
+    box.run("--search", str(clean) + "/")
+    mark = _search_mark(clean)
+    assert (mark.is_file(), mark.read_bytes()) == (True, b"")
+
+
+@pytest.mark.parametrize("which", ["named", "unreadable"])
+def test_search_leaves_no_mark_and_removes_an_old_one_where_it_finds_the_name_or_cannot_read(box, which):
+    _, ctx = _contexts(box)
+    if which == "unreadable":
+        (ctx / "data" / "notes.txt").write_text("x\n")
+        (ctx / "data" / "notes.txt").chmod(0)
+    _search_mark(ctx).write_text("")
+    box.run("--search", str(ctx))
+    assert not _search_mark(ctx).exists()
+
+
+SLOW_GREP = r'''
+import os, pathlib, sys, time
+(pathlib.Path(__file__).parent / "grep-started").write_text("")
+time.sleep(30)
+os.execv("/usr/bin/grep", ["grep"] + sys.argv[1:])
+'''
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL])
+def test_search_killed_while_it_reads_leaves_no_mark(box, sig):
+    clean, _ = _contexts(box)
+    _search_mark(clean).write_text("")
+    box._tool(box.bin / "grep", SLOW_GREP)
+    proc = subprocess.Popen([str(FETCH), "--search", str(clean)], cwd=box.work, env=box.env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not (box.bin / "grep-started").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        proc.send_signal(sig)
+        proc.wait(timeout=60)
+        assert not _search_mark(clean).exists()
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the stand-in grep, still asleep in fetch's process group
+        except ProcessLookupError:
+            pass

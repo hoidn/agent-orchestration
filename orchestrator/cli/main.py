@@ -46,10 +46,12 @@ def _add_chat(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--chat',
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help='Launch each plain call of claude_unrestricted_workspace or agy with its input kept open for messages '
-             '(the default; the call ends when its turn ends either way). --no-chat launches every call with its '
-             'input closed, as an experiment launcher does'
+        default=None,
+        help='Without either flag, each plain call of claude_unrestricted_workspace or agy, and the task turn of a '
+             'two-turn call of either, runs headless with its input kept open for messages (the call ends when its '
+             'turn ends). --chat also runs a two-turn claude_unrestricted_workspace task turn interactively in a '
+             'private tmux server when it can. --no-chat launches every call with its input closed, as an '
+             'experiment launcher does'
     )
 
 

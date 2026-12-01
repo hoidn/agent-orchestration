@@ -2082,16 +2082,109 @@ def test_before_the_pilot_s_figures_only_the_smoke_and_the_pilot_may_start(short
         (True, None), (True, None), (False, "the pilot's figures are not entered")]
 
 
-@pytest.mark.parametrize("value,want", [("69", True), ("70", False)])
-def test_a_utilisation_header_closes_starts_at_or_above_100_minus_f(short, value, want):
-    root = _state(short)
-    criterion = json.loads(json.dumps(CRITERION))
-    criterion["allowance_guard"]["utilisation_header"] = "anthropic-ratelimit-unified-utilization"
-    _allowance(root, INPUTS, FIGURES, _reading(_local("2026-11-18 08:00")))
+# The utilisation check (D4) on the header and value the live probe recorded (fixtures/live-probe): a fraction.
+PROBE_HEADERS = json.loads((KIT / "fixtures" / "live-probe" / "passthrough-log.json").read_text())["requests"][0]["headers"]
+UTILISATION = "anthropic-ratelimit-unified-7d-utilization"
+
+
+RESET = "anthropic-ratelimit-unified-7d-reset"
+
+
+def _answered(root, *rows):
+    """Passthrough rows of vendor answers, each (status, the headers the passthrough logged[, the request's time]),
+    written in the order given (the order their streams finished)."""
     with open(root / "passthrough" / "requests.jsonl", "a") as fh:
-        fh.write(json.dumps({"time": 1.0, "slot": "x", "status": 200, "usd": 0.0,
-                             "headers": {"anthropic-ratelimit-unified-utilization": value}}) + "\n")
-    assert ladder.guard(root, criterion, _entry(), _local(WED_10))[0] is want
+        for i, (status, headers, *at) in enumerate(rows):
+            fh.write(json.dumps({"time": at[0] if at else 1.0 + i, "slot": "x", "status": status, "usd": 0.0,
+                                 "headers": headers}) + "\n")
+
+
+def _utilisation_guard(short, *rows, inputs=INPUTS, figures=FIGURES, entry=None):
+    root = _state(short)
+    _allowance(root, inputs, *([figures] if figures else []), _reading(_local("2026-11-18 08:00")))
+    _answered(root, *rows)
+    return _guard(root, WED_10, entry)[:2]
+
+
+def test_the_guard_reads_the_utilisation_header_the_live_probe_recorded():
+    assert (CRITERION["allowance_guard"]["utilisation_header"], PROBE_HEADERS[UTILISATION]) == (UTILISATION, "0.98")
+
+
+def test_the_probe_s_recorded_answer_closes_starts_at_an_f_week_of_30(short):
+    assert _utilisation_guard(short, (200, PROBE_HEADERS))[0] is False
+
+
+@pytest.mark.parametrize("value,want", [("0", True), ("0.69", True), ("0.6999", True), ("0.7", False), ("0.70", False),
+                                        ("0.71", False), ("1", False), ("1.2", False)])
+def test_the_weekly_fraction_in_points_closes_starts_at_or_above_100_minus_f_week(short, value, want):
+    assert _utilisation_guard(short, (200, {UTILISATION: value}))[0] is want
+
+
+def test_the_five_hour_share_does_not_enter_the_utilisation_check(short):
+    """F-week 30, F-five 60: a weekly utilisation of 50 points is below 100 - F-week, whatever F-five is."""
+    assert _utilisation_guard(short, (200, {UTILISATION: "0.5"}), inputs={**INPUTS, "f_five": 60}) == (True, None)
+
+
+@pytest.mark.parametrize("headers", [{}, {UTILISATION: ""}, {UTILISATION: "high"}, {UTILISATION: "nan"},
+                                     {UTILISATION: "inf"}, {UTILISATION: "-0.1"}])
+def test_an_ordinary_answer_without_a_readable_utilisation_closes_starts(short, headers):
+    assert _utilisation_guard(short, (200, {**PROBE_HEADERS, UTILISATION: "0.1"}), (200, headers))[0] is False
+
+
+def test_no_ordinary_answer_or_error_answers_only_leave_the_reading_to_govern(short):
+    assert [_utilisation_guard(short / name, *rows)[0] for name, rows in (("none", ()), ("error", ((529, {}),)))] == [
+        True, True]
+
+
+def test_a_closing_answer_whose_reset_has_passed_leaves_a_fresh_reading_of_10_to_open_starts(short):
+    """Ruling 1 (2026-11-30): the probe's 0.98, its weekly reset before now, the owner's reading of 10 after it."""
+    assert _utilisation_guard(short, (200, {**PROBE_HEADERS, RESET: str(_local("2026-11-18 07:00"))})) == (True, None)
+
+
+def test_an_early_stream_finishing_after_a_newer_answer_does_not_lower_the_figure(short):
+    """Ruling 1: the largest live figure governs, whatever order the streams finished in (0.75 at 2, then 0.5 at 1)."""
+    assert _utilisation_guard(short, (200, {UTILISATION: "0.75"}, 2.0), (200, {UTILISATION: "0.5"}, 1.0))[0] is False
+
+
+@pytest.mark.parametrize("after", [None, "a person's resume"])
+def test_the_reopening_s_messages_name_their_label_and_print_no_set(short, after):
+    """Operator output: the usage-limit caller (the default label) and the utilisation guard's (a person's resume)."""
+    root, kw = _state(short), ({"after": after} if after else {})
+    one = ladder._reopened(root, 0.0, 0.0, **kw)["why"]
+    attempt = ladder.reserve(root, _entry(), CRITERION, 0.0)
+    ladder._write_json(root / "slots" / attempt["id"] / "slot.json", {**attempt, "opened": 10.0})
+    waiting = ladder._reopened(root, 5.0, 5.0, **kw)["why"]
+    label = after or "a usage limit's reset"
+    assert [(label in m, "set(" in m or "{" in m) for m in (one, waiting)] == [(True, False), (True, False)]
+
+
+def test_a_later_lower_figure_does_not_reopen_starts_a_higher_live_one_closed(short):
+    """Ruling 1: a duplicated header (0.98, then 0.1 on a later answer) still closes."""
+    assert _utilisation_guard(short, (200, {UTILISATION: "0.98"}), (200, {UTILISATION: "0.1"}))[0] is False
+
+
+def test_the_utilisation_check_covers_the_pilot_before_the_pilot_s_figures(short):
+    """Ruling 3: the smoke's answer at 0.98 closes the pilot's start, figures or not."""
+    assert _utilisation_guard(short, (200, {UTILISATION: "0.98"}), figures=None, entry=_entry(kind="pilot"))[0] is False
+
+
+def test_an_idle_closing_without_a_header_pauses_shows_in_status_and_a_resume_lets_one_start_through(short, capsys):
+    """Rulings 2 and 4: the latest 200 has no header and nothing runs: status names the guard's reason, the loop
+    pauses with it, and a person's resume lets one start through (at most one in flight)."""
+    ctx = _ctx(short)
+    ladder.ensure_state(ctx.root)
+    (ctx.rehearsal / "stand_ins.json").write_text(json.dumps(STAND_INS))
+    _allowance(ctx.root, INPUTS, FIGURES, _reading(_local("2026-11-18 08:00")))
+    _answered(ctx.root, (200, {}, _local("2026-11-18 09:00")))
+    ladder.main(["status"], env=ctx.env)
+    shown = [line for line in capsys.readouterr().out.splitlines() if line.startswith("starts:")]
+    tranche, head = ladder.Tranche(ctx, ladder.criterion(ctx)), _entry("wal-recovery-ordering")
+    closed = tranche.room(head, {"most": None}, _local(WED_10))
+    paused = [e["reason"] for e in _jsonl_events(ctx) if e["event"] == "pause"]
+    ladder.tranche_event(ctx.root, "resume", by="a person")
+    assert (closed, [ladder.UTILISATION in s for s in shown],
+            [ladder.UTILISATION in r and "ladder.py resume" in r for r in paused],
+            _guard(ctx.root, WED_10)) == (False, [True], [True], (True, None, 1))
 
 
 def test_a_reading_or_a_change_of_the_allowance_inputs_is_recorded_and_leaves_the_manifest_hash_alone(short):

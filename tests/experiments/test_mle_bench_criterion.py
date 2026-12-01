@@ -332,9 +332,8 @@ def test_every_null_has_a_pending_entry_and_no_pending_entry_points_at_a_filled_
         sorted(pending), len(pending), [], [])
 
 
-def test_the_pending_fields_are_the_ladder_s_live_probe_fields_and_this_family_s_own():
-    common = {"usage_limits.vendor_headers_confirmed", "allowance_guard.utilisation_header", "tasks.qualified",
-              "tasks.load_sensitive", "tasks.withholding", "tasks.packages", "schedule.order.seed",
+def test_the_pending_fields_are_this_family_s_own_once_the_ladder_s_live_probe_fields_are_filled():
+    common = {"tasks.qualified", "tasks.load_sensitive", "tasks.withholding", "tasks.packages", "schedule.order.seed",
               "readout.fall_bound.seed", "readout.contamination_scan.terms",
               "readout.contamination_scan.canary_exempt_tasks"}
     assert {t: {p["field"] for p in _criterion(t)["pending"]} for t in STAGE_ONE} == {

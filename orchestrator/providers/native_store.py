@@ -17,7 +17,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol, Sequence
 
 from .native_store_claude import (
     _claude_descendants,
@@ -101,20 +101,25 @@ def _finite_float(value: str) -> float:
     return number
 
 
+def _parse_row(path: Path, raw_line: bytes, where: str) -> dict[str, Any]:
+    try:
+        value = json.loads(raw_line, object_pairs_hook=_unique_object, parse_constant=_finite_float, parse_float=_finite_float)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise NativeStoreError(f"native store {path} {where} is malformed JSONL") from error
+    if not isinstance(value, dict):
+        raise NativeStoreError(f"native store {path} {where} is not an object")
+    return value
+
+
 def _read_jsonl(path: Path) -> Records:
     try:
         raw = path.read_bytes()
     except OSError as error:
         raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
-    records: Records = []
-    for line_number, raw_line in enumerate(raw.splitlines(), start=1):
-        try:
-            value = json.loads(raw_line, object_pairs_hook=_unique_object, parse_constant=_finite_float, parse_float=_finite_float)
-        except (ValueError, UnicodeDecodeError) as error:
-            raise NativeStoreError(f"native store {path} line {line_number} is malformed JSONL") from error
-        if not isinstance(value, dict):
-            raise NativeStoreError(f"native store {path} line {line_number} is not an object")
-        records.append((line_number, value))
+    records: Records = [
+        (line_number, _parse_row(path, raw_line, f"line {line_number}"))
+        for line_number, raw_line in enumerate(raw.splitlines(), start=1)
+    ]
     if not records:
         raise NativeStoreError(f"native store {path} is empty")
     return records
@@ -490,6 +495,129 @@ class _Claude:
         if matching != [users[-1][0]]:
             return None
         return NativeTurn(target, users[-1][0])
+
+
+# --- Claude's interactive client: the two reads of a task turn (design provider_interactive_calls N5, N6, N9) ---
+
+_INTERRUPT_MARKER = "[Request interrupted"
+
+
+def claude_home(env: Mapping[str, str]) -> Path:
+    """The config home of a client given `env`: its `CLAUDE_CONFIG_DIR`, else `.claude` under its `HOME`. Never the
+    orchestrator's own environment."""
+    if env.get("CLAUDE_CONFIG_DIR"):
+        return Path(env["CLAUDE_CONFIG_DIR"])
+    if not env.get("HOME"):
+        raise NativeStoreError("the client's environment names neither CLAUDE_CONFIG_DIR nor HOME")
+    return Path(env["HOME"]) / ".claude"
+
+
+def claude_transcript(env: Mapping[str, str], session_id: str) -> Path | None:
+    """The transcript `<home>/projects/*/<session id>.jsonl`; None while it does not exist (missing)."""
+    found = _unique_match(sorted((claude_home(env) / "projects").glob(f"*/{_plain_locator(session_id)}.jsonl")))
+    if found.ambiguous:
+        raise NativeStoreError(f"two transcripts are named for session {session_id}")
+    return found.path
+
+
+def read_complete_lines(path: Path, cursor: int = 0) -> tuple[list[dict[str, Any]], int]:
+    """The rows of the complete lines after byte `cursor`, and the cursor after the last of them. A line still being
+    written is left for a later read; a line that is not a JSON object, or a file that cannot be read or has shrunk
+    below the cursor, raises NativeStoreError."""
+    try:
+        with path.open("rb") as source:
+            shrunk = os.fstat(source.fileno()).st_size < cursor
+            source.seek(cursor)
+            data = source.read()
+    except OSError as error:
+        raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
+    if shrunk:
+        raise NativeStoreError(f"native store {path} is shorter than the bytes already read")
+    complete = data[: data.rfind(b"\n") + 1]
+    rows = [_parse_row(path, raw_line, f"line at byte {cursor}") for raw_line in complete.split(b"\n")[:-1]]
+    return rows, cursor + len(complete)
+
+
+@dataclass(frozen=True)
+class ClaudeTurnFacts:
+    """What the transcript rows say about the task turn: `ended`, whether an end marker (`turn_duration` or an
+    interrupt marker) follows the task's prompt row; `typed`, the lines a person submitted after it; `peer`, the
+    messages from other Claude sessions after it; `models`, the models the assistant rows name, in order of use."""
+
+    ended: bool
+    typed: int
+    peer: int
+    models: tuple[str, ...]
+
+
+def _claude_interrupt(row: dict[str, Any]) -> bool:
+    return _claude_submitted(row) and _claude_user_text(row).startswith(_INTERRUPT_MARKER)
+
+
+def _claude_prompt(row: dict[str, Any]) -> bool:
+    """A submitted user row that is not meta, sidechain, a compact summary or an interrupt marker."""
+    flags = ("isMeta", "isSidechain", "isCompactSummary")
+    return _claude_submitted(row) and not any(row.get(flag) for flag in flags) and not _claude_interrupt(row)
+
+
+def _claude_end_marker(row: dict[str, Any]) -> bool:
+    return (row.get("type"), row.get("subtype")) == ("system", "turn_duration") or _claude_interrupt(row)
+
+
+def _claude_model(row: dict[str, Any]) -> str | None:
+    message = row.get("message")
+    model = message.get("model") if row.get("type") == "assistant" and isinstance(message, dict) else None
+    return model if isinstance(model, str) else None
+
+
+def claude_turn_facts(rows: Sequence[dict[str, Any]]) -> ClaudeTurnFacts:
+    """The facts of the task turn over a transcript's rows in order; the task's prompt row is the first prompt."""
+    start = next((index for index, row in enumerate(rows) if _claude_prompt(row)), len(rows))
+    after = rows[start + 1:]
+    prompts = [row for row in after if _claude_prompt(row) and "<task-notification>" not in _claude_user_text(row)]
+    peer = sum(row.get("turnOrigin") == "peer" for row in prompts)
+    models = tuple(dict.fromkeys(model for row in rows if (model := _claude_model(row)) is not None))
+    return ClaudeTurnFacts(any(_claude_end_marker(row) for row in after), len(prompts) - peer, peer, models)
+
+
+@dataclass(frozen=True)
+class ClaudeRegistry:
+    """Claude's per-process registry file of a client: `state` `present` (with its `sessionId` and `status`, which
+    may be any value or None), `missing` or `unreadable`."""
+
+    state: str
+    session_id: str | None = None
+    status: Any = None
+
+
+def _in_group(pid: int, pgid: int) -> bool:
+    try:
+        return os.getpgid(pid) == pgid
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def read_claude_registry(env: Mapping[str, str], pgid: int) -> ClaudeRegistry:
+    """The file of `<home>/sessions/` named for a pid in process group `pgid` (the client's), read once. Two such
+    files, or one that is not a JSON object naming that pid and a string `sessionId`, are `unreadable`."""
+    sessions = claude_home(env) / "sessions"
+    try:
+        names = os.listdir(sessions)
+    except FileNotFoundError:
+        return ClaudeRegistry("missing")
+    pids = [int(name[:-5]) for name in names if name.endswith(".json") and name[:-5].isdigit()]
+    ours = [pid for pid in pids if _in_group(pid, pgid)]
+    if len(ours) != 1:
+        return ClaudeRegistry("missing" if not ours else "unreadable")
+    try:
+        value = json.loads((sessions / f"{ours[0]}.json").read_bytes())
+    except FileNotFoundError:
+        return ClaudeRegistry("missing")
+    except (OSError, ValueError):
+        return ClaudeRegistry("unreadable")
+    if not isinstance(value, dict) or value.get("pid") != ours[0] or not isinstance(value.get("sessionId"), str):
+        return ClaudeRegistry("unreadable")
+    return ClaudeRegistry("present", value["sessionId"], value.get("status"))
 
 
 def native_store_adapter(metadata_mode: str | None) -> NativeStoreAdapter | None:

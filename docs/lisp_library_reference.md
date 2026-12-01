@@ -21,7 +21,7 @@ historical data and cannot be imported or analyzed by the current frontend.
 | Review and revise one typed candidate | [Review and revise with `std/improve`](#review-and-revise-with-stdimprove) | Library API | local-hook API at 2.40, with a maintained 2.40 caller |
 | Score a candidate with a deterministic executable | [Evaluate with an external command](#evaluate-with-an-external-command) | Composition pattern | Typed `command-result` with a declared command boundary |
 | Search across candidates under an evaluation budget | [Iterative search](#iterative-search) | Example workflow | Maintained compact controller at 2.40; application-defined policy |
-| Keep one conversation across review and revise | [`design_review_execute_agents.orc`](../workflows/examples/design_review_execute_agents.orc); [Agent sessions](lisp_workflow_drafting_guide.md#agent-sessions-target-238) | Example workflow | Implemented at 2.38; [deterministic and bounded adapter-smoke evidence](reports/2026-10-14-agent-sessions-pq1a-qualification.md) recorded; acceptance comparison pending |
+| Keep one conversation across review and revise | [`design_review_execute_agents.orc`](../workflows/examples/design_review_execute_agents.orc); [Agent sessions](lisp_workflow_drafting_guide.md#agent-sessions-target-238) | Example workflow | Implemented at 2.38; [deterministic and bounded adapter-smoke evidence](reports/2026-10-14-agent-sessions-pq1a-qualification.md) and [PQ-1c four-turn comparison](../experiments/pq1c/README.md#result) recorded (1.4–1.7× cost, no invalidation across committed turns, no quality claim) |
 
 These entries do different work. Selection compares alternatives; review/revise
 changes a candidate; an evaluator supplies evidence; a search controller decides
@@ -381,7 +381,7 @@ package or declared closure changes retain existing resume refusals; migrating
 or retargeting an old source does not promise compatible resume. The
 [evaluated lifecycle recipe](lisp_workflow_drafting_guide.md#a-complete-235-recipe-compile-run-resume-report-invalidate)
 and [CLI contract](../specs/cli.md#evaluated-execution-target-235) own operator
-behavior for both evaluated targets.
+behavior at target 2.40.
 
 #### `improve` rejections
 
@@ -684,8 +684,8 @@ result type:
   place. `ask` makes composed calls from a fresh session: for
   [two-turn delivery](lisp_workflow_drafting_guide.md#two-turn-contract-delivery)
   or a [forked session](lisp_workflow_drafting_guide.md#provider-calls-from-an-existing-session)
-  bind the role from the wrapper those recipes show. A role bound outside a `let-proc` local and called inside it is
-  refused; bind it inside the local.
+  bind the role from the wrapper those recipes show. A role bound with a provider extern can be called inside a
+  `let-proc` local; one bound from a `Provider` parameter cannot.
 
 The rules are the frontend specification's
 [§8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)

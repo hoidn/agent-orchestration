@@ -198,6 +198,7 @@ def test_nested_state_dir_returns_actual_workspace_path(tmp_path, monkeypatch, p
 
 _SOURCE_FREE = lambda spelling: spelling.endswith((".orc", "result.json", *_MANIFESTS))  # noqa: E731
 _USAGE_FILE = re.compile(r"(?:^|/)effects/[0-9a-f]{64}/attempt-[1-9][0-9]*/usage\.json\Z")
+_INTERACTIVE_FILE = re.compile(r"(?:^|/)effects/[0-9a-f]{64}/attempt-[1-9][0-9]*/(interactive(?:-turn)?\.json)\Z")
 
 
 def _source_free_run(tmp_path, monkeypatch):
@@ -218,14 +219,18 @@ def test_source_free_view_load_reads_nothing_under_effects(tmp_path, monkeypatch
 
 
 def test_source_free_report_reads_only_attempt_usage_files(tmp_path, monkeypatch, capsys):
-    """`report` reads, under `effects/`, only each provider attempt's regular `usage.json`: no recipe,
-    prompt, stdout or result."""
+    """`report` reads, under `effects/`, only each provider attempt's regular `usage.json`, and the interactive
+    task turn's `interactive-turn.json` (its typed count; `interactive.json` only for a row in flight): no recipe,
+    prompt, stdout, result or `activity.txt`."""
     authority, expected = _source_free_run(tmp_path, monkeypatch)
-    real_lstat, usage_reads = os.lstat, []
+    real_lstat, usage_reads, interactive_reads = os.lstat, [], []
 
     def forbidden(spelling):
         if _USAGE_FILE.search(spelling) and stat.S_ISREG(real_lstat(spelling).st_mode):
             usage_reads.append(spelling)
+            return False
+        if _INTERACTIVE_FILE.search(spelling):
+            interactive_reads.append(_INTERACTIVE_FILE.search(spelling)[1])
             return False
         return _SOURCE_FREE(spelling) or "effects/" in spelling
 
@@ -236,6 +241,7 @@ def test_source_free_report_reads_only_attempt_usage_files(tmp_path, monkeypatch
     assert report["run"]["workflow_outputs"] == expected
     provider_attempts = sum(step["usage"]["attempts"] for step in report["steps"] if "usage" in step)
     assert len(usage_reads) == provider_attempts == 1
+    assert interactive_reads == ["interactive-turn.json"] * provider_attempts      # no row in flight
 
 
 def test_whole_workspace_relocation_keeps_result_root(tmp_path, monkeypatch):

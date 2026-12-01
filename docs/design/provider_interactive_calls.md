@@ -11,12 +11,24 @@ design.
 **Status.** `Designed` on 2026-11-30 from the owner's requests of that day. Two independent
 reviews returned "ready after changes". The coordinator's rulings on them are applied here, the
 last one replacing Claude's end rule with the process registry after a live probe. They are
-recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). Not built.
-The plan orders the prerequisites and holds the ledger, the live checks and the owner's
-decisions. Until a tranche lands, every call is headless, and an author uses
-[two-turn delivery](provider_two_turn_contract_delivery.md)
-([Providers](../../specs/providers.md#two-turn-contract-delivery)). This page is not copy-safe
-guidance.
+recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). **Built
+for Claude** (plan tranche T1); Codex (T3), the browser link (T2) and `agy` (T5) are not built.
+The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
+page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
+owns the built behavior.
+
+**What is true today.**
+
+- Under `run --chat`, a `:delivery :two-turn` call bound to `claude_unrestricted_workspace` runs its
+  task turn in Claude Code's TUI in a private tmux server, as N1 to N12 state for Claude. Every
+  other call runs as before: a two-turn `agy` call opens its task launch's input, other two-turn
+  calls run headless, each with its console line and reason.
+- Verified against the real `claude` 2.1.333 (*Live*: L0, the registry probe, and L1's two runs
+  on 2026-11-30, on commit `ea8b87226`): the end rule with a background agent and a background
+  shell command, the read-write hold, typing during and after a turn, the hang-up and its cleanup,
+  and the headless resume of the TUI-made session keeping its context. The end path's later changes (the live-call registration, the turn's records, where the hang-up and the console line sit, the reservation's removal) have run against stand-ins only. A config home
+  taken from `CLAUDE_CONFIG_DIR` is covered by stand-ins only (L1 used `HOME`'s `.claude`). The rest
+  is covered by the stand-in TUI in real tmux ([Not Established](#not-established)).
 
 **What it owns and what it consumes.** It owns the contracts N1 to N12 below. It consumes the
 following without changing what they promise:
@@ -84,6 +96,9 @@ reuses launches that were already probed against all three CLIs. Typing the cont
 an owner choice ([Owner Decisions](#owner-decisions), 1).
 
 ## What Exists Today
+
+This table is the code as read at `8982d01b`, before tranche T1; the Status above and the per-CLI
+table below say what T1 built.
 
 | Fact | Where |
 | --- | --- |
@@ -202,10 +217,13 @@ an owner choice ([Owner Decisions](#owner-decisions), 1).
     refused. Phased delivery passes its task in that list, so a phased task near that size cannot
     start. That is a latent defect of phased delivery, which has never run live; this design does
     not change it.
-  - A pane gets the environment its server was started with, not the environment of the client
-    that created the window, and the server's own `/proc/<pid>/environ` holds the same variables.
-  - `kill-pane` delivers SIGHUP to the CLI that the `sh -c` wrapper runs as a child, and the
-    wrapper then writes no exit-status file.
+  - A pane gets every variable of the environment its server was started with, except `PATH`,
+    which comes from the client that creates the window (T1.2). The adapter therefore creates the
+    pane with the server's environment, so the pane has exactly that environment.
+  - `kill-pane` ends the `sh -c` wrapper, which then writes no exit-status file. The CLI it runs
+    as a child loses its terminal, and on this machine (Linux 7.0) it is not reliably sent SIGHUP
+    as well: the stand-in saw its terminal read fail with no SIGHUP in about half of the hang-ups
+    (T1.2).
 
 ## Decisions
 
@@ -221,9 +239,18 @@ the flag:
 
 The two sets of calls are disjoint: one flag, no conflict.
 
+**The switch is `--chat` given explicitly.** Open input is the default of `run` and `resume`, so the
+first effect above needs no flag; the interactive task turn does, and a run with neither flag keeps
+its two-turn calls headless with open input
+([dashboard_chat, owner decisions](dashboard_chat.md#owner-decisions)).
+
 - **One console line per call.** Under `--chat` each two-turn call prints, as it starts, one line
   saying whether its task turn runs interactive and, when not, why (the reason code and a
-  sentence). The same reason shows on the Chat tab.
+  sentence): `two-turn task turn: <interactive | open input | headless> [<code>] <sentence>`, the
+  interactive one ending with the command that attaches to type. A call whose client did not take
+  the task (`interactive_task_not_taken`) has printed its interactive line already, so it prints a
+  second one for its fallback, with that reason. The Chat tab shows `interactive` for a live
+  interactive row (N10); a call that is not interactive keeps its open-input reasons there.
 - **Unchanged:**
   - the program and the program digest;
   - every step's input digest (`delivery: "two-turn"` is already in the policy, and `--chat` is
@@ -241,6 +268,8 @@ The two sets of calls are disjoint: one flag, no conflict.
   - `T1` begins with `-`, which the CLI could read as an option
     (`interactive_task_leading_dash`);
   - the run has a spend cap (`interactive_capped_run`, N12);
+  - `tmux` is not on `PATH`, or its private server's reservation or adapter cannot be set up,
+    before anything has launched (`interactive_tmux_unavailable`);
   - the client did not take the task (`interactive_task_not_taken`, N5).
 
   This is not a fallback in delivery: the bytes, the session and the contract launches are the
@@ -355,8 +384,10 @@ the copy at hang-up. It does not decide whether work is outstanding; the registr
   delivered during a turn (*Store*).
 - *Background work.* So the call waits for background work the turn started. Work that never
   ends holds the call until its timeout, and the call fails `provider_timeout` (N8). The recorded
-  headless call also went on until no background task was left (*Recorded*). Whether the
-  registry stays off `idle` while a background agent, rather than a shell, runs is L1-Claude's.
+  headless call also went on until no background task was left (*Recorded*). In L1 the registry
+  read `busy` for as long as a background agent ran, never `idle` and never `shell`, and `idle`
+  once the session had handled the agent's report in a turn of its own; a background shell
+  command read `shell` for 29 s after the turn's end marker, then `busy`, then `idle` (*Live*).
 - *A message from another Claude session* that arrives before hang-up makes the session busy, so
   it keeps the turn open (N10).
 - *What a format change does.* A registry file that moves, a renamed `status` value or a renamed
@@ -386,16 +417,28 @@ because it does not know `turn_aborted`.
   seconds (*Live*), so there the window only cost 3 seconds. It is kept for a turn that the
   session starts at once after going idle, which a half-second poll can see as a short `idle`. In
   the local transcripts, 34 turns that no person started began within 3 seconds of an end, 27 of
-  them within 1 second (*Store*). L1-Claude observes the gap between `idle` and any later status.
+  them within 1 second (*Store*). In L1 the registry never left `idle` again once it had read it
+  with nothing outstanding; the unattended call was hung up 3.5 s after it (*Live*).
 - *The hold.* While a read-write tmux client is attached to the pane, the turn is not ended,
   whatever the store shows. The runtime asks tmux, which is tmux state and not pane text:
-  `tmux -S <socket> list-clients -t <session> -F '#{client_readonly}'` holds when any line is
-  `0`. A read-only client never holds. Detaching releases the hold. `:timeout-sec` still bounds
-  the call.
+  `tmux -S <socket> list-clients -F '#{client_readonly}'` holds when any line is `0` (the private
+  server has one session, so a person who renames it still holds the turn). A read-only client
+  never holds. Detaching releases the hold. A listing that fails or times out reads as held, and
+  `activity.txt` gets one `[interactive_hold_unknown]` line for the turn; a failing notice to the
+  attached client is ignored. While a hold is on, the quiet
+  window's clock does not run, so after a detach the registry must read `idle` for the whole window
+  again: a line typed just before the detach may reach the session a moment after it.
+  `:timeout-sec` still bounds the call.
+  - *Limit: a renamed session.* A person who renames the session still holds and releases the
+    turn correctly, but the hang-up's cleanup is then reported incomplete
+    (`interactive_cleanup_incomplete`, N7) until the name is restored, because the ownership check
+    it shares with phased delivery names the reserved session.
 - *What a person attached read-write sees.* When the turn ends, the agent waits at its prompt as
   in any TUI session, and the person can type again. tmux's status line shows a one-line notice
-  (`display-message` to that client) that the call goes on once they detach (`C-b d`). The Chat
-  tab's state line and `activity.txt` say the call is held by an attached terminal.
+  (`display-message` to that client) that the call goes on once they detach (`C-b d`).
+  `activity.txt` gets one line when a hold starts and one when it ends, and the Chat tab's state
+  reads `held` from them (readers run no tmux). In L1 a run held for as long as a read-write client
+  stayed attached and the session idle, and went on within a second of the detach (*Live*).
   - Of 8,075 local prompts that followed an end, 872 came within 3 seconds of it and 4,418 within
     60 seconds (the review's count). A person needs the hold, not a longer window.
 
@@ -462,11 +505,13 @@ here. The new rules sit beside it in `native_store.py` and reuse its JSON line p
 ### N7. Ending the client
 
 The client is ended after the end rule (N5), on a timeout and on a signal (N11), by hanging up the
-pane. `kill-pane` closes the pane's terminal, and the CLI, which the `sh -c` wrapper runs as its
-child, receives SIGHUP. This is the path a TUI takes when its terminal window is closed. The
-wrapper then writes no exit-status file (*Measured*), so the runtime does not read one. The runtime
-waits up to 5 seconds for the client's process group to empty (`lifecycle.group_empty`), then runs
-the adapter's cleanup (SIGTERM, SIGKILL, `kill-server`, proof of absence).
+pane. `kill-pane` closes the pane's terminal: the `sh -c` wrapper ends, and the CLI it runs as
+its child loses its terminal, which a SIGHUP may or may not accompany (*Measured*). This is the
+path a TUI takes when its terminal window is closed. The wrapper then writes no exit-status file
+(*Measured*), so the runtime does not read one. The runtime waits up to 5 seconds for the client's
+process group to empty (`lifecycle.group_empty`), then runs the adapter's cleanup (SIGTERM,
+SIGKILL, `kill-server`, proof of absence). That grace and the cleanup are the rule; how the CLI
+reacts to the hang-up decides only how much of the grace it takes.
 
 The adapter gains two things:
 
@@ -474,8 +519,10 @@ The adapter gains two things:
   only by hang-up or `abort`;
 - `hang_up(handle, grace, deadline)`.
 
-Phased delivery's paths do not change. The typed close command (`/exit`) is not used, because it
-would need a key grammar. In L0 `kill-pane` ended both CLIs within 2.5 seconds and left their
+Phased delivery's paths do not change. A `kill-pane` that fails because the server is already
+gone leaves the decision to the cleanup's proof. A cleanup that cannot prove the client and its
+server gone fails the attempt `interactive_cleanup_incomplete`, unless another failure is already
+the attempt's. The typed close command (`/exit`) is not used, because it would need a key grammar. In L0 `kill-pane` ended both CLIs within 2.5 seconds and left their
 config files intact (*Live*).
 
 ### N8. Timeout and deadline
@@ -496,8 +543,8 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 | --- | --- | --- |
 | `interactive.json` | Created exclusively before the client starts | `{"schema_version": "interactive_task_turn.v1", "cli", "reservation"}`: the adapter's reservation, as `phased-attempt.json` holds it. For Claude, also `"session_id"` |
 | `session.jsonl` | Created exclusively, mode 0600, when the client has ended | A byte copy of the session's store file (Claude transcript, Codex rollout) as it stood at hang-up. It is unmasked provider content, as `stdout.txt` is, and is labelled so wherever it is linked |
-| `interactive-turn.json` | Created exclusively when the client has ended | The session id; how the turn ended (`idle`, `timeout`, `signal`, `client_exited`, `not_taken`, `session_switched`); `typed`, the number of lines a person submitted; `peer`, the number of messages from other Claude sessions; `models`, the models the assistant rows name (Claude `message.model`, Codex `turn_context`); for Claude, the last registry `sessionId` and `status` the poll saw |
-| `activity.txt` | Appended | At start, one line with the attach command. Then one line when the turn ends, one when a hold starts, and, with tranche T4, one `Operator (terminal): <text>` line per typed line, written by the end rule's poller. The contract launches then append their readable streams, as for two-turn |
+| `interactive-turn.json` | Created exclusively when the client has ended, however the turn ended (`interactive_turn.v1`) | The session id; how the turn ended (`idle`, `timeout`, `signal`, `client_exited`, `not_taken`, `session_switched`, or the failure code for any other failure); `typed`, the number of lines a person submitted; `peer`, the number of messages from other Claude sessions; `models`, the models the assistant rows name (Claude `message.model`, Codex `turn_context`); for Claude, the last registry `sessionId` and `status` the poll saw |
+| `activity.txt` | Appended | At start, one line with the attach commands. Then one line when the turn ends, one when a hold starts and one when it ends, and, with tranche T4, one `Operator (terminal): <text>` line per typed line, written by the end rule's poller. The contract launches then append their readable streams, as for two-turn |
 | `stdout.txt`, `stderr.txt` | Appended by the contract launches | The client has no pipe |
 | `usage.json` | As two-turn D6 | N12 |
 | `prompt.txt`, `result.json` | Unchanged | |
@@ -529,7 +576,12 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - While the read-write client stays attached, the turn is held (N5), so the person can go on
     after the agent stops.
   - Interrupting (Esc) ends the turn; the runtime proceeds once the person detaches and the
-    session is idle.
+    session is idle. Not shown live: in L1 the key came after the turn had ended.
+  - A line submitted after the turn has ended starts a further turn, which the call waits for
+    (*Live*, L1).
+  - The person's own TUI settings decide what keys do. In L1 the owner's vi-mode keys took a
+    typed line as editor commands, so nothing was submitted: one more reason the runtime never
+    types into the client.
   - Text left unsubmitted in the input box is lost when the client ends.
   - Nobody can type into the contract turn: by then the client is gone.
   - The result is still the typed result validated against the contract, so a steered result is
@@ -539,7 +591,9 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - Quitting the client (Ctrl-C twice, `/exit`) before the turn has ended fails the attempt (N5).
 - **Messages from other Claude sessions.** Any Claude session of the owner on the machine can
   send the call's agent a message: L0 saw the TUI register as a peer, and no documented flag turns
-  this off. The agent runs with permission checks bypassed, so such a message can make it do
+  this off. In L1 a headless `claude -p --resume` also wrote a registry file for the session while
+  it ran, so a headless Claude call is equally visible to the machine's other sessions (whether it
+  accepts their messages was not tested). The agent runs with permission checks bypassed, so such a message can make it do
   anything a typed one can. A message that arrives before hang-up keeps the turn open while the
   session handles it (N5). `interactive-turn.json` counts these rows as `peer`, apart from
   `typed`.
@@ -550,8 +604,11 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - `/clear` (or `/resume`) moves the client to another session. The runtime then fails the
     attempt (`interactive_session_switched`, N6) and does not resume the old one.
 - **Dashboard.**
-  - A live interactive row: the Chat tab's reason is `interactive` (a sentence that says to type
-    in its terminal), then the two attach lines and the state (running, held, ended).
+  - A live interactive row (an `interactive.json` and no `messages/`): the Chat tab's reason is
+    `interactive` (a sentence that says to type in its terminal), then the two attach lines while
+    its state is not ended, and the state (running, held, ended) as `data-state`, read from
+    `interactive-turn.json` and the hold lines of `activity.txt`. `report`'s "In Flight" entry
+    prints the type line.
   - An ended row is unchanged: the continue command (A4), once the contract launch has named the
     session.
   - A link from the tab to the live pane in the browser terminal is tranche T2, owner decision 6.
@@ -570,15 +627,18 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - The client's process group (from `client.json`) is registered with the run's live calls
     (`live_invocation`, `orchestrator/providers/control.py`). The wait loop polls the registration's
     `cancellation_requested`.
-  - The first SIGINT, SIGTERM or SIGHUP hangs up the client (N7) and ends its server.
-  - The third SIGKILLs the client's group and the tmux server whose pid `server.json` records, so
-    no server with the result locator in its environment survives the run.
+  - The first SIGINT, SIGTERM or SIGHUP hangs up the client (N7) and ends its server. In the main
+    thread the signal's exception does it as it passes; a map item's poll reads the latched
+    cancellation and ends the turn. Its attempt stays pending, with no `failed` row, as every
+    headless item of an interrupted map does, and `resume` reruns it (`specs/cli.md`).
+  - The third SIGKILLs the client's group and the tmux server whose pid `server.json` records
+    (the server leads its own process group), both registered as live calls through the
+    hang-up, so no server with the result locator in its environment survives the run.
   - A timeout does the same as the first signal.
   - Processes the CLI moves out of its group are missed, as for a headless call, and P2 finds them.
 - **P2, `resume` and `invalidate` beside a surviving client.** After a SIGKILL of the run, the
   client and its tmux server live on. Both carry the attempt's result locator: the server was
-  started with the attempt's environment, and the pane gets the server's environment
-  (*Measured*).
+  started with the attempt's environment, and the pane is created with it (*Measured*).
   - `resume` and `invalidate` refuse `resume_attempt_process_alive`, as for a surviving headless
     process. The message adds the attach line and the exact `tmux -S <socket> kill-server`
     command, built from `interactive.json`.
@@ -605,8 +665,9 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - It drops the exact names of `SESSION_UNSET` (`orchestrator/dashboard/terminal.py`) other
     than the result locator, which the call needs. These are the variables a surrounding Claude
     Code session sets. No whole prefix is stripped, since headless launches strip none today.
-  - The server is new for each attempt and started with exactly that environment, and a pane gets
-    the server's start environment (*Measured*). So the browser-terminal review's finding, that a
+  - The server is new for each attempt and started with exactly that environment, and the pane is
+    created with it too, since tmux takes a new window's `PATH` from the creating client
+    (*Measured*). So the browser-terminal review's finding, that a
     long-lived tmux server fixes its environment for later sessions, cannot apply here: no server
     outlives its attempt. tmux adds `TMUX`, `TMUX_PANE` and `TERM`.
   - The CLIs read their own subscription logins from their homes, as headless calls do. No key is
@@ -626,8 +687,12 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   (`interactive_capped_run`), and the call is metered as two-turn meters it today.
 - **After L2.** The merge rule for Claude and Codex is `last`, because a resumed launch reports the
   session's totals (two-turn probe, 2026-11-30). If that also holds when the earlier turn ran in a
-  TUI ended by SIGHUP, the merge covers the task turn, `complete` follows the launches, and the cap
-  can admit interactive calls. L2 checks this. The `cost-state` rows of the transcript (*Store*)
+  TUI ended by a hang-up, the merge covers the task turn, `complete` follows the launches, and the
+  cap can admit interactive calls. In L2 (inside L1's two calls) the contract launch's reported
+  totals were at least the sum of the transcript's rows for both turns (cache reads 293,691
+  against 214,640, where a background agent's own tokens are not in the top-level transcript, and
+  404,590 against 359,996), so they cover the task turn; no exact reconciliation was made, and
+  `usage.json` stays `complete: false` until one is. The `cost-state` rows of the transcript (*Store*)
   may be how a resumed launch restores the totals. If L2 shows it does not hold, tranche T4 reads
   the task turn from `session.jsonl`:
   - Claude: `message.usage` once per `message.id`;
@@ -641,18 +706,18 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 | --- | --- | --- | --- |
 | Private tmux server, pane, process group record, cleanup | Built (adapter, CLI-agnostic) | Built | Built |
 | A task over tmux's limit (about 16 KiB) | Runs headless (`interactive_task_too_long`); the three workflows are under it | Same | Same |
-| Interactive command with model, effort, directory and permissions | Missing (N3) | Partly: the `codex` built-in declares one without `--no-daemon`; missing for the unrestricted templates | Missing (help gives `-i` and `--settings`) |
-| Environment: `env_unset`, Claude Code session names | Missing (N11) | Missing | Missing; matters most here |
-| Submitting the task | Missing: initial prompt `[prompt]` (*Help*) | Declared as `${PROMPT}` (`codex` built-in) | Missing: `-i` (*Help*) |
-| End of the task turn | Missing: end marker plus registry `idle` (N5); the registry's statuses observed live | Missing: rollout rule (N5) | Missing; no trusted signal (N5) |
-| Hold while a read-write client is attached | Missing (N5; tmux `list-clients`) | Same | n/a |
-| Session id | Missing: `--session-id` pin, which names the transcript live, and the registry check (N6) | Missing: claim from the rollout (N6) | Missing; undocumented |
-| Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session is not established (L1) | Built, probed; same open point | Built, probed |
+| Interactive command with model, effort, directory and permissions | Built (N3, `INTERACTIVE_LAUNCH`) | Partly: the `codex` built-in declares one without `--no-daemon`; missing for the unrestricted templates | Missing (help gives `-i` and `--settings`) |
+| Environment: `env_unset`, Claude Code session names | Built (N11) | Missing | Missing; matters most here |
+| Submitting the task | Built: initial prompt `[prompt]` (*Help*, *Live*) | Declared as `${PROMPT}` (`codex` built-in) | Missing: `-i` (*Help*) |
+| End of the task turn | Built: end marker plus registry `idle` (N5); verified live (L1) | Missing: rollout rule (N5) | Missing; no trusted signal (N5) |
+| Hold while a read-write client is attached | Built (N5; tmux `list-clients`); verified live (L1) | Missing | n/a |
+| Session id | Built: `--session-id` pin, which names the transcript live, and the registry check (N6) | Missing: claim from the rollout (N6) | Missing; undocumented |
+| Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session verified (L1) | Built, probed; resuming a TUI-made session not established (L1-Codex) | Built, probed |
 | Contract typed into the client instead | Missing: submit keys undeclared; the proxy's paste and one Enter worked | Declared `ENTER ENTER`, never run live; the proxy's single Enter worked | Missing |
 | Reading the result | Built (`provider_result`) | Built | Built |
-| Timeout | Pieces built (two-turn deadline, adapter cleanup); wiring missing (N8) | Same | Same |
-| Ending the client | Partly: `abort` built; hang-up and a start without a turn queue missing (N7) | Same; `/exit` declared, unused | Same |
-| Record of the task turn | Missing: `session.jsonl`, `interactive-turn.json` (N9) | Same | n/a |
+| Timeout | Built (N8) | Pieces built (two-turn deadline, adapter cleanup); wiring missing | Same as Codex |
+| Ending the client | Built: hang-up and a start without a turn queue (N7) | Built in the adapter, unwired; `/exit` declared, unused | Same as Codex |
+| Record of the task turn | Built: `session.jsonl`, `interactive-turn.json` (N9) | Missing | n/a |
 | Usage of the task turn | Missing; possibly covered by the resumed launch's totals (L2) | Same | Unpriced |
 
 ## What Interactive Mode Costs
@@ -747,22 +812,20 @@ Compared with headless two-turn, the owner should weigh, per workflow:
 ## Not Established
 
 Each item names the live check of the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks)
-that settles it. L0 and the registry probe have run (*Live*). L1-Claude and L1-Codex are approved
-at their caps and have not run.
+that settles it. L0, the registry probe and L1-Claude have run (*Live*); L1 settled the background
+agent, the queued mid-turn line, the quiet window, the hold, the headless resume of a TUI-made
+Claude session, and that a headless `claude -p` registers in the registry too. L1-Codex is
+approved at its cap and has not run.
 
-- **The Claude rule in the cases the probe did not show** (L1-Claude):
-  - whether the registry stays off `idle` while a background agent, rather than a shell, runs
-    after an end marker;
-  - a message a person queues mid-turn, followed by a silent tool call of 5 seconds or more;
-  - an Esc interrupt followed by typing;
-  - a compaction, if one can be provoked cheaply.
-- **The quiet window** (L1-Claude): the gap between `idle` and any later status, in each case.
-- **Peers** (L1-Claude, during its contract launches): whether a headless `claude -p` call also
-  registers as a peer that other sessions can message.
-- **Headless resume of a TUI-made session** (L1): that `claude -p --resume` and `codex exec resume`
-  continue a session made in a TUI and keep its context.
-- **Metering of the task turn** (L2, inside the L1 calls): whether the resumed launch's reported
-  usage includes the interactive turn, compared with `session.jsonl`.
+- **Claude, not shown in L1:**
+  - an Esc interrupt of a running turn followed by typing (the key came after the turn's end, and
+    the owner's vi-mode keys took the typed line as commands);
+  - a compaction;
+  - a message from another Claude session, to the TUI or to a headless call that registered;
+  - an exact reconciliation of the contract launch's reported usage with the task turn's
+    (`usage.json` stays `complete: false`).
+- **Headless resume of a TUI-made Codex session** (L1-Codex): that `codex exec resume` continues
+  a session made in a TUI and keeps its context.
 - **Codex** (L1-Codex):
   - whether the TUI writes a rollout or only its thread-history database, and whether a
     rollout's first `UserMessage` follows the injected messages as in the local files;
@@ -772,9 +835,8 @@ at their caps and have not run.
   work that ended. The interactive call holds such a turn until its timeout. No check is planned.
 - **`agy`** (L3, only if the owner selects tranche T5): whether `-i` takes the initial prompt,
   whether the SQLite store's markers hold on 1.5.20, and whether a vendor hook exists.
-- **Cleanup with a client attached.** Whether a tmux client attached read-write leaves the
-  adapter's cleanup intact is inferred from `close_reserved_server`, which kills the server with
-  clients attached. A stand-in test in tranche T1 settles it, so it needs no live check.
+- **Cleanup with a client attached.** Settled by a stand-in test in tranche T1: a read-write
+  client attached during `hang_up` does not stop the cleanup.
 
 ## Owner Decisions
 
@@ -800,13 +862,8 @@ The review agreed with recommendations 1 to 7.
    `dashboard --terminal`). *Recommended: yes, after T1 and L1.* It is what the first Chat request
    asked for.
 7. **Interactive mode under a spend cap.** *Recommended: off until L2 (N12).*
-8. **The live checks.** L0 and the registry probe have run. L1-Claude runs on the commit that
-   completes T1's reader and task turn, then L1-Codex on T3's.
-9. **The switch, now that open input is the default of `run` and `resume`.** N1 and question 2
-   take `--chat` as an opt-in flag; it is now the default
-   ([dashboard_chat I1](dashboard_chat.md#the-prerequisite-a-call-whose-input-stays-open)), so N1
-   as written would put every two-turn call of a supported built-in in a TUI. This design must
-   choose its switch again before it is built. Not decided here.
+8. **The live checks.** L0, the registry probe and L1-Claude have run. L1-Codex runs on T3's
+   commit.
 
 ## Spec Impact
 

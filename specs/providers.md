@@ -1197,6 +1197,7 @@ steps:
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
 | `claude_unrestricted_workspace` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call, or a two-turn call's task launch (its fresh command plus the same flags); the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
 | `agy` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
+| `claude_unrestricted_workspace`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `claude --model M --effort E --permission-mode bypassPermissions --session-id ID T1` in a private tmux server; then its resume command, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies. See [Interactive task turns](#interactive-task-turns-run---chat). |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
@@ -1347,12 +1348,15 @@ Under `run`, `py run` or `resume`, unless the invocation passes `--no-chat` (des
 `:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
 `-p ${PROMPT}` of `agy`, and whose CLI has input flags (`ProviderRegistry.opens_input`). Today those are
 `claude_unrestricted_workspace` and `agy`. The task launch (the first) of a `:delivery :two-turn` call bound to
-either is an open-input call too, by its fresh-session command with the same input flags; its contract and
-correction launches are not ([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
+`agy`, or to `claude_unrestricted_workspace` when its task turn does not run in Claude's own terminal
+([Interactive task turns](#interactive-task-turns-run---chat)), is an open-input call too, by its fresh-session
+command with the same input flags; its contract and correction launches are not
+([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
 template registered under either name, the explicit `<name>_metered` and `<name>_plain` names, and every call of an
 invocation with `--no-chat` launch as described above. Agent turns, `:fork-session` and `:continue-session` calls
-and phased calls never open their input. `--chat` is accepted and is the default; an experiment launcher passes
-`--no-chat`.
+and phased calls never open their input. Open input needs no flag; `--chat` given explicitly keeps it and also
+selects interactive task turns ([Interactive task turns](#interactive-task-turns-run---chat)); an experiment
+launcher passes `--no-chat`.
 
 - Command: the built-in's metered command (a two-turn task launch: its fresh-session command) with its CLI's
   input flags (`_TRANSPORTS`; `registry.open_input_argv`; `ProviderRegistry.plain_call(name, open_input=True)`):
@@ -1531,8 +1535,11 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   prints no session id, names another session on a resume, or exits 0 with its stream ending in an
   error (`is_error`, a failed turn, an agy status other than `SUCCESS`) fails the attempt
   (`provider_exit_nonzero` or `provider_timeout`) and no later launch is made.
-- **Open input (the default; not under `--no-chat`).** Launch 1 of a call bound to `claude_unrestricted_workspace` or `agy` is an
-  [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
+- **Interactive (`--chat` given).** A call bound to `claude_unrestricted_workspace` runs its task turn in Claude's
+  own terminal in place of launch 1 when it can
+  ([Interactive task turns](#interactive-task-turns-run---chat)).
+- **Open input (the default; not under `--no-chat`).** Otherwise launch 1 of a call bound to
+  `claude_unrestricted_workspace` or `agy` is an [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
   first input line, and the attempt has `messages/`. `messages/closed` is created when launch 1 ends,
   before launch 2, so an operator message reaches the task turn only and one sent later is refused
   `input_closed`. Launch 2 resumes the session id launch 1 printed (for `agy`, its `conversation_id`).
@@ -1579,3 +1586,77 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   one session. Not run against the real CLIs: a correction launch, a kill between launches, a
   parallel map, the `_metered` and built-in `codex` templates, and agent turns on the two
   unrestricted Codex templates.
+
+## Interactive task turns (`run --chat`)
+
+Under `run --chat` or `resume --chat`, a `:delivery :two-turn` call bound to `claude_unrestricted_workspace` runs
+its task turn in Claude Code's own terminal (its TUI), which a person can attach to, watch and type into
+([design](../docs/design/provider_interactive_calls.md) N1 to N12). The contract and correction launches stay
+two-turn's headless resumes of the same session. The program, its digests, the step's input digest, the effect, the
+memo and the committed value are those of the same call run without the flag; only the transport of the task turn
+differs. No call keyword or binding selects it, and the default of `run` and `resume` does not: the flag must be
+given ([CLI](cli.md)); without it the call keeps its headless open-input task launch.
+
+- **Which calls.** A call bound to a built-in with a row in `INTERACTIVE_LAUNCH`
+  (`orchestrator/providers/registry.py`; today only `claude_unrestricted_workspace`). A template a workflow
+  registers under that name, the `_metered` and `_plain` names, a plain (one-turn) call, an agent turn, a phased
+  call and a call of any other CLI never run interactive; a two-turn `agy` call keeps its open-input task launch.
+- **One line per call.** Under `--chat` (given) each two-turn call prints, as it starts, one console line (its standard
+  error, labelled inside a parallel map, not under `--quiet`): `two-turn task turn: <how> [<code>] <sentence>`,
+  `<how>` being `interactive`, `open input` or `headless`. The interactive line ends with the command that attaches
+  to type. A call runs its task launch as two-turn does, with open input where the template opens it
+  ([Open-input calls](#open-input-calls-run---chat)), for these reasons:
+  - `interactive_unsupported_template`: no interactive row;
+  - `interactive_capped_run`: the run has `--max-cost-usd`;
+  - `interactive_task_leading_dash`: `T1` begins with `-`;
+  - `interactive_tmux_unavailable`: `tmux` is not on `PATH`, or its private server's reservation or adapter cannot
+    be set up (nothing has launched yet);
+  - `interactive_task_too_long`: the pane command would be 16,000 bytes or more;
+  - `interactive_task_not_taken`: the client wrote no transcript within 60 seconds (a dialog at start, such as
+    Claude's folder-trust question in a git repository it has never opened), or exited before writing one. This
+    call has printed its interactive line already, so it prints a second line with the fallback and this reason.
+- **The task turn.** The runtime pins a new session id, creates `interactive.json` exclusively
+  ([state](state.md#attempt-directories)), and starts
+  `claude --model M --effort E --permission-mode bypassPermissions --session-id ID T1` in a new tmux server on a
+  private socket (`/tmp/orc-peer-<token>/tmux.sock`, window `provider-interactive`). The client's environment is
+  the one its headless launch would get (the result locator, the site key, the workspace root), without the
+  template's `env_unset` names and without the exact names a surrounding Claude Code session sets (`SESSION_UNSET`
+  but the locator). `activity.txt` gets the watch and type commands.
+- **The end rule.** Every 0.5 seconds the runtime reads the session's transcript
+  (`<config home>/projects/<dir>/<ID>.jsonl`, the home from the client's own `CLAUDE_CONFIG_DIR`, else `.claude` of
+  its `HOME`; the first branch is covered by stand-ins only) and
+  Claude's process registry (`<config home>/sessions/<pid>.json` of a pid in the client's process group). The task
+  turn has ended when an end marker (`system`/`turn_duration` or an interrupt marker) follows the task's prompt row,
+  the registry names the pinned session and has read `idle` for 3 seconds in a row, and no read-write tmux client is
+  attached. The registry reads `busy` while a background agent runs and `shell` while a background shell command
+  runs, so such work holds the turn open (*Live*, L1). A read-write client holds the turn while it is attached; the
+  runtime shows it a notice and writes one line to `activity.txt` when a hold starts and one when it ends. The
+  3 seconds are counted from the end of the last hold, never across one.
+- **Ending the client.** The runtime closes the pane (`kill-pane`), gives the client's process group 5 seconds to
+  empty, then ends whatever is left and the server, with proof of absence (design N7). A cleanup it cannot prove
+  fails the attempt `interactive_cleanup_incomplete`. It then writes `session.jsonl` and `interactive-turn.json`
+  ([state](state.md#attempt-directories)) and runs the contract launch, resuming the pinned id, under what
+  remains of the call's one deadline.
+- **Failures.** `provider_timeout` when the call's deadline passes during the turn (a hold included);
+  `interactive_client_exited` when the client exits after taking the task and before the rule held (quitting
+  it, for one); `interactive_session_switched` when the registry names another session (`/clear`, `/resume`) and
+  no read-write client holds it (the old session is not resumed); `interactive_store_unreadable` when the transcript
+  cannot be read. A run's signal ends the turn as for a headless call (see [CLI](cli.md)).
+- **Typing.** A line a person submits during the task turn reaches the session as in any Claude session: it
+  joins the running turn or starts a further one, and the contract waits for it. The result is still the typed
+  result validated against the contract, so a steered result commits as any other. Text left unsubmitted is lost
+  when the client ends, and nobody can type into the contract turn. `orchestrator message` refuses such a call
+  `no_open_input`.
+- **Usage.** The task turn has no stream, so `usage.json` is two-turn's merge of the contract launches, marked
+  `complete: false` with `reason: interactive_task_turn`; `report` prints the step's tokens as a lower bound and
+  its cost as unknown, and a later `--max-cost-usd` of the run refuses `spend_cap_unmetered` (cause
+  `attempt_unmetered`). An attempt whose task turn failed or was interrupted has no contract launch: its
+  `usage.json` is `{"status": "unknown", "reason": "interactive_task_turn"}`, `report` shows its cost as unknown, and
+  a later `--max-cost-usd` of the run, or a capped `resume`, refuses `spend_cap_unmetered` likewise. A call that
+  dispatched nothing (its interactive launch could not be prepared, or it fell back before its client started)
+  keeps the usage of an attempt that dispatched nothing. Live (L1), the contract launch's reported totals were at
+  least the transcript's sum for both turns; no exact reconciliation is made.
+- **Verified** against the real `claude` 2.1.333 on 2026-11-30 (design *Live*: L0, the registry probe and L1's two
+  runs, on commit `ea8b87226`). The end path's later changes (the live-call registration, the turn's records, where the hang-up and the console line sit, the reservation's removal) have run against stand-ins only. Covered by stand-ins only: the fallbacks other than a direct start, a timeout, a signal,
+  `resume` beside a surviving client, the switched session, a peer message, the record's counts, and a config home
+  taken from `CLAUDE_CONFIG_DIR` (L1 used `HOME`'s `.claude`).

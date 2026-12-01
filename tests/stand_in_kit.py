@@ -38,6 +38,11 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   prompt (`agy`'s `-p` value, else stdin) in the session it resumes (`--resume`, `--conversation`), and writes
   `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
+`claude --session-id ID` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
+that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or with `--resume ID`
+in `ok` or after the call's TUI ran (`kit/tui-<name>`), runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
+`kit/argvs-<name>.jsonl`.
+
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
 `Kit.wait_started(name)` proves the call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
@@ -59,6 +64,7 @@ from pathlib import Path
 from tests.agent_session_shims import closed_path
 
 REPO = Path(__file__).parents[1]
+TUI = REPO / "tests/fixtures/providers/fake_interactive_claude.py"
 CLIS = ("claude", "codex", "agy")
 TEMPLATES = {"claude": "claude_unrestricted_workspace", "codex": "codex_unrestricted_workspace", "agy": "agy"}
 
@@ -201,12 +207,24 @@ name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
+with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
+    argvs.write(json.dumps(sys.argv[1:]) + "\n")
+TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
+             "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn", "garbled", "slow_busy",
+             "exit_after_prompt", "pre_row", "short_idle"}
+tui_ran = (kit / f"tui-{name}").exists()       # the call's task turn ran in the TUI: its resumed launch converses
+if "-p" in sys.argv[1:] and (mode in TUI_MODES or ((mode == "ok" or tui_ran) and "--resume" in sys.argv)):
+    mode = "converse"       # a headless launch of a TUI call, or a resumed one: an answered stream
 release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
 def wait_release(limit, path=release):
     deadline = time.monotonic() + limit
     while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
 ''' + CONVERSE + r'''
+if Path(sys.argv[0]).name == "claude" and "--session-id" in sys.argv and "-p" not in sys.argv:  # the TUI, any mode
+    (kit / f"tui-{name}").write_text(str(os.getpid()))
+    os.environ.update(STAND_IN_NAME=name, STAND_IN_MODE=mode)
+    os.execv(sys.executable, [sys.executable, TUI, *sys.argv[1:]])
 if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):
     converse()
 sys.stdin.read()
@@ -297,7 +315,7 @@ def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False
     for directory in (kit.bin, kit.control, kit.ws / "reviews"):
         directory.mkdir(parents=True, exist_ok=True)
     for cli in CLIS:
-        (kit.bin / cli).write_text(f"#!{sys.executable}\n" + STAND_IN, encoding="utf-8")
+        (kit.bin / cli).write_text(f"#!{sys.executable}\nTUI = {str(TUI)!r}\n" + STAND_IN, encoding="utf-8")
         (kit.bin / cli).chmod(0o700)
     items = [{"dir": f"reviews/item{index}", "cli": cli} for index, cli in enumerate(clis)]
     for item in items:

@@ -20,6 +20,7 @@ from .types import (
     CALL_POLICY_OPTION_ORDER,
     InputMode,
     INTERACTIVE_TERMINAL_TURN_QUEUE_SCHEMA_VERSION,
+    InteractiveSessionSupport,
     OmpTransportExpectation,
     OpenInput,
     OpenInputRefused,
@@ -29,6 +30,7 @@ from .types import (
     ProviderSessionMetadataMode,
     ProviderSessionMode,
     ProviderSessionRequest,
+    ProviderTemplate,
     canonical_workflow_call_policy,
     escape_provider_command_token,
     extract_provider_command_placeholders,
@@ -37,8 +39,8 @@ from .types import (
     validate_turn_boundary_resume_capability,
 )
 from .interactive_terminal import InteractiveMemberInvocation
-from .registry import (ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv, fork_store,
-                       open_input_argv)
+from .registry import (CLAUDE_SESSION_NAMES, ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv,
+                       fork_store, open_input_argv)
 from .control import ProviderExecutionControl, live_invocation
 from .observation import (
     ProviderObservationHandle,
@@ -1198,11 +1200,15 @@ class ProviderExecutor:
         secrets: Optional[List[str]] = None,
         timeout_sec: Optional[int] = None,
         provider_call_policy: Optional[Mapping[str, object]] = None,
+        session_id: Optional[str] = None,
     ) -> Tuple[
         Optional[InteractiveMemberInvocation],
         Optional[Dict[str, Any]],
     ]:
-        """Resolve one declared queued-interactive provider invocation."""
+        """Resolve one interactive provider invocation: the declared queued-interactive capability (phased
+        delivery), or with `session_id` the built-in's interactive launch row pinned to that session, with no turn
+        queue (an interactive task turn, design provider_interactive_calls N3). Either way the client's environment
+        drops the template's `env_unset` and the names a surrounding Claude Code session sets (N11)."""
 
         provider = self.registry.get(provider_name)
         if provider is None:
@@ -1211,32 +1217,9 @@ class ProviderExecutor:
                 "message": f"Provider '{provider_name}' not found",
                 "context": {"provider": provider_name},
             }
-        support = provider.interactive_session_support
-        if (
-            support is None
-            or support.schema_version
-            != INTERACTIVE_TERMINAL_TURN_QUEUE_SCHEMA_VERSION
-        ):
-            return None, {
-                "type": "interactive_session_capability_invalid",
-                "message": (
-                    "Provider does not declare the required queued "
-                    "interactive-session capability"
-                ),
-                "context": {"provider": provider_name},
-            }
-        capability_errors = (
-            validate_interactive_session_support_capability(support)
-        )
-        if capability_errors:
-            return None, {
-                "type": "interactive_session_capability_invalid",
-                "message": "Provider interactive-session capability is invalid",
-                "context": {
-                    "provider": provider_name,
-                    "errors": list(capability_errors),
-                },
-            }
+        command_template, support, command_error = self._interactive_command(provider, provider_name, session_id)
+        if command_error is not None:
+            return None, command_error
 
         translated_policy: Dict[str, str] = {}
         policy_fragments: Dict[str, Tuple[str, ...]] = {}
@@ -1288,7 +1271,6 @@ class ProviderExecutor:
                 "context": {"errors": param_errors},
             }
 
-        command_template = list(support.command)
         for canonical_option in CALL_POLICY_OPTION_ORDER:
             fragment = policy_fragments.get(canonical_option)
             if fragment is not None:
@@ -1299,6 +1281,7 @@ class ProviderExecutor:
             params=substituted_params,
             context=context,
             prompt=prompt_content,
+            session_id=session_id,
         )
         if invalid_prompt:
             return None, {
@@ -1327,6 +1310,7 @@ class ProviderExecutor:
             params=substituted_params,
             context=context,
             prompt="${PROMPT}",
+            session_id=session_id,
         )
         if pre_prompt_invalid_prompt or pre_prompt_missing_placeholders:
             return None, {
@@ -1390,7 +1374,7 @@ class ProviderExecutor:
                 attempt_ordinal=attempt_ordinal,
                 resolved_command=tuple(command),
                 cwd=cwd,
-                env=secrets_context.child_env,
+                env=self._interactive_env(provider, secrets_context.child_env),
                 support=support,
                 pre_prompt_command=tuple(pre_prompt_command),
                 prepared_provider_policy=prepared_provider_policy,
@@ -1402,6 +1386,57 @@ class ProviderExecutor:
                 "context": {"provider": provider_name},
             }
         return invocation, None
+
+    def _interactive_command(
+        self,
+        provider: ProviderTemplate,
+        provider_name: str,
+        session_id: Optional[str],
+    ) -> Tuple[Optional[List[str]], Optional[InteractiveSessionSupport], Optional[Dict[str, Any]]]:
+        """(command template, turn queue, error): with `session_id` the built-in's interactive launch row and no
+        turn queue; otherwise the declared queued-interactive capability."""
+        if session_id is not None:
+            row = self.registry.interactive_call(provider_name)
+            if row is None:
+                return None, None, {
+                    "type": "interactive_unsupported_template",
+                    "message": "Provider has no interactive launch row",
+                    "context": {"provider": provider_name},
+                }
+            return list(row), None, None
+        support = provider.interactive_session_support
+        if (
+            support is None
+            or support.schema_version
+            != INTERACTIVE_TERMINAL_TURN_QUEUE_SCHEMA_VERSION
+        ):
+            return None, None, {
+                "type": "interactive_session_capability_invalid",
+                "message": (
+                    "Provider does not declare the required queued "
+                    "interactive-session capability"
+                ),
+                "context": {"provider": provider_name},
+            }
+        capability_errors = (
+            validate_interactive_session_support_capability(support)
+        )
+        if capability_errors:
+            return None, None, {
+                "type": "interactive_session_capability_invalid",
+                "message": "Provider interactive-session capability is invalid",
+                "context": {
+                    "provider": provider_name,
+                    "errors": list(capability_errors),
+                },
+            }
+        return list(support.command), support, None
+
+    @staticmethod
+    def _interactive_env(provider: ProviderTemplate, child_env: Mapping[str, str]) -> Dict[str, str]:
+        """`child_env` without the template's `env_unset` and the names of a surrounding Claude Code session."""
+        dropped = {*provider.env_unset, *CLAUDE_SESSION_NAMES}
+        return {name: value for name, value in child_env.items() if name not in dropped}
 
     @staticmethod
     def _unsupported_call_policy_error(

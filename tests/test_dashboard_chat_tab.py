@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -27,6 +30,7 @@ from tests.test_dashboard_server import _failing_run
 from tests.test_workflow_evaluated_invalidate import _tree_bytes
 from tests.test_workflow_evaluated_agent_turns import fixture as agent_fixture
 from tests.test_workflow_evaluated_dashboard_previews import _agent_turn_run
+from tests.test_workflow_evaluated_interactive_turn import homes  # noqa: F401
 from tests.workflow_evaluated_phased_helpers import (public_case, public_cli, public_events, public_phased_cleanup,  # noqa: F401
                                                      public_run_root)
 
@@ -342,11 +346,14 @@ SOURCE_ID = "11111111-1111-4111-8111-111111111111"
 
 
 def _live_reason(tmp_path, name: str, *, item: str = CLAUDE_ITEM, operand: str = "", bind=None, mode: str = "block",
-                 **kit_options) -> list[str]:
+                 task: str | None = None, **kit_options) -> list[str]:
     """The Chat tab's reasons for the live call `name` of a `--chat` run of the kit, the call `item` given
     `operand` and the externs rebound by `bind`; `name` waits in `mode` (`converse_block` for a call that opens its
-    input)."""
+    input). `task` replaces the input every call's prompt carries."""
     kit = build_kit(tmp_path, **kit_options)
+    if task is not None:
+        inputs = json.loads((kit.ws / "inputs.json").read_text())
+        (kit.ws / "inputs.json").write_text(json.dumps({**inputs, "task": task}))
     source = (kit.ws / "main.orc").read_text()
     (kit.ws / "main.orc").write_text(source.replace(item, f"{item} {operand}"))
     providers = json.loads((kit.ws / "providers.json").read_text())
@@ -373,10 +380,12 @@ def test_reason_of_an_explicit_metered_or_plain_agy_name_is_prompt_in_argv(tmp_p
     assert _live_reason(tmp_path, "item2", **{binding: True}) == ["prompt_in_argv"]
 
 
-@pytest.mark.parametrize(("name", "item"), [("item0", CLAUDE_ITEM), ("item2", AGY_ITEM)])
-def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tmp_path, name, item):
-    """Ruling F: the task turn of a two-turn call accepts messages."""
-    assert _live_reason(tmp_path, name, item=item, operand=":delivery :two-turn", mode="converse_block") == []
+@pytest.mark.parametrize(("name", "item", "task"), [("item0", CLAUDE_ITEM, "x" * 17_000), ("item2", AGY_ITEM, None)])
+def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tmp_path, name, item, task):
+    """Ruling F: the task turn of a two-turn call accepts messages. A Claude call runs that task turn interactive
+    when it can (interactive provider calls design N1); with a task too long for tmux it falls back to open input."""
+    assert _live_reason(tmp_path, name, item=item, operand=":delivery :two-turn", mode="converse_block",
+                        task=task) == []
 
 
 def test_reason_of_a_two_turn_codex_call_is_no_open_input(tmp_path):
@@ -554,3 +563,147 @@ def test_message_a_run_page_whose_messages_directory_is_unreadable_still_renders
     finally:
         (directory / "messages").chmod(0o700)
     assert messages(pages[-1]) == []
+
+
+# --- interactive: the live row of a two-turn call whose task turn runs in its CLI's terminal (design N10) ---------
+
+
+@pytest.fixture
+def interactive_live(tmp_path, homes):
+    """A `--chat` run whose one map item, a two-turn Claude call, has its task turn blocked in the stand-in TUI."""
+    from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers, _interactive, _wait
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is unavailable")
+    kit = build_kit(tmp_path, ("claude",))
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="claude"),
+                                                    CALL.format(cli="claude") + " :delivery :two-turn"))
+    kit.plan({"item0": "block", "serial": "converse"})
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        _wait(lambda: _interactive(kit) is not None
+              and any(homes.glob(f"projects/*/{_interactive(kit)['session_id']}.jsonl")))
+        (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+        yield kit, run_root, _interactive(kit), process
+    finally:
+        kit.release("item0")
+        process.communicate(timeout=120)
+        _end_servers(kit)
+        kill_call_processes(kit)
+
+
+def _state(page: str) -> list[str]:
+    return re.findall(r'data-state="([^"]*)"', page)
+
+
+def test_interactive_live_row_has_its_reason_then_the_watch_and_type_lines(interactive_live):
+    kit, run_root, record, _process = interactive_live
+    socket, target = f"/tmp/{record['reservation']['namespace']}/tmux.sock", \
+        f"{record['reservation']['namespace']}:provider-interactive"
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert chat(page)["reasons"] == ["interactive"]
+    assert chat(page)["commands"][-2:] == [["tmux", "-S", socket, "attach", "-r", "-t", target],
+                                           ["tmux", "-S", socket, "attach", "-t", target]]
+    assert _state(page) == ["running"]
+
+
+def test_interactive_row_held_by_a_read_write_client_until_it_detaches(interactive_live):
+    from tests.test_workflow_evaluated_interactive_turn import _attach, _tmux, _wait
+    kit, run_root, record, _process = interactive_live
+    client, primary = _attach(record, read_only=False)
+    try:
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
+        _wait(lambda: _state(_tab(kit.ws, run_root, _names(run_root)["item0"])) == ["held"])
+        client.terminate()
+        client.wait(timeout=10)
+        _wait(lambda: _state(_tab(kit.ws, run_root, _names(run_root)["item0"])) == ["running"])
+    finally:
+        client.kill()
+        client.wait(timeout=10)
+        os.close(primary)
+
+
+def test_interactive_state_is_absent_from_the_state_line_of_another_row(live):
+    kit, run_root = live
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert '<p class="state" data-reason="run_without_chat">' in page
+
+
+def test_interactive_row_after_its_terminal_ended_shows_no_attach_line(interactive_live):
+    from orchestrator.dashboard.commands import interactive_state
+    kit, run_root, record, process = interactive_live
+    subprocess.run(["tmux", "-S", f"/tmp/{record['reservation']['namespace']}/tmux.sock", "kill-server"],
+                   capture_output=True, timeout=10)
+    process.communicate(timeout=120)            # the client went with its terminal: the call fails
+    payload = load_evaluated_view(run_root)["steps"][_names(run_root)["item0"]]
+    reason, commands = chat_state(kit.ws, run_root, payload, live=True)
+
+    assert (reason, [command.argv[0] for command in commands if command.argv[0] == "tmux"]) == ("interactive", [])
+    assert interactive_state(kit.ws, run_root, payload) == "ended"
+
+
+def test_interactive_row_with_a_forged_reservation_shows_no_attach_line(interactive_live):
+    kit, run_root, record, _process = interactive_live
+    (path,) = run_root.glob("effects/**/interactive.json")
+    path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": "0" * 32}}))
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert chat(page)["reasons"] == ["interactive"]
+    assert not any(command[0] == "tmux" for command in chat(page)["commands"])
+
+
+def test_interactive_row_refuses_orchestrator_message_no_open_input(interactive_live):
+    kit, run_root, _record, _process = interactive_live
+    done = subprocess.run([sys.executable, "-m", "orchestrator", "message", run_root.name, "--step",
+                           _names(run_root)["item0"], "hello"], cwd=kit.ws, capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "PYTHONPATH": str(REPO)})
+
+    assert (done.returncode != 0, "no_open_input" in done.stderr) == (True, True), done.stderr
+
+
+def test_interactive_row_in_flight_in_report_prints_the_type_line(interactive_live):
+    kit, run_root, record, _process = interactive_live
+    done = subprocess.run([sys.executable, "-m", "orchestrator", "report", "--run-id", run_root.name], cwd=kit.ws,
+                          capture_output=True, text=True, timeout=60, env={**os.environ, "PYTHONPATH": str(REPO)})
+    socket = f"/tmp/{record['reservation']['namespace']}/tmux.sock"
+    flight = done.stdout.split("## In Flight", 1)[1].split("\n\n", 1)[0]
+
+    assert f"tmux -S {socket} attach -t {record['reservation']['namespace']}:provider-interactive" in flight
+
+
+
+def _state_text(page: str) -> str:
+    return re.search(r'<p class="state"[^>]*>(.*?)</p>', page, re.S)[1]
+
+
+@pytest.mark.parametrize("reservation", ["removed", "kept"])
+def test_interactive_row_whose_turn_ended_says_so_without_promising_a_command(interactive_live, reservation):
+    """`removed`: a clean hang-up removes the reservation's directory, so the record names none; `kept`: a cleanup
+    that could not prove the terminal gone leaves it."""
+    kit, run_root, record, _process = interactive_live
+    identity = _names(run_root)["item0"]
+    running = _state_text(_tab(kit.ws, run_root, identity))
+    (path,) = run_root.glob("effects/**/interactive.json")
+    if reservation == "removed":
+        token = uuid.uuid4().hex
+        path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": token,
+                                                              "namespace": f"orc-peer-{token}"}}))
+    (path.parent / "interactive-turn.json").write_text("{}")       # the reader's sign that the turn has ended
+    page = _tab(kit.ws, run_root, identity)
+    path.write_text(json.dumps(record))         # the fixture ends the server its record names
+
+    assert (_state(page), _state_text(page) != running) == (["ended"], True)
+    assert not any(command[0] == "tmux" for command in chat(page)["commands"])
+
+
+def test_interactive_row_with_an_untrusted_record_says_so_without_promising_a_command(interactive_live):
+    kit, run_root, record, _process = interactive_live
+    identity = _names(run_root)["item0"]
+    running = _state_text(_tab(kit.ws, run_root, identity))
+    (path,) = run_root.glob("effects/**/interactive.json")
+    path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": "0" * 32}}))
+    page = _tab(kit.ws, run_root, identity)
+
+    assert (chat(page)["reasons"], _state(page), _state_text(page) != running) == (["interactive"], [], True)

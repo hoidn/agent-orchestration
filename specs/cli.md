@@ -409,9 +409,9 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--no-chat]
+  [--max-cost-usd USD] [--chat | --no-chat]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD]
-  [--no-chat]
+  [--chat | --no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
 orchestrator report [--run-id RUN_ID] [--runs-root DIR] [--format md|json] [--output PATH]
   [--price-table PATH]
@@ -512,11 +512,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   with its standard input kept open as a stream of messages, the prompt as the first input line, and close the
   input when the call's turn (`agy`: its last turn, one per line written) ends
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
-  ([state](state.md#attempt-directories)). Every other call launches with its input closed. `--no-chat` launches
-  every call with its input closed; an experiment launcher passes it so that its command lines launch what was
-  calibrated. `--chat` is accepted and is the default. The choice belongs to the
-  invocation: it is not stored, changes no digest and no committed value, and a run started under `--no-chat` can be
-  resumed without it, and the reverse. `orchestrator message` sends such a call a message while it runs
+  ([state](state.md#attempt-directories)). Every other call launches with its input closed. The three states, the
+  same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
+  every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
+  launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
+  (bound to `claude_unrestricted_workspace`, the task turn runs in Claude's own terminal in a private tmux server,
+  which the line's command attaches to; [providers](providers.md#interactive-task-turns-run---chat)), else
+  `open input` (the template opens its input) or `headless`, each with the reason the call is not interactive; a
+  call that started interactive and whose client did not take the task prints a second line for its fallback.
+  Without `--chat` no such line is printed. `--no-chat` launches every call with its input closed and never
+  interactive; an experiment launcher passes it so that its command lines launch what was calibrated. The choice
+  belongs to the invocation: it is not stored, changes no digest and no committed value, and a run started under
+  one of the three can be resumed under another. `orchestrator message` sends such a call a message while it runs
   (above).
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
@@ -748,8 +755,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   previews a row as the `repr` of its committed value from the view; the view
   reads nothing under `effects/`, and `report` additionally reads only
   `attempt-<n>/usage.json` of provider-class steps, or of the attempts a row's
-  `metered_attempts` lists, and whether the attempt of a row in flight has an
-  `activity.txt`, never a recipe, prompt, stdout or result file. Each row in
+  `metered_attempts` lists, whether the attempt of a row in flight has an
+  `activity.txt`, and, beyond those, only an attempt's `interactive-turn.json`
+  (the typed count of an interactive task turn, and whether that turn has
+  ended) and, for a row in flight, its `interactive.json` (the terminal line),
+  never a recipe, prompt, stdout, result or `activity.txt` content. The
+  held or running state of an interactive row is the dashboard's only. Each row in
   flight names its readable stream as the snapshot's `stream`: the absolute
   path of its attempt's `activity.txt` when there is one, else of its
   `stdout.txt` (a plain-text call or a command), to follow with `tail -f`.
@@ -818,7 +829,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   input was not the default; its sentence says to stop the run and `resume` it,
   which opens the input of the calls still to run) and
   `input_closed` (its `messages/closed` exists; a two-turn call's from its
-  contract launch on). A workflow template registered under a built-in's
+  contract launch on). Before those, a live row whose attempt has an
+  `interactive.json` and no `messages/` has `interactive` (its task turn runs
+  in its CLI's terminal; `orchestrator message` refuses it `no_open_input`),
+  and its state line carries `data-state`: `running`, `held` (the last hold
+  notice the runtime wrote in its `activity.txt` starts a hold) or `ended`
+  (its `interactive-turn.json` exists), read from those files. A workflow template registered under a built-in's
   name is judged as the built-in, since the row names only the binding. A live
   call that accepts messages has none. After the stream, the tab lists the
   operator messages of each of the row's attempts that has message files,
@@ -831,7 +847,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (with `--state-dir` when the runs root is not the default); for a live phased row,
   `tmux -S /tmp/<namespace>/tmux.sock attach -r -t <namespace>:provider-interactive`,
   built only from a reservation in its `phased-attempt.json` that
-  `InteractiveTerminalReservation.from_dict` accepts; for an ended plain
+  `InteractiveTerminalReservation.from_dict` accepts and whose namespace directory is
+  this user's private directory with the recorded device and inode; for a live
+  `interactive` row whose state is not `ended`, the same read-only line, then
+  the line without `-r` that attaches to type, both built the same way from its
+  `interactive.json`; for an ended plain
   provider call on a Claude, Codex or `agy` template,
   `cd <launch directory> && claude --resume <id> --fork-session`,
   `codex fork <id>` or `agy --conversation <id>` (with a note that `agy`
@@ -1061,10 +1081,15 @@ the run ends its calls or exits changes neither the status nor the single
 ended first (see [providers](providers.md), Timeouts, and
 [Step IO](io.md#evaluated-command-and-provider-io-target-235)), the interrupted
 attempts stay pending and no terminal is recorded, so `resume` starts their next
-attempt. A third signal kills every running provider call's and command's
-process group and exits immediately with the first signal's status, without
+attempt. A call whose task turn runs in its CLI's terminal
+([providers](providers.md#interactive-task-turns-run---chat)) is ended the same
+way: its client is hung up and its tmux server ended. A third signal kills every
+running provider call's and command's process group, and an interactive call's
+tmux server, and exits immediately with the first signal's status, without
 other cleanup or `resume` line; a run-reference child still running may then be
-left behind.
+left behind. A run killed by SIGKILL leaves an interactive call's client and
+its server running: `resume` and `invalidate` then refuse
+`resume_attempt_process_alive` with its commands (below).
 Only `run`, `resume` and the routes that evaluate a run (`py`, the REPL's
 `:run`) handle these signals, and only while the run is evaluating; the other
 commands keep their own handling (Python's default unless the command handles
@@ -1104,7 +1129,7 @@ the `resume` command.
 | `evaluated_execution_unavailable` | the reason in one sentence | a fresh `run` |
 | `lexical_restore_pending_effect_unsafe` | the step that must not repeat, and that a new run performs it again, so whether the interrupted attempt took effect should be checked first; for a committed step that a plan would cancel: the step, and `invalidate RUN_ID 'IDENTITY'` as the explicit way to let it run again | a fresh `run` |
 | `resume_request_missing` | that the run has no rebuild recipe | none |
-| `resume_attempt_process_alive` | each unfinished attempt with the process ids still running under it; or that this platform cannot show which processes are running | `kill PIDS` (every pid named), then `resume`, which starts the next attempt, or after `invalidate` the same `invalidate` command; where the platform cannot show the processes, a fresh `run` |
+| `resume_attempt_process_alive` | each unfinished attempt with the process ids still running under it; for an attempt whose interactive task turn's client survives ([providers](providers.md#interactive-task-turns-run---chat)), the command that attaches to type into it; or that this platform cannot show which processes are running | for such an attempt `tmux -S <socket> kill-server` first, then `kill PIDS` (every pid named), then `resume`, which starts the next attempt, or after `invalidate` the same `invalidate` command; where the platform cannot show the processes, a fresh `run`. The tmux commands are built only from an `interactive.json` whose reservation the dashboard's check accepts |
 | `spend_cap_reached` | the spent and cap amounts (USD), and that no provider call started | `resume` with `--max-cost-usd` at twice the larger of the two; `resume` without a cap when both are 0 |
 | `spend_cap_unmetered` | why the next call cannot be metered (its template, phased step, unpriced model or run reference), or how many earlier provider attempts were cut off or have no complete priced usage (the first by attempt directory); then `cause <code>` and its fix: `template_unmetered` (bind the built-in name and start a new run with the cap), `model_unpriced` (an alias or missing model: set the step's `:model` to a model id the price table prices and start a new run with the cap), `step_uncapped` (a run reference or phased provider step cannot run under a cap), `attempt_unmetered` (an earlier attempt was cut off or has no complete priced usage) | `resume` without a cap |
 | `provider_timeout_nonpositive` | the refused step and that it launched nothing; when the value depends on earlier steps' results, a supposition, not a statement: if it comes from the result of one of them (at most three named in journal order, else the first and "or a later step"; when the journal cannot be read, that their order is not known), correct what that step reads, then invalidate it and resume, since a value's dependencies also hold steps sequenced before it, such as a serial map's earlier items; then, and alone when it has no such dependency, that a value reaching the step through an input, its `:default` included, continues in a new run with it corrected, and one written at or before the step in the source and not an input's default after editing it, through the plan `resume` then prints (no plain `resume` alone is offered: it would reach the same value) | for a supposed result: `invalidate RUN_ID 'IDENTITY'` for each step named, then `resume`; a fresh `run` repeating the recorded inputs, to correct before running; none for the edit, whose `resume` prints `resume --accept-changes=TOKEN` |

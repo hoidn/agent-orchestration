@@ -200,9 +200,13 @@ TWO_TURN_IDS = {"claude": ("--resume", "00000000-0000-4000-8000-00000000c0de"),
                 "agy": ("--conversation", "stand-in-conversation-c0de")}
 
 
-def _two_turn_kit(tmp_path, cli: str):
-    """The kit with one map item, `cli`, delivered in two turns; its stand-in converses."""
+def _two_turn_kit(tmp_path, cli: str, task: str | None = None):
+    """The kit with one map item, `cli`, delivered in two turns; its stand-in converses. `task` replaces the input
+    every call's prompt carries."""
     kit = build_kit(tmp_path, (cli,))
+    if task is not None:
+        inputs = json.loads((kit.ws / "inputs.json").read_text())
+        (kit.ws / "inputs.json").write_text(json.dumps({**inputs, "task": task}))
     call = f"(provider-result providers.{cli} :prompt prompts.item :inputs (task r.dir)"
     (kit.ws / "main.orc").write_text((kit.ws / "main.orc").read_text().replace(call, f"{call} :delivery :two-turn"))
     kit.plan({"item0": "converse", "serial": "converse"})
@@ -211,7 +215,9 @@ def _two_turn_kit(tmp_path, cli: str):
 
 @pytest.mark.parametrize("cli", ["claude", "agy"])
 def test_chat_opens_the_task_launch_of_a_two_turn_call_and_the_contract_launch_resumes_its_session(tmp_path, cli):
-    kit = _two_turn_kit(tmp_path, cli)
+    """A Claude call runs its task turn interactive when it can (interactive provider calls design N1); a task too
+    long for tmux makes it fall back to this open-input task launch."""
+    kit = _two_turn_kit(tmp_path, cli, task="x" * 17_000 if cli == "claude" else None)
     try:
         _run(kit, *RUN, "--chat")
         contract = json.loads((kit.control / "argv-item0.json").read_text())

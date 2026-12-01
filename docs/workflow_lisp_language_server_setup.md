@@ -554,7 +554,7 @@ colour.
 
 #### What the server colours
 
-The legend is `tokenTypes = [macro, parameter, function, type, variable, namespace]`,
+The legend is `tokenTypes = [macro, parameter, function, type, variable, namespace, enumMember, property]`,
 `tokenModifiers = [declaration, definition, prompt, effect, readonly]`; it only
 grows, so the prompt tokens keep their numbers. `prompt` and `effect` are
 custom modifiers, which clients that do not know them ignore.
@@ -568,20 +568,27 @@ custom modifiers, which clients that do not know them ignore.
 | a parameter; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder | `parameter`; `variable`; with `declaration`, `definition` where bound, without at each use |
 | a provider extern (`providers.claude`) | `variable` with `readonly` |
 | the module path in `(import M …)`; a name in `:only (…)` or in `(export …)` | `namespace`; the token type of what it names, without modifiers |
+| a variant or enum member where declared, in a `match` pattern (`DONE` in `((DONE done) …)`), in `(variant U DONE …)`; a whole `Pace.FAST` | `enumMember`; with `declaration`, `definition` where declared |
+| a record field, a variant's field or a prompt slot where declared (`steps` in `(defrecord Plan (steps List[String]))`, `task` in `(:fills (task :text))`) | `property` with `declaration`, `definition` |
+| a `defmacro` name; the head of a macro call (`with-phase`, `twice` in `(twice x)`) | `macro` with `declaration`, `definition`; `macro` |
 | prompts | as in [Prompt highlighting](#prompt-highlighting) |
 
-A dotted `plan.steps` is one token and has its root's colour. Every token joins
-a compiler fact to an original identifier by exact span; nothing is matched by
-name, and when one fact source gives an identifier two answers it gets none.
-No token: anything inside a `defmacro` or a macro call (its head included),
+A dotted `plan.steps` is one token and has its root's colour; a field is
+coloured only where it is declared, not after a dot nor as a `record` keyword.
+Every token joins a compiler fact to an original identifier by exact span;
+nothing is matched by name, and when one fact source gives an identifier two
+answers it gets none. A macro call's head comes from the compiler's record of
+that expansion; a library macro that is a registered form
+(`review-revise-loop`) keeps the syntax file's `orcMacro` and gets no token.
+No token: anything else inside a `defmacro` or a macro call's arguments,
 a specialization's body (a generic body is coloured as written; a call in it
 has `effect` when some specialization of the called procedure in the program
 has effects, and is plain when the program specializes it nowhere), a
 `let-proc` local's name (its call is a call head, with the local's effects,
 joined to the local by the call's exact span; a call that joins to no typed
-procedure gets no token), field and slot names where declared, variant and
-enum members, and keywords. Binders and uses get one colour: `declaration` marks the binder
-for a theme that styles it.
+procedure gets no token), a macro named in `:only (…)`, and keywords. Binders
+and uses get one colour: `declaration` marks the binder for a theme that
+styles it.
 
 Tokens come from the current successful compile, like definition. Without one
 (unsaved edits, a compile still running, a syntax error, a file never
@@ -665,6 +672,28 @@ vim.api.nvim_set_hl(0, "@lsp.mod.declaration.orc", { underline = true })  -- eve
 The `namespace` default stays Neovim's `@module` (a theme picks its colour);
 in seoul256 that is next to the strings' colour, and the `Repeat` line above
 tells them apart. Module paths appear only in `defmodule` and `import` lines.
+
+Members, fields and macros take Neovim's defaults: `enumMember` links to
+`@constant` (`Constant`, the colour the syntax file already gives a name in
+capitals: `DONE` keeps it, and `Pace.FAST`, plain before a compile, gets it),
+`property` to `@property` (`Identifier`), and `macro` to the theme's macro
+colour. Prompts are `macro` too, so a macro call looks like a prompt unless
+the prompt group names its own colour. The syntax file links no `macro`
+group: Neovim applies a default link even over a group a configuration
+cleared with `{}`, so one would change a prompt style already set. To draw
+macro calls and `defmacro` names like the library macro `review-revise-loop`
+while prompts stay bold in the normal text colour, after the colour scheme:
+
+```lua
+vim.api.nvim_set_hl(0, "@lsp.type.macro.orc", { link = "orcMacro" })      -- macro calls, defmacro names
+vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.orc",                   -- prompts, drawn over it
+  { bold = true, fg = vim.api.nvim_get_hl(0, { name = "Normal" }).fg })
+vim.api.nvim_set_hl(0, "@lsp.type.property.orc", { link = "Type" })       -- fields and slots where declared
+vim.api.nvim_set_hl(0, "@lsp.type.enumMember.orc", { link = "Number" })   -- variants and enum members
+```
+
+A configuration that clears `@lsp.type.macro.orc` (`{}`) so that prompts take
+no colour from it leaves macro calls without a colour of their own.
 
 Known limit: Neovim draws a name's token over the syntax colour and keeps any
 attribute the token's group does not set. A parameter or local spelled like a
@@ -759,8 +788,8 @@ What the server does not do:
   of the open files hold ([Find references](#find-references)); there are no
   workspace symbols.
 - **Rename, format, offer code actions or signature help.**
-- **Colour members, fields, slots or macro heads** as names
-  ([What the server colours](#what-the-server-colours)).
+- **Colour the text passed to a macro call** as names: only the call's head
+  is coloured ([What the server colours](#what-the-server-colours)).
 - **Serve more than one workspace root, or a compile policy other than the
   production default** ([Workspace And Initialization](#workspace-and-initialization)).
 

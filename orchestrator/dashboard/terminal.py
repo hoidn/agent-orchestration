@@ -33,7 +33,7 @@ import orchestrator
 from orchestrator.dashboard.commands import CommandModel, chat_state
 from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.scanner import RunScanner
-from orchestrator.providers.registry import INTERACTIVE_CONTINUE
+from orchestrator.providers.registry import CLAUDE_SESSION_EXACT, CLAUDE_SESSION_NAMES, INTERACTIVE_CONTINUE
 from orchestrator.workflow.evaluated.views import IN_FLIGHT
 
 USER = "orc"
@@ -44,11 +44,8 @@ LOCATOR = "ORCHESTRATOR_OUTPUT_BUNDLE_PATH"
 # The variables of a Claude Code session the dashboard may have been started from (X9). `ttyd_env` drops every
 # variable these rules match; a session's command unsets the names listed, so they are gone also from a session
 # whose tmux server was started earlier with them in its environment.
-CLAUDE_SESSION_EXACT = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT")
 CLAUDE_SESSION_PREFIX = "CLAUDE_CODE_"
-SESSION_UNSET = (LOCATOR, *CLAUDE_SESSION_EXACT, "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
-                 "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET",
-                 "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID")
+SESSION_UNSET = (LOCATOR, *CLAUDE_SESSION_NAMES)
 REQUEST_VALUE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 DIGEST = re.compile(r"[0-9a-f]{32}")
 MEANING = {"claude": "a new fork of the call's conversation; the call's own conversation stays as it was",

@@ -257,13 +257,27 @@ What stays outside the file, and limits to know:
 - The provider binding. `providers.json` beside the source maps each
   `providers.<name>` to a provider template
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
-  without a flag ([CLI](../specs/cli.md)).
+  without a flag ([CLI](../specs/cli.md)). A call bound to
+  `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
+  two-turn call) can be messaged while it runs when the run is started with
+  `--chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
-  source: write a paragraph break as `\n`.
+  source: write a paragraph break as `\n`. Only `\\`, `\"`, `\n` and `\t` are
+  valid escapes; any other backslash (such as LaTeX `\kappa` or regex `\d`)
+  refuses with `frontend_parse_error` (`invalid string escape`) unless escaped
+  as `\\`.
+- `(defmodule name)` must match the file path under the source root (default:
+  the file's own directory, so `(defmodule panel)` lives at `panel.orc`;
+  nested module segments use `/`, as in `std/ask`), or `compile` refuses with
+  `module_path_mismatch`.
 - A prompt fill is a name or a field (`round`, `r.dir`), not an expression.
   Bind a computed value with `let*` first: `(next (+ s.round 1))`, then
   `:next next`.
 - A directory named by `:workspace` must exist before the run starts.
+- Only one admitted run executes in a physical workspace at a time
+  (`workspace_run_already_active`, [CLI, "Workspace execution ownership"](../specs/cli.md#workspace-execution-ownership)).
+  Changing `--state-dir` does not bypass this lock; concurrent runs require
+  separate workspaces (such as git worktrees or clones).
 
 Use the other forms when one of these holds:
 
@@ -403,8 +417,9 @@ any library helper.
 
 The surface also includes `agent`, which allocates a run-local
 `Agent`, and `provider-result` on an `Agent`, which takes one turn in that
-agent's native conversation. Both compile and run; acceptance comparison
-remains pending. See
+agent's native conversation. Both compile and run; the bounded four-turn
+comparison (PQ-1c) observed 1.4 to 1.7 times the plain-handoff cost, no
+invalidation across committed turns, and made no quality claim. See
 [Agent sessions](#agent-sessions-target-238).
 
 Native transportable results need no one-field record wrapper: use the actual
@@ -1574,11 +1589,16 @@ that custom macros are needed.
 
 ## 7. Modules, Imports, And Exports
 
-Use modules to make workflow libraries navigable.
+Use modules to make workflow libraries navigable. `(defmodule ...)` is a
+standalone top-level directive taking one symbolic module name before any
+`import`, `export`, or definition; nested module segments use `/` and must
+match `<source-root>/<module>.orc` (default source root: the file's directory)
+or `compile` refuses with `module_path_mismatch`.
 
 ```lisp
-(defmodule neurips.implementation
-  (import neurips.common :as common)
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule neurips/implementation)
+  (import neurips/common :as common)
   (export
     ImplementationInputs
     ImplementationProviders
@@ -1591,8 +1611,8 @@ Use modules to make workflow libraries navigable.
 Prefer explicit imports:
 
 ```lisp
-(import neurips.implementation :as impl)
-(import neurips.plan :as plan)
+(import neurips/implementation :as impl)
+(import neurips/plan :as plan)
 ```
 
 Then call workflows clearly:
@@ -2217,8 +2237,9 @@ It has been run with stand-in providers only.
   it or choose one with `if`: those are refused. Calling it through a second
   name bound to it is refused when the role binds a name or an expression, as
   one bound from inputs does; with only literals and extern names bound the
-  call builds. A role used inside a `let-proc` local is bound inside the
-  local. A workflow called with `call` binds its own roles.
+  call builds. A role bound with a provider extern can be called inside a
+  `let-proc` local; one bound from a `Provider` parameter cannot. A workflow
+  called with `call` binds its own roles.
 - **Your own wrapper** when `ask`'s four options do not fit, for example to
   keep the provider template's default model: a generic `defproc` with a
   `Provider` and a `Prompt[T]` parameter, bound the same way.
@@ -2418,6 +2439,15 @@ To write the keyword once per role, carry it in your own role procedure and bind
   (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
 ```
 
+Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace` runs its task turn in
+Claude Code's own terminal, which a person can attach to and type into
+([providers](../specs/providers.md#interactive-task-turns-run---chat),
+[monitoring guide](workflow_monitoring.md#type-into-a-live-call)). Nothing in the source changes. Give
+such a call a `:timeout-sec`: a person attached to type, or background work the agent started, holds
+the turn open, and the timeout is what ends it. A call started in a git repository Claude has never
+opened shows a folder-trust question and falls back to the headless task launch unless someone
+answers it within 60 seconds.
+
 A run interrupted between the launches runs the whole call again on `resume`, task included, over
 files the task may already have edited. A capped parallel map can overshoot its cap by every item
 running at once, each making up to three launches. A task whose work depends on the result's shape
@@ -2465,10 +2495,10 @@ and the [path-child lifecycle](design/workflow_lisp_evaluated_execution.md#931-p
 for source, pin and root requirements. The public lifecycle recipe above
 records the run-reference root used on resume.
 
-Bundle-mode run references are unavailable at both evaluated targets and
+Bundle-mode run references are unavailable on the evaluated route and
 refuse with `closed_program_gap`; the `trial` form was removed and refuses
 with `form_retired`. The `trial` command and the old trial SDK were removed on
-2026-11-12; `orchestrate trial` exits 2 with `invalid choice`. The [DSL contract](../specs/dsl.md) and
+2026-11-12; `orchestrator trial` exits 2 with `invalid choice`. The [DSL contract](../specs/dsl.md) and
 [CLI contract](../specs/cli.md#evaluated-execution-target-235) own those boundaries.
 
 ### Confined workflow children (target 2.38, command-only)
@@ -3060,8 +3090,9 @@ and composition limits. Choose review/revise versus generating alternatives
 using the [task chooser](lisp_library_reference.md#choose-by-task).
 
 <a id="target-236-local-hooks"></a>
+<a id="target-239-local-hooks"></a>
 
-#### Target 2.39 local hooks
+#### Target 2.40 local hooks
 
 See the [complete local-hook example](lisp_library_reference.md#target-239-local-hooks)
 and its inference/capture limits. The hooks use the W3 local-hook API; the
@@ -3394,9 +3425,12 @@ for record/union/list transport and pure-context refusals.
 `:parallel N :workspace E` on `list/map-effect` evaluates up to `N` items at a
 time, each in its own working directory. It is qualified through the public
 command line (`compile`, `run`, `resume`, `invalidate`, `report`) with
-stand-in providers and commands; it has not yet been run against a real
-provider. The [execution record's addendum](reports/2026-10-07-evaluated-execution-phase-5-closeout.md#addendum-2026-11-12-public-qualification)
-lists the evidence and what stays open.
+stand-in providers and commands, and ran once with a real provider on
+2026-11-13 (one run of five calls; the map, mid-map kill, resume and metering
+behaved as specified, supporting no rate; recorded in the
+[Phase 2 plan's ledger](plans/2026-11-11-roadmap-phase-2-qualification-metering-names-plan.md#ledger)).
+The [execution record's addendum](reports/2026-10-07-evaluated-execution-phase-5-closeout.md#addendum-2026-11-12-public-qualification)
+lists the remaining open items.
 
 `main.orc`: one command per repository, at most two at a time.
 

@@ -632,9 +632,14 @@ class Passthrough:
         self.log({**row, "usage": usage, "response_model": model, "message_id": message_id})
 
     def logged_headers(self, headers):
-        names = {name for name, _ in self.paid_usage}
-        return {k.lower(): v for k, v in headers.items()
-                if k.lower().startswith("anthropic-") or k.lower() in LOGGED or k.lower() in names}
+        """The kept headers, lower-cased; a header repeated in one answer is logged with its values joined by ", "
+        (the HTTP rule), so no repeat can hide an earlier value from a reader of the log."""
+        names, out = {name for name, _ in self.paid_usage}, {}
+        for key, value in headers.items():
+            key = key.lower()
+            if key.startswith("anthropic-") or key in LOGGED or key in names:
+                out[key] = f"{out[key]}, {value}" if key in out else value
+        return out
 
 
 class Handler(BaseHTTPRequestHandler):
