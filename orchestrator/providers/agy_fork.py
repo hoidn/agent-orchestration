@@ -112,9 +112,12 @@ def fork(session_id: str, *, home: Path, cwd: Path, env: Mapping[str, str], tran
     try:
         tui.start(session_id, cwd)
         with live_invocation(tui.control):
-            fork_id = _dialogue(tui, session_id, version, cwd)
+            try:
+                fork_id = _dialogue(tui, session_id, version, cwd)
+            finally:
+                tui.close()     # still registered: a third run-ending signal here ends the TUI's group at once
     finally:
-        tui.close()
+        tui.close()             # a start that failed before the control was registered
     _verify(fork_id, session_id, names, store, version)
     return {"cli": "agy", "session_id": session_id, "home": str(home), "agy_version": version,
             "source_before": before, "source_after": source_stats(store, session_id), "fork_id": fork_id}
@@ -323,16 +326,18 @@ class _Tui:
     def close(self) -> None:
         """Step 8: SIGTERM to the TUI's group, SIGKILL after a short grace, the guarded kill of the server, and the
         proof that both are gone (`recover_failed`); then the namespace is removed. A cleanup that cannot prove
-        absence is logged and its namespace kept; the step's own outcome stands."""
+        absence is logged and its namespace kept; the step's own outcome stands. A second call does nothing."""
         if self.reservation is None:
             return
+        reservation = self.reservation
         adapter = InteractiveTerminalTurnQueueAdapter(self.transport_root, socket_root=self.transport_root,
-                                                      reservation=self.reservation, backend=self.backend)
-        evidence = adapter.recover_failed(self.reservation, deadline=time.monotonic() + self.bounds.cleanup)
+                                                      reservation=reservation, backend=self.backend)
+        evidence = adapter.recover_failed(reservation, deadline=time.monotonic() + self.bounds.cleanup)
+        self.reservation = None     # cleaned once; a signal that cut the cleanup short leaves it to run again
         if not evidence.cleanup_complete:
-            logger.warning("[agy_fork_cleanup_unproved] %s: %s", self.reservation.path, evidence.error_code)
+            logger.warning("[agy_fork_cleanup_unproved] %s: %s", reservation.path, evidence.error_code)
             return
         try:
-            shutil.rmtree(self.reservation.path)
+            shutil.rmtree(reservation.path)
         except OSError as exc:
-            logger.warning("[agy_fork_namespace_kept] %s: %s", self.reservation.path, exc)
+            logger.warning("[agy_fork_namespace_kept] %s: %s", reservation.path, exc)
