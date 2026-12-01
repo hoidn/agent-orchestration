@@ -72,7 +72,7 @@ from ..procedures import (
     procedure_type_env_for,
 )
 from ..prompts import PromptApplicationExpr
-from ..prompt_values import refuse_provider_value
+from ..prompt_values import compile_time_kind, refuse_provider_value
 from ..procedure_refs import ResolvedProcRefValue
 from ..phase import (
     IMPLEMENTATION_ATTEMPT_TARGET_FIELDS,
@@ -2163,6 +2163,7 @@ def _elaborate_expr_to_body(
         prefix, terminal = _normalize_operand(
             expr,
             path=(),
+            closed_program=True,
         )
         if prefix:
             return _elaborate_let_star(
@@ -3047,10 +3048,11 @@ def _bind_proc_runtime_capture_sites(
             if node.name in shadowed:
                 return
             type_ref = value_env.get(node.name)
+            # A `Provider` or `Prompt` is specialized away: it has no runtime value to alias.
             if type_ref is None or isinstance(
                 type_ref,
                 (ProcRefTypeRef, WorkflowRefTypeRef),
-            ):
+            ) or compile_time_kind(type_ref) is not None:
                 return
             if _is_compile_time_reference_value(
                 compile_time_bindings.get(node.name)
@@ -5710,6 +5712,7 @@ def _prebind_effect_argument_matches(
         prefix, expr = _normalize_composite(
             expr,
             path=(),
+            closed_program=True,
         )
         for name, value in prefix:
             match_bindings.append(

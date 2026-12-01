@@ -152,7 +152,6 @@ KNOWN: dict[str, tuple] = {
     "D4-subject-match": NO_ELABORATION, "D4-subject-loop": NO_ELABORATION,
     "D4-subject-argument": OPERAND, "D20-let-proc-subject": OPERAND,
     "D6": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._field_type"),
-    "D7": BINDER_OUT_OF_SCOPE, "D7-hoisted": BINDER_OUT_OF_SCOPE,
     "D12-entry": crash("CanonicalNameError", "workflow_lisp/closed/names.py:canonical_type_descriptor.<locals>.build"),
     "D12-literal": NO_ELABORATION,
     "D12-name": BINDER_OUT_OF_SCOPE,
@@ -199,7 +198,6 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
-    "let-proc-effect-capture-passed": value(3, "e", "e", "w"),
     "let-proc-provider-parameter-capture-second-capture": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-provider-parameter-capture-map-body": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
     "let-proc-provider-parameter-capture-map-body-forwarded": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
@@ -367,6 +365,20 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-provider-parameter-capture-extern-rebound": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "e", "w"),
+    "let-proc-effect-capture-passed-twice": ("value", 6, "e", "e", "w", "e", "w"),
+    "let-proc-effect-capture-passed-bound": ("value", 3, "e", "e", "w"),
+    "let-proc-effect-capture-passed-map": ("value", 2, "e", "e", "w", "w"),
+    "let-proc-effect-capture-passed-map-pure": ("value", 2, "e", "e"),
+    "let-proc-effect-capture-passed-loop": ("value", 6, "e", "e", "w", "w"),
+    "let-proc-effect-capture-passed-in-map": ("refused", "procedure_lowering_unresolved"),
+    "let-proc-effect-capture-passed-in-loop": ("value", 6, "e", "e", "w", "e", "w"),
+    "let-proc-effect-capture-passed-procedure-result": ("value", 3, "step", "step", "w"),
+    "let-proc-effect-capture-passed-two-captures": ("value", 7, "e", "u", "u", "e", "w"),
+    "let-proc-effect-local-called-twice": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
+    "let-proc-provider-result-capture-passed-map": ("ran", 0, 2, 0),
+    "let-proc-role-result-capture-passed-map": ("ran", 0, 2, 0),
+    "let-proc-provider-result-capture-passed-map-in-procedure": ("crash", "ValueError", "workflow_lisp/closed/effects.py:_translate_provider_result"),
+    "let-proc-role-result-capture-passed-map-in-procedure": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -575,6 +587,20 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-provider-parameter-capture-extern-rebound": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "prompt_value_escape"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-passed-twice": ("value", 6, "e", "w", "w"),
+    "let-proc-effect-capture-passed-bound": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-passed-map": ("value", 2, "e", "w", "w"),
+    "let-proc-effect-capture-passed-map-pure": ("value", 2, "e"),
+    "let-proc-effect-capture-passed-loop": ("value", 6, "e", "w", "w"),
+    "let-proc-effect-capture-passed-in-map": ("value", 2, "e", "w", "w"),
+    "let-proc-effect-capture-passed-in-loop": ("value", 6, "e", "w", "w"),
+    "let-proc-effect-capture-passed-procedure-result": ("value", 3, "step", "w"),
+    "let-proc-effect-capture-passed-two-captures": ("value", 7, "e", "u", "w"),
+    "let-proc-effect-local-called-twice": ("value", 6, "e", "w", "w"),
+    "let-proc-provider-result-capture-passed-map": ("ran", 0, 1, 0),
+    "let-proc-role-result-capture-passed-map": ("ran", 0, 1, 0),
+    "let-proc-provider-result-capture-passed-map-in-procedure": ("ran", 0, 1, 0),
+    "let-proc-role-result-capture-passed-map-in-procedure": ("ran", 0, 1, 0),
     "E8": ("value", 3),
     "E9": ("value", 1),
     "E9-local": ("value", 5),
@@ -752,6 +778,10 @@ ROLE = "(let* ((role (bind-proc (proc-ref add) :n 1))) BODY)"
 ROLE_STEP = replace_exact(ROLE, "BODY", "(let-proc ((step ((x Int)) -> Int (role x))) BODY)")
 # A local with an effect that captures `m`, called where REBIND is bound again (rows let-proc-alias-capture-rebound-*).
 ALIAS_LOCAL = f"(let-proc ((g ((q Int)) -> Int (+ m {E('x', 0, 'Int')}))) (let* ((REBIND 100)) (g 0)))"
+# A local with an effect capturing an effect's result, BODY its use (rows let-proc-effect-capture-passed-*).
+EFFECT_LOCAL = f"() -> Int (let* ((v {E('e', 1, 'Int')})) (let-proc ((f ((x Int)) -> Int (+ v {E('w', 2, 'Int')}))) BODY))"
+SPIN = ("(defproc spin ((f ProcRef[Int -> Int])) -> Int (loop/recur :max 3 :state 0 :on-exhausted 0 "
+        "(fn (s) (if (< s 6) (continue (+ s (f 0))) (done s)))))")
 MAP_12 = "(list/length (list/map-effect ((x (list 1 2))) :max 2 CALL))"
 D12 = ("(defrecord Box (n Int))", "(defworkflow helper ((b Box)) -> Box b)",
        "(defworkflow invoke ((runner WorkflowRef[Box -> Box])) -> Box (record Box :n 1))")
@@ -1236,6 +1266,30 @@ ROWS: dict[str, Row] = {
     # runs once (row let-proc-effect-capture).
     "let-proc-effect-capture-passed": row(value(3, "e", "w"), f"() -> Int (let* ((v {E('e', 1, 'Int')})) (let-proc ((f "
         f"((x Int)) -> Int (+ v {E('w', 2, 'Int')}))) (apply1 (proc-ref f) 1)))", AP),
+    # Found by its fix (2026-12-01), each re-running the captured effect on `main` but -in-map (refused) and
+    # let-proc-effect-local-called-twice (a crash): passed twice, its call bound, passed to a procedure mapping or
+    # looping over it, passed inside a map or a loop, capturing a procedure's result or two effects' results.
+    "let-proc-effect-capture-passed-twice": row(value(6, "e", "w", "w"), replace_exact(
+        EFFECT_LOCAL, "BODY", "(+ (apply1 (proc-ref f) 1) (apply1 (proc-ref f) 2))"), AP),
+    "let-proc-effect-capture-passed-bound": row(value(3, "e", "w"), replace_exact(
+        EFFECT_LOCAL, "BODY", "(let* ((r (apply1 (proc-ref f) 1))) (+ r 0))"), AP),
+    "let-proc-effect-capture-passed-map": row(value(2, "e", "w", "w"), replace_exact(
+        EFFECT_LOCAL, "BODY", "(each (proc-ref f) (list 1 2))"), EACH),
+    "let-proc-effect-capture-passed-map-pure": row(value(2, "e"), replace_exact(replace_exact(
+        EFFECT_LOCAL, "BODY", "(each (proc-ref f) (list 1 2))"), f"(+ v {E('w', 2, 'Int')})", "(+ v x)"), EACH),
+    "let-proc-effect-capture-passed-loop": row(value(6, "e", "w", "w"), replace_exact(
+        EFFECT_LOCAL, "BODY", "(spin (proc-ref f))"), SPIN),
+    "let-proc-effect-capture-passed-in-map": row(value(2, "e", "w", "w"), replace_exact(
+        EFFECT_LOCAL, "BODY", "(list/length (list/map-effect ((y (list 1 2))) :max 2 (apply1 (proc-ref f) y)))"), AP),
+    "let-proc-effect-capture-passed-in-loop": row(value(6, "e", "w", "w"), replace_exact(
+        EFFECT_LOCAL, "BODY", "(loop/recur :max 3 :state 0 :on-exhausted 0 (fn (s) (if (< s 6) "
+        "(continue (+ s (apply1 (proc-ref f) 0))) (done s))))"), AP),
+    "let-proc-effect-capture-passed-procedure-result": row(value(3, "step", "w"), replace_exact(replace_exact(
+        EFFECT_LOCAL, "BODY", "(apply1 (proc-ref f) 1)"), E("e", 1, "Int"), "(step 0)"), AP, STEP),
+    "let-proc-effect-capture-passed-two-captures": row(value(7, "e", "u", "w"), replace_exact(replace_exact(replace_exact(
+        EFFECT_LOCAL, "BODY", "(apply1 (proc-ref f) 1)"), "(+ v ", "(+ v u "),
+        f"(v {E('e', 1, 'Int')})", f"(v {E('e', 1, 'Int')}) (u {E('u', 4, 'Int')})"), AP),
+    "let-proc-effect-local-called-twice": row(value(6, "e", "w", "w"), replace_exact(EFFECT_LOCAL, "BODY", "(+ (f 1) (f 2))")),
     "E8": row(value(3), "() -> Int (outer 2)", AP, ADD,
               "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1))"),
     "E9": row(value(1), E9_RUN, AP, E9_H, inputs=("n=1",)),
@@ -1391,6 +1445,26 @@ def role_local(f2_body: str, who: str, *, call: str = '(g "x")', forwarded: bool
 {f3}  (defworkflow run ((message String)) -> Result ({"f3" if forwarded else "f2"} providers.review message)))'''
 
 
+def captured_result_map(result: str, *, in_procedure: bool) -> str:
+    """A local reading `r.ok`, `r` bound to RESULT (a provider call with provider `w`), passed with `proc-ref` to
+    `each`, which calls it in a `list/map-effect`; written in `f2`, `w` its `Provider` parameter, or in `run`, `w`
+    the extern."""
+    body = (f"(let* ((r {result})) (let-proc ((f ((x Int)) -> Bool r.ok)) "
+            "(let* ((n (each (proc-ref f) (list 1 2)))) (record Result :ok (= n 2)))))")
+    run = "(f2 providers.review message)" if in_procedure else replace_exact(body, " w ", " providers.review ")
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {{task}}.")
+  (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :timeout-sec timeout :prompt prompt))
+  (defproc each ((f ProcRef[Int -> Bool]) (xs List[Int])) -> Int (list/length (list/map-effect ((x xs)) :max 2 (f x))))
+  (defproc f2 ((w Provider) (message String)) -> Result {body})
+  (defworkflow run ((message String)) -> Result {run}))'''
+
+
+CAPTURED_PROVIDER_RESULT = '(provider-result w :prompt prompts.base :inputs (message) :model "m" :returns Result)'
+CAPTURED_ROLE_CALL = '(role w "m" 60 (work :task message))'
+
 PROVIDER_ROWS: dict[str, ProviderRow] = {
     # A computed `String` bound to a provider's `:effort` through `bind-proc` (bound-value review): no refusal.
     "D27": ProviderRow(refused("provider_result_policy_operand_not_inline_lowerable"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -1525,6 +1599,17 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     "let-proc-provider-parameter-capture-passed-forwarded": ProviderRow(refused("prompt_value_escape"), replace_exact(
         role_local("LOCAL", "w", call="(apply (proc-ref g))", forwarded=True), "  (defproc f2",
         '  (defproc apply ((f ProcRef[String -> Result])) -> Result (f "x"))\n  (defproc f2')),
+    # Found by the fix of row let-proc-effect-capture-passed (2026-12-01): a local reading a provider call's result,
+    # passed to a procedure mapping over it. In `run`, `main` launches the provider again (twice in all); in `f2`,
+    # with the provider its `Provider` parameter, `main` crashes.
+    "let-proc-provider-result-capture-passed-map": ProviderRow(COMMITTED, captured_result_map(
+        CAPTURED_PROVIDER_RESULT, in_procedure=False)),
+    "let-proc-role-result-capture-passed-map": ProviderRow(COMMITTED, captured_result_map(
+        CAPTURED_ROLE_CALL, in_procedure=False)),
+    "let-proc-provider-result-capture-passed-map-in-procedure": ProviderRow(COMMITTED, captured_result_map(
+        CAPTURED_PROVIDER_RESULT, in_procedure=True)),
+    "let-proc-role-result-capture-passed-map-in-procedure": ProviderRow(COMMITTED, captured_result_map(
+        CAPTURED_ROLE_CALL, in_procedure=True)),
 }
 
 # E27 (tenth batch): `resume` of a run whose committed step has other inputs prints two commands "to run this
