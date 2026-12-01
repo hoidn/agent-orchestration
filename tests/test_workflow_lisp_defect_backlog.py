@@ -93,7 +93,7 @@ let-proc-provider-parameter-capture-passed and -uncalled, and its differential f
 let-proc-string-capture-in-provider-procedure; its review, the open row let-proc-extern-role-uncalled. Row
 let-proc-effect-capture-procedure-called (a local's capture bound to a procedure's result) was owed by the review of
 the if-called fix, which had fixed it. Rows bind-proc-rebound-name-passed and bind-proc-rebound-name-passed-models (a
-name bound again between two `bind-proc`s of one procedure, both passed on) and the open row
+name bound again between two `bind-proc`s of one procedure, both passed on) and the row
 let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01); its fix
 (Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
