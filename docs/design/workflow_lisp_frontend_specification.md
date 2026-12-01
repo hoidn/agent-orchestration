@@ -1398,17 +1398,15 @@ reference that is not called is not rewritten. Limits:
   `proc_ref_literal_required`.
 - Inside a `let-proc` local, a call through such a reference bound outside the
   local with a provider extern's name bound builds: the local reads the extern
-  by its name. With a `Provider` parameter bound, or with the extern's name
-  bound again between the reference and the local, the local would receive the
-  provider as a capture, which the build does not lower, and the call is
-  `prompt_value_escape`; so is, where the local is called, a local that passes a
-  `Provider` parameter it captured to a `Provider` parameter (a reference bound
-  inside the local from it, or a call with it as the argument). Where the
-  procedure holding such a local is expanded into its caller (as when another
-  procedure calls it with its own `Provider` parameter), the call of that
-  procedure is `prompt_value_escape` instead, in a caller no call reaches too.
-  A reference
-  whose provider is an argument of the call builds. The local reads the
+  by its name, as it reads an extern's name written in its body. A local does
+  not receive a provider as a capture: a local whose captures include a
+  `Provider` binder (a `Provider` parameter of its procedure, or a `let*` name
+  bound to a provider, an extern's name included) is `prompt_value_escape` at
+  the local's binding, whether it is called or not, also in a procedure no call
+  reaches. A reference bound outside the local with such a binder bound, called
+  inside it, is one such local: the local captures the binder. A reference
+  whose provider is an extern's name written as an argument of the call builds,
+  inside a local as outside. The local reads the
   reference's operands by compiler names that hold where each `bind-proc` is
   written, so neither a name an operand reads, bound again between the local
   and the local's call, nor a second reference bound under the same name
@@ -1607,10 +1605,8 @@ that has no row yet; the ledger gives the smallest program of each finding.
 | `let-proc-generic-capture` | A local that captures a `let*` name bound to a call of a generic procedure | `procedure_call_unknown`, naming the procedure the compiler generated for the call; in a serial map's body the same | a local that calls the generic procedure itself; a captured name bound to another value |
 | `let-proc-alias-capture-rebound-pure-parameter` | In a `defproc`, a local whose body has no effect captures a parameter of the procedure that is bound again before the local's call | `compiler_defect` | a local with an effect; rename the inner binder |
 | `let-proc-effect-capture-if-called`, `-twice` | A local with an effect that captures a name bound to an `if` with an effect in a branch, called by name | builds; the run stops (`checked command has no argv transport`) | pass the local with `proc-ref` |
+| `let-proc-string-capture-in-provider-procedure` | In a procedure with a `Provider` parameter, called with a provider extern, a local that captures only another parameter, called | `compiler_defect` | - |
 | `let-proc-role-result-capture-passed-loop-in-procedure` | In a procedure with a `Provider` parameter, a local that captures a role call's result, passed with `proc-ref` to a procedure that calls it in a loop's condition | `compiler_defect` | pass it to a procedure that calls it in a `list/map-effect` |
-| `let-proc-provider-parameter-capture-second-capture` | A local that captures a `Provider` parameter of its procedure and another parameter beside it, the procedure called with a provider extern | `compiler_defect` (wanted: `prompt_value_escape`) | call the provider outside the local |
-| `let-proc-provider-parameter-capture-map-body`, `-map-body-forwarded` | A local that captures a `Provider` parameter, called in the body of a `list/map-effect` | `compiler_defect` (wanted: `prompt_value_escape`) | call the provider outside the local |
-| `let-proc-provider-parameter-capture-extern-let`, `-extern-rebound` | In a procedure that is called, a local that captures a `let*` name bound to a provider extern (also the `Provider` parameter's own name bound again to one) and another parameter beside it | `compiler_defect`; whether such a capture is refused or read as the extern is not decided (with that capture alone it is `prompt_value_escape`) | call the provider outside the local |
 | `T9.15` | A local whose body is pure, called in the body of a pure `list/map` | `list_map_body_effect_forbidden` | a `defproc` with the same body |
 | `T9.11` | A `defun` called from a workflow, a procedure or a local with the wrong number of arguments (§14) | `compiler_defect` | - |
 | `T9.12` | A `defun` called from a workflow, a procedure or a local with an argument that has not its parameter's type (§14) | not checked: the program builds and the value passes through | - |

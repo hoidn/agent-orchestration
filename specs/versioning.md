@@ -1761,6 +1761,17 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   logged `A Bm Bs` and now logs `A Bs Bm` (rows loop-head-order-operand and -fn). Such a program
   compiles under a new digest, so `resume` of a run of it recorded before this change refuses with
   `resume_program_changed`: start a new run.
+- **A `let-proc` local that captures a `Provider` binder is refused at the local.** A local whose
+  captures include a `Provider` parameter of its procedure or a `let*` name bound to a provider (an
+  extern's name included) is `prompt_value_escape`, with the diagnostic at the local's binding
+  (`(g ((t String)) -> … )` in its `let-proc`) where it was at the local's call or at the call of
+  the procedure holding it. Codes change: such a local passed with `proc-ref` from a procedure
+  called with an extern was `proc_ref_binding_parameter_unsupported`; one in a procedure called
+  with an extern that captures another parameter too, or is called in a `list/map-effect` body, or
+  captures a `let*` name bound to an extern, was `compiler_defect`. A program that built before and
+  is refused now holds such a local that is never called, or sits in a procedure no call reaches:
+  it could not be called without the refusal (rows let-proc-provider-parameter-capture-uncalled,
+  -unreached). No program that is still built changes its closed program, digest or identities.
 
 ### Run-time corrections without a new target
 
