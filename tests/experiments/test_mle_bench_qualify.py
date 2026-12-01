@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -299,3 +300,107 @@ def test_qualify_creates_the_recordings_directory_mode_700_before_its_later_refu
     recordings = tmp_path / "home" / "mle-cache" / "recordings"
     assert (done.returncode, "harness environment" in done.stderr) == (2, True)
     assert (recordings.is_dir(), recordings.is_symlink(), recordings.stat().st_mode & 0o777) == (True, False, 0o700)
+
+
+# --- real prepared data: fetch.sh's clean mark and the searched build contexts (M10, ruling R-j) -------------------
+
+def _real_data(tmp_path, mark=True, searched=True, search_marks=True):
+    """A stand-in for ~/mle-cache/prepared (the directory fetch.sh writes) with the fixture's competition id, its clean
+    mark, and SEARCHED with the two contexts and the marks fetch.sh --search leaves beside them; returns the data
+    directory and the extra environment."""
+    data = tmp_path / "home" / "mle-cache" / "prepared"
+    data.mkdir(parents=True)
+    if mark:
+        (data / ".clean-tiny-tabular").touch()
+    env = {"PY": sys.executable}
+    if searched:
+        for ctx in ("agent-context", "verifier-context"):
+            (tmp_path / "searched" / ctx / "data").mkdir(parents=True)
+            (tmp_path / "searched" / ctx / "data" / "train.csv").write_text("id,y\n1,2\n")
+            if search_marks:
+                (tmp_path / "searched" / f"{ctx}.clean").touch()
+        env["SEARCHED"] = str(tmp_path / "searched")
+    return data, env
+
+
+def test_qualify_refuses_searched_contexts_without_fetch_s_search_marks(tmp_path):
+    data, env = _real_data(tmp_path, search_marks=False)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "SEARCHED" in done.stderr) == (2, True)
+
+
+def test_qualify_refuses_a_searched_context_changed_after_its_mark(tmp_path):
+    data, env = _real_data(tmp_path)
+    mark = tmp_path / "searched" / "verifier-context.clean"
+    os.utime(mark, (mark.stat().st_mtime - 60, mark.stat().st_mtime - 60))  # the context's files are now newer
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "changed after" in done.stderr) == (2, True)
+
+
+def test_qualify_checks_a_copy_of_the_data_outside_the_fixtures_and_outside_mle_cache(tmp_path):
+    data = tmp_path / "scratch" / "prepared"
+    data.mkdir(parents=True)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), PY=sys.executable)
+    assert (done.returncode, "clean mark" in done.stderr) == (2, True)
+
+
+def test_qualify_checks_fetch_s_data_directory_whatever_mle_says(tmp_path):
+    data, env = _real_data(tmp_path, mark=False)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), MLE=str(tmp_path / "other"), **env)
+    assert (done.returncode, "clean mark" in done.stderr) == (2, True)
+
+
+def test_qualify_refuses_real_prepared_data_without_fetch_s_clean_mark(tmp_path):
+    data, env = _real_data(tmp_path, mark=False)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "clean mark" in done.stderr) == (2, True)
+
+
+def test_qualify_refuses_real_prepared_data_without_the_searched_contexts(tmp_path):
+    data, env = _real_data(tmp_path, searched=False)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "SEARCHED" in done.stderr) == (2, True)
+
+
+def test_qualify_takes_real_prepared_data_with_the_mark_and_the_searched_contexts_to_its_next_check(tmp_path):
+    data, env = _real_data(tmp_path)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "harness environment" in done.stderr) == (2, True)
+
+
+def _two_contexts(root):
+    for ctx in ("agent-context", "verifier-context"):
+        (root / ctx / "data").mkdir(parents=True)
+        (root / ctx / "data" / "train.csv").write_text("id,y\n1,2\n")
+        (root / ctx / "Dockerfile").write_text(f"FROM {root.name}\n")
+
+
+def test_same_contexts_holds_for_the_same_files_under_other_dockerfiles(tmp_path):
+    _two_contexts(tmp_path / "searched")
+    _two_contexts(tmp_path / "made")
+    assert qualify.same_contexts(tmp_path / "searched", tmp_path / "made") is None
+
+
+@pytest.mark.parametrize("change", ["content", "extra", "missing", "link", "link-target", "fifo", "mode"])
+def test_same_contexts_refuses_a_context_that_differs_from_the_searched_one(tmp_path, change):
+    _two_contexts(tmp_path / "searched")
+    _two_contexts(tmp_path / "made")
+    train = tmp_path / "made" / "verifier-context" / "data" / "train.csv"
+    if change == "content":
+        train.write_text("id,y\n1,3\n")
+    elif change == "extra":
+        (train.parent / "more.csv").write_text("x\n")
+    elif change == "missing":
+        train.unlink()
+    elif change == "link":
+        train.unlink()
+        train.symlink_to(tmp_path / "searched" / "verifier-context" / "data" / "train.csv")
+    elif change == "link-target":
+        (tmp_path / "searched" / "verifier-context" / "data" / "l").symlink_to("train.csv")
+        (train.parent / "l").symlink_to("/etc/passwd")
+    elif change == "fifo":
+        os.mkfifo(train.parent / "extra.fifo")
+    else:
+        train.chmod(0o4755)
+    with pytest.raises(qualify.Refused):
+        qualify.same_contexts(tmp_path / "searched", tmp_path / "made")
