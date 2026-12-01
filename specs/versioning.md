@@ -1709,14 +1709,19 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   expression with an effect or a record ended in `compiler_defect` (rows let-proc-effect-capture,
   `D24`, finding T9.6). The call now reads the captured binder, as a local passed with `proc-ref`
   already did; a binder hidden at the call by another of its name is kept before it. A program
-  whose local, called so, captures a `let*` name bound to anything but a literal (another name, a
-  field read, a computed value, an effect's result), or a captured name bound again before the call,
-  compiles under a new digest, so `resume` of a run of it recorded before this change refuses with
-  `resume_program_changed`: start a new run. A local that captures a `Provider` parameter of a
-  procedure expanded into its caller (called with a `Provider` parameter passed on, for example)
-  is `prompt_value_escape` at that procedure's call, also in a procedure no call reaches (before:
-  `compiler_defect`; row let-proc-provider-parameter-capture-forwarded). Every other program that
-  compiled before keeps its closed program, digest and identities.
+  whose local with an effect, called so, captures a `let*` name bound to something other than a
+  literal (another name, a field read, a computed value, an effect's result), or captures a name
+  with no `let*` value (a parameter, a loop state, an arm binder) that is bound again before the
+  call, compiles under a new digest, so `resume` of a run of it recorded before this change refuses
+  with `resume_program_changed`: start a new run. A captured `let*` name bound to a literal and
+  bound again before the call keeps its digest, and so does a local with no effect. A local that
+  captures a `Provider` parameter of a procedure expanded into its caller (called with a `Provider`
+  parameter passed on, for example) is `prompt_value_escape` at that procedure's call, also in a
+  procedure no call reaches (before: `compiler_defect`; row
+  let-proc-provider-parameter-capture-forwarded); where that local is passed with `proc-ref`, the
+  code changes from `proc_ref_binding_parameter_unsupported` to `prompt_value_escape` (row
+  let-proc-provider-parameter-capture-passed-forwarded). Every other program that compiled before
+  keeps its closed program, digest and identities.
 
 ### Run-time corrections without a new target
 
