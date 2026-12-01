@@ -351,6 +351,19 @@ def test_local_passed_a_captured_provider_is_refused_where_it_is_called(tmp_path
     assert _refused_at(tmp_path, "(use n)", take, use, result="Int") == ("prompt_value_escape", "(g n))))\n ")
 
 
+def test_a_local_capturing_a_bound_provider_operand_is_named_as_written(tmp_path):
+    """Review of the section 7.8 fix, finding 1: the local captures the operand `:who` of `r` under a compiler name;
+    the refusal names the reference and its operand, never the compiler name."""
+    body = ("(let* ((p providers.a) (r (bind-proc (proc-ref role) :who p :model model)))"
+            f" (let-proc ((g ((k Int)) -> Pair (r {ASK}))) (g 1)))")
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(tmp_path, body, ROLE)
+    (diagnostic,) = stopped.value.diagnostics
+
+    assert (diagnostic.code, "%" in diagnostic.message, "`r`" in diagnostic.message, "who" in diagnostic.message) == (
+        "prompt_value_escape", False, True, True)
+
+
 @pytest.mark.parametrize("shape", sorted(BUILDS_BESIDE_THE_GUARD))
 def test_role_calls_outside_the_guard_build(tmp_path, shape):
     body, result = BUILDS_BESIDE_THE_GUARD[shape]

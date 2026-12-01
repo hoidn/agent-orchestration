@@ -175,6 +175,9 @@ def refuse_captured_provider(at: Any, type_ref: object, capture: str | None = No
 
     if compile_time_kind(type_ref) != "provider":
         return
+    if capture is not None and is_bound_operand(capture):  # `%bound;<reference>;<parameter>;<site>`
+        _, reference, parameter, _ = capture.split(HIDDEN_SEPARATOR, 3)
+        capture = f"{reference}`'s `:{parameter}"
     what = ("a `Provider` reaches a `let-proc` local as a captured value in or under this call" if capture is None
             else f"`let-proc` local `{at.local_name}` captures `{capture}`, a `Provider`")
     _refuse(f"{what}, which a local does not receive: call the provider outside the local, where it is in scope",

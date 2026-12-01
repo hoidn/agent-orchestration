@@ -88,7 +88,7 @@ command outside the loop) and loop-head-order-operand(-fn) (a loop in an operand
 The section 7.8 rows' fix (2026-12-01) refuses a local capturing a `Provider` binder where its captures are typed,
 which fixed -second-capture, -map-body, -map-body-forwarded, -extern-let and -extern-rebound; it added
 let-proc-provider-parameter-capture-passed and -uncalled, and its differential found the open row
-let-proc-string-capture-in-provider-procedure.
+let-proc-string-capture-in-provider-procedure; its review, the open row let-proc-extern-role-uncalled.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -209,6 +209,7 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
     "let-proc-effect-capture-if-called": ("exit", 2), "let-proc-effect-capture-if-called-twice": ("exit", 2),
+    "let-proc-extern-role-uncalled": refused("prompt_value_escape"),
     "let-proc-string-capture-in-provider-procedure": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-role-result-capture-passed-loop-in-procedure": BINDER_OUT_OF_SCOPE,
     "E8": refused("proc_ref_binding_parameter_unsupported"),
@@ -387,6 +388,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-role-result-capture-passed-loop-in-procedure": ("crash", "KeyError", "workflow_lisp/wcc/elaborate.py:_infer_expr_type"),
     "let-proc-provider-parameter-capture-passed": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-provider-parameter-capture-uncalled": ("ran", 0, 0, 0),
+    "let-proc-extern-role-uncalled": ("refused", "prompt_value_escape"),
     "let-proc-string-capture-in-provider-procedure": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-effect-capture-passed-twice": ("value", 6, "e", "e", "w", "e", "w"),
     "let-proc-effect-capture-passed-bound": ("value", 3, "e", "e", "w"),
@@ -621,6 +623,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-role-result-capture-passed-loop-in-procedure": ("ran", 0, 1, 0),
     "let-proc-provider-parameter-capture-passed": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture-uncalled": ("refused", "prompt_value_escape"),
+    "let-proc-extern-role-uncalled": ("ran", 0, 0, 0),
     "let-proc-string-capture-in-provider-procedure": ("ran", 0, 0, 0),
     "let-proc-effect-capture-passed-twice": ("value", 6, "e", "w", "w"),
     "let-proc-effect-capture-passed-bound": ("value", 3, "e", "w"),
@@ -1672,6 +1675,17 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
         '  (defproc apply ((f ProcRef[String -> Result])) -> Result (f "x"))\n  (defproc f2')),
     "let-proc-provider-parameter-capture-uncalled": ProviderRow(refused("prompt_value_escape"),
         role_local("LOCAL", "w", call="(record Result :ok true)")),
+    # Found by the section 7.8 rows' fix (2026-12-01), the same on its base: a role bound outside a local with a
+    # provider extern's name, the local never called. Called, it runs; section 7.8 allows the shape with no
+    # condition on the call (coordinator, 2026-12-01: open, wanted "builds"; it runs nothing).
+    "let-proc-extern-role-uncalled": ProviderRow(("ran", 0, 0, 0), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :timeout-sec timeout :prompt prompt))
+  (defworkflow run ((message String)) -> Result
+    (let* ((r (bind-proc (proc-ref role) :who providers.review :model "m" :timeout 60)))
+      (let-proc ((g ((t String)) -> Result (r (work :task t)))) (record Result :ok true)))))'''),
     "let-proc-string-capture-in-provider-procedure": ProviderRow(("ran", 0, 0, 0),
         replace_exact(role_local("LOCAL", "w"), "(role w m 60 (work :task t))", "(record Result :ok (= t m))")),
     # Found by the fix of row let-proc-effect-capture-passed (2026-12-01): a local reading a provider call's result,
