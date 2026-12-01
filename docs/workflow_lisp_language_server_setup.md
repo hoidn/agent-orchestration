@@ -303,17 +303,24 @@ Before those come the rows that fit at the cursor. For these the server reads
 the editor's text before the cursor (the only place it reads source text),
 tracking open lists and skipping strings and comments:
 
-- after `name.` or `name.par`: the fields of the record type the compile
-  recorded for a name `name` written in the file (of each, when uses of that
-  name have different record types), or, after an enum's name, its values;
+- after `name.` or `name.par`: the fields of the record type a parameter
+  `name` declares, used or not, or that the compile recorded for a name `name`
+  written in the file (of each, when they differ), or, after an enum's name,
+  its values. A binder whose type is only inferred (a `let*`, map, loop or
+  `match` binder) offers fields only once the last good compile uses it;
 - inside an open list: the keywords its head takes, less those written in it
-  already: a prompt application's slots (`:task`), the inputs of the workflow
-  in `(call w …)`, the parameters of the procedure in
+  already, bare (`:task "t"`) or heading a closed list (`(:fills …)`,
+  `(:language …)`): a prompt application's slots (`:task`), the inputs of the
+  workflow in `(call w …)`, the parameters of the procedure in
   `(bind-proc (proc-ref p) …)`, a built-in form's keywords. A procedure or role
   call takes positional arguments, so it gets none.
 
-Nothing fits inside a string or a comment. A guess that does not fit offers a
-name that the next save's diagnostics refuse, nothing worse.
+Nothing fits inside a string or a comment. A string, a comment and an atom
+end at their line's end, so an unclosed string or `[` costs the rows of its
+own line only. A guess that does not fit offers a name that the next save's
+diagnostics refuse, nothing worse: a binder spelled like a prompt
+(`(let* ((judge `) is offered that prompt's slots, and an imported prompt's
+slots are offered under each of its spellings.
 
 **From the last good compile.** While the document has unsaved edits, is
 compiling or fails to compile, completion answers from its last successful
@@ -323,7 +330,8 @@ name offered there is harmless, because a wrong one gets a diagnostic at the
 next save). The server keeps that compile per open document until the
 document closes. A document with no successful compile since it was opened
 gets the registered form heads only. Configuration-stale, unavailable, closed,
-unassociated, malformed and index-failed entries get nothing. Only
+unassociated, malformed and index-failed entries get nothing; an index that
+failed to build for one compile is not built again for it. Only
 completion answers this way: definition, hover, find-references, document
 symbols and semantic tokens stay closed outside a current compile.
 
