@@ -165,6 +165,19 @@ def refuse_provider_value(expr: NameExpr) -> None:
                 span=expr.authored_span or expr.span, form_path=expr.form_path, expansion_stack=expr.expansion_stack)
 
 
+def refuse_captured_provider(expr: Any, type_ref: object) -> None:
+    """Called by the closed build where a `let-proc` local's capture has no binder to read: a `Provider` the local
+    captured (a parameter of its procedure) is not a value a local receives, so the call of the local is refused
+    there, where the capture is lowered (row let-proc-provider-parameter-capture). Any other type returns, and the
+    build fails as before. A procedure no call reaches is never lowered and builds."""
+
+    if compile_time_kind(type_ref) == "provider":
+        _refuse("this call of a `let-proc` local passes it a `Provider` that the local captured, which a local does "
+                "not receive: call the provider outside the local, where it is in scope",
+                span=expr.span, form_path=expr.form_path,
+                expansion_stack=getattr(expr, "expansion_stack", ()))
+
+
 # ---------------------------------------------------------------------------------------------
 # Compile-time arguments (Task P2, design §4.2). A procedure with a `Prompt[T]` or `Provider` parameter is
 # specialized for those arguments: while a definition is typed, `TypecheckSessionState.compile_time_arguments`
@@ -248,7 +261,7 @@ def type_compile_time_argument(arg_expr: Any, param_type: TypeRef, *, context: A
 def _provider_value(expr: object, context: Any, recurse: Callable) -> Any:
     """`expr` typed, when it is a provider value; else None, and the argument is refused. In a specialization, a
     name of a compile-time parameter that a binder where the call is made gives another type (`_parameter_argument`
-    did not take it) is refused too: the call was rewritten through a reference bound before that binder, which
+    did not take it) is refused, saying so: the call was rewritten through a reference bound before that binder, which
     keeps the parameter's name as written (`_operand_kept`), as an extern's name rebound before such a call is
     refused (row role-provider-parameter-shadowed). The definition itself, typed provisionally and never lowered,
     keeps the value, so a definition no call reaches builds as before."""
@@ -256,8 +269,13 @@ def _provider_value(expr: object, context: Any, recurse: Callable) -> Any:
     from .expressions import NameExpr
 
     typed = recurse(expr)
-    rebound = isinstance(expr, NameExpr) and context.session_state.compile_time_arguments.get(expr.name) is not None
-    return typed if typed.type_ref == PrimitiveTypeRef(name="Provider") and not rebound else None
+    if typed.type_ref != PrimitiveTypeRef(name="Provider"):
+        return None
+    if isinstance(expr, NameExpr) and context.session_state.compile_time_arguments.get(expr.name) is not None:
+        _refuse(f"the role bound here reads the `Provider` parameter `{expr.name}`, and `{expr.name}` is bound again, "
+                "to a value that is not a provider, before the role is called; give the inner binding another name",
+                span=expr.span, form_path=expr.form_path, expansion_stack=getattr(expr, "expansion_stack", ()))
+    return typed
 
 
 def takes_compile_time_arguments(signature: Any, args: tuple, context: Any) -> bool:
@@ -548,6 +566,17 @@ def prebind_called_references(expr: Any, context: Any) -> Any:
                    binding_capture_sources=spread(expr.binding_capture_sources))
 
 
+def _binding_site(value: Any) -> str:
+    """Where the `bind-proc` is written: its position, then the call position of each macro expansion it came from,
+    innermost first. Two roles bound under one name (an inner `let*` that binds it again, two expansions of one
+    template) pre-bind under two names, so a `let-proc` local that captures the first one's operand
+    (`procedure_typecheck._capture_value_expr`) does not read the second's. Positions, not a counter: a definition
+    is typed several times, and each typing must give the same name."""
+
+    sites = [value.span, *(getattr(frame, "call_span", None) for frame in getattr(value, "expansion_stack", ()))]
+    return "@".join(f"{site.start.line}.{site.start.column}" for site in sites if site is not None)
+
+
 def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inserted: set[int]) -> Any:
     from dataclasses import replace
 
@@ -557,7 +586,7 @@ def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inser
     for operand in value.bindings:
         kept = operand.value_expr
         if not _operand_kept(kept, context):
-            hidden = f"{_BOUND_OPERAND}{name}{HIDDEN_SEPARATOR}{operand.name}"
+            hidden = f"{_BOUND_OPERAND}{name}{HIDDEN_SEPARATOR}{operand.name}{HIDDEN_SEPARATOR}{_binding_site(value)}"
             inserted.add(len(bindings))
             bindings.append((hidden, kept))
             kept = NameExpr(name=hidden, span=kept.span, form_path=kept.form_path,

@@ -195,7 +195,6 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
-    "let-proc-provider-parameter-capture": CAPTURED_COMMAND,
     "let-proc-alias-capture-rebound": value(100, "x"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
@@ -1342,8 +1341,8 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # Found while fixing the two rows above (2026-11-30), the same on `main`: a local that captures a `Provider`
     # parameter of its procedure and passes it to a `Provider` parameter, here through a role bound in its own body
     # (a direct call of the role with it crashes the same way). Wanted, by the coordinator's ruling (2026-11-30): the
-    # refusal of a provider used as a value. Open: the local's own typing cannot tell a reached procedure from an
-    # unreached one, and the crash is raised in the closed build (`CommandScopeContext.bind`), outside this fix.
+    # refusal of a provider used as a value. Fixed the same day where the closed build lowers the capture and finds
+    # no binder for it (`CommandScopeContext.bind`, `prompt_values.refuse_captured_provider`).
     "let-proc-provider-parameter-capture": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
