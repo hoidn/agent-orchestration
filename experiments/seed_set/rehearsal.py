@@ -23,12 +23,14 @@ harness's real shims, sandbox and model guard; no model is called. The criterion
 plan's priced ceilings and per-call worst cases (`TERMS`). On the `pass` and `ceiling` paths the stand-in Sonnet
 fixes every drawn task and Haiku every second one in rank order (the second, fourth, ...); on the smoke task Haiku
 fixes from its second attempt. A start the load guard refuses (`units.require_quiet`) is tried again every minute, as
-an operator would. The process runs with an empty HOME, no provider credentials (a stand-in login file holds only the
+an operator would; with `--no-load-guard` the rehearsal's starts skip that guard (its stand-in runs are not timed, and
+the guard has tests of its own), and rehearsal.json records `load_guard: off`. The process runs with an empty HOME, no provider credentials (a stand-in login file holds only the
 expiry every start checks), a closed PATH behind the Thread M no-provider stubs, and a ledger under ROOT/state (the
 study's own ledger is never opened).
 
   PATH=<checkout>/experiments/thread_m/no_provider:$PATH PYTHONPATH=<checkout> \\
       python -m experiments.seed_set.rehearsal ROOT --path pass|miss|floor|ceiling [--calibration-tasks N]
+          [--no-load-guard]
       # ROOT: new; the probe's hidden checks take about an hour, the pass path's calibration about two more
 
 The setup makes ROOT/runtime, a worktree of this checkout's HEAD, and runs the stages from it (working directory
@@ -474,6 +476,7 @@ def main(argv=None):
     top.add_argument("--path", choices=PATHS, default="pass")
     top.add_argument("--calibration-tasks", type=int, default=3, help="the pass path's calibration tasks (at least "
                      "the early look's three)")
+    top.add_argument("--no-load-guard", action="store_true", help="the stand-in starts skip the load guard")
     top.add_argument("--in-runtime", action="store_true", help=argparse.SUPPRESS)
     top.add_argument("--cli-init-check", metavar="CLI", help="only the guarded real-CLI check of the allowlist, with "
                      "the pinned CLI's path (the coordinator's approval first: --approval)")
@@ -487,19 +490,23 @@ def main(argv=None):
         s = setup(root, a.path)
         try:
             subprocess.run([sys.executable, "-m", "experiments.seed_set.rehearsal", str(root), "--in-runtime",
-                            "--path", a.path, "--calibration-tasks", str(a.calibration_tasks)], cwd=s.runtime,
-                           check=True, env={**os.environ, "PYTHONPATH": str(s.runtime)})
+                            "--path", a.path, "--calibration-tasks", str(a.calibration_tasks)]
+                           + ["--no-load-guard"] * a.no_load_guard, cwd=s.runtime, check=True,
+                           env={**os.environ, "PYTHONPATH": str(s.runtime)})
         finally:
             outside = Path(load(root / "study.json")["outside"])
             open_up(outside)
             shutil.rmtree(outside)
         return
-    stages(root, study_at(root), a.path, a.calibration_tasks)
+    stages(root, study_at(root), a.path, a.calibration_tasks, a.no_load_guard)
 
 
-def stages(root, s, path, count):
+def stages(root, s, path, count, no_load_guard=False):
+    if no_load_guard:
+        units.require_quiet = lambda: None
     rules.record_freeze(s)
-    out = {"path": path} | (pass_path(root, s, count) if path == "pass" else
+    out = {"path": path, "load_guard": "off" if no_load_guard else "on"} | (
+        pass_path(root, s, count) if path == "pass" else
                             ceiling_path(s) if path == "ceiling" else stop_path(s))
     os.environ.pop(spend.AUTHORIZATION, None)
     out |= {"ledger": study.ledger_report(s), "priced_usd": spend.priced(s.ledger)}
