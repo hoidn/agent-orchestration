@@ -1938,11 +1938,9 @@ def _bind_captured_references(expr, *, type_env, value_env, binding_env, value_e
     instead of becoming a capture parameter of the local; the value names that reference reads are captured, but
     a provider extern's name is not: captured, it would be a lexical value no lowering owns (row
     let-proc-provider-capture).
-    Applied from the target where locals lower inline, to a local its `let-proc` body references; an earlier
-    target, or a local never referenced, keeps the capture parameter and the identity it has. The copied
+    Applied to every local, referenced or not (row let-proc-extern-role-uncalled: a local never referenced kept
+    the reference as a capture parameter, and its call through it was refused as a provider capture). The copied
     reference must read the bindings the original read; where one would not, the local is left as it is."""
-    if not _collect_proc_ref_use_spans(expr.body, authored_name=expr.binding.local_name):
-        return expr
     held, read_names = [], []
     for name in expr.binding.capture_names:
         reads = _reference_reads(value_exprs.get(name))

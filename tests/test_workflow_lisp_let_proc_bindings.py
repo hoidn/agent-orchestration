@@ -852,8 +852,7 @@ def _assert_runs_to(tmp_path, run, wanted):
 
 
 # A local that is never lowered, over a role whose read name is bound again before it, builds as on `main` and runs
-# to 7: one the `let-proc` body never references keeps the capture parameter, and so does one referenced only by a
-# `let*` nothing reads or by an argument its callee ignores, because the role's read is rebound.
+# to 7: referenced or not, it keeps the capture parameter, because the role's read is rebound.
 UNREFERENCED = "(let-proc ((step ((x Int)) -> Int (role x))) 7)"
 UNREFERENCED_LOCALS = {
     "loop-binder": f"(loop/recur ((k 100)) :max 1 :on-exhausted 0 (done {UNREFERENCED}))",
