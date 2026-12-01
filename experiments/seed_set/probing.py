@@ -377,8 +377,7 @@ def require_ceiling_reached(study, entries):
     """Refuse unless the probe's committed priced total plus one pair's worst case (each arm's calls at its model's
     per-call worst case: USD 1.50 under the frozen terms) passes the probe's ceiling."""
     arms = load_arms(study)
-    pair = sum(arms[arm]["max_calls"] * layout.spend_terms(study, ARM_PROBE, arms[arm]["model"])[1]
-               for arm in PLANNED[ARM_PROBE])
+    pair = layout.probe_pair_usd(study, arms)
     ceiling, committed = layout.spend_terms(study, ARM_PROBE, arms["direct"]["model"])[0], spend.committed_usd(
         entries, ARM_PROBE)
     if round(committed + pair, 6) <= ceiling:

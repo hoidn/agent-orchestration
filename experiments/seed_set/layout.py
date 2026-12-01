@@ -280,6 +280,24 @@ def spend_terms(study, tranche, model):
     return ceiling, per_call, cli
 
 
+def probe_pair_usd(study, arms):
+    """One arm-probe pair's worst case: each arm's calls at its model's per-call worst case (USD 1.50 under the
+    frozen terms)."""
+    return sum(arms[arm]["max_calls"] * spend_terms(study, ARM_PROBE, arms[arm]["model"])[1]
+               for arm in PLANNED[ARM_PROBE])
+
+
+def require_pair_fits(study, arms):
+    """A probe pair starts whole or not at all (review ruling 3): refused, before either run is prepared, unless the
+    probe's committed priced total plus the pair's worst case stays within its ceiling. One study command holds the
+    study lock at a time, so nothing reserves between this check and the pair's own reservations."""
+    ceiling, pair = spend_terms(study, ARM_PROBE, spend.HAIKU)[0], probe_pair_usd(study, arms)
+    committed = spend.committed_usd(spend.rows(study.ledger), ARM_PROBE)
+    if round(committed + pair, 6) > ceiling:
+        raise SystemExit(f"{ARM_PROBE}: the pair's worst case of USD {pair:g} would pass the priced ceiling of USD "
+                         f"{ceiling:g} (USD {committed:g} committed): neither run starts")
+
+
 def cli_pin(pins, name):
     """The pin of CLI `name` in criterion.json's `spend.cli`: `pins[name]`, or `pins` itself when it is one pin (it
     names a "path"), which is the Claude CLI's; None without one."""

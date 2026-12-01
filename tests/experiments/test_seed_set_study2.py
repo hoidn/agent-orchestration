@@ -173,6 +173,31 @@ def test_a_probe_task_starts_once_every_earlier_task_settled(recorded):
     assert max(together, key=len) == ["direct", "direct_sonnet"]
 
 
+def committed(s2, usd):
+    """Three settled probe starts of a task outside the draw's order, `usd` in all (the fixture's ceiling: USD 40)."""
+    for k in range(3):
+        spend.reserve(s2.ledger, PROBE, "candidate", H, 1, f"/w/elsewhere-{k}", env(PROBE), price=P, task="x",
+                      arm="direct")
+        spend.record(s2.ledger, "settle", unit=f"/w/elsewhere-{k}", usd=usd / 3)
+
+
+def test_a_pair_starts_nothing_when_only_one_runs_worst_case_fits_the_ceiling(recorded):
+    """Review ruling 3: with USD 38.9 committed, Sonnet's 1.00 or Haiku's 0.25 fits the USD 40 ceiling alone, the
+    pair's 1.25 does not: neither run starts."""
+    s2, together = recorded
+    committed(s2, 38.9)
+    with pytest.raises(SystemExit, match="priced ceiling"):
+        study.candidates(s2, PROBE, None, ["t0-withheld"])
+    assert (together, [r for r in spend.starts(spend.rows(s2.ledger)) if r.get("task") == "t0-withheld"]) == ([], [])
+
+
+def test_a_pair_starts_when_both_worst_cases_fit_the_ceiling(recorded):
+    s2, together = recorded
+    committed(s2, 38.75)
+    study.candidates(s2, PROBE, None, ["t0-withheld"])
+    assert max(together, key=len) == ["direct", "direct_sonnet"]
+
+
 def test_the_probe_runs_its_sixteen_tasks_in_rank_order_from_the_draw(s2):
     assert layout.tranche_tasks(s2, PROBE) == ["t0-withheld", "t1-withheld"]
 
