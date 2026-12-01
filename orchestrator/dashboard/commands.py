@@ -14,8 +14,7 @@ from typing import Mapping, Optional
 
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
-from orchestrator.providers._interactive_terminal_lifecycle import (InteractiveTerminalReservation, OwnershipError,
-                                                                    _private)
+from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
 from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
@@ -263,12 +262,10 @@ def _attach(workspace_root: Path, run_root: Path, attempt: Path) -> list[Command
     whose namespace directory is this user's private directory with the recorded device and inode."""
     head = _head(workspace_root, run_root, attempt / "phased-attempt.json", 1024 * 1024)
     try:
-        reservation = InteractiveTerminalReservation.from_dict(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
-        directory = os.lstat(reservation.path)
-        _private(directory, 0o700, stat.S_ISDIR)
-        if (directory.st_dev, directory.st_ino) != (reservation.namespace_dev, reservation.namespace_ino):
-            return []
-    except (TypeError, ValueError, KeyError, RecursionError, OSError, OwnershipError):
+        reservation = trusted_reservation(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return []
+    if reservation is None:
         return []
     argv = ["tmux", "-S", str(reservation.path / "tmux.sock"), "attach", "-r",
             "-t", f"{reservation.session}:provider-interactive"]

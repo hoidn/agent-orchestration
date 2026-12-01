@@ -12,6 +12,7 @@ import os
 import pty
 import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -20,11 +21,13 @@ import pytest
 
 from orchestrator.workflow.evaluated import interactive_turns
 from tests.agent_session_shims import closed_path
-from tests.stand_in_kit import RUN, build_kit, call_processes, kill_call_processes, resume_args, start_cli
+from tests.stand_in_kit import (RUN, build_kit, call_processes, kill_call_processes, resume_args, resume_lines,
+                                start_cli)
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is unavailable")
 
 CALL = "(provider-result providers.{cli} :prompt prompts.item :inputs (task r.dir)"
+SERIAL = "(provider-result providers.claude :prompt prompts.serial :inputs (task reports)"
 LINE = re.compile(r"two-turn task turn: (interactive|open input|headless) \[(\w+)\]")
 
 
@@ -42,11 +45,14 @@ def homes(tmp_path, monkeypatch):
 def kits(tmp_path, homes):
     made = []
 
-    def make(mode="ok", *, clis=("claude",), timeout=None, task=None, model=None, serial="converse"):
+    def make(mode="ok", *, clis=("claude",), timeout=None, task=None, model=None, serial="converse",
+             serial_two_turn=False):
         kit = build_kit(tmp_path / f"kit{len(made)}", clis, timeout_sec=timeout)
         source = (kit.ws / "main.orc").read_text()
         for cli in clis:
             source = source.replace(CALL.format(cli=cli), CALL.format(cli=cli) + " :delivery :two-turn")
+        if serial_two_turn:
+            source = source.replace(SERIAL, SERIAL + " :delivery :two-turn")
         if model is not None:
             source = source.replace(':model "stand-in"', f':model "{model}"')
         (kit.ws / "main.orc").write_text(source)
@@ -81,9 +87,10 @@ def _run_dir(kit) -> Path:
     return run
 
 
-def _interactive(kit) -> dict | None:
-    found = sorted(kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json"))
-    return json.loads(found[-1].read_text()) if found else None
+def _interactive(kit, count: int = 1) -> dict | None:
+    """The latest `interactive.json` once `count` exist."""
+    found = sorted(kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json"), key=lambda path: path.stat().st_mtime)
+    return json.loads(found[-1].read_text()) if len(found) >= count else None
 
 
 def _socket(record: dict) -> Path:
@@ -409,3 +416,109 @@ def test_hold_by_a_read_write_client_until_it_detaches(kits, homes, read_only):
         if process.poll() is None:
             process.kill()
             process.communicate(timeout=30)
+
+
+# --- signal, kill, resume: processes end with the call (design N11 P1 to P3) ---------------------------------------
+
+
+def _turn_running(kit, homes, count: int = 1) -> dict:
+    """The latest interactive record, of `count`, once its client has taken the task (its transcript exists)."""
+    _wait(lambda: _interactive(kit, count) is not None
+          and any(homes.glob(f"projects/*/{_interactive(kit, count)['session_id']}.jsonl")))
+    return _interactive(kit, count)
+
+
+def _no_server_left(kit) -> bool:
+    return not any(_server_alive(json.loads(path.read_text()))
+                   for path in kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json"))
+
+
+@pytest.mark.parametrize("serial", [False, True], ids=["map", "serial"])
+def test_signal_ctrl_c_during_the_task_turn_exits_130_with_one_resume_line(kits, homes, serial):
+    kit = kits("converse" if serial else "block", serial="block" if serial else "converse", serial_two_turn=serial)
+    process = start_cli(kit, *RUN, "--chat")
+    record = _turn_running(kit, homes)
+    process.send_signal(signal.SIGINT)
+    _stdout, stderr = process.communicate(timeout=60)
+
+    assert process.returncode == 130, stderr
+    assert len(resume_lines(stderr)) == 1
+    assert (call_processes(kit), _no_server_left(kit), _tui_alive(record["session_id"])) == ([], True, [])
+
+
+def test_signal_three_in_a_row_leave_no_server_and_no_process(kits, homes):
+    kit = kits("block")
+    process = start_cli(kit, *RUN, "--chat")
+    record = _turn_running(kit, homes)
+    for _ in range(3):
+        process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert process.returncode == 130
+    _wait(lambda: call_processes(kit) == [], timeout=10)
+    assert (_no_server_left(kit), _tui_alive(record["session_id"])) == (True, [])
+
+
+def _killed(kits, homes, **options):
+    """A `--chat` run SIGKILLed while its interactive call's turn is blocked: the client and its server live on."""
+    kit = kits("block", **options) if "serial" not in options else kits("converse", **options)
+    process = start_cli(kit, *RUN, "--chat")
+    record = _turn_running(kit, homes, 2 if "serial" in options else 1)
+    process.send_signal(signal.SIGKILL)
+    process.communicate(timeout=30)
+    return kit, record
+
+
+def _kill_server_line(stderr: str) -> list[str]:
+    return [line.split(" && ", 1)[1].split() for line in stderr.splitlines() if line.endswith(" kill-server")]
+
+
+def test_kill_of_the_run_leaves_the_client_and_its_server_and_resume_refuses_with_their_lines(kits, homes):
+    kit, record = _killed(kits, homes)
+    survivors = call_processes(kit)
+    socket = str(_socket(record))
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert _server_alive(record) and survivors
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    target = f"{record['reservation']['namespace']}:{interactive_turns.WINDOW}"
+    assert any(line.split()[-5:] == ["-S", socket, "attach", "-t", target] for line in stderr.splitlines()), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", socket, "kill-server"]]
+
+
+def test_kill_then_the_printed_kill_server_lets_resume_rerun_the_call_and_commit(kits, homes):
+    kit, record = _killed(kits, homes)
+    _code, _stdout, refused = _run(kit, "resume", _run_dir(kit).name)
+    (command,) = _kill_server_line(refused)
+    subprocess.run(command, check=True, timeout=10)
+    _wait(lambda: call_processes(kit) == [], timeout=15)
+    kit.plan({"item0": "converse", "serial": "converse"})
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert code == 0, stderr
+    assert (kit.attempt_dir("item0").name, _committed(kit)) == ("attempt-2", ['"reviews/item0.md"', '"reviews/serial.md"'])
+
+
+def test_kill_then_invalidate_refuses_with_the_lines(kits, homes):
+    kit, record = _killed(kits, homes, serial="block", serial_two_turn=True)
+    rows = [json.loads(line) for line in (_run_dir(kit) / "memo.jsonl").read_text().splitlines()]
+    first = next(row["identity"] for row in rows if row["record"] == "committed")
+
+    code, _stdout, stderr = _run(kit, "invalidate", _run_dir(kit).name, first)
+
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", str(_socket(record)), "kill-server"]]
+
+
+def test_kill_with_a_forged_interactive_record_gives_no_tmux_command(kits, homes):
+    kit, record = _killed(kits, homes)
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    forged = {**record, "reservation": {**record["reservation"], "adapter_token": "0" * 32}}
+    path.write_text(json.dumps(forged))
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert (code, [line for line in stderr.splitlines() if "tmux" in line]) == (2, [])
+    subprocess.run(["tmux", "-S", str(_socket(record)), "kill-server"], capture_output=True, timeout=10)

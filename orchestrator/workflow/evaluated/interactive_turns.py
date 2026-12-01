@@ -11,20 +11,29 @@ that cannot run interactive gets a reason code and runs its task launch as befor
 take the task (no transcript within the start grace, or an exit before one), which is ended first. The deadline is
 the call's (N8): it bounds the whole turn, a hold included.
 
-Not here yet: the run's cancellation (T1.6), the switched-session check (T1.7) and the turn's records (T1.8).
+While the turn runs, the client's process group and its tmux server are in the run's live calls (N11 P1): a run's
+first signal ends the turn and hangs the client up, its third SIGKILLs both. `attempt_terminal` gives the commands
+that reach a client a killed run left behind, for `resume`'s refusal (N11 P2).
+
+Not here yet: the switched-session check (T1.7) and the turn's records (T1.8).
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 import json
 import logging
+import os
 from pathlib import Path
+import stat
 import shutil
 import subprocess
 import time
 from typing import Callable, Mapping
 import uuid
 
+from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
+from orchestrator.providers.control import live_invocation
 from orchestrator.providers.interactive_terminal import InteractiveTerminalError, InteractiveTerminalTurnQueueAdapter
 from orchestrator.providers.native_store import (NativeStoreError, claude_transcript, claude_turn_facts,
                                                  read_claude_registry, read_complete_lines)
@@ -81,6 +90,44 @@ def attach_lines(socket: Path, session: str) -> tuple[str, str]:
     return f"tmux -S {socket} attach -r -t {target}", f"tmux -S {socket} attach -t {target}"
 
 
+_RECORD_LIMIT = 64 * 1024
+
+
+def attempt_terminal(attempt: Path) -> tuple[str, str, str] | None:
+    """The watch, type and `kill-server` commands of the attempt directory's `interactive.json` (a file the agent can
+    write), built only from a reservation `trusted_reservation` accepts (N10, N11 P2); None otherwise."""
+    try:
+        descriptor = os.open(attempt / "interactive.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        raw = os.read(descriptor, _RECORD_LIMIT) if stat.S_ISREG(os.fstat(descriptor).st_mode) else b""
+        reservation = trusted_reservation(TRANSPORT_ROOT, json.loads(raw)["reservation"])
+    except (OSError, TypeError, ValueError, KeyError, RecursionError):
+        return None
+    finally:
+        os.close(descriptor)
+    if reservation is None:
+        return None
+    socket = reservation.path / "tmux.sock"
+    return (*attach_lines(socket, reservation.session), f"tmux -S {socket} kill-server")
+
+
+class _Live:
+    """A process group in the run's live calls (`control.live_invocation`): the run's signal handler latches
+    `cancellation_requested` at a first or second signal and SIGKILLs `_pgid` at a third (design N11 P1)."""
+
+    def __init__(self, pgid: int) -> None:
+        self._pgid = pgid
+        self.cancellation_requested = False
+
+    def request_cancel(self, *, reason: str = "external", grace: float | None = None) -> None:
+        self.cancellation_requested = True
+
+    def force_kill(self) -> None:
+        self.cancellation_requested = True
+
+
 def _refusal(executor, node, task: str, capped: bool) -> str | None:
     """The reason the call cannot run interactive, found before anything is prepared (N1)."""
     if executor.registry.interactive_call(node["provider"]) is None:
@@ -121,20 +168,35 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
             raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
                                        f"({outcome.error_code}) and its cleanup is incomplete")
         return TaskTurn(None, "interactive_task_not_taken")
-    watch_line, type_line = attach_lines(outcome.handle.socket_path, reservation.session)
-    say(console_line("interactive", "interactive", f"attach: {type_line}"))
-    note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
-    watch = _Watch(adapter, outcome.handle, invocation.env, session_id, deadline, reservation.session, note)
-    try:
-        ended = watch.run()
-    except BaseException:
-        _hang_up(adapter, outcome.handle, in_flight=True)
-        raise
-    _hang_up(adapter, outcome.handle)
+    ended = _started_turn(adapter, outcome.handle, invocation.env, session_id, reservation.session, deadline, say,
+                          note)
     if ended == "not_taken" and claude_transcript(invocation.env, session_id) is not None:
         raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
+
+
+def _started_turn(adapter, handle, env, session_id: str, session: str, deadline, say, note) -> str:
+    """From a started client to its hang-up, with its process group and tmux server in the run's live calls through
+    the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal included, hangs the client
+    up first."""
+    with ExitStack() as live:
+        try:
+            registered = [_Live(pgid) for pgid in (adapter.client_process_group(), adapter.server_pid())
+                          if pgid is not None]
+            for registration in registered:
+                live.enter_context(live_invocation(registration))
+            watch_line, type_line = attach_lines(handle.socket_path, session)
+            say(console_line("interactive", "interactive", f"attach: {type_line}"))
+            note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
+            ended = _Watch(adapter, handle, env, session_id, deadline, session, note,
+                           cancelled=lambda: any(registration.cancellation_requested for registration in registered)
+                           ).run()
+        except BaseException:
+            _hang_up(adapter, handle, in_flight=True)
+            raise
+        _hang_up(adapter, handle)
+    return ended
 
 
 def _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id):
@@ -168,9 +230,9 @@ def _hang_up(adapter, handle, *, in_flight: bool = False) -> None:
 class _Watch:
     """The end rule's poll (N5): the transcript and the registry, never the pane's text."""
 
-    def __init__(self, adapter, handle, env, session_id, deadline, session, note) -> None:
+    def __init__(self, adapter, handle, env, session_id, deadline, session, note, cancelled) -> None:
         self.adapter, self.handle, self.env, self.session_id = adapter, handle, env, session_id
-        self.deadline, self.session, self.note = deadline, session, note
+        self.deadline, self.session, self.note, self.cancelled = deadline, session, note, cancelled
         self.group = adapter.client_process_group()
         self.started = time.monotonic()
         self.path: Path | None = None
@@ -188,6 +250,9 @@ class _Watch:
 
     def poll(self) -> str | None:
         now = time.monotonic()
+        if self.cancelled():        # the run's signal, latched for a call off the main thread (N11 P1)
+            raise InteractiveTurnError("provider_exit_nonzero", "evaluated provider failed: the run was interrupted "
+                                       "during the interactive task turn")
         if self.deadline is not None and now >= self.deadline:
             raise InteractiveTurnError("provider_timeout", "evaluated provider failed: the interactive task turn "
                                        "reached the call's timeout")

@@ -1755,6 +1755,12 @@ class InteractiveTerminalTurnQueueAdapter:
         client = self._client_record()
         return None if client is None else client["pgid"]
 
+    def server_pid(self) -> int | None:
+        """The tmux server's pid, as `server.json` recorded it; None before."""
+        with lifecycle.opened(self._ensure_reservation()) as files:
+            server = lifecycle.record(self._reservation, files, "server.json")
+        return None if server is None else server["server_pid"]
+
     def _client_record(self) -> dict | None:
         with lifecycle.opened(self._ensure_reservation()) as files:
             return lifecycle.record(self._reservation, files, "client.json")

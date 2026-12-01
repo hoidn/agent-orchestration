@@ -364,16 +364,21 @@ def _timeout_nonpositive(exc, context: _Context) -> list[str]:
 
 def _attempt_process_alive(exc, context: _Context) -> list[str]:
     """Design P2: the processes of each unfinished attempt, the command that stops them, then `resume`; where the
-    platform cannot show them, a fresh run."""
+    platform cannot show them, a fresh run. An interactive task turn's surviving client adds its type command and
+    its tmux server's `kill-server` before the `kill` (design provider_interactive_calls N11 P2)."""
     attempts = getattr(exc, "attempts", ())
     if any(pids is None for _identity, _attempt, pids in attempts):
         return ["this platform cannot show which processes of the run are still running, so resume cannot rule "
                 "them out", *context.fresh_run("start a new run instead:")]
     every = [pid for _identity, _attempt, pids in attempts for pid in pids]
     then = getattr(exc, "then", ())
+    terminals = getattr(exc, "terminals", ())
     return [*(f"step {identity} attempt {attempt}: processes {' '.join(map(str, pids))} are still running"
               for identity, attempt, pids in attempts),
+            *(f"step {identity} attempt {attempt} runs its task turn in a terminal you can reach: {type_line}"
+              for identity, attempt, (_watch, type_line, _stop) in terminals),
             "stop them, then run the command again:" if then else "stop them, then resume, which starts the next attempt:",
+            *(COMMAND_INDENT + in_workspace(context.workspace) + stop for _identity, _attempt, (*_lines, stop) in terminals),
             COMMAND_INDENT + in_workspace(context.workspace) + "kill " + " ".join(map(str, every)),
             context.command(*then) if then else context.resume()]
 
