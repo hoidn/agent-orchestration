@@ -29,8 +29,9 @@ For D1 the bound spelling binds the condition's map with `let*` (a `let*` in the
 written without it, since it has the defect in that spelling too), and for `d1-call-` it computes the map
 before the loop; for D3 it is the call through a `let-proc` local
 written outside every map, the spelling that built (a `let*` in the map body does not); for an empty list in an
-arm (a `let*` body supplies no item type) it passes the bound subject to a procedure that matches it; for D5
-(a refusal), the uncalled procedures and the neighbours that built there is none.
+arm (a `let*` body supplies no item type) it passes the bound subject to a procedure that matches it; for a D5
+reference called where it is bound, the same call without the reference; for the rest of D5 (a refusal), the
+uncalled procedures and the neighbours that built there is none.
 
 The three expectation files under `tests/fixtures/workflow_lisp/` are written by this module's `__main__`, never by
 hand: `staged_authoring_differential_main.json` (every case's build) and
@@ -331,8 +332,14 @@ D5_CALLS = {
 }
 
 
+# The bound spelling of a reference called where it is bound, which builds since its specialization is keyed by
+# the binder its bound value reads: the same call, without the reference.
+D5_CALLED_REFERENCE = "(defproc outer ((k Int)) -> Int (add k 1))"
+
+
 def _d5():
-    return [(f"d5-{call_name}-{name}", (call, (*D5_DEFINITIONS, f"(defproc outer ((k Int)) -> Int {body})")), None)
+    return [(f"d5-{call_name}-{name}", (call, (*D5_DEFINITIONS, f"(defproc outer ((k Int)) -> Int {body})")),
+             (call, (*D5_DEFINITIONS, D5_CALLED_REFERENCE)) if name == "called-where-bound" else None)
             for call_name, call in D5_CALLS.items() for name, body in D5_BODIES.items()]
 
 
@@ -454,6 +461,8 @@ PROBE_REFERENCES = {
     "d3-r-c5-plain-capture-effect-body": ("((n Int)) -> Int (let* ((a (plain 5)) (b (plain 1))) (+ a b))", ()),
     "d3-r-v5-plain-let-capture-generic-call-serial": (
         "((n Int)) -> List[Int] (let* ((a (plain 5)) (b (keep 1)) (c (keep 2))) (list (+ a b) (+ a c)))", ()),
+    # Built by the specialization key of a bound value with a binder (the binder, not the spelling).
+    "d5-r-d5-param-bound-not-passed": ("() -> Int (outer 2)", (D5_CALLED_REFERENCE,)),
 }
 
 

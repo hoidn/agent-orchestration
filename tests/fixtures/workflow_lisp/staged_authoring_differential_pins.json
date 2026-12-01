@@ -1276,6 +1276,10 @@
   "builds",
   "sha256:50d1366aa651f197a4fe1e0d43fe2522bd7b2a1746e077db5bf087bc64efca6a"
  ],
+ "d5-call-called-where-bound": [
+  "builds",
+  "sha256:ebd14bf3862368b7aa2b218a22042305775a661772c1ad10a0bbe68fbee3d2f4"
+ ],
  "d5-call-computed": [
   "refused",
   "proc_ref_binding_parameter_unsupported"
@@ -1295,6 +1299,10 @@
  "d5-call-two-uses": [
   "refused",
   "proc_ref_binding_parameter_unsupported"
+ ],
+ "d5-loop-called-where-bound": [
+  "builds",
+  "sha256:03a895a51199eeef389a7e5dddb72fb7f319948ce785cc47c75ba7b94d4ad72a"
  ],
  "d5-loop-computed": [
   "refused",
@@ -1316,6 +1324,10 @@
   "refused",
   "proc_ref_binding_parameter_unsupported"
  ],
+ "d5-map-called-where-bound": [
+  "builds",
+  "sha256:1672d150d5178477f28fdfecfc7376c1217faf2cb7952f96a681575a16010b01"
+ ],
  "d5-map-computed": [
   "refused",
   "proc_ref_binding_parameter_unsupported"
@@ -1335,6 +1347,10 @@
  "d5-map-two-uses": [
   "refused",
   "proc_ref_binding_parameter_unsupported"
+ ],
+ "d5-operand-called-where-bound": [
+  "builds",
+  "sha256:fb84e2dd0c96104190e67062c2fc994587d5b8c0614bdf9566686809cac8f401"
  ],
  "d5-operand-computed": [
   "refused",
@@ -1359,6 +1375,10 @@
  "d5-r-d5-mid": [
   "refused",
   "proc_ref_binding_parameter_unsupported"
+ ],
+ "d5-r-d5-param-bound-not-passed": [
+  "builds",
+  "sha256:ebd14bf3862368b7aa2b218a22042305775a661772c1ad10a0bbe68fbee3d2f4"
  ],
  "d5-r-d5-two-calls": [
   "refused",

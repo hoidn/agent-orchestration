@@ -449,7 +449,7 @@ def resolve_proc_ref_value(
                 source_identity=(
                     _proc_ref_value_identity(resolved_proc_ref_binding)
                     if resolved_proc_ref_binding is not None
-                    else _source_identity(binding.value_expr)
+                    else bound_value_key(binding.value_expr, getattr(binding, "source_binding_identity", None))
                 ),
                 keyword_span=binding.keyword_span,
                 keyword_form_path=binding.keyword_form_path,
@@ -483,6 +483,15 @@ def resolve_proc_ref_value(
 
 def _proc_ref_value_identity(value: ResolvedProcRefValue) -> str:
     return f"proc-ref:{value.call_target_name}"
+
+
+def bound_value_key(expr: object, binder: object | None) -> str:
+    """The key a runtime value bound by `bind-proc` (or captured by a `let-proc` local) gives the specialization it
+    names: the binder it reads (`source_binding_identity`) where it has one, else the spelling of the value. The
+    binder survives the renaming of an expanded procedure's parameters; the spelling does not."""
+    if binder is None:
+        return _source_identity(expr)
+    return f"binder:{'/'.join(binder.path)}:{binder.kind}:{binder.name}:{binder.ordinal}"
 
 
 def _source_identity(expr: object) -> str:

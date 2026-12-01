@@ -948,7 +948,7 @@ def normalize_resolved_inline_procedure_calls(
             proc_ref_bindings=selected_proc_bindings,
             typed_procedures=typed_procedures_by_name,
         )
-        _refuse_bound_parameter_passed_on(rows, selected_proc_bindings.values(), allocator.formal_names)
+        _refuse_bound_parameter_passed_on(selected_proc_bindings.values(), allocator.formal_names)
         if len(rows) != 1:
             raise LispFrontendCompileError(
                 (
@@ -1310,7 +1310,8 @@ def normalize_resolved_inline_procedure_calls(
                 capture_prefix = []
                 capture_prefix_rows = []
                 def consume_capture(node):
-                    if not capture_reification_enabled or node.capture_origin is None or visible_bindings.get(node.name) == node.capture_origin[0]:
+                    if not capture_reification_enabled or node.capture_origin is None or _reads_its_binder(
+                            node, visible_bindings, allocator.formal_names):
                         return node
                     identity, origin_type = node.capture_origin
                     original_literal = visible_literal_values.get(identity)
@@ -1335,14 +1336,8 @@ def normalize_resolved_inline_procedure_calls(
                 local_capture_names = getattr(
                     procedure.definition.generated_local_procedure, "capture_names", ())
                 static_capture_rows = tuple(
-                    (
-                        argument.source_binding_identity,
-                        argument.type_ref,
-                    )
-                    if (argument := bound_capture_sources.get(param_name)) is not None
-                    and argument.source_binding_identity is not None
-                    and param_name in local_capture_names
-                    else None
+                    _static_capture_row(bound_capture_sources.get(param_name), param_name in local_capture_names,
+                                        allocator.formal_names)
                     for param_name, _type_ref in static_params
                 )
                 # A whole-origin row supplies the bound value itself. Its RHS
@@ -1537,15 +1532,39 @@ class _ExpansionNameAllocator:
         return candidate
 
 
-def _refuse_bound_parameter_passed_on(rows, references, formal_names: set[str]) -> None:
-    """D5 of the staged-authoring plan. When no specialization row matches (`rows` empty, which was always
-    `procedure_lowering_unresolved`) and a `bind-proc` argument of `references` reads a parameter of a pure
-    procedure expanded where it is called, which the expansion renamed, refuse by name: the procedure's
-    specializations were made from the definition's names, and such a reference cannot be passed on yet."""
+def _reads_renamed_formal(value: ExprNode, formal_names: set[str]) -> bool:
+    """A value that is a parameter of an expanded procedure, renamed by the expansion: its fresh name, which nothing
+    can bind again, reads the parameter, and the binder it was typed with binds nothing where the procedure is
+    expanded."""
+    return isinstance(value, NameExpr) and value.name in formal_names
 
-    arguments = () if rows else (argument for reference in references for argument in getattr(reference, "bound_args", ()))
+
+def _reads_its_binder(name: NameExpr, visible_bindings: Mapping[str, object], formal_names: set[str]) -> bool:
+    """A captured name, where a procedure is expanded, still reads the binder it was typed with (`capture_origin`):
+    that binder is visible under the name, or the name is a parameter the expansion renamed."""
+    return visible_bindings.get(name.name) == name.capture_origin[0] or _reads_renamed_formal(name, formal_names)
+
+
+def _static_capture_row(argument, is_capture: bool, formal_names: set[str]) -> tuple[object, TypeRef] | None:
+    """The binder (and type) an expanded `let-proc` local's capture is read from, or None when its bound value is
+    read instead: not a capture, no binder, or a parameter the expansion renamed, whose binder binds nothing
+    where the procedure is expanded."""
+    if (argument is None or argument.source_binding_identity is None or not is_capture
+            or _reads_renamed_formal(argument.value_expr, formal_names)):
+        return None
+    return argument.source_binding_identity, argument.type_ref
+
+
+def _refuse_bound_parameter_passed_on(references, formal_names: set[str]) -> None:
+    """D5 of the staged-authoring plan. When a `bind-proc` argument of `references` reads a parameter of a pure
+    procedure expanded where it is called, which the expansion renamed, refuse by name, whether or not a
+    specialization row matches (keyed by the argument's binder, one does): the binder recorded for the argument is
+    the parameter's, which binds nothing where the procedure is expanded, so such a reference cannot be passed on
+    yet."""
+
+    arguments = (argument for reference in references for argument in getattr(reference, "bound_args", ()))
     for argument in arguments:
-        if any(isinstance(node, NameExpr) and node.name in formal_names for node in walk_expr(argument.value_expr)):
+        if any(_reads_renamed_formal(node, formal_names) for node in walk_expr(argument.value_expr)):
             raise LispFrontendCompileError((LispFrontendDiagnostic(
                 code="proc_ref_binding_parameter_unsupported",
                 message=(f"`bind-proc` binds `:{argument.name}` to a value that reads a parameter of the procedure "

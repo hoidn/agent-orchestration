@@ -88,7 +88,9 @@ command outside the loop) and loop-head-order-operand(-fn) (a loop in an operand
 The section 7.8 rows' fix (2026-12-01) refuses a local capturing a `Provider` binder where its captures are typed,
 which fixed -second-capture, -map-body, -map-body-forwarded, -extern-let and -extern-rebound; it added
 let-proc-provider-parameter-capture-passed and -uncalled, and its differential found the open row
-let-proc-string-capture-in-provider-procedure; its review, the open row let-proc-extern-role-uncalled.
+let-proc-string-capture-in-provider-procedure; its review, the open row let-proc-extern-role-uncalled. Row
+let-proc-effect-capture-procedure-called (a local's capture bound to a procedure's result) was owed by the review of
+the if-called fix, which had fixed it.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -166,14 +168,11 @@ KNOWN: dict[str, tuple] = {
     "D12-literal": NO_ELABORATION,
     "D12-name": BINDER_OUT_OF_SCOPE,
     "D13": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._value"),
-    "D25": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "match-arm-binder": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._require_type"),
     "D20-subject-tag": BINDER_OUT_OF_SCOPE, "D20-let-proc-branch": OPERAND,
-    "D10-input-pure": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "D10-field": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-field-pure": crash("ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
     "D10-literal-let": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
-    "D10-literal-let-pure": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "D10-rebound-loop": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-continue": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-fn": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
@@ -183,7 +182,6 @@ KNOWN: dict[str, tuple] = {
     "D10-rebound-macro": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-parameter": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-two-roles": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
-    "D25-plain": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "D26": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "D27": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._check_effect_node"),
     "D28": crash("ValueError", CAPTURE_REQUESTS + "visit_reference_owner"),
@@ -208,7 +206,6 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
-    "let-proc-string-capture-in-provider-procedure": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-role-result-capture-passed-loop-in-procedure": BINDER_OUT_OF_SCOPE,
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
@@ -384,6 +381,9 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-effect-capture-and-called": ("exit", 2),
     "let-proc-effect-capture-if-called-bound": ("exit", 2),
     "let-proc-effect-capture-let-called": ("exit", 2),
+    # Owed by the review of 2026-12-01, fixed on `main` before it was entered: its signature on `58ead07f`.
+    "let-proc-effect-capture-procedure-called": ("crash", "ValueError",
+        "workflow_lisp/closed/preparation_check.py:assert_closed_preparation.<locals>.operand"),
     "let-proc-effect-capture-if-called-in-procedure": ("exit", 2),
     # Entered with the effect-capture fix, which moved both from their signature on `main`, ("crash", "TypeError",
     # "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value") for each. Frozen here at the branch's: a frozen
@@ -631,6 +631,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-effect-capture-and-called": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called-bound": ("value", 3, "e", "w"),
     "let-proc-effect-capture-let-called": ("value", 4, "e", "w"),
+    "let-proc-effect-capture-procedure-called": ("value", 4, "e", "w"),
     "let-proc-effect-capture-if-called-in-procedure": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called-twice": ("value", 6, "e", "w", "w"),
     "let-proc-role-result-capture-passed-loop-in-procedure": ("ran", 0, 1, 0),
@@ -1169,7 +1170,7 @@ ROWS: dict[str, Row] = {
     # Found by the call-site review; not collisions: they crash in a single use too.
     "D24": row(value(4), "((n Int)) -> Int (let* ((x n) (r (record R :k 1))) "
                + replace_exact(LOOP_LOCAL_ADDING, "ADDEND", "r.k") + ")", "(defrecord R (k Int))", inputs=("n=3",)),
-    "D25": row(None, "((n Int)) -> Int (both n 1)", "(defproc both ((x Int) (k Int)) -> Int (let* ((kk (+ k 0))) "
+    "D25": row(value(4), "((n Int)) -> Int (both n 1)", "(defproc both ((x Int) (k Int)) -> Int (let* ((kk (+ k 0))) "
                + replace_exact(LOOP_LOCAL_ADDING, "ADDEND", "kk") + "))", inputs=("n=3",)),
     # Twelfth batch (TD6 fix round 1), each a role called from a local step: over a workflow input with a pure
     # `add` (D10's shape with `:n k`); over a field read; over a `let*` name bound to a literal. The copied role is
@@ -1385,6 +1386,11 @@ ROWS: dict[str, Row] = {
         inputs=("k=1",)),
     "let-proc-effect-capture-let-called": row(value(4, "e", "w"), replace_exact(replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(let* ((z {E('e', 1, 'Int')})) (+ z k))"), inputs=("k=1",)),
+    # Owed by the review of 2026-12-01 (a `ValueError` on `58ead07f`, right on `main` since 1d3af1b2): the captured
+    # name bound to the result of a procedure with an effect, the local with an effect called by name.
+    "let-proc-effect-capture-procedure-called": row(value(4, "e", "w"), replace_exact(replace_exact(
+        IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, "(pe k)"), f"(defproc pe ((k Int)) -> Int (+ k {E('e', 1, 'Int')}))",
+        inputs=("k=1",)),
     "let-proc-effect-capture-if-called-bound": row(value(3, "e", "w"), replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(let* ((r (f 1))) r)"), inputs=("k=1",)),
     "let-proc-effect-capture-if-called-in-procedure": row(value(3, "e", "w"), "((k Int)) -> Int (p k)",

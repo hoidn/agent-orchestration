@@ -4709,6 +4709,10 @@
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
  ],
+ "d5-call-called-where-bound~bound": [
+  "builds",
+  "sha256:79053e5a77ffcd7d967a296a6f236c00a834e633be9560255f044d65b4146c5c"
+ ],
  "d5-call-computed": [
   "refused",
   "procedure_lowering_unresolved"
@@ -4741,6 +4745,10 @@
   "crash",
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
+ ],
+ "d5-loop-called-where-bound~bound": [
+  "builds",
+  "sha256:e9482c62489544dfa01f4bd616aac501afd890af9f1c1daebd9fcdac36b62ae2"
  ],
  "d5-loop-computed": [
   "refused",
@@ -4775,6 +4783,10 @@
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
  ],
+ "d5-map-called-where-bound~bound": [
+  "builds",
+  "sha256:c09fade8cac8329f6eb3c5ef8c28d2a9f3cf3ca0633a2d6bed93d6d6cc8459d5"
+ ],
  "d5-map-computed": [
   "refused",
   "procedure_lowering_unresolved"
@@ -4807,6 +4819,10 @@
   "crash",
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
+ ],
+ "d5-operand-called-where-bound~bound": [
+  "builds",
+  "sha256:774251ba992afce1cb4bbbf4b4f03eb650d47371f70fc2221999369b58cd3697"
  ],
  "d5-operand-computed": [
   "refused",
@@ -4856,6 +4872,10 @@
   "crash",
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
+ ],
+ "d5-r-d5-param-bound-not-passed~bound": [
+  "builds",
+  "sha256:79053e5a77ffcd7d967a296a6f236c00a834e633be9560255f044d65b4146c5c"
  ],
  "d5-r-d5-two-calls": [
   "refused",

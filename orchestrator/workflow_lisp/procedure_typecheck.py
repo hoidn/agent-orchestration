@@ -25,7 +25,6 @@ from .expressions import (
     ContinueExpr,
     DoneExpr,
     ExprNode,
-    FieldAccessExpr,
     FunctionCallExpr,
     IfExpr,
     LetProcExpr,
@@ -61,6 +60,7 @@ from .procedure_refs import (
     BoundProcArg,
     ProcRefAuthoritySource,
     ResolvedProcRefValue,
+    bound_value_key,
     resolve_proc_ref_value,
 )
 from .prompt_values import (
@@ -1414,7 +1414,7 @@ def _typecheck_let_proc_expr_impl(
                 name=capture_name,
                 value_expr=bound_capture_value,
                 type_ref=capture_type,
-                source_identity=_expr_source_identity(capture_value_expr),
+                source_identity=bound_value_key(capture_value_expr, capture_identity),
                 keyword_span=expr.binding.span,
                 keyword_form_path=expr.binding.form_path,
                 keyword_expansion_stack=expr.binding.expansion_stack,
@@ -2523,16 +2523,6 @@ def _function_call_returns_local_proc_value(
         visited_calls=visited_calls | {call_key},
         compiler_session=compiler_session,
     )
-
-def _expr_source_identity(expr: ExprNode) -> str:
-    if isinstance(expr, LiteralExpr):
-        return f"literal:{expr.literal_kind}:{expr.value!r}"
-    if type(expr) is FieldAccessExpr:
-        return f"field:{expr.base.name}:{'.'.join(expr.fields)}"
-    if isinstance(expr, NameExpr):
-        return f"name:{expr.name}"
-    start = expr.span.start
-    return f"{start.path}:{start.line}:{start.column}"
 
 def _collect_proc_ref_use_spans(
     node: object,

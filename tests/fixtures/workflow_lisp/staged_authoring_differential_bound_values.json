@@ -1311,5 +1311,23 @@
   ],
   "p",
   "p"
+ ],
+ "d5-call-called-where-bound": [
+  3
+ ],
+ "d5-loop-called-where-bound": [
+  3
+ ],
+ "d5-map-called-where-bound": [
+  [
+   2,
+   3
+  ]
+ ],
+ "d5-operand-called-where-bound": [
+  3
+ ],
+ "d5-r-d5-param-bound-not-passed": [
+  3
  ]
 }
