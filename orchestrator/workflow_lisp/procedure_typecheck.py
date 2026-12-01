@@ -68,6 +68,7 @@ from .prompt_values import (
     compile_time_arguments,
     compile_time_kind,
     references_captured_with_a_provider,
+    is_bound_operand,
     compile_time_specialization_name,
     binds,
     generic_reference_call,
@@ -1393,7 +1394,7 @@ def _typecheck_let_proc_expr_impl(
             capture_value = session_state.proc_ref_value_env.get(capture_name)
             if capture_value is not None:
                 local_proc_ref_env[capture_name] = capture_value
-        capture_value_expr = session_state.value_expr_env.get(capture_name)
+        capture_value_expr = _capture_value_expr(capture_name, session_state.value_expr_env)
         if capture_value_expr is None:
             capture_value_expr = NameExpr(
                 name=capture_name,
@@ -1911,6 +1912,13 @@ def _reads_a_rebound_name(expr, reads, binding_env) -> bool:
     was typed, or a parameter of the local (always a new binder) takes the name."""
     params = {param.name for param in expr.binding.params}
     return any(read in params or origin is None or binding_env.get(read) != origin for read, origin in reads)
+
+
+def _capture_value_expr(capture_name, value_exprs):
+    """The expression a local's capture passes, None for the captured name itself. A role's pre-bound operand is
+    passed by its compiler name, which no binder can take: its bound expression, read where the local is called,
+    would see a name bound again there, against P3's rule that operands are read at the binding."""
+    return None if is_bound_operand(capture_name) else value_exprs.get(capture_name)
 
 
 def _provider_externs_seen(extern_environment, value_env, binding_env) -> frozenset[str]:

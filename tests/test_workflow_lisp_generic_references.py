@@ -219,10 +219,16 @@ def test_role_bound_outside_a_local_is_called_inside_it(tmp_path, model):
     assert _launched_models(_run(tmp_path, body)) == ["claude-haiku-5-5"]
 
 
-@pytest.mark.xfail(strict=True, reason="found 2026-11-30, also on main with no provider bound: a name a role binds, "
-                   "bound again between a local and its call, is read where the local is called")
-def test_role_called_in_a_local_reads_its_operand_where_it_was_bound(tmp_path):
-    body = ROLE_IN_A_LOCAL.replace("MODEL", "m").replace("CALL", '(let* ((m "claude-sonnet-5-5")) (g "x"))')
+@pytest.mark.parametrize("bound, call", [
+    (":who providers.review", "(r (work :task t))"),
+    ("", "(r providers.review (work :task t))"),
+], ids=["a provider bound", "the provider an argument"])
+def test_role_called_in_a_local_reads_its_operand_where_it_was_bound(tmp_path, bound, call):
+    """A name the role binds, bound again between the local and the local's call, does not change the launched
+    model: the local reads the role's pre-bound operand, not the name (with the provider an argument, `main` at
+    `a0dc22fe` launched the rebound model)."""
+    body = (f'(let* ((m "claude-haiku-5-5") (r (bind-proc (proc-ref role) {bound} :model m :timeout 60)))'
+            f' (let-proc ((g ((t String)) -> Result {call})) (let* ((m "claude-sonnet-5-5")) (g "x"))))')
 
     assert _launched_models(_run(tmp_path, body)) == ["claude-haiku-5-5"]
 

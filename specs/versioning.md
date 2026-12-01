@@ -1673,8 +1673,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   again before the local, keeps that refusal. In a procedure specialized for a provider, a role
   bound from its `Provider` parameter and called where an inner binder gives that parameter's name
   another type is `prompt_value_escape` (before: `compiler_defect`; row
-  role-provider-parameter-shadowed); the procedure, not called, builds as before. Every program that
-  compiled before keeps its closed program, digest and identities.
+  role-provider-parameter-shadowed); the procedure, not called, builds as before. A local that
+  captures a role's pre-bound operand now reads it by its compiler name, not by the expression it
+  was bound to: a name that expression reads, bound again between the local and the local's call, no
+  longer changes the call (a role bound with `:model m` launched the model `m` held at the call).
+  Such a program, and any program whose local calls a role with an operand bound from a name or an
+  expression, compiles under a new digest; every other program that compiled before keeps its
+  closed program, digest and identities.
 
 ### Run-time corrections without a new target
 

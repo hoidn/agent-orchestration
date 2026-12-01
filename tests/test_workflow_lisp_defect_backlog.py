@@ -72,7 +72,8 @@ let-proc-role-capture (the same through a reference over a generic procedure, th
 that plan's Task P3. Row role-provider-parameter-shadowed (a role bound from a `Provider` parameter whose name an
 inner `let*` binds again before the call) was found by the review of that plan's documents task, and row
 let-proc-provider-parameter-capture (a local that captures a `Provider` parameter and binds a role from it) by the
-fix of these three rows.
+fix of these three rows, and row let-proc-alias-capture-rebound (a local with an effect capturing an alias whose
+source is bound again before the call) by its revision.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -195,6 +196,7 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
     "let-proc-provider-parameter-capture": CAPTURED_COMMAND,
+    "let-proc-alias-capture-rebound": value(100, "x"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -330,6 +332,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "role-provider-parameter-shadowed": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-provider-parameter-capture": ("crash", "ValueError",
                                             "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "let-proc-alias-capture-rebound": ("value", 100, "x"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -513,6 +516,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-role-capture": ("ran", 0, 1, 0),
     "role-provider-parameter-shadowed": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture": None,
+    "let-proc-alias-capture-rebound": ("value", 1, "x"),
     "E8": ("value", 3),
     "E9": ("value", 1),
     "E9-local": ("value", 5),
@@ -1136,6 +1140,10 @@ ROWS: dict[str, Row] = {
     "let-proc-effect-capture": row(value(6, "q", "q"), "() -> Int (let* ((a (plain 5))) (let-proc ((h ((x Int)) -> "
                                    "Int (+ a (plain x)))) (h 1)))",
                                    f"(defproc plain ((x Int)) -> Int (let* ((seen {E('q', 1, 'Int')})) x))"),
+    # Found by the fix of the let-proc provider rows (2026-11-30), the same on `main`: a local with an effect captures
+    # `m`, bound to the name `a`; `a` is bound again between the local and its call, and the call reads that `a`.
+    "let-proc-alias-capture-rebound": row(value(1, "x"), "() -> Int (let* ((a 1) (m a)) (let-proc ((g ((q Int)) -> "
+                                          f"Int (+ m {E('x', 0, 'Int')}))) (let* ((a 100)) (g 0))))"),
     "E8": row(value(3), "() -> Int (outer 2)", AP, ADD,
               "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1))"),
     "E9": row(value(1), E9_RUN, AP, E9_H, inputs=("n=1",)),
@@ -1333,10 +1341,10 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
   (defworkflow run ((message String)) -> Result (f2 providers.review)))'''),
     # Found while fixing the two rows above (2026-11-30), the same on `main`: a local that captures a `Provider`
     # parameter of its procedure and passes it to a `Provider` parameter, here through a role bound in its own body
-    # (a direct call of the role with it crashes the same way). Whether such a capture runs or is refused (the local
-    # that calls `provider-result` on the captured parameter is `provider_result_provider_invalid`) is not decided,
-    # so no outcome is wanted.
-    "let-proc-provider-parameter-capture": ProviderRow(None, '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+    # (a direct call of the role with it crashes the same way). Wanted, by the coordinator's ruling (2026-11-30): the
+    # refusal of a provider used as a value. Open: the local's own typing cannot tell a reached procedure from an
+    # unreached one, and the crash is raised in the closed build (`CommandScopeContext.bind`), outside this fix.
+    "let-proc-provider-parameter-capture": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule main) (export run) (defrecord Result (ok Bool))
   (defprompt work (:fills (task :text)) -> Result "Do {task}.")
   (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T

@@ -481,6 +481,12 @@ def lowers_only_typed(subject: Any, context: Any) -> bool:
 _BOUND_OPERAND = f"%bound{HIDDEN_SEPARATOR}"
 
 
+def is_bound_operand(name: str) -> bool:
+    """`name` is the compiler name of a pre-bound operand (`prebind_called_references`)."""
+
+    return name.startswith(_BOUND_OPERAND)
+
+
 def _generic_reference(value: object, procedure_catalog: Any) -> bool:
     """`value` is `(bind-proc (proc-ref g) …)` with `g` a generic procedure."""
 
