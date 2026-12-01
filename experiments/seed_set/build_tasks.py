@@ -10,18 +10,20 @@ them tier by tier and owns the manifest. Provider-free and mechanical. Rules, in
 3. Screen (`_evaluate`): the change's touched test files once on the parent (its tests overlaid) and once
    on the change, in `git archive` trees. Fail-to-pass: a function new in the change, all instances passing
    or skipping (one passing) on it, some instance failing or uncollected on the parent. >= 2 needed; the
-   first by `rank(node id)` is visible, the rest hidden.
+   first by `rank(node id)` is visible, the rest hidden. Existing (`existing_tests`): every other function
+   of the touched test files, all instances passing or skipping (one passing) on both sides.
 4. Package (`write_package`, the layout of `experiments/compare/README.md`): `seed/` = the change's
    `tests/` files minus hidden functions (`ast` line ranges) plus `dev-check.json`; `hidden/` = the
-   change's versions; `hidden_tests.txt` = hidden functions and touched test files; empty
+   change's versions; `hidden_tests.txt` = one node per function: every fail-to-pass function (the visible
+   one first, then the hidden ones), then the existing ones, which the fix must not break; empty
    `anchors/<id>-base.diff`; `anchors/<id>-upstream.diff` = the change without `tests/`; `intent.txt` = the
    statement; `task.txt` adds the visible check and the hands-off rule.
 5. Leaks: a hidden name (whole word) in the statement or the seeded tree.
 6. Provider guard (`sandboxed`): fresh no-provider stubs first on `PATH` for every run; any logged line
    rejects the candidate ("tests attempt a provider call", argv in `note`).
 7. Oracle (`oracle`), on `repos.build_candidate` and `summarize.hidden_failures`, `RUNS` times per side:
-   base fails the visible check and every hidden function; with the upstream anchor applied the visible
-   check passes and no hidden node fails, each hidden evaluation under `HIDDEN_LIMIT_SEC`. First deviation
+   base fails the visible check and exactly the fail-to-pass nodes; with the upstream anchor applied the
+   visible check passes and no hidden node fails, each hidden evaluation under `HIDDEN_LIMIT_SEC`. First deviation
    rejects (no retries). With `withheld`, the check-withheld form (`forms.py`) must pass it too, and its
    check must leave the clone exactly as it was.
 8. Admit (`admit`), rank order: skip one whose `orchestrator/` file two admitted tasks already change; stop
@@ -217,6 +219,17 @@ def fail_to_pass(base, fixed, new_functions):
                   and any(b == "fail" for _, b in rows))
 
 
+def existing_tests(base, fixed, f2p):
+    """Function node ids other than `f2p` whose instances all pass or skip on the parent and on the fix, one
+    passing on each: the existing tests the fix must not break."""
+    groups = {}
+    for node, kind in fixed.items():
+        groups.setdefault(node.split("[")[0], []).append((kind, base.get(node, "fail")))
+    ok = ("pass", "skip")
+    return sorted(g for g, rows in groups.items() if g not in f2p and all(k in ok and b in ok for k, b in rows)
+                  and any(k == "pass" for k, _ in rows) and any(b == "pass" for _, b in rows))
+
+
 def archive(repo, commit, dest, paths=()):
     dest.mkdir(parents=True, exist_ok=True)
     tar = subprocess.run(["git", "-C", str(repo), "archive", commit, *paths], capture_output=True, check=True).stdout
@@ -257,8 +270,9 @@ def leak_reason(text, hidden_names, seeded_tree):
     return None
 
 
-def write_package(cand, visible, hidden, pkg):
-    """Write the harness package for `cand` into `pkg`; return the hidden function names."""
+def write_package(cand, visible, hidden, pkg, existing=()):
+    """Write the harness package for `cand` into `pkg`; return the hidden fail-to-pass function names (the
+    visible one is named in `dev-check.json` and the existing ones are in the seeded tree by design)."""
     repo, sha, parent, tid = Path(cand["repo"]), cand["commit"], cand["parent"], pkg.name
     hidden_by_file = {}
     for node in hidden:
@@ -274,8 +288,7 @@ def write_package(cand, visible, hidden, pkg):
         (pkg / "seed" / path).write_bytes(content)
     argv = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", visible]
     (pkg / "seed/dev-check.json").write_text(json.dumps({"argv": argv, "timeout_sec": RUN_TIMEOUT_SEC}, indent=2) + "\n")
-    touched = [p for p in cand["tests"] if TEST_FILE.match(p)]
-    (pkg / "hidden_tests.txt").write_text("".join(f"{n}\n" for n in [*hidden, *touched]))
+    (pkg / "hidden_tests.txt").write_text("".join(f"{n}\n" for n in [visible, *hidden, *existing]))
     (pkg / "anchors").mkdir()
     (pkg / "anchors" / f"{tid}-base.diff").write_bytes(b"")
     (pkg / "anchors" / f"{tid}-upstream.diff").write_bytes(
@@ -303,10 +316,10 @@ def visible_passes(pkg, clone):
     return ok, round(time.monotonic() - started, 1), None, output[-4000:]
 
 
-def oracle(repo, pkg, clone, runs=RUNS, visible=visible_passes, hidden_runs=True):
+def oracle(repo, pkg, clone, runs=RUNS, visible=visible_passes, hidden_runs=True, f2p=()):
     """(reject reason or None, wall times, the base runs' visible-check outputs); the package's check on the
-    harness's seeded candidate. `visible(pkg, clone)` -> (passed, seconds, reject reason or None, output)."""
-    hidden = [n for n in (pkg / "hidden_tests.txt").read_text().split() if "::" in n]
+    harness's seeded candidate. `visible(pkg, clone)` -> (passed, seconds, reject reason or None, output);
+    `f2p`: the fail-to-pass nodes, exactly the hidden nodes the base must fail."""
     nodes = (pkg / "hidden_tests.txt").read_text().split()
     seeded = repos.build_candidate(repo, (pkg / "base_commit").read_text().strip(), pkg / "seed", clone)
     times, outputs = {"visible_base": [], "hidden_base": [], "visible_fix": [], "hidden_fix": []}, []
@@ -332,8 +345,8 @@ def oracle(repo, pkg, clone, runs=RUNS, visible=visible_passes, hidden_runs=True
                 return f"visible check {'fails on the fix' if ok is False else 'passes on the base'} (run {i + 1})", times, outputs
             if not hidden_runs:
                 continue
-            if side == "base" and set(hidden_run("hidden_base", hidden)) != set(hidden):
-                return f"a hidden function passes on the base (run {i + 1})", times, outputs
+            if side == "base" and set(hidden_run("hidden_base", nodes)) != set(f2p):
+                return f"the base fails other hidden nodes than the fail-to-pass ones (run {i + 1})", times, outputs
             if side == "fix" and hidden_run("hidden_fix", nodes):
                 return f"a hidden node fails on the fix (run {i + 1})", times, outputs
             if side == "fix" and times["hidden_fix"][-1] >= HIDDEN_LIMIT_SEC:
@@ -445,7 +458,7 @@ def _evaluate(cand, box, pkg, runs):
         return {"reason": f"{len(groups)} fail-to-pass function(s), need 2", "times": times, "f2p": groups}
     visible, hidden = split(groups)
     remove(pkg)
-    names = write_package(cand, visible, hidden, pkg)
+    names = write_package(cand, visible, hidden, pkg, existing_tests(base, fixed, groups))
     shutil.copytree(pkg / "seed", box / "base", dirs_exist_ok=True)
     for path in [p for p in cand["tests"] if p.endswith(".py")]:
         try:
@@ -455,7 +468,7 @@ def _evaluate(cand, box, pkg, runs):
     reason = leak_reason((pkg / "intent.txt").read_text(), names, box / "base")
     if reason:
         return {"reason": reason, "times": times, "visible": visible, "hidden": hidden}
-    reason, oracle_times, outputs = oracle(repo, pkg, box / "clone", runs)
+    reason, oracle_times, outputs = oracle(repo, pkg, box / "clone", runs, f2p=groups)
     return {"reason": reason, "times": {**times, **oracle_times}, "visible": visible, "hidden": hidden,
             "package_sha256": package_hash(pkg), "base_outputs": outputs, "clone": str(box / "clone")}
 

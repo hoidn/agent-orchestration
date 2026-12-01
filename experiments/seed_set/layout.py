@@ -2,7 +2,12 @@
 
 `Study` names the frozen runtime, the work root (agents' trees and run records), the pools root, the results
 directory, the task list, the judge-calibration criterion (the freeze's `criterion.json` lies beside it) and the
-state directory holding the spend ledger (`~/.local/state/seed-set` for the command line; tests pass their own).
+state directory holding the spend ledger (`~/.local/state/seed-set-2` for the command line; tests pass their own).
+
+The second study (`docs/plans/2026-11-30-seed-set-study-2-plan.md`) runs `STUDY_TRANCHES`: the arm-separation probe
+(`ARM_PROBE`, one Haiku and one Sonnet direct run on each of the draw's probe tasks, `drawn`), the smoke and the
+calibration. The first study's redraw and Luna smoke keep their code and planned runs here, but no cap admits them.
+What follows is the first study's account of the tranches it ran.
 
 Tranches: the smoke runs on the manifest's `set: "smoke"` task (coordinator ruling 1, 2026-11-12: the leaking
 T3 task left the drawn set, the reserve took its place and the smoke moved to the first T2 task that is not a
@@ -33,13 +38,17 @@ EFFORT = "medium"
 # runs per task and arm, per tranche: the smoke runs every program once on the smoke task
 LUNA_SMOKE, LUNA_POOL = "luna_smoke", "luna"  # the Luna smoke's tranche and its pool's kind
 SEED_EVALUATION, SEED_POOL = "seed_evaluation", "seed"  # the seed evaluation's tranche (Step 3) and its pools' kind
+ARM_PROBE = "arm_probe"  # the second study's arm-separation probe (its plan, section 3): hidden tests only
 PLANNED = {"smoke": dict.fromkeys(("direct", "direct_sonnet", "retry_until_check", "implement_check_repair",
                                    "implement_review_revise"), 1),
-           "calibration": {"direct": 4, "direct_sonnet": 1}, "redraw": {"direct": 1},  # redraw: one per probe step
+           ARM_PROBE: {"direct": 1, "direct_sonnet": 1}, "calibration": {"direct": 4, "direct_sonnet": 2},
+           "redraw": {"direct": 1},  # the first study's ladder probe, one per probe step; no cap admits it now
            LUNA_SMOKE: {"direct_luna": 1, "retry_until_check_luna": 1}}
-RETESTS = {"smoke": 0, "calibration": 10, "redraw": 0, LUNA_SMOKE: 0}  # the first tasks of the tranche, in its order
-STUDY_TRANCHES = ("smoke", "calibration", "redraw")
-SMOKES = ("smoke", LUNA_SMOKE)  # on the smoke task; a slot a usage limit cut never runs again
+RETESTS = {"smoke": 0, ARM_PROBE: 0, "calibration": 10, "redraw": 0, LUNA_SMOKE: 0}  # the tranche's first tasks
+STUDY_TRANCHES = ("smoke", ARM_PROBE, "calibration")
+DENY_WEB = ("smoke", ARM_PROBE, "calibration")  # their candidate and judge units deny the web tools (review ruling 10)
+SMOKES = ("smoke", LUNA_SMOKE)  # on the smoke task
+NO_RERUN = (*SMOKES, ARM_PROBE)  # a slot a usage limit cut never runs again (the probe: its pair is void)
 CHOSEN = "calibration-tasks.json"  # under the results directory
 SEED_TASKS = "seed-tasks.json"  # under the results directory: the seed evaluation's tasks and judge (`seed-tasks`)
 SEED_CRITERION = "judge-seeds.json"  # beside the judge-calibration criterion: the seed pools' one-judge criterion
@@ -104,12 +113,22 @@ def seed_task_list(study):
     return load(path) if path.is_file() else None
 
 
+def drawn(study, roles=("probe",)):
+    """The check-withheld packages (`withheld_id`) of the task list's rows whose `draw` is one of `roles`, in rank
+    order (the study-2 plan's Task 10: `probe` is drawn for the probe and the calibration, `calibration` for the
+    calibration only)."""
+    rows = sorted((row for row in task_rows(study) if row.get("draw") in roles), key=lambda row: row["rank"])
+    return [row["withheld_id"] for row in rows]
+
+
 def tranche_tasks(study, tranche):
-    """The tasks a tranche may run, in order: the smoke task for either smoke, every ladder package for the probe,
-    the seed task list's survivors for the seed evaluation ([] before `seed-tasks`), the chosen tasks for the
-    calibration."""
+    """The tasks a tranche may run, in order: the smoke task for either smoke, the draw's probe tasks for the arm
+    probe (`drawn`), every ladder package for the first study's probe, the seed task list's survivors for the seed
+    evaluation ([] before `seed-tasks`), the chosen tasks for the calibration."""
     if tranche == SEED_EVALUATION:
         return (seed_task_list(study) or {}).get("tasks", [])
+    if tranche == ARM_PROBE:
+        return drawn(study)
     rows = task_rows(study)
     if tranche in SMOKES:
         return [row["id"] for row in rows if row.get("set") == "smoke"]
@@ -133,7 +152,24 @@ def require_tasks(study, tranche, tasks, kind="first", arm=None):
         allowed = allowed[:RETESTS[tranche]]
     if not tasks or set(tasks) - set(allowed):
         raise SystemExit(f"{tranche} {kind} takes tasks among {allowed}, not {sorted(set(tasks) - set(allowed))}")
+    if tranche == ARM_PROBE:
+        require_probe_order(study, tasks)
     return ladder.fix_commits(task_rows(study))
+
+
+def require_probe_order(study, tasks):
+    """The arm probe runs its tasks one at a time in the frozen order (study-2 plan, section 3): a task's pair starts
+    only when every earlier task's planned runs have started and settled in the ledger."""
+    entries = spend.rows(study.ledger)
+    done = spend.settled(entries)
+    settled = {(row.get("task"), row.get("arm")) for row in spend.starts(entries)
+               if row["tranche"] == ARM_PROBE and row["unit"] in done}
+    order = tranche_tasks(study, ARM_PROBE)
+    for task in tasks:
+        if waiting := [f"{t}/{a}" for t in order[:order.index(task)] for a in PLANNED[ARM_PROBE]
+                       if (t, a) not in settled]:
+            raise SystemExit(f"{ARM_PROBE} {task} waits for the earlier tasks' runs to settle, in the frozen order: "
+                             f"{waiting[:4]} ({len(waiting)})")
 
 
 def require_pool_kind(tranche, kind):
@@ -287,6 +323,13 @@ def judge_units(study):
 
 
 REBUILT = ".2"  # a pool with a judge cut by a usage limit is rebuilt once, from the same records, as <kind>.2
+FAULT = "judging-fault.json"  # in a first pool's records: its summary failed on a judging fault (study 2, Task 4)
+
+
+def rebuilds(pool):
+    """Whether `pool`, a first build, is rebuilt once as <kind>.2: a judge cut by a usage limit, or a judging fault
+    recorded by `summarize` (`FAULT`)."""
+    return bool(cut_judges(pool)) or (Path(pool) / "records" / FAULT).is_file()
 
 
 def current_pool(study, task, kind):

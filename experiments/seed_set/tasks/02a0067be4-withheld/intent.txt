@@ -8,4 +8,8 @@ rows disagree on stop_reason or promptId, or do not chain, is rejected. The fake
 Claude CLI writes the split shape on a file's first turn. Offline, the three
 Task 6a snapshots bind at end lines 34, 48, 62.
 
-wc -l: native_store.py 482
+What the change must do, as tests kept out of the repository check it:
+A final assistant message split across rows is not a completed turn when its rows disagree on stop_reason or one of its rows lacks the promptId: the Claude adapter finds no completed turn.
+Three sequential turns, the first of which ends in a split final message, bind in order: each turn binds after the previous turn's position, at its own final row, with its own user line.
+A split final message binds at its last row: the completed turn's position is the message's last row, and its user line is the turn's user row.
+The existing tests must keep passing.

@@ -76,15 +76,16 @@ def score(task, out, runtime):
 
 
 def check(package, work, runtime=b.ROOT, reps=REPS):
-    """`reps` guarded repetitions on one package; its stability entry."""
+    """`reps` guarded repetitions on one package; its stability entry. A repetition scores two clones, so its
+    backstop is two clones' hidden-set backstops (`host.backstop`)."""
     runs = []
     for k in range(reps):
         out = Path(work) / f"{package.name}-{k}"
         done, attempts = host.guarded([sys.executable, "-m", "experiments.seed_set.anchors", "--one", str(package),
-                                       str(out), str(runtime)])
+                                       str(out), str(runtime)], timeout=2 * host.backstop(package))
         shutil.rmtree(out, ignore_errors=True)
         if attempts or done.returncode:
-            runs.append({"error": (str(attempts) if attempts else done.stderr[-500:])})
+            runs.append({"error": (str(attempts) if attempts else f"exit {done.returncode}: {done.stderr[-500:]}")})
             continue
         runs.append(json.loads(done.stdout.splitlines()[-1]) | {"load": os.getloadavg()[0]})
     return judge(package, runs)

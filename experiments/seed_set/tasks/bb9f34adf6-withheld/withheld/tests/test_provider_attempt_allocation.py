@@ -832,39 +832,37 @@ def test_repair_skips_semantically_invalid_newest_backup_for_older_valid_backup(
 
 
 
-def test_provider_attempt_barrier_failure_prevents_allocator_commit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import orchestrator.state as state_module
 
-    root = _prepare_direct_scope_root(tmp_path, run_id="barrier-write-failure")
+
+
+
+def test_repair_refuses_allocator_bearing_backup_without_legacy_signal(
+    tmp_path: Path,
+) -> None:
+    root = _prepare_direct_scope_root(tmp_path, run_id="allocator-backup-repair")
     root.update_control_flow_counters(1, {"Provider": 1})
     root.start_step("Provider", 0, "provider", "ProviderStep", 1)
     scope = _attempt_module().ProviderAttemptScope.from_dict(
         _direct_scope_payload(root)
     )
-    primary_before = root.state_file.read_bytes()
-    real_writer = state_module.durable_atomic_write
+    backup_payload = json.loads(root.state_file.read_bytes())
+    backup_payload["provider_attempt_allocations"] = {
+        scope.key: {
+            "scope": scope.to_dict(),
+            "last_allocated_ordinal": 1,
+            "events": [{"ordinal": 1, "event": "allocated"}],
+        }
+    }
+    backup = root.run_root / "state.json.step_Provider.bak"
+    backup.write_text(json.dumps(backup_payload, indent=2), encoding="utf-8")
+    backup_bytes = backup.read_bytes()
+    corrupt_primary = b"invalid json {"
+    root.state_file.write_bytes(corrupt_primary)
+    repairing = StateManager(tmp_path, run_id=root.run_id)
 
-    def fail_barrier(path: Path, payload: bytes) -> None:
-        if path.name == ".provider-attempt-allocation-started":
-            raise OSError("barrier write failed")
-        real_writer(path, payload)
-
-    monkeypatch.setattr(state_module, "durable_atomic_write", fail_barrier)
-
-    with pytest.raises(OSError, match="barrier write failed"):
-        root.allocate_provider_attempt(scope)
-
-    assert root.state_file.read_bytes() == primary_before
-    assert not (root.run_root / ".provider-attempt-allocation-started").exists()
-    assert root.state is not None
-    assert root.state.provider_attempt_allocations == {}
-
-
-
-
+    assert repairing.attempt_repair() is False
+    assert repairing.state_file.read_bytes() == corrupt_primary
+    assert backup.read_bytes() == backup_bytes
 
 
 

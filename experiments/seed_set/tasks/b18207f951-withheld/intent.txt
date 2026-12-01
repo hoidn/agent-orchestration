@@ -8,3 +8,8 @@ host-side corruption; create the child control root before cloning so an
 orphan clone is never discarded unless it is bound to the child run id;
 fsync the run-ref-children entry; test a torn recipe next to published
 authority.
+
+What the change must do, as tests kept out of the repository check it:
+Provisioning a confined child whose attempt workspace already holds a clone, while the child's control root (named by the child run id) does not exist, is refused with RunRefRuntimeError code run_ref_evidence_invalid; the existing clone is kept unchanged and no control root is created.
+A file in the host clone whose name has the copier's temporary shape (.rr- followed by 16 hex digits and .tmp) makes both seeding the holder tmpfs from the clone and the checkpoint preflight of the clone refuse with RunRefCheckpointError code run_ref_environment_changed (host-side corruption), not with the guest escape code.
+The existing tests must keep passing.

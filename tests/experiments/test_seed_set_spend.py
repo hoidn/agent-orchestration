@@ -16,7 +16,8 @@ import pytest
 from experiments.compare.repos import sha256_file
 from experiments.seed_set import anchors, host, layout, rules, spend, study, units
 from tests.experiments.seed_set_offline_support import (
-    REPORTED_USD, SPEND_TERMS, USAGE, committed_runtime, stable_anchors, stand_in_login, write_frozen_criterion,
+    REPORTED_USD, SPEND_TERMS, USAGE, committed_runtime, first_study, stable_anchors, stand_in_login,
+    write_frozen_criterion,
 )
 
 H, S = spend.HAIKU, spend.SONNET
@@ -57,10 +58,9 @@ def test_an_unknown_tranche_refuses():
 
 def test_caps_are_the_plans_budget():
     caps = {t: {k: dict(m) for k, m in kinds.items()} for t, kinds in spend.CAPS.items()}
-    assert caps == {"smoke": {"candidate": {H: 10, S: 1}, "judge": {H: 1, S: 1}},
-                    "calibration": {"candidate": {H: 100, S: 20}, "judge": {H: 30, S: 30}},  # ruling R19
-                    "redraw": {"candidate": {H: 40, S: 0}, "judge": {H: 0, S: 0}},  # review2 M4: probe only
-                    "luna_smoke": {"candidate": {spend.LUNA: 4}, "judge": {H: 1}}}  # Luna plan, ruling L-R8
+    assert caps == {"arm_probe": {"candidate": {H: 16, S: 16}, "judge": {H: 0, S: 0}},  # study 2, section 3
+                    "smoke": {"candidate": {H: 10, S: 1}, "judge": {H: 1, S: 1}},
+                    "calibration": {"candidate": {H: 80, S: 40}, "judge": {H: 32, S: 32}}}  # study 2, section 4
 
 
 def test_a_start_is_appended_before_it_is_returned(ledger):
@@ -99,8 +99,8 @@ def test_tranches_and_kinds_do_not_share_allowance(ledger):
 
 
 def test_a_batch_that_does_not_fit_is_refused_before_any_start(ledger):
-    with pytest.raises(SystemExit, match="21 calls planned but 20"):
-        spend.check(ledger, "calibration", "candidate", S, 21, env("calibration"))
+    with pytest.raises(SystemExit, match="41 calls planned but 40"):
+        spend.check(ledger, "calibration", "candidate", S, 41, env("calibration"))
 
 
 @pytest.mark.parametrize("model", ["claude-fable-5-1", "claude-opus-5-5", "claude-haiku", "haiku", "", None])
@@ -131,9 +131,10 @@ def runner(tmp_path, monkeypatch):
 
 
 def ready(runner, smoke=True, chosen=True):
-    """The ledger as the calibration needs it: a freeze and, unless told otherwise, a passed smoke and the probe
-    readout's hash of the chosen tasks (t1 and t2)."""
+    """The ledger as the calibration needs it: a freeze, a passing arm probe and, unless told otherwise, a passed
+    smoke and the probe readout's hash of the chosen tasks (t1 and t2)."""
     rules.record_freeze(runner)
+    spend.record(runner.ledger, layout.ARM_PROBE, verdict="pass")
     if smoke:
         spend.record(runner.ledger, "smoke", passed=True)
     if chosen:
@@ -178,7 +179,7 @@ def test_judges_without_authorization_refuse(runner, monkeypatch):
     ("calibration", "retry_until_check", ["t1"], "not retry_until_check"),
     ("calibration", "direct", ["r1"], "takes tasks among"),
     ("smoke", "direct", ["r1"], "takes tasks among"),  # the smoke runs on the last reserve task only
-    ("redraw", "direct", ["t1"], "ladder probe only"),
+    ("redraw", "direct", ["t1"], "unknown tranche"),  # the first study's ladder probe: no cap admits it
 ])
 def test_a_run_outside_the_tranches_plan_refuses(runner, monkeypatch, tranche, arm, tasks, match):
     monkeypatch.setenv(AUTH, tranche)
@@ -198,7 +199,7 @@ def test_the_ledger_lies_in_the_home_state_directory_whatever_the_results_path(m
     monkeypatch.setenv("HOME", str(tmp_path))
     ledgers = {study.study_of(study.parser().parse_args(["--results", str(tmp_path / name), "ledger"])).ledger
                for name in ("a", "b")}
-    assert ledgers == {tmp_path / ".local" / "state" / "seed-set" / "spend-ledger.jsonl"}
+    assert ledgers == {tmp_path / ".local" / "state" / "seed-set-2" / "spend-ledger.jsonl"}
 
 
 def test_a_run_with_calls_but_no_ledger_row_refuses_every_start(runner, monkeypatch):
@@ -524,8 +525,10 @@ def test_a_cut_unit_whose_session_audit_fails_is_an_incident_and_its_pause_stays
         False, "session audit: 2 sessions for 1 recorded calls", [str(records)])
 
 
-def test_a_cut_probe_run_and_its_re_run_are_one_planned_unit_of_the_redraw(runner):  # re-review n4
-    """planned_runs for the redraw counts (task, step) units: 21 probe units, one of them cut and run again, are 21."""
+def test_a_cut_probe_run_and_its_re_run_are_one_planned_unit_of_the_redraw(runner, monkeypatch):  # re-review n4
+    """planned_runs for the redraw counts (task, step) units: 21 probe units, one of them cut and run again, are 21
+    (the first study's ladder probe, under its configuration)."""
+    first_study(monkeypatch)
     for k in range(21):
         spend.reserve(runner.ledger, "redraw", "candidate", H, 1, f"/w/{k}", env("redraw"), price=P, task=f"t{k}",
                       arm="direct", step="first")
@@ -1095,6 +1098,7 @@ def test_the_command_line_refuses_an_unauthorized_launch_before_preparing_anythi
 
 @pytest.mark.parametrize("step", ["pool", "judge"])
 def test_the_redraw_tranche_never_pools_or_judges(runner, monkeypatch, step):  # review2 M4
+    first_study(monkeypatch)  # the first study's ladder probe
     monkeypatch.setenv(AUTH, "redraw")
     ready(runner)
     pool_dir_of(runner, "t1")
@@ -1602,7 +1606,7 @@ def pools_ready(runner, monkeypatch, *tasks):
 
 def test_judges_skip_every_pool_whose_judges_the_caps_cannot_both_hold_and_say_so(runner, monkeypatch):  # minor 7
     pools = pools_ready(runner, monkeypatch, "t1", "t2")
-    for k in range(30):
+    for k in range(spend.CAPS["calibration"]["judge"][H]):
         spend.reserve(runner.ledger, "calibration", "judge", H, 1, f"/elsewhere/{k}#{H}", env("calibration"), price=P)
     with pytest.raises(SystemExit) as refused:
         study.judge(runner, "calibration", "first", ["t1", "t2"])

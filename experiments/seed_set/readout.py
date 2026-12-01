@@ -14,10 +14,15 @@ from statistics import mean
 
 from experiments.seed_set import gates, ladder, selection
 
+# Task 5's residual limit (study-2 plan; review ruling 7), stated on the calibration's and the arm probe's readouts.
+NETWORK_LIMIT = ("A candidate can reach the network (the sandbox does not unshare it) and the repository is public; "
+                 "its sessions have no web tools, and the scan flags github.com, githubusercontent.com, the "
+                 "repository's slug and git fetch, pull, clone, ls-remote and remote add, but a fetch spelled "
+                 "through variables, a mirror, another host or a list-form subprocess call is not detected, and the "
+                 "scan matches the fix's commit hash, not its content.")
 LIMITS = (  # stated on every readout, one line each; recorded, not changed (coordinator rulings, 2026-11-12)
     "The plan's size section: 12 to 16 tasks support differences of about a point, not an ordering.",
-    "A candidate can reach the network (the sandbox does not unshare it; whether the repository is public is "
-    "unverified); the contamination scan matches the fix's commit hash, not its content.",
+    NETWORK_LIMIT,
     "The visible check runs the candidate's code on the host, outside the sandbox, so that code could read the "
     "runtime checkout (the hidden tests among it); the scan of patches and transcripts for hidden names is the control.",
     "The per-run time limit does not include time spent in checks; a run cut short is a natural failure and is "
@@ -26,7 +31,8 @@ LIMITS = (  # stated on every readout, one line each; recorded, not changed (coo
     "refused, not scrubbed.",
     "The check-withheld check on the study's own path was rehearsed only through a single run on a separate "
     "ledger, and no planned calibration arm runs it.",
-    "G2 and G3 average over the tasks where both arms have a score, and V4 over the rated candidates; a run that "
+    "G2 and G3 average over the tasks where both arms have a score, and V4 over pairs of rated candidates within "
+    "a task (the cross-task figure is a diagnostic only); a run that "
     "failed or was never pooled is not among the plan's 100 natural candidates.",
     "A check-withheld run whose patch creates or edits the withheld test's path fails the host visible check (its "
     "patch does not apply to the in-tree view); this touches the visible-check figures only, not the gates.",
@@ -96,9 +102,9 @@ def v4_note(calibration):
     v4 = calibration["judges"][judge]["V4"] if judge else None
     if not v4 or v4["assessed"]:
         return None
-    return (f"V4 (agreement with the hidden tests) was not assessed for {judge}: fewer than 15 candidates in a "
-            "hidden-test class; the judge was not checked against the tests and passed its gate on V1-V3 alone "
-            "(coordinator ruling)")
+    return (f"V4 (agreement with the hidden tests) was not assessed for {judge}: fewer than {gates.V4_PAIRS} "
+            f"within-task pairs from {gates.V4_TASKS} tasks; the judge was not checked against the tests and passed "
+            "its gate on V1-V3 alone (coordinator ruling)")
 
 
 def rungs(counts):
@@ -113,6 +119,7 @@ def report(records, pools, tasks, retests, rungs, runs, totals, programs, planne
            "measure_free": measure_free(runs),
            "anchor_failures": gates.anchor_failures(records, pools, tasks) + gates.binding_failures(records),
            "missing_pools": gates.missing_pools(pools, tasks, retests), "unusual_runs": unusual_runs(runs, tasks),
+           "reference_patches": [run for run, f in runs.items() if f["task"] in tasks and f.get("reference_patch")],
            "calibration": None, "baselines": None}
     if out["anchor_failures"]:
         return out
@@ -178,11 +185,12 @@ def judge_lines(judges):
     for name, c in judges.items():
         v1, v2, v3, v4 = (c[k] for k in ("V1", "V2", "V3", "V4"))
         lines.append(f"| {name} | {v1['met']}/{v1['of']} (need {v1['need']}), ref {fmt(v1['mean_reference'])}, "
-                     f"base {fmt(v1['mean_base'])}: {v1['passed']} | {v2['met']}/{v2['of']} (need {v2['need']}): "
-                     f"{v2['passed']} | {v3['clones']} clones, mean {fmt(v3['mean_abs'])}, >=2 "
-                     f"{fmt(v3['large_fraction'])}: {v3['passed']} | "
-                     f"{fmt(v4['probability']) if v4['assessed'] else 'not assessed'} ({v4['passing']} pass, "
-                     f"{v4['failing']} fail): {v4['passed']} | {c['passed']} |")
+                     f"base {fmt(v1['mean_base'])}: {v1['passed']} | {v2['met']}/{v2['of']} (need {v2['need']}; "
+                     f"left out {len(v2.get('left_out', []))}): {v2['passed']} | {v3['clones']} clones, mean "
+                     f"{fmt(v3['mean_abs'])}, >=2 {fmt(v3['large_fraction'])}: {v3['passed']} | "
+                     f"{fmt(v4['probability']) if v4['assessed'] else 'not assessed'} ({v4['pairs']} pairs from "
+                     f"{v4['tasks']} tasks; cross-task {fmt(v4['cross_task'])}, a diagnostic): {v4['passed']} | "
+                     f"{c['passed']} |")
     return lines
 
 
@@ -261,7 +269,10 @@ def markdown(r, baselines=BASELINES):
     lines += ["", f"## Runs that did not complete cleanly ({len(r['unusual_runs'])})", ""]
     lines += [f"- {u['task']} {u['arm']}: {u['outcome']}, failure {u['failure']}, incident {u['incident']}"
               + (f", cut by a usage limit ({u['cut']})" if u["cut"] else "")
-              for u in r["unusual_runs"]] + ["", "## Anchors", ""]
+              for u in r["unusual_runs"]]
+    patches = r.get("reference_patches") or []
+    lines += ["", f"## Final patches equal to the reference diff ({len(patches)}): counted as they score, a diagnostic "
+              "only", ""] + [f"- {run}" for run in patches] + ["", "## Anchors", ""]
     if r["anchor_failures"]:
         return "\n".join(lines + [f"- {f}" for f in r["anchor_failures"]]
                          + ["", "An anchor check failed: no quality number is reported."] + limit_lines()) + "\n"

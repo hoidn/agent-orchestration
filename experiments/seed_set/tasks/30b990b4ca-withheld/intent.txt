@@ -1,1 +1,6 @@
 fix: skip private-workflow body probing for unspecialized generic templates at 2.33
+
+What the change must do, as tests kept out of the repository check it:
+At target 2.33, a module whose library exports a generic procedure (with :forall type parameters) that takes a parameter of an applied generic union over those parameters compiles when no workflow calls that procedure: the entry workflow is among the compiled result's validated bundles.
+The same library compiles when the entry workflow calls that generic procedure with concrete types, and the entry workflow is validated.
+The existing tests must keep passing.

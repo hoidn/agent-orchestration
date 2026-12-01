@@ -7,7 +7,7 @@
     "-p",
     "no:cacheprovider",
     "--tb=short",
-    "tests/test_workflow_result_file_freshness.py::test_a_stale_file_on_an_ordinary_nested_bundle_path_is_removed"
+    "tests/test_workflow_result_file_freshness.py::test_a_bundle_parent_replaced_by_a_link_after_validation_does_not_lead_the_removal_outside_the_workspace"
   ],
   "timeout_sec": 600,
   "withheld": true

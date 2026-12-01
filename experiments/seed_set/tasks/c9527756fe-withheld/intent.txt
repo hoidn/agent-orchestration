@@ -7,3 +7,9 @@ Compare discriminant union names token by token so applied names keep their
 head, reject comma-separated application arguments as invalid syntax, and
 keep the new union fields out of repr and empty build JSON so existing
 specialization identities and build bytes are unchanged.
+
+What the change must do, as tests kept out of the repository check it:
+The repr and the build JSON encoding of a non-generic union's type reference, used as a procedure parameter type, contain neither type_params nor type_args.
+Comparing the discriminants of two different applied generic unions, such as Alpha[Item] and Beta[Item], is rejected with variant_tag_union_mismatch.
+Comma-separated type arguments, such as Outcome[Int, String], are rejected as invalid syntax with type_expression_invalid.
+The existing tests must keep passing.
