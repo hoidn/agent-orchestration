@@ -1795,6 +1795,23 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   local now copies the role into its body, as a called one did, and such a program builds. No
   program that built before changes its closed program, digest or identities (over 363 generated
   programs, and the experiments inventory).
+- **A specialization is named by the binder its bound value reads.** The procedure the compiler
+  makes for a `let-proc` local's captures, or for a `bind-proc`, was named from the spelling of
+  each bound value (`name:k`). A procedure with no effect is expanded where it is called, and the
+  expansion renames its parameters, so inside it a local or a role over a parameter, or over a
+  `let*` name read from one, asked for a specialization under another name and stopped with
+  `compiler_defect` (`KeyError` in `compiler.py:_compile_stage3_graph`): for example
+  `(defproc pan ((k Int) (x Int)) -> Int (let-proc ((h ((v Int)) -> Int (+ v k))) (h x)))` called
+  as `(pan 1 n)` (rows `D25`, `D25-plain`, `D10-input-pure`, `D10-literal-let-pure`,
+  let-proc-string-capture-in-provider-procedure; a local or a role called by name, twice, through
+  a `let*` or in an `if`, in such a procedure or in a local with no effect, also through a second
+  procedure, a generic one or a macro). A bound value with a binder is now named by that binder,
+  and such a program builds and runs. A `bind-proc` whose bound value is computed (`(+ v 1)`) has
+  no binder and keeps the crash. A `bind-proc` or a local whose bound value reads a parameter of the expanded procedure,
+  passed to a `ProcRef` parameter, stays refused with `proc_ref_binding_parameter_unsupported`
+  (`E8`). No program that built before changes its closed program, digest or identities (over
+  3,647 programs, generated ones, the defect record's rows and the let-proc capture corpus, and
+  the experiments inventory).
 
 ### Run-time corrections without a new target
 
