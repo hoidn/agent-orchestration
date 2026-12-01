@@ -10,7 +10,7 @@ its process status, and the cleanup calls `recover_failed` makes. Only the keys 
 vendor's `/fork` row, `/exit` and an Enter are ever typed, each only under the screen conditions below; every other
 path ends the TUI by the cleanup's signals, which discard any text it did not submit.
 
-The step is a sequence of awaited predicates (`_await`), each given one screen look (`_Look`) and its bound. The
+The step is a sequence of awaited predicates (`_Tui.wait`), each given one screen look (`_Look`) and its bound. The
 bounds are `Bounds` fields; the screens are those of `agy` `AGY_FORK_VERIFIED`. The store is read by file name only
 (`$HOME/.gemini/antigravity-cli/conversations/<id>.db`); no vendor file is opened.
 """
@@ -30,7 +30,11 @@ from typing import Any, Callable, Mapping
 
 from . import _interactive_terminal_lifecycle as lifecycle
 from .control import ProviderExecutionControl, live_invocation
-from .interactive_terminal import InteractiveTerminalTurnQueueAdapter, _TmuxInteractiveTerminalBackend
+from .interactive_terminal import (
+    InteractiveTerminalError,
+    InteractiveTerminalTurnQueueAdapter,
+    _TmuxInteractiveTerminalBackend,
+)
 from .registry import AGY_FORK_TUI, AGY_FORK_VERIFIED
 
 logger = logging.getLogger(__name__)
@@ -116,6 +120,8 @@ def fork(session_id: str, *, home: Path, cwd: Path, env: Mapping[str, str], tran
                 fork_id = _dialogue(tui, session_id, version, cwd)
             finally:
                 tui.close()     # still registered: a third run-ending signal here ends the TUI's group at once
+    except (InteractiveTerminalError, subprocess.TimeoutExpired) as exc:
+        raise AgyForkFailed("tmux_failed", f"a tmux command failed or timed out ({type(exc).__name__})") from exc
     finally:
         tui.close()             # a start that failed before the control was registered
     _verify(fork_id, session_id, names, store, version)

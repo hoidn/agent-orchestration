@@ -1251,13 +1251,52 @@ def fork_step(tmp_path: Path, transport: Path, mode: str, **bounds):
 ])
 def test_step_refuses_after_its_bound_and_cleans_up(tmp_path, transport_root, mode, bound, reason, keys):
     """10 and 8. A TUI never ready, a fork never confirmed, and an older confirmation block, followed by a later turn,
-    that a redraw brings back into view: refused after the bound; the TUI ended and the namespace removed. The TUI ran with the step's own `PATH`, not this process's
-    (which leads to the suite's blocking stubs): tmux would give the pane its creating client's."""
+    that a redraw brings back into view: refused after the bound; the TUI ended and the namespace removed. The TUI
+    ran with the step's own `PATH`, not this process's (which leads to the suite's blocking stubs): tmux would give
+    the pane its creating client's."""
     outcome, elapsed, root = fork_step(tmp_path, transport_root, mode, **{bound: 2.0})
     (tui,) = tuis(root)
     assert (getattr(outcome, "reason", outcome), tui["keys"], elapsed >= 2.0, alive(tui["pid"]),
             list(transport_root.iterdir()), tui["env"]["PATH"]) == (
         reason, keys, True, False, [], closed_path(root / "bin"))
+
+
+def _failing_once(original, error, when=lambda *args: True):
+    fired = []
+
+    def call(*args, **kwargs):
+        if not fired and when(*args):
+            fired.append(True)
+            raise error
+        return original(*args, **kwargs)
+    return call
+
+
+def _tmux_failures():
+    from orchestrator.providers import agy_fork
+    from orchestrator.providers.interactive_terminal import InteractiveTerminalError
+
+    adapter, backend = agy_fork.InteractiveTerminalTurnQueueAdapter, agy_fork._TmuxInteractiveTerminalBackend
+    timeout = subprocess.TimeoutExpired(["tmux"], 1.0)
+    reads = []      # the first status read is the pane start's own; the second is the step's first look
+    return {
+        "reservation": (adapter, "reserve_recoverable", InteractiveTerminalError("no namespace"), None),
+        "pane_status": (backend, "pane_process_status", timeout, lambda *_: reads.append(1) or len(reads) == 2),
+        "offer_keys": (backend, "offer_keys", InteractiveTerminalError("keys refused"), None),
+        "tmux_command": (subprocess, "run", timeout, lambda argv, *_: "send-keys" in argv and "-l" in argv),
+    }
+
+
+@pytest.mark.parametrize("point", ["reservation", "pane_status", "offer_keys", "tmux_command"])
+def test_step_turns_a_tmux_error_into_tmux_failed_and_cleans_up(tmp_path, transport_root, monkeypatch, point):
+    """8. A tmux error or timeout inside the step (the reservation, a pane status read, the Enter, a tmux command)
+    refuses `tmux_failed`, which the call fails as `provider_preparation_failed`; the TUI is ended and the namespace
+    removed."""
+    owner, name, error, when = _tmux_failures()[point]
+    monkeypatch.setattr(owner, name, _failing_once(getattr(owner, name), error, when or (lambda *args: True)))
+    outcome, _elapsed, root = fork_step(tmp_path, transport_root, "default")
+    assert (getattr(outcome, "reason", outcome), [alive(tui["pid"]) for tui in tuis(root) if alive(tui["pid"])],
+            list(transport_root.iterdir())) == ("tmux_failed", [], [])
 
 
 def test_step_refuses_a_new_screen_naming_both_versions(tmp_path, transport_root):
