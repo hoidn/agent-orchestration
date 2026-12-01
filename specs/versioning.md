@@ -1699,7 +1699,7 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   of the broken-resume path only the refusal on resume is in place; the minor version increment,
   the tag of the last release that resumes such runs and the compatibility-table row are not done.
   The same holds for the correction of a loop state or `match` arm binder that hides a bound
-  argument, above, and for the next one. All three are owed at the next release, `0.4.0`, which
+  argument, above, and for the next four. All six are owed at the next release, `0.4.0`, which
   creates the compatibility table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
 - **A `let-proc` local called by name reads each capture where the local is written.** A local
   called by name (or through a `let*` name bound to it and called) passed each capture the
@@ -1722,6 +1722,45 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   code changes from `proc_ref_binding_parameter_unsupported` to `prompt_value_escape` (row
   let-proc-provider-parameter-capture-passed-forwarded). Every other program that compiled before
   keeps its closed program, digest and identities.
+- **A captured effect's result is read, not run again, when its local is passed.** A `let-proc`
+  local that captures a name holding an effect's result (a command, a procedure with an effect, an
+  `if` or a loop with one, a provider or role call), passed with `proc-ref` to a procedure, ran
+  that effect again at the call: once more for each `proc-ref` written in an operand, a `let*`
+  value, an `if` branch or a loop body, and once more where a procedure maps or loops over it; a
+  provider was launched twice (rows let-proc-effect-capture-passed and its neighbours). The value
+  was right; the command log and the provider launches were not. The build's elaboration now
+  treats such a bound value as the binder's, as the closed program already did, so the effect runs
+  once. Such a program compiles under a new digest, so `resume` of a run of it recorded before this
+  change refuses with `resume_program_changed`: start a new run. A local called by name twice in an
+  operand, or passed into a `list/map-effect` body, built nothing before (`compiler_defect` or
+  `procedure_lowering_unresolved`) and now builds. The same elaboration change corrects the two
+  loop shapes below, which move digests of their own; besides those three, every program that
+  compiled before keeps its closed program, digest and identities: over 2,432 generated programs
+  the digest moved only where the effect had run again, the TD21, staged-authoring and let-proc
+  capture corpora keep theirs, and the experiments inventory is unchanged.
+- **A loop written as an operand or a map body runs its body's effects inside the loop.** A
+  `loop/recur` written as an operand of an operator (directly or in the `done` value of another
+  loop there), or as the body of a `list/map-effect` (the map body itself or a `let*` value in it,
+  whatever encloses the map), ran the command its body ends with outside the loop: also at zero
+  rounds, before an `:on-exhausted` effect that then ran after a `done`, and out of order. For
+  example `(+ 1 (loop/recur ((t 0)) :max 2 :on-exhausted 0 (done (loop/recur ((u t)) :max (- 1 1)
+  :on-exhausted <command ex> (done <command i>)))))` logged `i ex` and now logs `ex`, as
+  [specification 16.3](../docs/design/workflow_lisp_frontend_specification.md#163-effect-placement) states (an effect runs once
+  per loop round); the value was right (rows loop-body-effect-outside-loop and its
+  neighbours). A nested loop used as an operand that crashed (`D7`, `D7-hoisted`) now builds, and
+  one that built moves its digest even where its log is unchanged (with `:max 1` above, `i` on
+  both sides). Such a program compiles under a new digest, so `resume` of a run of it recorded
+  before this change refuses with `resume_program_changed`: start a new run. A loop inside an
+  operator within the map body, or bound by `let*` outside it, was already right and keeps its
+  digest (two programs of the D22 corpus move).
+- **A loop in an operand evaluates its head in the order the specification gives.** A
+  `loop/recur` written as an operand (also in another loop's `done` operand) whose `:state` and
+  `:max` both hold effects ran `:max` first. The binder form now evaluates `:state` before `:max`,
+  and the `fn` form in its written order, as the same loop bound by `let*` or passed as a call
+  argument already did: `(+ <command A> (loop/recur ((s <command Bs>)) :max <command Bm> …))`
+  logged `A Bm Bs` and now logs `A Bs Bm` (rows loop-head-order-operand and -fn). Such a program
+  compiles under a new digest, so `resume` of a run of it recorded before this change refuses with
+  `resume_program_changed`: start a new run.
 
 ### Run-time corrections without a new target
 

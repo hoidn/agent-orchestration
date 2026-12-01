@@ -72,7 +72,7 @@ from ..procedures import (
     procedure_type_env_for,
 )
 from ..prompts import PromptApplicationExpr
-from ..prompt_values import refuse_provider_value
+from ..prompt_values import compile_time_kind, refuse_provider_value
 from ..procedure_refs import ResolvedProcRefValue
 from ..phase import (
     IMPLEMENTATION_ATTEMPT_TARGET_FIELDS,
@@ -2163,6 +2163,7 @@ def _elaborate_expr_to_body(
         prefix, terminal = _normalize_operand(
             expr,
             path=(),
+            closed_program=True,
         )
         if prefix:
             return _elaborate_let_star(
@@ -3034,6 +3035,12 @@ def _elaborate_let_star(
     return build(0, dict(value_env), scope, dict(compile_time_bindings))
 
 
+def _has_runtime_value(type_ref: TypeRef | None) -> bool:
+    """A capture a runtime alias can hold: not a reference, and not a `Provider` or `Prompt` (specialized away)."""
+    return (type_ref is not None and not isinstance(type_ref, (ProcRefTypeRef, WorkflowRefTypeRef))
+            and compile_time_kind(type_ref) is None)
+
+
 def _bind_proc_runtime_capture_sites(
     expr: BindProcExpr,
     *,
@@ -3046,11 +3053,7 @@ def _bind_proc_runtime_capture_sites(
         if isinstance(node, NameExpr):
             if node.name in shadowed:
                 return
-            type_ref = value_env.get(node.name)
-            if type_ref is None or isinstance(
-                type_ref,
-                (ProcRefTypeRef, WorkflowRefTypeRef),
-            ):
+            if not _has_runtime_value(value_env.get(node.name)):
                 return
             if _is_compile_time_reference_value(
                 compile_time_bindings.get(node.name)
@@ -5710,6 +5713,7 @@ def _prebind_effect_argument_matches(
         prefix, expr = _normalize_composite(
             expr,
             path=(),
+            closed_program=True,
         )
         for name, value in prefix:
             match_bindings.append(
