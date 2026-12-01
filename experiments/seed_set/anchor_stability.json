@@ -365,7 +365,7 @@
      "tests/test_workflow_lisp_imported_effects.py::test_wrapper_result_as_match_subject_or_let_binding_returns_the_command_value"
     ],
     "12ea8483f0-withheld-upstream": [],
-    "load": 79.93212890625
+    "load": 7.6650390625
    },
    {
     "12ea8483f0-withheld-base": [
@@ -375,7 +375,7 @@
      "tests/test_workflow_lisp_imported_effects.py::test_wrapper_result_as_match_subject_or_let_binding_returns_the_command_value"
     ],
     "12ea8483f0-withheld-upstream": [],
-    "load": 77.85693359375
+    "load": 9.23291015625
    },
    {
     "12ea8483f0-withheld-base": [
@@ -385,10 +385,10 @@
      "tests/test_workflow_lisp_imported_effects.py::test_wrapper_result_as_match_subject_or_let_binding_returns_the_command_value"
     ],
     "12ea8483f0-withheld-upstream": [],
-    "load": 64.69091796875
+    "load": 8.7978515625
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "07379b1bbda2396bc14e9966e214948505a758f2a40391073501c1d4612cfc42",
   "stable": true
  },
@@ -511,7 +511,7 @@
      "tests/test_workflow_lisp_runtime_source_map.py::test_source_free_contract_violation_uses_generated_step_origin"
     ],
     "194ad866a1-withheld-upstream": [],
-    "load": 37.26416015625
+    "load": 5.8974609375
    },
    {
     "194ad866a1-withheld-base": [
@@ -520,7 +520,7 @@
      "tests/test_workflow_lisp_runtime_source_map.py::test_source_free_contract_violation_uses_generated_step_origin"
     ],
     "194ad866a1-withheld-upstream": [],
-    "load": 30.78857421875
+    "load": 5.69775390625
    },
    {
     "194ad866a1-withheld-base": [
@@ -529,10 +529,10 @@
      "tests/test_workflow_lisp_runtime_source_map.py::test_source_free_contract_violation_uses_generated_step_origin"
     ],
     "194ad866a1-withheld-upstream": [],
-    "load": 29.04248046875
+    "load": 5.75048828125
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "6c865189ec9c19166b97274b1d0f3cfc38894ac7521bf97449737e695f107578",
   "stable": true
  },
@@ -754,7 +754,7 @@
      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_runs_no_command_and_creates_no_run_directory"
     ],
     "2138361feb-withheld-upstream": [],
-    "load": 78.57421875
+    "load": 5.70458984375
    },
    {
     "2138361feb-withheld-base": [
@@ -762,7 +762,7 @@
      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_runs_no_command_and_creates_no_run_directory"
     ],
     "2138361feb-withheld-upstream": [],
-    "load": 69.54150390625
+    "load": 5.8251953125
    },
    {
     "2138361feb-withheld-base": [
@@ -770,10 +770,10 @@
      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_runs_no_command_and_creates_no_run_directory"
     ],
     "2138361feb-withheld-upstream": [],
-    "load": 53.92626953125
+    "load": 5.82080078125
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "56c456be0289781f424c99d28aa97d71b7f7d4460013a61ce5210189ea304f83",
   "stable": true
  },
@@ -820,7 +820,7 @@
      "tests/test_workflow_lisp_float_literals.py::test_target_233_refuses_a_decimal_literal_from_a_macro_template_as_it_refuses_one_written"
     ],
     "23c53f56f7-withheld-upstream": [],
-    "load": 81.39208984375
+    "load": 8.60009765625
    },
    {
     "23c53f56f7-withheld-base": [
@@ -828,7 +828,7 @@
      "tests/test_workflow_lisp_float_literals.py::test_target_233_refuses_a_decimal_literal_from_a_macro_template_as_it_refuses_one_written"
     ],
     "23c53f56f7-withheld-upstream": [],
-    "load": 65.96337890625
+    "load": 8.24853515625
    },
    {
     "23c53f56f7-withheld-base": [
@@ -836,10 +836,10 @@
      "tests/test_workflow_lisp_float_literals.py::test_target_233_refuses_a_decimal_literal_from_a_macro_template_as_it_refuses_one_written"
     ],
     "23c53f56f7-withheld-upstream": [],
-    "load": 62.62548828125
+    "load": 8.0458984375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "d8c7ced4fa101e9601151b5ba9b71b90ec60e2f881793a20be6fb1a966e69b13",
   "stable": true
  },
@@ -994,7 +994,7 @@
      "tests/test_workflow_lisp_generic_unions_runtime.py::test_uncalled_generic_with_applied_union_parameter_compiles"
     ],
     "30b990b4ca-withheld-upstream": [],
-    "load": 53.92626953125
+    "load": 4.4736328125
    },
    {
     "30b990b4ca-withheld-base": [
@@ -1002,7 +1002,7 @@
      "tests/test_workflow_lisp_generic_unions_runtime.py::test_uncalled_generic_with_applied_union_parameter_compiles"
     ],
     "30b990b4ca-withheld-upstream": [],
-    "load": 55.548828125
+    "load": 7.37451171875
    },
    {
     "30b990b4ca-withheld-base": [
@@ -1010,10 +1010,10 @@
      "tests/test_workflow_lisp_generic_unions_runtime.py::test_uncalled_generic_with_applied_union_parameter_compiles"
     ],
     "30b990b4ca-withheld-upstream": [],
-    "load": 62.0947265625
+    "load": 8.8115234375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "994d3ea8127409cd63bead5b52e3b4cf39a9ba9f6b7697bb304438c91325c23f",
   "stable": true
  },
@@ -1136,7 +1136,7 @@
      "tests/test_workflow_evaluated_agent_allocation.py::test_malformed_receipt_field_is_refused_on_read_and_write"
     ],
     "3523bab32e-withheld-upstream": [],
-    "load": 62.62548828125
+    "load": 8.6142578125
    },
    {
     "3523bab32e-withheld-base": [
@@ -1145,7 +1145,7 @@
      "tests/test_workflow_evaluated_agent_allocation.py::test_malformed_receipt_field_is_refused_on_read_and_write"
     ],
     "3523bab32e-withheld-upstream": [],
-    "load": 64.6884765625
+    "load": 8.43505859375
    },
    {
     "3523bab32e-withheld-base": [
@@ -1154,10 +1154,10 @@
      "tests/test_workflow_evaluated_agent_allocation.py::test_malformed_receipt_field_is_refused_on_read_and_write"
     ],
     "3523bab32e-withheld-upstream": [],
-    "load": 59.1630859375
+    "load": 8.24853515625
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "03dfc58c7059bf154101c21b3f5c400115945ecf32a44da7967f77fe2ccd4fd9",
   "stable": true
  },
@@ -1319,7 +1319,7 @@
      "tests/test_workflow_lisp_prefix_scope.py::test_an_effectful_control_value_bound_in_a_loop_body_is_a_located_compiler_defect"
     ],
     "4618696441-withheld-upstream": [],
-    "load": 60.47998046875
+    "load": 5.822265625
    },
    {
     "4618696441-withheld-base": [
@@ -1328,7 +1328,7 @@
      "tests/test_workflow_lisp_prefix_scope.py::test_an_effectful_control_value_bound_in_a_loop_body_is_a_located_compiler_defect"
     ],
     "4618696441-withheld-upstream": [],
-    "load": 67.5869140625
+    "load": 6.05908203125
    },
    {
     "4618696441-withheld-base": [
@@ -1337,10 +1337,10 @@
      "tests/test_workflow_lisp_prefix_scope.py::test_an_effectful_control_value_bound_in_a_loop_body_is_a_located_compiler_defect"
     ],
     "4618696441-withheld-upstream": [],
-    "load": 52.30810546875
+    "load": 6.208984375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "58773ef2c5bcb22c6bfdf24efa7d59596f3cac5cae8dde4dc2778172f392284d",
   "stable": true
  },
@@ -1395,7 +1395,7 @@
      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_mid_list_true_makes_form_exhaustive"
     ],
     "47fa3b42f9-withheld-upstream": [],
-    "load": 55.25537109375
+    "load": 7.4716796875
    },
    {
     "47fa3b42f9-withheld-base": [
@@ -1405,7 +1405,7 @@
      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_mid_list_true_makes_form_exhaustive"
     ],
     "47fa3b42f9-withheld-upstream": [],
-    "load": 47.70751953125
+    "load": 6.02197265625
    },
    {
     "47fa3b42f9-withheld-base": [
@@ -1415,10 +1415,10 @@
      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_mid_list_true_makes_form_exhaustive"
     ],
     "47fa3b42f9-withheld-upstream": [],
-    "load": 50.98193359375
+    "load": 5.9169921875
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "86861d9b8fb1ca543939a34505d12318a66471b35acfb58ca6d80fee9237a28d",
   "stable": true
  },
@@ -1794,7 +1794,7 @@
      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_validates_an_intact_clone_with_setgid_and_setuid_modes"
     ],
     "53f2778113-withheld-upstream": [],
-    "load": 72.2900390625
+    "load": 6.154296875
    },
    {
     "53f2778113-withheld-base": [
@@ -1807,7 +1807,7 @@
      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_validates_an_intact_clone_with_setgid_and_setuid_modes"
     ],
     "53f2778113-withheld-upstream": [],
-    "load": 53.3359375
+    "load": 5.69775390625
    },
    {
     "53f2778113-withheld-base": [
@@ -1820,10 +1820,10 @@
      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_validates_an_intact_clone_with_setgid_and_setuid_modes"
     ],
     "53f2778113-withheld-upstream": [],
-    "load": 33.9970703125
+    "load": 5.82080078125
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "6bc14d2a675e22f02e5a68574c08eeb04e2e4c9d84fd8e92e26a6b0226b8ff04",
   "stable": true
  },
@@ -1876,7 +1876,7 @@
      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_pinned_attempt_without_a_leaf_runner_fails_closed"
     ],
     "5581e78b2a-withheld-upstream": [],
-    "load": 66.77099609375
+    "load": 5.5400390625
    },
    {
     "5581e78b2a-withheld-base": [
@@ -1884,7 +1884,7 @@
      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_pinned_attempt_without_a_leaf_runner_fails_closed"
     ],
     "5581e78b2a-withheld-upstream": [],
-    "load": 39.57958984375
+    "load": 6.052734375
    },
    {
     "5581e78b2a-withheld-base": [
@@ -1892,10 +1892,10 @@
      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_pinned_attempt_without_a_leaf_runner_fails_closed"
     ],
     "5581e78b2a-withheld-upstream": [],
-    "load": 31.8525390625
+    "load": 6.14990234375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "73ab64992224d1b2f48b731130146dc83ffe12c35c82a72e1260b6f03f68c205",
   "stable": true
  },
@@ -1989,7 +1989,7 @@
      "tests/test_workflow_agent_artifact_boundaries.py::test_pure_conversion_guard_checks_every_aggregate_shape"
     ],
     "586d66242d-withheld-upstream": [],
-    "load": 38.0283203125
+    "load": 6.12255859375
    },
    {
     "586d66242d-withheld-base": [
@@ -2008,7 +2008,7 @@
      "tests/test_workflow_agent_artifact_boundaries.py::test_pure_conversion_guard_checks_every_aggregate_shape"
     ],
     "586d66242d-withheld-upstream": [],
-    "load": 33.37841796875
+    "load": 6.17724609375
    },
    {
     "586d66242d-withheld-base": [
@@ -2027,10 +2027,10 @@
      "tests/test_workflow_agent_artifact_boundaries.py::test_pure_conversion_guard_checks_every_aggregate_shape"
     ],
     "586d66242d-withheld-upstream": [],
-    "load": 46.63720703125
+    "load": 5.70458984375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "cefd49a5692d1a2a6f4464b9080ba822d8e0d662d4906f73fd256ed4808a449a",
   "stable": true
  },
@@ -2086,7 +2086,7 @@
      "tests/test_workflow_result_file_freshness.py::test_a_result_path_that_cannot_be_cleared_fails_before_launch_with_its_own_code_at_the_step_source"
     ],
     "658374e119-withheld-upstream": [],
-    "load": 32.04638671875
+    "load": 7.60693359375
    },
    {
     "658374e119-withheld-base": [
@@ -2094,7 +2094,7 @@
      "tests/test_workflow_result_file_freshness.py::test_a_result_path_that_cannot_be_cleared_fails_before_launch_with_its_own_code_at_the_step_source"
     ],
     "658374e119-withheld-upstream": [],
-    "load": 53.70458984375
+    "load": 7.98876953125
    },
    {
     "658374e119-withheld-base": [
@@ -2102,10 +2102,10 @@
      "tests/test_workflow_result_file_freshness.py::test_a_result_path_that_cannot_be_cleared_fails_before_launch_with_its_own_code_at_the_step_source"
     ],
     "658374e119-withheld-upstream": [],
-    "load": 61.77783203125
+    "load": 8.0712890625
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "365301cbb838f076dea0e9dd066212f52e6a723e0c1a5fb5978440e808c2740c",
   "stable": true
  },
@@ -2403,7 +2403,7 @@
      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_pure_value_if_variant_narrowed_reports_diagnostic"
     ],
     "8dbd13c7b8-withheld-upstream": [],
-    "load": 47.810546875
+    "load": 6.23583984375
    },
    {
     "8dbd13c7b8-withheld-base": [
@@ -2413,7 +2413,7 @@
      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_pure_value_if_variant_narrowed_reports_diagnostic"
     ],
     "8dbd13c7b8-withheld-upstream": [],
-    "load": 56.953125
+    "load": 4.69970703125
    },
    {
     "8dbd13c7b8-withheld-base": [
@@ -2423,10 +2423,10 @@
      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_pure_value_if_variant_narrowed_reports_diagnostic"
     ],
     "8dbd13c7b8-withheld-upstream": [],
-    "load": 38.07958984375
+    "load": 3.6943359375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "f3468f3493c3eae3a621f712c1bfa454515ed0720ac2891d26840ca67117895d",
   "stable": true
  },
@@ -2976,7 +2976,7 @@
      "tests/test_workflow_run_ref_confinement.py::test_an_orphan_clone_without_its_control_root_is_refused_and_kept"
     ],
     "b18207f951-withheld-upstream": [],
-    "load": 43.41796875
+    "load": 7.55810546875
    },
    {
     "b18207f951-withheld-base": [
@@ -2984,7 +2984,7 @@
      "tests/test_workflow_run_ref_confinement.py::test_an_orphan_clone_without_its_control_root_is_refused_and_kept"
     ],
     "b18207f951-withheld-upstream": [],
-    "load": 44.59619140625
+    "load": 6.0
    },
    {
     "b18207f951-withheld-base": [
@@ -2992,10 +2992,10 @@
      "tests/test_workflow_run_ref_confinement.py::test_an_orphan_clone_without_its_control_root_is_refused_and_kept"
     ],
     "b18207f951-withheld-upstream": [],
-    "load": 15.8427734375
+    "load": 6.0615234375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "e7c39f2c10d1d295683d3843eb5de65f9ac0699d9d7adb710aea9fe364c40cfe",
   "stable": true
  },
@@ -3056,7 +3056,7 @@
      "tests/test_workflow_evaluated_agent_turns.py::test_failed_unknown_receipt_write_still_keeps_started_pending"
     ],
     "b4dd0caf18-withheld-upstream": [],
-    "load": 41.8115234375
+    "load": 7.59521484375
    },
    {
     "b4dd0caf18-withheld-base": [
@@ -3066,7 +3066,7 @@
      "tests/test_workflow_evaluated_agent_turns.py::test_failed_unknown_receipt_write_still_keeps_started_pending"
     ],
     "b4dd0caf18-withheld-upstream": [],
-    "load": 54.96875
+    "load": 6.21728515625
    },
    {
     "b4dd0caf18-withheld-base": [
@@ -3076,10 +3076,10 @@
      "tests/test_workflow_evaluated_agent_turns.py::test_failed_unknown_receipt_write_still_keeps_started_pending"
     ],
     "b4dd0caf18-withheld-upstream": [],
-    "load": 37.1201171875
+    "load": 5.76611328125
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "2c3dbc7583324054c0bcc0d2e21367e68adf7addc1027665551deac539f846e2",
   "stable": true
  },
@@ -3249,7 +3249,7 @@
      "tests/test_provider_attempt_allocation.py::test_repair_refuses_legacy_aggregate_lock_without_new_barrier"
     ],
     "bb9f34adf6-withheld-upstream": [],
-    "load": 40.6640625
+    "load": 6.96044921875
    },
    {
     "bb9f34adf6-withheld-base": [
@@ -3257,7 +3257,7 @@
      "tests/test_provider_attempt_allocation.py::test_repair_refuses_legacy_aggregate_lock_without_new_barrier"
     ],
     "bb9f34adf6-withheld-upstream": [],
-    "load": 43.41796875
+    "load": 6.109375
    },
    {
     "bb9f34adf6-withheld-base": [
@@ -3265,10 +3265,10 @@
      "tests/test_provider_attempt_allocation.py::test_repair_refuses_legacy_aggregate_lock_without_new_barrier"
     ],
     "bb9f34adf6-withheld-upstream": [],
-    "load": 41.35107421875
+    "load": 6.14697265625
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "25d2b9831a5ab520e8b19d7984fc03bd01e6f44fcb29479115faa8644fba4673",
   "stable": true
  },
@@ -3395,7 +3395,7 @@
      "tests/test_workflow_result_file_freshness.py::test_a_second_run_does_not_read_the_result_file_left_by_the_first"
     ],
     "c68c574e64-withheld-upstream": [],
-    "load": 50.67431640625
+    "load": 7.6650390625
    },
    {
     "c68c574e64-withheld-base": [
@@ -3405,7 +3405,7 @@
      "tests/test_workflow_result_file_freshness.py::test_a_second_run_does_not_read_the_result_file_left_by_the_first"
     ],
     "c68c574e64-withheld-upstream": [],
-    "load": 56.953125
+    "load": 9.25341796875
    },
    {
     "c68c574e64-withheld-base": [
@@ -3415,10 +3415,10 @@
      "tests/test_workflow_result_file_freshness.py::test_a_second_run_does_not_read_the_result_file_left_by_the_first"
     ],
     "c68c574e64-withheld-upstream": [],
-    "load": 53.556640625
+    "load": 8.75341796875
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "a2312f4417dae6d904e7fe95b7947f1b0de882c53ba024d6694dfe8eb39e9ac8",
   "stable": true
  },
@@ -3595,7 +3595,7 @@
      "tests/test_workflow_lisp_generic_unions.py::test_non_generic_union_identity_and_build_encoding_are_unchanged"
     ],
     "c9527756fe-withheld-upstream": [],
-    "load": 44.86474609375
+    "load": 5.82080078125
    },
    {
     "c9527756fe-withheld-base": [
@@ -3604,7 +3604,7 @@
      "tests/test_workflow_lisp_generic_unions.py::test_non_generic_union_identity_and_build_encoding_are_unchanged"
     ],
     "c9527756fe-withheld-upstream": [],
-    "load": 42.810546875
+    "load": 4.37353515625
    },
    {
     "c9527756fe-withheld-base": [
@@ -3613,10 +3613,10 @@
      "tests/test_workflow_lisp_generic_unions.py::test_non_generic_union_identity_and_build_encoding_are_unchanged"
     ],
     "c9527756fe-withheld-upstream": [],
-    "load": 41.107421875
+    "load": 3.7607421875
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "7aa817ac85132a35a21a08f534cd929982f0294c96b9a145708bef2c366477bd",
   "stable": true
  },
@@ -3751,7 +3751,7 @@
      "tests/test_workflow_lisp_agent_turn_admission.py::test_turn_result_admits_its_provider_bundle_path"
     ],
     "d1d4172d72-withheld-upstream": [],
-    "load": 37.1201171875
+    "load": 6.1572265625
    },
    {
     "d1d4172d72-withheld-base": [
@@ -3760,7 +3760,7 @@
      "tests/test_workflow_lisp_agent_turn_admission.py::test_turn_result_admits_its_provider_bundle_path"
     ],
     "d1d4172d72-withheld-upstream": [],
-    "load": 47.92578125
+    "load": 6.130859375
    },
    {
     "d1d4172d72-withheld-base": [
@@ -3769,10 +3769,10 @@
      "tests/test_workflow_lisp_agent_turn_admission.py::test_turn_result_admits_its_provider_bundle_path"
     ],
     "d1d4172d72-withheld-upstream": [],
-    "load": 40.1298828125
+    "load": 6.056640625
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "9ea8d6f168a3304fd012d5004c43bd53a51627dbcab7bd8740e8950598bcb8ec",
   "stable": true
  },
@@ -4427,7 +4427,7 @@
      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_failed_command_of_the_selected_match_arm"
     ],
     "f4378f6036-withheld-upstream": [],
-    "load": 48.01220703125
+    "load": 6.0234375
    },
    {
     "f4378f6036-withheld-base": [
@@ -4437,7 +4437,7 @@
      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_failed_command_of_the_selected_match_arm"
     ],
     "f4378f6036-withheld-upstream": [],
-    "load": 38.517578125
+    "load": 5.9140625
    },
    {
     "f4378f6036-withheld-base": [
@@ -4447,10 +4447,10 @@
      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_failed_command_of_the_selected_match_arm"
     ],
     "f4378f6036-withheld-upstream": [],
-    "load": 26.42822265625
+    "load": 6.0068359375
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "d98d06b23f877e139857bf0b5b6b8ace701464b4380d4428b84afa87b6cdb5d0",
   "stable": true
  },
@@ -4710,7 +4710,7 @@
      "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does"
     ],
     "fd107dae29-withheld-upstream": [],
-    "load": 40.40234375
+    "load": 5.6953125
    },
    {
     "fd107dae29-withheld-base": [
@@ -4718,7 +4718,7 @@
      "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does"
     ],
     "fd107dae29-withheld-upstream": [],
-    "load": 26.5166015625
+    "load": 6.12158203125
    },
    {
     "fd107dae29-withheld-base": [
@@ -4726,10 +4726,10 @@
      "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does"
     ],
     "fd107dae29-withheld-upstream": [],
-    "load": 18.185546875
+    "load": 6.18603515625
    }
   ],
-  "scoring_path": "55a4065affa125672ec629b437737a6a10630ba6e4b9520b3f28521fd6661548",
+  "scoring_path": "d356c30fa6ff44bb4b4f6cde2e0ec960560bbc2e05eeeb4cf4e5123eff60675b",
   "sha256": "99de8c90c08dc1494b76c2acebce20311b8221ccdf4801b969113c117b9d0dc0",
   "stable": true
  }
