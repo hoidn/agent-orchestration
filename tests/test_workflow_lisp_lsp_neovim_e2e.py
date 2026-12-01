@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from orchestrator.workflow_lisp.form_registry import FORM_TEXT
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INVALID_SOURCE = (
@@ -589,6 +591,13 @@ local ok, failure = xpcall(function()
   vim.wait(30000, function() return vim.api.nvim_win_get_cursor(0)[1] ~= 31 end, 20)
   result.cursor = vim.api.nvim_win_get_cursor(0)
   result.line = vim.api.nvim_get_current_line()
+  -- `K` on the keyword `:max` of `list/map-effect`: the line the form registry's hover text gives it.
+  local map_line = vim.api.nvim_buf_get_lines(bufnr, 31, 32, true)[1]
+  vim.api.nvim_win_set_cursor(0, { 32, assert(map_line:find(":max", 1, true)) - 1 })
+  vim.cmd("normal K")
+  if not vim.wait(30000, function() return float() ~= nil end, 20) then error("timed out waiting for the hover") end
+  result.keyword_hover = table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(float()), 0, -1, true), "\n")
+  vim.api.nvim_win_close(float(), true)
 
   vim.lsp.stop_client(client_id)
   vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
@@ -634,6 +643,7 @@ def test_neovim_hovers_and_goes_to_the_definition_of_a_prompt_given_to_a_role(tm
     assert (result["cursor"], result["line"].lstrip()[:22]) == ([20, 2], "(defprompt plan-steps ")
     assert result["hover"][0] == "**prompt** `ask_roles::plan-steps` · `ask_roles.orc:20`"
     assert "(defprompt plan-steps (:fills (task :text)) -> Plan" in result["hover"]
+    assert FORM_TEXT["list/map-effect"].keywords[":max"] in result["keyword_hover"]
 
 
 # Whole-language highlighting (plan 2026-11-30): the repository's syntax file and the server's name tokens.
@@ -797,3 +807,120 @@ def test_neovim_colours_the_whole_language_through_compile_edit_and_a_broken_sav
     assert (result["effect_link"], result["readonly_link"]) == ("orcEffect", "Constant")
     assert result["edited"] == kept
     assert result["broken"] == kept
+
+
+# S3 of the highlighting plan: members, fields and macros, on a one-file module.
+SHAPES = """(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule shapes)
+  (export pick)
+  (defenum Pace SLOW FAST)
+  (defunion Outcome
+    (DONE (note String))
+    (FAILED (reason String)))
+  (defrecord Plan (steps List[String]))
+  (defmacro twice (x) (string/concat x x))
+  (defproc pick ((outcome Outcome) (pace Pace)) -> String
+    (match outcome
+      ((DONE done) (twice done.note))
+      ((FAILED failed) (if (= pace Pace.FAST) failed.reason "slow")))))
+"""
+_MEMBERS_SCRIPT = _HIGHLIGHTING_SCRIPT[: _HIGHLIGHTING_SCRIPT.index("local ok, failure")] + r"""
+local ok, failure = xpcall(function()
+  -- A configuration that clears the bare `macro` group (prompts bold only) keeps it cleared.
+  vim.api.nvim_set_hl(0, "@lsp.type.macro.orc", {})
+  vim.cmd("edit " .. vim.fn.fnameescape(workspace .. "/shapes.orc"))
+  local bufnr = vim.api.nvim_get_current_buf()
+  vim.bo[bufnr].filetype = "orc"
+  local client_id = assert(vim.lsp.start({
+    name = "workflow-lisp-members",
+    cmd = { vim.env.ORC_NEOVIM_PYTHON, "-m", "orchestrator.lsp" },
+    root_dir = workspace,
+    init_options = { source_roots = { workspace } },
+  }, { bufnr = bufnr }))
+  local function compiled()
+    vim.cmd("redraw")
+    return #vim.inspect_pos(bufnr, 5, 11).semantic_tokens > 0
+  end
+  if not vim.wait(90000, compiled, 20) then error("timed out waiting for the tokens") end
+  result.rows = rows(bufnr, 6, 15)
+  result.macro_group = vim.tbl_count(vim.api.nvim_get_hl(0, { name = "@lsp.type.macro.orc" }))
+  -- References on a built-in form: nothing to list, and the editor's own command must not raise.
+  vim.api.nvim_win_set_cursor(0, { 6, 5 })
+  local client = assert(vim.lsp.get_client_by_id(client_id))
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  params.context = { includeDeclaration = true }
+  local answer = assert(client:request_sync("textDocument/references", params, 20000, bufnr))
+  result.references_type = type(answer.result)
+  vim.v.errmsg = ""
+  vim.lsp.buf.references()
+  vim.wait(2000, function() return vim.v.errmsg ~= "" end, 20)
+  result.references_error = vim.v.errmsg
+  vim.lsp.stop_client(client_id)
+  vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
+end, debug.traceback)
+if not ok then
+  result.error = failure
+end
+vim.fn.writefile({ vim.json.encode(result) }, result_path)
+vim.cmd(ok and "qa!" or "cquit 1")
+"""
+# fmt: off
+SHAPES_ROWS = [
+    [6, "defenum", "orcDefine", ""], [6, "Pace", "orcType", f"type {_D}"],
+    [6, "SLOW", "orcConstant", f"enumMember {_D}"], [6, "FAST", "orcConstant", f"enumMember {_D}"],
+    [7, "defunion", "orcDefine", ""], [7, "Outcome", "orcType", f"type {_D}"],
+    [8, "DONE", "orcConstant", f"enumMember {_D}"], [8, "note", "", f"property {_D}"], [8, "String", "orcType", "type"],
+    [9, "FAILED", "orcConstant", f"enumMember {_D}"], [9, "reason", "", f"property {_D}"],
+    [9, "String", "orcType", "type"],
+    [10, "defrecord", "orcDefine", ""], [10, "Plan", "orcType", f"type {_D}"], [10, "steps", "", f"property {_D}"],
+    [10, "List[String]", "orcType", "type"],
+    # inside `defmacro` only its name is a token
+    [11, "defmacro", "orcDefine", ""], [11, "twice", "", f"macro {_D}"], [11, "x", "", ""],
+    [11, "string/concat", "orcBuiltin", ""], [11, "x", "", ""], [11, "x", "", ""],
+    [12, "defproc", "orcDefine", ""], [12, "pick", "", f"function {_D}"], [12, "outcome", "", f"parameter {_D}"],
+    [12, "Outcome", "orcType", "type"], [12, "pace", "", f"parameter {_D}"], [12, "Pace", "orcType", "type"],
+    [12, "->", "", ""], [12, "String", "orcType", "type"],
+    [13, "match", "orcSpecial", ""], [13, "outcome", "", "parameter"],
+    [14, "DONE", "orcConstant", "enumMember"], [14, "done", "", f"variable {_D}"], [14, "twice", "", "macro"],
+    [14, "done.note", "", ""],  # inside the macro call
+    [15, "FAILED", "orcConstant", "enumMember"], [15, "failed", "", f"variable {_D}"], [15, "if", "orcSpecial", ""],
+    [15, "=", "orcBuiltin", ""], [15, "pace", "", "parameter"], [15, "Pace.FAST", "", "enumMember"],
+    [15, "failed.reason", "", "variable"], [15, '"slow"', "orcString", ""],
+]
+# fmt: on
+
+
+def _run_headless(tmp_path: Path, script: str, workspace: Path) -> dict:
+    script_path = tmp_path / "script.lua"
+    script_path.write_text(script, encoding="utf-8")
+    result_path = tmp_path / "result.json"
+    environment = {
+        **os.environ,
+        "ORC_NEOVIM_RESULT": str(result_path),
+        "ORC_NEOVIM_WORKSPACE": str(workspace),
+        "ORC_NEOVIM_EDITOR_DIR": str(REPO_ROOT / "editors" / "nvim"),
+        "ORC_NEOVIM_PYTHON": sys.executable,
+        "PYTHONPATH": os.pathsep.join((str(REPO_ROOT), os.environ.get("PYTHONPATH", ""))).rstrip(os.pathsep),
+    }
+    completed = subprocess.run(
+        (shutil.which("nvim"), "--clean", "--headless", "-n", "-u", "NONE", "-c", f"luafile {script_path}"),
+        cwd=workspace, env=environment, text=True, capture_output=True, timeout=240, check=False,
+    )
+    assert result_path.is_file(), f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert "error" not in result, result["error"]
+    return result
+
+
+def test_neovim_colours_members_fields_and_macros(tmp_path: Path) -> None:
+    assert shutil.which("nvim") is not None, "the highlighting acceptance gate requires installed nvim"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "shapes.orc").write_text(SHAPES, encoding="utf-8")
+    result = _run_headless(tmp_path, _MEMBERS_SCRIPT, workspace)
+    assert result["rows"] == SHAPES_ROWS
+    # the syntax file links no `macro` group: prompts share that type, and a user's prompt style must not move
+    assert result["macro_group"] == 0
+    assert (result["references_type"], result["references_error"]) == ("table", "")

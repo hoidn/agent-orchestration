@@ -1,7 +1,8 @@
 """Find-references through a real stdio server (plan 2026-11-30, language server utility, slice B).
 
 Positions are 0-based LSP (line, UTF-16 character). An expected answer is the list of `(document, line,
-character)` starts of the returned locations, in order, or `None` for a `null` answer.
+character)` starts of the returned locations, in order; nothing to list is `[]` (the server never answers `null`,
+which some Neovim builds raise on).
 """
 
 from __future__ import annotations
@@ -63,8 +64,8 @@ COVERAGE_CASES = {
     ),
     "from-an-enum-member-declaration": ((GD_ENTRY, 57, 21, True), [(GD_ENTRY, 57, 21), (GD_ENTRY, 60, 17)]),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
-    "form-head": ((GD_ENTRY, 11, 3, True), None),
-    "builtin-type": ((GD_ENTRY, 11, 39, True), None),
+    "form-head": ((GD_ENTRY, 11, 3, True), []),
+    "builtin-type": ((GD_ENTRY, 11, 39, True), []),
 }
 
 PROMPT_CASES = {
@@ -135,8 +136,6 @@ class _ReferencesWorkspace(_Workspace):
                 "context": {"includeDeclaration": include_declaration},
             },
         )["result"]
-        if answer is None:
-            return None
         return [
             (
                 Path(location["uri"].removeprefix("file://")).relative_to(self.root).as_posix(),
@@ -203,11 +202,11 @@ def test_server_advertises_references(tmp_path: Path) -> None:
         workspace.close()
 
 
-def test_references_in_an_unsaved_buffer_answer_null(tmp_path: Path) -> None:
+def test_references_in_an_unsaved_buffer_answer_an_empty_list(tmp_path: Path) -> None:
     workspace = _ReferencesWorkspace(COVERAGE_ROOT, tmp_path, {"provider_externs_path": "providers.json"})
     try:
         entry = workspace.root / GD_ENTRY
-        assert workspace.references(GD_ENTRY, 12, 18, True) is not None
+        assert workspace.references(GD_ENTRY, 12, 18, True)
         workspace.session.notify(
             "textDocument/didChange",
             {
@@ -215,7 +214,7 @@ def test_references_in_an_unsaved_buffer_answer_null(tmp_path: Path) -> None:
                 "contentChanges": [{"text": "\n" + entry.read_text(encoding="utf-8")}],
             },
         )
-        assert workspace.references(GD_ENTRY, 13, 18, True) is None
+        assert workspace.references(GD_ENTRY, 13, 18, True) == []
     finally:
         workspace.close()
 

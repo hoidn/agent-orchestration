@@ -19,7 +19,7 @@ Header refusal or successful source selection does not waive those failures.
 - **Status:** current tooling contract through L0–L5, with these built on it:
   hover (H1 to H4; [Hover](#hover)), find-references and the wider
   go-to-definition rows ([Navigation index](#navigation-index)), highlighting
-  (S1, S2; [Highlighting](#highlighting)) and completion from the last good
+  (S1 to S3; [Highlighting](#highlighting)) and completion from the last good
   compile ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)).
   Of the accepted L6 utility design, the built hover and find-references
   replace L6a and L6b; only L6c, a TextMate grammar, stays unselected. The
@@ -944,7 +944,7 @@ that fit at the cursor
 | go-to-definition | a prompt fill keyword, joined by the fill value's exact span: of each `PromptApplicationExpr` fill, and at a call of a prompt specialization of the trailing fill operands, paired with the bound prompts' fills in order (C4) | the slot's `(name :kind …)` list in the `defprompt` |
 | go-to-definition | a `BindProcBinding.keyword_span` of a `bind-proc` over a `proc-ref`; a keyword of a workflow `CallExpr` binding, joined by its value's span (C4) | the parameter's binding name in the callee's definition |
 | go-to-definition | a `match` arm's variant name, with the union from the row of the subject; the variant name of a `UnionVariantExpr` with a row; the member part of an `EnumMemberExpr` with a row, its enum found through the type environment's own entry under the row type's name (canonical for an imported enum), whose declaring module and name give the `defenum` (C5) | the variant's list in an authored `defunion`; the value in its `defenum` |
-| find-references | the link under the cursor (the innermost), or a definition whose own name is under the cursor: `NavigationIndex.own_names` maps each definition span to its name (an authored symbol's selection, a `defprompt` or module name, a field, slot or variant list's first identifier, an enum value, a binder itself) (slice B) | the definition is read from the requesting document's index; the answer is every link with that definition span in the index of each open document with a current snapshot (each through the same `_current_navigation` gate, one cached index per open document), without duplicates, in path and source order, the definition's name first when `includeDeclaration` is true; an open document without a current snapshot adds nothing; null without a current snapshot of the requesting document. A use in a file that is not open is not listed |
+| find-references | the link under the cursor (the innermost), or a definition whose own name is under the cursor: `NavigationIndex.own_names` maps each definition span to its name (an authored symbol's selection, a `defprompt` or module name, a field, slot or variant list's first identifier, an enum value, a binder itself) (slice B) | the definition is read from the requesting document's index; the answer is every link with that definition span in the index of each open document with a current snapshot (each through the same `_current_navigation` gate, one cached index per open document), without duplicates, in path and source order, the definition's name first when `includeDeclaration` is true; an open document without a current snapshot adds nothing; an empty list, never null, when there is nothing to list: no current snapshot of the requesting document, or no definition under the cursor (a built-in form or type). Some Neovim builds raise on a null answer to this request. A use in a file that is not open is not listed |
 | hover | the head of a list headed by a public registered form, a keyword whose nearest enclosing list headed by an identifier is a registered form's (or, under a list headed by a name the author chose, the next such form's nested keyword), a compiler-kept written type naming built-in types; read from the original syntax of each module, not inside a `defmacro` or a macro call's arguments, and not at a link's reference or a definition's own name (H4) | the form's or type's text from `form_registry.FORM_TEXT` and `BUILTIN_TYPE_TEXT` ([Hover](#hover)) |
 | any other node, identifier, definition kind, extern, macro head, built-in form keyword (other than its hover), erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
 
@@ -1161,8 +1161,9 @@ same Markdown.
 
 ### Highlighting
 
-**Status: designed 2026-11-30; the lexical layer (S1) and names (S2) built
-2026-11-30, the later slice (S3) not selected** (owner request: colour the
+**Status: designed 2026-11-30; the lexical layer (S1), names (S2) and
+members, fields and macros (S3, without the text passed to a macro call)
+built 2026-11-30** (owner request: colour the
 whole language, not only prompts). Slices, tasks, measurements and the owner's
 editor lines are in the
 [plan](../plans/2026-11-30-lsp-whole-language-highlighting-plan.md); setup in
@@ -1173,7 +1174,7 @@ An `.orc` file is coloured by two layers, each with its own kind of fact.
 | | Lexical layer | Semantic layer |
 | --- | --- | --- |
 | Knows | a token's spelling, whether it heads a list, the compiler's form registry | what a name is: the compiler's facts of the current compile |
-| Colours | comments, strings, escapes, placeholders, numbers, booleans, keyword operands, registered form heads by kind, two spelling conventions | names: definitions, calls, types, parameters, local names, externs, modules, prompts |
+| Colours | comments, strings, escapes, placeholders, numbers, booleans, keyword operands, registered form heads by kind, two spelling conventions | names: definitions, calls, types, parameters, local names, externs, modules, prompts, members, fields, macros |
 | Present | always, at once, in a file that does not parse and in unsaved text | after a compile of saved text succeeds; kept by the editor, moved with the text, while the buffer is edited |
 | Delivered | a Vim syntax file in this repository, generated | `textDocument/semanticTokens/full` |
 
@@ -1215,8 +1216,8 @@ and any name the registry does not hold.
 kept with it for the snapshot (the per-snapshot cache that comes with
 hover). The legend is append-only, so the prompt rows keep their numbers:
 types `macro`,
-`parameter`, `function`, `type`, `variable`, `namespace` (the later slice
-appends `enumMember` and `property`; the server does not announce them);
+`parameter`, `function`, `type`, `variable`, `namespace`, `enumMember`,
+`property` (the last two appended by S3);
 modifiers `declaration`, `definition`, `prompt`, `effect`,
 `readonly`. `effect` is custom, like `prompt`; a client that does not know a
 modifier ignores it.
@@ -1231,7 +1232,9 @@ modifier ignores it.
 | a provider or prompt extern name | `variable` with `readonly` | the extern rows hover reads |
 | a module path in `import`; an `:only` name or an `export` name | `namespace`; the type of what it names | the import and export links and the kind of their target |
 | prompts | unchanged | the prompt tokens |
-| later slice (S3, not built): a variant or enum member (declared, in a `match` arm, in `variant`); a record field or prompt slot name where declared; a macro call head and a `defmacro` name | `enumMember`; `property`; `macro` | the definitions' and arms' spans; each expansion frame's call span |
+| a variant or enum member where declared, in a `match` arm, in `variant`, and a whole `Enum.MEMBER` token | `enumMember`; `declaration`+`definition` where declared | the members' declaration spans hover reads; the `member-name` links, placed on the identifier that ends where the link ends |
+| a record field, a variant's field or a prompt slot name where declared | `property`, `declaration`+`definition` | the field, variant and slot declaration spans |
+| a `defmacro` name; a macro call head | `macro` with `declaration`+`definition`; `macro` | each module's macro catalog; each expansion frame's call span and macro name, unless the head is a registered form the lexical layer colours (`review-revise-loop`) |
 
 A dotted access (`plan.steps`) is one reader token and gets its root's token.
 `readonly` marks an extern and nothing else: every binding is immutable, so
@@ -1242,7 +1245,7 @@ syntax whose exact span a compiler fact carries and whose text is the name
 that fact carries; nothing is found by searching text. An identifier of the
 original syntax is an item of a list the reader read, or a module name, an
 `import` module path, an `:only` name or an `export` name, whose spans the
-syntax layer keeps on the directive; none lies inside a `defmacro` form. Facts are read from
+syntax layer keeps on the directive; none lies inside a `defmacro` form, except that form's name. Facts are read from
 authored owners only and from nodes with an empty expansion stack, and a
 record's or union's field types only from a definition whose original form
 is its own `defrecord` or `defunion`. So:
@@ -1260,7 +1263,7 @@ is its own `defrecord` or `defunion`. So:
 
 Sources are read in a fixed order (prompts, declaring names, call heads,
 roles and their uses, types, other binders and uses, externs, imports and
-exports) and
+exports, members and fields, macros) and
 the first to name an identifier decides; when one source gives one identifier
 two answers it gets none. A role call is a call head, so it is `function` with
 `effect`, not the plain `function` of a role's other uses. An `:only` or
@@ -1285,7 +1288,11 @@ no standard type, so the syntax file also links, as defaults a user can
 override, `@lsp.typemod.function.effect.orc` to `orcEffect` (a role call
 looks like `provider-result`) and `@lsp.typemod.variable.readonly.orc` to
 `Constant`. In an editor without the file an effectful call is a `function`
-and an extern a `variable`.
+and an extern a `variable`. No default is set for `macro`: prompts carry that
+type too, and a default link also applies over a group a user cleared with
+`nvim_set_hl(0, name, {})`, so it would change a prompt style already set. A
+macro call therefore has the theme's macro colour, as a prompt has without a
+prompt style; the setup guide gives the lines that separate them.
 
 Rejected:
 
@@ -1306,7 +1313,7 @@ Rejected:
   for an editor without the file and is not built.
 - *Colouring text passed to a macro call from the expanded nodes.* One
   argument can be expanded into two places with two meanings. It needs its
-  own measurement and is a later slice.
+  own measurement and is the one part of S3 not built.
 
 [L6c](#l6c-standalone-textmate-grammar) stays accepted and unselected: it is
 the route for an editor that reads TextMate grammars. This section reverses
