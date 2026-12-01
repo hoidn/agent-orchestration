@@ -73,6 +73,7 @@ _DOCUMENT_SYMBOL_KIND_BY_INTERNAL_KIND: dict[str, types.SymbolKind] = {
     "record": types.SymbolKind.Struct,
     "union": types.SymbolKind.Enum,
     "schema": types.SymbolKind.Interface,
+    "prompt": types.SymbolKind.String,
 }
 
 _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
