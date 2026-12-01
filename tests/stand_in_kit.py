@@ -28,6 +28,15 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   an undecodable line for each input line and answers none), `converse_ignore_eof` (waits for the release after end
   of input), `converse_no_uuids` (its `result` lines carry no `user_message_uuids`), `converse_after_eof` (prints a line every 0.25 s for 2 s after end of input, then exits 0),
   `converse_exit_early` (exits 3 at its first input line, before any `result`).
+  Installed as `agy`, `converse` follows `agy`'s stream input as gate G2 captured it
+  (`tests/fixtures/providers/agy_stream_input/`): an `init` line, then each input line runs a turn of its own (a
+  `user_input` step, the reply as an `agent_response` step with its usage, a `result` whose `num_turns` and usage are
+  cumulative over the launch), so a line written while `converse_block`'s first turn waits runs as the next turn
+  with a `result` of its own; that second turn waits for `Kit.release(name)` too (`second=False` releases the
+  first turn only). `converse_block_self` is `converse_block` with a turn the CLI starts by itself (a `result` with
+  no `user_input` step) printed after the first turn, while the next line waits. A launch without input flags (a two-turn call's resumed launch) answers its one
+  prompt (`agy`'s `-p` value, else stdin) in the session it resumes (`--resume`, `--conversation`), and writes
+  `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
@@ -75,12 +84,35 @@ WORKFLOW = '''\
 
 CONVERSE = r'''
 import queue, threading, uuid
-SID = "00000000-0000-4000-8000-00000000c0de"
+CLI = Path(sys.argv[0]).name
+def resumed(flag, default):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
+SID = resumed("--resume", "00000000-0000-4000-8000-00000000c0de")
+CID = resumed("--conversation", "stand-in-conversation-c0de")         # `agy`'s conversation id
+USAGE = {"input_tokens": 3, "output_tokens": 1, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 4}
 printed = []        # the result lines printed so far
 def emit(event):
     sys.stdout.write(json.dumps(event) + "\n")
     sys.stdout.flush()
+steps = []          # the `agy` step indices printed so far
+def agy_step(kind, **fields):
+    steps.append(len(steps))
+    emit({"event": "step_update", "step_update": {"conversation_id": CID, "step_index": steps[-1], "state": "DONE",
+          "step_type": kind, **fields}})
+def answer_agy(self_started=False):
+    """One `agy` turn, as G2 captured it: its `result` covers the launch (`num_turns`, usage). A turn the CLI starts
+    by itself has no `user_input` step."""
+    if not self_started:
+        agy_step("user_input")
+    turn = len(printed) + 1
+    text = f"{name}: {'own turn' if self_started else 'reply'} {turn}"
+    agy_step("agent_response", text_delta=text + "\n", duration_seconds=0.1, usage=USAGE)
+    printed.append(text)        # before the line: a reader of the line may close the input at once
+    emit({"event": "result", "result": {"conversation_id": CID, "status": "SUCCESS", "response": text + "\n",
+          "duration_seconds": 0.1, "num_turns": turn, "usage": {key: value * turn for key, value in USAGE.items()}}})
 def answer(batch, turn):
+    if CLI == "agy":
+        return answer_agy()
     for line in batch:
         emit({"type": "user", "message": line["message"], "session_id": SID, "parent_tool_use_id": None,
               "uuid": line["uuid"], "isReplay": True})
@@ -110,9 +142,20 @@ def converse():
         closed = Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent / "messages" / "closed"
         (kit / f"closed-at-eof-{name}").write_text("yes" if closed.exists() else "no")
         lines.put(None)
-    threading.Thread(target=read, daemon=True).start()
+    if "--input-format" in sys.argv:
+        threading.Thread(target=read, daemon=True).start()
+    else:       # a one-shot launch (a two-turn call's resumed launch): its prompt, from argv or stdin, is one line
+        closed = Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent / "messages" / "closed"
+        (kit / f"closed-at-start-{name}").write_text("yes" if closed.exists() else "no")
+        text = resumed("-p", "") if CLI == "agy" else sys.stdin.read()
+        lines.put(json.dumps({"type": "user", "message": {"role": "user", "content": text},
+                              "uuid": str(uuid.uuid4())}).encode())
+        lines.put(None)
     (kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
-    emit({"type": "system", "subtype": "init", "session_id": SID, "uuid": str(uuid.uuid4())})
+    if CLI == "agy":
+        emit({"event": "init", "conversation_id": CID, "init": {"model": "stand-in", "permission_mode": "always-proceed"}})
+    else:
+        emit({"type": "system", "subtype": "init", "session_id": SID, "uuid": str(uuid.uuid4())})
     (kit / f"started-{name}").write_text(str(os.getpid()))
     turns, raw = 0, lines.get()
     while raw is not None:
@@ -122,9 +165,12 @@ def converse():
             print("not json", flush=True)
         batch = [json.loads(raw)]
         turns += 1
-        if mode == "converse_block" and turns == 1:     # the lines written meanwhile join this turn
+        blocking = mode in ("converse_block", "converse_block_self")
+        if CLI == "agy" and blocking and turns == 2:    # the queued line's own turn waits for the second release
+            wait_release(3600, release2)
+        if blocking and turns == 1:     # Claude: the lines written meanwhile join this turn
             wait_release(3600)
-            while not lines.empty():
+            while CLI != "agy" and not lines.empty():
                 more = lines.get()
                 if more is None:
                     lines.put(None)
@@ -132,6 +178,8 @@ def converse():
                 batch.append(json.loads(more))
         if not (mode == "converse_garbled" or (mode == "converse_ignore_later" and turns > 1)):
             answer(batch, turns)
+        if CLI == "agy" and mode == "converse_block_self" and turns == 1:
+            answer_agy(self_started=True)       # a turn of its own while the next line waits
         raw = lines.get()
     if mode == "converse_ignore_eof":
         wait_release(3600)
@@ -153,13 +201,13 @@ name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
-release = kit / f"release-{name}"
-def wait_release(limit):
+release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
+def wait_release(limit, path=release):
     deadline = time.monotonic() + limit
-    while not release.exists() and time.monotonic() < deadline:
+    while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
 ''' + CONVERSE + r'''
-if mode.startswith("converse"):
+if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):
     converse()
 sys.stdin.read()
 if mode == "stubborn":      # the leader and its descendant (which inherits the disposition) ignore SIGTERM
@@ -218,8 +266,10 @@ class Kit:
     def stream(self, name: str, data: bytes) -> None:
         (self.control / f"stream-{name}").write_bytes(data)
 
-    def release(self, name: str) -> None:
-        (self.control / f"release-{name}").write_text("", encoding="utf-8")
+    def release(self, name: str, *, second: bool = True) -> None:
+        """Release `name`'s wait; with `second`, also an `agy` blocking stand-in's second turn."""
+        for marker in ("release", "release2") if second else ("release",):
+            (self.control / f"{marker}-{name}").write_text("", encoding="utf-8")
 
     def wait_started(self, *names: str, process: subprocess.Popen | None = None, timeout: float = 60) -> None:
         deadline = time.monotonic() + timeout

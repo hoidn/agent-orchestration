@@ -508,8 +508,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. `--chat` (on `run`, `py run` and `resume`) launches each plain call of
-  `claude_unrestricted_workspace` with its standard input kept open as a stream of messages, the prompt as the
-  first input line, and closes the input when the call's turn ends
+  `claude_unrestricted_workspace` or `agy`, and the task launch of a `:delivery :two-turn` call bound to either,
+  with its standard input kept open as a stream of messages, the prompt as the first input line, and closes the
+  input when the call's turn (`agy`: its last turn, one per line written) ends
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
   ([state](state.md#attempt-directories)). Every other call launches as without the flag. The flag belongs to the
   invocation: it is not stored, changes no digest and no committed value, and a run started without it can be
@@ -802,14 +803,18 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   for an ended row, `call_ended` when it has a continue command, else
   `no_session_id`; for a live row, `phased`, then by its built-in template and
   call policy: `no_open_input` (an OMP template, one the registry does not know,
-  a `:fork-session`, `:continue-session` or `:delivery :two-turn` call, or a
-  Claude template that does not open its input under `--chat`, such as the
-  explicit `claude_unrestricted_workspace_metered` and `_plain` names; the last
-  is checked after the next two), `prompt_in_argv` (the prompt travels as an
-  argument), `cli_reads_prompt_once` (Codex), `run_without_chat` (a call that
-  opens its input under `--chat`, whose attempt has no `messages/`; its
-  sentence says to stop the run and `resume --chat`) and `input_closed` (its
-  `messages/closed` exists). A workflow template registered under a built-in's
+  a `:fork-session` or `:continue-session` call, a `:delivery :two-turn` call of
+  a template that does not open its input, or a Claude template that does not
+  open its input under `--chat`, such as the explicit
+  `claude_unrestricted_workspace_metered` and `_plain` names), `prompt_in_argv`
+  (the prompt travels as an argument and the template does not open its input:
+  the Claude built-ins `claude`, `claude_sonnet_summary`, `claude_haiku_summary`,
+  and the explicit `agy_metered` and `agy_plain`), `cli_reads_prompt_once`
+  (Codex), `run_without_chat` (a call that opens its input under `--chat`:
+  `claude_unrestricted_workspace` or `agy`, plain or two-turn, whose attempt has
+  no `messages/`; its sentence says to stop the run and `resume --chat`) and
+  `input_closed` (its `messages/closed` exists; a two-turn call's from its
+  contract launch on). A workflow template registered under a built-in's
   name is judged as the built-in, since the row names only the binding. A live
   call that accepts messages has none. After the stream, the tab lists the
   operator messages of each of the row's attempts that has message files,
