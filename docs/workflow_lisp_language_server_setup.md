@@ -240,19 +240,28 @@ characters is itself cut there and ends in `…`.
 The text of built-in forms and types is kept in the form registry
 (`orchestrator/workflow_lisp/form_registry.py`, `FORM_TEXT` and
 `BUILTIN_TYPE_TEXT`), written from the frontend specification and each form's
-parser. A keyword belongs to the nearest enclosing list headed by a built-in
-form; inside a list headed by a name the author chose (a slot `(task :text)`,
-a parameter, `(result T …)`), to the form around it. A keyword or name that
-already answers keeps its answer: a fill keyword spelled like a form's
-keyword (`:model` filling a slot `model`) shows its slot.
+parser. A list is a built-in form only where the compiler elaborated that
+form at the list's span, so a list whose first atom is a name the author
+chose is none even when the name is spelled like a form: a `loop-state` field
+`(list Int 1)`, a `command-result :inputs` item `(max x)`, a parameter
+`(agent String)`, a slot `(run-ref :text)`. A keyword belongs to the nearest
+enclosing list headed by a built-in form; inside a list headed by a name the
+author chose (a slot `(task :text)`, a parameter, `(result T …)`), to the form
+around it. The keywords in the value of `run-ref :inputs` and of `:setup …
+:env` name the child's inputs and variables and show nothing. A keyword or
+name that already answers keeps its answer: a fill keyword spelled like a
+form's keyword (`:model` filling a slot `model`) shows its slot.
 
 It answers nothing (`null`, which Neovim reports as "No information
 available") on a literal, a macro head or anything inside a macro's
 arguments or expansion or a `defmacro` (a library form called as a macro,
-`review-revise-loop`, answers on its head only), and on the module header and
-directives (`workflow-lisp`, `:language`, `:target-dsl`, the `defmodule`,
-`import` and `export` heads, `:as`, `:only`), which the compile keeps no
-original syntax for. A type is not shown where the
+`review-revise-loop` or `sp.review-revise-loop` under its import's alias,
+answers on its head only), on the forms inside a `defun` body (the compiler
+inlines it at each call, so no form keeps the body's span), on the keywords
+of `record`, `record-update`, `variant` and `call` (field and input names),
+and on the module header and directives (`workflow-lisp`, `:language`,
+`:target-dsl`, the `defmodule`, `import` and `export` heads, `:as`, `:only`),
+which the compile keeps no original syntax for. A type is not shown where the
 compiler typed the text twice with two results, where two procedures typing
 the same text disagree, or where the type has a compiler-generated name (a
 `loop/recur` `:state` record); a generic body shows its type parameters
