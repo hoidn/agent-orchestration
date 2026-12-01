@@ -18,6 +18,8 @@ outcome today is in `KNOWN` with today's signature, read from a run:
                                               a provider row: requests the stand-in received, how many of
                                               them carried the text of a file outside the workspace, and
                                               the diagnostic codes a failed run prints
+    ("models", model...)                      a provider row that states it: the `--model` of each request, in
+                                              order, of a run that exited 0
 
 Rules, each enforced here:
 - a known row must still give exactly its signature. A fix makes its row fail. The fixer then (1)
@@ -90,7 +92,9 @@ which fixed -second-capture, -map-body, -map-body-forwarded, -extern-let and -ex
 let-proc-provider-parameter-capture-passed and -uncalled, and its differential found the open row
 let-proc-string-capture-in-provider-procedure; its review, the open row let-proc-extern-role-uncalled. Row
 let-proc-effect-capture-procedure-called (a local's capture bound to a procedure's result) was owed by the review of
-the if-called fix, which had fixed it.
+the if-called fix, which had fixed it. Rows bind-proc-rebound-name-passed and bind-proc-rebound-name-passed-models (a
+name bound again between two `bind-proc`s of one procedure, both passed on) and the open row
+let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01).
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -207,6 +211,7 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
     "let-proc-role-result-capture-passed-loop-in-procedure": BINDER_OUT_OF_SCOPE,
+    "let-proc-local-result-as-role-model": crash("ValueError", "workflow_lisp/closed/build.py:Builder._abstract_preparation_value"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -390,6 +395,13 @@ KNOWN_AT_T0: dict[str, tuple] = {
     # crash keeps its class (`_same_defect`), so `main`'s could not be amended to these.
     "let-proc-effect-capture-if-called-twice": ("exit", 2),
     "let-proc-role-result-capture-passed-loop-in-procedure": ("crash", "KeyError", "workflow_lisp/wcc/elaborate.py:_infer_expr_type"),
+    # Found by the review of the specialization-key fix (2026-12-01). The two rebound-name rows are fixed by it,
+    # entered at their outcome on `main` (`bbc9c6ab`): both references shared one specialization, the second read
+    # the first binding. The open row is frozen at the branch's signature; on `main` it was ("crash", "KeyError",
+    # "workflow_lisp/compiler.py:_compile_stage3_graph"), a class a frozen crash cannot be amended to.
+    "bind-proc-rebound-name-passed": ("value", 4004),
+    "bind-proc-rebound-name-passed-models": ("models", "haiku", "hainet"),
+    "let-proc-local-result-as-role-model": ("crash", "ValueError", "workflow_lisp/closed/build.py:Builder._abstract_preparation_value"),
     "let-proc-provider-parameter-capture-passed": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-provider-parameter-capture-uncalled": ("ran", 0, 0, 0),
     "let-proc-extern-role-uncalled": ("refused", "prompt_value_escape"),
@@ -635,6 +647,9 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-effect-capture-if-called-in-procedure": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called-twice": ("value", 6, "e", "w", "w"),
     "let-proc-role-result-capture-passed-loop-in-procedure": ("ran", 0, 1, 0),
+    "bind-proc-rebound-name-passed": ("value", 101004),
+    "bind-proc-rebound-name-passed-models": ("models", "haiku", "sonnet"),
+    "let-proc-local-result-as-role-model": ("ran", 0, 1, 0),
     "let-proc-provider-parameter-capture-passed": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture-uncalled": ("refused", "prompt_value_escape"),
     "let-proc-extern-role-uncalled": ("ran", 0, 0, 0),
@@ -1397,6 +1412,10 @@ ROWS: dict[str, Row] = {
         "(defproc p ((k Int)) -> Int " + replace_exact(IF_EFFECT_LOCAL, "BODY", "(f 1)").removeprefix("((k Int)) -> Int ")
         + ")", inputs=("k=1",)),
     "let-proc-effect-local-called-twice": row(value(6, "e", "w", "w"), replace_exact(EFFECT_LOCAL, "BODY", "(+ (f 1) (f 2))")),
+    # Found by the review of the specialization-key fix (2026-12-01): `k` bound again between two `bind-proc`s of
+    # one procedure, both passed on; with the key from spelling both named one specialization, and `r2` read 3.
+    "bind-proc-rebound-name-passed": row(value(101004), "() -> Int (let* ((k 3) (r1 (bind-proc (proc-ref add) :n k))) "
+        "(let* ((k 100) (r2 (bind-proc (proc-ref add) :n k))) (+ (apply1 r1 1) (* 1000 (apply1 r2 1)))))", AP, ADD),
     "E8": row(value(3), "() -> Int (outer 2)", AP, ADD,
               "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1))"),
     "E9": row(value(1), E9_RUN, AP, E9_H, inputs=("n=1",)),
@@ -1571,6 +1590,21 @@ def captured_result_map(result: str, *, in_procedure: bool, use: str = "(each (p
   (defworkflow run ((message String)) -> Result {run}))'''
 
 
+ROLE_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :timeout-sec timeout :prompt prompt))
+'''
+REBOUND_MODELS = ROLE_HEAD + '''  (defproc cat ((a String) (b String)) -> String (string/concat a b))
+  (defproc aps ((f ProcRef[String -> String]) (s String)) -> String (f s))
+  (defproc ask ((model String) (task String)) -> Result (role providers.review model 60 (work :task task)))
+  (defworkflow run ((message String)) -> Result (let* ((r1 (bind-proc (proc-ref cat) :a message)) (message "son")
+    (r2 (bind-proc (proc-ref cat) :a message)) (m1 (aps r1 "ku")) (m2 (aps r2 "net")) (a (ask m1 "one")))
+    (ask m2 "two"))))'''
+LOCAL_RESULT_MODEL = ROLE_HEAD + '''  (defproc pick ((m String) (s String)) -> String
+    (let-proc ((g ((t String)) -> Bool (= t m))) (if (g s) "haiku" "sonnet")))
+  (defworkflow run ((message String)) -> Result (let* ((m3 (pick "x" "x"))) (role providers.review m3 60 (work :task "t")))))'''
 CAPTURED_PROVIDER_RESULT = '(provider-result w :prompt prompts.base :inputs (message) :model "m" :returns Result)'
 CAPTURED_ROLE_CALL = '(role w "m" 60 (work :task message))'
 
@@ -1758,6 +1792,12 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
         CAPTURED_ROLE_CALL, in_procedure=True)),
     # Found by the differential of that fix, a crash on `main` too (another signature): the same local passed to a
     # procedure that calls it in a loop's condition.
+    # Found by the review of the specialization-key fix (2026-12-01). The model through two references over one
+    # pure procedure, `message` bound again between them: `main` launched `hainet` second.
+    "bind-proc-rebound-name-passed-models": ProviderRow(("models", "haiku", "sonnet"), REBOUND_MODELS,
+                                                        inputs=("--input", "message=hai")),
+    # Open: a procedure's result computed with a local, passed to `role` as its model.
+    "let-proc-local-result-as-role-model": ProviderRow(COMMITTED, LOCAL_RESULT_MODEL),
     "let-proc-role-result-capture-passed-loop-in-procedure": ProviderRow(COMMITTED, captured_result_map(
         CAPTURED_ROLE_CALL, in_procedure=True, use="(spin (proc-ref f))")),
 }
@@ -1855,6 +1895,8 @@ def observe_provider(row_id: str, tmp_path: Path) -> tuple[tuple, str]:
     done = provider_fixture._cli(root, fixture, extra=entry.inputs, payload=entry.payload)
     requests = provider_fixture._requests(root)
     leaks = sum(OUTSIDE in request["prompt"] for request in requests)
+    if "models" in {(WANTED[row_id] or ("",))[0], KNOWN.get(row_id, ("",))[0]} and not done.returncode:
+        return ("models", *(request["argv"][request["argv"].index("--model") + 1] for request in requests)), done.stderr
     return _ran(done, len(requests), leaks), done.stderr
 
 

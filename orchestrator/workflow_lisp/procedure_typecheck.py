@@ -1414,6 +1414,9 @@ def _typecheck_let_proc_expr_impl(
                 name=capture_name,
                 value_expr=bound_capture_value,
                 type_ref=capture_type,
+                # The local's generated name already distinguishes its captures, so this key decides no name here
+                # (a constant in its place changes no test and none of 928 reviewed programs); it is computed so
+                # that a `BoundProcArg` is made one way everywhere (`bound_value_key`).
                 source_identity=bound_value_key(capture_value_expr, capture_identity),
                 keyword_span=expr.binding.span,
                 keyword_form_path=expr.binding.form_path,
