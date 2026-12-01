@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -37,8 +38,8 @@ from .types import (
     validate_turn_boundary_resume_capability,
 )
 from .interactive_terminal import InteractiveMemberInvocation
-from .registry import (ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv, fork_store,
-                       open_input_argv)
+from .registry import (AGY_FORK_TUI, ProviderRegistry, ProviderSessionRefusal, continues_sessions, fork_argv,
+                       fork_store, forks_in_tui, open_input_argv)
 from .control import ProviderExecutionControl, live_invocation
 from .observation import (
     ProviderObservationHandle,
@@ -95,6 +96,23 @@ class _ForkSource:
             raise self.unreadable(exc) from None
         return {"cli": self.cli, "session_id": self.session_id, "home": str(self.home), "size": size,
                 "sha256": "sha256:" + digest}
+
+
+def _locate_agy_source(session_id: str) -> _ForkSource:
+    """An agy conversation by file name only (design D9): `<id>.db` in the home `agy` uses; it opens, nothing is
+    read. A refusal names the home, never the file."""
+    from .agy_fork import agy_home
+
+    home = agy_home()
+    source = _ForkSource("agy", session_id, home, home / "conversations" / f"{session_id}.db")
+    try:
+        open(source.path, "rb").close()
+    except FileNotFoundError:
+        raise ProviderSessionRefusal("provider_session_not_found", f"no agy conversation {session_id} under {home}") \
+            from None
+    except OSError as exc:
+        raise source.unreadable(exc) from None
+    return source
 
 
 def _locate_source(cli: str, adapter: Any, session_id: str) -> _ForkSource:
@@ -1155,12 +1173,14 @@ class ProviderExecutor:
         return value
 
     def session_preflight(self, provider_name: str, *, fork_session: Optional[str] = None,
-                          continue_session: Optional[str] = None) -> Optional[_ForkSource]:
-        """Judge a call from an existing session before `started` (provider_call_fork_session design D5).
+                          continue_session: Optional[str] = None, two_turn: bool = False) -> Optional[_ForkSource]:
+        """Judge a call from an existing session before `started` (provider_call_fork_session design D5, D9).
 
         Resolves the template as `prepare_invocation` does. Returns a fork's located source (it opens; nothing is
-        read), None otherwise; raises ProviderSessionRefusal. Reads the native store (`CLAUDE_CONFIG_DIR` /
-        `CODEX_HOME` or the default homes).
+        read), None otherwise; raises ProviderSessionRefusal. An agy fork needs `tmux` on the `PATH` and finds its
+        source by file name in `$HOME/.gemini/antigravity-cli/conversations`; a Claude or Codex fork reads the
+        native store (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` or the default homes) and cannot deliver in two turns
+        (`two_turn`).
         """
         from .native_store import native_store_adapter
 
@@ -1173,6 +1193,15 @@ class ProviderExecutor:
                     "cannot append to a session: only an `agy` template with a resume command can")
             _require_session_id(continue_session, _AGY_CONVERSATION_ID, "an agy conversation id")
             return None
+        if forks_in_tui(template):
+            if shutil.which("tmux") is None:
+                raise ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {provider_name!r} "
+                    "forks through the agy TUI in a private tmux server, and `tmux` is not on the PATH")
+            _require_session_id(fork_session, _AGY_CONVERSATION_ID, "an agy conversation id")
+            return _locate_agy_source(fork_session)
+        if two_turn:
+            raise ProviderSessionRefusal("provider_session_fork_unsupported", f"provider {provider_name!r} cannot "
+                "fork with two-turn delivery: only an `agy` fork delivers in two turns")
         adapter = native_store_adapter(fork_store(template))
         _require_session_id(fork_session, _SESSION_UUID, "a canonical session UUID")
         return _locate_source(template.command[0], adapter, fork_session)
@@ -1181,6 +1210,22 @@ class ProviderExecutor:
         """At launch: locate the fork's source again and record its size and SHA-256 (CLI, id, home; no path).
         A source that vanished or became unreadable since the preflight raises its ProviderSessionRefusal."""
         return self.session_preflight(provider_name, fork_session=fork_session).evidence()
+
+    def fork_agy(self, provider_name: str, fork_session: str, *, cwd: Path, env: Dict[str, str],
+                 overlay: Dict[str, str], logical_workspace_root: Optional[Path] = None,
+                 transport_root: Path = Path("/tmp")) -> Dict[str, Any]:
+        """At launch of an agy fork call: locate the source again, then run the fork step (`agy_fork.fork`, design
+        D9) in `cwd` with the launch's environment from `_build_process_environment` (the template's `env_unset`
+        applied; `env` and `overlay` as a launch's). Returns the `session_source.json` record naming the fork;
+        raises ProviderSessionRefusal or `agy_fork.AgyForkFailed`."""
+        from . import agy_fork
+
+        source = self.session_preflight(provider_name, fork_session=fork_session)
+        template = self.registry.get(provider_name)
+        tui = ProviderInvocation(command=[fork_session if word == "${SESSION_ID}" else word for word in AGY_FORK_TUI],
+                                 input_mode=InputMode.ARGV, env=dict(env), env_unset=tuple(template.env_unset))
+        process_env = self._build_process_environment(tui, dict(overlay), logical_workspace_root)
+        return agy_fork.fork(fork_session, home=source.home, cwd=cwd, env=process_env, transport_root=transport_root)
 
     def prepare_interactive_invocation(
         self,
