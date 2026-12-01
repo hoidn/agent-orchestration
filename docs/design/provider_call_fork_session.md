@@ -17,8 +17,14 @@ Only agy's unknown-id behaviour is still unverified. The current contract is [Pr
 Two points were settled while implementing: no run-reference child can reach a provider call, so
 D3 adds no refusal of its own there; and a Codex sandbox or profile passed by `-c` is refused, not
 offered (D5). The `agy` fork (D9) is built by its [plan](../plans/2026-11-30-agy-fork-session-plan.md)
-and tested with stand-ins in real tmux; it has not run against the real CLI by the built code, and
-the plan's gated live check (L1) is pending. Points settled while building D9: tmux gives a pane
+and tested with stand-ins in real tmux and with the real TUI's screens as fixtures. The built step
+ran once against `agy 1.5.20` (the plan's live check L1): a two-turn `:fork-session` call in a
+`:parallel 2` map, one item from the source's directory and one from another, with an idle TUI open
+on the source. Not verified: a source with an active `/goal`, one whose owning process crashed
+mid-turn, a queued-message file, the fork time of a large source against the step's bounds, a source
+mid-turn through the built step (P3c's check was by hand), and a correction launch on a fork. Points
+settled while building D9 and in L1: the real TUI frames its input line with rule rows, which the step
+drops as it drops blank rows; tmux gives a pane
 started from a detached client that client's `PATH`, so the step sets the launch's own `PATH` before
 `agy` is looked up; the screen is read by position: the `/fork` row directly below the input line,
 the confirmation directly below the last `> /fork` line with the emptied input line as the next
@@ -120,7 +126,8 @@ Probed on 2026-11-29 (the plan's ledger has every call):
   - A headless turn on that fork did not run the in-flight task again; its stream named the fork and
     continued the step index.
   - That turn's `result.duration_seconds` was 105.7 for a model step of about 2 s (P3b's turn on a
-    fork: 123.2; a fresh seed turn: 1.8). The cause is not established.
+    fork: 123.2; a fresh seed turn: 1.8). L1 showed why: on a fork the field counts from the source
+    conversation's start, so these figures are the seeds' ages, not the turns' durations.
   - `agy --version` prints `1.5.20`, with no model request.
 
 Account and home: each CLI reads sessions from the home it is given (`~/.claude`, `~/.codex`,
@@ -373,7 +380,8 @@ digest above.
   prompts, a fork can therefore read and edit files outside the run's workspace. Those templates are
   `claude_unrestricted_workspace` (`bypassPermissions`) and every built-in Codex template
   (`--dangerously-bypass-approvals-and-sandbox`), and the `agy` templates
-  (`--dangerously-skip-permissions`), whose fork also keeps the source's workspace as its own (D9).
+  (`--dangerously-skip-permissions`), whose fork's model may also write into the source's workspace
+  (D9).
   That is a limit the author accepts by using the operand with such a template.
 
   When it is not wanted, use `claude` (launched as `claude_metered`). It passes no bypass flag, so its permission rules
@@ -551,8 +559,10 @@ TUI has never trusted, `agy` first shows a trust dialog. The step refuses it on 
 open `agy` once in that directory. No `--settings '{"trustedWorkspaces": [...]}'` is passed. A call
 launched from the source's own workspace runs in a folder the owner's session already uses.
 
-**Result path and workspace: the rule for authors.** A fork takes the source's workspace as its
-place, whatever directory it is launched from (vendor guide; P3b). The runtime tells a call where
+**Result path and workspace: the rule for authors.** Where a fork's model places a relative path is
+not stable. Launched from another directory, P3b's fork wrote into the source's workspace (as the
+vendor guide says); in L1, forks launched from the source's directory and from another wrote a
+relative file into their own launch directories, each stream's `init.cwd` being that directory. The runtime tells a call where
 its result goes two ways: the prompt's `- path:` line, relative to the run's workspace, and
 `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, absolute. P3's append from another directory resolved the
 relative line against the conversation's first workspace and failed `provider_result_missing`.
@@ -570,9 +580,10 @@ relative line against the conversation's first workspace and failed `provider_re
 - *Cost.* The step's prompt, and so its input digest, now holds the workspace's absolute location.
   A run moved or copied whole after such a step committed sees that step's input as changed on
   `resume`.
-- *Authors* write the paths in their prompt as absolute paths, since the fork's model takes the
-  source's workspace as its place (P3b honoured absolute paths). Relative paths, declared output
-  slots included, and files the model chooses to write resolve against the source's workspace.
+- *Authors* write the paths in their prompt as absolute paths, since where the fork's model
+  places a relative path is not stable (P3b and L1 honoured absolute paths). Relative paths, declared
+  output slots included, and files the model chooses to write may land in the source's workspace or
+  the launch directory.
   Running the call from the source's workspace is advice, not a requirement.
 - `/fork <project_id>`, which forks into another configured project, might rebind the workspace and
   is not used.
@@ -580,9 +591,10 @@ relative line against the conversation's first workspace and failed `provider_re
 **Timing.** The step runs before the call's launches and before two-turn fixes its deadline, so
 it is outside `:timeout-sec`. Its bounds (5 s for the version, 60 s ready, 5 s for the menu, 120 s
 for the confirmation, 30 s for the exit) and its cleanup can add up to about four minutes beyond the
-call's `:timeout-sec`. A headless turn on a fork took about two minutes of wall time in both probes
-(`duration_seconds` 123.2 and 105.7, for model steps of about 2 s; a fresh seed turn took 1.8 s).
-The cause is not established. Authors allow for it in `:timeout-sec`.
+call's `:timeout-sec`. A turn on a fork takes no longer than a turn elsewhere: the `result` event's
+`duration_seconds` on a fork counts from the source conversation's start, not the launch's (L1's
+launches reported about 8,760 s on a seed about 2.4 hours old, in a run of 31 s), so it is not a
+launch's duration. Nothing in the runtime reads it.
 
 **Failures.** Refusals before `started` (no memo row, the run stays resumable) use D5's codes:
 
@@ -719,11 +731,14 @@ launches by `sum`.
 
 **Not established.**
 
-- *The plan's live check, L1, settles:*
-  - the screen conditions in the runtime's own tmux server, with the header scrolled off;
+- *Settled by the plan's live check L1:*
+  - the screen conditions in the runtime's own tmux server, with the header scrolled off (once the
+    rule rows around the input line were dropped);
   - two fork steps of one source at once, within one run, beside an idle TUI on the source;
   - the TUI opened on the source from a directory other than its workspace;
-  - a fork launched from such a directory committing its result through the absolute path.
+  - a fork launched from such a directory committing its result through the absolute path;
+  - the source's `.db` size and mtime unchanged by two forks beside an idle TUI;
+  - what `duration_seconds` on a fork measures (above).
 - *P3c settled by hand:* a source mid-turn on a background shell task in another TUI.
 - *Not verified, and not covered by L1:*
   - a source with an active `/goal`;
@@ -733,7 +748,8 @@ launches by `sum`.
   - two runs forking one source at once;
   - whether a fork's model can write into the source's artifact folder;
   - what `/fork <project_id>` does to the workspace;
-  - why a turn on a fork takes about two minutes.
+  - a source mid-turn through the built step (P3c's check was by hand);
+  - a correction launch on a fork.
 
 ## What This Makes Harder Later
 
@@ -797,7 +813,7 @@ In the change that lands D9:
   - the limits:
     - the residual risk of opening the source (verified idle and mid-turn on a background shell
       task; not for an active `/goal`, a crashed owner or a queued-message file);
-    - up to about four minutes beyond `:timeout-sec`, and a turn on a fork taking about two minutes;
+    - up to about four minutes beyond `:timeout-sec`;
     - forks kept, each the size of the source, removed by `agy conversations clean <id>…`;
     - `agy -c` in the source's workspace then resumes the fork;
     - the source's artifact folder.

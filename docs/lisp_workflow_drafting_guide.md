@@ -1777,20 +1777,20 @@ each call of a role bound from it is its own step with its own fork:
 through the TUI's `/fork`: before the call's first launch the runtime opens
 `agy --conversation <id>` in a private tmux server, types `/fork` and `/exit`,
 reads the fork's id, and every launch then resumes the fork; no model request is
-made and nothing else is typed. The fork step is built and tested with
-stand-ins; its live check against the real CLI is pending (the
-[capability matrix](capability_status_matrix.md) says what ran).
+made and nothing else is typed. The fork step ran once against `agy` 1.5.20,
+as a two-turn call in a parallel map (the
+[capability matrix](capability_status_matrix.md) says what ran and what did not).
 
-- Write the paths in the prompt as absolute paths. The fork takes the source's
-  workspace as its place, whatever directory the call runs from, so relative
-  paths (declared output slots included) resolve there; the runtime already gives
-  the result file's path absolute.
+- Write the paths in the prompt as absolute paths. Where a fork's model puts a
+  relative path is not stable (the source's workspace and the directory the call
+  ran from have both been seen), declared output slots included; the runtime
+  already gives the result file's path absolute.
 - Run the call from a directory the `agy` TUI already trusts, for example the
   source's workspace. Elsewhere the step refuses `trust_dialog`: open `agy` once
   in that directory, answer the dialog, and `resume`.
-- The step needs `tmux`, runs outside `:timeout-sec` (up to about four minutes),
-  and a turn on a fork took about two minutes in the probes: allow for it in
-  `:timeout-sec`.
+- The step needs `tmux` and runs outside `:timeout-sec` (up to about four
+  minutes). A `result`'s `duration_seconds` on a fork counts from the source
+  conversation's start, not the launch's.
 - Each attempt leaves a fork the size of the source in the store, named in the
   attempt's `session_source.json`. A step refused after it pressed Enter on
   `/fork` (`fork_not_confirmed`, `exit_not_seen`, `no_fork_id`), interrupted, or

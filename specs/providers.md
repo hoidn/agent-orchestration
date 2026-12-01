@@ -1293,7 +1293,7 @@ per run ([observability](observability.md#report-usage)).
   | --- | --- | --- | --- | --- |
   | Claude | `result.modelUsage` (per model) and `total_cost_usd` are the launch's; `result.usage` equals their sum | `modelUsage` and `total_cost_usd` are the session's totals, `result.usage` the launch's own (probe T-C, `2.1.332`: launch 2 own 4 / 563 / 70,007 / 2,923, `modelUsage` launch 1's figures plus those) | the same: `modelUsage` is the launch's own `result.usage` plus the source session's, field by field (four forks of seed `580a6c1a`, `2.1.332`) | the same launch shape as a resume (unprobed for agent turns; seen in a recorded `2.1.327` stream of three resumed launches) |
   | Codex | `turn.completed.usage` is the launch's | `turn.completed.usage` is the thread's total since its start; no per-launch field (probe T-X2, `0.172.0`) | believed the same: each fork's figures exceed its seed's in every field (not measured live) | believed the same (unprobed) |
-  | agy | `step_update` usages are the launch's; `result.usage` too when `num_turns` is 1 | not read: the reader sums the launch's own `step_update` usages; `result.usage` is cumulative | the same: each launch on the fork continues the source's step index without replaying it, and `result.usage` counts the source's copied turns (probe P3b, `1.5.20`: 24,988 tokens, the seed's 11,156 plus the launch's own 13,832) | agy has no agent turns |
+  | agy | `step_update` usages are the launch's; `result.usage` too when `num_turns` is 1 | not read: the reader sums the launch's own `step_update` usages; `result.usage` is cumulative | the same: each launch on the fork continues the source's step index without replaying it, and `result.usage` counts the source's copied turns (probe P3b, `1.5.20`: 24,988 tokens, the seed's 11,156 plus the launch's own 13,832); `result.duration_seconds` counts from the source conversation's start, so it is not the launch's duration (the live check L1) | agy has no agent turns |
 
   Per-model attribution: Claude's `modelUsage` is per model and `result.usage` is not, so a Claude
   launch with history records `result.usage` on the one model that answered, with no
@@ -1519,14 +1519,15 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   The third SIGKILLs the TUI's group and exits without cleanup, which leaves the tmux server; the
   server carries the attempt's result locator, so `resume` and `invalidate` refuse
   `resume_attempt_process_alive`, naming its pid, until the operator ends it.
-- **agy fork result path.** A fork keeps the source's workspace as its place, whatever directory it is
-  launched from. Its result path is therefore rendered absolute: a fresh attempt of an agy fork call
+- **agy fork result path.** Where a fork's model places a relative path is not stable: a fork launched
+  from another directory has written into the source's workspace (probe P3b) and into its own launch
+  directory (the live check L1). Its result path is therefore rendered absolute: a fresh attempt of an agy fork call
   renders the `file/2` text with the result file's absolute path on its `- path:` line, recorded as the
   rendering `file/2-absolute` in the step's `delivery` input part ([state](state.md)). Every other call
   keeps its rendering. Such a step's input digest holds the workspace's absolute location, so a run
   moved or copied whole sees a committed agy fork step's input as changed. Authors write the paths in
   the prompt as absolute paths: relative ones, declared output slots included, and files the model
-  chooses to write resolve against the source's workspace. Running the call from the source's
+  chooses to write may land in either directory. Running the call from the source's
   workspace is advice, not a requirement; from a directory the TUI has never trusted, the step refuses
   `trust_dialog`.
 - **agy fork limits.**
@@ -1535,8 +1536,7 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
     established for a source with an active `/goal`, one whose owning process crashed mid-turn, or one
     with a queued-message file from an unclean shutdown, where opening it might start work in it.
   - The step runs before the call's launches and before two-turn fixes its deadline, so it is outside
-    `:timeout-sec`: its bounds and cleanup can add about four minutes. A headless turn on a fork took
-    about two minutes of wall time in both probes; allow for it in `:timeout-sec`.
+    `:timeout-sec`: its bounds and cleanup can add about four minutes.
   - Forks are kept: each attempt leaves a fork the size of the source in the store, named in its
     `session_source.json`. A step that ends after its Enter on `/fork` without naming the fork (a
     refusal `fork_not_confirmed`, `exit_not_seen` or `no_fork_id`, a run-ending signal, or a crash) can
@@ -1545,6 +1545,9 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   - A fork becomes the most recent conversation of the source's workspace, so `agy -c` there resumes
     the fork. A fork references the source's artifact folder; whether its model can write there is not
     established.
+  - Not verified against the real CLI: the fork time of a large source (such as a 50 MB conversation)
+    against the step's bounds; a source mid-turn through the built step (that check was by hand); a
+    correction launch on a fork.
   - The step reads its own 160-by-45 pane. The confirmation block must be on that screen; in a much
     smaller pane the block scrolls off before it is read, and the step refuses `fork_not_confirmed`.
   - Each step needs `tmux` on the `PATH`. Two steps may open one source at once (a parallel map); each
@@ -1610,8 +1613,13 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   - An unknown agy id is not probed.
   - The agy fork's screens, keys, exit pair and store change were established by hand on `agy 1.5.20`
     (probes P3b and P3c, 2026-11-30): a turn on the fork recalled what only the source was told, its
-    stream named the fork, and the source's `.db` digest did not change. The fork step as built has run
-    only against stand-ins, not against the real CLI.
+    stream named the fork, and the source's `.db` digest did not change.
+  - The fork step as built ran once against `agy 1.5.20` (the plan's live check L1): a two-turn
+    `:fork-session` call in a `:parallel 2` map, one item launched from the source's directory and one
+    from another, with an idle TUI open on the source. Each item forked once, the two forks were new
+    and distinct, every launch named its own fork, the item from the other directory committed through
+    the absolute result path, the source's `.db` size and mtime were unchanged, and each attempt's
+    usage was complete.
 
   The [capability matrix](../docs/capability_status_matrix.md) row says what ran.
 
@@ -1697,7 +1705,7 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
   `codex_unrestricted_workspace` (the resumed launch read its prompt through `-`) and `agy 1.5.20`
   under `agy`. Each committed a code word only the task launch was given, with both launches naming
   one session. Not run against the real CLIs: a correction launch, a kill between launches, a
-  parallel map, the `_metered` and built-in `codex` templates, and agent turns on the two
+  parallel map (except an agy fork's, [agy fork](#agy-fork)), the `_metered` and built-in `codex` templates, and agent turns on the two
   unrestricted Codex templates.
 
 ## Interactive task turns (`run --chat`)
