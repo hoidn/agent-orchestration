@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -39,6 +40,17 @@ def homes(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     return home / ".claude"
+
+
+@pytest.fixture
+def transport_root(monkeypatch):
+    """A private, short transport root for an in-process run (the socket path is limited to 103 bytes)."""
+    root = Path(tempfile.mkdtemp(prefix="ir-"))
+    monkeypatch.setattr(interactive_turns, "TRANSPORT_ROOT", root)
+    yield root
+    for socket in root.glob("orc-peer-*/tmux.sock"):
+        subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, timeout=10)
+    shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture
@@ -828,3 +840,29 @@ def test_launch_short_idle_between_two_turns_of_the_client_does_not_end_the_turn
 
     assert code == 0, stderr
     assert _tui_exit(kit)["ends"] == 2
+
+
+
+def test_signal_during_the_client_start_leaves_no_server_and_no_client(kits, homes, monkeypatch, capsys,
+                                                                       transport_root):
+    """A run's signal that arrives while the adapter starts the client (its server and pane exist, nothing is
+    registered yet) still ends both."""
+    from orchestrator.providers import interactive_terminal as terminal
+    from orchestrator.providers.control import RunSignal
+    original = terminal._TmuxInteractiveTerminalBackend.start_pane
+
+    def start_pane(self, *args, **kwargs):
+        target = original(self, *args, **kwargs)
+        _wait(lambda: any(homes.glob("projects/*/*.jsonl")))       # the client runs and has taken the task
+        raise RunSignal(signal.SIGINT)
+
+    monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
+    kit = kits("block")
+    assert _in_process(kit, monkeypatch, "--chat") == 130
+    capsys.readouterr()
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    record = json.loads(path.read_text())
+    socket = transport_root / record["reservation"]["namespace"] / "tmux.sock"
+
+    _wait(lambda: _tui_alive(record["session_id"]) == [], timeout=10)
+    assert subprocess.run(["tmux", "-S", str(socket), "list-sessions"], capture_output=True).returncode != 0

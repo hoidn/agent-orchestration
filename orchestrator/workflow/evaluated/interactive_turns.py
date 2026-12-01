@@ -208,13 +208,25 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     watch_line, type_line = attach_lines(reservation.path / "tmux.sock", reservation.session)
     say(console_line("interactive", "interactive", f"attach: {type_line}"))
     note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
-    outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
+    try:
+        outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
+    except BaseException:       # a run's signal mid-start: nothing is registered yet, so end what the start made
+        _abandon_start(adapter, reservation)
+        raise
     if outcome.status != "started":
         return _failed_start(outcome, attempt_files, invocation.env, session_id, note)
     ended = _started_turn(adapter, outcome.handle, attempt_files, invocation.env, session_id, reservation.session,
                           deadline, note)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
+
+
+def _abandon_start(adapter, reservation) -> None:
+    """End the server and client of a start cut short (N11 P1), through the reservation's records as the adapter
+    ends a failed start; the error in flight stays the attempt's."""
+    evidence = adapter.recover_failed(reservation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
+    if not evidence.cleanup_complete:
+        logger.warning("[interactive_cleanup_incomplete] a start cut short: %s", evidence)
 
 
 def _failed_start(outcome, attempt_files, env, session_id: str, note) -> TaskTurn:
