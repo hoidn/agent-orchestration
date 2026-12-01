@@ -521,8 +521,10 @@ also has `activity.txt`, created at launch and appended as events arrive: its
 readable stream (the assistant text and one notice per tool call,
 [observability](observability.md)). An open-input provider call (`run --chat`,
 [providers](providers.md#open-input-calls-run---chat)) also has `messages/`, mode `0700`,
-created before its launch; its presence means the attempt accepts, or accepted, messages. The
-runtime creates the empty file `messages/closed` exclusively before the call's input closes, and
+created before its launch; its presence means the attempt accepts, or accepted, messages. A
+`:delivery :two-turn` attempt whose task launch is an open-input call has it too. The
+runtime creates the empty file `messages/closed` exclusively before the call's input closes (a
+two-turn attempt's when its task launch ends, before its contract launch), and
 in any case before the attempt's `committed` or `failed` row (an attempt killed with its run may
 lack it). The directory is written partly by a process that is not the run writer: `orchestrator
 message` ([CLI](cli.md)) creates `messages/NNNN.json` atomically and exclusively, numbered from

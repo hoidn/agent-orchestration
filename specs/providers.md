@@ -1195,7 +1195,8 @@ steps:
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
 | `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
-| `claude_unrestricted_workspace` under `run --chat` / `resume --chat` | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call only; the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
+| `claude_unrestricted_workspace` under `run --chat` / `resume --chat` | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call, or a two-turn call's task launch (its fresh command plus the same flags); the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
+| `agy` under `run --chat` / `resume --chat` | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
@@ -1343,47 +1344,68 @@ per run ([observability](observability.md#report-usage)).
 
 Under `run --chat` or `resume --chat` (design [dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a
 provider call is an *open-input call* when it is a plain call (no provider session, `:fork-session` or
-`:continue-session`) of a built-in name whose prompt travels on standard input and whose CLI has input flags
-(`ProviderRegistry.opens_input`). Today that is `claude_unrestricted_workspace` alone. Every other call, a
-template registered under that name, the explicit `claude_unrestricted_workspace_metered` and `_plain` names, and
-every call of an invocation without the flag launch as described above. Agent turns, `:delivery :two-turn` calls
-and phased calls never open their input under `--chat`: they launch by their session or interactive commands, as
-without the flag.
+`:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
+`-p ${PROMPT}` of `agy`, and whose CLI has input flags (`ProviderRegistry.opens_input`). Today those are
+`claude_unrestricted_workspace` and `agy`. The task launch (the first) of a `:delivery :two-turn` call bound to
+either is an open-input call too, by its fresh-session command with the same input flags; its contract and
+correction launches are not ([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
+template registered under either name, the explicit `<name>_metered` and `<name>_plain` names, and every call of an
+invocation without the flag launch as described above. Agent turns, `:fork-session` and `:continue-session` calls
+and phased calls never open their input under `--chat`.
 
-- Command: the built-in's metered command plus Claude's input flags, `--input-format stream-json
-  --replay-user-messages` (`_TRANSPORTS`; `ProviderRegistry.plain_call(name, open_input=True)`). The command is
+- Command: the built-in's metered command (a two-turn task launch: its fresh-session command) with its CLI's
+  input flags (`_TRANSPORTS`; `registry.open_input_argv`; `ProviderRegistry.plain_call(name, open_input=True)`):
+  Claude's `--input-format stream-json --replay-user-messages` appended; `agy`'s `--input-format stream-json`
+  added and `-p ""` in place of `-p ${PROMPT}`, so the prompt reaches it on standard input only. The command is
   not a registered template: template data, the program digest, a step's input digest and an agent's pin do not
   change. The flag belongs to the invocation, like `--quiet`: it is not stored, and a run started without it can
   be resumed with it, and the reverse.
-- The prompt is the first input line: one JSON object and a newline,
+- The prompt is the first input line: one JSON object and a newline. Claude:
   `{"type": "user", "message": {"role": "user", "content": PROMPT}, "parent_tool_use_id": null, "uuid": UUID}`
-  with a new UUID; `prompt.txt` holds the same bytes as for a call without the flag. A failure to write it is
+  with a new UUID. `agy`: `{"event": "user", "message": {"content": PROMPT}}`, with no id. `prompt.txt` holds the
+  same bytes as for a call without the flag (a two-turn task launch writes its task slice as the line). A failure to write it is
   handled as the one-shot prompt's. The runtime then keeps the pipe.
-- The input closes at the first `result` line of the stream when nothing but the prompt was written, at a `result`
-  line once every written line's `uuid` has appeared in a `result` line's `user_message_uuids`, 30 seconds after
+- The input closes at the first `result` line of the stream when nothing but the prompt was written; at a `result`
+  line once every written line is acknowledged (Claude: its `uuid` has appeared in a `result` line's
+  `user_message_uuids`; `agy`, whose lines run one turn each, each beginning with a `user_input` step: at a
+  `result` line the first `k` lines written are acknowledged, `k` the `user_input` steps seen in the launch, so a
+  turn the CLI started by itself acknowledges none), after the last look for messages found nothing new; for
+  Claude only, 30 seconds after
   the last stream line once a `result` line has been seen, and at once when the stream becomes unreadable (the
   call then ends as a one-shot call: its exit code and result file decide). The attempt's `messages/closed` is
   created before the input closes ([state](state.md#attempt-directories)). The lines written after the prompt
   are operator messages (`orchestrator message`, [CLI](cli.md)): the runtime looks for new message files twice a
   second while the input is open and once more after creating `closed`, writes each as one user line of the same
-  shape, and a line written at that last look keeps the input open until it is acknowledged or the stream is
-  quiet. A failure to write an operator line never fails the call (its outcome is `offer_failed`,
+  shape, and a line written at that last look keeps the input open until it is acknowledged or (Claude) the
+  stream is quiet. A failure to write an operator line never fails the call (its outcome is `offer_failed`,
   `write_failed`); an `offered` outcome that cannot be recorded cancels it.
+- `agy` has no quiet close while a written line is unacknowledged: that line's own turn is still to end in a
+  `result`, and a tool in it may be silent for longer than 30 seconds (G2 saw 15). The unreadable-stream close,
+  `:timeout-sec` and the process's own exit still bound the call. For `agy`, `offered` means the line was written
+  to the input; it runs as a turn of its own after the running one. On a path that ends the launch first (an
+  unreadable stream, an error `result` that ends the launch, the call's timeout) an offered line may never have
+  run.
 - After the close the CLI exits by itself, and its exit code and result file decide the outcome as for any call.
   The CLI may go on printing after the close (turns it starts on its own); the 10-second grace counts from the
   later of the close and the last stream line. A process still alive and silent for 10 seconds after its input
   closed is ended as a timeout ends it (its process group is signalled), and the call fails with the error type
   `provider_open_input_not_exited`. `:timeout-sec` bounds the whole call, the open input included.
-- Usage is read as for the metered call, from the stream's last `result` line, complete. In a recorded one-shot
-  stream with three `result` lines (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`) each later line's `modelUsage` and `total_cost_usd` are running
+- Usage is read as for the metered call, complete: Claude's from the stream's last `result` line; `agy`'s from
+  the launch's `step_update` usages, which sum to its last `result` line's cumulative usage (both G2 captures,
+  `tests/fixtures/providers/agy_stream_input/`). An `agy` message runs a turn of its own after the running turn,
+  which may rewrite the result bundle; the result is read after the process exits, as for any call. Claude:
+  in a recorded one-shot stream with three `result` lines (`tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl`) each later line's `modelUsage` and `total_cost_usd` are running
   totals over the call. With `claude` 2.1.332, a line written while a turn runs joins that turn: the stream has
   one `result` line, which acknowledges both lines and whose usage covers the whole call. What a line written after
   a `result` line does (whether it starts a turn with a second `result` line, and whether the totals then run
   across it) is not established.
 - Covered by stand-in tests, and verified against `claude` 2.1.332: the input line, its re-emission and the
   acknowledgment by a scripted call, and through `run --chat` an unattended call (its input closed at its one
-  `result` line) and a call that received `orchestrator message` mid-turn and acted on it. Only
-  `claude_unrestricted_workspace` opens its input.
+  `result` line) and a call that received `orchestrator message` mid-turn and acted on it. Verified against
+  `agy` 1.5.20 by a scripted launch (gate G2) only: `-p ""` with the input flags, the line shape, a turn and a
+  `result` per line (a line written mid-turn queued), cumulative `result` usage, exit at end of input. The
+  `agy` open input through `run --chat`, its close rule by `user_input` steps, `orchestrator message` to it and every
+  two-turn task launch are covered by stand-ins only.
 
 Exit code mapping:
 - 0 = Success
@@ -1507,6 +1529,14 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   prints no session id, names another session on a resume, or exits 0 with its stream ending in an
   error (`is_error`, a failed turn, an agy status other than `SUCCESS`) fails the attempt
   (`provider_exit_nonzero` or `provider_timeout`) and no later launch is made.
+- **Under `run --chat`.** Launch 1 of a call bound to `claude_unrestricted_workspace` or `agy` is an
+  [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
+  first input line, and the attempt has `messages/`. `messages/closed` is created when launch 1 ends,
+  before launch 2, so an operator message reaches the task turn only and one sent later is refused
+  `input_closed`. Launch 2 resumes the session id launch 1 printed (for `agy`, its `conversation_id`).
+  Launches 2 and 3 never open their input. Launch 1 is judged by its last `result`, so an operator's turn
+  that ends in an error fails launch 1, and the attempt, even when the first turn succeeded. Covered by
+  stand-ins only.
 - **A launch workspace.** In a parallel-map item with `:workspace`, the sentences saying where
   relative paths resolve stay in `T1`; the sentence naming `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` as the
   result's destination ends `T2` instead. Such a call's `C` differs from its composed twin's in that

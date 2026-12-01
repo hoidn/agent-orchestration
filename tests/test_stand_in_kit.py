@@ -56,15 +56,16 @@ FIXTURE = REPO / "tests/fixtures/providers/claude_stream_input"
 
 
 class _Conversation:
-    """The kit's `claude` stand-in on a pipe: lines written to its stdin, its stdout lines read as they arrive."""
+    """The kit's `claude` (or `agy`) stand-in on a pipe: lines written to its stdin, its stdout lines read as they
+    arrive."""
 
-    def __init__(self, kit, mode: str) -> None:
+    def __init__(self, kit, mode: str, cli: str = "claude") -> None:
         kit.plan({"serial": mode})
-        self.kit, self.lines = kit, queue.Queue()
+        self.kit, self.lines, self.cli = kit, queue.Queue(), cli
         env = {**os.environ, "PATH": closed_path(kit.bin), "STAND_IN_KIT": str(kit.control),
                "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.root / "result.json")}
-        self.process = subprocess.Popen([str(kit.bin / "claude")], cwd=kit.ws, env=env, stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE)
+        argv = [str(kit.bin / cli), "--input-format", "stream-json", *(["-p", ""] if cli == "agy" else [])]
+        self.process = subprocess.Popen(argv, cwd=kit.ws, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         self.seen: list[dict | str] = []
 
@@ -72,12 +73,13 @@ class _Conversation:
         for raw in self.process.stdout:
             self.lines.put(raw.decode())
 
-    def send(self, text: str) -> str:
-        line = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None,
-                "uuid": str(uuid.uuid4())}
+    def send(self, text: str) -> str | None:
+        line = ({"event": "user", "message": {"content": text}} if self.cli == "agy" else
+                {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None,
+                 "uuid": str(uuid.uuid4())})
         self.process.stdin.write((json.dumps(line) + "\n").encode())
         self.process.stdin.flush()
-        return line["uuid"]
+        return line.get("uuid")
 
     def until(self, kind: str) -> dict | str:
         """Read stdout lines up to the next one of `kind` (`"result"`, or `"text"` for an undecodable line)."""
@@ -88,7 +90,7 @@ class _Conversation:
             except ValueError:
                 event = raw
             self.seen.append(event)
-            if (event.get("type") if isinstance(event, dict) else "text") == kind:
+            if (event.get("type", event.get("event")) if isinstance(event, dict) else "text") == kind:
                 return event
 
     def received(self, count: int) -> list[dict]:
@@ -108,8 +110,8 @@ class _Conversation:
 def conversation(tmp_path):
     started = []
 
-    def start(mode: str) -> _Conversation:
-        started.append(_Conversation(build_kit(tmp_path), mode))
+    def start(mode: str, cli: str = "claude") -> _Conversation:
+        started.append(_Conversation(build_kit(tmp_path), mode, cli))
         return started[-1]
 
     yield start
@@ -204,3 +206,54 @@ def test_converse_exit_early_exits_before_any_result(conversation):
 
     assert talk.process.wait(timeout=30) == 3
     assert not any(event.get("type") == "result" for event in talk.seen if isinstance(event, dict))
+
+
+# `converse` as `agy`: its stream input as gate G2 captured it
+
+AGY_FIXTURE = REPO / "tests/fixtures/providers/agy_stream_input"
+
+
+def _agy_kinds(events) -> dict[tuple, set[tuple]]:
+    kinds: dict[tuple, set[tuple]] = {}
+    for event in events:
+        payload = event.get(event["event"]) if isinstance(event.get(event["event"]), dict) else {}
+        kinds.setdefault((event["event"], payload.get("step_type")), set()).add((tuple(event), tuple(payload)))
+    return kinds
+
+
+def test_agy_converse_runs_a_turn_per_line_whose_result_covers_the_launch(conversation):
+    talk = conversation("converse", "agy")
+    talk.send("one")
+    first = talk.until("result")["result"]
+    talk.send("two")
+    second = talk.until("result")["result"]
+
+    assert (talk.close(), (first["num_turns"], second["num_turns"])) == (0, (1, 2))
+    assert {key: 2 * value for key, value in first["usage"].items()} == second["usage"]
+    turns = [event["step_update"]["step_type"] for event in talk.seen if event["event"] == "step_update"]
+    assert turns == ["user_input", "agent_response"] * 2
+    assert [line["message"]["content"] for line in talk.received(2)] == ["one", "two"]
+
+
+def test_agy_converse_line_kinds_and_keys_equal_the_fixture(conversation):
+    talk = conversation("converse", "agy")
+    talk.send("one")
+    talk.until("result")
+    talk.close()
+    fixture = [json.loads(line) for call in (1, 2)
+               for line in (AGY_FIXTURE / f"call{call}.stdout.jsonl").read_text().splitlines()]
+
+    produced, captured = _agy_kinds(talk.seen), _agy_kinds(fixture)
+    assert all(keys <= captured[kind] for kind, keys in produced.items()), (produced, captured)
+
+
+def test_agy_converse_block_runs_a_line_written_during_its_first_turn_as_the_next_turn(conversation):
+    talk = conversation("converse_block", "agy")
+    talk.send("one")
+    talk.received(1)
+    talk.send("two")
+    talk.received(2)
+    talk.kit.release("serial")
+
+    assert [talk.until("result")["result"]["num_turns"] for _ in range(2)] == [1, 2]
+    assert talk.close() == 0
