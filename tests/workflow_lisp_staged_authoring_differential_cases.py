@@ -449,6 +449,11 @@ PROBE_REFERENCES = {
                                          "MAP", "(list/map-effect ((x (list 1 2))) :max 2 (g (+ x k)))") + ")",)),
     "d3-r-d3-max-operand": ("((n Int)) -> List[Int] (let* ((m (keepp 2))) " + D3_LOCAL.replace(
         "MAP", "(list/map-effect ((x (list 1 2))) :max m (g x))") + ")", ()),
+    # Built by the fix of row let-proc-alias-capture-rebound (a local called directly reads its capture's binder,
+    # not the effect it was bound to); the same effects without the local.
+    "d3-r-c5-plain-capture-effect-body": ("((n Int)) -> Int (let* ((a (plain 5)) (b (plain 1))) (+ a b))", ()),
+    "d3-r-v5-plain-let-capture-generic-call-serial": (
+        "((n Int)) -> List[Int] (let* ((a (plain 5)) (b (keep 1)) (c (keep 2))) (list (+ a b) (+ a c)))", ()),
 }
 
 

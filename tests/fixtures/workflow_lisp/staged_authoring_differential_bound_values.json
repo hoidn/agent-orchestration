@@ -968,6 +968,11 @@
  "d2-workflow-plain-variant-list": [
   2
  ],
+ "d3-r-c5-plain-capture-effect-body": [
+  6,
+  "q",
+  "q"
+ ],
  "d3-r-d3-enclosing-request": [
   [
    6,
@@ -1033,6 +1038,15 @@
   ],
   "g",
   "g",
+  "g",
+  "g"
+ ],
+ "d3-r-v5-plain-let-capture-generic-call-serial": [
+  [
+   6,
+   7
+  ],
+  "q",
   "g",
   "g"
  ],

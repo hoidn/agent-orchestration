@@ -166,11 +166,13 @@ def refuse_provider_value(expr: NameExpr) -> None:
 
 
 def refuse_captured_provider(expr: Any, type_ref: object) -> None:
-    """Called by the closed build where a `let-proc` local's capture has no binder to read: a `Provider` the local
-    captured (a parameter of its procedure) is not a value a local receives, so it is refused where the capture is
-    lowered: the local's call, or the call of the procedure holding it when that procedure is inlined (row
-    let-proc-provider-parameter-capture). Any other type returns, and the build fails as before. A procedure no
-    call reaches is never lowered and builds."""
+    """Called where a `let-proc` local's captured `Provider` is lowered: a `Provider` the local captured (a parameter
+    of its procedure) is not a value a local receives. The closed build calls it where the capture has no binder to
+    read, at the local's call or at the call of the procedure holding it when that procedure is inlined (row
+    let-proc-provider-parameter-capture); a procedure no call reaches is not lowered there and builds. The
+    expansion of a procedure into its caller calls it too (`functions._refuse_provider_captured_by_an_expanded_local`,
+    row let-proc-provider-parameter-capture-forwarded), for every caller, one no call reaches included. Any other
+    type returns, and the caller goes on as before."""
 
     if compile_time_kind(type_ref) == "provider":
         _refuse("a `Provider` reaches a `let-proc` local as a captured value in or under this call, which a local "

@@ -1286,6 +1286,8 @@ def normalize_resolved_inline_procedure_calls(
                         cloned_body,
                         lambda constructor: inlined_constructor_type(procedure, constructor),
                     )
+                _refuse_provider_captured_by_an_expanded_local(expr, signature, cloned_body,
+                                                               typed_procedures_by_name)
                 call_bindings = _ordered_call_bindings(
                     params=signature.params,
                     args=expansion_args,
@@ -1554,6 +1556,40 @@ def _refuse_bound_parameter_passed_on(rows, references, formal_names: set[str]) 
                          "`ProcRef` parameter"),
                 span=argument.keyword_span, form_path=argument.keyword_form_path,
                 expansion_stack=argument.keyword_expansion_stack),))
+
+
+def _refuse_provider_captured_by_an_expanded_local(expr, signature, body, typed_procedures_by_name) -> None:
+    """A procedure expanded where it is called whose body calls or references a `let-proc` local that captures one
+    of the procedure's `Provider` parameters (or a `let*` name bound to one): the expansion renames the parameter
+    to a `let*` name, a provider value, so the local's reference reads another capture than the one the definition
+    was typed with, and its specialization exists only when the expanded body is typed again (row
+    let-proc-provider-parameter-capture-forwarded). A local does not receive a provider (frontend specification
+    §7.8), so the call is refused here, as the closed build refuses the capture where the procedure is not
+    expanded (`CommandScopeContext.bind`). The walk is in pre-order, so a `let*` adds its names before the
+    references in its body are checked."""
+    from .prompt_values import compile_time_kind
+
+    providers = {name for name, type_ref in signature.params if compile_time_kind(type_ref) == "provider"}
+    for node in walk_expr(body) if providers else ():
+        if isinstance(node, LetStarExpr):
+            providers |= {name for name, value in node.bindings
+                          if isinstance(value, NameExpr) and value.name in providers}
+        elif isinstance(node, BindProcExpr):
+            _refuse_a_local_reading_a_provider(expr, node, providers, typed_procedures_by_name)
+
+
+def _refuse_a_local_reading_a_provider(expr, reference, providers, typed_procedures_by_name) -> None:
+    """`reference`, a `bind-proc`, is a `let-proc` local's (its base is a generated local procedure) and binds a
+    capture of type `Provider` to one of the names in `providers`: refused at `expr`."""
+    from .prompt_values import refuse_captured_provider
+
+    local = typed_procedures_by_name.get(getattr(reference.base_expr, "target_name", None))
+    if local is None or getattr(local.definition, "generated_local_procedure", None) is None:
+        return
+    types = dict(local.signature.params)
+    for binding in reference.bindings:
+        if isinstance(binding.value_expr, NameExpr) and binding.value_expr.name in providers:
+            refuse_captured_provider(expr, types.get(binding.name))
 
 
 @dataclass(frozen=True)

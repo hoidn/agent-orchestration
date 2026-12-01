@@ -1403,7 +1403,11 @@ reference that is not called is not rewritten. Limits:
   provider as a capture, which the build does not lower, and the call is
   `prompt_value_escape`; so is, where the local is called, a local that passes a
   `Provider` parameter it captured to a `Provider` parameter (a reference bound
-  inside the local from it, or a call with it as the argument). A reference
+  inside the local from it, or a call with it as the argument). Where the
+  procedure holding such a local is expanded into its caller (as when another
+  procedure calls it with its own `Provider` parameter), the call of that
+  procedure is `prompt_value_escape` instead, in a caller no call reaches too.
+  A reference
   whose provider is an argument of the call builds. The local reads the
   reference's operands by compiler names that hold where each `bind-proc` is
   written, so neither a name an operand reads, bound again between the local
@@ -1586,7 +1590,6 @@ that has no row yet; the ledger gives the smallest program of each finding.
 | `T9.8` | A `ProcRef` parameter read in a `local-body` of its procedure | `procedure_call_unknown` at the definition | - |
 | `D10-input-pure`, `D10-field`, `D10-field-pure`, `D10-literal-let`, `D10-literal-let-pure`, `D10-rebound-*` | A `local-body` calls or passes an outer `let*` name bound to a `bind-proc` whose bound value is a name and whose procedure has no effect, a field read, or a name bound to a literal; or whose bound name is bound again between the `bind-proc` and the `let-proc` | `compiler_defect` | a procedure with an effect, for a bound name; rename the inner binder; call the bound name in `body` |
 | `E8`, `D25`, `D25-plain`, `T9.5` | In a `defproc`, a `bind-proc` or a local whose bound or captured value is not a literal or a name bound to a literal: a parameter of the procedure, a computed value, a field of a record | called by name: `compiler_defect`; passed to a procedure that has no effect: `proc_ref_binding_parameter_unsupported` for a `bind-proc` whose bound value reads a parameter of the procedure (`E8`), otherwise `procedure_lowering_unresolved`; with an effect in the procedure or in the local: `compiler_defect` when the procedure is called with a literal argument, a build when it is called with a workflow input | the same form in a workflow body; a literal, or a name bound to a literal; a local passed to a procedure that has an effect |
-| `D24` | In a workflow, a local whose body is a loop that reads a field of a captured `let*` record | `compiler_defect` | - |
 | `E23-local`, `E23-input` | `bind-proc` written as an argument binds a value that reads a name: a name, a field read, a computed value | `name_unknown` | bind the `bind-proc` with `let*`, then pass the name |
 | `E26`, `T9.17` | A `bind-proc` whose bound value holds an effect, passed to a procedure that has no effect: written as the argument (`E26`) or through a `let*` name (`T9.17`) | `procedure_call_unknown` | bind the effect's result with `let*` first; call the result by name |
 | `T9.10` | In a `defproc` with an `:effects` restriction, a `bind-proc` whose bound value is a command or a call of a procedure that has effects | builds and runs the effect: it is not counted against the restriction | with the effect's result bound by `let*` first, the effect is counted (`procedure_effect_ceiling_exceeded`) |
@@ -1599,13 +1602,14 @@ that has no row yet; the ledger gives the smallest program of each finding.
 | `E9`, `E9-local` | A pure procedure or local whose body is a loop, passed to a pure procedure that calls it | `procedure_call_unknown` | call it by name |
 | `T9.1` | A local that captures an effect's result, called by name inside an operand of an operator, in an `if` condition or in the body of a `list/map-effect`; a `let*` that binds a `bind-proc` whose bound value holds an effect, written inside an operand of an operator or as the body of a `list/map-effect` | `compiler_defect`; for the local in the condition `proc_ref_literal_required` | the local: bind the call with `let*` first, and in a map body pass the local with `proc-ref`. The `bind-proc`: bind the effect's result with `let*` first, or write its `let*` around the operator |
 | `T9.18` | In a loop body, a `let*`-bound `bind-proc` whose bound value holds an effect, called in the `done` value or nested in an operand of the `continue` value | `procedure_lowering_unresolved` | bind the effect's result with `let*` first |
-| `T9.6` | A local that reads a captured effect's result and binds an effect in its own body (§16.3) | `compiler_defect` | - |
 | `T9.4` | In one `let-proc`, a local with a declared signature and a capture, used in the arguments of the call that gives a sibling its signature | `proc_ref_binding_duplicate` | declare both signatures, or bind the first local's result with `let*` |
 | `T9.3`, `E7-local` | A `let-proc` written in the body of a `list/map-effect` without `:parallel` | `proc_ref_unknown` | write the `let-proc` around the map |
 | `let-proc-generic-capture` | A local that captures a `let*` name bound to a call of a generic procedure | `procedure_call_unknown`, naming the procedure the compiler generated for the call; in a serial map's body the same | a local that calls the generic procedure itself; a captured name bound to another value |
-| `let-proc-alias-capture-rebound` | A local with an effect that captures a `let*` name bound to another name (or an expression reading one), where that other name is bound again between the local and its call | builds; the call reads the name bound again (`100` where `1` is right) | rename the inner binder |
-| `let-proc-provider-parameter-capture-forwarded` | A local that captures a `Provider` parameter of its procedure and passes it on, in a procedure called with that parameter forwarded from another procedure's `Provider` parameter | `compiler_defect` (the same local one procedure up is `prompt_value_escape`) | call the provider outside the local |
-| `let-proc-effect-capture` | A local that captures a `let*` name bound to a call of a procedure that has effects, and calls a procedure that has effects | `compiler_defect` | a local whose own body has no effect |
+| `let-proc-alias-capture-rebound-pure-parameter` | In a `defproc`, a local whose body has no effect captures a parameter of the procedure that is bound again before the local's call | `compiler_defect` | a local with an effect; rename the inner binder |
+| `let-proc-effect-capture-passed` | A local with an effect that captures an effect's result, passed with `proc-ref` to a procedure | builds; the captured effect runs again for the call | call the local by name |
+| `let-proc-provider-parameter-capture-second-capture` | A local that captures a `Provider` parameter of its procedure and another parameter beside it, the procedure called with a provider extern | `compiler_defect` (wanted: `prompt_value_escape`) | call the provider outside the local |
+| `let-proc-provider-parameter-capture-map-body`, `-map-body-forwarded` | A local that captures a `Provider` parameter, called in the body of a `list/map-effect` | `compiler_defect` (wanted: `prompt_value_escape`) | call the provider outside the local |
+| `let-proc-provider-parameter-capture-extern-let`, `-extern-rebound` | In a procedure that is called, a local that captures a `let*` name bound to a provider extern (also the `Provider` parameter's own name bound again to one) | `compiler_defect` (wanted: `prompt_value_escape`) | call the provider outside the local |
 | `T9.15` | A local whose body is pure, called in the body of a pure `list/map` | `list_map_body_effect_forbidden` | a `defproc` with the same body |
 | `T9.11` | A `defun` called from a workflow, a procedure or a local with the wrong number of arguments (§14) | `compiler_defect` | - |
 | `T9.12` | A `defun` called from a workflow, a procedure or a local with an argument that has not its parameter's type (§14) | not checked: the program builds and the value passes through | - |
@@ -3100,9 +3104,7 @@ exceptions below.
   anywhere in the body of a `let-proc` local. Bind the value with `let*` first
   and pass its name: `(let* ((l (list (call fetch) 2))) (total l))`, not
   `(total (list (call fetch) 2))`. A top-level `defproc` body takes these
-  places as a workflow body does. Open defect, as before: a `let-proc` local
-  that reads an outer name bound to an effect's result and itself binds an
-  effect ends in `compiler_defect`.
+  places as a workflow body does.
 - *Pure places take no effect:* a `defun` body (`pure_function_has_effect`), a
   `list/map` body (`list_map_body_effect_forbidden`), a parallel `:workspace`
   (`list_map_effect_workspace_invalid`).

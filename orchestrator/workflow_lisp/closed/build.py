@@ -2678,16 +2678,16 @@ class Builder:
                     aliases.setdefault(row.source_name, []).append(row.value)
             for binding in source.bindings:
                 if binding.name in specialization.value_bindings:
-                    self._callee_creation_argument(binding, source, aliases, specialization,
+                    self._callee_creation_argument(binding, source, aliases, procedure,
                         d, source_program, captures, values, context, creation_facts, closed_operands)
         return values
 
-    def _callee_creation_argument(self, binding, source, aliases, specialization,
+    def _callee_creation_argument(self, binding, source, aliases, procedure,
         d, source_program, captures, values, context, creation_facts, closed_operands):
         from ..expression_traversal import free_expr_names
         from ..expressions import LiteralExpr, NameExpr
 
-        formal, expression = binding.name, binding.value_expr
+        formal, expression, specialization = binding.name, binding.value_expr, procedure.specialization
         type_ref = specialization.bound_param_types.get(formal)
         if type_ref is None:
             raise ValueError(f"retained bind-proc value {formal!r} has no type fact")
@@ -2695,6 +2695,13 @@ class Builder:
             return
         if isinstance(expression, LiteralExpr):
             values[formal] = self._closed_bound_value(expression, type_ref, d, typed=source_program)
+            return
+        local = getattr(procedure.definition, "generated_local_procedure", None)
+        origin = self._local_capture_origin(binding, type_ref, d, context) if formal in getattr(
+            local, "capture_names", ()) else None
+        if origin is not None:
+            self._add_capture(captures, typed=source_program, type_ref=type_ref, route=["parameter", formal],
+                value=None, source_name=None, identity=("lexical-capture", origin), run_ref_producers=())
             return
         if isinstance(expression, NameExpr):
             actual, name = self._bound_name_capture(expression, aliases, d, context)
@@ -2711,6 +2718,31 @@ class Builder:
             route=["parameter", formal], value=actual, source_name=name,
             identity=("bind-proc", id(source), formal),
             run_ref_producers=())
+
+    @staticmethod
+    def _local_capture_origin(binding, type_ref, d, context):
+        """The binder a `let-proc` local's capture reads, where the local is called directly: the binding the
+        typechecker recorded where the local is written (`source_binding_identity`), as a reference passed on reads
+        it (`_retained_capture_operand`); its bound expression is history. None, and the capture is read as
+        before, when that expression is the captured name and the name still names the binder here, or for a
+        value that is not a runtime one. A binder a later one hides is frozen before it (row
+        let-proc-alias-capture-rebound)."""
+        from ..expressions import NameExpr
+        from ..prompt_values import compile_time_kind
+
+        identity = binding.source_binding_identity
+        name = getattr(identity, "name", None)
+        if name is None or compile_time_kind(type_ref) is not None:
+            return None
+        current = context.operands.get(name)
+        visible = current is not None and current.metadata.binding_identity == identity
+        if visible and isinstance(binding.value_expr, NameExpr) and binding.value_expr.name == name:
+            return None
+        operand = next((row[4] for row in reversed(context.retained_bindings)
+                        if row[1] == identity and row[2] == type_ref), None)
+        if operand is not None and not visible:
+            d.capture_binding_identities = d.capture_binding_identities | {identity}
+        return operand
 
     @staticmethod
     def _bound_name_capture(expression, aliases, d, context):
