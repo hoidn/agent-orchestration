@@ -135,14 +135,7 @@ The implemented v1 surface is:
 - semantic tokens (`textDocument/semanticTokens/full`) for names and prompts,
   described in [Highlighting](#highlighting);
 - hover (`textDocument/hover`), described in [Hover](#hover); and
-- deterministic, namespace-preserving completion for compiler-visible
-  local/imported procedure and workflow names plus registered form heads.
-  Procedure/workflow rows remain distinct even at the same label and show
-  compiler-rendered parameter/return details; procedure details also show
-  declared effects: they distinguish
-  optional authored restrictions from inferred effects and mark unresolved
-  generic hooks incomplete. Form completion omits private/compatibility heads
-  under the versioned source-admission rules.
+- completion, described in [Completion](#completion).
 
 ### What go-to-definition covers
 
@@ -277,19 +270,53 @@ on mouse rest shows these lines often.
 
 Document symbols are likewise closed: null for dirty, compile-pending,
 dependency-invalidated, language-failed, server-failed, configuration-stale,
-superseded, closed, or unassociated documents. Completion uses
-visibility and registry membership only; it does not impose or infer a nominal
-type taxonomy. Generated, expanded, specialized, or span-ambiguous definitions
-do not become best-effort symbols.
+superseded, closed, or unassociated documents. Generated, expanded,
+specialized, or span-ambiguous definitions do not become best-effort symbols.
 
-Implemented L2 completion has a three-way surface. A current successful
-snapshot keeps the full callable and form list with `isIncomplete=false`.
-Valid dirty, current-pending,
-language-failed, or server-failed open entries receive only the
-**process-frozen form registry** with `isIncomplete=true` and **no stale
-callable** rows. Configuration-stale, unavailable, closed, unassociated,
-malformed, and index-failed entries remain empty. Definition and document
-symbols stay closed outside current success.
+### Completion
+
+Completion (`textDocument/completion`; `.`, `:` and `(` trigger it) offers the
+names of the document's compile, deterministically ordered:
+
+- procedures and workflows, local and imported under every spelling the
+  imports allow, with the compiler-rendered parameters, result and effects
+  (declared restrictions told apart from inferred effects; unresolved generic
+  hooks marked incomplete);
+- registered form heads, without private and compatibility heads;
+- prompts, local and imported, with their slots and result
+  (`prompt (task :text) -> Plan`);
+- record, union, enum and path types, local and imported, with their kind;
+- the names the file's parameters and binders bind, once each, with the
+  `name: Type` lines the compile gives them. They are offered per file, not
+  per scope: a binder of another definition in the file is offered too.
+
+Before those come the rows that fit at the cursor. For these the server reads
+the editor's text before the cursor (the only place it reads source text),
+tracking open lists and skipping strings and comments:
+
+- after `name.` or `name.par`: the fields of the record type the compile
+  recorded for a name `name` written in the file (of each, when uses of that
+  name have different record types), or, after an enum's name, its values;
+- inside an open list: the keywords its head takes, less those written in it
+  already: a prompt application's slots (`:task`), the inputs of the workflow
+  in `(call w …)`, the parameters of the procedure in
+  `(bind-proc (proc-ref p) …)`, a built-in form's keywords. A procedure or role
+  call takes positional arguments, so it gets none.
+
+Nothing fits inside a string or a comment. A guess that does not fit offers a
+name that the next save's diagnostics refuse, nothing worse.
+
+**From the last good compile.** While the document has unsaved edits, is
+compiling or fails to compile, completion answers from its last successful
+compile, with `isIncomplete=true` (owner's ruling, 2026-11-30, in the
+[utility plan](plans/2026-11-30-lsp-nvim-utility-plan.md)'s ledger: a stale
+name offered there is harmless, because a wrong one gets a diagnostic at the
+next save). The server keeps that compile per open document until the
+document closes. A document with no successful compile since it was opened
+gets the registered form heads only. Configuration-stale, unavailable, closed,
+unassociated, malformed and index-failed entries get nothing. Only
+completion answers this way: definition, hover, find-references, document
+symbols and semantic tokens stay closed outside a current compile.
 
 ### Highlighting
 
@@ -583,12 +610,11 @@ such sources: their tests run a real server on 2.40 fixtures and on
 of the [tooling contract](design/workflow_lisp_language_server.md), CLI and
 LSP diagnostic parity for these sources, recorded **OPEN_NOT_WAIVED**: the
 same source graph, roots and hashes do not establish terminal diagnostic
-parity, and the F2 acceptance contract and its checks are unchanged. L2 may
-supply its existing frozen static-form recovery response, never stale
-callables.
+parity, and the F2 acceptance contract and its checks are unchanged.
 
-The implemented surface intentionally has no unsaved-buffer
-analysis. It has no multi-diagnostic recovery,
+The implemented surface has no unsaved-buffer analysis: completion in an
+unsaved buffer answers from the last good compile and the text before the
+cursor ([Completion](#completion)), and every other request waits for a save. It has no multi-diagnostic recovery,
 compile cache or incrementality, workspace-wide references (find-references
 lists the uses the compiles of the open files hold), rename, formatting, code
 actions, semantic tokens for members, fields or macros, multi-root workspace support, or non-default compile

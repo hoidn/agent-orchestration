@@ -6,8 +6,10 @@ semantic navigation or terminal diagnostic parity.
 F2 remains **OPEN_NOT_WAIVED**. Navigation, hover and highlighting do answer on
 saved 2.40 sources ([Navigation index](#navigation-index), [Hover](#hover),
 [Highlighting](#highlighting)); F2 is about proving parity with the CLI, not
-about whether they answer. L2 may return its frozen static-form recovery
-response, never stale callables. Use the [setup guide](../workflow_lisp_language_server_setup.md)
+about whether they answer. Completion alone answers from a document's last
+good compile while it is unsaved, compiling or failing
+([Completion From The Last Good Compile](#completion-from-the-last-good-compile));
+every other request stays current-only. Use the [setup guide](../workflow_lisp_language_server_setup.md)
 for supported editor use.
 
 The source-floor migration retains current-target navigation obligations;
@@ -731,7 +733,8 @@ LSP messages.
   stdlib root identity. Any digest/identity mismatch, unexpected external
   path, or missing/unreadable sentinel atomically invalidates affected entries
   through the reverse rules, schedules eligible recompiles, and returns
-  null/no items for the current request. Previously published diagnostics,
+  null/no items for the current request (completion: the rows of the
+  document's last good compile, [Completion From The Last Good Compile](#completion-from-the-last-good-compile)). Previously published diagnostics,
   even when `accepted_generation`-stamped, are not freshness authority.
 - When URI B's SHA-256/sentinel revision changes, the server atomically
   advances the affected entries'
@@ -913,7 +916,7 @@ categories:
 | go-to-definition | exact authored head token of one final unexpanded `PromptApplicationExpr` uniquely joined by whole span and canonical identity to original syntax and the prompt catalog | defining `defprompt` span |
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
 | document symbols | `defmodule`, `defproc`, `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema` and `defprompt` definitions written directly in the requested document (a `defprompt` cross-checked against the module's own prompt catalog, not produced by a macro) | exactly those symbols and authored spans; a prompt's kind is `String` |
-| completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
+| completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry; visible local/imported prompts (`PromptCatalog` names) and record, union, enum and path types (module definitions and the import scope's type bindings); the names the file's authored parameters and binders bind (`_binder_kinds`), with the `name: Type` lines of the file's typed names | exactly that set, deterministically ordered, after the rows that fit at the cursor ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)) |
 | semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current. The other names: [Highlighting](#highlighting) |
 | go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
 | go-to-definition | a compiler-kept `(type_name, span)` (parameters, results, prompt slots, record and union fields, `record`/`variant`/`:returns` in typed bodies) joined to its identifier, resolved by `linked_module_type_environment` to a type holding exactly one record, union, enum or path definition | that definition's span |
@@ -1711,7 +1714,8 @@ exactly:
 ```
 
 The admitted `kind` values are `module`, `procedure`, `workflow`, `enum`,
-`path`, `record`, `union` and `schema` (`authored_symbols.py`; the former
+`path`, `record`, `union`, `schema` and `prompt` (a `defprompt` cross-checked
+against the module's own prompt catalog; LSP kind `String`) (`authored_symbols.py`; the former
 `resource` and `transition` kinds went with their removed forms). The
 projection uses only compiler-retained original syntax and compiler-owned
 syntax/definition helpers. It does not read source text, ask the LSP to parse
@@ -1916,11 +1920,11 @@ contradictory buffer/compile combination selects `empty`. A late result cannot
 change the classification unless the existing single-writer coordinator first
 accepts it into current state.
 
-The `static-incomplete` response contains exactly the process-frozen form
-rows, in lexicographic label order, with `CompletionItemKind.Keyword`,
-`detail="form"`, `sortText=head`, and `isIncomplete=true`. It contains **no
-stale callable**, signature, import binding, generated symbol, source-derived
-target filter, snippet, or prior navigation-index row. The `empty` response
+For a document with no successful compile since it was opened, the
+`static-incomplete` response contains exactly the process-frozen form rows, in
+lexicographic label order, with `CompletionItemKind.Keyword`, `detail="form"`,
+`sortText=head`, and `isIncomplete=true`. For a document with one, it is that
+compile's rows ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)). The `empty` response
 retains the current closed shape `items=()` and `isIncomplete=false`.
 
 ### Authority And Non-Goals
@@ -1933,8 +1937,7 @@ unfinished buffer. Definition and document-symbol requests keep their existing
 null behavior outside a current successful snapshot.
 
 L2 does not add a parser, partial AST, overlay compile, saved-source compile
-trigger, cursor/prefix/type filtering, callable cache, last-good fallback,
-target inference, general compile cache, diagnostic recovery, hover, rename,
+trigger, cursor/prefix/type filtering, target inference, general compile cache, diagnostic recovery, hover, rename,
 formatting, or any P1–P5 prerequisite. It does not change compile scheduling,
 generation acceptance, diagnostic ownership, configuration restart rules, or
 the one-root model.
@@ -1963,6 +1966,53 @@ The direct implementation owners are `orchestrator/lsp/state.py`,
 `orchestrator/lsp/compile_driver.py`, `orchestrator/lsp/navigation.py`, and
 `orchestrator/lsp/server.py`, with focused evidence in the corresponding LSP
 state, driver, navigation, integration, stdio, and end-to-end test modules.
+
+## Completion From The Last Good Compile
+
+**Authority:** the owner's ruling of 2026-11-30, recorded with the question
+and the answer in the
+[utility plan](../plans/2026-11-30-lsp-nvim-utility-plan.md)'s ledger: a
+stale name offered by completion is harmless, because a wrong one gets a
+diagnostic at the next save. It changes completion only.
+
+**Last good compile.** The server keeps, per open document, the newest
+snapshot that was its current successful compile (`_remember_last_good`,
+beside `_token_snapshots` and `_navigation_cache`, after every transition)
+and the index built from it once. It forgets a document when it is no longer
+open, so a reopened document starts with none. The state machine,
+`navigation_snapshot` and the three-way selector are unchanged: where the
+selector gives `static-incomplete` (dirty, current-pending, language or
+server error), completion answers the remembered compile's rows with
+`isIncomplete=true`, and the frozen form rows only without one; the remembered
+compile is the one held when the request arrives, before the request drains
+queued compiles. `empty` stays empty. Definition, hover, references, document
+symbols and semantic tokens are unchanged.
+
+**What fits at the cursor.** Completion is the one request that reads source
+text: the open document's editor text before the cursor, scanned forward once
+with the reader's lexical rules, forgiving where the reader refuses (a string
+ends at its quote or its line, `;` runs to the line's end, an unmatched `)` is
+dropped, `[...]` keeps a type atom whole). Nothing fits inside a string or a
+comment. The index holds, per file, the rows of each context
+(`NavigationIndex.completion_contexts_by_path`):
+
+| Typed before the cursor | Rows | From |
+| --- | --- | --- |
+| `name.` or `name.part` | the fields of each record type recorded for a `NameExpr` called `name` in the file's authored owners; after an enum's name, its values | `TypedExpr.expression_types`, `RecordTypeRef.field_types`; the enum definitions in scope |
+| an open list headed by a prompt | its slots as keywords | `PromptCatalog` |
+| `(call WORKFLOW …` | the workflow's inputs as keywords | its `WorkflowSignature` |
+| `(bind-proc (proc-ref PROC) …` | the procedure's parameters as keywords | its `ProcedureSignature` |
+| an open list headed by a registered form | the form's keywords | `form_registry.FORM_TEXT` |
+
+Keywords already written in the list are left out. A procedure or role call
+takes positional arguments (`keyword_argument_invalid`), so it gets no
+keyword rows. These rows come first (their `sortText` starts with a space),
+then the document's rows. `.`, `:` and `(` are trigger characters. A guess
+that does not fit offers a name that the next save refuses, nothing worse.
+
+**Limits.** Local names are per file, not per scope; the upgrade is scope
+ranges from the compiler's traversal. A field row comes from a typed use of
+the name, so a binder never used offers no fields.
 
 ## Accepted L6 Utility Design Amendment
 
