@@ -233,26 +233,38 @@ def require_supersede(entries, programs, supersede):
 
 
 def require_order(study, tranche):
+    """Refuse a start of `tranche` without the freeze of the present criterion and runtime, or before what it waits
+    for: the smoke a passing arm probe (study-2 plan, Task 1; review ruling 11: always), the redraw and the
+    calibration a passed smoke, the calibration its chosen tasks under the hash the ledger names."""
     entries = spend.rows(study.ledger)
+    require_freeze(study, entries)
+    if tranche == "smoke" and (spend.latest(entries, layout.ARM_PROBE) or {}).get("verdict") != "pass":
+        raise SystemExit("no passing arm probe in the ledger: the smoke starts only after `arm-probe-readout` "
+                         "recorded a pass (study-2 plan, Task 1)")
+    smoke = spend.latest(entries, "smoke")
+    if tranche in ("redraw", "calibration") and not (smoke and smoke["passed"]):
+        raise SystemExit("no passed smoke in the ledger: run the smoke and smoke-check first")
+    if tranche == "calibration":
+        require_chosen(study, spend.latest(entries, "probe_readout"))
+
+
+def require_freeze(study, entries):
+    """Refuse without a freeze in the ledger, or when the criterion or runtime changed since the latest."""
     freeze = spend.latest(entries, "freeze")
     if freeze is None:
         raise SystemExit("no freeze in the ledger: record-freeze after the criterion is frozen (plan Step 1f)")
     current = frozen_identity(study)
     if any(freeze[key] != value for key, value in current.items()):
         raise SystemExit(f"the criterion or runtime changed since the freeze: {current} against {freeze}")
-    smoke, readout = spend.latest(entries, "smoke"), spend.latest(entries, "probe_readout")
-    if tranche == "smoke" and layout.ARM_PROBE in spend.CAPS and (
-            spend.latest(entries, layout.ARM_PROBE) or {}).get("verdict") != "pass":
-        raise SystemExit("no passing arm probe in the ledger: the smoke starts only after `arm-probe-readout` "
-                         "recorded a pass (study-2 plan, Task 1)")
-    if tranche in ("redraw", "calibration") and not (smoke and smoke["passed"]):
-        raise SystemExit("no passed smoke in the ledger: run the smoke and smoke-check first")
-    if tranche == "calibration":
-        path = study.results / CHOSEN
-        if not (readout and readout.get("chosen_sha256")) or not path.is_file() or sha256_file(path) != readout[
-                "chosen_sha256"]:
-            raise SystemExit(f"no chosen calibration tasks: probe-readout writes {path} and its hash in the ledger "
-                             "(plan, Ladder probe)")
+
+
+def require_chosen(study, readout):
+    """Refuse unless the chosen calibration tasks exist under the sha256 that the `probe_readout` event names."""
+    path = study.results / CHOSEN
+    if not (readout and readout.get("chosen_sha256")) or not path.is_file() or sha256_file(path) != readout[
+            "chosen_sha256"]:
+        raise SystemExit(f"no chosen calibration tasks: probe-readout writes {path} and its hash in the ledger "
+                         "(plan, Ladder probe)")
 
 
 def audit_ledger(study):

@@ -185,6 +185,13 @@ def test_no_smoke_before_a_passing_probe(s2, verdict):
         rules.require_order(s2, "smoke")
 
 
+def test_no_smoke_before_a_passing_probe_whatever_the_caps(s2, monkeypatch):
+    monkeypatch.setattr(spend, "CAPS", {k: v for k, v in spend.CAPS.items() if k != PROBE})
+    rules.record_freeze(s2)
+    with pytest.raises(SystemExit, match="no passing arm probe"):
+        rules.require_order(s2, "smoke")
+
+
 def test_the_smoke_starts_after_a_passing_probe(s2):
     rules.record_freeze(s2)
     spend.record(s2.ledger, PROBE, verdict="pass")
