@@ -822,12 +822,30 @@ def test_headless_never_after_a_failed_start_whose_client_took_the_task(kits, mo
 
 
 
+def test_headless_never_after_a_watch_that_read_not_taken_just_before_the_transcript(kits, homes, monkeypatch,
+                                                                                    capsys, transport_root):
+    """The watch can read `not_taken` (no transcript yet, then the client gone) just before the client's transcript
+    appears: after the hang-up the runtime looks again, so a task the client took is not run again headless."""
+    def run(self):
+        _wait(lambda: any(homes.glob(f"projects/*/{self.session_id}.jsonl")))
+        return "not_taken"
+
+    monkeypatch.setattr(interactive_turns._Watch, "run", run)
+    kit = kits("ok")
+    assert _in_process(kit, monkeypatch, "--chat") == 1
+    capsys.readouterr()
+
+    assert (_failed(kit), len(_argvs(kit, "item0"))) == (["interactive_client_exited"], 1)
+
+
 # --- launch: the three rules of the end, pinned by when the client is hung up (design N5) --------------------------
 
 
 def test_launch_idle_before_the_prompt_row_with_a_transcript_does_not_end_the_turn(kits):
-    """The end marker must follow the task's prompt row: the transcript exists and the registry reads `idle` for
-    5 s before the prompt is submitted, and the client is hung up only after the turn."""
+    """An end marker is required: the transcript exists and the registry reads `idle` for 5 s before the prompt is
+    submitted, with no marker yet, and the client is hung up only after the turn. That the marker must follow the
+    task's prompt row is pinned by
+    `tests/test_provider_native_store.py::test_interactive_end_marker_counts_only_after_the_task_prompt_row`."""
     kit = kits("pre_row")
     code, _stdout, stderr = _run(kit, *RUN, "--chat")
 
