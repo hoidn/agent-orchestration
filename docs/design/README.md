@@ -57,7 +57,7 @@ Read the one for a feature when you use it.
 
 | Document | What it owns | Status |
 | --- | --- | --- |
-| [workflow_lisp_language_server.md](workflow_lisp_language_server.md) | The `.orc` language server | L0–L5, prompt semantic tokens, wider go-to-definition, hover and whole-language highlighting (generated Vim syntax file, name tokens) implemented; references and a grammar (L6b, L6c) unselected |
+| [workflow_lisp_language_server.md](workflow_lisp_language_server.md) | The `.orc` language server | L0–L5, prompt semantic tokens, wider go-to-definition, find-references, hover, whole-language highlighting (generated Vim syntax file, name tokens) and completion from the last good compile implemented; a TextMate grammar (L6c) unselected. Editor setup, the Neovim files included, is in the [setup guide](../workflow_lisp_language_server_setup.md) |
 | [workflow_lisp_repl.md](workflow_lisp_repl.md) | The REPL over source and evaluated runs | Implemented |
 | [workflow_lisp_repl_introspection.md](workflow_lisp_repl_introspection.md) | REPL module, type and effect queries | Implemented |
 | [workflow_lisp_source_site_inspection.md](workflow_lisp_source_site_inspection.md) | Read-only source-site manifest for program search | Implemented offline; unselected for live use |

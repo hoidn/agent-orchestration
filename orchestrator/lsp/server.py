@@ -420,7 +420,7 @@ class WorkflowLispLanguageServer(LanguageServer):
         self,
         params: types.DefinitionParams,
     ) -> types.Location | None:
-        """Resolve only an exact compiler-authored direct call head."""
+        """The definition of the innermost link under the cursor, from the current compile; else nothing."""
 
         uri = params.text_document.uri
         navigation = self._current_navigation(uri)
