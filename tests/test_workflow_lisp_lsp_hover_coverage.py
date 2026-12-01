@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_workflow_lisp_lsp_definition_coverage import COVERAGE_ROOT, GD_ENTRY
+from tests.test_workflow_lisp_lsp_definition_coverage import COVERAGE_ROOT, GD_ENTRY, GD_FIELDS, GD_TWINS
 from tests.test_workflow_lisp_lsp_hover import _answer, _HoverWorkspace
 
 
@@ -24,6 +24,13 @@ HEADER_CASES = {
     "export-head": ((GD_ENTRY, 5, 4), ((5, 3, 5, 9), "**form** `export`")),
     # a header value is a literal: nothing
     "header-value-string": ((GD_ENTRY, 1, 15), None),
+}
+
+
+# an identifier written as a built-in keyword's value shows that keyword; an author's name there keeps its own answer
+KEYWORD_VALUE_CASES = {
+    "defpath-kind": ((GD_TWINS, 11, 24), ((11, 23, 11, 30), "**keyword** `:kind` · `defpath`")),
+    "binder-after-on-exhausted": ((GD_FIELDS, 18, 95), ((18, 94, 18, 99), "**binding** `state` · `lsp_gd/fields.orc:20`")),
 }
 
 
@@ -44,4 +51,10 @@ def coverage_server(tmp_path_factory: pytest.TempPathFactory):
 @pytest.mark.parametrize("case", HEADER_CASES)
 def test_hover_on_the_file_header_and_directives(coverage_server: _HoverWorkspace, case: str) -> None:
     cursor, expected = HEADER_CASES[case]
+    assert _heading(coverage_server.hover(*cursor)) == expected
+
+
+@pytest.mark.parametrize("case", KEYWORD_VALUE_CASES)
+def test_hover_on_a_symbol_written_as_a_keyword_value(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = KEYWORD_VALUE_CASES[case]
     assert _heading(coverage_server.hover(*cursor)) == expected
