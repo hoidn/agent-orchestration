@@ -828,6 +828,8 @@ SHAPES = """(workflow-lisp
 """
 _MEMBERS_SCRIPT = _HIGHLIGHTING_SCRIPT[: _HIGHLIGHTING_SCRIPT.index("local ok, failure")] + r"""
 local ok, failure = xpcall(function()
+  -- A configuration that clears the bare `macro` group (prompts bold only) keeps it cleared.
+  vim.api.nvim_set_hl(0, "@lsp.type.macro.orc", {})
   vim.cmd("edit " .. vim.fn.fnameescape(workspace .. "/shapes.orc"))
   local bufnr = vim.api.nvim_get_current_buf()
   vim.bo[bufnr].filetype = "orc"
@@ -843,10 +845,7 @@ local ok, failure = xpcall(function()
   end
   if not vim.wait(90000, compiled, 20) then error("timed out waiting for the tokens") end
   result.rows = rows(bufnr, 6, 15)
-  result.links = {}
-  for _, group in ipairs({ "@lsp.type.macro.orc", "@lsp.typemod.macro.prompt.orc" }) do
-    result.links[group] = vim.api.nvim_get_hl(0, { name = group }).link
-  end
+  result.macro_group = vim.tbl_count(vim.api.nvim_get_hl(0, { name = "@lsp.type.macro.orc" }))
   vim.lsp.stop_client(client_id)
   vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
 end, debug.traceback)
@@ -911,5 +910,5 @@ def test_neovim_colours_members_fields_and_macros(tmp_path: Path) -> None:
     (workspace / "shapes.orc").write_text(SHAPES, encoding="utf-8")
     result = _run_headless(tmp_path, _MEMBERS_SCRIPT, workspace)
     assert result["rows"] == SHAPES_ROWS
-    # a macro head is drawn like a registered library macro; a prompt keeps the theme's macro colour
-    assert result["links"] == {"@lsp.type.macro.orc": "orcMacro", "@lsp.typemod.macro.prompt.orc": "@lsp.type.macro"}
+    # the syntax file links no `macro` group: prompts share that type, and a user's prompt style must not move
+    assert result["macro_group"] == 0
