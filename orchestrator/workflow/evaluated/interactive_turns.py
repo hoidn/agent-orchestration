@@ -15,7 +15,8 @@ While the turn runs, the client's process group and its tmux server are in the r
 first signal ends the turn and hangs the client up, its third SIGKILLs both. `attempt_terminal` gives the commands
 that reach a client a killed run left behind, for `resume`'s refusal (N11 P2).
 
-Not here yet: the switched-session check (T1.7) and the turn's records (T1.8).
+A client that moves to another session (`/clear`, `/resume`) fails the attempt once no read-write client holds it
+(N6, N10). Not here yet: the turn's records (T1.8).
 """
 from __future__ import annotations
 
@@ -90,27 +91,55 @@ def attach_lines(socket: Path, session: str) -> tuple[str, str]:
     return f"tmux -S {socket} attach -r -t {target}", f"tmux -S {socket} attach -t {target}"
 
 
-_RECORD_LIMIT = 64 * 1024
+RECORD_LIMIT = 64 * 1024
 
 
-def attempt_terminal(attempt: Path) -> tuple[str, str, str] | None:
-    """The watch, type and `kill-server` commands of the attempt directory's `interactive.json` (a file the agent can
-    write), built only from a reservation `trusted_reservation` accepts (N10, N11 P2); None otherwise."""
+@dataclass(frozen=True)
+class Terminal:
+    """The commands that reach an attempt's terminal (N10, N11 P2) and the server they talk to."""
+
+    watch: str
+    type: str
+    stop: str
+    socket: Path
+    session: str
+
+    def state(self) -> str:
+        """`held` while a read-write tmux client is attached, `running` while the server answers, else `ended`."""
+        listed = subprocess.run(["tmux", "-S", str(self.socket), "list-clients", "-t", self.session, "-F",
+                                 "#{client_readonly}"], capture_output=True, text=True, timeout=ADAPTER_BOUND_SEC)
+        if listed.returncode != 0:
+            return "ended"
+        return "held" if "0" in listed.stdout.split() else "running"
+
+
+def recorded_terminal(raw: bytes | None) -> Terminal | None:
+    """The terminal of an `interactive.json`'s bytes (a file the agent can write), built only from a reservation
+    `trusted_reservation` accepts; None otherwise."""
+    try:
+        reservation = trusted_reservation(TRANSPORT_ROOT, json.loads(raw)["reservation"])
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return None
+    if reservation is None:
+        return None
+    socket = reservation.path / "tmux.sock"
+    return Terminal(*attach_lines(socket, reservation.session), f"tmux -S {socket} kill-server", socket,
+                    reservation.session)
+
+
+def attempt_terminal(attempt: Path) -> Terminal | None:
+    """`recorded_terminal` of the attempt directory's `interactive.json`, not followed when it is a symlink."""
     try:
         descriptor = os.open(attempt / "interactive.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
-        raw = os.read(descriptor, _RECORD_LIMIT) if stat.S_ISREG(os.fstat(descriptor).st_mode) else b""
-        reservation = trusted_reservation(TRANSPORT_ROOT, json.loads(raw)["reservation"])
-    except (OSError, TypeError, ValueError, KeyError, RecursionError):
+        raw = os.read(descriptor, RECORD_LIMIT) if stat.S_ISREG(os.fstat(descriptor).st_mode) else None
+    except OSError:
         return None
     finally:
         os.close(descriptor)
-    if reservation is None:
-        return None
-    socket = reservation.path / "tmux.sock"
-    return (*attach_lines(socket, reservation.session), f"tmux -S {socket} kill-server")
+    return recorded_terminal(raw)
 
 
 class _Live:
@@ -263,6 +292,9 @@ class _Watch:
             return "not_taken" if now - self.started >= START_GRACE_SEC else None
         self._read_registry(now)
         held = self._held()
+        if self.last_registry[0] not in (None, self.session_id) and not held:
+            raise InteractiveTurnError("interactive_session_switched", "evaluated provider failed: the client moved "
+                                       "to another session (/clear or /resume), so its task turn is not resumed")
         ended = claude_turn_facts(self.rows).ended and self.idle_since is not None \
             and now - self.idle_since >= QUIET_SEC
         return "idle" if ended and not held else None

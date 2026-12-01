@@ -39,8 +39,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
 `claude --session-id ID` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
-that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or in `ok` with
-`--resume ID`, runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
+that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or in `ok` or `block`
+with `--resume ID`, runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
 `kit/argvs-<name>.jsonl`.
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
@@ -211,7 +211,7 @@ with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
     argvs.write(json.dumps(sys.argv[1:]) + "\n")
 TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
              "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn"}
-if "-p" in sys.argv[1:] and (mode in TUI_MODES or (mode == "ok" and "--resume" in sys.argv)):
+if "-p" in sys.argv[1:] and (mode in TUI_MODES or (mode in ("ok", "block") and "--resume" in sys.argv)):
     mode = "converse"       # a headless launch of a TUI call, or a resumed one: an answered stream
 release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
 def wait_release(limit, path=release):

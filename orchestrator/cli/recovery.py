@@ -375,10 +375,11 @@ def _attempt_process_alive(exc, context: _Context) -> list[str]:
     terminals = getattr(exc, "terminals", ())
     return [*(f"step {identity} attempt {attempt}: processes {' '.join(map(str, pids))} are still running"
               for identity, attempt, pids in attempts),
-            *(f"step {identity} attempt {attempt} runs its task turn in a terminal you can reach: {type_line}"
-              for identity, attempt, (_watch, type_line, _stop) in terminals),
+            *(f"step {identity} attempt {attempt} runs its task turn in a terminal you can reach: {terminal.type}"
+              for identity, attempt, terminal in terminals),
             "stop them, then run the command again:" if then else "stop them, then resume, which starts the next attempt:",
-            *(COMMAND_INDENT + in_workspace(context.workspace) + stop for _identity, _attempt, (*_lines, stop) in terminals),
+            *(COMMAND_INDENT + in_workspace(context.workspace) + terminal.stop
+              for _identity, _attempt, terminal in terminals),
             COMMAND_INDENT + in_workspace(context.workspace) + "kill " + " ".join(map(str, every)),
             context.command(*then) if then else context.resume()]
 

@@ -522,3 +522,60 @@ def test_kill_with_a_forged_interactive_record_gives_no_tmux_command(kits, homes
 
     assert (code, [line for line in stderr.splitlines() if "tmux" in line]) == (2, [])
     subprocess.run(["tmux", "-S", str(_socket(record)), "kill-server"], capture_output=True, timeout=10)
+
+
+# --- typed, switch: what a person does in the terminal (design N10) -----------------------------------------------
+
+
+def _send(record: dict, *keys: str) -> None:
+    subprocess.run(["tmux", "-S", str(_socket(record)), "send-keys", "-t",
+                    f"{record['reservation']['namespace']}:{interactive_turns.WINDOW}", *keys], check=True, timeout=10)
+
+
+def test_typed_line_during_the_turn_is_a_further_turn_the_contract_waits_for(kits, homes):
+    kit = kits("block")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _turn_running(kit, homes)
+        _send(record, "go on with the review", "Enter")
+        time.sleep(1)
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    rows = _transcript(homes, record["session_id"])
+
+    assert process.returncode == 0, stderr
+    assert (_ends(rows), sum(row.get("turnOrigin") == "human" for row in rows)) == (2, 2)
+    assert len(_argvs(kit, "item0")) == 2
+
+
+def test_switch_by_clear_fails_interactive_session_switched_once_the_terminal_detaches(kits, homes):
+    kit = kits("switch")
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        record = _turn_running(kit, homes)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=False)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
+        _send(record, "/clear", "Enter")
+        _wait(lambda: len(list(homes.glob("projects/*/*.jsonl"))) == 2)
+        time.sleep(interactive_turns.QUIET_SEC + 1)
+        assert process.poll() is None, "the run went on while a read-write terminal was attached"
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit)) == (1, ["interactive_session_switched"]), stderr
+    assert len(_argvs(kit, "item0")) == 1           # no contract launch resumes the old session
+    _nothing_left(kit, record)
