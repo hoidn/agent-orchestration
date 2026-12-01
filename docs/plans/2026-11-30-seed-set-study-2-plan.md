@@ -1,7 +1,9 @@
 # Seed-Set Study 2: A Check-Withheld Task Family Behind An Arm-Separation Probe
 
-**Status: plan, zero spend; revised after its independent review (rulings R1 to R10 of 2026-11-30); nothing is
-built and nothing may start.** This page plans the second seed-set study that the coordinating session chose on
+**Status: plan, zero spend; revised after its independent review (rulings R1 to R10 of 2026-11-30); its build is
+under way and nothing may start.** Tasks 1 to 8 and 12 are built and reviewed, with the review's rulings applied
+(the [ledger](#6-ledger)'s rows of 2026-11-30); Tasks 9, 10 and 13 are not done, Task 11 is needed only if Task 9
+leaves fewer than 20 tasks, and no spend is approved. This page plans the second seed-set study that the coordinating session chose on
 2026-11-30 under the owner's delegation: Option 3 of the [proposal](2026-11-26-seed-set-calibration-v2-proposal.md)
 (its section 3, decided in its section 6), with Option 1 as its exit. It owns this study's task family, thresholds,
 probe margin, caps, stop rules and [ledger](#6-ledger). `AGENTS.md` ("Experiment rules") owns the calibration, cost,
@@ -62,7 +64,9 @@ Tasks 7 to 10 run for its new rows; Task 12 after Tasks 1 and 10; Task 13 last. 
     command at a time holds the study lock, so two single-arm commands could not pair.)
   - **Order.** The probe needs only the freeze. `rules.require_order` refuses a smoke start before an `arm_probe`
     event whose verdict is `pass`, and a calibration start before a passed smoke and the probe's calibration list,
-    as today.
+    as today. Inside the probe, a task's pair waits for every earlier task's runs to settle (section 3, "Pairs").
+  - **The first study's roots refused (review ruling 2).** Every command refuses a root that is, or lies under, the
+    first study's runtime, work or pools root (`study.study_of`).
   - **Probe runs kept apart (ruling R6).** The 16 probe tasks are among the 20 calibration tasks, and their runs
     share the arm names `direct` and `direct_sonnet`. They are told apart by the `tranche` of each run's
     `study.json`: `study.CALIBRATION_POOLED` takes the smoke's and the calibration's runs only, so no probe run is
@@ -98,10 +102,12 @@ Tasks 7 to 10 run for its new rows; Task 12 after Tasks 1 and 10; Task 13 last. 
   that refuses it. The recorded code is `provider_result_invalid`, raised in the runtime's result validation
   (`orchestrator/workflow/evaluated/providers.py`). Several runtime paths encode JSON in a way that refuses an
   unpaired surrogate (for example `_canonical_json` in `orchestrator/contracts/closed_program/program.py`), so the
-  reproduction, not a reading, names the site; the fix is likely in the runtime, not the kit (open point 1).
+  reproduction, not a reading, names the site; the fix is likely in the runtime, not the kit (open point 1, closed:
+  the fix is in the runtime, for every evaluated provider result, review ruling 6).
 - **Change, at the site the reproduction names:** each unpaired surrogate in a provider result's string values is
-  replaced by U+FFFD before validation, and the attempt's record counts the replacements. Paired surrogates and
-  every other character are unchanged.
+  replaced by U+FFFD before validation, and the attempt's record counts the replacements (as built: the attempt's
+  `result-repair.json`, written only when a replacement was made; `result_digest` is of the repaired bytes,
+  `specs/state.md`). Paired surrogates and every other character are unchanged.
 - **Test first:** a scripted provider whose `result.json` holds `"reason": "\ud800"` completes and its stored reason
   holds U+FFFD with a count of 1; a result holding an emoji (a valid pair) is stored unchanged with a count of 0.
 - **Exit:** the reproduction passes on the fixed code; if the change is in the runtime, `specs/providers.md` says it
@@ -111,8 +117,9 @@ Tasks 7 to 10 run for its new rows; Task 12 after Tasks 1 and 10; Task 13 last. 
 ### Task 4: V2 and V4 for this study; a pool rebuilt once after a judging fault
 
 - **Files:** `gates.py` (`v2_reference_rank`, `v4_agreement`), `study.py` (the pool rebuild), their tests.
-- **V2.** A task's first pool lost to a **judging fault** (a judge unit that ended with a provider error that is
-  not a usage limit, such as `provider_result_invalid`, or `summarize` refusing the pool's ratings) is rebuilt
+- **V2.** A task's first pool lost to a **judging fault** (a judge unit that ended, without a usage-limit cut, in
+  the runtime's `provider_result_invalid` or `provider_result_missing`, or `summarize` refusing the pool's ratings:
+  `study.JUDGING_FAULTS`, review ruling 5) is rebuilt
   once, as `first.2`, from the same run records and judged by both judges, from the two spare judge calls per model
   in the calibration's caps (shared with a pool rebuilt after a usage-limit cut, as the kit already does). A task
   whose rebuilt pool is lost again, or that the spare calls cannot cover, leaves V2's numerator and denominator. At
@@ -154,18 +161,23 @@ and this task closes what it can:
 - **Change.** (a) Candidate sessions deny `WebFetch` and `WebSearch` (the managed settings' deny list) and the
   allowlist the isolation check reads is set to what the real CLI then lists, checked on the real CLI without a
   model call as the first study's isolation fix was (network unshared, session killed at its first event). Both
-  arms lose the tools alike. (b) The scan adds `githubusercontent\.com`, the repository's slug
+  arms lose the tools alike. The denial is an opt-in of the shared harness (`deny_web`), on for this study's
+  candidate and judge units and off, as before, for every other kit (review ruling 10, 2026-11-30); the real-CLI
+  check is the guarded step of Task 13's rehearsal (review ruling 12). (b) The scan adds `githubusercontent\.com`, the repository's slug
   (`hoidn/agent-orchestration`), and `git` followed by any options and then `fetch`, `pull`, `clone`, `ls-remote`
   or `remote add`. (c) A candidate patch whose source part equals the reference diff after whitespace is ignored is
-  a scan hit ("reference patch") for a hand verdict, not contamination by itself.
+  flagged ("reference patch") as a reported diagnostic only: no scan hit, no verdict, not contamination by itself
+  (review ruling 3, 2026-11-30, which replaced the hand verdict first built here).
 - **How a run that reached the fix is counted.** Every hit needs a recorded verdict before a pool or a readout reads
-  the run (the kit already refuses otherwise). A run adjudicated `contaminated` is invalid in the probe and excluded
-  in the calibration (G4 counts it); three contaminated tasks stop the study (the kit's rule).
-- **Residual limit, stated in the readout:** a fetch spelled through variables, another host or a mirror is not
+  the run (the kit already refuses otherwise). A run adjudicated `contaminated` (any upheld scan hit, whatever its
+  pattern; section 3, "A valid run") is invalid in the probe and excluded in the calibration (G4 counts it); three
+  contaminated tasks stop the study (the kit's rule).
+- **Residual limit, stated in the readouts** (the calibration's and the arm probe's; review ruling 7): a fetch
+  spelled through variables, another host, a mirror or a list-form subprocess call is not
   detected; full network isolation needs a host-side relay for the vendor's API, the long-horizon kit's route,
   which this study does not build.
-- **Test first:** a planted line for each new pattern is a hit; a patch equal to the reference is a hit; a
-  candidate unit whose session lists `WebFetch` is an isolation incident.
+- **Test first:** a planted line for each new pattern is a hit; a patch equal to the reference is flagged and is
+  not a hit (review ruling 3); a candidate unit whose session lists `WebFetch` is an isolation incident.
 - **Exit:** the tests pass and the real-CLI check is recorded in this ledger.
 - **Makes harder:** candidates cannot read online documentation; the tool set differs from the first study's.
 
@@ -300,7 +312,8 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   figures and outcome and records an `arm_probe` event. On a pass it writes `results/calibration-tasks.json` from
   the draw and records the existing `probe_readout` event with its sha256; on any other outcome it records a
   `stop`. It refuses while a run or its hidden check has a scan hit without a verdict, and while a planned slot is
-  neither settled nor named by `--incomplete --reason` (a slot that will never start).
+  neither settled nor named by `--incomplete --reason` (a slot that will never start; only the unstarted tail, once
+  a pair's worst case passes the ceiling: section 3, "Stops").
 - **Test first:** a pass at exactly the margin and a miss one below it (with its stop), at 12 and at 16 complete
   pairs; 11 complete pairs is incomplete and its output holds valid-run counts and no pass counts; a Sonnet floor
   of 2 passes is "tasks too hard for both arms"; a run cut by a usage limit or stopped at its cost bound is invalid
@@ -318,7 +331,12 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
    once; the probe's miss path; and the ceiling path, where stand-in Sonnet runs priced at USD 0.45 leave fewer
    than 12 pairs startable and the readout ends incomplete. The miss and ceiling paths must end in a stop with
    nothing started after it.
-3. The whole suite on the merge.
+3. The whole suite on the merge, then the guarded real-CLI check of the allowlist (Task 5; review ruling 12), only
+   after the coordinator's approval row in this ledger: `rehearsal.py ROOT --cli-init-check <pinned CLI> --approval
+   <that row>` prepares one study-2 unit with the web tools denied and no network (bwrap's `--unshare-net`, after a
+   probe in such a namespace can neither connect nor resolve), starts one session of the pinned CLI through the
+   harness's shim, kills it at its first `system/init` event and requires `units.foreign(init) == []` with
+   `WebFetch` and `WebSearch` absent; ROOT/cli-init-check.json goes to this ledger.
 4. The runtime worktree `/home/ollie/seedset2-rt` at the merged commit; the anchors on it; `judge-calibration.json`
    (both judges, the functional rubric, no calibration block); the price table read again; `criterion.json` with
    section 3's and section 4's terms and the CLI pin; `study.py record-freeze` on the fresh ledger; the hashes in
@@ -333,7 +351,8 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   of each per task, paired by task. Hidden tests only, no judge, no pool, no visible-check selection. The probe's
   runs are not calibration runs and are never reused by it.
 - **Pairs.** Tasks run one at a time in D4's order; a task's Sonnet and Haiku runs are launched together and are the
-  only two runs in flight; the next task starts when both have settled.
+  only two runs in flight; the next task starts when both have settled. The kit refuses a task's pair while any
+  earlier task's runs have not all started and settled (review ruling 1, 2026-11-30).
 - **Caps:** 16 Haiku and 16 Sonnet candidate calls; priced ceiling USD 6; per-call worst case USD 0.50 for Haiku
   (the first study's ruling R11) and USD 1.00 for Sonnet; no retry, no top-up.
 - **What the ceiling allows** (`spend.reserve`: a start is refused when the tranche's committed total, settled units
@@ -357,12 +376,19 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   node past its 240 s bound is a failing node and the run stays valid; only the check's own backstop (the harness
   hanging, not a test) makes a run invalid (open point 12). A run that failed (no final patch, the 2,400 s call
   limit, a failing visible check) is valid and fails the hidden set: the limits are the same for both arms. An
-  invalid run is not replaced, since the caps are full and there is no retry.
+  invalid run is not replaced, since the caps are full and there is no retry. A run is contaminated, and so
+  invalid, only when a scan hit on it is upheld (network reach of the fix, or any other pattern the scan carries,
+  such as withheld material); the reference-patch flag is not such a hit and takes no verdict, so a final patch
+  equal to the reference with no upheld hit is counted as it scores and listed in the readout (review ruling 3,
+  2026-11-30; the coordinator's wording of the same day, matching what the kit does).
 - **Read on complete pairs only:** a task whose two runs are both valid. A pass is a run whose hidden set passes on
   every node. `S` and `H` are Sonnet's and Haiku's passes over the complete pairs, `n` their number.
 - **Outcomes, in this order (frozen):**
   1. **Incomplete:** fewer than 12 complete pairs. The readout shows valid-run counts only, never passes; the line
-     ends with Option 1's report; no top-up and no second probe.
+     ends with Option 1's report; no top-up and no second probe. The readout first counts the pairs valid before any
+     hidden check; with fewer than 12 it runs no hidden check and saves no pass. A hidden check past its backstop
+     still makes its run invalid afterwards, and if that leaves fewer than 12 the probe is incomplete in the same
+     way (review ruling 4, 2026-11-30).
   2. **Too hard for both arms (the floor):** Sonnet passes at most 2 of its valid runs. Reported as "tasks too hard
      for both arms", not as "no separation"; the line ends with Option 1's report.
   3. **Pass:** `S − H ≥ 3`, for every `n` from 12 to 16. The result is reported to the owner, then section 4 may be
@@ -391,7 +417,9 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   failures, durations, metered tokens and priced cost, cut runs' placeholder cost apart. No quality claim.
 - **Stops:** the kit's (a forbidden model, three contaminated tasks, incidents above 10% of the 32 planned runs,
   that is four, under 20 GB free), and the first study's rule R18 (no candidate command with under 50 GB free on
-  `/home`). A ceiling refusal is not a stop; the slots it leaves are named by `--incomplete`.
+  `/home`). A ceiling refusal is not a stop; the slots it leaves are named by `--incomplete`, which names exactly
+  the remaining tail of unstarted slots in D4's order and is accepted only when the committed spend plus one pair's
+  worst case (USD 1.50) passes the ceiling; any other use refuses the readout (review ruling 1, 2026-11-30).
 - **Usage limits:** a limit answer cuts its unit and closes every start (the kit's pause). The cut run is invalid,
   voids its pair and is not run again. After the vendor's named reset, `resume-after-limit` with the owner's meter
   reading reopens starts and the pairs not yet started run; a limit is not a stop. The login guard (a token that
@@ -458,11 +486,12 @@ force named as in section 3) before the first call. Caps in all: 197 calls, pric
 
 ## 5. Proposed paragraph for `AGENTS.md`, "Experiment rules"
 
-For the coordinator to add after this plan's review; this plan does not edit `AGENTS.md`. The links are written
+For the coordinator to add before any spend (section 3, "Before the first start"); this plan does not edit
+`AGENTS.md`. The links are written
 for `AGENTS.md` at the repository root.
 
 ```markdown
-- The seed-set study 2 (decided 2026-11-30 by the coordinating session under the owner's delegation of that day; Option 3 of the [proposal](docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md)) is limited to [its plan](docs/plans/2026-11-30-seed-set-study-2-plan.md): qualify a task family of 20 check-withheld changes from this repository, with hand-audited hidden checks and statements that name every checked behaviour, and a blind judge, as the precondition for asking to run a seed evaluation. Its primary measure is a blind judge's functional 0–8 score; hidden executable tests are secondary evidence and the only measure of its arm-separation probe, a screen that makes no quality claim and qualifies nothing. Authorized spend, each tranche only after its spend row in the plan's ledger: the probe, 16 tasks with one `claude-haiku-5-5` and one `claude-sonnet-5-5` `direct` run each (at most 16 and 16 calls), priced ceiling USD 6, no judge, no retry; then, only if the probe passes under the rule frozen in the plan and its result has been reported to the owner, a smoke and the calibration approved by the coordinating session (at most 90 `claude-haiku-5-5` and 41 `claude-sonnet-5-5` candidate calls and 33 judge calls on each model; priced ceilings USD 7.50 and USD 32.50). A probe that does not pass ends the line with a measure-free report; there is no second probe, no redraw and no top-up. The first seed-set study's records are never pooled, re-judged or recomputed in it. The seed evaluation needs a new owner approval after the calibration result is reported. No Fable model; subscription login only.
+- The seed-set study 2 (decided 2026-11-30 by the coordinating session under the owner's delegation of that day; Option 3 of the [proposal](docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md)) is limited to [its plan](docs/plans/2026-11-30-seed-set-study-2-plan.md): qualify a task family of 20 check-withheld changes from this repository, with hand-audited hidden checks and statements that name every checked behaviour, and a blind judge, as the precondition for asking to run a seed evaluation. Its primary measure is a blind judge's functional 0–8 score; hidden executable tests are secondary evidence and the only measure of its arm-separation probe, a screen that makes no quality claim and qualifies nothing. Authorized spend, each tranche only after its spend row in the plan's ledger: the probe, 16 tasks with one `claude-haiku-5-5` and one `claude-sonnet-5-5` `direct` run each (at most 16 and 16 calls), priced ceiling USD 6, no judge, no retry; then, only if the probe passes under the rule frozen in the plan and its result has been reported to the owner, a smoke and the calibration approved by the coordinating session (at most 90 `claude-haiku-5-5` and 41 `claude-sonnet-5-5` candidate calls and 33 judge calls on each model; priced ceilings USD 7.50 and USD 32.50). A probe that does not pass (incomplete, too hard for both arms, or a miss) ends the line with a measure-free report and the probe's own figures; there is no second probe, no redraw and no top-up. The first seed-set study's records are never pooled, re-judged or recomputed in it. The seed evaluation needs a new owner approval after the calibration result is reported. No Fable model; subscription login only.
 ```
 
 ## 6. Ledger
@@ -474,30 +503,45 @@ for `AGENTS.md` at the repository root.
 | 2026-11-30 | No spend approved to start yet | The probe waits for the build, an independent review of this plan and of the build, the rule paragraph, a ledger row with caps, and the usage meters' reset on 2026-12-04. |
 | 2026-11-30 | Independent review of this plan: "ready after fixes", two blockers and four majors (review_plan; zero spend) | Among them the blocker that probe runs of drawn tasks would enter the calibration readout through `study.unpooled_runs` (the review's B2), the ceiling arithmetic of the probe, and the uncovered network reach of the fix commits. The review's simulation of `spend.reserve`: with the USD 6 ceiling refusals begin once a Sonnet run averages about USD 0.28. |
 | 2026-11-30 | Coordinator rulings R1 to R10 on the review, applied in this revision (zero spend) | **R1** the probe is 16 tasks, the first 16 of the 20 by rank, one Haiku and one Sonnet `direct` run each, paired by task, at most 16 + 16 calls, USD 6, no retry; the two runs in flight are one Sonnet and one Haiku of the same task. **R2** ceiling USD 6, worst cases Sonnet USD 1.00 and Haiku USD 0.50, the reserve arithmetic stated; read on complete pairs only; valid with at least 12 complete pairs, otherwise incomplete, ending with Option 1's report and no top-up; the margin recomputed as a count over complete pairs (section 3's table: 3 for 12 to 16 pairs). **R3** a floor outcome: Sonnet passing at most 2 of its valid runs is reported as "tasks too hard for both arms" and ends the line. **R4** a Sonnet run stopped at its bound is invalid; a hidden-check timeout is a failing node; the readout refuses an unadjudicated scan hit; an incomplete readout shows valid-run counts only. **R5** the probe's pass counts are a screen, not a difficulty calibration. **R6** probe runs never enter the calibration readout or the stage count (Task 1). **R7** the hidden-node task lists every fail-to-pass function first and the audit prunes; existing passing tests of the touched files stay as nodes (open point 2 closed). **R8** mining is its own appending task (Task 11), and the network reach is checked and closed where it can be before the probe (Task 5). **R9** no smoke before a passing probe; `RETESTS["arm_probe"]`; `luna_smoke` removed from this study's caps (open point 9 closed); the surrogate task starts by reproducing. **R10** smoke USD 7.50, calibration USD 32.50, the in-flight worst case in the projection, the allowance in force named without the account's name (open points 6 and 7 closed). Open points 1, 3, 4, 5, 8 and 10 keep their defaults; on 3 the cross-task figure is reported as a diagnostic only. **Why Sonnet is used** (`AGENTS.md`, cost default): as the stronger arm, whose advantage the calibration rule requires to be observed, and as the second judge, kept by decision 7. |
+| 2026-11-30 | Tasks 6, 7 and 8 done, awaiting the independent check of the audit (impl_code and auditor, an Opus 5.5 subagent; zero spend, no provider call) | **Task 6:** the builder lists every fail-to-pass function (visible first) then the existing tests of the touched files, and its oracle's base must fail exactly the fail-to-pass nodes; `tiers rehide` rewrote the 25 usable T3 and T4 check-withheld packages and the smoke's. Per package the node counts, the existing tests kept and dropped, and one scored repetition's seconds are in `experiments/seed_set/hidden_sets.jsonl`: 2 to 106 nodes, 22 s to 777 s for one repetition scoring both anchors (b18207f951, 106 nodes, the longest); on all 26 final sets the reference passed every node and the base failed exactly the fail-to-pass nodes. The anchors' backstop on a repetition was a fixed 600 s, which the larger sets passed; it is now two clones' `host.backstop`. **Task 7:** `fitness.jsonl`, one row per task, with every check's verdict, rule and reason and, for a fit check, the statement sentence that names it; `tiers verify` checks the rows. 110 checks, 82 fit; unfit by main rule F5 14, F1 9, F3 4, F2 1. 22 tasks kept; 1f424cc9ae (0 fit), 6ab22c3619 (1) and 1716076357 (1) leave the study, so Task 11 is not needed unless Task 9 removes more than 2. The visible check moved to the first fit check in 658374e119, bb9f34adf6, 4da856acda and fd107dae29 (rebuilt; the withheld-form oracle passes on each). `tasks.jsonl` rows keep the in-tree `visible` and `hidden`; the check-withheld visible node is the row's in `fitness.jsonl`. **Task 8:** the 22 statements are the commit message, minus review trailers, line counts and validation logs (one named a hidden test file), plus one sentence per fit check and the existing-tests sentence; all pass S3 and S5 in code. **Open:** the reviewer's verdict per node and the coordinator's rulings; until then, and until Task 9's anchors run on the merged code, `tiers verify` refuses (the exits of Tasks 6 and 7 that say it passes can only be met after both). The first study's packages and records are unchanged: only the 26 check-withheld packages and their `withheld_sha256` changed. |
+| 2026-11-30 | Independent check of the Task 7 and 8 records: 107 of 110 checks agreed, 3 disputed, rulings owed (review, an Opus 5.5 subagent with five read-only sub-reviewers that did not read the audit; zero spend, no provider call) | Verdicts per check are the `review` fields of `fitness.jsonl`, and the statement verdicts are `statement_review`. Disputes, each "should be dropped": the internal generated-name count in 4618696441 (F5); the workflow-key and capture cases in 586d66242d, which pass only by the reference's check order on a tree the base also rejects by name (F5); and the agent-views import location in 4da856acda (F2), on which the kept checks of that task also depend through a module-level import. If all three are upheld, 22 tasks stay. Statement disputes: 12ea8483f0 says the existing tests must keep passing, but the fix must break one existing base test that only the hidden helper repairs. The sentences of 4618696441 and 586d66242d name the disputed checks. Every dropped check, the three removed tasks and the eight tasks with two checks were agreed. The anchors bound (two clones' `host.backstop` per repetition, replacing 600 s) was found sound: it changes only the bound and the error text, and the first study runs from its frozen runtime. `tiers verify` refuses on the three disputes until they are ruled. |
+| 2026-11-30 | Coordinator rulings on the independent check, applied (revise, the auditor; zero spend, no provider call) | **1** All three disputes upheld, recorded as a `ruling` on each check (by, fit false, rule, reason) beside the auditor's and reviewer's fields: 4618696441 drops the generated-name check (F5, 4 to 3 fit), 586d66242d the workflow-key, capture and default check (F5, 14 to 13), 4da856acda the no-manager check (F2, 3 to 2). Hidden sets updated; one scored repetition on each of the three: the reference passes every node and the base fails exactly the fit nodes (`ruled_*` fields of `hidden_sets.jsonl`). **2** The sentences naming only the dropped checks are removed; fd107dae29 says resume logs exactly one error line; 12ea8483f0 names the existing test the fix breaks and the sources file it is expected to update. **3** 4da856acda's statement now states the class's move to its new module in a sentence of its own; its two checks stay. **4** 658374e119 stays, with a caveat on its record (the review rows hold only `agree`, so the caveat records the auditor's statement of the limit). **5** `tiers verify` reads a ruling's verdict and accepts an `agree` with a note; it now refuses only for the anchors record (Task 9): "110 usable packages lack stable anchors under study conditions". 22 tasks, 79 fit checks. |
+| 2026-11-30 | Tasks 1, 2, 3, 4, 5 and 12 built (impl_code, an Opus 5.5 implementer; zero spend, no provider or CLI call; not yet reviewed or merged) | One commit a task on the implementer's branch; tests written first and seen failing. **Choices the plan left open, for review:** (1) the draw is read from a `draw` field on `tasks.jsonl` rows (`probe`: probe and calibration; `calibration`: calibration only), naming each row's check-withheld package (`layout.drawn`), which Task 10 must write; the smoke still runs the `set: smoke` row's in-tree id, not `194ad866a1-withheld`, until Task 10 gives the smoke its role. (2) The smoke's order rule applies while `arm_probe` is among the caps, so the first study's ladder-probe and Luna-smoke tests still run under its caps (`first_study` in the tests). (3) The stage rule had no kit function (the first study's was the operator's script): `study.py stage-count` counts settled calibration runs that are incidents, cut, without a final patch or contaminated, and exits 1 at 10% or more. (4) A judging fault is a judge that failed without a usage-limit cut, or summarize.py refusing the ratings; a hung harness stays an incident; only first pools are rebuilt. (5) A run "stopped at its cost bound" is read as the runtime's `spend_cap` refusal or a settlement above its worst case (the runtime checks its cap before each call, so a one-call run is not stopped mid-call). (6) The surrogate count is the attempt's `result-repair.json`, written only when a replacement was made. **Not done:** Task 5's real-CLI check (the brief forbade any CLI call), so the allowlist without `WebFetch` and `WebSearch` is unverified; the web-tool denial is in the harness's shared managed settings and reaches every kit that uses it. `rehearsal.py` still runs the first study's path and refuses until Task 13 rewrites it. **First study unchanged:** its ledgers, results and criterion files (378 files) hash identically before and after, and its readout recomputed read-only by its frozen runtime's code equals its stored `calibration.json` and `readout.md`. |
+| 2026-11-30 | The independent review of the build ("fix first": the money path holds; five gaps let an operator choose outcomes or reach the first study's records) and the coordinator's twelve rulings, applied (revise_code, the same Opus 5.5 implementer; zero spend, no provider or CLI call) | **Major.** (1) A probe task's pair starts only when every earlier task's runs have settled; `--incomplete` names exactly the unstarted tail and only once the committed spend plus a pair's worst case (USD 1.50) passes the ceiling (section 3 amended). (2) Every command refuses a root that is, or lies under, the first study's runtime, work or pools root (`study.study_of`). (3) A final patch equal to the reference is a reported diagnostic, listed in both readouts and counted as it scores; a run is contaminated only when a network-reach scan hit on it is upheld (section 3 amended). **Minor.** (4) No hidden check runs below 12 pairs valid before the checks (section 3 amended). (5) Judging faults are named (`study.JUDGING_FAULTS`: the runtime's `provider_result_invalid` or `_missing`, read from the scoring run's terminal code, and summarize.py's rating refusals); a rebuilt pool no judge could start for want of spare judge calls leaves V2, inside the limit of two. (6) `specs/state.md` says `result_digest` is of the repaired bytes for a repaired provider result; the `specs/providers.md` sentence has a bullet of its own, for every evaluated provider result. The repair replayed read-only over the first study's 62 judge results changed only the two `ef68af8963-t0` files (its first and retest pools' Haiku judges), one surrogate each. (7) Both readouts state Task 5's limit (`readout.NETWORK_LIMIT`: fetches through variables, mirrors, other hosts and list-form subprocess calls are not detected); `LIMITS` no longer calls the repository's publicity unverified. (8) `arm_runs` refuses two runs for one slot. (9) Complexity measured with radon's counting rules (an AST script; no radon here): `summarize_pools` 16 to 4 (`summarize_pool` 11), `require_order` 16 to 8, `arm_probe_result` 17 to 9. (10) The web-tool denial is the harness's `deny_web` opt-in, on for this study's candidates and judges (`layout.DENY_WEB`), off for every other kit; a default unit's declaration, managed settings and bwrap arguments are byte-identical with `main`'s. (11) The smoke waits for a passing probe unconditionally; the first study's tests already recorded a passing probe event where they start a smoke, so none changed. (12) The real-CLI check is `rehearsal.py ROOT --cli-init-check CLI --approval ROW`, built and tested on a stand-in only; it needs the coordinator's approval row here first. `unshare --map-root-user` is refused on this machine and a nested bwrap cannot make a user namespace, so the unit itself runs without a network (`network=False`: bwrap's `--unshare-net`, an opt-in of the harness), after a probe in such a namespace can neither connect nor resolve. **Read for review:** ruling 3's frozen sentence is written as ruled ("only when a network-reach scan hit on it is upheld"); the kit still treats any upheld scan verdict as contamination, whatever the pattern (hidden-test names, another run's tree), as the first study did. |
 
 ## 7. Open points, each with a recommended default
 
-Points 2, 6, 7 and 9 of the first version were settled by rulings R7, R2, R10 and R9.
+Points 2, 6, 7 and 9 of the first version were settled by rulings R7, R2, R10 and R9. Ruling R10 kept the
+defaults of points 1, 3, 4, 5, 8 and 10; points 1, 3, 4, 11 and 12 are closed below by the build and the rulings
+on its review (ledger rows of 2026-11-30); points 5, 8 and 10 stay open until Tasks 10 and 13 and the probe's
+first start.
 
 1. **Where the surrogate fix lives** (Task 3). *Default:* where the reproduction shows, in the runtime if that is
-   where, with one sentence in `specs/providers.md` and a runtime review.
+   where, with one sentence in `specs/providers.md` and a runtime review. *Closed:* in the runtime, for every
+   evaluated provider result, with its own bullet in `specs/providers.md` and `result_digest` defined in
+   `specs/state.md` (review ruling 6).
 3. **V4 "not assessed"** (Task 4). *Default:* non-blocking, as the first study's ruling of 2026-11-11 had it, with
-   the readout saying the judge passed on V1 to V3 alone; the cross-task figure is a diagnostic only.
+   the readout saying the judge passed on V1 to V3 alone; the cross-task figure is a diagnostic only. *Closed:*
+   kept by R10 and built so in Task 4.
 4. **V1 with tasks lost to judging faults.** Decision 4 changes V2 only. *Default:* V1 unchanged; the rebuild of
-   Task 4 gives V1 its anchors back in most cases.
+   Task 4 gives V1 its anchors back in most cases. *Closed:* kept by R10; V1 is unchanged in the build.
 5. **The smoke task.** *Default:* `194ad866a1-withheld`, not audited, outside the draw, so the smoke exercises the
-   withheld check through a workflow before the calibration does.
+   withheld check through a workflow before the calibration does. Until Task 10 gives it its role in
+   `tasks.jsonl`, the kit's smoke still runs the in-tree smoke row (the build's choice 1).
 8. **The account and allowance for the probe.** *Default:* the account the units use at the first start and the
    owner's allowance then in force (on 2026-11-25: 20 points of the weekly meter a day), read and recorded before
    the first start without naming the account.
 10. **Mining after a short audit** (Task 11). *Default:* this repository's later history by the same method; only
     if that also falls short does the line end.
 11. **The web tools in candidate sessions** (Task 5). *Default:* denied for both arms; the alternative, keeping
-    them and relying on the scan, leaves a `WebSearch` for the commit's subject undetected.
+    them and relying on the scan, leaves a `WebSearch` for the commit's subject undetected. *Closed:* denied for
+    this study's candidate and judge units, by the harness's `deny_web` opt-in (review ruling 10); the real-CLI
+    check of the allowlist is Task 13's guarded step (review ruling 12).
 12. **A hidden check past its backstop** (section 3). R4 makes a hidden-check timeout a failing node; the kit
     bounds each node at 240 s and the whole check by a backstop for a harness that itself hangs. *Default:* a node
     past its bound fails the node; a check past its backstop is an apparatus failure that makes the run invalid,
-    as the first study treated it.
+    as the first study treated it. *Closed:* the default, as section 3 states it (review ruling 4: such a run is
+    invalid afterwards, and the probe is incomplete if that leaves fewer than 12 pairs).
 
 ## What this plan makes harder
 

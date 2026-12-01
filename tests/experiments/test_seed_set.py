@@ -658,13 +658,10 @@ def test_g4_allows_two_judge_exclusions_and_not_three(exclusions, passed):
     assert gates.task_gates(records, pools, H, tasks_of()[0])["gates"]["G4"]["passed"] is passed
 
 
-@pytest.mark.parametrize("failing, assessed", [(15, True), (14, False)])
-def test_v4_needs_fifteen_in_each_class(failing, assessed):
-    records, _ = world(passes=lambda s: True)
-    candidates = [r for r in records if r["pool"] == "first" and r["role"] == "candidate"]
-    for r in candidates[:failing]:
-        r["hidden"] = 0.5
-    assert gate(records)["V4"]["assessed"] is assessed
+@pytest.mark.parametrize("tasks, assessed", [(6, True), (5, False)])  # six within-task pairs a task
+def test_v4_needs_thirty_within_task_pairs_from_six_tasks(tasks, assessed):
+    records, _ = world(tasks=tasks)
+    assert gate(records, n=tasks)["V4"]["assessed"] is assessed
 
 
 @pytest.mark.parametrize("calls, k", [(Fraction(149, 100), 1), (Fraction(3, 2), 2), (Fraction(5, 2), 3),

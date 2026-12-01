@@ -25,4 +25,11 @@ Hygiene:
 
 Adds RED/regression coverage in the strict boolean control-flow module.
 
+What the change must do, as tests kept out of the repository check it:
+At target 2.26, a workflow whose if condition is itself an if that tests a union value's variant and, in its true branch, runs a command reading the narrowed variant's field compiles and lowers.
+A pure value-position if that narrows a union value returned by a command, choosing between fields of two variants, is rejected with a compile diagnostic whose code is pure_expr_operand_type_mismatch instead of raising a raw TypeError.
+A list/map value bound in a loop body is handled by the loop-body normalizer, and the workflow reaches Stage 3 lowering, where it is rejected with a compile diagnostic whose code is workflow_return_not_exportable.
+A match on a command's union result whose subject is not named decision still emits its restore binding and proof descriptors: a lexical checkpoint point of the lowered workflow carries a proof descriptor for the subject's binding, naming the union type and a source step whose name ends with __match_ followed by the subject's name.
+The existing tests must keep passing.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

@@ -11,6 +11,13 @@
   study.py early-look                                     the early judge look on the first three chosen tasks
   study.py candidates --tranche T --arm ARM TASK ...      prepare, launch (two at a time), collect, scan, session
                                                           audit, visible check, metering; delete the agents' tree
+  study.py candidates --tranche arm_probe TASK            the arm probe: one task's Haiku and Sonnet direct runs
+                                                          together (study 2, section 3)
+  study.py arm-probe-readout [--incomplete T/ARM ... --reason R]   the arm probe's hidden checks, figures and
+                                                          outcome, once (`probing.arm_probe_readout`); a pass writes
+                                                          the calibration's tasks, anything else is a stop
+  study.py stage-count                                    the calibration's stage rule: counted calibration runs
+                                                          that cannot be rated; exit 1 when they are 10% or more
   study.py settle RECORDS ...                             settle runs whose runner was interrupted (not probe
                                                           runs: rerunning `probe` recovers those)
   study.py pool --tranche T --kind first|retest TASK ...  one blind pool per task: its usable runs and both anchors
@@ -60,7 +67,7 @@ agents' tree last, read-only directories included and no link followed; a tree i
 `tree_left`, and a settlement run again replaces the earlier copy of the run state. Candidate code runs on the host
 only behind `host.guarded`. A forbidden-model answer, three contaminated tasks or too many incidents in one of the
 study's tranches record a stop (an incident in the Luna smoke fails that smoke and stops nothing, ruling L-R9).
-The spend ledger is `~/.local/state/seed-set/spend-ledger.jsonl` whatever the paths given. Scan hits are adjudicated
+The spend ledger is `~/.local/state/seed-set-2/spend-ledger.jsonl` whatever the paths given. Scan hits are adjudicated
 by hand (`prepare.py scan --verdict`); `pool`, `summarize` and `smoke-check` refuse before writing anything (no
 incident, no smoke result) while a run or judge they read has hits and no verdict, naming each one's command, so the operator
 adjudicates and runs the step again (`pool` asks only for the tasks it would build). The smoke's scan check passes
@@ -90,6 +97,7 @@ import fcntl
 import functools
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -223,21 +231,37 @@ def live_homes(study):
 
 @exclusive
 def candidates(study, tranche, arm, tasks):
-    """Launch the planned runs of `arm` not yet started on each task, four at a time (the first wave two). Refused
-    before anything is planned or reserved while the machine's load is above its cores (`units.require_quiet`)."""
+    """Launch the planned runs of `arm` not yet started on each task, two at a time; for the arm probe, the planned
+    runs of both its arms on its one task, together (`command_arms`). Refused before anything is planned or reserved
+    while the machine's load is above its cores (`units.require_quiet`)."""
     spend.authorize(tranche)
     if tranche == "redraw":
         raise SystemExit("the redraw cap serves the ladder probe only: use `probe`")
     tasks = list(dict.fromkeys(tasks))
+    arms = command_arms(tranche, arm, tasks)
     fixes = require_tasks(study, tranche, tasks, arm=arm)
-    if arm not in PLANNED[tranche]:
-        raise SystemExit(f"{tranche} runs {sorted(PLANNED[tranche])}, not {arm}")
     rules.enforce(study, tranche)
     units.require_quiet()  # once per command, before any slot is computed or reserved (ruling R19)
-    spec, entries = load_arms(study)[arm], spend.starts(spend.rows(study.ledger))
-    planned, limits = slot_limits(study, entries, tranche, arm, tasks)
-    jobs = due_jobs(study, entries, tranche, arm, spec, planned, limits)
-    return run_jobs(jobs, lambda task: one_run(study, tranche, arm, spec, task, fixes[task], limit=limits[task]))
+    specs, entries, jobs = load_arms(study), spend.starts(spend.rows(study.ledger)), []
+    for name in arms:
+        planned, limits = slot_limits(study, entries, tranche, name, tasks)
+        jobs += [(name, task, limits[task]) for task in due_jobs(study, entries, tranche, name, specs[name], planned,
+                                                                  limits)]
+    return run_jobs(jobs, lambda job: one_run(study, tranche, job[0], specs[job[0]], job[1], fixes[job[1]],
+                                              limit=job[2]))
+
+
+def command_arms(tranche, arm, tasks):
+    """The arms one `candidates` command runs: `arm`; for the arm probe both its arms on exactly one task and no
+    `arm` named, so that task's Sonnet and Haiku runs are the only two in flight and never two runs of one arm (the
+    study-2 plan, section 3: one study command holds the lock at a time, so two single-arm commands could not pair)."""
+    if tranche == layout.ARM_PROBE:
+        if arm is not None or len(tasks) != 1:
+            raise SystemExit(f"{tranche} takes one task and both arms in one command (no --arm), not {arm} on {tasks}")
+        return list(PLANNED[tranche])
+    if arm not in PLANNED[tranche]:
+        raise SystemExit(f"{tranche} runs {sorted(PLANNED[tranche])}, not {arm}")
+    return [arm]
 
 
 def slot_limits(study, entries, tranche, arm, tasks):
@@ -245,13 +269,14 @@ def slot_limits(study, entries, tranche, arm, tasks):
     of a chosen package (the same id and the same frozen programs are the same form, `layout.counted_runs`) that is
     not an incident is the first of its Haiku direct runs; a superseded start of the task and arm
     (`layout.superseded`) holds no slot, so it adds one to the planned starts; a planned slot cut by a usage limit
-    runs once more, except in the smoke (a cut fails the smoke)."""
+    runs once more, except in the smoke (a cut fails the smoke) and the arm probe (a cut voids its pair):
+    `layout.NO_RERUN`."""
     facts = {str(path.parent): load(path) for path in counted_runs(study)}
     old = start_counts(entries, tranche, arm, tasks, layout.superseded(spend.rows(study.ledger)))
     probed = [f for f in facts.values() if f["tranche"] == "redraw" and "incident" not in f and "cut" not in f]
     planned = {task: old[task] + PLANNED[tranche][arm] - (sum(f["task"] == task and f["arm"] == arm for f in probed)
                                                           if tranche == "calibration" else 0) for task in tasks}
-    limits = {task: n + (cut_reruns(entries, facts, tranche, task, arm, n) if tranche not in layout.SMOKES else 0)
+    limits = {task: n + (cut_reruns(entries, facts, tranche, task, arm, n) if tranche not in layout.NO_RERUN else 0)
               for task, n in planned.items()}
     return planned, limits
 
@@ -321,7 +346,7 @@ def one_run(study, tranche, arm, spec, task, fix, limit, **extra):
                                INPUTS, command_boundaries=programs / "commands.json")
     records = prepare.run_arm(task_dir(study, task), arm, study.work, study.runtime, spec=arm_spec,
                               sets=(f"model={spec['model']}", f"effort={spec['effort']}"), environment=env,
-                              skills=cli == "claude")
+                              skills=cli == "claude", deny_web=tranche in layout.DENY_WEB)
     units.disable_resume(records / "resume.sh")
     record = load(records / "record.json")
     if (bound := bound_model(records, record, cli)) != spec["model"]:
@@ -417,6 +442,7 @@ def settle(study, records, task, fix, cap, model, status, effort=None):
         out = {key: value for key, value in out.items() if key != "cut"} | {"incident": f"session audit: {reason}"}
     if out.get("outcome") == "completed" and "final" in collected["patches"]:
         out["final_patch"] = str(records / collected["patches"]["final"])
+        out["reference_patch"] = units.is_reference_patch(Path(out["final_patch"]), task)  # a diagnostic (ruling 3)
         out["visible"] = host.visible_check(task, Path(out["final_patch"]), study.runtime, study.host_temp)
     receipt = metering.receipts(records, tree=Path(record["tree"]), since=record["created_at"],
                                 home=Path(record["sandbox"]["home"]))
@@ -573,18 +599,22 @@ def probe_only(tranche):
         raise SystemExit("the redraw cap serves the ladder probe only: it builds no pool and runs no judge")
 
 
-def pool_incident(study, task, kind, reason, failed_judges=()):
+def pool_incident(study, task, kind, reason, failed_judges=(), judging_fault=False):
+    """A pool's incident in the results; `judging_fault` marks a first pool lost to a judging fault after its one
+    rebuild, which leaves V2 (`gates.judging_faults`) instead of failing it."""
     dest = study.results / "pools" / f"{task}-{kind}"
     dest.mkdir(parents=True)
-    dump(dest / "incident.json", {"reason": reason, "failed_judges": list(failed_judges)})
+    dump(dest / "incident.json", {"reason": reason, "failed_judges": list(failed_judges),
+                                  **({"judging_fault": True} if judging_fault else {})})
     print(f"POOL INCIDENT {task}/{kind}: {reason}")
 
 
 def pool_target(study, task, kind):
     """Where `pool` would build (task, kind), or None: the first pool, or once its rebuild when a usage limit cut one
-    of its judges. None for a pool built or rebuilt before, or ended as an incident."""
+    of its judges or its summary failed on a judging fault (`layout.rebuilds`). None for a pool built or rebuilt
+    before, or ended as an incident: there is no third build."""
     out = layout.current_pool(study, task, kind)
-    if out.exists() and layout.cut_judges(out) and out.name == kind:
+    if out.exists() and out.name == kind and layout.rebuilds(out):
         out = out.with_name(kind + layout.REBUILT)
     return None if out.exists() or (study.results / "pools" / f"{task}-{kind}").exists() else out
 
@@ -594,21 +624,20 @@ def pool_to_build(study, task, kind):
     out = pool_target(study, task, kind)
     if out is None:
         raise SystemExit(f"{layout.current_pool(study, task, kind)} exists or ended as an incident; a pool is built "
-                         "once (and rebuilt once after a usage limit)")
+                         "once (and rebuilt once after a usage limit or a judging fault)")
     if out.name != kind and (out.with_name(kind) / "clones").exists():
         retire(out.with_name(kind))
     return out
 
 
-CALIBRATION_POOLED = ("smoke", "calibration", "redraw")  # a probe (redraw) run of a chosen task is a calibration run
+CALIBRATION_POOLED = ("smoke", "calibration")  # no arm-probe run is pooled, recorded or counted (study 2, ruling R6)
 POOLED = {"first": CALIBRATION_POOLED, "retest": CALIBRATION_POOLED, layout.LUNA_POOL: (layout.LUNA_SMOKE,),
           layout.SEED_POOL: (layout.SEED_EVALUATION,)}  # pool kind: the tranches whose runs it takes
 
 
 def runs_to_pool(study, task, kind="first"):
     """The task's collected, scanned runs that are neither incidents nor cut by a usage limit, of the tranches the
-    pool kind takes (`POOLED`, an allowlist): the smoke's, the calibration's and the probe's for a first or retest
-    pool, the Luna smoke's alone for its pool (`layout.LUNA_POOL`), the seed evaluation's alone for a seed pool
+    pool kind takes (`POOLED`, an allowlist): the smoke's and the calibration's for a first or retest pool, the Luna smoke's alone for its pool (`layout.LUNA_POOL`), the seed evaluation's alone for a seed pool
     (`layout.SEED_POOL`); a tranche no kind names lands in no pool (hazard e of the seed evaluation apparatus plan:
     tranches kept apart)."""
     return [path.parent for path in counted_runs(study) if (facts := load(path))["task"] == task
@@ -672,7 +701,8 @@ def build_pools(study, tranche, kind, tasks):
     load_criterion(study)
     criterion, judges = layout.pool_criterion(study, kind), layout.tranche_judges(tranche)
     pooled = {task: runs_to_pool(study, task, kind) for task in dict.fromkeys(tasks)}
-    compose = functools.partial(seed_pool, study) if kind == layout.SEED_POOL else pooling.pool
+    compose = (functools.partial(seed_pool, study) if kind == layout.SEED_POOL
+               else functools.partial(pooling.pool, deny_web=tranche in layout.DENY_WEB))
     rules.refuse_unadjudicated([rules.adjudication_command(run) for task, runs in pooled.items()
                                 if pool_target(study, task, kind) for run in runs], "pool")
     for task, runs in pooled.items():
@@ -808,9 +838,10 @@ def one_judge(study, tranche, kind, task, out, mapping, model, fix):
 
 
 def failed_judges(out, criterion):
-    """The judges whose scoring run summarize.py would refuse (missing, incomplete or misaligned ratings)."""
+    """{judge: why summarize.py would refuse its scoring run} (missing, incomplete or misaligned ratings), with the
+    terminal code of a scoring run that ended failed."""
     mapping, sha = load(out / "records" / "mapping.json"), sha256_file(criterion)
-    failed = []
+    failed = {}
     for name, info in mapping["judges"].items():
         facts = out / "records" / f"study-{name}.json"
         try:
@@ -818,43 +849,105 @@ def failed_judges(out, criterion):
                 raise SystemExit(load(facts).get("incident") or "cut by a usage limit")
             summary.join(*summary.scoring_run(out, name, info, sha), mapping["batches"], summary.criteria_of(mapping),
                          summary.reference_paths(out, mapping))
-        except (SystemExit, OSError, KeyError, ValueError, TypeError):
-            failed.append(name)
+        except (SystemExit, OSError, KeyError, ValueError, TypeError) as error:
+            failed[name] = f"{error}{terminal_code(out, info)}"
     return failed
+
+
+def terminal_code(out, info):
+    """` (terminal code C)` of a judge's one scoring run that ended failed, or ""."""
+    headers = sorted((out / "judges" / info["dir"] / "state").glob("*/run.json"))
+    rows = summary.read_memo(headers[0].parent / "memo.jsonl") if len(headers) == 1 else []
+    last = rows[-1] if rows else {}
+    return f" (terminal code {last.get('code')})" if last.get("record") == "terminal" and last.get("code") else ""
 
 
 @exclusive
 def summarize_pools(study, kind, tasks):
-    """summarize.py per pool behind the guard, then keep its records and delete its clones. A pool it refuses is an
-    incident naming the judges that failed; only its task loses its numbers."""
+    """summarize.py per pool behind the guard, then keep its records and delete its clones (`summarize_pool`)."""
     load_criterion(study)
     rules.refuse_unadjudicated([rules.adjudication_command(judge) for task in dict.fromkeys(tasks) for judge in
                                 sorted((layout.current_pool(study, task, kind) / "records" / "judges").glob("*"))],
                                "summarize")
     for task in dict.fromkeys(tasks):
-        out = layout.current_pool(study, task, kind)
-        dest = study.results / "pools" / f"{task}-{kind}"
-        if dest.exists():
-            raise SystemExit(f"{dest} exists; a pool is summarized once")
-        if layout.cut_judges(out) and out.name == kind:
-            raise SystemExit(f"{out}: {layout.cut_judges(out)} cut by a usage limit; after resume-after-limit, `pool` "
-                             "rebuilds it once from the same records")
-        criterion = layout.pool_criterion(study, kind)
-        failed = failed_judges(out, criterion)
-        try:
-            if failed:
-                raise SystemExit(f"judge run failed: {failed}")
-            host.summarize(out, criterion, study.host_temp)
-        except SystemExit as error:
-            pool_incident(study, task, kind, str(error), failed)
-            shutil.copyfile(out / "records" / "mapping.json", dest / "mapping.json")
-        else:
-            dest.mkdir(parents=True)
-            for path in [out / "records" / n for n in ("results.json", "results.md", "mapping.json",
-                                                       "identity-scan.json")] + sorted((out / "records").glob("study-*.json")):
-                shutil.copyfile(path, dest / path.name)
-            shutil.copytree(out / "records" / "patches", dest / "patches")
-        retire(out)
+        summarize_pool(study, kind, task)
+
+
+def summarize_pool(study, kind, task):
+    """One task's pool: a pool summarize.py refuses is an incident naming the judges that failed; only its task loses
+    its numbers. A first pool refused on a judging fault (`judged_wrong`) is no incident yet: `judging_fault` records
+    it in the pool, whose clones go, and `pool` rebuilds it once from the same run records (study-2 plan, Task 4).
+    The rebuilt pool lost again, or one the spare judge calls cannot cover, is an incident marked `judging_fault`,
+    which leaves V2."""
+    out = layout.current_pool(study, task, kind)
+    dest = study.results / "pools" / f"{task}-{kind}"
+    if dest.exists():
+        raise SystemExit(f"{dest} exists; a pool is summarized once")
+    if layout.rebuilds(out) and out.name == kind:
+        raise SystemExit(f"{out}: {layout.cut_judges(out) or 'a judging fault'} (cut by a usage limit: after "
+                         "resume-after-limit); `pool` rebuilds it once from the same records")
+    criterion = layout.pool_criterion(study, kind)
+    failed = failed_judges(out, criterion)
+    try:
+        if failed:
+            raise SystemExit(f"judge run failed: {list(failed)}")
+        host.summarize(out, criterion, study.host_temp)
+    except SystemExit as error:
+        fault = judged_wrong(study, out, kind, failed, error)
+        if fault and out.name == kind == "first":
+            judging_fault(out, str(error), failed)
+            return
+        pool_incident(study, task, kind, str(error), list(failed), judging_fault=fault and out.name != kind)
+        shutil.copyfile(out / "records" / "mapping.json", dest / "mapping.json")
+    else:
+        keep_summary(out, dest)
+    retire(out)
+
+
+def keep_summary(out, dest):
+    """A summarized pool's records kept in `dest`: its results, mapping, identity scan, judges' facts and patches."""
+    dest.mkdir(parents=True)
+    for path in [out / "records" / n for n in ("results.json", "results.md", "mapping.json",
+                                               "identity-scan.json")] + sorted((out / "records").glob("study-*.json")):
+        shutil.copyfile(path, dest / path.name)
+    shutil.copytree(out / "records" / "patches", dest / "patches")
+
+
+# The refusals that are judging faults (study-2 plan, Task 4; review ruling 5): a judge's scoring run that ended
+# with the runtime's refusal of its result (invalid or missing), and summarize.py refusing its ratings (a clone it
+# does not list, a clone rated twice or not at all, an invalid score, more or fewer batches rated than bound).
+JUDGING_FAULTS = re.compile(r"provider_result_(?:invalid|missing)|which it does not list|rated twice|"
+                            r"has no rating for|has invalid \S+ score|batches bound, \d+ rated")
+
+
+def judged_wrong(study, out, kind, failed, error):
+    """Whether a pool's refused summary is a judging fault: each failed judge's refusal (`failed`, {judge: why}) is
+    one of `JUDGING_FAULTS`, or, in a rebuilt pool, the judge never started for want of spare judge calls
+    (`no_spare_call`); with no failed judge, summarize.py's refusal (`error`) is one. Anything else (a usage-limit
+    cut, a session audit, a hung harness, a scan) is not."""
+    if failed:
+        return all(JUDGING_FAULTS.search(why) or no_spare_call(study, out, kind, judge)
+                   for judge, why in failed.items())
+    return bool(JUDGING_FAULTS.search(str(error)))
+
+
+def no_spare_call(study, out, kind, judge):
+    """Whether `judge` of a rebuilt pool never started because its tranche's judge cap has no room left for the
+    pool's batches for one of its judges (`judge_blocked` then starts neither)."""
+    if out.name == kind or (out / "records" / f"study-{judge}.json").exists():
+        return False
+    mapping, entries = load(out / "records" / "mapping.json"), spend.rows(study.ledger)
+    tranche = load(Path(next(iter(mapping["runs"]))) / "study.json")["tranche"]
+    return any(spend.remaining(entries, tranche, "judge", model) < len(mapping["batches"])
+               for model in mapping["judges"])
+
+
+def judging_fault(out, reason, failed):
+    """Record a first pool's judging fault in its records (`layout.FAULT`) and retire its clones; `pool` rebuilds it
+    once."""
+    dump(out / "records" / layout.FAULT, {"reason": reason, "failed_judges": list(failed), "why": failed})
+    retire(out)
+    print(f"JUDGING FAULT {out}: {reason}; `pool` rebuilds it once from the same records, judged by both judges")
 
 
 def judged_of(directory):
@@ -885,19 +978,22 @@ def summarized_pool(directory, models):
     if (directory / "incident.json").is_file():
         incident = load(directory / "incident.json")
         return [], {"task": task, "pool": kind, "incident": incident["reason"],
-                    "excluded_judges": dict.fromkeys(incident["failed_judges"], "judge_failed")}
+                    "excluded_judges": dict.fromkeys(incident["failed_judges"], "judge_failed"),
+                    "judging_fault": incident.get("judging_fault", False)}
     results = load(directory / "results.json")
     hashes = {cid: sha256_file(directory / "patches" / f"{cid}.diff") for cid in results["clones"]}
     return gates.pool_records(task, kind, results, hashes, models, judged_of(directory))
 
 
 def unpooled_runs(facts, pooled, tasks, pool="first"):
-    """A record of pool kind `pool` for every run in `facts` (the calibration's, or the seed evaluation's for a
-    `seed` record) of `tasks` that no pool of that kind holds: a natural failure (a failed outcome or a timeout) or
-    an incident. A smoke run is left out, and so is a run cut by a usage limit, which is no observation (R1)."""
+    """A record of pool kind `pool` for every run in `facts` of `tasks`, of the tranches that kind takes (`POOLED`:
+    the calibration's, or the seed evaluation's for a `seed` record; never an arm-probe run), that no pool of that
+    kind holds: a natural failure (a failed outcome or a timeout) or an incident. A smoke run is left out, and so is
+    a run cut by a usage limit, which is no observation (R1)."""
     records = []
     for run, row in facts.items():
-        if run not in pooled and row["tranche"] not in layout.SMOKES and row["task"] in tasks and "cut" not in row:
+        if run not in pooled and row["tranche"] in POOLED[pool] and row["tranche"] not in layout.SMOKES \
+                and row["task"] in tasks and "cut" not in row:
             failed = "incident" not in row and (row.get("outcome") == "failed" or row.get("exit") == "timeout")
             records.append({"task": row["task"], "pool": pool, "role": "candidate", "arm": row["arm"],
                             "model": row["model"], "run": run, "patch": None, "hidden": None, "scores": {},
@@ -927,7 +1023,8 @@ def write_readout(study):
     records, pools = load_records(study, models, tasks)
     runs = {str(path.parent): load(path) | {"wall_clock_sec": load(path.parent / "record.json").get(
         "wall_clock_sec")} for path in counted_runs(study)}
-    runs = {run: facts for run, facts in runs.items() if facts["task"] in tasks}  # probe runs of other tasks out
+    runs = {run: facts for run, facts in runs.items()  # arm-probe runs, and runs of other tasks, out (ruling R6)
+            if facts["task"] in tasks and facts["tranche"] in CALIBRATION_POOLED}
     report = readout.report(records, pools, tasks, retests, rungs, runs, spend.totals(study.ledger), programs,
                             rules.planned_runs(study, "calibration"))
     report["priced_usd"] = spend.priced(study.ledger)
@@ -1195,9 +1292,9 @@ def ledger_report(study):
 
 def parser():
     top = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    top.add_argument("--runtime", type=Path, default=Path("/home/ollie/seedset-rt"))
-    top.add_argument("--work", type=Path, default=Path("/home/ollie/seedset-work"))
-    top.add_argument("--pools", type=Path, default=Path("/home/ollie/seedset-pools"))
+    top.add_argument("--runtime", type=Path, default=Path("/home/ollie/seedset2-rt"))  # the second study's roots:
+    top.add_argument("--work", type=Path, default=Path("/home/ollie/seedset2-work"))  # the first study's are read
+    top.add_argument("--pools", type=Path, default=Path("/home/ollie/seedset2-pools"))  # from its frozen runtime
     top.add_argument("--results", type=Path, help="default: <runtime>/experiments/seed_set/results")
     top.add_argument("--task-list", type=Path, help="default: <runtime>/experiments/seed_set/tasks.jsonl")
     top.add_argument("--criterion", type=Path, help="default: <runtime>/experiments/seed_set/judge-calibration.json")
@@ -1207,14 +1304,14 @@ def parser():
         if name in ("candidates", "pool", "judge"):
             command.add_argument("--tranche", required=True)
         if name == "candidates":
-            command.add_argument("--arm", required=True)
+            command.add_argument("--arm", help=f"required, except for {layout.ARM_PROBE}: both its arms on one task")
         else:
             command.add_argument("--kind", choices=("first", "retest", layout.LUNA_POOL, layout.SEED_POOL),
                                  required=True, help=f"{layout.LUNA_POOL}: the Luna smoke's pool; {layout.SEED_POOL}: "
                                  "the seed evaluation's two-batch pools")
         command.add_argument("tasks", nargs="+")
     sub.add_parser("settle").add_argument("runs", nargs="+", help="records directories")
-    for name in ("probe-readout", "early-look", "readout", "seed-tasks", "ledger"):
+    for name in ("probe-readout", "early-look", "readout", "seed-tasks", "ledger", "stage-count"):
         sub.add_parser(name)
     sub.add_parser("smoke-check").add_argument("--tranche", choices=layout.SMOKES, default="smoke",
                                                help="whose smoke: the Claude smoke (default) or the Luna smoke")
@@ -1226,6 +1323,10 @@ def parser():
                         help="needed when other programs would supersede calibration runs (layout.superseded)")
     sub.add_parser("seed-readout").add_argument("--reason", help="needed once a seed_decision exists: why again")
     sub.add_parser("probe").add_argument("--rung", action="append", help="repeatable; default: the readout's next")
+    arm_probe = sub.add_parser("arm-probe-readout", help="the arm probe's outcome (study-2 plan, section 3), once")
+    arm_probe.add_argument("--incomplete", action="append", default=[], help="<task>/<arm>: a planned slot that will "
+                           "never start (a ceiling refusal); repeatable, with --reason")
+    arm_probe.add_argument("--reason", help="why the slots named --incomplete will never start")
     limit = sub.add_parser("resume-after-limit", help="reopen the starts a usage limit closed (coordinator ruling R2)")
     limit.add_argument("--reset", type=iso_time, required=True, help="the reset the vendor's answer named, ISO 8601 "
                        "with its zone (2026-11-14T08:00:00Z)")
@@ -1245,6 +1346,15 @@ def parser():
     return top
 
 
+def stage_gate(study):
+    """`stage-count`: print `rules.stage_count`; a held stage ends the command with exit 1, so the operator's script
+    stops before the next stage."""
+    count = rules.stage_count(study)
+    print(json.dumps(count))
+    if count["held"]:
+        raise SystemExit(1)
+
+
 def iso_time(text):
     """Epoch seconds of an ISO 8601 time that names its zone."""
     moment = datetime.fromisoformat(text)
@@ -1253,11 +1363,22 @@ def iso_time(text):
     return moment.timestamp()
 
 
+FIRST_STUDY = tuple(Path(f"/home/ollie/seedset-{name}") for name in ("rt", "work", "pools"))  # its runtime, work, pools
+
+
 def study_of(a):
+    """The study every command works on, from its roots; refused when one of its paths is, or lies under, a root of
+    the first study (`FIRST_STUDY`), whose records only its frozen runtime reads (review ruling 2, 2026-11-30)."""
     runtime, seed_set = a.runtime.resolve(), a.runtime.resolve() / "experiments" / "seed_set"
-    return Study(runtime, a.work.resolve(), a.pools.resolve(), (a.results or seed_set / "results").resolve(),
-                 (a.task_list or seed_set / "tasks.jsonl").resolve(),
-                 (a.criterion or seed_set / "judge-calibration.json").resolve(), spend.ledger_path().parent)
+    out = Study(runtime, a.work.resolve(), a.pools.resolve(), (a.results or seed_set / "results").resolve(),
+                (a.task_list or seed_set / "tasks.jsonl").resolve(),
+                (a.criterion or seed_set / "judge-calibration.json").resolve(), spend.ledger_path().parent)
+    first = [root.resolve() for root in FIRST_STUDY]
+    if reached := [str(path) for path in (out.runtime, out.work, out.pools, out.results, out.tasks_file,
+                                          out.criterion) if any(path.is_relative_to(root) for root in first)]:
+        raise SystemExit(f"{reached} lie under the first study's roots {[str(root) for root in first]}: no command of "
+                         "this study reaches them")
+    return out
 
 
 def main(argv=None):
@@ -1274,9 +1395,12 @@ def main(argv=None):
         "smoke-check": lambda: print(json.dumps(rules.smoke_check(study, a.tranche), indent=2)),
         "probe": lambda: probing.probe(study, a.rung),
         "probe-readout": lambda: print(json.dumps(probing.probe_readout(study), indent=2)),
+        "arm-probe-readout": lambda: print(json.dumps(probing.arm_probe_readout(study, a.incomplete, a.reason),
+                                                      indent=2)),
         "record-transcripts": lambda: print(json.dumps(probing.record_transcripts(study, a.fault == "yes", a.note,
                                                                                   a.runs))),
         "early-look": lambda: print(json.dumps(rules.early_look(study), indent=2)),
+        "stage-count": lambda: stage_gate(study),
         "readout": lambda: write_readout(study),
         "seed-tasks": lambda: print(json.dumps(write_seed_tasks(study))),
         "seed-readout": lambda: seed_readout(study, a.reason),

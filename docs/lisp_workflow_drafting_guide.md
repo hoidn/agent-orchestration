@@ -97,60 +97,44 @@ proved equal to the CLI's, so treat them as editor help and let `compile` or
 [language-server owner](design/workflow_lisp_language_server.md) and
 [capability matrix](capability_status_matrix.md) for exact scope.
 
-The optional Workflow Lisp language server v1 is implemented for practical
-`.orc` authoring feedback. Install the `[lsp]` extra, launch
-`python -m orchestrator.lsp`, and configure exactly one canonical workspace
-root as described in the
-[setup guide](workflow_lisp_language_server_setup.md).
+The optional Workflow Lisp language server gives an editor compiler
+diagnostics, go-to-definition, find-references, hover, an outline, completion
+and highlighting for `.orc` files. The
+[setup guide](workflow_lisp_language_server_setup.md) owns how to install and
+start it, what each request covers and what answers nothing; in Neovim the
+checkout's `editors/nvim` plugin starts it with the options found for each
+file ([Neovim](workflow_lisp_language_server_setup.md#neovim)). The server
+writes no workspace files. What to keep in mind while authoring:
 
-The server compiles only clean disk-equal opens and saves through the
-production full-Stage-3 path. It provides compiler diagnostics, exact direct
-procedure/workflow call definition, exact authored prompt-application-head
-definition, and exact final unexpanded direct-retained `proc-ref` name
-definition in authored non-generated, non-specialized owners. Go-to-definition
-also answers on a prompt passed to a role or a `Prompt[T]` parameter, a type
-name, a local name and an import; hover shows a name's type, its binding line
-or its `defprompt`. A Vim syntax file generated from the compiler's form
-registry colours form heads, literals and keywords, and semantic tokens colour
-names: definitions, calls, types, parameters, local names and prompts
-([highlighting](workflow_lisp_language_server_setup.md#highlighting)). The
-[setup guide](workflow_lisp_language_server_setup.md#what-go-to-definition-covers)
-lists what each covers and what answers nothing. It also provides
-document symbols for the ten directly authored module, procedure, workflow,
-enum, path, record, union, schema, resource, and transition kinds. Completion
-preserves separate
-procedure/workflow/form namespaces and renders callable parameters, returns,
-and procedure contracts from compiler signatures. Detail separates
-optional authored restrictions from inferred effects and marks unresolved
-generic hooks incomplete. Save the buffer
-before expecting refreshed results. Definition and document symbols remain
-unavailable for dirty, pending, failed, invalidated, or configuration-stale
-documents, and configuration or root drift requires a server restart. L0
-additionally provides content-keyed
-reuse of pure-projection exports, one-probe saves with reverse-dependency
-invalidation, structured compiler-initialization failures, and visible ordered
-note/expansion roles. The server writes no workspace files.
+- **Save first.** The server compiles the file on disk on open and on save,
+  through the production full-Stage-3 path, never the unsaved buffer.
+  Diagnostics are those of the saved text and disappear on an unsaved edit.
+  Go-to-definition, find-references, hover, the outline and the name colours
+  come only from a current successful compile of the saved text; in an
+  unsaved, compiling or failing file they answer nothing (hover says why).
+- **Completion keeps answering.** In an unsaved, compiling or failing file it
+  offers the names of the file's last good compile, and first the fields and
+  keywords that fit at the cursor
+  ([Completion](workflow_lisp_language_server_setup.md#completion)). A name
+  offered there is a suggestion, not a check: the next save's diagnostics
+  decide.
+- **Answers are compiler facts, joined by exact span.** A name is never
+  matched by spelling, so a same-spelled token proves nothing; a name inside a
+  macro's arguments or expansion answers nothing. The tables of
+  [go-to-definition](workflow_lisp_language_server_setup.md#what-go-to-definition-covers),
+  [find-references](workflow_lisp_language_server_setup.md#find-references),
+  [hover](workflow_lisp_language_server_setup.md#hover) and
+  [highlighting](workflow_lisp_language_server_setup.md#highlighting) say
+  which names answer.
+- **Usually one diagnostic per compile.** The compiler stops at its first
+  blocking error.
+- **Restart on configuration drift.** A changed manifest, source root or
+  workspace root needs a server restart
+  ([Freshness And Restart Rules](workflow_lisp_language_server_setup.md#freshness-and-restart-rules)).
 
-The procedure, workflow, `proc-ref` and in-place prompt rows are
-authored-to-authored and exact-token only. Macro heads remain
-null shape-wide, and macro-consumed, erased, expanded, generated-owner, or
-specialized-owner proc-refs remain null. Existing direct-call behavior is
-unchanged and WCC/generated calls stay excluded. Do not infer broader support
-from a same-spelled token: the server never parses or resolves source text to
-fill a missing compiler join.
-
-Implemented L2 adds a recovery-only, **process-frozen form registry**. A valid
-dirty, current-pending, language-failed, or server-failed open entry receives
-those form heads with `isIncomplete=true` and **no stale callable** names or
-signatures.
-Configuration-stale, unavailable, closed, unassociated, malformed, and
-index-failed entries remain empty, while definition and document symbols
-remain available only from current success. This does not validate a form at
-the cursor or compile the unsaved buffer; treat the incomplete list as
-syntax-head recovery help and save before relying on semantic navigation.
-Unsaved-buffer analysis, multi-diagnostic recovery, find-references, broader
-incrementality, type-directed completion, and the other P1–P5 prerequisites
-remain deferred rather than approximated.
+Not provided: analysis of unsaved text, multi-diagnostic recovery,
+incrementality, rename and formatting
+([Current Limits](workflow_lisp_language_server_setup.md#current-limits)).
 
 Before copying a checked-in `.orc` example or fixture, check
 `docs/workflow_lisp_route_readiness_registry.json`. Registry labels provide
@@ -1753,6 +1737,11 @@ starts; a missing, malformed or unsupported one refuses before `started`, and
 `resume` continues once it is fixed. A committed fork is reused even after the
 session moved on; to fork its newer state, start a new run or `invalidate` the
 step.
+
+This works on a provider call only. An agent cannot start from a session yet:
+`(agent ... :fork-session ...)` is designed and not built
+([design](design/agent_session_fork.md)), and `:fork-session` on an agent turn is
+refused.
 
 A role made by `bind-proc` over `std/ask`'s `ask` cannot fork: `ask` has no
 session parameter. Write your own wrapper, `ask` plus a `session` parameter;

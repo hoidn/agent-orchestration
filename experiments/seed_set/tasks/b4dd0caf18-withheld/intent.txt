@@ -16,12 +16,9 @@ fix: keep unresolved agent turns pending on every failure path (Task 10 review r
   (validate_turn compares agent, predecessor and config digest).
 - specs/io.md: transition map, committed-turn replay, failure paths.
 
-wc -l:
-  456 orchestrator/workflow/evaluated/runtime.py
-  420 orchestrator/workflow/evaluated/agent_turns.py
-  195 orchestrator/workflow/evaluated/agent_sessions.py
-   92 orchestrator/workflow/evaluated/resume_prefix.py
-
-complexity check (Global Constraints script): agent_turns.py,
-agent_sessions.py, resume_prefix.py ok; runtime.py execute_pure_run 19,
-prepare_effect 13 (unchanged), finish_effect 10
+What the change must do, as tests kept out of the repository check it:
+When an agent turn's provider call exits nonzero and recording the unknown completion in its receipt then fails (for example a disk error), the run exits 1 reporting agent_turn_unresolved, the turn's started record stays pending in the memo, and no failed record or terminal is appended.
+A run that completed replays on resume even when the current provider templates no longer support sessions: resume exits 0 and makes no new provider request.
+When appending the memo commit fails after the turn's prepared proof is durable, the run exits 1 reporting agent_turn_unresolved, the started record stays pending with no failed record or terminal, and the receipt records completion completed with its result digest.
+Receipt completion moves only along this map, and write_receipt refuses every other move with memo_inconsistent, leaving the stored completion unchanged: intent may move to launching, not_dispatched or unknown; launching to unknown, completed or not_dispatched; unknown to completed or abandoned; completed to completed or abandoned; not_dispatched and abandoned are final.
+The existing tests must keep passing.

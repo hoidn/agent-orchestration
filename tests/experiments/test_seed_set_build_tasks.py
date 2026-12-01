@@ -3,6 +3,7 @@
 import ast
 import os
 import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -133,7 +134,8 @@ def test_oracle_runs_the_fix_when_it_lands_in_the_base_runs_second(built, histor
             os.utime(calc, ns=(stamp["ns"], stamp["ns"]))
         return b.visible_passes(pkg, clone)
     with b.sandboxed(tmp_path, "t"):
-        reason, _, _ = b.oracle(repo, pkg, tmp_path / "t" / "clone", runs=1, visible=visible)
+        reason, _, _ = b.oracle(repo, pkg, tmp_path / "t" / "clone", runs=1, visible=visible,
+                                f2p=(pkg / "hidden_tests.txt").read_text().split()[:2])
     assert reason is None
 
 
@@ -143,10 +145,10 @@ def test_package_seed_holds_no_hidden_function(built):
     assert names and names.isdisjoint(b.test_functions((pkg / "seed/tests/test_calc.py").read_text()))
 
 
-def test_package_hides_every_function_but_the_visible_one(built):
+def test_package_lists_every_fail_to_pass_function_then_the_existing_tests(built):
     row, pkg = built
     hidden = (pkg / "hidden_tests.txt").read_text().split()
-    assert hidden == [*row["hidden"], "tests/test_calc.py"] and row["visible"] not in hidden
+    assert hidden == [row["visible"], *row["hidden"], "tests/test_calc.py::test_import"]
 
 
 def test_package_statement_drops_trailers(built):
@@ -201,3 +203,55 @@ def test_withheld_form_of_the_package_passes_the_oracle(history, tmp_path):
     repo, _ = history
     row = b.evaluate(b.mine(repo, "HEAD")[0][0], tmp_path, runs=1, withheld=forms.withhold)
     assert (row["reason"], bool(row["withheld_sha256"])) == (None, True)
+
+
+THREE_BUGS = BUGGY + "\n\ndef neg(a):\n    return a\n"
+THREE_FIXED = FIXED + "\n\ndef neg(a):\n    return -a\n"
+TWO_OLD = ("from orchestrator.calc import add, neg, sub\n\n\ndef test_import():\n    assert add and sub\n"
+           "\n\ndef test_neg_of_zero():\n    assert neg(0) == 0\n")
+THREE_NEW = TWO_OLD + ("\n\ndef test_add_is_sum():\n    assert add(2, 3) == 5\n"
+                       "\n\ndef test_sub_is_difference():\n    assert sub(5, 3) == 2\n"
+                       "\n\ndef test_neg_negates():\n    assert neg(4) == -4\n")
+
+
+@pytest.fixture(scope="module")
+def three_checks(tmp_path_factory):
+    """A package of a fix with three fail-to-pass functions and two existing tests in one test file."""
+    repo = tmp_path_factory.mktemp("three")
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    commit(repo, {".gitignore": ".orchestrate/\n", "orchestrator/__init__.py": "", "orchestrator/calc.py": THREE_BUGS,
+                  "tests/test_calc.py": TWO_OLD}, "init", "2026-06-01T00:00:00+0000")
+    commit(repo, {"orchestrator/calc.py": THREE_FIXED, "tests/test_calc.py": THREE_NEW}, MESSAGE,
+           "2026-08-01T00:00:00+0000")
+    work = tmp_path_factory.mktemp("work")
+    candidate = b.mine(repo, "HEAD")[0][0]
+    return repo, b.evaluate(candidate, work, runs=1), work / "pkgs" / candidate["id"]
+
+
+def test_three_checks_and_two_existing_tests_give_five_function_nodes_and_no_file_node(three_checks):
+    _, row, pkg = three_checks
+    nodes = (pkg / "hidden_tests.txt").read_text().split()
+    assert (row["reason"], sorted(n.split("::")[1] for n in nodes)) == (None, [
+        "test_add_is_sum", "test_import", "test_neg_negates", "test_neg_of_zero", "test_sub_is_difference"])
+
+
+def test_one_failing_node_lowers_the_hidden_fraction_by_exactly_one_node(three_checks, tmp_path):
+    from experiments.compare import repos, summarize
+    repo, _, pkg = three_checks
+    clone = tmp_path / "clone"
+    repos.build_candidate(repo, (pkg / "base_commit").read_text().strip(), pkg / "seed", clone)
+    calc = clone / "orchestrator/calc.py"
+    calc.write_text(calc.read_text().replace("return a - b", "return a + b", 1).replace("return a\n", "return -a\n"))
+    nodes = (pkg / "hidden_tests.txt").read_text().split()  # add and neg fixed, sub still broken
+    assert summarize.hidden_failures(clone, pkg, nodes, sys.executable) == ["tests/test_calc.py::test_sub_is_difference"]
+
+
+def test_the_leak_check_passes_a_package_whose_visible_name_is_in_its_dev_check(three_checks):
+    from experiments.seed_set import forms
+    _, row, pkg = three_checks
+    out = pkg.parent / f"{pkg.name}-withheld"
+    forms.withhold(pkg, out)
+    visible = row["visible"].split("::")[-1]
+    hidden = [n.split("::")[-1] for n in row["hidden"]]
+    assert (visible in (out / "seed/dev-check.json").read_text(),
+            b.leak_reason((out / "intent.txt").read_text(), hidden, out / "seed")) == (True, None)

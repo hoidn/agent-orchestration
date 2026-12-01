@@ -41,7 +41,9 @@ Every surface below is a read-only view; the run's memo is the only authority
   `stderr.txt` exist from launch and grow; a file's existence does not mean the attempt ended. The stream is
   unmasked provider output: a tool summary can carry a secret the call was
   given.
-- **The dashboard.** `orchestrator dashboard --workspace "$(pwd)"` serves a
+- **The dashboard.** `orchestrator dashboard --workspace "$(pwd)"` prints the
+  address it listens on (by default `http://127.0.0.1:8765/runs`; `--host` and
+  `--port` change it) and serves a
   run list, one row per run (status, workflow, `Now` with the running steps'
   labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
   status), and a run page: a summary bar, the steps (a parallel map folded
@@ -49,8 +51,12 @@ Every surface below is a read-only view; the run's memo is the only authority
   step's panel with six tabs: Activity (the last 60 lines of its readable
   stream), Prompt, Result, Errors (its error and the last 60 lines of its
   `stderr.txt`), Chat and Source. The pages of a running run reload every 5 seconds.
-  The Source tab shows the `.orc` file that holds the step's form, coloured,
-  scrolled to that form and marked in blue (its line numbers with a bar).
+  To see which form of your workflow ran a step, select the step and open
+  Source. The tab shows the `.orc` file that holds the step's form, coloured,
+  scrolled to that form and marked in blue (its line numbers with a bar). It
+  reads the file from disk as it is now, and only a file inside the workspace
+  or the packaged standard library; the dashboard serves no script, so every
+  move in the code is a page load.
   On a wide window the page then fits the screen: the summary and tabs stay
   put, and the step list and the code scroll on their own. Previous and Next
   above the code walk the steps in the list's order without leaving the
@@ -385,7 +391,14 @@ total marked `≥` is a lower bound: some attempt reported nothing (a
 `<name>_plain` template, an attempt killed before it finished, or an attempt
 recorded without metering), only part of its
 usage, or used a model the price table has no rates for (its tokens are
-shown, its cost is left out of the total). `--price-table PATH` prices the
+shown, its cost is left out of the total). A figure marked `≤` is an upper
+bound: a call that starts from session history (a `:fork-session` or
+`:continue-session` call, an agent turn after the first) whose stream gives no
+figure of its own records the session's total, earlier history included, so
+the call used at most that; the spend cap counts it as spent. `~` marks a
+total that is both, part lower bound and part upper bound. Both come with a
+note ([launches with history](../specs/providers.md#launches-with-history)).
+`--price-table PATH` prices the
 same usage with another table. The cost is a list-price equivalent at the
 table's ordinary rates, not billed spend: it understates requests large
 enough for a long-context tier, while `--max-cost-usd` prices conservatively,

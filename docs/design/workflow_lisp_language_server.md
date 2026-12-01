@@ -6,17 +6,25 @@ semantic navigation or terminal diagnostic parity.
 F2 remains **OPEN_NOT_WAIVED**. Navigation, hover and highlighting do answer on
 saved 2.40 sources ([Navigation index](#navigation-index), [Hover](#hover),
 [Highlighting](#highlighting)); F2 is about proving parity with the CLI, not
-about whether they answer. L2 may return its frozen static-form recovery
-response, never stale callables. Use the [setup guide](../workflow_lisp_language_server_setup.md)
+about whether they answer. Completion alone answers from a document's last
+good compile while it is unsaved, compiling or failing
+([Completion From The Last Good Compile](#completion-from-the-last-good-compile));
+every other request stays current-only. Use the [setup guide](../workflow_lisp_language_server_setup.md)
 for supported editor use.
 
 The source-floor migration retains current-target navigation obligations;
 known navigation failures remain represented in its verification population.
 Header refusal or successful source selection does not waive those failures.
 
-- **Status:** current tooling contract through L0–L5; L6 remains an unselected
-  accepted utility design. Hover is built (H1, H2; [Hover](#hover)), and so
-  is highlighting (S1, S2; [Highlighting](#highlighting)).
+- **Status:** current tooling contract through L0–L5, with these built on it:
+  hover (H1 to H4; [Hover](#hover)), find-references and the wider
+  go-to-definition rows ([Navigation index](#navigation-index)), highlighting
+  (S1, S2; [Highlighting](#highlighting)) and completion from the last good
+  compile ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)).
+  Of the accepted L6 utility design, the built hover and find-references
+  replace L6a and L6b; only L6c, a TextMate grammar, stays unselected. The
+  repository's Neovim files (`editors/nvim`) are a client of this contract;
+  the [setup guide](../workflow_lisp_language_server_setup.md#neovim) owns them.
 - **Kind:** feature / developer tooling architecture decision
 - **Owner:** Workflow Lisp frontend (tooling consumer)
 - **Related docs / plans:**
@@ -70,12 +78,15 @@ of the existing compile entry points, exactly as
 [Compiler Artifact Compatibility](#compiler-artifact-compatibility) requires (it
 implements "no parallel parser, type checker, linter or workflow validator"). Version 1 performs one serialized, full Stage-3
 compile when an opened document exactly matches disk text and after each save.
-It delivers diagnostics, go-to-definition, eight-kind direct-authored document
-symbols, and namespace-preserving procedure/workflow/form completion with
-compiler-rendered callable signatures from that compile's structured
-diagnostics and closed symbol surfaces. It never imports Stage 1, falls back to
-Stage 1, performs a
-two-phase compile, or analyzes a dirty buffer. Imported workflow bundles
+It delivers diagnostics, go-to-definition, find-references, hover, nine-kind
+direct-authored document symbols, semantic tokens for names, and completion of
+the document's visible names with compiler-rendered callable signatures, from
+that compile's structured diagnostics and closed symbol surfaces
+([Navigation index](#navigation-index)). It never imports Stage 1, falls back
+to Stage 1, performs a two-phase compile, or compiles a dirty buffer;
+completion alone answers for a dirty buffer, from its last good compile and
+the text before the cursor
+([Completion From The Last Good Compile](#completion-from-the-last-good-compile)). Imported workflow bundles
 remain supported through one shared read-only in-memory extraction of the
 production build pipeline. Successful snapshots are current only while exact
 compiler-read SHA-256 source and immutable initialization-context vectors
@@ -322,15 +333,18 @@ refreshed 2026-07-25):
   compile-phase registries require a module-global reset.
 - **Sub-expression types are not retained.** Typecheck persists `typed_body`
   roots on definitions but discards intermediate `TypedExpr` results during
-  dispatch; there is no span→type table to power hover (the
-  [hover design](#hover) adds one in its second slice).
+  dispatch; the one span→type record is the tooling-only rows of the
+  [hover design](#hover) (`TypedExpr.expression_types`).
 - **A source-map subsystem exists** (`source_map.py`, schema
   `workflow_lisp_source_map.v1`) mapping generated IR back to authored spans —
   v1 preserves that payload's existing build/IR provenance semantics
   in memory, although surfacing runtime diagnostics through LSP remains
   future work.
-- **The v1 language server exists; no grammar or editor extension is
-  bundled.** Whole-program compilation has no caching or incrementality;
+- **The language server exists. The repository holds a generated Vim syntax
+  file and Neovim runtime files that start the server (`editors/nvim`;
+  [Highlighting](#highlighting), [setup guide](../workflow_lisp_language_server_setup.md#neovim)), and no
+  TextMate or tree-sitter grammar or packaged editor extension.**
+  Whole-program compilation has no caching or incrementality;
   every compile resolves the entry file's full import closure plus the
   injected stdlib source root (`compiler.py`, `_effective_source_roots`).
 - **Full-compile latency is known.** The Stage-8 feasibility probe measured
@@ -406,17 +420,18 @@ Non-Goals (intentionally excluded from v1):
 - **As-you-type checking (`didChange`) and unsaved-buffer overlay.** The
   compile pipeline reads modules from disk. `didChange` only marks a document
   dirty; it never compiles. A path→text overlay through module resolution is
-  deferred P4 work.
-- **Hover** in v1 as shipped. It is designed in [Hover](#hover): the first
-  slice needs no compiler change; expression types need the type rows of its
-  second slice (a narrowed P3).
+  deferred P4 work. Completion's answer for a dirty buffer
+  ([Completion From The Last Good Compile](#completion-from-the-last-good-compile))
+  compiles nothing.
+- **Hover** in v1 as shipped. It is built on v1 with a narrowed P3:
+  [Hover](#hover).
 - **Multi-diagnostic error recovery.** Requires diagnostic accumulation in
   the typecheck helpers and reader recovery (prerequisites P1/P2). v1
   publishes what the pipeline produces — usually one blocking diagnostic —
   and states so in its documentation.
-- **Rename, formatting, code actions, semantic tokens other than those for
-  prompts** (navigation index table below; tokens for the other names are
-  designed and not built: [Highlighting](#highlighting)).
+- **Rename, formatting, code actions and, in v1 as shipped, semantic tokens.**
+  Tokens for prompts and for the other names are built on v1
+  ([Highlighting](#highlighting)).
 - **Non-default editor lint/lowering configuration.** V1 fixes both values to
   unchanged `run --dry-run` production defaults; a shared CLI/workspace
   configuration surface is a separate design.
@@ -425,10 +440,12 @@ Non-Goals (intentionally excluded from v1):
   a null `entry_workflow`.
 - **A syntax-highlighting grammar** (TextMate/tree-sitter). Independent
   deliverable; usually wanted alongside an LSP but architecturally separate.
-  A generated Vim syntax file is designed and not built
-  ([Highlighting](#highlighting)).
+  The generated Vim syntax file of [Highlighting](#highlighting) is built; it
+  is an editor file, not such a grammar.
 - **Editor extension packaging** (VS Code marketplace etc.). v1 documents
-  generic client configuration; packaging is an open question.
+  generic client configuration; packaging is an open question. The Neovim
+  files in `editors/nvim` are plain runtime files put on the editor's path by
+  hand, not a packaged extension ([setup guide](../workflow_lisp_language_server_setup.md#neovim)).
 - **Multi-root workspaces and per-root caches.** V1 accepts exactly one
   canonical workspace root. Root-set changes require restart; multi-root
   ownership, arbitration, and caches need a separate design.
@@ -731,7 +748,8 @@ LSP messages.
   stdlib root identity. Any digest/identity mismatch, unexpected external
   path, or missing/unreadable sentinel atomically invalidates affected entries
   through the reverse rules, schedules eligible recompiles, and returns
-  null/no items for the current request. Previously published diagnostics,
+  null/no items for the current request (completion: the rows of the
+  document's last good compile, [Completion From The Last Good Compile](#completion-from-the-last-good-compile)). Previously published diagnostics,
   even when `accepted_generation`-stamped, are not freshness authority.
 - When URI B's SHA-256/sentinel revision changes, the server atomically
   advances the affected entries'
@@ -904,7 +922,9 @@ tests must not freeze it.
 From each current successful Stage-3 result, the server builds only the span
 lookup and catalog/scope views needed by the following closed matrix. It does
 not reinterpret tokens, parse text, or broaden the compiler's symbol
-categories:
+categories. The one request that reads source text is completion, for the rows
+that fit at the cursor
+([Completion From The Last Good Compile](#completion-from-the-last-good-compile)):
 
 | Request | Supported compiler shape | Result |
 | --- | --- | --- |
@@ -912,8 +932,8 @@ categories:
 | go-to-definition | non-null exact `authored_callee_span` of a direct local or imported workflow `CallExpr` | defining `defworkflow` span |
 | go-to-definition | exact authored head token of one final unexpanded `PromptApplicationExpr` uniquely joined by whole span and canonical identity to original syntax and the prompt catalog | defining `defprompt` span |
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
-| document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
-| completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
+| document symbols | `defmodule`, `defproc`, `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema` and `defprompt` definitions written directly in the requested document (a `defprompt` cross-checked against the module's own prompt catalog, not produced by a macro) | exactly those symbols and authored spans; a prompt's kind is `String` |
+| completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry; visible local/imported prompts (`PromptCatalog` names) and record, union, enum and path types (module definitions and the import scope's type bindings); the names the file's authored parameters and binders bind (`_binder_kinds`), with the `name: Type` lines of the file's typed names | exactly that set, deterministically ordered, after the rows that fit at the cursor ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)) |
 | semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current. The other names: [Highlighting](#highlighting) |
 | go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
 | go-to-definition | a compiler-kept `(type_name, span)` (parameters, results, prompt slots, record and union fields, `record`/`variant`/`:returns` in typed bodies) joined to its identifier, resolved by `linked_module_type_environment` to a type holding exactly one record, union, enum or path definition | that definition's span |
@@ -925,7 +945,8 @@ categories:
 | go-to-definition | a `BindProcBinding.keyword_span` of a `bind-proc` over a `proc-ref`; a keyword of a workflow `CallExpr` binding, joined by its value's span (C4) | the parameter's binding name in the callee's definition |
 | go-to-definition | a `match` arm's variant name, with the union from the row of the subject; the variant name of a `UnionVariantExpr` with a row; the member part of an `EnumMemberExpr` with a row, its enum found through the type environment's own entry under the row type's name (canonical for an imported enum), whose declaring module and name give the `defenum` (C5) | the variant's list in an authored `defunion`; the value in its `defenum` |
 | find-references | the link under the cursor (the innermost), or a definition whose own name is under the cursor: `NavigationIndex.own_names` maps each definition span to its name (an authored symbol's selection, a `defprompt` or module name, a field, slot or variant list's first identifier, an enum value, a binder itself) (slice B) | the definition is read from the requesting document's index; the answer is every link with that definition span in the index of each open document with a current snapshot (each through the same `_current_navigation` gate, one cached index per open document), without duplicates, in path and source order, the definition's name first when `includeDeclaration` is true; an open document without a current snapshot adds nothing; null without a current snapshot of the requesting document. A use in a file that is not open is not listed |
-| any other node, identifier, definition kind, extern, macro head, built-in form keyword, erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
+| hover | the head of a list headed by a public registered form, a keyword whose nearest enclosing list headed by an identifier is a registered form's (or, under a list headed by a name the author chose, the next such form's nested keyword), a compiler-kept written type naming built-in types; read from the original syntax of each module, not inside a `defmacro` or a macro call's arguments, and not at a link's reference or a definition's own name (H4) | the form's or type's text from `form_registry.FORM_TEXT` and `BUILTIN_TYPE_TEXT` ([Hover](#hover)) |
+| any other node, identifier, definition kind, extern, macro head, built-in form keyword (other than its hover), erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
 an authored restriction/absence from the compiler-derived inferred summary,
@@ -1018,11 +1039,15 @@ The LSP neither parses the head nor approximates it with the whole-form span.
   compile-pending,
   dependency-invalidated, language-failed, server-failed, superseded, closed,
   configuration-stale, or unassociated documents return null/no items. A last
-  good snapshot is never served as stale navigation.
+  good snapshot is never served as stale navigation. Completion is the one
+  exception
+  ([Completion From The Last Good Compile](#completion-from-the-last-good-compile));
+  definition, hover, references, document symbols and semantic tokens have
+  none.
 
 ### Hover
 
-**Status: designed 2026-11-29; H1 and H2 built 2026-11-29; H3 (keywords) built with C2 to C5 of the [utility plan](../plans/2026-11-30-lsp-nvim-utility-plan.md)** (owner request "implement hover";
+**Status: designed 2026-11-29; H1 and H2 built 2026-11-29; H3 (keywords) built with C2 to C5 of the [utility plan](../plans/2026-11-30-lsp-nvim-utility-plan.md) and H4 (built-in forms, their keywords and built-in types) as its second round** (owner request "implement hover";
 Neovim's `K` sends `textDocument/hover`). Slices, tasks and measurements are
 in the [plan](../plans/2026-11-29-lsp-hover-plan.md); the
 [capability matrix](../capability_status_matrix.md) says what is served. This
@@ -1053,7 +1078,10 @@ original syntax; the answer's `range` is that token.
 | a `bind-proc` or `call` keyword (`:who`) | the parameter's type lines (those of its binding name, when every use has one type) and its binding line | H3 (C4) |
 | a field after a dot, a `record` keyword, a field's declaration | `Plan.steps: Type` as the `defrecord` writes it, and the field's line | C3 |
 | a variant or enum member and its declaration | `Union.MEMBER` and the member's line | C5 |
-| the meaning of a built-in form or of its operand keywords (`:max`), a slot's kind (`:text`), a macro head, a name inside `List[A B]`, a literal | nothing: the compiler keeps no such fact, and has no documentation table for built-in forms | not built |
+| the head of a built-in form | after the form's type, when it has one: the form's syntax line, one sentence of what it does and one line per keyword it takes, from `FORM_TEXT` in the form registry | H4 |
+| a built-in form's keyword (`:max`), a slot's kind (`:text` inside `:fills`) | the keyword's line and the form it belongs to | H4 |
+| a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type name it holds, from `BUILTIN_TYPE_TEXT` | H4 |
+| a macro head, anything inside a `defmacro` or a macro call's arguments (a library form called as a macro answers on its head only), the module header and directives (`workflow-lisp`, `:language`, `defmodule`, `import`, `export`: no original syntax is kept for them), a name inside `List[A B]`, a literal | nothing | not built |
 
 In H1 the target of a definition link decides the answer: a `defprompt`
 declaration, a procedure or workflow definition, a module, or any other span
@@ -1187,8 +1215,9 @@ and any name the registry does not hold.
 kept with it for the snapshot (the per-snapshot cache that comes with
 hover). The legend is append-only, so the prompt rows keep their numbers:
 types `macro`,
-`parameter`, `function`, `type`, `variable`, `namespace`, then `enumMember`,
-`property`; modifiers `declaration`, `definition`, `prompt`, `effect`,
+`parameter`, `function`, `type`, `variable`, `namespace` (the later slice
+appends `enumMember` and `property`; the server does not announce them);
+modifiers `declaration`, `definition`, `prompt`, `effect`,
 `readonly`. `effect` is custom, like `prompt`; a client that does not know a
 modifier ignores it.
 
@@ -1200,9 +1229,9 @@ modifier ignores it.
 | a written type (signature, field, `->`, `:returns`, constructor, slot) | `type` | the compiler-kept `(type name, span)` of the type links, without their one-definition filter |
 | a parameter and its uses; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder and its uses | `parameter`; `variable`; `declaration`+`definition` at the binder | the binders and scope traversal of the local-name links |
 | a provider or prompt extern name | `variable` with `readonly` | the extern rows hover reads |
-| a module path in `import`; an `:only` name | `namespace`; the type of what it names | the import links and the kind of their target |
+| a module path in `import`; an `:only` name or an `export` name | `namespace`; the type of what it names | the import and export links and the kind of their target |
 | prompts | unchanged | the prompt tokens |
-| later slice: a variant or enum member (declared, in a `match` arm, in `variant`); a record field or prompt slot name where declared; a macro call head and a `defmacro` name; an `export` name | `enumMember`; `property`; `macro`; the type of what it names | the definitions' and arms' spans; each expansion frame's call span; spans the compiler does not keep yet for `export` |
+| later slice (S3, not built): a variant or enum member (declared, in a `match` arm, in `variant`); a record field or prompt slot name where declared; a macro call head and a `defmacro` name | `enumMember`; `property`; `macro` | the definitions' and arms' spans; each expansion frame's call span |
 
 A dotted access (`plan.steps`) is one reader token and gets its root's token.
 `readonly` marks an extern and nothing else: every binding is immutable, so
@@ -1212,8 +1241,8 @@ Placement. A token is sent only for an identifier of the reader's original
 syntax whose exact span a compiler fact carries and whose text is the name
 that fact carries; nothing is found by searching text. An identifier of the
 original syntax is an item of a list the reader read, or a module name, an
-`import` module path or an `:only` name, whose spans the syntax layer keeps on
-the directive; none lies inside a `defmacro` form. Facts are read from
+`import` module path, an `:only` name or an `export` name, whose spans the
+syntax layer keeps on the directive; none lies inside a `defmacro` form. Facts are read from
 authored owners only and from nodes with an empty expansion stack, and a
 record's or union's field types only from a definition whose original form
 is its own `defrecord` or `defunion`. So:
@@ -1230,10 +1259,12 @@ is its own `defrecord` or `defunion`. So:
   at its call site) names no identifier and gives no token.
 
 Sources are read in a fixed order (prompts, declaring names, call heads,
-roles and their uses, types, other binders and uses, externs, imports) and
+roles and their uses, types, other binders and uses, externs, imports and
+exports) and
 the first to name an identifier decides; when one source gives one identifier
 two answers it gets none. A role call is a call head, so it is `function` with
-`effect`, not the plain `function` of a role's other uses. An `:only` name
+`effect`, not the plain `function` of a role's other uses. An `:only` or
+`export` name
 takes only the token type of what it names: a prompt there is `macro` without
 `prompt`, so the prompt rows are those of the prompt view. Rows are lenient like the coverage rows: a fact that does not join is
 skipped and never fails the index.
@@ -1409,7 +1440,11 @@ Invariants that must hold after implementation:
    linter, or validator logic; every language judgment originates from a
    compiler entry-point result (§76.1). Outside the compiler's metadata-only
    exact-byte read trace, the server owns only coordinate conversion,
-   preflight raw-byte hashing, and equality checks.
+   preflight raw-byte hashing, and equality checks. Completion's forward scan
+   of the editor text before the cursor
+   ([Completion From The Last Good Compile](#completion-from-the-last-good-compile))
+   makes no language judgment: it chooses which rows of the index to offer
+   first, and a row offered wrongly is refused by the next compile.
 2. **Compiles are strictly serialized** within the server process as the v1
    scheduling contract. Each receives a fresh MR-4 compiler session and goes
    through the shared read-only build core and its single full Stage-3 entry
@@ -1447,7 +1482,9 @@ Invariants that must hold after implementation:
    Dirty,
    pending, dependency-invalidated, failed, stale, or unsupported requests
    return null/no items; there is no heuristic position patching or
-   nominal-type filtering.
+   nominal-type filtering. Completion is the one request that also answers
+   from a document's last good compile
+   ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)).
 8. **Editor compile policy is fixed.** V1 uses
    `validation_profile=SHARED_CALLABLE` and the unchanged dry-run CLI's
    production-default normalized lint profile and
@@ -1707,7 +1744,8 @@ exactly:
 ```
 
 The admitted `kind` values are `module`, `procedure`, `workflow`, `enum`,
-`path`, `record`, `union` and `schema` (`authored_symbols.py`; the former
+`path`, `record`, `union`, `schema` and `prompt` (a `defprompt` cross-checked
+against the module's own prompt catalog; LSP kind `String`) (`authored_symbols.py`; the former
 `resource` and `transition` kinds went with their removed forms). The
 projection uses only compiler-retained original syntax and compiler-owned
 syntax/definition helpers. It does not read source text, ask the LSP to parse
@@ -1719,7 +1757,9 @@ one matching definition in the successful compiled module:
 - `module` matches the compiled module identity;
 - `procedure` and `workflow` match their separate compiler catalogs; and
 - `enum`, `path`, `record`, `union` and `schema`
-  match their corresponding compiled semantic definition collections.
+  match their corresponding compiled semantic definition collections; and
+- `prompt` matches a declaration of the module's own prompt catalog, not an
+  imported one and not one a macro produced.
 
 A missing, multiply matching, kind-mismatched, name-mismatched, or
 span-ambiguous direct row fails index construction. There is no whole-form,
@@ -1736,7 +1776,7 @@ Each document symbol uses:
 - `range = definition_span`, the complete authored definition form; and
 - `selectionRange = selection_span`, the exact authored name token.
 
-This applies uniformly to all eight admitted kinds. A missing or invalid
+This applies uniformly to all nine admitted kinds. A missing or invalid
 selection span omits no individual best-effort answer: it fails the index
 closed. Symbols are returned in `(definition_span.start.offset,
 source_ordinal)` order. Their protocol presentation is fixed:
@@ -1751,12 +1791,13 @@ source_ordinal)` order. Their protocol presentation is fixed:
 | `record` | `Struct` |
 | `union` | `Enum` |
 | `schema` | `Interface` |
+| `prompt` | `String` |
 
-This table is presentation, not a nominal subtype hierarchy. Go-to-definition
-covers type names and local names since the
-[coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md);
-it still does not cover schemas, resources, transitions, fields, variant
-names, externs, standard operators, or macro heads. Existing exact direct procedure/workflow call-head definition behavior
+This table is presentation, not a nominal subtype hierarchy. What
+go-to-definition covers is the [navigation index](#navigation-index) table
+(type names, local names, fields, variant and enum members among its rows);
+it does not cover schemas, externs, standard operators, or macro heads.
+Existing exact direct procedure/workflow call-head definition behavior
 is unchanged.
 
 ### Namespace-Preserving Completion Rows
@@ -1764,7 +1805,11 @@ is unchanged.
 Completion rows have three distinct internal kinds: `procedure`, `workflow`,
 and `form`. A procedure and workflow with the same visible label are two
 completion items, not one merged callable. A form with the same label is also a
-separate form item.
+separate form item. The rows added since rank after them, in the order
+`prompt`, `record`, `union`, `enum`, `path`, `local`; the completion row of
+the [navigation index](#navigation-index) says where they come from, and
+[Completion From The Last Good Compile](#completion-from-the-last-good-compile)
+specifies the rows that fit at the cursor.
 
 Callable labels come only from:
 
@@ -1824,15 +1869,16 @@ existing internal-failure boundary.
 
 L2 alone owns recovery-safe incomplete completion. L1 does not expose form-head
 completion for failed or dirty documents and does not change definition or
-document-symbol freshness. P1-P5, nominal filtering, arbitrary-expression
-hover, references, rename, signature inference,
-snippets, and callable insertion rewriting remain deferred.
+document-symbol freshness. P1-P5, nominal filtering, rename, signature
+inference, snippets, and callable insertion rewriting remain deferred. Hover
+and references are not part of L1; they are built on it ([Hover](#hover), the
+find-references row of the [navigation index](#navigation-index)).
 
 ### L1 Design Verification And Implementation Surface
 
 Acceptance requires both-direction evidence for:
 
-- all ten directly authored document-symbol kinds, exact full/selection spans,
+- every directly authored document-symbol kind, exact full/selection spans,
   protocol mappings, and cross-kind source order;
 - exclusion of expansion-only/generated definitions, specialized callables,
   generated local procedures, and ambiguous or mismatched projection rows;
@@ -1912,28 +1958,31 @@ contradictory buffer/compile combination selects `empty`. A late result cannot
 change the classification unless the existing single-writer coordinator first
 accepts it into current state.
 
-The `static-incomplete` response contains exactly the process-frozen form
-rows, in lexicographic label order, with `CompletionItemKind.Keyword`,
-`detail="form"`, `sortText=head`, and `isIncomplete=true`. It contains **no
-stale callable**, signature, import binding, generated symbol, source-derived
-target filter, snippet, or prior navigation-index row. The `empty` response
+For a document with no successful compile since it was opened, the
+`static-incomplete` response contains exactly the process-frozen form rows, in
+lexicographic label order, with `CompletionItemKind.Keyword`, `detail="form"`,
+`sortText=head`, and `isIncomplete=true`. For a document with one, it is that
+compile's rows ([Completion From The Last Good Compile](#completion-from-the-last-good-compile)). The `empty` response
 retains the current closed shape `items=()` and `isIncomplete=false`.
 
 ### Authority And Non-Goals
 
 Full completion continues through the existing source/configuration
 currentness checks and successful compiler-derived navigation index. Recovery
-completion is only a frozen compiler-registry view; it does not claim that a
-head is valid at the cursor, in the current target version, or in the
-unfinished buffer. Definition and document-symbol requests keep their existing
-null behavior outside a current successful snapshot.
+completion for a document with no successful compile since it was opened is
+only a frozen compiler-registry view; for a document with one it is that
+compile's rows
+([Completion From The Last Good Compile](#completion-from-the-last-good-compile)).
+Neither claims that a row is valid at the cursor, in the current target
+version, or in the unfinished buffer. Definition and document-symbol requests
+keep their existing null behavior outside a current successful snapshot.
 
 L2 does not add a parser, partial AST, overlay compile, saved-source compile
-trigger, cursor/prefix/type filtering, callable cache, last-good fallback,
-target inference, general compile cache, diagnostic recovery, hover, rename,
+trigger, cursor/prefix/type filtering, target inference, general compile cache, diagnostic recovery, hover, rename,
 formatting, or any P1–P5 prerequisite. It does not change compile scheduling,
 generation acceptance, diagnostic ownership, configuration restart rules, or
-the one-root model.
+the one-root model. The rows that fit at the cursor are not part of L2; they
+are specified with the last good compile.
 
 ### L2 Acceptance Boundary
 
@@ -1942,15 +1991,18 @@ Implementation evidence proves both directions:
 - the frozen tuple is captured only after successful initialization, is used
   by both full and recovery rows, and is unaffected by later registry mutation;
 - dirty-idle, current-pending (including invalidated/superseded),
-  language-error, and server-error open entries return the exact frozen form
-  rows with `isIncomplete=true`;
+  language-error, and server-error open entries with no last good compile
+  return the exact frozen form rows with `isIncomplete=true`;
 - a current successful entry still returns the complete namespace-preserving
   L1 union with `isIncomplete=false`;
 - configuration-stale, unavailable, closed, unassociated, clean-idle,
   malformed, missing/non-current pending, and navigation-index-failed states
   return the exact empty response;
-- recovery rows contain no procedure/workflow labels or signature details,
-  even when an earlier accepted snapshot existed; and
+- recovery rows of a document with no last good compile contain no
+  procedure/workflow labels or signature details. As L2 shipped, this held
+  even when an earlier accepted snapshot existed; the owner's ruling of
+  [Completion From The Last Good Compile](#completion-from-the-last-good-compile)
+  replaced that part, and such a document now gets that snapshot's rows; and
 - one repository-real stdio check demonstrates static recovery followed by a
   successful full completion replacement without changing definition or
   document-symbol freshness.
@@ -1959,6 +2011,57 @@ The direct implementation owners are `orchestrator/lsp/state.py`,
 `orchestrator/lsp/compile_driver.py`, `orchestrator/lsp/navigation.py`, and
 `orchestrator/lsp/server.py`, with focused evidence in the corresponding LSP
 state, driver, navigation, integration, stdio, and end-to-end test modules.
+
+## Completion From The Last Good Compile
+
+**Authority:** the owner's ruling of 2026-11-30, recorded with the question
+and the answer in the
+[utility plan](../plans/2026-11-30-lsp-nvim-utility-plan.md)'s ledger: a
+stale name offered by completion is harmless, because a wrong one gets a
+diagnostic at the next save. It changes completion only.
+
+**Last good compile.** The server keeps, per open document, the newest
+snapshot that was its current successful compile (`_remember_last_good`,
+beside `_token_snapshots` and `_navigation_cache`, after every transition)
+and the index built from it once. It forgets a document when it is no longer
+open, so a reopened document starts with none. The state machine,
+`navigation_snapshot` and the three-way selector are unchanged: where the
+selector gives `static-incomplete` (dirty, current-pending, language or
+server error), completion answers the remembered compile's rows with
+`isIncomplete=true`, and the frozen form rows only without one; the remembered
+compile is the one held when the request arrives, before the request drains
+queued compiles. `empty` stays empty. Definition, hover, references, document
+symbols and semantic tokens are unchanged.
+
+**What fits at the cursor.** Completion is the one request that reads source
+text: the open document's editor text before the cursor, scanned forward once
+with the reader's lexical rules, forgiving where the reader refuses (a string
+ends at its quote or its line, `;` runs to the line's end, an unmatched `)` is
+dropped, `[...]` keeps a type atom whole). Nothing fits inside a string or a
+comment. The index holds, per file, the rows of each context
+(`NavigationIndex.completion_contexts_by_path`):
+
+| Typed before the cursor | Rows | From |
+| --- | --- | --- |
+| `name.` or `name.part` | the fields of the record type a parameter called `name` declares, used or not, and of each record type recorded for a `NameExpr` called `name` in the file's authored owners; after an enum's name, its values | the parameters' written types; `TypedExpr.expression_types`, `RecordTypeRef.field_types`; the enum definitions in scope |
+| an open list headed by a prompt | its slots as keywords | `PromptCatalog` |
+| `(call WORKFLOW …` | the workflow's inputs as keywords | its `WorkflowSignature` |
+| `(bind-proc (proc-ref PROC) …` | the procedure's parameters as keywords | its `ProcedureSignature` |
+| an open list headed by a registered form | the form's keywords | `form_registry.FORM_TEXT` |
+
+Keywords already written in the list are left out, whether bare
+(`:task "t"`) or heading a closed child list (`(:fills …)`,
+`(:language …)`). A procedure or role call
+takes positional arguments (`keyword_argument_invalid`), so it gets no
+keyword rows. These rows come first (their `sortText` starts with a space),
+then the document's rows. `.`, `:` and `(` are trigger characters. A guess
+that does not fit offers a name that the next save refuses, nothing worse.
+
+**Limits.** Local names are per file, not per scope; the upgrade is scope
+ranges from the compiler's traversal. A binder without a written type (a
+`let*`, map, loop or `match` binder) gets its field rows from a typed use of
+the name, so one that the last good compile never uses offers no fields; a
+parameter offers its declared type's fields whether used or not.
 
 ## Accepted L6 Utility Design Amendment
 
@@ -1971,6 +2074,12 @@ after ordered `L6_DESIGN_SPEC_APPROVED` then
 `848cee55b15a14189a54fd497ebbe24b37cba71d`; the exact binding and resolved
 findings are recorded in the
 [L6 design review](../../artifacts/review/workflow-lisp-language-server-l6-design-review.md).
+
+**Current state.** L6a and L6b were never selected; the built
+[Hover](#hover) and the find-references row of the
+[navigation index](#navigation-index) replace them and differ from the text
+below, which is kept as the record of the accepted design and does not
+describe the server. L6c stays accepted and unselected.
 
 Acceptance does not change the implemented L0-L5 status or authorize L6
 implementation: no implementation is selected. The
@@ -2145,6 +2254,12 @@ a new nominal hierarchy or admission constraint. It complies with Principle
 itself; no provider instruction or guidance prose is added.
 
 ### L6b Exact Reverse Reference Query
+
+Replaced by the find-references row of the
+[navigation index](#navigation-index) and not to be built. Find-references as
+built is also anchored at a definition's own name, covers every link of the
+index, not only the four L5 kinds, and gathers the uses from the index of
+every open document with a current compile.
 
 L6b implements `textDocument/references` and advertises the corresponding
 server capability only when that unit is selected and shipped. It consumes
@@ -2403,8 +2518,9 @@ Python regular-expression substitute.
   is the exact reverse of one current L5 occurrence index. Cross-entry
   aggregation and a complete definition-token index need explicit ownership,
   freshness, collision, and deduplication contracts. (The find-references row
-  that replaced L6b is definition-anchored through `own_names` within one
-  entry's index; workspace-wide aggregation stays rejected.)
+  that replaced L6b is definition-anchored through `own_names` and gathers
+  links from the index of every open document with a current snapshot; a
+  search of files that are not open stays rejected.)
 - **Server-side parsing, token search, or name resolution:** rejected by the
   standing pure-consumer contract and frontend specification §76.1.
 - **Tree-sitter or an editor extension for L6c:** rejected as disproportionate
@@ -2514,6 +2630,15 @@ capability-matrix/setup-doc closure. Accepted design or plan status alone is
 not evidence that any L6 capability ships.
 
 ## Verification Strategy
+
+These are the checks of v1 as shipped. Where a bullet says a request returns
+"only" some set (document symbols, completion, the go-to-definition shapes),
+that is v1's set: the rows added on it are those of the
+[navigation index](#navigation-index), [Hover](#hover),
+[Highlighting](#highlighting) and
+[Completion From The Last Good Compile](#completion-from-the-last-good-compile),
+and their evidence is listed per row in the
+[capability matrix](../capability_status_matrix.md).
 
 - **Unit (translation layer):** 1-based→0-based and UTF-16 conversion
   including non-BMP characters and spans at line boundaries; severity and
@@ -2847,7 +2972,9 @@ and `docs/workflow_lisp_language_server_setup.md`. The setup guide owns client
 configuration, optional installation, exact single-root initialization,
 clean-open/save behavior, fixed compile-policy defaults, compiler-read
 raw-byte invalidation, restart-required configuration/root drift,
-imported-bundle support, zero writes, and null-navigation behavior.
+imported-bundle support, zero writes, and null-navigation behavior. It also
+owns the Neovim files in `editors/nvim`: what they set and how they find a
+file's options. This design states none of those rules.
 
 <a id="implementation-record-and-handoff"></a>
 
@@ -2858,7 +2985,8 @@ Historical Stage-8 implementation handoff; current contracts above and the [impl
 1. **Editor client packaging** — whether a thin VS Code extension (bundling
    a grammar and server discovery) lives in this repo, a sibling repo, or
    nowhere (generic client config only). Owner: user decision at
-   implementation time. Blocking: no.
+   implementation time. Blocking: no. Neovim needs no extension: its runtime
+   files are in `editors/nvim` ([setup guide](../workflow_lisp_language_server_setup.md#neovim)).
 
 The following are **not** open questions: compile configuration is the exact
 production-normalized tuple; lint/lowering use the fixed unchanged dry-run

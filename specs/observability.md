@@ -143,7 +143,10 @@ derives solely from the validated `.orc` executable and `state.json`.
   - `report` and the dashboard read evaluated runs only: the checked authority
     (`run.json`, `closed_program.json`, `memo.jsonl`, and the
     `closed_program.<digest>.json` its `rebased` records name) and the view
-    derived from it, without reopening the workflow source. For a run with
+    derived from it, without reopening the workflow source. (The dashboard's
+    Source tab shows one source file as text; that file is no input of the
+    view, and the [readers](cli.md#evaluated-readers) say when it is read.)
+    For a run with
     several programs both list the view's `programs` (markdown `## Programs`,
     the dashboard's Programs section) and each row's `program`. The view reads nothing under
     `effects/`; `report` additionally reads only `attempt-<n>/usage.json` of

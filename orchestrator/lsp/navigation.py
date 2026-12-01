@@ -19,6 +19,7 @@ from orchestrator.workflow_lisp.definitions import EnumDef, PathDef, RecordDef, 
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.effects import render_effect_set
 from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
+from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT, FormKind, get_form_spec
 from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
     CallExpr,
@@ -39,8 +40,10 @@ from orchestrator.workflow_lisp.expressions import (
 )
 from orchestrator.workflow_lisp.result_guidance import ReturnSpec
 from orchestrator.workflow_lisp.loops import LoopControlTypeRef
+from orchestrator.workflow_lisp.macros import collect_macro_catalog
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
+    GeneratedLocalProcedure,
     ProcedureDef,
     ProcedureSignature,
     TypedProcedureDef,
@@ -56,6 +59,7 @@ from orchestrator.workflow_lisp.syntax import (
     SyntaxKeyword,
     SyntaxList,
     WorkflowLispSyntaxModule,
+    syntax_node_datum,
     ensure_syntax_datum,
 )
 from orchestrator.workflow_lisp.type_env import (
@@ -176,6 +180,11 @@ class NavigationIndex:
     its form's too; a binding name: its uses' type). `semantic_tokens_by_path` holds the coloured names
     of each file, prompts included, in source order. `own_names` maps a definition span to the span of
     the name it declares (a binder: itself), for find-references and hover at a definition's own name.
+    `builtin_hovers` maps a built-in form's head, one of its keywords or a built-in type name to its
+    Markdown from the form registry's text, where no link or own name starts. `completion_contexts_by_path`
+    holds, per file, the rows completion offers in one context: `dot NAME` (a binder's record fields, an
+    enum's values), `prompt NAME` (its slot keywords), `call NAME` (a workflow's inputs) and `bind-proc NAME`
+    (a procedure's parameters).
     """
 
     definition_links: tuple[DefinitionLink, ...]
@@ -190,6 +199,10 @@ class NavigationIndex:
     expression_types: tuple[tuple[SourceSpan, tuple[str, ...]], ...] = ()
     semantic_tokens_by_path: tuple[tuple[Path, tuple[SemanticToken, ...]], ...] = ()
     own_names: tuple[tuple[SourceSpan, SourceSpan], ...] = ()
+    builtin_hovers: tuple[tuple[SourceSpan, str], ...] = ()
+    completion_contexts_by_path: tuple[
+        tuple[Path, tuple[tuple[str, tuple[NavigationCompletion, ...]], ...]], ...
+    ] = ()
 
 
 def project_form_completion_rows(
@@ -407,16 +420,7 @@ def build_navigation_index(
             for completion in frozen_form_completions
             if not completion.label.startswith("__")
         )
-        completions_by_path[module_path] = tuple(
-            sorted(
-                completion_rows,
-                key=lambda item: (
-                    item.label,
-                    _COMPLETION_KIND_RANK[item.kind],
-                    item.canonical_target,
-                ),
-            )
-        )
+        completions_by_path[module_path] = _sorted_completions(completion_rows)
 
     normalized_symbols = tuple(
         (
@@ -436,19 +440,23 @@ def build_navigation_index(
             key=lambda item: item[0].as_posix(),
         )
     )
+    syntax = _original_syntax_by_span(compile_result)
+    names, contexts = _document_names(compile_result, syntax, completions_by_path)
     normalized_completions = tuple(
         sorted(
-            completions_by_path.items(),
+            ((path, _sorted_completions((*rows, *names.get(path, ())))) for path, rows in completions_by_path.items()),
             key=lambda item: item[0].as_posix(),
         )
     )
-    syntax = _original_syntax_by_span(compile_result)
     prompt_tokens = _prompt_tokens_by_path(compile_result, syntax)
     for link in _coverage_links(compile_result, prompt_tokens, syntax):
         if _span_key(link.reference_span) not in reference_kinds_by_span:
             _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
     hover_views = _typed_hover_views(
         compile_result, syntax, definition_spans, normalized_completions, tuple(definition_links.values()))
+    normalized_completions = _with_local_names(compile_result, syntax, normalized_completions,
+                                               dict(hover_views["expression_types"]))
+    own_names = _own_names(compile_result, syntax, normalized_symbols)
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -472,7 +480,10 @@ def build_navigation_index(
         semantic_tokens_by_path=_semantic_tokens_by_path(
             compile_result, syntax, prompt_tokens, normalized_symbols,
             tuple(definition_links.values()), hover_views["hover_targets"]),
-        own_names=_own_names(compile_result, syntax, normalized_symbols),
+        own_names=own_names,
+        builtin_hovers=_builtin_hovers(compile_result, syntax, own_names, tuple(definition_links.values())),
+        completion_contexts_by_path=tuple(
+            (path, tuple(sorted(rows.items()))) for path, rows in sorted(contexts.items(), key=lambda item: item[0].as_posix())),
         **hover_views,
     )
 
@@ -699,6 +710,203 @@ def _slot_line(slot: object) -> str:
     return f"{slot.name} :{slot.kind.value}{refinement}"
 
 
+def _builtin_hovers(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+    own_names: tuple[tuple[SourceSpan, SourceSpan], ...],
+    links: tuple[DefinitionLink, ...],
+) -> tuple[tuple[SourceSpan, str], ...]:
+    """The registry text of each built-in head, keyword and type name in the original syntax of the compile.
+
+    A list is a form only where the compiler elaborated one at its span (`_elaborated_spans`): a list whose
+    first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
+    name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
+    called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
+    token that is a definition's own name or a link's reference keeps that answer.
+    """
+
+    elaborated = _elaborated_spans(compile_result)
+    rows: dict[SourceSpan, str] = {}
+    for module_name, source in compile_result.graph.modules_by_name.items():
+        compiled = compile_result.compiled_results_by_name.get(module_name)
+        if compiled is None:
+            continue
+        walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated)
+        for form in source.syntax_module.forms:
+            rows.update(_form_rows(syntax_node_datum(form), (), walk))
+        rows.update(_builtin_type_rows(compiled, source.path, syntax))
+    taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
+    return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
+
+
+@dataclass(frozen=True, slots=True)
+class _FormWalk:
+    """What the walk of one module's original syntax needs: its macros (name to the library form each one
+    is, if any) and the spans where the compiler elaborated a form."""
+
+    macros: Mapping[str, str | None]
+    elaborated: frozenset[SourceSpan]
+
+
+def _elaborated_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
+    """The spans of every typed expression node, definition, prompt and `let-proc` local the compile holds, and
+    the callee name of each direct call written by the author."""
+
+    spans: set[SourceSpan] = set()
+    for compiled in compile_result.compiled_results_by_name.values():
+        for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
+            local = getattr(owner.definition, "generated_local_procedure", None)  # workflows have none
+            spans.update((owner.definition.span, *((local.origin_span,) if isinstance(local, GeneratedLocalProcedure) else ())))
+            spans.update(node.span for node in walk_expr(owner.typed_body.expr))
+        spans.update(definition.span for definition in (*compiled.module.definitions, *compiled.module.schemas))
+        spans.update(call.authored_callee_span for call in compiled.authored_direct_calls)
+        catalog = compiled.prompt_catalog
+        spans.update(prompt.declaration.span for prompt in (
+            catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ()))
+    return frozenset(spans)
+
+
+def _macro_forms(compile_result: LinkedStage3CompileResult, source: object, compiled: object) -> dict[str, str | None]:
+    """The macros a module can call, each with the library form it is (`review-revise-loop` under any
+    spelling its import allows), or None for the module's own and other macros."""
+
+    forms: dict[str, str | None] = dict.fromkeys(collect_macro_catalog(source.syntax_module).definitions_by_name)
+    if compiled.module.module_name is None:
+        return forms
+    scope = build_import_scope(compiled.module, export_surfaces_by_name=compile_result.graph.export_surfaces_by_name)
+    for name, binding in scope.macro_bindings.items():
+        spec = get_form_spec(binding.member_name)
+        library = spec is not None and spec.kind is FormKind.STDLIB_EXTENSION and (
+            spec.owner_module == f"stdlib_modules/{binding.module_name}.orc")
+        forms.setdefault(name, binding.member_name if library else None)
+    return forms
+
+
+# Keywords of a form whose value is a keyword-headed list of the author's names (a child run's inputs,
+# environment variables): the keywords in that list are no form's.
+_AUTHOR_KEYWORD_LISTS = {"run-ref": frozenset({":inputs", ":env"})}
+
+
+def _form_rows(
+    datum: object,
+    chain: tuple[tuple[SyntaxList, str | None], ...],
+    walk: _FormWalk,
+    names: bool = False,
+) -> Iterator[tuple[SourceSpan, str]]:
+    """The head and keyword rows of one original list and the lists inside it.
+
+    `chain` holds the enclosing lists, innermost first, each with the form it is (None: no form); `names`
+    marks a list of the author's keywords.
+    """
+
+    if type(datum) is not SyntaxList:
+        return
+    head = _identifier_at(datum, 0)
+    name = None if head is None else head.resolved_name
+    if name in walk.macros or name == "defmacro":  # a template or a macro's arguments: not the forms they become
+        form = "defmacro" if name == "defmacro" else walk.macros[name]
+        if form is not None:
+            yield head.span, _form_markdown(form, FORM_TEXT[form])
+        return
+    form = name if name in FORM_TEXT and _is_form(datum, name, chain, walk.elaborated) else None
+    if form is not None:
+        yield head.span, _form_markdown(form, FORM_TEXT[form])
+    yield from _item_rows(datum, ((datum, form), *chain), walk, names)
+
+
+def _item_rows(
+    datum: SyntaxList,
+    chain: tuple[tuple[SyntaxList, str | None], ...],
+    walk: _FormWalk,
+    names: bool,
+) -> Iterator[tuple[SourceSpan, str]]:
+    """The keyword rows of one list's items and the rows of the lists among them."""
+
+    author_lists = _AUTHOR_KEYWORD_LISTS.get(next((found for _, found in chain if found), None), frozenset())
+    previous = None
+    for item in datum.items:
+        owner = _keyword_owner(item.value, chain) if type(item) is SyntaxKeyword and not names else None
+        if owner is not None:
+            yield item.span, f"**keyword** {_code_span(item.value)} · {_code_span(owner[0])}\n\n{owner[1]}"
+        yield from _form_rows(item, chain, walk, type(previous) is SyntaxKeyword and previous.value in author_lists)
+        previous = item
+
+
+def _is_form(
+    datum: SyntaxList,
+    name: str,
+    chain: tuple[tuple[SyntaxList, str | None], ...],
+    elaborated: frozenset[SourceSpan],
+) -> bool:
+    """Whether a list headed by a registered name is that form: the compiler elaborated one at its span, or
+    it is a top-level form. Four forms leave no node at their own span: `fn` is the body of the `loop/recur`
+    around it; `cond` becomes an `if` at its first clause's span; a `let-proc` is joined through its locals,
+    whose own spans the compiler keeps; a `proc-ref` argument of a call that specialization erased is joined
+    through that call's callee name. A `defun` body is inlined at each call with the call's span, so the
+    forms in it join nothing and answer nothing."""
+
+    if datum.span in elaborated or not chain:
+        return True
+    if name == "fn":
+        return chain[0][1] == "loop/recur"
+    if name == "cond":
+        return len(datum.items) > 1 and datum.items[1].span in elaborated
+    if name == "proc-ref":
+        callee = _identifier_at(chain[0][0], 0)
+        return callee is not None and callee.span in elaborated
+    bindings = datum.items[1] if name == "let-proc" and len(datum.items) > 1 else None
+    return type(bindings) is SyntaxList and any(item.span in elaborated for item in bindings.items)
+
+
+def _keyword_owner(keyword: str, chain: tuple[tuple[SyntaxList, str | None], ...]) -> tuple[str, str] | None:
+    """The built-in form a keyword belongs to, and its line.
+
+    The nearest enclosing list headed by an identifier decides: a form, through its keywords; a list headed
+    by a name the author chose (a prompt slot, a parameter), the next such list's form, through its nested
+    keywords.
+    """
+
+    named = [form for item, form in chain if _identifier_at(item, 0) is not None]
+    if named and named[0] is not None:
+        line = FORM_TEXT[named[0]].keywords.get(keyword)
+        return None if line is None else (named[0], line)
+    if len(named) > 1 and named[1] is not None:
+        line = FORM_TEXT[named[1]].nested_keywords.get(keyword)
+        return None if line is None else (named[1], line)
+    return None
+
+
+def _form_markdown(name: str, text: object) -> str:
+    """`**form** name`, the syntax line as `lisp`, the summary, then one line per keyword."""
+
+    parts = [f"**form** {_code_span(name)}", _fence("lisp", text.syntax), text.summary]
+    keywords = (*text.keywords.items(), *text.nested_keywords.items())
+    if keywords:
+        parts.append("\n".join(f"- {_code_span(keyword)} — {line}" for keyword, line in keywords))
+    return "\n\n".join(parts)
+
+
+_TYPE_NAME_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _builtin_type_rows(
+    compiled: object,
+    path: Path,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[tuple[SourceSpan, str]]:
+    """Each written type of a module that names built-in types: one line per built-in name, in written order."""
+
+    for type_name, span, type_params in _written_types(compiled):
+        identifier = _type_identifier(syntax, span, type_name)
+        if identifier is None or Path(span.start.path).resolve(strict=False) != path.resolve(strict=False):
+            continue
+        names = dict.fromkeys(part for part in _TYPE_NAME_PART.findall(type_name)
+                              if part in BUILTIN_TYPE_TEXT and part not in type_params)
+        if names:
+            yield identifier.span, "\n\n".join(
+                f"**type** {_code_span(BUILTIN_TYPE_TEXT[name][0])} — {BUILTIN_TYPE_TEXT[name][1]}" for name in names)
+
+
 def hover_at_lsp_position(
     index: NavigationIndex,
     *,
@@ -719,17 +927,24 @@ def hover_at_lsp_position(
         return None
     types = dict(index.expression_types)
     subject = _link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
+    builtin = next(((text, span) for span, text in index.builtin_hovers if at(span)), None)
     if subject is None:
-        return None
+        return builtin
     target, call, token, definition, typed = subject
     type_block = _fence("text", "\n".join(types[typed])) if typed in types else None
     if target is None:
-        return type_block, token
+        return _below_types(type_block, token, builtin), token
     source = accepted_text_by_path.get(Path(definition.start.path).resolve(strict=False))
     if not isinstance(source, str):
         return None
     body = _render_hover(target, definition, call, source.replace("\r\n", "\n").replace("\r", "\n"), roots)
     return body if type_block is None else f"{type_block}\n\n{body}", token
+
+
+def _below_types(type_block: str, token: SourceSpan, builtin: tuple[str, SourceSpan] | None) -> str:
+    """A token with only type lines; a form's head keeps them, and the form's registry text follows."""
+
+    return type_block if builtin is None or builtin[1] != token else f"{type_block}\n\n{builtin[0]}"
 
 
 # target (None: the token has only types), call line, token, definition, span whose type lines lead
@@ -2021,10 +2236,259 @@ def completion_for_document(
     *,
     source_path: str | Path,
 ) -> tuple[NavigationCompletion, ...]:
-    """Return the exact visibility-plus-registry completion set."""
+    """The document's completion rows: visible procedures, workflows, prompts, types, local names and form heads."""
 
     path = Path(source_path).resolve(strict=False)
     return dict(index.completions_by_path).get(path, ())
+
+
+def _sorted_completions(rows: Iterable[NavigationCompletion]) -> tuple[NavigationCompletion, ...]:
+    return tuple(sorted(rows, key=lambda item: (item.label, _COMPLETION_KIND_RANK[item.kind], item.canonical_target)))
+
+
+def _document_names(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+    completions: Mapping[Path, tuple[NavigationCompletion, ...]],
+) -> tuple[dict[Path, list[NavigationCompletion]], dict[Path, dict[str, tuple[NavigationCompletion, ...]]]]:
+    """Each file's visible prompts and types, and its completion contexts (`NavigationIndex`)."""
+
+    names: dict[Path, list[NavigationCompletion]] = {}
+    contexts: dict[Path, dict[str, tuple[NavigationCompletion, ...]]] = {}
+    for module_name, compiled in compile_result.compiled_results_by_name.items():
+        path = _module_path(compile_result, module_name=module_name, fallback_span=compiled.module.span)
+        rows, context = names.setdefault(path, []), contexts.setdefault(path, {})
+        for row, key, context_rows in (*_prompt_rows(compiled.prompt_catalog),
+                                       *_type_rows(compile_result, compiled)):
+            rows.append(row)
+            context.update({key: context_rows} if context_rows else {})
+        context.update(_field_contexts(compiled, syntax))
+        context.update(_argument_contexts(compiled, completions.get(path, ())))
+    return names, contexts
+
+
+def _prompt_rows(catalog: object) -> Iterator[tuple[NavigationCompletion, str, tuple[NavigationCompletion, ...]]]:
+    """Each prompt name the module can write, with its slots and result; its slots as keywords."""
+
+    for label, prompt in catalog.definitions_by_name.items() if isinstance(catalog, PromptCatalog) else ():
+        if "::" in label:  # the canonical name, never written
+            continue
+        slots = prompt.declaration.slots
+        detail = f"prompt ({', '.join(_slot_line(slot) for slot in slots)}) -> {prompt.declaration.return_type_name}"
+        yield (NavigationCompletion(label, "prompt", prompt.qualified_name, detail), f"prompt {label}",
+               tuple(NavigationCompletion(f":{slot.name}", "argument", label, _slot_line(slot)) for slot in slots))
+
+
+def _type_rows(
+    compile_result: LinkedStage3CompileResult,
+    compiled: object,
+) -> Iterator[tuple[NavigationCompletion, str, tuple[NavigationCompletion, ...]]]:
+    """Each record, union, enum and path name the module can write (its own, imported); an enum's values."""
+
+    named = [(definition.name, definition) for definition in compiled.module.definitions]
+    if compiled.module.module_name is not None:
+        scope = build_import_scope(compiled.module, export_surfaces_by_name=compile_result.graph.export_surfaces_by_name)
+        for label, binding in {**scope.type_bindings, **scope.unqualified_type_bindings}.items():
+            source = compile_result.compiled_results_by_name.get(binding.module_name)
+            named.extend((label, definition) for definition in (() if source is None else source.module.definitions)
+                         if definition.name == binding.member_name)
+    for label, definition in named:
+        kind = _TYPE_DEFINITION_KINDS.get(type(definition))
+        values = definition.values if kind == "enum" else ()
+        if kind is not None:
+            yield (NavigationCompletion(label, kind, definition.name, kind), f"dot {label}",
+                   tuple(NavigationCompletion(value.name, "member", label, f"{label}.{value.name}") for value in values))
+
+
+def _field_contexts(compiled: object, syntax: Mapping[SourceSpan, object]) -> dict[str, tuple[NavigationCompletion, ...]]:
+    """`dot NAME`: the fields of each record type the typechecker recorded for a name written in the module, or
+    a parameter declares (used or not). A binder whose type is only inferred offers fields only once it is used."""
+
+    fields: dict[str, dict[tuple[str, str], NavigationCompletion]] = {}
+    for owner in _authored_owners(compiled):
+        used = ((node.name, type_ref) for node, type_ref, _ in owner.typed_body.expression_types
+                if type(node) is NameExpr and node.span in syntax)
+        for binder, type_ref in (*owner.signature.params, *used):
+            if type(type_ref) is not RecordTypeRef:
+                continue
+            record = type_ref.name.rsplit("::", 1)[-1]
+            for name, field_type in type_ref.field_types.items():
+                detail = f"{record}.{name}: {render_type_ref(field_type)}"
+                fields.setdefault(binder, {})[(name, detail)] = NavigationCompletion(name, "field", record, detail)
+    return {f"dot {name}": tuple(rows.values()) for name, rows in fields.items()}
+
+
+def _argument_contexts(
+    compiled: object,
+    rows: tuple[NavigationCompletion, ...],
+) -> dict[str, tuple[NavigationCompletion, ...]]:
+    """`call NAME`: a workflow's inputs; `bind-proc NAME`: a procedure's parameters; as keywords."""
+
+    contexts = {}
+    for row in rows:
+        catalog = {"workflow": compiled.workflow_catalog, "procedure": compiled.procedure_catalog}.get(row.kind)
+        signature = None if catalog is None else catalog.signatures_by_name.get(row.canonical_target)
+        if signature is not None:
+            contexts[f"{'call' if row.kind == 'workflow' else 'bind-proc'} {row.label}"] = tuple(
+                NavigationCompletion(f":{name}", "argument", row.label, f"{name}: {render_type_ref(type_ref)}")
+                for name, type_ref in signature.params)
+    return contexts
+
+
+def _with_local_names(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+    completions: tuple[tuple[Path, tuple[NavigationCompletion, ...]], ...],
+    types: Mapping[SourceSpan, tuple[str, ...]],
+) -> tuple[tuple[Path, tuple[NavigationCompletion, ...]], ...]:
+    """Each file's rows with the names its parameters and binders bind, once each, with the `name: Type` lines
+    the file's typed names give that name.
+
+    ponytail: locals are offered per file, not per scope: every binder of the file wherever the cursor is.
+    Upgrade: scope ranges from the compiler's traversal (`expression_traversal.map_expr`, as `_local_name_links`).
+    """
+
+    owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
+                   for owner in _authored_owners(compiled))
+    typed: dict[tuple[Path, str], set[str]] = {}
+    for span, rows in types.items():
+        for row in rows:
+            typed.setdefault((Path(span.start.path).resolve(strict=False), row.split(": ", 1)[0]), set()).add(row)
+    names = {(Path(span.start.path).resolve(strict=False), syntax[span].resolved_name)
+             for span in _binder_kinds(owners, syntax)}
+    by_path = dict(completions)
+    for path, name in names:
+        if path in by_path:
+            detail = "; ".join(sorted(typed.get((path, name), ()))) or "local"
+            by_path[path] = (*by_path[path], NavigationCompletion(name, "local", name, detail))
+    return tuple((path, _sorted_completions(rows)) for path, rows in by_path.items())
+
+
+_ATOM_DELIMITERS = frozenset('();"')
+
+
+def completion_context_rows(
+    index: NavigationIndex,
+    *,
+    source_path: str | Path,
+    text: str,
+    line: int,
+    character: int,
+) -> tuple[NavigationCompletion, ...]:
+    """The rows that fit at the cursor, read from the buffer's text before it (the one place text is read).
+
+    After `name.` (or `name.partial`): `dot name`. Inside an open list: its head's keywords (a prompt's slots,
+    `call` and `bind-proc` targets' parameters, a built-in form's), less those already written in the list.
+    Nothing inside a string or a comment.
+    """
+
+    scanned = _open_lists(_text_before(text, line, character))
+    if scanned is None:
+        return ()
+    lists, typing = scanned
+    contexts = dict(dict(index.completion_contexts_by_path).get(Path(source_path).resolve(strict=False), ()))
+    if "." in typing:
+        return contexts.get(f"dot {typing.rsplit('.', 1)[0]}", ())
+    if len(lists) < 2:
+        return ()
+    items = lists[-1]
+    # written: a bare keyword, or one heading a closed child list (`(:language …)`, `(:fills …)`)
+    written = {item[0] if type(item) is tuple and item else item for item in items}
+    written = {item for item in written if type(item) is str and item.startswith(":")}
+    return tuple(row for row in _list_keywords(items, contexts) if row.label not in written)
+
+
+def _list_keywords(
+    items: list[object],
+    contexts: Mapping[str, tuple[NavigationCompletion, ...]],
+) -> tuple[NavigationCompletion, ...]:
+    """The keywords an open list's head takes."""
+
+    head = items[0] if items and type(items[0]) is str else None
+    target = items[1] if len(items) > 1 else None
+    if head == "call" and type(target) is str:
+        return contexts.get(f"call {target}", ())
+    if head == "bind-proc" and type(target) is tuple and len(target) > 1 and target[0] == "proc-ref":
+        return contexts.get(f"bind-proc {target[1]}", ())
+    if head in FORM_TEXT:
+        return tuple(NavigationCompletion(keyword, "option", head, line)
+                     for keyword, line in FORM_TEXT[head].keywords.items())
+    return contexts.get(f"prompt {head}", ())
+
+
+def _text_before(text: str, line: int, character: int) -> str:
+    """The text before an LSP position (0-based line, UTF-16 character)."""
+
+    lines = text.split("\n")
+    if line >= len(lines):
+        return text
+    before = lines[line].encode("utf-16-le")[: 2 * character].decode("utf-16-le", errors="ignore")
+    return "\n".join((*lines[:line], before))
+
+
+def _open_lists(text: str) -> tuple[list[list[object]], str] | None:
+    """The items of each list still open at the end of `text`, the top level first, and the atom being typed.
+
+    The reader's lexical rules (`reader.py`), forgiving where it refuses: a string ends at its closing quote or
+    its line's end, `;` runs to the end of the line, an unmatched `)` is dropped. A closed list is kept as a
+    tuple of its items, a string as `"`. None when `text` ends inside a string or a comment.
+    """
+
+    lists: list[list[object]] = [[]]
+    index, typing = 0, ""
+    while index < len(text):
+        char, typing = text[index], ""
+        if char in '";':
+            end = _string_end(text, index) if char == '"' else text.find("\n", index)
+            if end < 0:
+                return None
+            lists[-1].extend('"' if char == '"' else ())
+            index = end
+        elif char in "()" or char.isspace():
+            _open_or_close(lists, char)
+            index += 1
+        else:
+            end = _atom_end(text, index)
+            typing = text[index:end]
+            lists[-1].append(typing)
+            index = end
+    if typing:
+        lists[-1].pop()
+    return lists, typing
+
+
+def _string_end(text: str, index: int) -> int:
+    """The index after the string starting at `index`, or its line's end (an escape never takes the newline);
+    -1 when `text` ends inside it."""
+
+    index += 1
+    while index < len(text):
+        if text[index] in '"\n':
+            return index + (text[index] == '"')
+        index += 2 if text[index] == "\\" and text[index + 1:index + 2] != "\n" else 1
+    return -1
+
+
+def _atom_end(text: str, index: int) -> int:
+    """The end of the atom at `index`; inside `[...]` (a type such as `Map[String, V]`) spaces do not end it,
+    a newline does whatever the depth (an unclosed `[`)."""
+
+    depth = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\n" or depth == 0 and (char.isspace() or char in _ATOM_DELIMITERS):
+            break
+        depth = max(0, depth + (char == "[") - (char == "]"))
+        index += 1
+    return index
+
+
+def _open_or_close(lists: list[list[object]], char: str) -> None:
+    if char == "(":
+        lists.append([])
+    elif char == ")" and len(lists) > 1:
+        closed = lists.pop()
+        lists[-1].append(tuple(closed))
 
 
 def lsp_position_in_source_span(
@@ -2526,6 +2990,12 @@ _COMPLETION_KIND_RANK = {
     "procedure": 0,
     "workflow": 1,
     "form": 2,
+    "prompt": 3,
+    "record": 4,
+    "union": 5,
+    "enum": 6,
+    "path": 7,
+    "local": 8,
 }
 
 _REFERENCE_KINDS = frozenset(
