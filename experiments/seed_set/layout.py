@@ -5,8 +5,9 @@ directory, the task list, the judge-calibration criterion (the freeze's `criteri
 state directory holding the spend ledger (`~/.local/state/seed-set-2` for the command line; tests pass their own).
 
 The second study (`docs/plans/2026-11-30-seed-set-study-2-plan.md`) runs `STUDY_TRANCHES`: the arm-separation probe
-(`ARM_PROBE`, one Haiku and one Sonnet direct run on each of the draw's probe tasks, `drawn`), the smoke and the
-calibration. The first study's redraw and Luna smoke keep their code and planned runs here, but no cap admits them.
+(`ARM_PROBE`, one Haiku and one Sonnet direct run on each of the draw's probe tasks, `drawn`), the smoke (on the
+check-withheld package of the row the draw names `smoke`) and the calibration. The first study's redraw and Luna
+smoke keep their code and planned runs here, but no cap admits them.
 What follows is the first study's account of the tranches it ran.
 
 Tranches: the smoke runs on the manifest's `set: "smoke"` task (coordinator ruling 1, 2026-11-12: the leaking
@@ -122,16 +123,17 @@ def drawn(study, roles=("probe",)):
 
 
 def tranche_tasks(study, tranche):
-    """The tasks a tranche may run, in order: the smoke task for either smoke, the draw's probe tasks for the arm
-    probe (`drawn`), every ladder package for the first study's probe, the seed task list's survivors for the seed
-    evaluation ([] before `seed-tasks`), the chosen tasks for the calibration."""
+    """The tasks a tranche may run, in order: the smoke task for either smoke (the check-withheld package of the row
+    the draw names `smoke`), the draw's probe tasks for the arm probe (`drawn`), every ladder package for the first
+    study's probe, the seed task list's survivors for the seed evaluation ([] before `seed-tasks`), the chosen tasks
+    for the calibration."""
     if tranche == SEED_EVALUATION:
         return (seed_task_list(study) or {}).get("tasks", [])
     if tranche == ARM_PROBE:
         return drawn(study)
     rows = task_rows(study)
     if tranche in SMOKES:
-        return [row["id"] for row in rows if row.get("set") == "smoke"]
+        return [row["withheld_id"] for row in rows if row.get("draw") == "smoke"]
     if tranche == "redraw":
         return [package["id"] for package in ladder.packages(rows)]
     return [task["id"] for task in chosen(study)]

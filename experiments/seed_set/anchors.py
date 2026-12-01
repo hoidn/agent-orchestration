@@ -8,9 +8,9 @@ seeded base, the anchor patches) and summarize's scorer (`summarize.hidden_accep
 in its own process behind `host.guarded` (fresh no-provider stubs, an empty home), as `host.summarize` runs it,
 `WIDTH` tasks at a time (the study's four). No model is called.
 
-  python -m experiments.seed_set.anchors --work W [ID ...]   # default: every ladder and smoke package not yet
-                                                             # recorded at its current hash and scoring path
-                                                             # (resumable)
+  python -m experiments.seed_set.anchors --work W [ID ...]   # default: every package of the draw and the smoke
+                                                             # not yet recorded at its current hash and scoring
+                                                             # path (resumable)
 
 writes `anchor_stability.json` beside `tasks.jsonl`: per package its sha256, `stable`, the failing test ids per
 repetition, the repetition counts, the load average seen and `scoring_path` (`scoring_path_hash()`: the kit's and the
@@ -38,7 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from experiments.compare import repos
-from experiments.seed_set import build_tasks as b, host, ladder
+from experiments.seed_set import build_tasks as b, host
 
 REPS, WIDTH = 3, 4
 FILE = "anchor_stability.json"
@@ -112,10 +112,9 @@ def unstable_tests(entry):
 
 
 def packages(rows):
-    """Every package the study can draw, probe or smoke on: the ladder's (both forms) and the smoke's."""
-    found = [p["id"] for p in ladder.packages(rows)]
-    found += [pid for row in rows if row.get("set") == "smoke" for pid in (row["id"], row.get("withheld_id")) if pid]
-    return list(dict.fromkeys(found))
+    """Every package the study can draw, probe or smoke on: the check-withheld package of each row the second
+    study's draw names (`draw`: probe, calibration or smoke; its plan, Task 10). None before the draw."""
+    return [row["withheld_id"] for row in rows if row.get("draw")]
 
 
 def run(work, ids=None, out=b.HERE, width=WIDTH, root=b.ROOT):

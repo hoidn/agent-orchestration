@@ -30,7 +30,8 @@ with tier, form and both forms' sha256; `verify` rechecks them); `ladder_screeni
 considered, its tier and reason, and wall times). `rebuild --tier T` evaluates one tier again and replaces only
 its packages, rows and screening records (a T2 rebuild moves the smoke to the new T2's first task that is not a
 probe task, ruling 1). `rehide` rewrites the check-withheld packages of the usable T3 and T4 rows and of the smoke
-with one hidden node per test function (the second study's plan, Task 6), recorded in `hidden_sets.jsonl`.
+with one hidden node per test function (the second study's plan, Task 6), recorded in `hidden_sets.jsonl`. `draw`
+writes the second study's draw (its Task 10: a `draw` role on each drawn row and on the smoke's) into `tasks.jsonl`.
 Depends on `build_tasks`, `forms`, `anchors` and git.
 """
 
@@ -555,6 +556,42 @@ def reject_unstable(rows, stability, tasks_dir):
     return rows
 
 
+DRAW, PROBE_DRAW = 20, 16  # the second study's calibration tasks and, the first of them by rank, its probe tasks
+
+
+def draw(rows, kept):
+    """`rows` (tasks.jsonl) with the second study's draw in their `draw` field (its plan, Task 10; by tier and rank
+    only, never by an outcome): the pool is every T3 and T4 row not rejected whose check-withheld package is in `kept`
+    (the fitness audit's kept packages; D1); the calibration's 20 are every T4 of the pool, then its T3 rows in rank
+    order until 20 (D3), in rank order (D2); the first 16 of them are `probe` (probe and calibration, D4), the rest
+    `calibration`; the smoke row is `smoke`. Refused with fewer than 20 in the pool (the plan's Task 11)."""
+    pool = draw_pool(rows, kept)
+    t4 = [r["id"] for r in pool if r["tier"] == "T4"]
+    t3 = [r["id"] for r in pool if r["tier"] == "T3"]
+    chosen = [r["id"] for r in pool if r["id"] in t4 + t3[:max(0, DRAW - len(t4))]]
+    if len(chosen) != DRAW:
+        raise SystemExit(f"the draw needs {DRAW} tasks, the pool gives {len(chosen)}: mine more (plan Task 11) or stop")
+    roles = dict.fromkeys(chosen[:PROBE_DRAW], "probe") | dict.fromkeys(chosen[PROBE_DRAW:], "calibration")
+    roles |= {r["id"]: "smoke" for r in rows if r.get("set") == "smoke"}
+    return [drawn_row(row, roles.get(row["id"])) for row in rows]
+
+
+def drawn_row(row, role):
+    """`row` without an earlier draw, with `role` as its draw when it has one."""
+    return {k: v for k, v in row.items() if k != "draw"} | ({"draw": role} if role else {})
+
+
+def draw_pool(rows, kept):
+    """D1 in rank order: the T3 and T4 rows not rejected whose check-withheld package is in `kept`."""
+    usable = [r for r in rows if r.get("tier") in REHIDE_TIERS and not r.get("rejected")]
+    return sorted((r for r in usable if r.get("withheld_id") in kept), key=lambda r: r["rank"])
+
+
+def kept_packages(out=b.HERE):
+    """The check-withheld packages the fitness audit keeps (`FITNESS`, `kept`)."""
+    return {row["id"] for row in map(json.loads, (out / FITNESS).read_text().splitlines()) if row["kept"]}
+
+
 def verify(out=b.HERE):
     """Exit non-zero unless every listed package (both forms) hashes as recorded and none is unlisted."""
     lines = [json.loads(line) for line in (out / "tasks.jsonl").read_text().splitlines()]
@@ -589,6 +626,7 @@ if __name__ == "__main__":
     hide.add_argument("--work", type=Path, required=True)
     hide.add_argument("--workers", type=int, default=4)
     sub.add_parser("verify")
+    sub.add_parser("draw", help="write the second study's draw into tasks.jsonl (its plan, Task 10), then verify")
     sub.add_parser("reject-unstable", help="reject the rows anchor_stability.json shows unstable, then verify")
     args = parser.parse_args()
     if args.cmd == "verify":
@@ -597,6 +635,11 @@ if __name__ == "__main__":
         manifest = b.HERE / "tasks.jsonl"
         lines = reject_unstable([json.loads(line) for line in manifest.read_text().splitlines()],
                                 json.loads((b.HERE / anchors.FILE).read_text()), b.HERE / "tasks")
+        manifest.write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
+        verify()
+    elif args.cmd == "draw":
+        manifest = b.HERE / "tasks.jsonl"
+        lines = draw([json.loads(line) for line in manifest.read_text().splitlines()], kept_packages())
         manifest.write_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in lines))
         verify()
     elif args.cmd == "rehide":

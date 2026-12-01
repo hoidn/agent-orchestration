@@ -90,7 +90,8 @@ def write_task(root, task, base, fix, task_repo, row):
     for relative, text in files.items():
         (package / relative).parent.mkdir(parents=True, exist_ok=True)
         (package / relative).write_text(text)
-    tier = {"tier": "T3", "form": "in_tree", "probe": True, "withheld_id": None} if listed == "drawn" else {}
+    tier = ({"tier": "T3", "form": "in_tree", "probe": True, "withheld_id": None} if listed == "drawn"
+            else {"withheld_id": task, "draw": "smoke"})  # the smoke runs the package the draw names (study 2)
     return {"id": task, "set": listed, "commit": fix, "base_commit": base, **tier}, {
         "marker": f"Make {name} correct.", "patch": upstream, "visible": argv, "fix": {H: haiku, S: 1}}
 

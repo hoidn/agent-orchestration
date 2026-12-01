@@ -42,7 +42,7 @@ def rows(probe=2, calibration=1):
         out.append({"id": f"t{k}", "withheld_id": f"t{k}-withheld", "set": "drawn", "commit": f"{k}" * 40,
                     "tier": "T3", "form": "in_tree", "rank": f"{k:02d}", **({"draw": draw} if draw else {})})
     return out + [{"id": "s", "withheld_id": "s-withheld", "set": "smoke", "commit": "e" * 40, "tier": "T2",
-                   "form": "in_tree", "rank": "ff"}]
+                   "form": "in_tree", "rank": "ff", "draw": "smoke"}]
 
 
 @pytest.fixture
@@ -175,6 +175,15 @@ def test_a_probe_task_starts_once_every_earlier_task_settled(recorded):
 
 def test_the_probe_runs_its_sixteen_tasks_in_rank_order_from_the_draw(s2):
     assert layout.tranche_tasks(s2, PROBE) == ["t0-withheld", "t1-withheld"]
+
+
+def test_the_smoke_runs_the_check_withheld_package_of_the_row_the_draw_names_smoke(s2):
+    assert layout.tranche_tasks(s2, "smoke") == ["s-withheld"]
+
+
+def test_the_anchors_cover_the_packages_of_the_draw_and_the_smoke():
+    from experiments.seed_set import anchors
+    assert anchors.packages(rows()) == ["t0-withheld", "t1-withheld", "t2-withheld", "s-withheld"]
 
 
 # --- order -------------------------------------------------------------------------------------------------
