@@ -70,6 +70,32 @@ if slug.endswith("-ask"):
 private = pathlib.Path(data, slug, "prepared", "private")
 private.mkdir(parents=True)
 (private / "answers.csv").write_text("id\n1\n")
+if slug.endswith("-named"):  # the account name in the prepared data: in a file's content, in another case, and in a name
+    public = pathlib.Path(data, slug, "prepared", "public")
+    public.mkdir(parents=True)
+    (public / "train.csv").write_text("id,owner\n1," + cred["username"].upper() + "\n")
+    (public / ("by-" + cred["username"] + ".txt")).write_text("x\n")
+if slug.endswith("-unreadable"):
+    (private / "answers.csv").chmod(0)
+'''
+
+# Stand-ins for grep and find, first on PATH: each records its arguments and environment, then runs the real one.
+RECORDER = r'''
+import json, os, pathlib, sys
+with open(pathlib.Path(__file__).parent / "children.jsonl", "a") as out:
+    out.write(json.dumps({"argv": sys.argv, "env": dict(os.environ)}) + "\n")
+os.execv("/usr/bin/" + pathlib.Path(sys.argv[0]).name, sys.argv)
+'''
+
+# A stand-in for rm that does what a race would: the log is removed, and a readable file is put back in its place.
+RACING_RM = r'''
+import os, sys
+path = sys.argv[-1]
+if os.path.lexists(path):
+    os.unlink(path)
+with open(path, "w"):
+    pass
+os.chmod(path, 0o644)
 '''
 
 STAND_IN_DF = r'''
@@ -411,3 +437,129 @@ def test_on_a_terminal_the_pane_shows_only_the_fixed_lines(box):
 def test_on_a_terminal_the_tool_can_neither_read_nor_open_it(box):
     _run_on_a_terminal(box, "patent-ask")
     assert [(r["stdin_tty"], r["dev_tty"]) for r in box.reports()] == [(False, False)]
+
+
+# --- the account-name search (family plan M10, ruling R-j) -----------------------------------------------------
+
+FOUND = "account name found in {} files"
+REDACTED = "[account name]"
+
+
+def _shows_the_name(box: Box, *texts: str) -> bool:
+    return any(box.username.lower() in t.lower() for t in texts)
+
+
+def test_a_competition_whose_prepared_data_holds_the_account_name_is_dropped_with_a_count_and_its_paths(box):
+    done = box.run("leaf-named")
+    want = [f"leaf-named: {FOUND.format(2)}", f"  prepared/public/by-{REDACTED}.txt", "  prepared/public/train.csv"]
+    assert (done.returncode, sorted(done.stdout.splitlines())) == (1, sorted(want))
+
+
+def test_a_competition_with_the_name_is_not_reported_done(box):
+    done = box.run("leaf-named", "mlsp-2013-birds")
+    assert [l for l in done.stdout.splitlines() if l.endswith(DONE)] == [f"mlsp-2013-birds: {DONE}"]
+
+
+def test_the_account_name_found_in_the_data_is_shown_on_no_line_and_written_to_no_file_outside_the_token_dir(box):
+    done = box.run("leaf-named")
+    planted = box.home / "mle-cache" / "prepared" / "leaf-named" / "prepared" / "public"
+    written = [p for p in box.leaks_outside_token_dir() if planted not in Path(p).parents]
+    assert (done.returncode, _shows_the_name(box, done.stdout, done.stderr), written) == (1, False, [])
+
+
+def test_on_a_terminal_the_name_found_in_the_data_is_not_shown(box):
+    code, shown = _run_on_a_terminal(box, "leaf-named")
+    assert (code, FOUND.format(2) in shown.decode(), _shows_the_name(box, shown.decode())) == (1, True, False)
+
+
+def test_the_search_gives_the_name_to_no_child_s_arguments_or_environment(box):
+    for tool in ("grep", "find"):
+        box._tool(box.bin / tool, RECORDER)
+    box.run("leaf-named")
+    children = [json.loads(l) for l in (box.bin / "children.jsonl").read_text().splitlines()]
+    seen = [c for c in children if _shows_the_name(box, json.dumps(c))]
+    assert (sorted({Path(c["argv"][0]).name for c in children}), seen) == (["find", "grep"], [])
+
+
+def test_an_unreadable_file_in_the_prepared_data_fails_the_search_and_drops_the_competition(box):
+    done = box.run("leaf-unreadable")
+    assert (done.returncode, done.stdout.splitlines(), done.stderr) == (
+        1, ["leaf-unreadable: account name search failed"], "")
+
+
+def _contexts(box: Box) -> tuple[Path, Path]:
+    clean, named = box.root / "contexts" / "agent-context", box.root / "contexts" / "verifier-context"
+    (clean / "data").mkdir(parents=True)
+    (clean / "data" / "train.csv").write_text("id,y\n1,2\n")
+    (named / "data").mkdir(parents=True)
+    (named / "data" / "notes.txt").write_text("by " + box.username.title() + "\n")
+    return clean, named
+
+
+def test_search_reports_each_build_context_with_a_count_and_its_paths(box):
+    clean, named = _contexts(box)
+    done = box.run("--search", str(clean), str(named))
+    want = [f"{clean}: no account name", f"{named}: {FOUND.format(1)}", "  data/notes.txt"]
+    assert (done.returncode, done.stdout.splitlines(), done.stderr) == (1, want, "")
+
+
+def test_search_exits_zero_when_no_context_holds_the_name(box):
+    clean, _ = _contexts(box)
+    done = box.run("--search", str(clean))
+    assert done.returncode == 0
+
+
+def test_search_starts_no_download(box):
+    clean, named = _contexts(box)
+    done = box.run("--search", str(clean), str(named))
+    assert (done.returncode, box.calls()) == (1, [])
+
+
+def test_search_redacts_the_name_in_a_directory_it_was_given(box):
+    ctx = box.root / f"ctx-{box.username}"
+    ctx.mkdir()
+    (ctx / "a.txt").write_text(box.username)
+    done = box.run("--search", str(ctx))
+    want = [f"{box.root}/ctx-{REDACTED}: {FOUND.format(1)}", "  a.txt"]
+    assert done.stdout.splitlines() == want
+
+
+@pytest.mark.parametrize("given", ["relative-ctx", "/nonexistent-ctx-dir", ""])
+def test_search_refuses_what_is_not_an_absolute_directory(box, given):
+    done = box.run("--search", given)
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+def test_search_refuses_when_no_directory_is_named(box):
+    done = box.run("--search")
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+@pytest.mark.parametrize("content", ['{"key": "abc"}', '{"username": "", "key": "abc"}',
+                                     '{"username": "a b", "key": "abc"}', "not json"])
+def test_refuses_a_token_file_without_an_account_name_of_the_expected_form(box, content):
+    (box.token_dir / "kaggle.json").write_text(content)
+    done = box.run("leaf-classification")
+    assert (done.returncode, done.stdout, box.calls()) == (2, "", [])
+
+
+# --- Task 10a's three deferred guards, added with the search ---------------------------------------------------
+
+def test_refuses_before_anything_starts_when_a_directory_stands_at_a_log_path(box):
+    (box.token_dir / "fetch-birds-fail.log").mkdir()
+    done = box.run("leaf-classification", "birds-fail")
+    assert (done.returncode, done.stdout, box.calls()) == (2, "", [])
+
+
+def test_refuses_a_token_file_with_another_hard_link(box):
+    os.link(box.token_dir / "kaggle.json", box.root / "second-name.json")
+    done = box.run("leaf-classification")
+    assert (done.returncode, box.calls()) == (2, [])
+
+
+def test_a_log_put_back_after_its_removal_is_not_written_and_the_tool_is_not_started(box):
+    box._tool(box.bin / "rm", RACING_RM)
+    done = box.run("birds-fail")
+    log = box.token_dir / "fetch-birds-fail.log"
+    assert (done.stdout.splitlines(), done.stderr, box.calls(), log.read_text()) == (
+        [f"birds-fail: {FAILED}"], "", [], "")
