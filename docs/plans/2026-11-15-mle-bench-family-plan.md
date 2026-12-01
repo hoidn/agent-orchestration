@@ -1131,9 +1131,9 @@ deletion, are the owner's.
 
 - *Before Task 10:* free about 8 GB on `/home` for `qualify.sh`'s 60 GiB (item 5); the account and
   the credential (item 1); the three CPU competitions' rules accepted and read (items 2 and 3); the
-  key's salted fingerprint for the token scan, by item 1's command (M10); the owner's ruling on how
-  the account name is searched for (M10), on which Task 10 waits; the download (item 4); after the
-  three are prepared, the token directory deleted and the key expired (M10).
+  key's salted fingerprint for the token scan, by item 1's command (M10); the download (item 4); after
+  the three are prepared, the token directory deleted and the key expired (M10). How the account name
+  is searched for is ruled (R-j) and needs nothing of the owner.
 - *Before Task 11 and Task 12:* the weights decision (item 6); `/home` and `/` freed to item 5's GPU
   column; the ten GPU competitions' rules accepted and read, and a fresh key placed and later
   deleted and expired as for Task 10.
@@ -1356,7 +1356,8 @@ check.
 
 **Task 10: the three CPU-only competitions** (impl_code; 8 h; report §13 gives 2 to 3 for the first
 installation and preparation and 1 to 2 for each further competition).
-*Files:* fill `tranches/screen-cpu/tasks.json`; change `qualify.sh`'s `withhold()` as below.
+*Files:* fill `tranches/screen-cpu/tasks.json`; change `qualify.sh`'s `withhold()` and add
+`fetch.sh`'s account-name search (ruling R-j), as below.
 *Opening checks:* `/home` has the 60 GiB `qualify.sh` requires (owner action 5); and the
 benchmark's interpreter resolves and runs: `readlink -f ~/lh-cache/mle/venv/bin/python` gives a
 file whose SHA-256 is `e0c9226aee7c2b81b97b40c256c2569814b21017973b9b7f3911f22e047f5b17`, and
@@ -1384,7 +1385,11 @@ The Kaggle key is covered instead by the reviewed `token_scan.py scan` with the 
 (M10) over the prepared data, each build context and each agent image's export, run inside
 `withhold()` before the export is removed; a match drops the competition. `qualify.sh`'s `withhold()`
 passes no `--withheld` and runs no token scan today; Task 10's implementer changes it, under review.
-How the account name is searched for is ruled before Task 10 starts (M10). After the three are
+The account name is searched for by `fetch.sh` itself (M10, ruling R-j): over the prepared data and
+each build context, case-insensitively, before the token directory is deleted, reporting only a count
+and paths; a match drops the competition. That change to `fetch.sh` is built test-first with Task 10
+and independently reviewed before the first real download; it is the change for another reason
+under which Task 10a's three deferred guards are added. After the three are
 prepared, the token directory is deleted and the key expired (M10). Then the six runs and the four
 controls of M2 per competition; a dry run of the contamination terms over those jobs, after which the terms are
 frozen. `textnorm-ru` is prepared last of the three: its preparation loads about ten million rows

@@ -86,7 +86,12 @@ Every Claude launch also mounts `sandbox.CLAUDE_SETTINGS` read-only from memory 
 `sandbox.CLAUDE_ENV`: no claude.ai connectors, synced skills or plugins, no MCP server but managed ones, no MCP,
 Artifact, agent or wake-up tool, no auto memory, scheduled tasks or background Bash. A session's writes to its
 home cannot change them for a later call. `sandbox.CLAUDE_TOOLS` is the tool list a clean session's init event
-shows; callers such as the seed-set kit treat any other tool as an incident.
+shows; callers such as the seed-set kit treat any other tool as an incident. Two opt-ins of
+`sandbox.prepare_unit`, off by default so a unit without them is declared as before, change this: `deny_web=True`
+denies `WebFetch` and `WebSearch` in the unit's managed settings and leaves them off its allowlist
+(`sandbox.WEB_TOOLS`; the seed-set study 2's candidates and judges), and `network=False` runs it under bwrap's
+`--unshare-net` (only that study's guarded real-CLI check of the allowlist, since a working session must reach the
+vendor's API).
 No-Claude preparation excludes Claude credentials and executables; tightening a
 generic unit later also hides its private Claude projection. Tightening is allowed
 only while the unit is idle, with no active or concurrent launches; the caller
