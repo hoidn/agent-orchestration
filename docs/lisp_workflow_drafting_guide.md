@@ -257,7 +257,10 @@ What stays outside the file, and limits to know:
 - The provider binding. `providers.json` beside the source maps each
   `providers.<name>` to a provider template
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
-  without a flag ([CLI](../specs/cli.md)).
+  without a flag ([CLI](../specs/cli.md)). A call bound to
+  `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
+  two-turn call) can be messaged while it runs when the run is started with
+  `--chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
   source: write a paragraph break as `\n`.
 - A prompt fill is a name or a field (`round`, `r.dir`), not an expression.
