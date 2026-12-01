@@ -1,6 +1,6 @@
 # `let-proc` Captures In Expanded Pure Procedures: Design
 
-**Status: design note, 2026-12-01, not built; revised the same day after its independent review.** Written against
+**Status: design note, 2026-12-01, not built; revised twice the same day after independent reviews.** Written against
 `main` at `8cb57dc24`, revised against `6bda32d19` (the same compiler code, release `0.4.0`). It settles the open
 rows the specialization-key batch left (the
 [backlog plan's ledger](2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger), rows of 2026-12-01):
@@ -18,6 +18,17 @@ procedures of one name in two modules were expanded one inside the other (its Pr
 where 12 is wanted); and the first reader changed a read that works today (`w03`'s digest moved). Part A is
 redesigned (below); Parts B, C and D keep their mechanism and take the review's smaller corrections.
 
+**Second revision.** The review of the redesign (`fb30b270c`) found that its owner, a definition's own name, never
+matched for a procedure with a `ProcRef` parameter: the procedure is expanded as its specialization (owner
+`%proc-ref-call.m.outer.…`) while the bound values it reads come from rows made in the base procedure's typecheck
+(owner `m::outer`), so the map missed and four programs refused on `main` crashed on the tip (`S1`, `S2`, `ap3`,
+`R5`), breaking the design's own gate; and that the reader's visibility test ignored the owner. The owner is now
+the base definition's name, the visibility test compares owners, a parameter pushed twice is refused where it is
+read (`ap3`), and a value the map cannot reach stays refused as on `main`: a local's capture that is itself a
+reference (`w02`) and a value with no binder (`w02d`). The coordinator's rulings on the review, (b) "a value
+readable neither today nor through the map is refused" and (c) "a push that finds its key already live is
+refused", are built in these narrower forms; their literal forms were measured and break the gate (Part A).
+
 ## Decision in brief
 
 1. The rows have **four causes, not one**. Only `-pure-parameter` and `E8` need the renamed parameter's binder;
@@ -25,38 +36,47 @@ redesigned (below); Parts B, C and D keep their mechanism and take the review's 
    treating a value read from its binder as code; the role-model row is the preparation key refusing an
    unresolved `if`.
 2. **Option (b), re-key during expansion, made concrete**: while a pure procedure's body is rewritten, the
-   expansion maps each parameter's binder, **keyed by the definition that owns it and its identity**, to its fresh
-   name, and reads through the map **only a bound argument that cannot be read today**. The owner is a new field
-   of the binder identity that is not compared, hashed or keyed. The `E8` refusal is kept only for calls the
-   expansion keeps (not expanded); for calls it expands it is deleted.
+   expansion maps each parameter's binder, **keyed by the base definition that owns it and its identity**, to its
+   fresh name, and reads through the map **only a bound argument that cannot be read today** (its binder, owner
+   included, not visible). The owner is a new field of the binder identity that is not compared, hashed or keyed.
+   The `E8` refusal stays for calls the expansion keeps, for a parameter pushed twice (two specializations of one
+   base nested) and for a value the map cannot reach (a local's capture that is itself a reference, a value with
+   no binder); for every other call the expansion expands it is deleted.
 3. **Plus a frozen key**: each `bind-proc` binding keeps the specialization key it was typechecked with, so a
    cloned or renamed copy names the same specialization row. Option (c) is rejected (below).
 4. **Plus two local fixes**: the hoister leaves a binder-read binding alone and hoists effects of a `bind-proc`
    value beside the binding, not inside it; the preparation key abstracts an unresolved expression as opaque.
 5. **Digest answer: none moves.** Measured on an experimental build of all four parts: every probe program that
-   builds on `main` (58, including the review's baseline, `w03` and `z02`) keeps its value and digest, the
-   invariant files are byte-identical, and only refused or crashing source is admitted (versioning rule 2: a
-   change-list entry, no target, no correction owed).
+   builds on `main` (62, including the review's baseline, `w03`, `z02` and a self-application) keeps its value and
+   digest, none refused on `main` crashes, the invariant files are byte-identical, and only refused or crashing
+   source is admitted (versioning rule 2: a change-list entry, no target, no correction owed).
 
 ## What was run and what is inferred
 
 Run, stand-ins only, nothing spent, on an export of `main` (the base) and on this worktree carrying the
 experimental change uncommitted (the tip; saved as a patch, see the coordinator's report):
 
-- 124 probe programs, built and run on both sides with value, command log or launched models, and digest: the
-  appendix rows, the review's Programs 1 and 2, `w03`, `z02`, every program of the review's baseline table (40 of
-  its 44 rows reproduce the review's `main` digest exactly; `b36`, `b37`, `b38` and `y02` are respellings of its
-  rows, same shape, other text), 27 programs with two procedures of one name in two modules (`c1`–`c14`, five
-  with a `lib::other` control, and five `program-*`, named in the appendix where they become rows), and 9
-  provider programs;
+- 151 probe programs, built and run on both sides with value, command log or launched models, and digest: the
+  appendix rows, the reviews' Programs 1 and 2, `w03`, `z02`, `S1`, `S2`, `ap3`, `R5` and `w02`, every program of
+  the first review's baseline table (40 of its 44 rows reproduce that review's `main` digest exactly; `b36`,
+  `b37`, `b38` and `y02` are respellings of its rows, same shape, other text), 30 programs with two procedures of
+  one name in two modules (`c1`–`c14`, three with an effectful caller of a pure `lib::outer`, six with a
+  `lib::other` control, and five `program-*`, named in the appendix where they become rows), 24 programs with a
+  `ProcRef` parameter, self-application, or a local capturing or passing on a parameter (`v1`–`v9`, `w02*`), and
+  9 provider programs (the second review's own programs are not on disk: `S1` is its text, `S2` and `R5` are spelled
+  from its description, `ap3`, `w02` and the `v` rows are this note's programs of the shapes it names; the
+  reviewer's `V1`–`V4` are not reproduced one for one);
 - the backlog module, the let-proc capture, staged-authoring, D22 and TD21 differentials, and nine related modules
   (`staged_authoring`, `let_proc_bindings`, `bound_capture_identity`, `bound_capture_integrity`,
   `generic_references`, `prompt_values`, `evaluated_prompt_values`, `command_captures`, `evaluated_call_captures`):
   5,918 tests, 5,883 passed; the 35 failures are pins of the fixed behavior (listed under
   [Digest consequences](#digest-consequences));
 - every staged `d5` case built and run on both sides;
-- four Part A mutants (map not read, owner dropped from the key, reader not narrowed, refusal not kept) against
-  their rows;
+- nine Part A mutants against their rows (map not read; owner dropped from the key; owner the specialized name;
+  reader not narrowed; visibility test owner-blind, on the full table; kept-call refusal not made; second push not
+  marked; the two refusals of a value the map cannot reach not made, together and the second alone), and the
+  literal forms of rulings (b) and (c) (a general refusal in the reader, on the full table; a refusal at the
+  push);
 - Part C alone (an export of `main` with only `conditionals.py` changed) on the backlog module and the four
   differentials, with the hoister's non-closed `bind-proc` path instrumented; Part B alone and Part D alone on the
   probes;
@@ -105,6 +125,19 @@ has no `binding_identities`.
   `(bind-proc (proc-ref add) :n k)` to `lib::outer ((f …) (k Int))`, which maps `f` in a `list/map-effect` body)
   **runs wrong on `main`**, `[20]` where `[12]` is wanted. That is a separate existing defect; this design keeps
   it as it is and records it (below).
+- **The owner of a binder is the base definition** (second review, finding 1). A procedure with a `ProcRef`
+  parameter is expanded as its specialization, whose own typecheck makes its root binders, but the bound values
+  its body reads come from specialization rows made in the base procedure's typecheck. Only the base name is
+  common to both: keyed by the specialization's own name, `S1` (`(defproc outer ((g ProcRef[Int -> Int]) (k
+  Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) (g 0)))`, `(outer (proc-ref increment) 2)`) misses the map
+  and crashes in `CommandScopeContext.bind` where `main` refuses it.
+- **A local's parameter spelled like the procedure's** is, in the local's own typecheck, a root binder with the
+  procedure's path and name, so it is equal, as an identity, to the procedure's parameter (second review, finding
+  2). The local then does not capture the procedure's parameter under a reference's bound value but the reference
+  itself (traced: `w02q`, spelled otherwise, captures `m`; `w02` captures `r`); a reference read through such a
+  binder row crashes (`v1`, `v4`, `v7`: `CommandScopeContext.bind`, on `main` and tip, a `KNOWN` class below).
+  Passed to a consumer the expansion expands (`w02`) it is refused on `main` by the `E8` refusal, which walks into
+  the captured reference.
 
 ### Cause 2: the key of a computed bound value moves under the copy (T9.5)
 
@@ -171,7 +204,16 @@ called by name in a procedure **with an effect**, or in a local with one, runs (
 `t95-effect-local-literal` 6); the `let*` spelling over the parameter (`(let* ((kk (+ k 1))) …)`) passed on runs
 4 (the specification says it is refused).
 
-Not causes of these rows, found on the way and recorded, not fixed (open question 6):
+Not causes of these rows, found on the way and recorded, not fixed (open question 6 and the
+[follow-on](#follow-on-owners-in-the-closed-build-c13)):
+
+- **A local's parameter spelled like the procedure's** (second review, finding 2), above: `v1` (the local calls
+  a reference over the procedure's parameter by name), `v4` (the same in a workflow), `v7` (the local passes it
+  to `apply1` in its body) crash in `CommandScopeContext.bind` on `main` and tip. One `KNOWN` class.
+- **An argument-position `bind-proc` over a local's own parameter** passed to a call the expansion expands
+  (`w02d`, `v8`, `v8-q`): the local's parameter, typechecked in the enclosing body, is not a root binder, so the
+  stamp gives it no origin and the map cannot reach it. Refused on `main` and kept refused (ruling (b)); its
+  `let*` spelling (`v9`) has a binder and is admitted (11).
 
 - **The effectful-literal class** (review finding 3): a procedure with an effect, called with a literal, whose
   body calls a reference over its parameter by name crashes (`ValueError` `closed/names.py:Renamer.ref`, "unbound
@@ -193,9 +235,9 @@ Not causes of these rows, found on the way and recorded, not fixed (open questio
 
 **(b), made concrete, plus the frozen key.** The expansion already knows, at the moment it renames, which binder
 each parameter was; it is the only pass that can say which fresh name that binder became, and the only time the
-answer is valid is while that body is rewritten. Recording it there, keyed by the definition that owns the binder,
-and reading through it the bound values that cannot be read any other way, closes cause 1 for every consumer the
-expansion expands, in one small reader.
+answer is valid is while that body is rewritten. Recording it there, keyed by the base definition that owns the
+binder, and reading through it the bound values that cannot be read any other way, closes cause 1 for every
+consumer the expansion expands, in one small reader.
 
 **What the first version did and this one does not.** It also gave each fresh formal binder the parameter's
 identity, so the closed build could read a reference passed to a call the expansion keeps; and it read every
@@ -222,40 +264,51 @@ capture. The design stamps parameter binders only.
 
 ### Part A: the expansion maps renamed parameter binders by owner (`functions.py`, typecheck)
 
-- **The owner of a binder.** `typecheck_proofs.BindingIdentity` gains `owner: str | None`, declared
-  `field(default=None, compare=False, hash=False, repr=False, metadata={"json_omit_always": True,
-  "semantic_identity_omit": True})`. `typecheck_expression` takes `binding_owner` and sets it on the root binders
-  it makes (the one place root binders are made, `typecheck_dispatch.py:184`); `typecheck_procedure_definitions`
-  passes `procedure_def.name` and `typecheck_generated_procedure` passes `definition.name` (a procedure's own
-  name: `m::outer`, a specialization's `%proc-ref-call.lib.outer.…`, a local's `%proc-ref.%let_proc.…`). Every
-  carrier of a binder (`source_binding_identity`, `capture_origin`, `binding_environment`) holds the same object,
-  so every bound value carries its owner with no new field on the value. Because the field is not compared,
-  hashed or formatted, **no lookup, table or key changes**: `bound_value_key` writes
-  `binder:{path}:{kind}:{name}:{ordinal}` as before, and two identities equal today stay equal. Only the map below
-  reads it. (This places the review's suggested field on the identity the bound value carries rather than on each
-  bound value; see open question 7.)
+- **The owner of a binder: the base definition's name.** `typecheck_proofs.BindingIdentity` gains `owner: str |
+  None`, declared `field(default=None, compare=False, hash=False, repr=False, metadata={"json_omit_always": True,
+  "semantic_identity_omit": True})`: it is excluded from equality, hashing and printing, and from the JSON and
+  semantic-identity forms. `typecheck_expression` takes `binding_owner` and sets it on the root binders it makes;
+  root binders are made in one place (`typecheck_dispatch.py:184`), and no path copies or rebuilds an identity
+  (the second review checked): every carrier of a binder (`source_binding_identity`, `capture_origin`,
+  `binding_environment`) holds the same object, so every bound value carries its owner with no new field on the
+  value. `typecheck_procedure_definitions` passes `specialization.base_name` when the procedure is a
+  specialization and `procedure_def.name` otherwise; `typecheck_generated_procedure` passes `definition.name`.
+  So `m::outer` and every specialization of it (`%proc-ref-call.m.outer.…`) own their parameters as `m::outer`,
+  a local and its specializations (`%proc-ref.%let_proc.f.g.…`) as the local's base `%let-proc.f.g.…`, and
+  `lib::outer` as `lib::outer`. The base name is required, not a choice: a procedure with a `ProcRef` parameter is
+  expanded as its specialization, whose typecheck makes the binders the writer pushes, while the bound values its
+  body reads come from rows made in the base procedure's typecheck; only the base name is common to both (keyed by
+  the specialized name, `S1`, `S2` and `R5` miss the map and crash). Because the field is not compared, hashed or
+  formatted, **no lookup, table or key changes**: `bound_value_key` writes `binder:{path}:{kind}:{name}:{ordinal}`
+  as before, and two identities equal today stay equal. Only the map and the reader's visibility test read it.
 - **Data and owner of the map.** `_ExpansionNameAllocator.renamed_binders: dict[tuple[str | None,
-  BindingIdentity], str]`, keyed by `(identity.owner, identity)` (`_binder_key`). One allocator per normalization.
+  BindingIdentity], str]`, keyed by `(identity.owner, identity)` (`_binder_key`), a value a fresh name or a marker
+  for a second push. One allocator per normalization.
 - **Writer.** The `ProcedureCallExpr` branch of `rewrite`, after `_ordered_call_bindings(role="procedure")`:
   for each call formal, `_binder_key(procedure.typed_body.binding_environment[param]) →
   call_bindings.formal_names[param]` (a parameter with no binder is skipped). The entries are added before the
   expanded body is rewritten and the previous map is restored after it (`try`/`finally`). The call's own static
-  values are read before the push, in the caller's map: a bound value is evaluated where it is written.
-- **Reader, narrowed.** One helper, `_read_renamed_argument(argument, allocator, visible_bindings) ->
-  BoundProcArg`, applied to each of `selected_binding.bound_args` before they feed `static_value_bindings` and
-  `bound_capture_sources`. It returns the argument unchanged (the same object) whenever the value can be read
-  today, and only otherwise reads the map:
-  - an argument with a binder: unchanged when the value is not a bare name, when the name is a renamed formal
-    (`allocator.formal_names`) or when the binder is visible under the name (`visible_bindings[name] == binder`);
-    else, when `_binder_key(binder)` is in the map, the value reads the fresh name;
-  - an argument without a binder (a computed value): each free name with a `capture_origin` that
-    `_reads_its_binder` rejects reads the fresh name of its binder when the binder's key is in the map.
-  `w03` is the case the narrowing exists for: its argument is already a renamed formal, and reading it through the
-  map moved its digest. The value read through the map is a fresh formal name, so `_static_capture_row` and the
-  rest treat it as a renamed formal today (no binder row, read by name; nothing binds a fresh name again).
+  values are read before the push, in the caller's map: a bound value is evaluated where it is written. A key
+  already live when it is pushed (two specializations of one base nested, as in self-application) is entered as
+  the second-push marker, not as a fresh name (below).
+- **Reader, narrowed and owner-aware.** One helper, `_read_renamed_argument(argument, allocator,
+  visible_bindings) -> BoundProcArg`, applied to each of `selected_binding.bound_args` before they feed
+  `static_value_bindings` and `bound_capture_sources`. For the binder of the value (an argument with a binder and
+  a bare name), or of each free name with a `capture_origin` (a computed value), in this order:
+  1. the name is a renamed formal (`allocator.formal_names`), or its binder, **owner included**, is visible under
+     the name (`visible_bindings[name]` equal to the binder and of the same owner): unchanged;
+  2. the binder's key is in the map: the value reads the fresh name; if the entry is the second-push marker, the
+     argument is refused (`proc_ref_binding_parameter_unsupported`, ruling (c));
+  3. otherwise: unchanged, today's read (the closed build looks the binder up by identity, owner-blind, as on
+     `main`; `c13` keeps its value).
+  An unchanged argument is the same object. `w03` is the case the narrowing exists for: its argument is already a
+  renamed formal, and reading it through the map moved its digest. The value read through the map is a fresh
+  formal name, so `_static_capture_row` and the rest treat it as a renamed formal today (no binder row, read by
+  name; nothing binds a fresh name again).
 - **Why not the other readers.** `consume_capture` needs no map read: the static values it sees are the same
-  arguments, already read (instrumented with a reader there too: 40 map reads in the backlog module and the four
-  differentials and 24 in the probes, all at the argument reader, none at `consume_capture`).
+  arguments, already read (instrumented with a reader there too, on the previous revision: 40 map reads in the
+  backlog module and the four differentials and 24 in the probes, all at the argument reader, none at
+  `consume_capture`).
   `specialization.value_bindings` is never read without an argument: a `%proc-ref` specialization's
   `value_bindings` are the bound values of the reference it was made for (`procedure_specialization.py:451`), and
   the call that reaches it selects that reference, whose `bound_args` replace every entry (instrumented: no static
@@ -266,22 +319,53 @@ capture. The design stamps parameter binders only.
   that call. A callee the expansion keeps is lowered on its own, and there it reads a passed value through any
   visible binder of equal identity; with two procedures of one name that is the callee's own parameter (the `c13`
   defect: `c11`, refused today, runs to `[20]` where `[12]` is wanted once this refusal goes). So those shapes
-  stay refused as on `main`, same code and message; the shapes the expansion expands are admitted. The code
-  `proc_ref_binding_parameter_unsupported` keeps its raise site.
+  stay refused as on `main`, same code and message. The code `proc_ref_binding_parameter_unsupported` keeps its
+  raise site.
+- **Refusal, kept for a value the map cannot reach (ruling (b)).** At `select_materialized_procedure`, where
+  `main` refuses every selected reference over a renamed formal, the same function keeps refusing, same code and
+  message, two kinds of bound argument whose value the expansion cannot read through the map:
+  - a local's capture that is itself a reference (a `ProcRef` argument named in the local's `capture_names`):
+    the local captures the reference, not the parameter under it, so the map has no binder to follow (`w02`; with
+    the refusal undone it crashes in `CommandScopeContext.bind`);
+  - an argument with no binder and no `capture_origin` on any name (`_unmappable`): an argument-position value
+    over a name that is not a root binder, such as a local's own parameter typechecked in the enclosing body
+    (`w02d`, `v8`, `v8-q`; with the refusal undone they are refused `name_unknown`, an unknown name that is
+    known).
+  Every other selected reference is admitted, and its values are read by the reader above. The ruling's general
+  form, refusing in the reader any root-binder value that is neither readable today nor in the map, was measured
+  and is not the mechanism: the expansion also normalizes definitions on their own (a specialization, a kept
+  callee) where a parameter of another definition is unreadable and nothing lowers the result, and the general
+  refusal fires there. On the table of 145 it refused 43 programs the tip builds right, 11 of them building on
+  `main` (`b06`, `b15`, `b24`, `y09`, `y11`, `c13-control-other`, `c14-control-other`, `pp-loop`, `pp-role`,
+  `pp-workflow`, `E8-effect-consumer-input`). The kept form applies `main`'s own test to a subset of the
+  arguments `main` tests at the same call, so it should refuse nothing `main` builds (reasoned; measured: none of
+  the 62 that build on `main` is refused).
+- **A parameter read while two specializations of its base are live (ruling (c)).** With base-name owners, two
+  specializations of one base nested in one chain (self-application) push the same key. The writer enters the
+  second push as a marker, and the reader refuses an argument whose key holds the marker (same code). The ruling's
+  literal form, refusing at the push, was measured and is not the mechanism: it refuses every self-application,
+  including the ones that read no parameter through the map and build on `main` (`apply1-self` 6, `-bound` 8),
+  and `E8-self-apply` (3). At the read, only `ap3` is refused. Without the marker the inner push overwrites the
+  outer entry and `ap3` runs to 6, right here; with both activations live the map cannot tell whose parameter a
+  read means, so the ruling's refusal stands.
 - **Argument-position `bind-proc`.** `typecheck_proc_ref_argument` stamps `capture_origin` on each free name of a
   bound value whose binder is a root binder (a parameter of the enclosing procedure or workflow), using the
   `binding_env` the dispatcher passes in. Values stay untyped there (`T9.2` is not touched); the key is frozen
   before the stamp (Part B), so it does not change. `z02` (an argument-position `bind-proc` over a workflow input,
   consumer expanded, callee with an effect) is reached by the stamp and keeps its digest (`6505d823669c`, 3,
   `add`); it is a pinned control.
-- **Invariant relied on.** `(owner, identity)` names one live fresh name: no definition is active twice in one
-  expansion chain (`active_callees`, by the definition's own name; cycles are refused), and the owner is the name
-  of the definition whose typecheck made the binder, the same object the writer reads. Two specializations of one
-  procedure live at once (self-application) have two names, so two owners; `E8-self-apply` runs right with the
-  owner in the key and without it. An identity with no
-  owner (a typecheck that makes root binders without one) keys as `(None, identity)`, today's collision, never a
-  wrong owner.
-- **Deleted.** The refusal's call in `select_materialized_procedure`. Nothing else: no closed-build change.
+- **Invariant relied on.** `(owner, identity)` names at most one live fresh name, or the marker: a definition is
+  active at most once in one chain (`active_callees`, by the definition's own name; cycles are refused), and
+  only specializations of one base share an owner, which the marker covers. The owner is the base name of the
+  definition whose typecheck made the binder, the same object the writer reads. An identity with no owner (a
+  typecheck that makes root binders without one) keys as `(None, identity)`, today's collision, which the marker
+  then refuses rather than reading a wrong entry (with the owner dropped from the key, Program 1 is refused, not
+  run to 20).
+- **The owner in the visibility test** (ruling 2) is one comparison. No program of the 151 probes distinguishes
+  it from the owner-blind test (the full table under the owner-blind mutant is identical), so it has no pinning
+  row; it is kept because an identity equal to a visible binder of another owner is not that binder.
+- **Deleted.** The refusal's call in `select_materialized_procedure` for every other selected reference. Nothing
+  else: no closed-build change.
 
 ### Part B: a `bind-proc` binding keeps its key (`expressions.py`, `procedure_refs.py`, typecheck)
 
@@ -326,7 +410,7 @@ crash into a captured command run once per item plus once (measured: three runs 
 non-closed caller takes for a `bind-proc` (the expansion's `normalize_expanded_conditions` among them). The two
 paths differ only for a `bind-proc` whose binding value has a binder and contains an effect. Instrumented on Part C
 alone, both paths computed at each non-closed `bind-proc`: in the backlog module and the four differentials 50
-such normalizations, the two paths equal at every one; in the 124 probes 37, equal except at
+such normalizations, the two paths equal at every one; in the 124 probes of the previous revision 37, equal except at
 `T9.1-local-if-condition` (refused on `main`, fixed). The staged-authoring cases that cover the path and build on
 `main` are `d1-call-head-bind-proc`, `d1-call-head-apart-bind-proc` (each with its `-nov` spelling) and
 `d1-r-d1b-local-captures-binder`, with the backlog's role-model row; they keep their digests. Task 2 pins
@@ -371,6 +455,16 @@ Values are of the public `run` with the defect record's stand-in command; "same 
 | `E8` with `(+ 2 3)` passed on | refused `procedure_lowering_unresolved` | 7 |
 | `E8` in an `outer` with an effect, literal or input argument | refused `name_unknown` | 3 (`o` logged once) |
 | two procedures of one name in two modules, both expanded: `lib::outer ((f …) (k Int)) (f k)` given `m::outer`'s reference over its `k` (Program 1), or its local capturing `k`; `lib::f` binding its `m` again and calling `m::f`'s local; `lib::outer` passing a reference over its own `k` to `apply1` inside `m::outer` (`c6`) | refused (`proc_ref_binding_parameter_unsupported`, `name_unknown`) | 12, 12, 101, 2008 |
+| a procedure with a `ProcRef` parameter calling a reference over its other parameter, expanded as its specialization: `S1`; `S2` (the `let*` spelling); with an input argument; called twice (`(+ (outer … 2) (* 10 (outer … 5)))`); `R5` (an `outer` with an effect calling it as `inner`, literal and input argument) | refused `proc_ref_binding_parameter_unsupported` | 3, 3, 3, 63; 3, `o` each |
+| `ap3`: such a procedure applied to a reference to itself (two specializations of one base nested) | refused, the same code | **the same refusal** (6 wanted; ruling (c)) |
+| controls: `apply1` applied to a reference to itself, the reference plain or bound | 6; 8 | the same, same digest |
+| `w02`: a local whose parameter is spelled like the procedure's, capturing a reference over the procedure's parameter, passed to `apply1` | refused, the same code | **the same refusal** (11 wanted) |
+| `w02`'s neighbours: the local's parameter spelled otherwise (`w02q`); a sibling local capturing the parameter, the other's parameter spelled like it or not (`w02c`, `w02c-q`) | refused, the same code | 11; 21, 21 |
+| the shadowed-parameter class: the local calls a reference over the procedure's parameter by name (`v1`), in a workflow (`v4`), passes it to `apply1` in its own body (`v7`) | crash `ValueError` `CommandScopeContext.bind` | **the same crash: open** (`KNOWN`) |
+| an argument-position `bind-proc` over a local's own parameter passed to `apply1`: in a procedure, spelled like its parameter (`w02d`); in a workflow, spelled like its input or not (`v8`, `v8-q`) | refused `proc_ref_binding_parameter_unsupported` | **the same refusal** (11 wanted each; ruling (b)) |
+| its `let*` spelling in a workflow (`v9`) | refused, the same code | 11 |
+| an effectful `m::outer` (kept) calling the pure `lib::outer` of `c6`, and its `lib::other` control | refused `name_unknown` | 2008, `o` each |
+| controls of the class: a `let*` alias read beside the local's parameter (`v2`); the local's result fed to a sibling (`v5`); a sibling call, a reference to a sibling | 11; 22; refused `let_proc_sibling_call_unsupported`, `proc_ref_unknown` | the same, same digest |
 | a reference over a parameter passed to a call the expansion keeps: `E8` with the mapping `each`; `m::outer`'s kept `each` beside `lib::outer`; `lib::outer` mapping `m::outer`'s reference or local in a `list/map-effect` body (`c11`, `c12`), and their controls with `lib::other` | refused `proc_ref_binding_parameter_unsupported` | **the same refusal** |
 | controls: `let*` rebinding the parameter's own name; a computed `let*` name; consumer with an effect, input argument; `w03` (a reference over a parameter captured by a local, called in the expansion); `z02`; Program 1 with an `m::outer` with an effect (`c14`); a callee with an effect inside `lib::outer` (`c10`) | right | right, same digest |
 | Program 2 (`m::outer` with an effect, its local capturing `k` passed to `lib::outer`), and its same-module control | crash `ValueError` `Definition.resolved_binding_name` | **the same crash: open** (`KNOWN`) |
@@ -381,8 +475,11 @@ Values are of the public `run` with the defect record's stand-in command; "same 
 | controls: the call in an operand; the `bind-proc` outside the operand; the effect bound first in the map body | right | right, same digest |
 | `E23-input` (side effect of the argument-position stamp; dropped task TE2) | refused `name_unknown` | 2 (its wanted value) |
 
-**Refusals.** The design adds none. It keeps `proc_ref_binding_parameter_unsupported` for a reference over a
-parameter passed to a call the expansion keeps, and removes it for calls the expansion expands. Every admitted
+**Refusals.** The design adds none that `main` does not make. It keeps `proc_ref_binding_parameter_unsupported`
+for a reference over a parameter passed to a call the expansion keeps, for a parameter read while two
+specializations of its base are live (`ap3`), for a local's captured reference over a renamed parameter
+(`w02`) and for a value with no binder the map can follow (`w02d`, `v8`), and removes it for every other call
+the expansion expands. Every program the tip refuses is refused on `main` with the same code. Every admitted
 shape has a sound meaning (§7.8: "A capture keeps the value it has where the `let-proc` stands"; "A bound value
 is evaluated once, where the `bind-proc` is evaluated"). The open crashes stay crashes: a crash that stays a crash
 moves nothing.
@@ -391,9 +488,10 @@ moves nothing.
 
 **None.** Measured on the tip with all four parts:
 
-- the 124 probe programs: the 58 that build on `main` (the review's baseline among them, `w03`, `z02`, and the
-  same-named-module controls) give the same value, log or models and the same digest; 42 are admitted, each to its
-  wanted value; 16 keep their refusal and 8 their crash; none is refused on `main` and crashes on the tip;
+- the 151 probe programs: the 62 that build on `main` (the review's baseline among them, `w03`, `z02`, the
+  same-named-module controls and the two self-applications of `apply1`) give the same value, log or models and
+  the same digest; 54 are admitted, each to its wanted value; 24 keep their refusal, same code, and 11 their
+  crash; **none that builds on `main` changes (0), and none refused on `main` crashes on the tip (0)**;
 - `scripts/invariants`: `compile.json` `ee6a3f0c…` (687 files, 97 build) and `digests.json` `33367cb8…`
   (56 rows), byte-identical on base and tip; the digests hash is the one the specialization-key ledger row
   records (the compile corpus gained one file on `main` since, `tests/fixtures/bound_argument_v0_3_0`);
@@ -421,26 +519,31 @@ controls are rows not in `KNOWN`. Every task runs: the backlog module, the let-p
 differentials, `inv.sh` on base and tip (hashes recorded), one mutant per new rule (the rule undone, its rows fail),
 and a differential of its own generated family recording right-on-both-same-digest, fixed, same-crash and
 same-refusal counts, with **right on base and different on tip = 0** and **refused on base and crashing on tip =
-0** as its merge gate. Tasks 1, 2 and 3 touch disjoint files and may run in parallel; 4 needs 3.
+0** as its merge gate. Task 1 is built and in its merge gate. The rest are sequential, 2 → 3 → 4 → 5: Task 2 is
+being built; Task 3 branches from `main` after Task 2 merges, because its `T9.1-bind-proc-map-body` pin needs
+Parts B and C; Task 4 branches after Task 3 merges.
 
 | Task | Change | Files | Rows it pins (fails before, passes after) | Size |
 | --- | --- | --- | --- | --- |
 | 1 | Part D | `closed/build.py` | `let-proc-local-result-as-role-model`; new provider rows (`("models", …)`): `role-model-if-let` (workflow, no local: `haiku`), `role-model-local-input` (`pick message "x"`: `sonnet`), `role-model-local-task` (one launch), `role-model-plain-procedure` (`haiku`), `role-model-local-string` (`haiku`), `role-model-two-ifs` (message `x`: `haiku`, `luna`), `role-model-concat-then-if` (message `hai`: `haiku`, `sonnet`); controls `role-model-provider-direct`, `role-model-let-condition` | 2 h |
 | 2 | Part C | `conditionals.py` | `let-proc-role-result-capture-passed-loop-in-procedure` (checked alone, below); new rows `T9.1-local-if-condition` (1, `e`), `T9.1-local-map-body` (2, `e`), `T9.1-local-map-body-bound` (2, `e`), `T9.1-bind-proc-operand` (8, `e`); controls `T9.1-bind-proc-outside-operand`, `T9.1-bind-proc-map-bound-first`, and the staged case `d1-r-d1b-local-captures-binder` (the non-closed path). Mutants: each of the three rules undone; the routing undone must make `T9.1-local-map-body` log `e` three times | 4 h |
-| 3 | Part B | `expressions.py`, `procedure_refs.py`, `typecheck_dispatch.py`, `typecheck_calls.py` | new rows `T9.5-called-computed` (6), `T9.5-called-parameter` (3), `T9.5-called-input` (6), `T9.5-called-twice` (53), `T9.5-caller-binds-v` (3), `T9.5-parameter-field` (`b10`, 5), `E8-computed-literal` (7), `T9.1-bind-proc-map-body` (2, `e`, `e`: it needs Parts B and C; with C alone it is refused `procedure_lowering_unresolved`, with B alone it crashes as on `main`); new `KNOWN` row `bind-proc-rebound-field` (`y01`: value 4004, wanted 101004) with its ledger entry. Mutant: `resolve_proc_ref_value` ignoring `source_key` | 3 h |
-| 4 | Part A | `functions.py`, `typecheck_proofs.py` (the owner), `typecheck_dispatch.py` (sets the owner, passes `binding_env`), `procedure_typecheck.py` (passes the owner), `typecheck_calls.py` and `procedure_refs.py` (the stamp) | `E8`, `let-proc-alias-capture-rebound-pure-parameter`, `E23-input`; new rows `-pure-parameter-arm`, `-nested`, `-twice` (21), `-input`, `-caller-binds-m`, `E8-let`, `E8-local`, `E8-twice` (63), `E8-caller-binds-k`, `E8-consumer-parameter-k` (12, rebound 13), `E8-computed-parameter` (4), `E8-effect-outer` (literal and input, 3, `o`), `E8-self-apply` (3), `E8-same-name-module` (Program 1, 12), `E8-same-name-module-local` (12), `-pure-parameter-same-name-module` (101), `E8-same-name-module-consumer` (`c6`, 2008); controls `-pure-parameter-loop`, `-pure-parameter-let-alias`, `E8-effect-consumer-input`, `w03`, `z02`, and the kept-call refusals `E8-map`, `E8-same-name-module-kept` (`c11`) (refused, the same code); new `KNOWN` rows `E8-same-name-module-effect` (Program 2, crash `ValueError` `closed/build.py:Definition.resolved_binding_name`) with its same-module neighbour, `same-name-module-kept-callee-reads-own-parameter` (`c13`: value `[20]`, `o`; wanted `[12]`, `o`), `effect-literal-bound-parameter` (`y05`) and `effect-literal-local-capture` (`y10`) (crash `ValueError` `closed/names.py:Renamer.ref`, today's signature). Updates: `test_workflow_lisp_staged_authoring.py::test_bound_reference_over_a_parameter_passed_on` (its three spellings assert the value 3), `tests/fixtures/workflow_lisp/staged_authoring_differential_pins.json` regenerated by its module entry (never by hand), `E8`'s `AMENDED` entry removed; the plans that name the code keep naming it (it keeps its raise site); the roadmap's Lane D line in Task 5. Mutants: the map not read (`E8`, its neighbours, `-pure-parameter` and Program 1 crash in `CommandScopeContext.bind`), the owner dropped from the map key (Program 1 and `-local` run to 20, `-pure-parameter-same-name-module` to 110), the reader not narrowed (`w03`'s digest moves to `c3add84f11e7`), the refusal not kept (`c11` runs to `[20]`, `c12` crashes in `_prepare_reference_capture`), the stamp not restricted to root binders (`d1-call-*-bind-proc` digests move) | 6 h |
+| 3 | Part B | `expressions.py`, `procedure_refs.py`, `typecheck_dispatch.py`, `typecheck_calls.py` | new rows `T9.5-called-computed` (6), `T9.5-called-parameter` (3), `T9.5-called-input` (6), `T9.5-called-twice` (53), `T9.5-caller-binds-v` (3), `T9.5-parameter-field` (`b10`, 5), `E8-computed-literal` (7), `T9.1-bind-proc-map-body` (2, `e`, `e`: it needs Parts B and C, so Task 3 starts from a `main` that has Task 2; with C alone it is refused `procedure_lowering_unresolved`, with B alone it crashes as on `main`); new `KNOWN` row `bind-proc-rebound-field` (`y01`: value 4004, wanted 101004) with its ledger entry. Mutant: `resolve_proc_ref_value` ignoring `source_key` | 3 h |
+| 4 | Part A | `functions.py`, `typecheck_proofs.py` (the owner), `typecheck_dispatch.py` (sets the owner, passes `binding_env`), `procedure_typecheck.py` (passes the owner), `typecheck_calls.py` and `procedure_refs.py` (the stamp) | `E8`, `let-proc-alias-capture-rebound-pure-parameter`, `E23-input`; new rows `-pure-parameter-arm`, `-nested`, `-twice` (21), `-input`, `-caller-binds-m`, `E8-let`, `E8-local`, `E8-twice` (63), `E8-caller-binds-k`, `E8-consumer-parameter-k` (12, rebound 13), `E8-computed-parameter` (4), `E8-effect-outer` (literal and input, 3, `o`), `E8-self-apply` (3), `E8-same-name-module` (Program 1, 12), `E8-same-name-module-local` (12), `-pure-parameter-same-name-module` (101), `E8-same-name-module-consumer` (`c6`, 2008), `procref-parameter-bound-call` (`S1`, 3), `-let` (`S2`, 3), `-input` (3), `-twice` (63), `procref-parameter-effect-caller` (`R5`, literal and input, 3, `o`), `local-captured-reference-renamed` (`w02q`, 11), `local-sibling-captures-parameter` (`w02c`, `w02c-q`, 21), `local-parameter-bound-let-passed` (`v9`, 11), `same-name-module-effect-caller` (`c6-effect-caller`, 2008, `o`, with its `lib::other` control); controls `-pure-parameter-loop`, `-pure-parameter-let-alias`, `E8-effect-consumer-input`, `w03`, `z02`, `apply1-self` and `apply1-self-bound` (6, 8), and the refusals that stay (refused, the same code): the kept-call refusals `E8-map`, `E8-same-name-module-kept` (`c11`), `procref-parameter-self-apply` (`ap3`, ruling (c)), `local-shadowing-captured-reference` (`w02`) and `local-parameter-argument-passed` (`w02d`, `v8`, `v8-q`, ruling (b)); new `KNOWN` rows `local-parameter-shadows-procedure-parameter` (`v1`, crash `ValueError` `closed/command_templates.py:CommandScopeContext.bind`; 11 wanted) with its neighbours `v4` and `v7`, `E8-same-name-module-effect` (Program 2, crash `ValueError` `closed/build.py:Definition.resolved_binding_name`) with its same-module neighbour, `same-name-module-kept-callee-reads-own-parameter` (`c13`: value `[20]`, `o`; wanted `[12]`, `o`), `effect-literal-bound-parameter` (`y05`) and `effect-literal-local-capture` (`y10`) (crash `ValueError` `closed/names.py:Renamer.ref`, today's signature). Updates: `test_workflow_lisp_staged_authoring.py::test_bound_reference_over_a_parameter_passed_on` (its three spellings assert the value 3), `tests/fixtures/workflow_lisp/staged_authoring_differential_pins.json` regenerated by its module entry (never by hand), `E8`'s `AMENDED` entry removed; the plans that name the code keep naming it (it keeps its raise site); the roadmap's Lane D line in Task 5. Mutants: the map not read (`E8`, `-pure-parameter`, Program 1 and `S1` crash in `CommandScopeContext.bind`), the owner the specialized name instead of the base name (`S1`, `S2` and `R5` crash in `CommandScopeContext.bind`; Program 1 still 12), the owner dropped from the map key (Program 1, `-local` and `-pure-parameter-same-name-module` refused: the two procedures' keys collide and are marked as a second push), a second push not marked (`ap3` runs, to 6), the captured-reference refusal not made (`w02` crashes in `CommandScopeContext.bind`), the refusal of a value with no binder not made (`w02d`, `v8`, `v8-q` refused `name_unknown`), the reader not narrowed (`w03`'s digest moves to `c3add84f11e7`), the kept-call refusal not made (`c11` runs to `[20]`, `c12` crashes in `_prepare_reference_capture`), the stamp not restricted to root binders (`d1-call-*-bind-proc` digests move) | 6 h |
 | 5 | Records | the specification's §7.8 open-defect table (the `E8`/T9.5 row narrowed to a reference over a parameter passed to a call the expansion keeps, **keeping its clause on the effectful-literal class**, now named by `y05` and `y10`; the T9.1 row and the three `let-proc` rows removed; rows added for `c13`, Program 2 and `y01`; the stale clauses above and the role-model row's "a local returning `String`" corrected), the versioning change list (rule 2 entry), the backlog plan's ledger and Defect Table, the roadmap's Lane D line, the capability matrix if it names `E8` | 2 h |
 
 The programs of the new rows are in the [appendix](#appendix-probe-programs). The functions carrying new logic
-stay under complexity 12: Part A goes into helpers (`_binder_key`, `_read_renamed_argument`, the local `kept`),
-not into `rewrite`. `tests/experiments/test_mutants.py` `KINDS` needs no change: no `KNOWN` row of kind `models`
+stay under complexity 12: Part A goes into helpers (`_binder_key`, `_same_binder`, `_read_renamed_argument`,
+`_unmappable`, the local `kept`), not into `rewrite`; the experimental patch reads its mutant switches from the
+environment inline, which the build does not keep. `tests/experiments/test_mutants.py` `KINDS` needs no change: no `KNOWN` row of kind `models`
 is added.
 
 ## What this makes harder
 
-- Every typecheck entry that makes root binders for a procedure the expansion may expand must pass its owner
-  (two do today). One that does not gives `None`, today's collision, not a wrong owner; a test of a collision row
-  through that entry would show it.
+- Every typecheck entry that makes root binders for a procedure the expansion may expand must pass the **base**
+  definition's name (two do today). One that does not gives `None`, today's collision, not a wrong owner; one that
+  passes a specialized name makes the map miss and the program crash as `S1` did (Task 4's mutant shows it).
+- Two activations of one base in one expansion chain share a key. Self-application that reads a parameter of the
+  base through a bound value is refused (`ap3`); admitting it needs the map keyed per activation.
 - Copies of typed expressions must keep `source_key`, `capture_origin` and the identity object.
   `dataclasses.replace` does; a future pass that rebuilds a `BindProcBinding`, a `NameExpr` or a
   `BindingIdentity` field by field would silently fall back to the moving key, lose the parameter read or drop the
@@ -449,10 +552,9 @@ is added.
   reads its bound values at its own site; a later optimization that folds a bound value into the shared row's
   body would give the second expansion the first one's value (the `bind-proc-rebound-name-passed` defect again).
 - A reference over a parameter passed to a callee the expansion keeps stays refused until a kept callee reads a
-  bound value by binder and owner (the fix of `c13`, open question 6).
-- The expansion depends on `procedure.typed_body.binding_environment` naming each parameter's binder and on no
-  definition being active twice in one expansion chain. Admitting recursive procedures would need the map keyed
-  per activation.
+  bound value by binder and owner (the [follow-on](#follow-on-owners-in-the-closed-build-c13)).
+- The expansion depends on `procedure.typed_body.binding_environment` naming each parameter's binder. Admitting
+  recursive procedures would need the map keyed per activation, as self-application does.
 - An argument-position `bind-proc` is now half-typed: parameter names get origins, values are still not typed
   (`T9.2`, `E23-local` stay). Typing it fully later moves keys from spelling to binder, a digest move under rule 3.
 - The hoister's splice changes the binding layout of normalized `let*`s; any code indexing their parallel tuples
@@ -470,30 +572,46 @@ is added.
 4. **The diagnostic code `proc_ref_binding_parameter_unsupported`.** Part A ends with a refusal: the code keeps
    its raise site for calls the expansion keeps. **Recommend** keeping the function and the code; its message
    stays true.
-5. **Task order.** Accepted: 1 and 2 in parallel, then 3, then 4, then 5 (the specification's table edited once,
-   in 5). Task 2's loop-row pin was checked alone: on `main` with only `conditionals.py` changed, the loop row is
+5. **Task order.** Accepted as amended: 1 (built, in its merge gate), then 2 → 3 → 4 → 5, each branching after
+   the one before merges (the specification's table edited once, in 5). Task 2's loop-row pin was checked alone: on `main` with only `conditionals.py` changed, the loop row is
    the one failure of the backlog module and the four differentials ("now gives its wanted outcome", 5,580
    passed). `T9.1-bind-proc-map-body` needs Part B as well, so its pin moves to Task 3. Task 1 alone fixes the
    role-model row and the four two-call programs; Task 3 alone the T9.5 rows, `b10` and `E8-computed-literal`;
    each alone keeps every probe that builds on `main` at its digest.
-6. **`c13` and the kept-call refusal.** `c13` runs wrong on `main`: a callee lowered on its own reads the passed
-   value through a visible binder of equal identity but another owner. The fix is to compare owners there
-   (`_reads_its_binder` and the argument reader's visibility test), which also lets the kept-call refusal go
-   (admitting `E8-map`, `c11`, `c12` and the two `procedure-parameter/…/passed-to-a-mapping-procedure` programs of
-   the capture differential). It moves `c13`'s digest, a rule-3 move for a program that builds (wrongly) today.
-   **Recommend** a separate batch after Task 4, with its versioning entry; until then `c13` is a `KNOWN` row.
-7. **Where the owner lives.** On `BindingIdentity`, not compared, hashed or keyed (this design), or as a field on
-   each bound value as the review suggested (`BindProcBinding`, `BoundProcArg` and the capture origin, stamped at
-   the four places a bound value records its binder). Same reader, same keys; the identity placement is one field
-   and one writer instead of three fields and four writers, and moves nothing for the same reason. **Recommend**
-   the identity placement. It is the one point where this revision departs from the review's suggestion; it does
-   not add the module to the identity's key, equality or hash.
+6. **`c13` and the kept-call refusal.** Ruled: `c13` stays a `KNOWN` row, and its fix is the
+   [follow-on](#follow-on-owners-in-the-closed-build-c13) below, not a task of this design.
+7. **Where the owner lives.** Accepted: on `BindingIdentity`, the base definition's name, excluded from equality,
+   hashing and printing, not on each bound value. Root binders are made in one place
+   (`typecheck_dispatch.py:184`) and no path copies or rebuilds an identity (the second review checked), so the
+   one field and one writer reach every bound value.
+
+## Follow-on: owners in the closed build (`c13`)
+
+Not a task of this design; a separate change after Task 4, measured on its own. `c13` runs wrong on `main`: a
+callee the expansion keeps is lowered on its own and reads the passed value through a visible binder of equal
+identity but another procedure (`lib::outer`'s own `k` for `m::outer`'s). Comparing owners in
+`_reads_its_binder` and in the reader, as the first revision proposed, does not work as written: the owners of a
+procedure and of its own specialization differ wherever the owner is the definition's own name. The fix compares
+base-name owners (this design's owner) in the closed build's identity tables (`_retained_capture_operand`,
+`_local_capture_origin`, `CommandScopeContext.bind`, `Definition.binding_aliases`, `capture_binding_identities`),
+so that a binder of `m::outer` is never found under `lib::outer`'s. That lets the kept-call refusal go (admitting
+`E8-map`, `c11`, `c12` and the two `procedure-parameter/…/passed-to-a-mapping-procedure` programs of the capture
+differential) and moves `c13`'s digest, a rule-3 move for a program that builds (wrongly) today, with its
+versioning entry. It is measured with this design's gate and with `c13` and its `lib::other` control as pins; the
+shadowed-parameter class (`v1`) is a candidate for the same change and is measured there, not assumed.
 
 ## Not verified
 
-- Parts B and D each alone on the test modules: each was run alone on the probes only (Part B on all 124, Part D
-  on the provider programs); Part C alone ran the backlog module and the four differentials as well.
+- Parts B and D each alone on the test modules: each was run alone on the probes only (Part B on the 124 of the
+  previous revision, Part D on the provider programs); Part C alone ran the backlog module and the four
+  differentials as well.
 - The stamp-not-restricted mutant on this revision: it is the first version's measurement (the stamp is unchanged).
+- A program that pins the owner in the reader's visibility test: none of the 151 distinguishes it.
+- The reviewer's own `w02` and `V1`–`V4` texts: this note's `w02` and `v` rows are of the shapes described, and
+  `w02` gives the outcome the review names on `main` (refused) and on the previous tip (crash).
+- That the two refusals of a value the map cannot reach cover every such value. They are the two the probes
+  found; any other reaches the closed build as on the previous tip, and a crash there would be a refusal on `main`
+  turned into a crash, which the merge gate of Task 4 checks on its own generated family.
 - Option (c)'s digest moves (inferred from the two lowerings).
 - The cause of the effectful-literal crash class (question 2).
 - The full suite on the tip; the tip ran the fourteen related modules and the probes.
@@ -507,7 +625,8 @@ In the backlog module's notation (`module(run, *definitions)`, entry `run`, targ
 is its stand-in command, `AP` is `apply1`, `ADD` the pure `add`, `ADDE` an `add` that runs command `add` and
 returns 3, `EACH` the mapping `each`; `SUB` is `(defproc sub ((a Int) (b Int)) -> Int (- a b))`, `APE` is
 `(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ (f v) E("ape", 0, "Int")))`, `APK` is `(defproc apk
-((f ProcRef[Int -> Int]) (k Int)) -> Int (f k))`, `Bx` is `(defrecord Bx (n Int))`. A two-module row is files
+((f ProcRef[Int -> Int]) (k Int)) -> Int (f k))`, `Bx` is `(defrecord Bx (n Int))`, `INC` is the backlog
+module's `(defproc increment ((value Int)) -> Int (+ value 1))`. A two-module row is files
 `m.orc` (`(import lib :as L)`) and `lib.orc` (module `lib`, exporting the named procedure and a `run`), entry
 `m::run`. Values as run on the tip.
 
@@ -545,6 +664,19 @@ returns 3, `EACH` the mapping `each`; `SUB` is `(defproc sub ((a Int) (b Int)) -
 | `E8-same-name-module-effect` (Program 2, new `KNOWN`) | `() -> Int (outer 2)` | m: `(defproc outer ((k Int)) -> Int (+ E("o", 0, "Int") (let-proc ((g ((x Int)) -> Int (+ x k))) (L.outer (proc-ref g) 10))))`; lib: as Program 1; neighbour: one module, `APK`, `(apk (proc-ref g) 10)` | crash `Definition.resolved_binding_name` (12, `o` wanted) |
 | `effect-literal-bound-parameter` (`y05`, new `KNOWN`) | `() -> Int (p 1)` | `ADD`; `(defproc p ((v Int)) -> Int (+ E("e", 0, "Int") (let* ((r (bind-proc (proc-ref add) :n v))) (r 1))))` | crash `Renamer.ref` (2, `e` wanted) |
 | `effect-literal-local-capture` (`y10`, new `KNOWN`) | `() -> Int (outer 2)` | `(defproc outer ((k Int)) -> Int (+ E("o", 0, "Int") (let-proc ((g ((x Int)) -> Int (+ x k))) (g 1))))` | crash `Renamer.ref` (3, `o` wanted) |
+| `procref-parameter-bound-call` (`S1`) | `() -> Int (outer (proc-ref increment) 2)`; input: `((a Int)) -> Int (outer (proc-ref increment) a)`, `a=2`; twice: `() -> Int (+ (outer (proc-ref increment) 2) (* 10 (outer (proc-ref increment) 5)))` | `AP`, `ADD`, `INC`; `(defproc outer ((g ProcRef[Int -> Int]) (k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) (g 0)))` | 3; 3; 63 |
+| `procref-parameter-bound-call-let` (`S2`) | as `S1` | `outer`'s body `(let* ((r (bind-proc (proc-ref add) :n k))) (apply1 r (g 0)))` | 3 |
+| `procref-parameter-effect-caller` (`R5`) | `((a Int)) -> Int (outer a)`, `a=2`; literal: `() -> Int (outer 2)` | `AP`, `ADD`, `INC`; `S1`'s `outer` named `inner`; `(defproc outer ((k Int)) -> Int (+ E("o", 0, "Int") (inner (proc-ref increment) k)))` | 3, `o` (both) |
+| `procref-parameter-self-apply` (`ap3`, refused) | `() -> Int (ap (bind-proc (proc-ref ap) :f (proc-ref increment)) 5)` | `AP`, `ADD`, `INC`; `(defproc ap ((f ProcRef[Int -> Int]) (v Int)) -> Int (f (apply1 (bind-proc (proc-ref add) :n v) 0)))` | refused `proc_ref_binding_parameter_unsupported` (6 wanted) |
+| `apply1-self`, `-bound` (controls) | `() -> Int (apply1 (bind-proc (proc-ref apply1) :f (proc-ref increment)) 5)`; `:f (bind-proc (proc-ref add) :n 3)` | `AP`, `INC`; `AP`, `ADD` | 6; 8 |
+| `local-shadowing-captured-reference` (`w02`, refused) | `() -> Int (f 1)` | `AP`, `ADD`; `(defproc f ((m Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n m))) (let-proc ((g ((m Int)) -> Int (r m))) (apply1 (proc-ref g) 10))))` | refused `proc_ref_binding_parameter_unsupported` (11 wanted) |
+| `local-captured-reference-renamed` (`w02q`) | `() -> Int (f 1)` | `w02` with the local's parameter `q`: `(g ((q Int)) -> Int (r q))` | 11 |
+| `local-sibling-captures-parameter` (`w02c`; `w02c-q`) | `() -> Int (f 1)` | `AP`; `(defproc f ((m Int)) -> Int (let-proc ((g ((m Int)) -> Int (* 2 m)) (h ((x Int)) -> Int (+ x m))) (apply1 (proc-ref h) (g 10))))`; `g`'s parameter `q` | 21; 21 |
+| `local-parameter-shadows-procedure-parameter` (`v1`, new `KNOWN`) | `() -> Int (f 1)` | `ADD`; `(defproc f ((m Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n m))) (let-proc ((g ((m Int)) -> Int (r m))) (g 10))))` | crash `CommandScopeContext.bind` (11 wanted) |
+| its neighbours (`KNOWN`) | `v4`: `((m Int)) -> Int` with `v1`'s body of `f`, `m=1`; `v7`: `v1` with `g`'s body `(apply1 r m)` | `ADD` (and `AP`) | crash, crash (11 wanted each) |
+| `local-parameter-argument-passed` (refused) | `w02d`: `() -> Int (f 1)`; `v8`: `((m Int)) -> Int (let-proc ((g ((m Int)) -> Int (apply1 (bind-proc (proc-ref add) :n m) 1))) (g 10))`, `m=1`; `v8-q`: `v8` with `g`'s parameter `q` | `AP`, `ADD`; `w02d`: `(defproc f ((m Int)) -> Int (let-proc ((g ((m Int)) -> Int (apply1 (bind-proc (proc-ref add) :n m) 1))) (g 10)))` | refused `proc_ref_binding_parameter_unsupported` (11 wanted each) |
+| `local-parameter-bound-let-passed` (`v9`) | `((m Int)) -> Int (let-proc ((g ((m Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n m))) (apply1 r 1)))) (g 10))`, `m=1` | `AP`, `ADD` | 11 |
+| `same-name-module-effect-caller` (`c6-effect-caller`) | `((a Int)) -> Int (outer a)`, `a=2` | m: `(defproc outer ((k Int)) -> Int (+ E("o", 0, "Int") (+ (* 1000 k) (L.outer 7))))`; lib: as `c6`; control: `lib::other` | 2008, `o` |
 | `E8-effect-consumer-input` (control) | `((a Int)) -> Int (outer a)`, `a=2` | `APE`, `ADD`; `outer` as `E8-let` with `(ape r 1)` | 3, `ape` |
 | `w03` (control) | `() -> Int (f 1)` | `ADD`; `(defproc f ((m Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n m))) (let-proc ((g ((z Int)) -> Int (r z))) (g 10))))` | 11 |
 | `z02` (control) | `((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1)`, `k=2` | `AP`, `ADDE` | 3, `add` |
