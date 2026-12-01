@@ -1734,9 +1734,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   change refuses with `resume_program_changed`: start a new run. A local called by name twice in an
   operand, or passed into a `list/map-effect` body, built nothing before (`compiler_defect` or
   `procedure_lowering_unresolved`) and now builds; so does a nested loop used as an operand (`D7`).
-  Every other program that compiled before keeps its closed program, digest and identities: over
-  2,432 generated programs the digest moved only where the effect had run again, and the
-  experiments inventory is unchanged.
+  The same rules move one more shape that ran right: a loop written in a `list/map-effect` body in
+  the `done` value of another loop, its body `(done <command>)`, ran the command at a step before
+  the inner loop and now runs it inside the inner loop's iteration; the value and command log are
+  unchanged, the digest moves (two programs of the D22 corpus). Every other program that compiled
+  before keeps its closed program, digest and identities: over 2,432 generated programs the digest
+  moved only where the effect had run again, the TD21, D22 (but those two), staged-authoring and
+  let-proc capture corpora keep theirs, and the experiments inventory is unchanged.
 
 ### Run-time corrections without a new target
 
