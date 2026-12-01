@@ -90,7 +90,7 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
 # and `effect` let a user style prompts and effectful calls apart; clients ignore modifiers they do not
 # know. Append-only: clients and tests hold the numbers.
 SEMANTIC_TOKENS_LEGEND = types.SemanticTokensLegend(
-    token_types=["macro", "parameter", "function", "type", "variable", "namespace"],
+    token_types=["macro", "parameter", "function", "type", "variable", "namespace", "enumMember", "property"],
     token_modifiers=["declaration", "definition", "prompt", "effect", "readonly"],
 )
 _SEMANTIC_TOKEN_TYPES = {name: index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_types)}

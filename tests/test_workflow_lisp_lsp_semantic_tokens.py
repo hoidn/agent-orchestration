@@ -153,9 +153,15 @@ def test_library_prompt_tokens_cover_the_definition_and_prompt_parameters(
 
 
 LEGEND = {
-    "tokenTypes": ["macro", "parameter", "function", "type", "variable", "namespace"],
+    "tokenTypes": ["macro", "parameter", "function", "type", "variable", "namespace", "enumMember", "property"],
     "tokenModifiers": ["declaration", "definition", "prompt", "effect", "readonly"],
 }
+# S3: slots and an enum where declared (`property`, `enumMember`), the two macros where defined and called
+# (`macro` without `prompt`); types enumMember=6 property=7, modifiers declaration|definition=3.
+S3_ENTRY_WIRE = [
+    (9, 32, 7, 7, 3), (12, 20, 3, 6, 3), (12, 24, 2, 6, 3), (13, 30, 7, 7, 3),
+    (15, 12, 6, 0, 3), (16, 12, 4, 0, 3), (39, 64, 6, 0, 0), (40, 63, 4, 0, 0),
+]
 # Line 33 of the entry, after `"😀é"` (4 UTF-16 units): a local binder, an extern, a prompt, a parameter.
 WIDE_LINE_WIRE = [(33, 12, 4, 4, 3), (33, 34, 16, 4, 16), (33, 73, 9, 0, 4), (33, 92, 7, 1, 0)]
 
@@ -259,6 +265,8 @@ def test_real_server_refreshes_after_each_compile_and_answers_content_modified_w
         entry_rows = _decode(session.tokens(entry)["result"]["data"])
         assert _prompt_rows(entry_rows) == ENTRY_WIRE
         assert [row for row in entry_rows if row[0] == 33] == WIDE_LINE_WIRE
+        assert [row for row in entry_rows if row[3] in (6, 7) or (row[3] == 0 and not row[4] & 4 and row[0] != 4)] \
+            == S3_ENTRY_WIRE  # line 4: a prompt in `:only` is `macro` without `prompt` (S2)
         definition = session.request(
             "textDocument/definition",
             {"textDocument": {"uri": entry.as_uri()}, "position": {"line": 23, "character": 66}},
@@ -341,12 +349,15 @@ ASK_ROLES_ROWS = [
     (4, "ask_roles", "namespace", "d"),
     (5, "std/ask", "namespace", ""), (5, "ask", "function", ""),
     (6, "run", "function", ""),
-    (16, "Plan", "type", "d"), (16, "List[String]", "type", ""),
-    (17, "Change", "type", "d"), (17, "String", "type", ""),
-    (18, "Verdict", "type", "d"), (18, "Bool", "type", ""), (18, "List[String]", "type", ""),
-    (20, "plan-steps", "macro", "d prompt"), (20, "Plan", "type", ""),
-    (22, "do-step", "macro", "d prompt"), (22, "Change", "type", ""),
-    (24, "judge", "macro", "d prompt"), (24, "List[String]", "type", ""), (24, "List[Change]", "type", ""),
+    (16, "Plan", "type", "d"), (16, "steps", "property", "d"), (16, "List[String]", "type", ""),
+    (17, "Change", "type", "d"), (17, "summary", "property", "d"), (17, "String", "type", ""),
+    (18, "Verdict", "type", "d"), (18, "approved", "property", "d"), (18, "Bool", "type", ""),
+    (18, "findings", "property", "d"), (18, "List[String]", "type", ""),
+    (20, "plan-steps", "macro", "d prompt"), (20, "task", "property", "d"), (20, "Plan", "type", ""),
+    (22, "do-step", "macro", "d prompt"), (22, "task", "property", "d"), (22, "step", "property", "d"),
+    (22, "Change", "type", ""),
+    (24, "judge", "macro", "d prompt"), (24, "task", "property", "d"), (24, "steps", "property", "d"),
+    (24, "List[String]", "type", ""), (24, "changes", "property", "d"), (24, "List[Change]", "type", ""),
     (24, "Verdict", "type", ""),
     (27, "run", "function", "d"), (27, "task", "parameter", "d"), (27, "String", "type", ""),
     (27, "Verdict", "type", ""),
@@ -368,8 +379,8 @@ ASK_ROLES_ROWS = [
 LIB_ROWS = [
     (4, "lsp_prompt_tokens/lib", "namespace", "d"),
     (5, "Note", "type", ""), (5, "shared", "macro", ""), (5, "relay", "function", ""), (5, "relay-on", "function", ""),
-    (7, "Note", "type", "d"), (7, "String", "type", ""),
-    (9, "shared", "macro", "d prompt"), (9, "Note", "type", ""),
+    (7, "Note", "type", "d"), (7, "text", "property", "d"), (7, "String", "type", ""),
+    (9, "shared", "macro", "d prompt"), (9, "message", "property", "d"), (9, "Note", "type", ""),
     (12, "relay", "function", "d"), (12, "who", "parameter", "d"), (12, "Provider", "type", ""),
     (12, "prompt", "parameter", "d prompt"), (12, "Prompt[T]", "type", ""), (12, "T", "type", ""),
     (13, "who", "parameter", ""), (13, "prompt", "parameter", "prompt"),
@@ -384,8 +395,9 @@ COVERAGE_ROWS = [
     (5, "lsp_gd/types", "namespace", ""), (5, "Note", "type", ""), (5, "Outcome", "type", ""),
     (5, "describe", "function", ""),
     (6, "run", "function", ""),
-    (8, "Plan", "type", "d"), (8, "List[Note]", "type", ""), (8, "types.Mood", "type", ""),
-    (9, "split", "macro", "d prompt"), (9, "Plan", "type", ""),
+    (8, "Plan", "type", "d"), (8, "steps", "property", "d"), (8, "List[Note]", "type", ""),
+    (8, "mood", "property", "d"), (8, "types.Mood", "type", ""),
+    (9, "split", "macro", "d prompt"), (9, "task", "property", "d"), (9, "Plan", "type", ""),
     (12, "first-text", "function", "d"), (12, "plan", "parameter", "d"), (12, "Plan", "type", ""),
     (12, "String", "type", ""),
     (13, "notes", "variable", "d"), (13, "plan.steps", "parameter", ""),
@@ -397,11 +409,13 @@ COVERAGE_ROWS = [
     (18, "outcome-text", "function", "d"), (18, "outcome", "parameter", "d"), (18, "Outcome", "type", ""),
     (18, "String", "type", ""),
     (19, "outcome", "parameter", ""),
-    (20, "done", "variable", "d"), (20, "describe", "function", ""), (20, "done.note", "variable", ""),
-    (21, "failed", "variable", "d"), (21, "failed.reason", "variable", ""),
+    (20, "DONE", "enumMember", ""), (20, "done", "variable", "d"), (20, "describe", "function", ""),
+    (20, "done.note", "variable", ""),
+    (21, "FAILED", "enumMember", ""), (21, "failed", "variable", "d"), (21, "failed.reason", "variable", ""),
     (23, "wrap", "function", "d"), (23, "note", "parameter", "d"), (23, "Note", "type", ""),
     (23, "Outcome", "type", ""),
-    (24, "Outcome", "type", ""), (24, "Note", "type", ""), (24, "note.text", "parameter", ""),
+    (24, "Outcome", "type", ""), (24, "DONE", "enumMember", ""), (24, "Note", "type", ""),
+    (24, "note.text", "parameter", ""),
     (26, "run", "function", "d"), (26, "task", "parameter", "d"), (26, "String", "type", ""),
     (26, "Plan", "type", ""),
     (27, "providers.review", "variable", "readonly"), (27, "split", "macro", "prompt"),
@@ -438,9 +452,9 @@ COVERAGE_ROWS = [
     (55, "again", "function", "d"), (55, "task", "parameter", "d"), (55, "String", "type", ""),
     (55, "Plan", "type", ""),
     (56, "run", "function", "effect"), (56, "task", "parameter", ""),
-    (58, "Pace", "type", "d"),
+    (58, "Pace", "type", "d"), (58, "SLOW", "enumMember", "d"), (58, "FAST", "enumMember", "d"),
     (60, "fast?", "function", "d"), (60, "pace", "parameter", "d"), (60, "Pace", "type", ""), (60, "Bool", "type", ""),
-    (61, "pace", "parameter", ""),
+    (61, "pace", "parameter", ""), (61, "Pace.FAST", "enumMember", ""),  # the whole token names the member
 ]
 # fmt: on
 
@@ -473,13 +487,39 @@ def test_binders_shadowing_and_import_names() -> None:
     assert _name_rows(index, entry.resolve()) == COVERAGE_ROWS
 
 
+def test_members_and_fields_where_declared_in_another_module() -> None:
+    """S3: a union's variants and their fields, an enum's members, a record's fields, where the types module declares them."""
+
+    entry = COVERAGE_ROOT / "lsp_gd" / "entry.orc"
+    index = _index_of(_compile(entry, (COVERAGE_ROOT,), {"providers.review": "claude"}))
+    rows = _name_rows(index, (COVERAGE_ROOT / "lsp_gd" / "types.orc").resolve())
+    assert [row for row in rows if row[2] in ("enumMember", "property")] == [
+        (7, "text", "property", "d"),
+        (8, "CALM", "enumMember", "d"), (8, "ANGRY", "enumMember", "d"),
+        (10, "DONE", "enumMember", "d"), (10, "note", "property", "d"),
+        (11, "FAILED", "enumMember", "d"), (11, "reason", "property", "d"),
+    ]
+
+
+def test_macros_where_defined_and_called(index: object) -> None:
+    """S3: a `defmacro` name and each call head of it; nothing inside the template or the call's arguments."""
+
+    rows = _name_rows(index, (ROOT / ENTRY).resolve())
+    assert [row for row in rows if row[2] == "macro" and "prompt" not in row[3] and row[0] != 5] == [  # 5: `:only`
+        (16, "ask-it", "macro", "d"), (17, "pass", "macro", "d"), (40, "ask-it", "macro", ""), (41, "pass", "macro", ""),
+    ]
+    assert [row for row in rows if row[0] in (16, 17) and row[2] != "macro"] == []
+
+
 def test_an_extern_prompt_stays_a_prompt_and_a_role_call_is_an_effect(index: object, ask_roles_index: object) -> None:
     entry_rows = _name_rows(index, (ROOT / ENTRY).resolve())
     assert (35, "prompts.review", "macro", "prompt") in entry_rows
     assert (31, "planner", "function", "effect") in _name_rows(ask_roles_index, ASK_ROLES)
 
 
-def test_no_name_inside_a_macro_call_is_coloured() -> None:
+def test_no_name_inside_a_macro_call_is_coloured_but_its_head() -> None:
+    """A library macro's call head is `macro` (S3); `review-revise-loop`, a registered form, keeps the syntax colour."""
+
     inputs = {name: json.loads((KISS_INPUTS / f"{name}.json").read_text(encoding="utf-8"))
               for name in ("providers", "prompts")}
     result = _compile(KISS, (KISS.parent,), inputs["providers"], inputs["prompts"])
@@ -492,7 +532,8 @@ def test_no_name_inside_a_macro_call_is_coloured() -> None:
     assert len(tokens) > 100
     inside = [token for token in tokens for call in calls
               if call.start.offset <= token.span.start.offset < call.end.offset]
-    assert inside == []
+    assert [(token.span.start.line, token.token_type, token.modifiers) for token in inside] == [
+        (161, "macro", frozenset()), (190, "macro", frozenset())]
 
 
 def _in_process_server(tmp_path: Path) -> tuple[WorkflowLispLanguageServer, Path]:

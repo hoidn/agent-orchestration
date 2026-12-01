@@ -39,6 +39,7 @@ from orchestrator.workflow_lisp.expressions import (
 )
 from orchestrator.workflow_lisp.result_guidance import ReturnSpec
 from orchestrator.workflow_lisp.loops import LoopControlTypeRef
+from orchestrator.workflow_lisp.macros import collect_macro_catalog
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
     ProcedureDef,
@@ -52,6 +53,7 @@ from orchestrator.workflow_lisp.prompts import (
 )
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 from orchestrator.workflow_lisp.syntax import (
+    ExpansionFrame,
     SyntaxIdentifier,
     SyntaxKeyword,
     SyntaxList,
@@ -78,6 +80,7 @@ from orchestrator.workflow_lisp.workflows import (
 )
 
 from .coordinates import CoordinateTranslationError, source_span_to_lsp_range
+from .vim_syntax import head_group
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,8 +145,8 @@ class PromptToken:
 class SemanticToken:
     """One coloured name: an LSP token type and its modifiers (language-server design, "Highlighting").
 
-    `token_type` is `macro`, `parameter`, `function`, `type`, `variable` or `namespace`; `modifiers` are
-    among `declaration`, `definition`, `prompt`, `effect` and `readonly`.
+    `token_type` is `macro`, `parameter`, `function`, `type`, `variable`, `namespace`, `enumMember` or
+    `property`; `modifiers` are among `declaration`, `definition`, `prompt`, `effect` and `readonly`.
     """
 
     span: SourceSpan
@@ -449,6 +452,7 @@ def build_navigation_index(
             _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
     hover_views = _typed_hover_views(
         compile_result, syntax, definition_spans, normalized_completions, tuple(definition_links.values()))
+    own_names = _own_names(compile_result, syntax, normalized_symbols)
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -471,8 +475,8 @@ def build_navigation_index(
         call_results=_call_results(typed_procedures),
         semantic_tokens_by_path=_semantic_tokens_by_path(
             compile_result, syntax, prompt_tokens, normalized_symbols,
-            tuple(definition_links.values()), hover_views["hover_targets"]),
-        own_names=_own_names(compile_result, syntax, normalized_symbols),
+            tuple(definition_links.values()), hover_views["hover_targets"], own_names),
+        own_names=own_names,
         **hover_views,
     )
 
@@ -915,6 +919,7 @@ def _semantic_tokens_by_path(
     symbols: tuple[tuple[Path, tuple[NavigationSymbol, ...]], ...],
     links: tuple[DefinitionLink, ...],
     hover_targets: tuple[tuple[SourceSpan, HoverTarget], ...],
+    own_names: tuple[tuple[SourceSpan, SourceSpan], ...],
 ) -> tuple[tuple[Path, tuple[SemanticToken, ...]], ...]:
     """The names of each file, from compiler facts joined by exact span (design, "Highlighting").
 
@@ -928,6 +933,7 @@ def _semantic_tokens_by_path(
                    for owner in _authored_owners(compiled))
     kinds = _binder_kinds(owners, syntax)
     identifiers = {_start_key(span): span for span, item in syntax.items() if type(item) is SyntaxIdentifier}
+    targets = dict(hover_targets)
     sources = (
         _prompt_semantic_tokens(prompt_tokens),
         (SemanticToken(symbol.selection_span, _SYMBOL_TOKEN_TYPES.get(symbol.kind, "type"), _DECLARED)
@@ -938,7 +944,9 @@ def _semantic_tokens_by_path(
         _binding_semantic_tokens(links, kinds, identifiers, roles=False),
         (SemanticToken(span, "variable", frozenset({"readonly"}))
          for span, target in hover_targets if target.kind in _EXTERN_KINDS),
-        _import_semantic_tokens(links, dict(hover_targets)),
+        _import_semantic_tokens(links, targets),
+        _member_semantic_tokens(compile_result, syntax, links, own_names, targets),
+        _macro_semantic_tokens(compile_result, syntax),
     )
     decided = _first_answers(sources, _placement(compile_result, syntax))
     by_path: dict[str, list[SemanticToken]] = {}
@@ -955,14 +963,15 @@ def _placement(
     compile_result: LinkedStage3CompileResult,
     syntax: Mapping[SourceSpan, object],
 ) -> Callable[[SourceSpan], bool]:
-    """Whether a span is an original identifier (or directive name) outside every `defmacro` form."""
+    """Whether a span is an original identifier (or directive name) outside every `defmacro` form, or its name."""
 
     directive_names = _directive_name_spans(compile_result)
     templates = [span for span, item in syntax.items() if _identifier_at(item, 0, "defmacro") is not None]
+    macro_names = {name.span for name in (_identifier_at(syntax[span], 1) for span in templates) if name is not None}
 
     def placed(span: SourceSpan) -> bool:
         original = type(syntax.get(span)) is SyntaxIdentifier or span in directive_names
-        return original and not any(_holds(template, span) for template in templates)
+        return original and (span in macro_names or not any(_holds(template, span) for template in templates))
 
     return placed
 
@@ -1146,6 +1155,70 @@ def _import_semantic_tokens(
             None if target is None else target.kind)
         if token_type is not None:
             yield SemanticToken(link.reference_span, token_type)
+
+
+_MEMBER_TOKEN_TYPES = {"field": "property", "slot": "property", "member": "enumMember"}
+
+
+def _member_semantic_tokens(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+    links: tuple[DefinitionLink, ...],
+    own_names: tuple[tuple[SourceSpan, SourceSpan], ...],
+    targets: Mapping[SourceSpan, HoverTarget],
+) -> Iterator[SemanticToken]:
+    """Fields, slots, variants and enum members where declared; a variant or member where a link names it.
+
+    A declared name is one hover answers at as a field, slot or member, and a variant's field; a use is the
+    identifier that ends where a `member-name` link ends (`DONE` in a pattern, the whole `Pace.FAST`).
+    """
+
+    for definition, name in own_names:
+        token_type = _MEMBER_TOKEN_TYPES.get(getattr(targets.get(definition), "kind", None))
+        if token_type is not None:
+            yield SemanticToken(name, token_type, _DECLARED)
+    for compiled in compile_result.compiled_results_by_name.values():
+        for definition in compiled.module.definitions:
+            for variant in definition.variants if type(definition) is UnionDef else ():
+                yield from (SemanticToken(name, "property", _DECLARED) for _, name in _list_names(variant.fields, syntax))
+    ends = {(key[0], span.end.offset): span for key, span in (
+        (_start_key(span), span) for span, item in syntax.items() if type(item) is SyntaxIdentifier)}
+    for link in links:
+        if link.reference_kind == "member-name":
+            span = link.reference_span
+            yield SemanticToken(ends.get((_start_key(span)[0], span.end.offset), span), "enumMember")
+
+
+def _macro_semantic_tokens(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[SemanticToken]:
+    """Each `defmacro` name, from each module's macro catalog; each macro call head, from the expansion frames.
+
+    A head the syntax file colours as a registered form (`review-revise-loop`) gets no token.
+    """
+
+    for source in compile_result.graph.modules_by_name.values():
+        for name, macro in collect_macro_catalog(source.syntax_module).definitions_by_name.items():
+            identifier = _identifier_at(syntax.get(macro.span), 1, name)
+            if identifier is not None:
+                yield SemanticToken(identifier.span, "macro", _DECLARED)
+    for frame in _expansion_frames(compile_result):
+        head = _identifier_at(syntax.get(frame.call_span), 0, frame.macro_name)
+        if head is not None and head_group(frame.macro_name) is None:
+            yield SemanticToken(head.span, "macro")
+
+
+def _expansion_frames(compile_result: LinkedStage3CompileResult) -> set[ExpansionFrame]:
+    """The macro-expansion frames on the definitions and on the nodes of the unspecialized bodies."""
+
+    stacks: list[tuple] = []
+    for compiled in compile_result.compiled_results_by_name.values():
+        stacks.extend(getattr(definition, "expansion_stack", ()) for definition in compiled.module.definitions)
+        for owner in (*compiled.typed_procedures, *compiled.typed_workflows):
+            if owner.specialization is None:
+                stacks.extend(getattr(node, "expansion_stack", ()) for node in walk_expr(owner.typed_body.expr))
+    return {frame for stack in stacks for frame in stack or () if type(frame) is ExpansionFrame}
 
 
 def _prompt_tokens_by_path(

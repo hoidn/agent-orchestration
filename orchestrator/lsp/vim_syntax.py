@@ -72,10 +72,12 @@ _STRINGS_AND_LINKS = (
     "highlight default link orcBuiltin Function",
     "highlight default link orcEffect Exception",
     "highlight default link orcMacro Macro",
-    '" Two server tokens without a standard meaning: a call with effects looks like an effect form; an extern',
-    '" like a constant.',
+    '" Server tokens without a standard meaning: a call with effects looks like an effect form; an extern like a',
+    '" constant; a macro call like the library macro, while a prompt (also `macro`) keeps the theme\'s macro colour.',
     "highlight default link @lsp.typemod.function.effect.orc orcEffect",
     "highlight default link @lsp.typemod.variable.readonly.orc Constant",
+    "highlight default link @lsp.type.macro.orc orcMacro",
+    "highlight default link @lsp.typemod.macro.prompt.orc @lsp.type.macro",
     'let b:current_syntax = "orc"',
 )
 
