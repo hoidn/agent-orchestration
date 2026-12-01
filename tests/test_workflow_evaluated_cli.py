@@ -71,7 +71,7 @@ def _run_cli(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     return subprocess.run(
-        [sys.executable, "-m", "orchestrator", "run", *arguments],
+        [sys.executable, "-m", "orchestrator", "run", "--no-chat", *arguments],
         cwd=root,
         env=env,
         capture_output=True,

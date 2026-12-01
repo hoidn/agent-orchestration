@@ -27,6 +27,10 @@ PROGRAM = '''\
 
 
 def _cli(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """`orchestrator ARGUMENTS` in `root`; `run` and `resume` under `--no-chat`, since the stand-ins of the tests that
+    share this helper read their prompt to the end of standard input."""
+    if arguments[:1] in (("run",), ("resume",)):
+        arguments = (arguments[0], "--no-chat", *arguments[1:])
     env = {
         **os.environ,
         "PYTHONPATH": str(Path(__file__).parents[1]),

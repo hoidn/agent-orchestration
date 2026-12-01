@@ -68,7 +68,7 @@ def _run(root: Path, fixture, *inputs: str, results=(PLAN, FEEDBACK)):
     source, providers, prompts, _request = fixture
     # Setup for the REPL under test, so it runs in-process.
     return cli_inprocess(
-        root, "run", str(source),
+        root, "run", "--no-chat", str(source),
         "--source-root", str(source.parent),
         "--provider-externs-file", str(providers),
         "--prompt-externs-file", str(prompts),

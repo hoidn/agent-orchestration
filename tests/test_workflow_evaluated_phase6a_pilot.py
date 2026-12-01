@@ -183,7 +183,7 @@ def _run_variant(root: Path, frontend: list[str], focus: str, marker: str) -> Ro
                               "--input-file", "inputs.json", "--dry-run"])
     assert dry_run.returncode == 0, dry_run.stderr
     stopped = _capture(root, [sys.executable, "-c", STOP_AFTER_COMMIT,
-                              "run", *frontend, "--input-file", "inputs.json"],
+                              "run", "--no-chat", *frontend, "--input-file", "inputs.json"],
                        {"STOP_AFTER_COMMIT": marker})
     assert stopped.returncode == 75, stopped.stderr
 
@@ -198,7 +198,7 @@ def _run_variant(root: Path, frontend: list[str], focus: str, marker: str) -> Ro
 
 
 def _resume_and_replay(root: Path, authority, prefix: bytes, paused_requests: list[dict]) -> Route:
-    resumed = _capture(root, [sys.executable, "-m", "orchestrator", "resume", authority.run_root.name])
+    resumed = _capture(root, [sys.executable, "-m", "orchestrator", "resume", authority.run_root.name, "--no-chat"])
     assert resumed.returncode == 0, resumed.stderr
     authority, snapshot = checked_run(root)
     assert authority.memo_path.read_bytes().startswith(prefix)
@@ -292,7 +292,7 @@ def _run_reviewed_variant(root: Path, frontend: list[str], marker: str, paused_c
                               "--input-file", "inputs.json", "--dry-run"])
     assert dry_run.returncode == 0, dry_run.stderr
     stopped = _capture(root, [sys.executable, "-c", STOP_AFTER_COMMIT,
-                              "run", *frontend, "--input-file", "inputs.json"],
+                              "run", "--no-chat", *frontend, "--input-file", "inputs.json"],
                        {"STOP_AFTER_COMMIT": marker})
     assert stopped.returncode == 75, stopped.stderr
 

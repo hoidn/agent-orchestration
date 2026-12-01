@@ -64,7 +64,7 @@ def test_public_completed_resume_uses_authority_without_state_view(tmp_path, mon
 
 def _resume_cli(root: Path, run_id: str):
     return subprocess.run(
-        [sys.executable, '-m', 'orchestrator', 'resume', run_id], cwd=root,
+        [sys.executable, '-m', 'orchestrator', 'resume', run_id, '--no-chat'], cwd=root,
         env={**os.environ, 'PYTHONPATH': str(Path(__file__).parents[1]),
              'PYTHONDONTWRITEBYTECODE': '1'}, capture_output=True, text=True,
     )

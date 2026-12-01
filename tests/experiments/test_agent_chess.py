@@ -129,7 +129,7 @@ def test_public_run_alternates_two_rounds_and_completed_resume_does_not_redispat
     compiled = _cli(root, env, "compile", *args)
     assert compiled.returncode == 0, compiled.stderr
 
-    result = _cli(root, env, "run", *args, *_input_args())
+    result = _cli(root, env, "run", "--no-chat", *args, *_input_args())
     assert result.returncode == 0, result.stderr
     calls = _calls(root)
     assert [call["provider"] for call in calls] == ["codex", "claude", "codex", "claude"]
@@ -144,7 +144,7 @@ def test_public_run_alternates_two_rounds_and_completed_resume_does_not_redispat
     }
     requests_before = (root / "provider_calls.jsonl").read_bytes()
     memo_before = (run_root / "memo.jsonl").read_bytes()
-    resumed = _cli(root, env, "resume", run_root.name)
+    resumed = _cli(root, env, "resume", "--no-chat", run_root.name)
     assert resumed.returncode == 0, resumed.stderr
     assert (root / "provider_calls.jsonl").read_bytes() == requests_before
     assert (run_root / "memo.jsonl").read_bytes() == memo_before
@@ -181,7 +181,7 @@ def test_provider_stdout_is_visible_while_its_result_file_is_pending(tmp_path):
 
 def test_invalid_black_result_preserves_last_accepted_white_board(tmp_path):
     root, env = _workspace(tmp_path, bad_call=1, bad_output="not-json")
-    result = _cli(root, env, "run", *_arguments(root), *_input_args(rounds=1))
+    result = _cli(root, env, "run", "--no-chat", *_arguments(root), *_input_args(rounds=1))
     assert result.returncode == 1
     assert [call["provider"] for call in _calls(root)] == ["codex", "claude"]
     assert (root / BOARD_PATH).read_text() == POSITIONS[1]
@@ -200,7 +200,7 @@ def test_invalid_black_result_preserves_last_accepted_white_board(tmp_path):
     failed_black_evidence = {path.name: path.read_bytes() for path in failed_black_attempt.iterdir()}
 
     env["CHESS_BAD_CALL"] = "-1"
-    resumed = _cli(root, env, "resume", run_root.name)
+    resumed = _cli(root, env, "resume", "--no-chat", run_root.name)
     assert resumed.returncode == 0, resumed.stderr
     calls = _calls(root)
     assert [call["provider"] for call in calls] == ["codex", "claude", "claude"]
@@ -217,7 +217,7 @@ def test_invalid_black_result_preserves_last_accepted_white_board(tmp_path):
 
 def test_non_outcome_black_result_preserves_last_accepted_white_board(tmp_path):
     root, env = _workspace(tmp_path, bad_call=1, bad_output="17")
-    result = _cli(root, env, "run", *_arguments(root), *_input_args(rounds=1))
+    result = _cli(root, env, "run", "--no-chat", *_arguments(root), *_input_args(rounds=1))
     assert result.returncode == 1
     assert (root / BOARD_PATH).read_text() == POSITIONS[1]
     _, snapshot = _run_snapshot(root)
@@ -229,7 +229,7 @@ def test_non_outcome_black_result_preserves_last_accepted_white_board(tmp_path):
 def test_blocked_result_commits_and_ends_game_without_retry(tmp_path, blocked_call, side):
     blocked = {"variant": "Blocked", "reason": "no legal move"}
     root, env = _workspace(tmp_path, bad_call=blocked_call, bad_output=json.dumps(blocked))
-    result = _cli(root, env, "run", *_arguments(root), *_input_args(rounds=2))
+    result = _cli(root, env, "run", "--no-chat", *_arguments(root), *_input_args(rounds=2))
     assert result.returncode == 0, result.stderr
     assert [call["provider"] for call in _calls(root)] == ["codex", "claude"][:blocked_call + 1]
     assert (root / BOARD_PATH).read_text() == POSITIONS[blocked_call]

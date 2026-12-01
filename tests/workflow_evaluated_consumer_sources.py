@@ -222,7 +222,10 @@ def requests(root: Path) -> list[dict]:
 
 
 def stop_after(root: Path, argv: list[str], marker: str) -> None:
-    """Run `orchestrator <argv>` and stop it right after the first commit whose identity has `marker`."""
+    """Run `orchestrator <argv>` and stop it right after the first commit whose identity has `marker`; `run` and
+    `resume` under `--no-chat`, since the stand-ins read their prompt to the end of standard input."""
+    if argv[:1] in (["run"], ["resume"]):
+        argv = [argv[0], "--no-chat", *argv[1:]]
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1", "STOP_AFTER_COMMIT": marker}
     stopped = subprocess.run([sys.executable, "-c", STOP_AFTER_COMMIT, *argv], cwd=root, env=env,
                              capture_output=True, text=True, check=False)
@@ -265,7 +268,7 @@ def resume_without_bytecode_flag(root: Path, run_id: str) -> subprocess.Complete
     """
     env = {key: value for key, value in os.environ.items() if key != "PYTHONDONTWRITEBYTECODE"}
     env.update(PYTHONPATH=str(ROOT), PYTHONPYCACHEPREFIX=str(root.parent / "pycache"))
-    return subprocess.run([sys.executable, "-m", "orchestrator", "resume", run_id], cwd=root, env=env,
+    return subprocess.run([sys.executable, "-m", "orchestrator", "resume", run_id, "--no-chat"], cwd=root, env=env,
                           capture_output=True, text=True, check=False)
 
 

@@ -249,7 +249,7 @@ def run(base, program, scenario):
     if config is not None:
         (repo / "dev-check.json").write_text(json.dumps(config))
     (world / "inputs.json").write_text(json.dumps(INPUTS))
-    proc = orchestrator(world, "run", str(HERE / f"{program}.orc"), "--entry-workflow", f"{program}::run",
+    proc = orchestrator(world, "run", "--no-chat", str(HERE / f"{program}.orc"), "--entry-workflow", f"{program}::run",
                         "--source-root", str(HERE), *FLAGS, "--input-file", str(world / "inputs.json"))
     print(f"\n== {program} / {scenario}: run exit {proc.returncode}")
     print("\n".join(line for line in proc.stderr.splitlines() if line.startswith(("start ", "commit "))))
@@ -257,7 +257,7 @@ def run(base, program, scenario):
     (run_root,) = (repo / ".orchestrate" / "runs").iterdir()
     if KILL in answers:
         assert proc.returncode == -9, proc.stdout + proc.stderr
-        proc = orchestrator(world, "resume", run_root.name)
+        proc = orchestrator(world, "resume", run_root.name, "--no-chat")
         left += stray(world, proc)
         print(f"-- resume exit {proc.returncode}; steps started again:")
         print("\n".join(line for line in proc.stderr.splitlines() if line.startswith(("start ", "commit "))))

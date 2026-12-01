@@ -311,7 +311,7 @@ def _wait_for_marker(process: subprocess.Popen, path: Path) -> dict | None:
 def resume(root: Path, run_id: str) -> subprocess.CompletedProcess[str]:
     """`orchestrator resume` like `_resume_cli`, but a resume that blocks fails at `DEADLINE`."""
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"}
-    return subprocess.run([sys.executable, "-m", "orchestrator", "resume", run_id], cwd=root, env=env,
+    return subprocess.run([sys.executable, "-m", "orchestrator", "resume", run_id, "--no-chat"], cwd=root, env=env,
                           capture_output=True, text=True, check=False, timeout=DEADLINE)
 
 
@@ -319,8 +319,11 @@ def kill_at(root: Path, control: Path, argv: list[str], window: dict | None, che
     """Run `argv` in its own session until the marker, `check(marker)` the held state, then SIGKILL it.
 
     `window` (the `RECOVERY_WINDOW` gate configuration) selects `GATE`; without it the
-    public CLI runs unwrapped and a stand-in publishes the marker named by `env`.
+    public CLI runs unwrapped and a stand-in publishes the marker named by `env`. `run` and `resume` run under
+    `--no-chat`: the stand-ins read their prompt to the end of standard input.
     """
+    if argv[:1] in (["run"], ["resume"]):
+        argv = [argv[0], "--no-chat", *argv[1:]]
     control.mkdir(parents=True, exist_ok=True)
     marker_path = control / "marker.json"
     assert not marker_path.exists(), f"stale marker {marker_path}"

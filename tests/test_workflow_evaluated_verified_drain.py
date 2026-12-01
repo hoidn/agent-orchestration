@@ -397,7 +397,7 @@ def test_public_completed_resume_refuses_a_changed_or_missing_captured_history(t
 def _stopped_after_commit(root: Path, frontend: list[str], marker: str) -> tuple[Path, list[dict], int]:
     """Stop the public run abruptly right after the first commit whose identity contains marker."""
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1", "STOP_AFTER_COMMIT": marker}
-    stopped = subprocess.run([sys.executable, "-c", STOP_AFTER_COMMIT, "run", *frontend, *INPUTS],
+    stopped = subprocess.run([sys.executable, "-c", STOP_AFTER_COMMIT, "run", "--no-chat", *frontend, *INPUTS],
                              cwd=root, env=env, capture_output=True, text=True, check=False)
     assert stopped.returncode == 75, stopped.stderr
     run_root, rows, snapshot = _memo(root)

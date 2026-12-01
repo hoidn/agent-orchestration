@@ -34,7 +34,10 @@ DRIVER = _FAKE_OBSERVATION + "import sys\nfrom orchestrator.cli import main\nsys
 
 
 def _cli(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
-    """`orchestrator <argv>` with the fake observation backend."""
+    """`orchestrator <argv>` with the fake observation backend; `run` and `resume` under `--no-chat`, since the
+    stand-ins read their prompt to the end of standard input."""
+    if argv[:1] in (("run",), ("resume",)):
+        argv = (argv[0], "--no-chat", *argv[1:])
     return subprocess.run([sys.executable, "-c", DRIVER, *argv], cwd=root, capture_output=True, text=True, check=False,
                           env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"})
 

@@ -174,11 +174,11 @@ def cli(root: Path, *argv: str, plan: list = ()) -> subprocess.CompletedProcess[
 
 
 def run(root: Path, *extra: str, plan: list = ()) -> subprocess.CompletedProcess[str]:
-    return cli(root, *RUN, "--input", f"task={TASK}", *extra, plan=plan)
+    return cli(root, *RUN, "--no-chat", "--input", f"task={TASK}", *extra, plan=plan)
 
 
 def resume(root: Path, plan: list = ()) -> subprocess.CompletedProcess[str]:
-    return cli(root, "resume", run_root(root).name, plan=plan)
+    return cli(root, "resume", run_root(root).name, "--no-chat", plan=plan)
 
 
 def requests(root: Path) -> list[dict]:
@@ -489,8 +489,8 @@ def test_run_killed_between_the_launches_runs_the_call_again(tmp_path):
 def test_run_killed_during_the_contract_launch_runs_the_call_again(tmp_path):
     """11. The run is killed during the contract launch: the same."""
     root = workspace(tmp_path / "w", TWO_TURN, "claude_unrestricted_workspace")
-    process = subprocess.Popen([sys.executable, "-m", "orchestrator", *RUN, "--input", f"task={TASK}"], cwd=root,
-                               env=_env(root, [{}, {"hang": True}]), stdout=subprocess.DEVNULL,
+    process = subprocess.Popen([sys.executable, "-m", "orchestrator", *RUN, "--no-chat", "--input", f"task={TASK}"],
+                               cwd=root, env=_env(root, [{}, {"hang": True}]), stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, start_new_session=True)
     pid_file = root / "requests.jsonl.pid"
     deadline = time.monotonic() + 120
