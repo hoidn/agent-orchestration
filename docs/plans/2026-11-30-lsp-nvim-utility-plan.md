@@ -204,6 +204,45 @@ keyword now depends on which list encloses it, so a keyword of a user's
 procedure call and a keyword of a built-in form are told apart by the
 enclosing head, by structure and not by spelling.
 
+## Third round: completion
+
+Selected 2026-11-30 after a check in the owner's editor: in a saved file,
+completion offers procedures, workflows and form heads, and no local name,
+type, prompt, field or keyword; in an unsaved buffer, which is when a person
+types, form heads only, because an edit drops the accepted compile and the L2
+rule forbids a stale callable. The owner's ruling (ledger, 2026-11-30) lets
+completion, and completion only, answer from the last good compile.
+
+- **C1, names from the last good compile.** The server keeps, per open
+  document, its last successful compile until the document closes. Where the
+  L2 selector gives recovery completion (unsaved, compiling, failing),
+  completion answers that compile's rows with `isIncomplete=true`; with no
+  successful compile yet, the form heads only, as before. The state machine
+  stays fail-closed; definition, hover, references, document symbols and
+  semantic tokens are unchanged; configuration-stale, closed and unassociated
+  documents stay empty.
+- **C2, more names.** A document's rows add the prompts visible in it (own and
+  imported, with their slots and result), the types visible in it (records,
+  unions, enums, paths; own and imported, with their kind) and the local names
+  bound in it (parameters and binders, with their type where the index has
+  one). Locals are per document, not per scope. Names come from the index's
+  facts, not from text.
+- **C3, what fits at the cursor.** For completion only, the server reads the
+  buffer's text before the cursor with one forward scan that tracks open lists
+  and skips strings and comments. After `name.` it offers the fields of the
+  record type recorded for each binder `name` (of each type, when binders of
+  that name differ) or, after an enum's name, its values; inside an open list
+  it offers the keywords of its head: a prompt's slots, a procedure's,
+  workflow's, role's or `bind-proc`/`call` target's parameters, a built-in
+  form's keywords from the registry, less those already written. These rows
+  come first, then the C2 rows. `.`, `:` and `(` trigger completion.
+
+What this makes harder: completion is the one request that answers from a
+compile that may no longer match the text and the one place the server reads
+source text, so a name can be offered that the next save refuses (a
+diagnostic then says so). Locals are offered outside their scope until scope
+ranges come from the compiler's traversal.
+
 ## Not selected
 
 - Answers in an unsaved buffer (definition, hover, completion of callables
@@ -241,3 +280,4 @@ options; the ledger records both tables.
 | 2026-11-30 | D1 built on `lsp-builtin-hover`: the compiler's symbol projection (`authored_symbols.py`) lists a `defprompt` written in the file, cross-checked by name and span against the module's own prompt catalog (not imported, not produced by a macro: a macro's `defprompt` has no `defprompt` head in the original syntax); the server gives it the LSP kind `String`. Nine symbol kinds (the capability matrix said ten, counting retired `defresource` and `deftransition`). Test: `tests/test_workflow_lisp_lsp_builtin_hover.py` over the new fixture `lsp_builtin_hover/`. |
 | 2026-11-30 | H4 built. The text lives in `form_registry.py` as a table beside the registry, `FORM_TEXT` (head to syntax line, summary, keywords, nested keywords) and `BUILTIN_TYPE_TEXT`, not as `FormSpec` fields: `FormSpec` takes part in no identity or serialization (it is read through `get_form_spec`, `registered_form_heads` and the reserved and top-level sets), but the 38 pure-operator specs are made in one comprehension from `PURE_EXPR_OPERATOR_CATALOG`, so a field would have needed a lookup by head anyway. Hover reads the original syntax of each module's retained forms: a head of a registered form, a keyword by the nearest enclosing list headed by an identifier (that form's keywords; under a list headed by a name the author chose, the next form's nested keywords: slot kinds, `:default`, `(result T …)` guidance, `:captures`, `:observes`), a written type naming built-in types (the compiler-kept types of `_written_types`). Skipped: a `defmacro`'s template and a macro call's arguments (macro names from the module's own catalog and its import scope; `review-revise-loop` answers on its head), and any token that is a link's reference or a definition's own name. A head with a type line keeps it, the text follows. `compile ask_roles.orc`: stdout, `closed_program.json` and `manifest.json` byte-identical before and after (fresh build directory). Not reachable: the module header and directives (`workflow-lisp`, `:language`, `:target-dsl`, `defmodule`, `import`, `export`, `:as`, `:only`), for which the syntax module keeps no original lists; making them answer needs tooling-only head and keyword spans on the directives, not selected. Unverified, said only as far as checked: `PathRel` and `RunId` (the specification lists them without a meaning; the line says "a primitive scalar type of the prelude"); `phase-target` (the documents show two arguments, the code takes one symbol; the text follows the code); `review-revise-loop` (its keywords are read by position; the summary says so); `run-ref` `:setup` with commands and `:network :model-only` (taken from the drafting guide); `command-result` (does not refuse an unknown keyword; the four it reads are listed). Keyword lists compared with parser data where it exists: `agent` (`agent_forms._AGENT_KEYWORDS`), `defprompt` slot kinds (`PromptSlotKind`), `run-ref` limits and networks (`run_ref.contracts`); every other form keeps its accepted keywords in a set local to its parser function. |
 | 2026-11-30 | Probe on the five `workflows/examples/*.orc` (all compile), Neovim plugin options (source root `workflows/examples`, manifests from `inputs/<stem>/`), first character of each atom, definition / hover answer rates before → after: head (235) 11.9% / 67.7% → 11.9% / 88.9%; keyword (175) 29.1% / 29.1% → 29.1% / 93.1%; Capital (127) 43.3% / 62.2% → 43.3% / 98.4%; name (91) 57.1% / 90.1% unchanged; dotted (48) 54.2% / 100% unchanged; literal (41) 0% / 0%. Still nothing: the directive heads and header keywords above (17 heads, 12 keywords), names at their own binding that answer nothing before either (the `let*` binders `planner`, `coder`, `reviewer`; a parameter `question`; `let-proc` locals and their parameter lists `review-proposal`, `revise-proposal`, `(proposal)`), the effect `(uses-command launch_experiment)` and that command name in `command-result`, the value `relpath` of `:kind`, and two parts of a type written with a space (`Decision[ReviewNotes ReviewBlocker]`), which the probe splits. |
+| 2026-11-30 | Owner's ruling on completion in an unsaved buffer. Asked: "May completion answer from the last good compile while the buffer has unsaved edits? I recommend yes, for completion only. A stale name offered there is harmless, because a wrong one gets a diagnostic at the next save; go-to-definition, hover and references would stay strict." Answer: "yes". This replaces, for completion only, the L2 rule that a dirty or failing entry gets no stale callable, and the first-round default under "Not selected". Third round selected by the coordinator: C1 to C3 (section "Third round: completion"), on `lsp-builtin-hover`. |
