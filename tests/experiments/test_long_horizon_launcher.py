@@ -2082,16 +2082,54 @@ def test_before_the_pilot_s_figures_only_the_smoke_and_the_pilot_may_start(short
         (True, None), (True, None), (False, "the pilot's figures are not entered")]
 
 
-@pytest.mark.parametrize("value,want", [("69", True), ("70", False)])
-def test_a_utilisation_header_closes_starts_at_or_above_100_minus_f(short, value, want):
-    root = _state(short)
-    criterion = json.loads(json.dumps(CRITERION))
-    criterion["allowance_guard"]["utilisation_header"] = "anthropic-ratelimit-unified-utilization"
-    _allowance(root, INPUTS, FIGURES, _reading(_local("2026-11-18 08:00")))
+# The utilisation check (D4) on the header and value the live probe recorded (fixtures/live-probe): a fraction.
+PROBE_HEADERS = json.loads((KIT / "fixtures" / "live-probe" / "passthrough-log.json").read_text())["requests"][0]["headers"]
+UTILISATION = "anthropic-ratelimit-unified-7d-utilization"
+
+
+def _answered(root, *rows):
+    """Passthrough rows of vendor answers, each (status, the headers the passthrough logged)."""
     with open(root / "passthrough" / "requests.jsonl", "a") as fh:
-        fh.write(json.dumps({"time": 1.0, "slot": "x", "status": 200, "usd": 0.0,
-                             "headers": {"anthropic-ratelimit-unified-utilization": value}}) + "\n")
-    assert ladder.guard(root, criterion, _entry(), _local(WED_10))[0] is want
+        for i, (status, headers) in enumerate(rows):
+            fh.write(json.dumps({"time": 1.0 + i, "slot": "x", "status": status, "usd": 0.0, "headers": headers}) + "\n")
+
+
+def _utilisation_guard(short, *rows, inputs=INPUTS):
+    root = _state(short)
+    _allowance(root, inputs, FIGURES, _reading(_local("2026-11-18 08:00")))
+    _answered(root, *rows)
+    return _guard(root, WED_10)[:2]
+
+
+def test_the_guard_reads_the_utilisation_header_the_live_probe_recorded():
+    assert (CRITERION["allowance_guard"]["utilisation_header"], PROBE_HEADERS[UTILISATION]) == (UTILISATION, "0.98")
+
+
+def test_the_probe_s_recorded_answer_closes_starts_at_an_f_week_of_30(short):
+    assert _utilisation_guard(short, (200, PROBE_HEADERS))[0] is False
+
+
+@pytest.mark.parametrize("value,want", [("0", True), ("0.69", True), ("0.6999", True), ("0.7", False), ("0.70", False),
+                                        ("0.71", False), ("1", False), ("1.2", False)])
+def test_the_weekly_fraction_in_points_closes_starts_at_or_above_100_minus_f_week(short, value, want):
+    assert _utilisation_guard(short, (200, {UTILISATION: value}))[0] is want
+
+
+def test_the_five_hour_share_does_not_enter_the_utilisation_check(short):
+    """F-week 30, F-five 60: a weekly utilisation of 50 points is below 100 - F-week, whatever F-five is."""
+    assert _utilisation_guard(short, (200, {UTILISATION: "0.5"}), inputs={**INPUTS, "f_five": 60}) == (True, None)
+
+
+@pytest.mark.parametrize("headers", [{}, {UTILISATION: ""}, {UTILISATION: "high"}, {UTILISATION: "nan"},
+                                     {UTILISATION: "inf"}, {UTILISATION: "-0.1"}])
+def test_an_ordinary_answer_without_a_readable_utilisation_closes_starts(short, headers):
+    assert _utilisation_guard(short, (200, {**PROBE_HEADERS, UTILISATION: "0.1"}), (200, headers))[0] is False
+
+
+def test_the_latest_ordinary_answer_decides_and_an_error_answer_or_none_at_all_leaves_the_reading_to_govern(short):
+    assert ([_utilisation_guard(short / name, *rows)[0] for name, rows in (
+        ("none", ()), ("error", ((529, {}),)), ("later", ((200, {UTILISATION: "0.98"}), (200, {UTILISATION: "0.1"}))),
+        ("after-error", ((200, {UTILISATION: "0.98"}), (529, {}))))]) == [True, True, True, False]
 
 
 def test_a_reading_or_a_change_of_the_allowance_inputs_is_recorded_and_leaves_the_manifest_hash_alone(short):

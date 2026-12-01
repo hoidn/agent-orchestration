@@ -1499,15 +1499,26 @@ def _budget_refusal(root, ladder, state, reading, need, now):
 
 
 def _utilisation_refusal(root, ladder, inputs):
-    """If the live probe names a header that reports the account's utilisation, its latest value at or above
-    100 - F closes starts. Open ruling: which F, the header naming no window; the larger F is read (cautious)."""
+    """The weekly utilisation the latest ordinary (200) vendor answer reports, under the header the live probe
+    recorded (a fraction: "0.98"), in points: at or above 100 - F-week closes starts (D4; the header names the
+    seven-day window, so F-five has no part). An ordinary answer without the header, or with a value that is not a
+    finite number of at least zero, closes starts as a window without a reading does (D4). Before the first ordinary
+    answer, and after error answers (which need not carry it), the owner's reading alone governs."""
     header = ladder["allowance_guard"]["utilisation_header"]
     if header in (None, "none"):
         return None
-    values = [r["headers"][header] for r in _jsonl(root / "passthrough" / "requests.jsonl")
-              if header in (r.get("headers") or {})]
-    if values and float(values[-1]) >= 100 - max(inputs["f_week"], inputs["f_five"]):
-        return f"the account's utilisation {values[-1]} is at or above the owner's share"
+    answers = [r["headers"] for r in _jsonl(root / "passthrough" / "requests.jsonl")
+               if r.get("status") == 200 and "headers" in r]
+    if not answers:
+        return None
+    try:
+        points = round(float(answers[-1][header]) * 100, 6)
+    except (KeyError, ValueError):
+        points = None
+    if points is None or not 0 <= points < float("inf"):
+        return f"the latest ordinary answer has no readable {header}"
+    if points >= 100 - inputs["f_week"]:
+        return f"the account's weekly utilisation {points:g} is at or above 100 - F-week {inputs['f_week']:g}"
     return None
 
 

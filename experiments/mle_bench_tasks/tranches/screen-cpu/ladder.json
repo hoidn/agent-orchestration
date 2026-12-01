@@ -396,7 +396,7 @@
     "starts": true,
     "usd": true,
     "k_n": true,
-    "reward": "the verifier's; 0 when the verifier gives none (it ran after a timeout kill)",
+    "reward": "the verifier's, and only what a verifier gave: one that gave none is regraded, never scored 0 (the verifier runs after a timeout kill)",
     "rerun": false
    },
    "infrastructure_failure": {
@@ -1158,7 +1158,27 @@
    "others": "follow once that session's first request is answered",
    "no_reset_named": "the tranche pauses for the coordinator"
   },
-  "vendor_headers_confirmed": null
+  "vendor_headers_confirmed": {
+   "recorded": "the live probe of 2026-11-17: three ordinary 200 answers (fixtures/live-probe/passthrough-log.json)",
+   "sent_on_each": [
+    "anthropic-ratelimit-unified-status",
+    "anthropic-ratelimit-unified-reset",
+    "anthropic-ratelimit-unified-representative-claim",
+    "anthropic-ratelimit-unified-overage-status",
+    "anthropic-ratelimit-unified-overage-disabled-reason",
+    "anthropic-ratelimit-unified-upgrade-paths",
+    "anthropic-ratelimit-unified-fallback-percentage",
+    "anthropic-ratelimit-unified-7d-status",
+    "anthropic-ratelimit-unified-7d-reset",
+    "anthropic-ratelimit-unified-7d-utilization",
+    "anthropic-ratelimit-unified-7d-surpassed-threshold"
+   ],
+   "not_sent": [
+    "anthropic-ratelimit-unified-overage-in-use",
+    "any five-hour header"
+   ],
+   "not_recorded": "a vendor 429: signal_1's rejected form stays the stand-in's, and until_recorded holds"
+  }
  },
  "paid_usage": {
   "source": "plan D4 (paid extra usage must be off); fixture token-paid-extra-usage-normal-end; stub_api.py (OVERAGE); passthrough.py (PAID_USAGE, paid_signal)",
@@ -1266,12 +1286,15 @@
   "figure": "the pilot's priced usage over the points the meter moved plus one (its cautious end)",
   "no_five_hour_figure": "two attempts at a time until the owner has read that meter around a stretch in which only the ladder used the account",
   "closing_margin": "the length of the longest pilot session, rounded up to the hour",
-  "utilisation_header": null,
+  "utilisation_header": "anthropic-ratelimit-unified-7d-utilization",
   "utilisation_check": {
    "if": "utilisation_header names a header (it is \"none\" when the live probe finds none)",
-   "closes_starts": "whenever that figure is at or above 100 − F for its window, whoever used the allowance",
+   "value": "a fraction of the seven-day window (the live probe recorded \"0.98\"); times 100 is points",
+   "read_from": "the latest ordinary (200) vendor answer in the passthrough's log; before the first one the owner's reading alone governs",
+   "closes_starts": "whenever that figure in points is at or above 100 − F-week, whoever used the allowance; the probe recorded no five-hour header, so F-five has no part",
+   "unreadable": "an ordinary answer without the header, or with a value that is not a finite number of at least zero, closes starts, as a window without a reading does (D4)",
    "adds": "a check; it replaces no reading",
-   "rule": "If ordinary responses report the account's utilisation (the probe shows whether, and under which header; none is named here because no recording shows one), the launcher also closes starts whenever that figure is at or above 100 − F for its window, whoever used the allowance. It adds a check and replaces no reading (D4)."
+   "rule": "If ordinary responses report the account's utilisation (the live probe recorded anthropic-ratelimit-unified-7d-utilization on all three, a fraction), the launcher also closes starts whenever that figure is at or above 100 − F for its window, whoever used the allowance. It adds a check and replaces no reading (D4)."
   },
   "readings": "at each weekly reset, and before each of the owner's windows of hours opens: the weekly and the five-hour meter, with the time and each meter's reset time (D4)",
   "after_a_five_hour_reset": "until the owner gives a reading for the new five-hour window, the ladder's usage in any five hours stays within (100 − F-five) × the five-hour figure; the owner's own use of that window is unseen (D4)"
@@ -1670,18 +1693,6 @@
  },
  "pending": [
   {
-   "field": "usage_limits.vendor_headers_confirmed",
-   "type": "object",
-   "filled_by": "Task 4, the live probe (item 2), and any coordinator row that revises the paid-usage stop from it",
-   "why": "D4: the header names were read from the CLI's bundle and recorded against the stand-in only; the live probe confirms them"
-  },
-  {
-   "field": "allowance_guard.utilisation_header",
-   "type": "string",
-   "filled_by": "Task 4, the live probe (item 2): the header that reports utilisation on ordinary responses, or \"none\"",
-   "why": "D4: the probe shows whether ordinary responses report the account's utilisation, and under which header"
-  },
-  {
    "field": "tasks.qualified",
    "type": "array",
    "filled_by": "the qualification check of family plan M2 on this machine (Tasks 10b and 12b), from its row in the tranche's ledger",
@@ -1762,6 +1773,20 @@
    "type": "number",
    "filled_by": "feat/lh-readout: the dominance threshold D6 states in prose, as a number the readout reads",
    "source": "coordinator ruling 2026-11-14 (R3), plan ledger row of Task 6's revision: the same level as the effort test"
+  },
+  {
+   "field": "usage_limits.vendor_headers_confirmed",
+   "type": "object",
+   "filled_by": "Task 4, the live probe (item 2), and any coordinator row that revises the paid-usage stop from it",
+   "why": "D4: the header names were read from the CLI's bundle and recorded against the stand-in only; the live probe confirms them",
+   "source": "the live probe's passthrough log (fixtures/live-probe/passthrough-log.json; plan ledger rows of 2026-11-17 and ruling LH-R1), entered by the plan ledger row of 2026-11-30"
+  },
+  {
+   "field": "allowance_guard.utilisation_header",
+   "type": "string",
+   "filled_by": "Task 4, the live probe (item 2): the header that reports utilisation on ordinary responses, or \"none\"",
+   "why": "D4: the probe shows whether ordinary responses report the account's utilisation, and under which header",
+   "source": "the live probe's passthrough log (fixtures/live-probe/passthrough-log.json: 7d-utilization 0.98 on all three answers; plan ledger row of 2026-11-17), entered by the plan ledger row of 2026-11-30"
   }
  ],
  "filled_rule": "A pending field is filled by giving it, for its tranche, in criterion_fields.json `filled` ({tranche: {field: {value, source}}}) and running make_criterion.py; it then moves from `pending` to `filled` with its source. Entries copied from the ladder's ladder.json (the live probe's two fields, and the fields the ladder has filled in the groups copied here) name the ladder plan's tasks and are filled there: regenerate to take the ladder's value. `manifest.py write --freeze` refuses while `pending` is non-empty, any null is left, or a filled field fails its type or names no source.",
