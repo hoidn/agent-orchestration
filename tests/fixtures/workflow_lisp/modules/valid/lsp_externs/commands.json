@@ -1,0 +1,23 @@
+{
+  "dev-check": {"stable_command": ["python", "check.py"], "closure": ["check.py"]},
+  "fetch_report": {
+    "kind": "certified_adapter",
+    "stable_command": ["python", "check.py", "fetch-report"],
+    "closure": ["check.py"],
+    "input_contract": {"type": "object"},
+    "output_type_name": "Report",
+    "effects": ["structured_result"],
+    "path_safety": {"kind": "workspace_relpath"},
+    "source_map_behavior": "step",
+    "fixture_ids": ["lsp_externs_fetch_report"],
+    "negative_fixture_ids": ["lsp_externs_fetch_report_invalid"],
+    "behavior_class": "structured_result",
+    "input_signature": [{"name": "answer", "type_name": "Answer", "required": true, "transport_key": "answer"}],
+    "artifact_contracts": ["lsp_externs_report"],
+    "state_writes": [],
+    "error_codes": ["lsp_externs_fetch_report_invalid"],
+    "owner_module": "externs/entry",
+    "replacement_path": null,
+    "invocation_protocol": "json_object_positional_arg"
+  }
+}

@@ -151,7 +151,7 @@ def test_current_cycle_guard_editor_session_is_read_only(
             labels
         )
 
-        unsupported_definition, _ = _request(
+        command_definition, _ = _request(
             process,
             request_id=4,
             method="textDocument/definition",
@@ -160,7 +160,10 @@ def test_current_cycle_guard_editor_session_is_read_only(
                 "position": {"line": 14, "character": 20},
             },
         )
-        assert unsupported_definition["result"] is None
+        assert command_definition["result"] == {  # the command name goes to its key in the manifest
+            "uri": commands_path.as_uri(),
+            "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 28}},
+        }
 
         _change(
             process,

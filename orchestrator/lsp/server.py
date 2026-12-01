@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Mapping
+import json
 import logging
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -38,6 +40,8 @@ from .navigation import (
     definition_at_lsp_position,
     declaration_name,
     definition_under_cursor,
+    extern_at_lsp_position,
+    extern_uses,
     hover_at_lsp_position,
     references_to,
     semantic_tokens_for_document,
@@ -420,7 +424,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         self,
         params: types.DefinitionParams,
     ) -> types.Location | None:
-        """The definition of the innermost link under the cursor, from the current compile; else nothing."""
+        """The definition of the innermost link under the cursor, from the current compile; for an extern or
+        command name, its key in the manifest file; else nothing."""
 
         uri = params.text_document.uri
         navigation = self._current_navigation(uri)
@@ -428,15 +433,12 @@ class WorkflowLispLanguageServer(LanguageServer):
             return None
         snapshot, index = navigation
         source_path = _file_uri_path(uri)
-        target_span = definition_at_lsp_position(
-            index,
-            source_path=source_path,
-            line=params.position.line,
-            character=params.position.character,
-            accepted_text_by_path=dict(snapshot.accepted_text_by_path),
-        )
+        cursor = dict(source_path=source_path, line=params.position.line, character=params.position.character,
+                      accepted_text_by_path=dict(snapshot.accepted_text_by_path))
+        target_span = definition_at_lsp_position(index, **cursor)
         if target_span is None:
-            return None
+            extern = extern_at_lsp_position(index, **cursor)
+            return None if extern is None else self._manifest_key_location(*extern)
         return _location_for_span(
             target_span,
             accepted_text_by_path=dict(snapshot.accepted_text_by_path),
@@ -478,7 +480,8 @@ class WorkflowLispLanguageServer(LanguageServer):
 
         The definition is read from the requesting document's index; its links from the index of every open
         document with a current compile, without duplicates, in file and source order. An open document
-        without a current compile adds nothing.
+        without a current compile adds nothing. An extern or command name lists every token naming it, its
+        manifest key first as the declaration.
         """
 
         uri = params.text_document.uri
@@ -487,15 +490,13 @@ class WorkflowLispLanguageServer(LanguageServer):
             return None
         snapshot, index = navigation
         texts = dict(snapshot.accepted_text_by_path)
-        definition = definition_under_cursor(
-            index,
-            source_path=_file_uri_path(uri),
-            line=params.position.line,
-            character=params.position.character,
-            accepted_text_by_path=texts,
-        )
+        cursor = dict(source_path=_file_uri_path(uri), line=params.position.line,
+                      character=params.position.character, accepted_text_by_path=texts)
+        definition = definition_under_cursor(index, **cursor)
         if definition is None:
-            return None
+            extern = extern_at_lsp_position(index, **cursor)
+            return None if extern is None else self._extern_references(
+                navigation, extern, uri, include_declaration=params.context.include_declaration)
         uses: dict[tuple[str, int, int], types.Location | None] = {}
         for other_snapshot, other_index in (navigation, *self._open_navigations(exclude=_file_uri_path(uri))):
             other_texts = dict(other_snapshot.accepted_text_by_path)
@@ -505,6 +506,37 @@ class WorkflowLispLanguageServer(LanguageServer):
         if params.context.include_declaration:
             locations.insert(0, _location_for_span(declaration_name(index, definition), accepted_text_by_path=texts))
         return None if None in locations else locations
+
+    def _extern_references(
+        self,
+        navigation: tuple[AcceptedCompileSnapshot, NavigationIndex],
+        extern: tuple[str, str],
+        uri: str,
+        *,
+        include_declaration: bool,
+    ) -> list[types.Location] | None:
+        """Every token naming one extern or command in the open documents' indexes, in file and source order;
+        with the declaration, its manifest key first when the manifest has it. `None`, as for other names,
+        when a token cannot be placed in its accepted text."""
+
+        uses: dict[tuple[str, int, int], types.Location | None] = {}
+        for snapshot, index in (navigation, *self._open_navigations(exclude=_file_uri_path(uri))):
+            texts = dict(snapshot.accepted_text_by_path)
+            for span in extern_uses(index, *extern):
+                uses.setdefault(_span_order(span), _location_for_span(span, accepted_text_by_path=texts))
+        locations = [uses[key] for key in sorted(uses)]
+        if None in locations:
+            return None
+        key = self._manifest_key_location(*extern) if include_declaration else None
+        return locations if key is None else [key, *locations]
+
+    def _manifest_key_location(self, kind: str, name: str) -> types.Location | None:
+        """The key `name` of the manifest of `kind` the server was initialized with, read now."""
+
+        paths = self._require_driver().state.options.configuration
+        path = {"provider": paths.provider_externs_path, "prompt": paths.prompt_externs_path,
+                "command": paths.command_boundaries_path}[kind]
+        return None if path is None else _json_key_location(path, name)
 
     def _open_navigations(self, *, exclude: Path) -> list[tuple[AcceptedCompileSnapshot, NavigationIndex]]:
         """The current navigation of every other open document, each through `_current_navigation`."""
@@ -1252,6 +1284,52 @@ def _location_for_span(
         )
     except (AttributeError, CoordinateTranslationError, TypeError, ValueError):
         return None
+
+
+def _json_key_location(path: Path, name: str) -> types.Location | None:
+    """The range of `"name"` as a key of the top-level object of a JSON file; `None` when the file cannot be
+    read or parsed, or has no such key."""
+
+    try:
+        text = path.read_text(encoding="utf-8")
+        keys = json.loads(text)
+    except (OSError, ValueError):
+        return None
+    found = _top_level_key(text, name) if isinstance(keys, dict) and name in keys else None
+    if found is None:
+        return None
+    return types.Location(uri=path.as_uri(), range=types.Range(start=_text_position(text, found[0]),
+                                                               end=_text_position(text, found[1])))
+
+
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_KEY_COLON = re.compile(r"\s*:")
+
+
+def _top_level_key(text: str, name: str) -> tuple[int, int] | None:
+    """The offsets of the string token, at depth 1 of a parsed JSON text and followed by `:`, that decodes to
+    `name`: a key of the top-level object, never one nested in a value, and its last spelling when it is
+    written twice. Strings are skipped whole, so a bracket inside one does not count."""
+
+    depth, index, found = 0, 0, None
+    while index < len(text):
+        token = _JSON_STRING.match(text, index) if text[index] == '"' else None
+        if token is None:
+            depth += (text[index] in "{[") - (text[index] in "}]")
+            index += 1
+            continue
+        if depth == 1 and _KEY_COLON.match(text, token.end()) and json.loads(token.group()) == name:
+            found = token.start(), token.end()  # a key written twice: the last, as a JSON reader keeps it
+        index = token.end()
+    return found
+
+
+def _text_position(text: str, offset: int) -> types.Position:
+    """The LSP position of a code-point offset: its line and the UTF-16 length of the line before it."""
+
+    line_start = text.rfind("\n", 0, offset) + 1
+    return types.Position(line=text.count("\n", 0, offset),
+                          character=len(text[line_start:offset].encode("utf-16-le")) // 2)
 
 
 def _plain_value(value: object) -> object:

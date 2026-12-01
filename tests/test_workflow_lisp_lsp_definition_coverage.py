@@ -19,6 +19,8 @@ COVERAGE_ROOT = PROMPT_ROOT.parent / "lsp_definition_coverage"
 GD_ENTRY = "lsp_gd/entry.orc"
 GD_TYPES = "lsp_gd/types.orc"
 GD_TWINS = "lsp_gd/twins.orc"
+GD_FIELDS = "lsp_gd/fields.orc"
+GD_GENERIC = "lsp_gd/generic.orc"
 PROMPT_ENTRY = "lsp_prompt_tokens/entry.orc"
 PROMPT_LIB = "lsp_prompt_tokens/lib.orc"
 
@@ -78,12 +80,13 @@ COVERAGE_CASES = {
     "record-keyword": ((GD_ENTRY, 45, 17), (GD_TYPES, 6, 18)),
     # a `record` written as a field value of another constructor has no typechecker row: not covered
     "record-keyword-in-a-field-value": ((GD_ENTRY, 23, 45), None),
+    "field-after-a-dot-in-a-field-value": ((GD_ENTRY, 23, 56), (GD_TYPES, 6, 18)),
     "field-declaration": ((GD_ENTRY, 7, 19), None),
-    # a part after a dot with no field link answers nothing (the root keeps its binder): the typechecker
-    # types a `match` binder as the whole union, and a `loop/recur` `:state` record is generated
-    "field-of-a-match-binder": ((GD_ENTRY, 19, 34), None),
+    # a part after a dot of a `match` binder goes to its variant's field, of a `loop/recur` `:state` to the
+    # `loop-state` seed's field; the root keeps its binder
+    "field-of-a-match-binder": ((GD_ENTRY, 19, 34), (GD_TYPES, 9, 10)),
     "root-of-a-match-binder-field": ((GD_ENTRY, 19, 29), (GD_ENTRY, 19, 13)),
-    "field-of-a-loop-state": ((GD_ENTRY, 38, 31), None),
+    "field-of-a-loop-state": ((GD_ENTRY, 38, 31), (GD_ENTRY, 37, 42)),
     # argument keywords: `bind-proc` and a workflow `call`; a built-in form's keyword answers nothing
     "bind-proc-keyword": ((GD_ENTRY, 51, 44), (GD_ENTRY, 47, 19)),
     "workflow-call-keyword": ((GD_ENTRY, 55, 14), (GD_ENTRY, 25, 21)),
@@ -94,7 +97,7 @@ COVERAGE_CASES = {
     "variant-form-member": ((GD_ENTRY, 23, 21), (GD_TYPES, 9, 4)),
     "enum-member": ((GD_ENTRY, 60, 17), (GD_ENTRY, 57, 21)),
     "enum-name-before-a-member": ((GD_ENTRY, 60, 12), None),
-    "variant-field-keyword": ((GD_ENTRY, 23, 26), None),
+    "variant-field-keyword": ((GD_ENTRY, 23, 26), (GD_TYPES, 9, 10)),
     "member-declaration": ((GD_ENTRY, 57, 21), None),
     # names written alike in two definitions keep their own targets (lsp_gd/twins.orc)
     "field-of-the-local-record": ((GD_TWINS, 14, 24), (GD_TWINS, 8, 18)),
@@ -105,6 +108,32 @@ COVERAGE_CASES = {
     "variant-of-the-imported-union": ((GD_TWINS, 29, 8), (GD_TYPES, 9, 4)),
     "enum-value-named-like-a-variant": ((GD_TWINS, 33, 19), (GD_TWINS, 10, 17)),
     "member-of-an-imported-enum": ((GD_TWINS, 36, 17), (GD_TYPES, 7, 16)),
+    # variant fields and `loop-state` fields (lsp_gd/fields.orc); two loops' fields `round` keep their own seeds
+    "field-of-a-first-variant-binder": ((GD_FIELDS, 11, 21), (GD_FIELDS, 7, 25)),
+    "field-of-a-second-variant-binder": ((GD_FIELDS, 12, 45), (GD_FIELDS, 7, 50)),
+    "root-of-a-variant-binder-field": ((GD_FIELDS, 12, 41), (GD_FIELDS, 12, 16)),
+    "variant-form-field-keyword": ((GD_FIELDS, 15, 29), (GD_FIELDS, 7, 50)),
+    "variant-field-declaration": ((GD_FIELDS, 7, 51), None),
+    "loop-state-field-in-on-exhausted": ((GD_FIELDS, 18, 100), (GD_FIELDS, 18, 56)),
+    "loop-state-field-after-a-dot": ((GD_FIELDS, 19, 31), (GD_FIELDS, 18, 42)),
+    "loop-state-update-keyword": ((GD_FIELDS, 19, 97), (GD_FIELDS, 18, 42)),
+    "loop-state-like-keyword": ((GD_FIELDS, 19, 85), None),
+    "loop-state-field-declaration": ((GD_FIELDS, 18, 43), None),
+    "second-loop-field-after-a-dot": ((GD_FIELDS, 23, 23), (GD_FIELDS, 22, 42)),
+    "second-loop-update-keyword": ((GD_FIELDS, 23, 81), (GD_FIELDS, 22, 42)),
+    "second-loop-field-in-on-exhausted": ((GD_FIELDS, 22, 96), (GD_FIELDS, 22, 56)),
+    # nested loops both bound `s`: inside the inner loop `s` is the inner state, after it the outer one again
+    "inner-loop-field-in-on-exhausted": ((GD_FIELDS, 29, 104), (GD_FIELDS, 29, 75)),
+    "inner-loop-field-shadows-the-outer": ((GD_FIELDS, 30, 41), (GD_FIELDS, 29, 60)),
+    "inner-loop-update-keyword": ((GD_FIELDS, 30, 97), (GD_FIELDS, 29, 60)),
+    "outer-loop-field-after-the-inner-loop": ((GD_FIELDS, 31, 19), (GD_FIELDS, 27, 42)),
+    "outer-loop-update-keyword": ((GD_FIELDS, 31, 77), (GD_FIELDS, 27, 42)),
+    # a generic union's variant field, then the field of the record it holds (`Box[Pair]`)
+    "field-of-a-generic-variant": ((GD_FIELDS, 39, 24), (GD_FIELDS, 35, 34)),
+    "field-of-the-record-in-a-generic-variant": ((GD_FIELDS, 39, 30), (GD_FIELDS, 34, 18)),
+    # a variant known only from a `:where` constraint has no `defunion`: its field answers nothing
+    "field-of-a-constraint-variant": ((GD_GENERIC, 16, 22), None),
+    "root-of-a-constraint-variant-field": ((GD_GENERIC, 16, 20), (GD_GENERIC, 16, 17)),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }
@@ -120,7 +149,7 @@ PROMPT_CASES = {
     "prompt-without-fills-again": ((PROMPT_ENTRY, 42, 43), (PROMPT_ENTRY, 46, 2)),
     "in-place-unchanged": ((PROMPT_ENTRY, 23, 64), (PROMPT_ENTRY, 9, 2)),
     "alias-qualified-unchanged": ((PROMPT_ENTRY, 24, 63), (PROMPT_LIB, 8, 2)),
-    "extern-prompt": ((PROMPT_ENTRY, 34, 63), None),
+    "extern-prompt": ((PROMPT_ENTRY, 34, 63), ("prompts.json", 1, 2)),  # its key in the prompt manifest
     "prompt-parameter-use": ((PROMPT_LIB, 12, 33), (PROMPT_LIB, 11, 46)),
     "prompt-parameter-passed-on": ((PROMPT_LIB, 15, 15), (PROMPT_LIB, 14, 49)),
     "import-only-prompt": ((PROMPT_ENTRY, 4, 52), (PROMPT_LIB, 8, 2)),

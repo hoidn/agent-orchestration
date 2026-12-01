@@ -1,0 +1,4 @@
+{
+  "providers.planner": "claude",
+  "providers.coder": "claude"
+}

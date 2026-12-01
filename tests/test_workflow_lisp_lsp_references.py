@@ -16,6 +16,7 @@ from orchestrator.lsp.navigation import references_at_lsp_position
 from tests.test_workflow_lisp_lsp_definition_coverage import (
     COVERAGE_ROOT,
     GD_ENTRY,
+    GD_FIELDS,
     GD_TWINS,
     GD_TYPES,
     PROMPT_ENTRY,
@@ -53,8 +54,8 @@ COVERAGE_CASES = {
     "from-an-export-name": ((GD_ENTRY, 5, 10, False), [(GD_ENTRY, 5, 10), (GD_ENTRY, 55, 10)]),
     "from-a-field-declaration": ((GD_ENTRY, 7, 19, True), [(GD_ENTRY, 7, 19), (GD_ENTRY, 12, 23)]),
     "from-a-record-keyword": (
-        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 45, 17), (GD_ENTRY, 48, 31), (GD_TWINS, 14, 34),
-        (GD_TWINS, 20, 17), (GD_TYPES, 13, 9)],
+        (GD_ENTRY, 45, 17, True), [(GD_TYPES, 6, 19), (GD_ENTRY, 23, 56), (GD_ENTRY, 45, 17), (GD_ENTRY, 48, 31),
+        (GD_TWINS, 14, 34), (GD_TWINS, 17, 28), (GD_TWINS, 20, 17), (GD_TYPES, 13, 9)],
     ),
     "parameter-with-a-call-keyword": (
         (GD_ENTRY, 25, 21, True), [(GD_ENTRY, 25, 21), (GD_ENTRY, 26, 59), (GD_ENTRY, 55, 14)],
@@ -63,6 +64,18 @@ COVERAGE_CASES = {
         (GD_ENTRY, 19, 8, True), [(GD_TYPES, 9, 5), (GD_ENTRY, 19, 8), (GD_ENTRY, 23, 21), (GD_TWINS, 29, 8)],
     ),
     "from-an-enum-member-declaration": ((GD_ENTRY, 57, 21, True), [(GD_ENTRY, 57, 21), (GD_ENTRY, 60, 17)]),
+    "from-a-variant-field-declaration": (
+        (GD_FIELDS, 7, 51, True), [(GD_FIELDS, 7, 51), (GD_FIELDS, 12, 45), (GD_FIELDS, 15, 29)],
+    ),
+    "from-a-loop-state-field-declaration": (
+        (GD_FIELDS, 18, 43, True), [(GD_FIELDS, 18, 43), (GD_FIELDS, 19, 31), (GD_FIELDS, 19, 97), (GD_FIELDS, 19, 113)],
+    ),
+    "from-an-inner-loop-field-declaration": (
+        (GD_FIELDS, 29, 61, True), [(GD_FIELDS, 29, 61), (GD_FIELDS, 30, 41), (GD_FIELDS, 30, 97), (GD_FIELDS, 30, 109)],
+    ),
+    "from-an-outer-loop-field-declaration": (
+        (GD_FIELDS, 27, 43, True), [(GD_FIELDS, 27, 43), (GD_FIELDS, 31, 19), (GD_FIELDS, 31, 77), (GD_FIELDS, 31, 89)],
+    ),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
     "form-head": ((GD_ENTRY, 11, 3, True), []),
     "builtin-type": ((GD_ENTRY, 11, 39, True), []),
@@ -103,12 +116,13 @@ RANGE_CASES = {
         (GD_ENTRY, 19, 13), [(GD_ENTRY, 19, 13, 19, 17), (GD_ENTRY, 19, 29, 19, 33)],
     ),
     "field-of-the-local-record": (
-        (GD_TWINS, 8, 19), [(GD_TWINS, 8, 19, 8, 23), (GD_TWINS, 14, 24, 14, 28), (GD_TWINS, 17, 17, 17, 22)],
+        (GD_TWINS, 8, 19),
+        [(GD_TWINS, 8, 19, 8, 23), (GD_TWINS, 14, 24, 14, 28), (GD_TWINS, 17, 17, 17, 22), (GD_TWINS, 20, 28, 20, 32)],
     ),
     "field-of-the-imported-record": (
         (GD_TWINS, 14, 34),
-        [(GD_TYPES, 6, 19, 6, 23), (GD_ENTRY, 45, 17, 45, 22), (GD_ENTRY, 48, 31, 48, 35), (GD_TWINS, 14, 34, 14, 38),
-         (GD_TWINS, 20, 17, 20, 22), (GD_TYPES, 13, 9, 13, 13)],
+        [(GD_TYPES, 6, 19, 6, 23), (GD_ENTRY, 23, 56, 23, 60), (GD_ENTRY, 45, 17, 45, 22), (GD_ENTRY, 48, 31, 48, 35),
+         (GD_TWINS, 14, 34, 14, 38), (GD_TWINS, 17, 28, 17, 32), (GD_TWINS, 20, 17, 20, 22), (GD_TYPES, 13, 9, 13, 13)],
     ),
     "variant-of-the-local-union": ((GD_TWINS, 9, 20), [(GD_TWINS, 9, 20, 9, 24), (GD_TWINS, 24, 8, 24, 12)]),
     "variant-of-the-imported-union": (
@@ -159,7 +173,7 @@ def coverage_server(tmp_path_factory: pytest.TempPathFactory):
     workspace = _ReferencesWorkspace(
         COVERAGE_ROOT, tmp_path_factory.mktemp("refs"), {"provider_externs_path": "providers.json"}
     )
-    _open(workspace, GD_ENTRY, GD_TYPES, GD_TWINS)
+    _open(workspace, GD_ENTRY, GD_TYPES, GD_TWINS, GD_FIELDS)
     yield workspace
     workspace.close()
 
@@ -222,6 +236,7 @@ def test_references_in_an_unsaved_buffer_answer_an_empty_list(tmp_path: Path) ->
 FIXTURE_ENTRIES = (
     (COVERAGE_ROOT, GD_ENTRY, {"providers.review": "claude"}, None),
     (COVERAGE_ROOT, GD_TWINS, {"providers.review": "claude"}, None),
+    (COVERAGE_ROOT, GD_FIELDS, {"providers.review": "claude"}, None),
     (PROMPT_ROOT, PROMPT_ENTRY, {"providers.review": "claude"}, {"prompts.review": "prompts/review.md"}),
     (HOVER_ROOT, "lsp_hover/entry.orc", {"providers.review": "claude"}, None),
 )
