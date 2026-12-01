@@ -424,6 +424,10 @@ because it does not know `turn_aborted`.
   window's clock does not run, so after a detach the registry must read `idle` for the whole window
   again: a line typed just before the detach may reach the session a moment after it.
   `:timeout-sec` still bounds the call.
+  - *Limit: a renamed session.* A person who renames the session still holds and releases the
+    turn correctly, but the hang-up's cleanup is then reported incomplete
+    (`interactive_cleanup_incomplete`, N7) until the name is restored, because the ownership check
+    it shares with phased delivery names the reserved session.
 - *What a person attached read-write sees.* When the turn ends, the agent waits at its prompt as
   in any TUI session, and the person can type again. tmux's status line shows a one-line notice
   (`display-message` to that client) that the call goes on once they detach (`C-b d`).
