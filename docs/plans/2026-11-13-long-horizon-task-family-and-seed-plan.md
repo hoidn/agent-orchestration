@@ -582,11 +582,28 @@ coordinating session and the ladder draw on the same allowance.
   - *Hours.* A start is made only inside the owner's hours, and not in the last part of a
     window: the length of the longest pilot session, rounded up to the hour. A session that is
     running when a window closes runs on.
-  - *If ordinary responses report the account's utilisation* (the probe shows whether, and
-    under which header; none is named here because no recording shows one), the launcher also
-    closes starts whenever that figure is at or above 100 − F for its window, whoever used the
-    allowance. It
-    adds a check and replaces no reading.
+  - *If ordinary responses report the account's utilisation,* the launcher also closes starts
+    whenever that figure is at or above 100 − F for its window, whoever used the allowance. It
+    adds a check and replaces no reading. The live probe recorded
+    `anthropic-ratelimit-unified-7d-utilization` on every ordinary answer, a fraction of the
+    seven-day window ("0.98"), with its reset in `anthropic-ratelimit-unified-7d-reset`
+    (`ladder.json`, `allowance_guard`). It recorded no five-hour header, and no rule exists for
+    one: the passthrough's `close_starts` at a vendor 429 covers that window. Coordinator
+    rulings of 2026-11-30:
+    1. *Which answers count.* The guard reads the largest utilisation, in points, over the
+       logged 200 answers that have not expired, against 100 − F-week. An answer expires when
+       its logged seven-day reset is at or before now. An answer with no usable reset does not
+       expire by time. A stream that finishes late, or a repeated header, therefore cannot reopen
+       starts. A live answer without the header, or with a value that is not a finite number of at
+       least zero, closes starts, as a window without a reading does.
+    2. *Unblocking.* A person's `resume` newer than every closing answer lets one start through,
+       as after a usage limit, and that start's answer then governs. When the governing answer has
+       no header, an unusable value or no reset time, this is the only way out: the guard never
+       reopens starts by itself in those cases.
+    3. *Coverage.* The check covers every start, the smoke's and the pilot's included.
+    4. *Reporting.* A closing with nothing in flight is a `pause` event with the guard's reason,
+       as for a window without a reading, and `status` prints that reason instead of
+       `starts: open`.
   - The owner's inputs and readings live in the launcher's state, outside the manifest. Each
     is a ledger row. They decide when an attempt starts and nothing about what is measured.
 - **What the guard cannot see:** the owner's and the coordinator's use after a reading, for
