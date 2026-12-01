@@ -9,7 +9,20 @@ from pathlib import Path
 
 import pytest
 
+from orchestrator.workflow.run_ref.contracts import RUN_REF_CONFINED_LIMITS, RUN_REF_CONFINED_NETWORKS
+from orchestrator.workflow_lisp.agent_forms import _AGENT_KEYWORDS
+from orchestrator.workflow_lisp.definitions import WorkflowLispModule
+from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT, registered_form_heads
+from orchestrator.workflow_lisp.prompts import PromptSlotKind
+from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
+from orchestrator.workflow_lisp.type_env import (
+    PRELUDE_PRIMITIVE_TYPE_NAMES,
+    FrontendTypeEnvironment,
+    PrimitiveTypeRef,
+)
+from orchestrator.workflow_lisp.type_expressions import AppliedTypeExpr, NamedTypeExpr, parse_type_expression
 from tests.test_workflow_lisp_lsp_definition_coverage import _Workspace
+from tests.test_workflow_lisp_lsp_hover import _answer, _form, _type
 
 
 ROOT = Path(__file__).parent / "fixtures" / "workflow_lisp" / "modules" / "valid" / "lsp_builtin_hover"
@@ -23,6 +36,13 @@ class _BuiltinWorkspace(_Workspace):
             self.session.open_until_refresh(path)
             self.opened.add(document)
         return path
+
+    def hover(self, document: str, line: int, character: int) -> dict[str, object] | None:
+        path = self._open(document)
+        return self.session.request(
+            "textDocument/hover",
+            {"textDocument": {"uri": path.as_uri()}, "position": {"line": line, "character": character}},
+        )["result"]
 
     def symbols(self, document: str) -> list[dict[str, object]]:
         path = self._open(document)
@@ -58,3 +78,102 @@ def test_prompts_take_their_place_in_source_order(server: _BuiltinWorkspace) -> 
 
 def test_a_prompt_made_by_a_macro_is_not_a_symbol(server: _BuiltinWorkspace) -> None:
     assert "made" not in {symbol["name"] for symbol in server.symbols(ENTRY)}
+
+
+# H4: hover for built-in forms, their keywords and built-in types; the text comes from the form registry.
+
+
+def _keyword(keyword: str, form: str, nested: bool = False) -> str:
+    line = (FORM_TEXT[form].nested_keywords if nested else FORM_TEXT[form].keywords)[keyword]
+    return f"**keyword** `{keyword}` · `{form}`\n\n{line}"
+
+
+def _typed_form(type_line: str, name: str) -> str:
+    """A head that already had its form's type keeps that line; the form's text follows it."""
+
+    return f"```text\n{type_line}\n```\n\n{_form(name)}"
+
+
+HOVER_CASES = {
+    "head-without-a-type": ((8, 3), ((8, 3, 8, 12), _form("defprompt"))),
+    "head-of-a-definition": ((19, 3), ((19, 3, 19, 14), _form("defworkflow"))),
+    "head-with-its-type-line": ((20, 5), ((20, 5, 20, 9), _typed_form("(let* …): Note", "let*"))),
+    "operator-head-with-its-type-line": ((17, 5), ((17, 5, 17, 16), _typed_form("(list/length …): Int", "list/length"))),
+    "keyword-of-a-built-in-form": ((20, 52), ((20, 52, 20, 58), _keyword(":model", "provider-result"))),
+    "keyword-in-a-keyword-headed-list": ((8, 24), ((8, 24, 8, 30), _keyword(":fills", "defprompt"))),
+    "slot-kind-inside-fills": ((8, 38), ((8, 38, 8, 43), _keyword(":text", "defprompt", nested=True))),
+    "built-in-type": ((19, 27), ((19, 27, 19, 33), _type("String"))),
+    "built-in-type-constructor": ((16, 29), ((16, 29, 16, 41), _type("List", "String"))),
+    "defmacro-head": ((14, 3), ((14, 3, 14, 11), _form("defmacro"))),
+    # nothing inside a macro call's arguments or a `defmacro`
+    "head-in-a-macro-call": ((21, 26), None),
+    "keyword-in-a-macro-call": ((21, 59), None),
+    "head-in-a-defmacro": ((14, 25), None),
+    "definition-head-in-a-defmacro": ((11, 32), None),
+}
+
+
+@pytest.mark.parametrize("case", HOVER_CASES)
+def test_hover_on_the_built_in_language(server: _BuiltinWorkspace, case: str) -> None:
+    cursor, expected = HOVER_CASES[case]
+    assert _answer(server.hover(ENTRY, *cursor)) == expected
+
+
+def test_a_prompt_fill_spelled_like_a_form_keyword_keeps_its_slot(server: _BuiltinWorkspace) -> None:
+    # `:model` fills the prompt's slot `model` inside `provider-result`, which has a `:model` of its own
+    (token, value) = _answer(server.hover(ENTRY, 20, 82))
+    assert (token, value.split("\n\n")[:2]) == ((20, 82, 20, 88), ["```text\nmodel :text\n```", (
+        "**slot** `model` · `lsp_builtin_hover/entry.orc:9`")])
+
+
+def test_hover_in_an_unsaved_buffer_still_gives_the_reason(tmp_path: Path) -> None:
+    workspace = _BuiltinWorkspace(ROOT, tmp_path, {"provider_externs_path": "providers.json"})
+    try:
+        entry = workspace._open(ENTRY)
+        workspace.session.notify("textDocument/didChange", {
+            "textDocument": {"uri": entry.as_uri(), "version": 2},
+            "contentChanges": [{"text": entry.read_text(encoding="utf-8") + "\n"}],
+        })
+        assert workspace.hover(ENTRY, 8, 3) == {
+            "contents": {"kind": "markdown", "value": "No hover: unsaved changes. Save to compile and refresh it."}
+        }
+    finally:
+        workspace.close()
+
+
+# The registry text itself.
+
+
+def test_every_public_registered_head_has_text_and_no_other_head_does() -> None:
+    public = {head for head in registered_form_heads() if not head.startswith("__")}
+    assert set(FORM_TEXT) == public
+
+
+def test_every_entry_has_one_syntax_line_and_a_summary_and_its_keywords_are_keywords() -> None:
+    for name, text in FORM_TEXT.items():
+        assert text.syntax.startswith(f"({name}") and "\n" not in text.syntax, name
+        assert text.summary and "\n" not in text.summary, name
+        for keyword, line in {**text.keywords, **text.nested_keywords}.items():
+            assert keyword.startswith(":") and line and "\n" not in line, (name, keyword)
+
+
+def test_the_type_table_names_exactly_the_built_in_primitives_and_constructors() -> None:
+    span = SourceSpan(SourcePosition("<t>", 1, 1, 0), SourcePosition("<t>", 1, 2, 1))
+    environment = FrontendTypeEnvironment.from_module(WorkflowLispModule("0.1", "2.40", None, (), (), (), span))
+    primitives = {name for name in (*PRELUDE_PRIMITIVE_TYPE_NAMES, "Value", "Agent")
+                  if type(environment.resolve_type(name, span=span, form_path=())) is PrimitiveTypeRef}
+    constructors = {"Optional": "Optional[String]", "List": "List[String]", "Map": "Map[String, Int]",
+                    "Contextual": "Contextual[String]", "WorkflowRef": "WorkflowRef[(String) -> Int]",
+                    "ProcRef": "ProcRef[() -> String]"}
+    parsed = {name: type(parse_type_expression(text, span=span, form_path=())) for name, text in constructors.items()}
+    assert primitives == PRELUDE_PRIMITIVE_TYPE_NAMES | {"Value", "Agent"}
+    assert not {kind for kind in parsed.values() if kind in (NamedTypeExpr, AppliedTypeExpr)}
+    assert set(BUILTIN_TYPE_TEXT) == primitives | set(constructors)
+
+
+def test_keywords_equal_the_parsers_own_keyword_data_where_it_has_some() -> None:
+    assert tuple(FORM_TEXT["agent"].keywords) == _AGENT_KEYWORDS
+    slot_kinds = {f":{kind.value}" for kind in PromptSlotKind}
+    assert slot_kinds <= set(FORM_TEXT["defprompt"].nested_keywords)
+    assert {f":{limit}" for limit in RUN_REF_CONFINED_LIMITS} <= set(FORM_TEXT["run-ref"].keywords)
+    assert {f":{network}" for network in RUN_REF_CONFINED_NETWORKS} <= set(FORM_TEXT["run-ref"].keywords)

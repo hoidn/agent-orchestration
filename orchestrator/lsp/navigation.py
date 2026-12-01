@@ -19,6 +19,7 @@ from orchestrator.workflow_lisp.definitions import EnumDef, PathDef, RecordDef, 
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from orchestrator.workflow_lisp.effects import render_effect_set
 from orchestrator.workflow_lisp.expression_traversal import map_expr, walk_expr
+from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT, FormKind, get_form_spec
 from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
     CallExpr,
@@ -39,6 +40,7 @@ from orchestrator.workflow_lisp.expressions import (
 )
 from orchestrator.workflow_lisp.result_guidance import ReturnSpec
 from orchestrator.workflow_lisp.loops import LoopControlTypeRef
+from orchestrator.workflow_lisp.macros import collect_macro_catalog
 from orchestrator.workflow_lisp.modules import build_import_scope
 from orchestrator.workflow_lisp.procedures import (
     ProcedureDef,
@@ -56,6 +58,7 @@ from orchestrator.workflow_lisp.syntax import (
     SyntaxKeyword,
     SyntaxList,
     WorkflowLispSyntaxModule,
+    syntax_node_datum,
     ensure_syntax_datum,
 )
 from orchestrator.workflow_lisp.type_env import (
@@ -176,6 +179,8 @@ class NavigationIndex:
     its form's too; a binding name: its uses' type). `semantic_tokens_by_path` holds the coloured names
     of each file, prompts included, in source order. `own_names` maps a definition span to the span of
     the name it declares (a binder: itself), for find-references and hover at a definition's own name.
+    `builtin_hovers` maps a built-in form's head, one of its keywords or a built-in type name to its
+    Markdown from the form registry's text, where no link or own name starts.
     """
 
     definition_links: tuple[DefinitionLink, ...]
@@ -190,6 +195,7 @@ class NavigationIndex:
     expression_types: tuple[tuple[SourceSpan, tuple[str, ...]], ...] = ()
     semantic_tokens_by_path: tuple[tuple[Path, tuple[SemanticToken, ...]], ...] = ()
     own_names: tuple[tuple[SourceSpan, SourceSpan], ...] = ()
+    builtin_hovers: tuple[tuple[SourceSpan, str], ...] = ()
 
 
 def project_form_completion_rows(
@@ -449,6 +455,7 @@ def build_navigation_index(
             _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
     hover_views = _typed_hover_views(
         compile_result, syntax, definition_spans, normalized_completions, tuple(definition_links.values()))
+    own_names = _own_names(compile_result, syntax, normalized_symbols)
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -472,7 +479,8 @@ def build_navigation_index(
         semantic_tokens_by_path=_semantic_tokens_by_path(
             compile_result, syntax, prompt_tokens, normalized_symbols,
             tuple(definition_links.values()), hover_views["hover_targets"]),
-        own_names=_own_names(compile_result, syntax, normalized_symbols),
+        own_names=own_names,
+        builtin_hovers=_builtin_hovers(compile_result, syntax, own_names, tuple(definition_links.values())),
         **hover_views,
     )
 
@@ -699,6 +707,116 @@ def _slot_line(slot: object) -> str:
     return f"{slot.name} :{slot.kind.value}{refinement}"
 
 
+def _builtin_hovers(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+    own_names: tuple[tuple[SourceSpan, SourceSpan], ...],
+    links: tuple[DefinitionLink, ...],
+) -> tuple[tuple[SourceSpan, str], ...]:
+    """The registry text of each built-in head, keyword and type name in the original syntax of the compile.
+
+    Nothing inside a `defmacro` or a macro call's arguments; a library form called as a macro
+    (`review-revise-loop`) answers on its head only. A token that is a definition's own name or a link's
+    reference keeps that answer: a binder or field spelled like a form, a fill keyword spelled like a form's.
+    """
+
+    rows: dict[SourceSpan, str] = {}
+    for module_name, source in compile_result.graph.modules_by_name.items():
+        compiled = compile_result.compiled_results_by_name.get(module_name)
+        if compiled is None:
+            continue
+        macros = _macro_names(compile_result, source, compiled)
+        for form in source.syntax_module.forms:
+            rows.update(_form_rows(syntax_node_datum(form), (), macros))
+        rows.update(_builtin_type_rows(compiled, source.path, syntax))
+    taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
+    return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
+
+
+def _macro_names(compile_result: LinkedStage3CompileResult, source: object, compiled: object) -> frozenset[str]:
+    """The macros a module can call: its own `defmacro` names and the macros it imports."""
+
+    local = collect_macro_catalog(source.syntax_module).definitions_by_name
+    if compiled.module.module_name is None:
+        return frozenset(local)
+    scope = build_import_scope(compiled.module, export_surfaces_by_name=compile_result.graph.export_surfaces_by_name)
+    return frozenset((*local, *scope.macro_bindings))
+
+
+def _form_rows(
+    datum: object,
+    enclosing: tuple[SyntaxList, ...],
+    macros: frozenset[str],
+) -> Iterator[tuple[SourceSpan, str]]:
+    """The head and keyword rows of one original list and the lists inside it."""
+
+    if type(datum) is not SyntaxList:
+        return
+    head = _identifier_at(datum, 0)
+    name = None if head is None else head.resolved_name
+    text = FORM_TEXT.get(name)
+    if name in macros or name == "defmacro":  # a template or a macro's arguments: not the forms they become
+        if text is not None and (name == "defmacro" or get_form_spec(name).kind is FormKind.STDLIB_EXTENSION):
+            yield head.span, _form_markdown(name, text)
+        return
+    if text is not None:
+        yield head.span, _form_markdown(name, text)
+    chain = (datum, *enclosing)
+    for item in datum.items:
+        owner = _keyword_owner(item.value, chain) if type(item) is SyntaxKeyword else None
+        if owner is not None:
+            yield item.span, f"**keyword** {_code_span(item.value)} · {_code_span(owner[0])}\n\n{owner[1]}"
+        yield from _form_rows(item, chain, macros)
+
+
+def _keyword_owner(keyword: str, chain: tuple[SyntaxList, ...]) -> tuple[str, str] | None:
+    """The built-in form a keyword belongs to, and its line.
+
+    The form is the head of the nearest enclosing list headed by an identifier; when that head is a name the
+    author chose (a prompt slot, a binding), the next such list's form, through its nested keywords.
+    """
+
+    heads = [head.resolved_name for head in (_identifier_at(item, 0) for item in chain) if head is not None]
+    if heads and heads[0] in FORM_TEXT:
+        line = FORM_TEXT[heads[0]].keywords.get(keyword)
+        return None if line is None else (heads[0], line)
+    if len(heads) > 1 and heads[1] in FORM_TEXT:
+        line = FORM_TEXT[heads[1]].nested_keywords.get(keyword)
+        return None if line is None else (heads[1], line)
+    return None
+
+
+def _form_markdown(name: str, text: object) -> str:
+    """`**form** name`, the syntax line as `lisp`, the summary, then one line per keyword."""
+
+    parts = [f"**form** {_code_span(name)}", _fence("lisp", text.syntax), text.summary]
+    keywords = (*text.keywords.items(), *text.nested_keywords.items())
+    if keywords:
+        parts.append("\n".join(f"- {_code_span(keyword)} — {line}" for keyword, line in keywords))
+    return "\n\n".join(parts)
+
+
+_TYPE_NAME_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _builtin_type_rows(
+    compiled: object,
+    path: Path,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[tuple[SourceSpan, str]]:
+    """Each written type of a module that names built-in types: one line per built-in name, in written order."""
+
+    for type_name, span, type_params in _written_types(compiled):
+        identifier = _type_identifier(syntax, span, type_name)
+        if identifier is None or Path(span.start.path).resolve(strict=False) != path.resolve(strict=False):
+            continue
+        names = dict.fromkeys(part for part in _TYPE_NAME_PART.findall(type_name)
+                              if part in BUILTIN_TYPE_TEXT and part not in type_params)
+        if names:
+            yield identifier.span, "\n\n".join(
+                f"**type** {_code_span(BUILTIN_TYPE_TEXT[name][0])} — {BUILTIN_TYPE_TEXT[name][1]}" for name in names)
+
+
 def hover_at_lsp_position(
     index: NavigationIndex,
     *,
@@ -719,17 +837,24 @@ def hover_at_lsp_position(
         return None
     types = dict(index.expression_types)
     subject = _link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
+    builtin = next(((text, span) for span, text in index.builtin_hovers if at(span)), None)
     if subject is None:
-        return None
+        return builtin
     target, call, token, definition, typed = subject
     type_block = _fence("text", "\n".join(types[typed])) if typed in types else None
     if target is None:
-        return type_block, token
+        return _below_types(type_block, token, builtin), token
     source = accepted_text_by_path.get(Path(definition.start.path).resolve(strict=False))
     if not isinstance(source, str):
         return None
     body = _render_hover(target, definition, call, source.replace("\r\n", "\n").replace("\r", "\n"), roots)
     return body if type_block is None else f"{type_block}\n\n{body}", token
+
+
+def _below_types(type_block: str, token: SourceSpan, builtin: tuple[str, SourceSpan] | None) -> str:
+    """A token with only type lines; a form's head keeps them, and the form's registry text follows."""
+
+    return type_block if builtin is None or builtin[1] != token else f"{type_block}\n\n{builtin[0]}"
 
 
 # target (None: the token has only types), call line, token, definition, span whose type lines lead
