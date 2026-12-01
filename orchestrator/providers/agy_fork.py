@@ -69,6 +69,7 @@ EXIT_LINE = "Resume with -c (or command below):"
 _EXIT_ID = re.compile(r"agy --conversation=(\S+)")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _DEAD_NOTICE = re.compile(r"Pane is dead \(.*\)$")      # tmux's remain-on-exit line, on a row of its own or not
+_RULE = re.compile(r"─+")      # the horizontal rules that frame the input line
 _SCREEN_REASONS = frozenset({"unexpected_screen", "fork_not_confirmed", "exit_not_seen", "no_fork_id"})
 
 
@@ -185,13 +186,16 @@ def _below_last(rows: list[str], line: str) -> list[str] | None:
     return None if index is None else rows[index + 1:]
 
 
-def _without_dead_notice(row: str) -> str:
-    return _DEAD_NOTICE.sub("", row)
+def _rows(captured: str) -> list[str]:
+    """The rows of a capture as the predicates read them: tmux's dead-pane notice removed, surrounding spaces
+    stripped, blank rows and rule rows (only `─`) dropped, so "directly below" is always about content rows."""
+    rows = (_DEAD_NOTICE.sub("", row).strip() for row in captured.splitlines())
+    return [row for row in rows if row and not _RULE.fullmatch(row)]
 
 
 @dataclass(frozen=True)
 class _Look:
-    """One read of the pane: its rows (`capture-pane -p -J`, surrounding spaces stripped, blank rows dropped) and
+    """One read of the pane: its rows (`capture-pane -p -J`, as `_rows` reads them) and
     its process state (`running`, `exited_pending`, `exited`, `missing`) with the TUI's status once exited."""
 
     rows: list[str]
@@ -346,8 +350,7 @@ class _Tui:
     def look(self) -> _Look:
         status = self.backend.pane_process_status(self.socket, self.target, timeout_sec=self.bounds.start)
         captured = self._tmux("capture-pane", "-p", "-J", "-t", self.target).stdout.decode("utf-8", "replace")
-        rows = [row.strip() for row in map(_without_dead_notice, captured.splitlines()) if row.strip()]
-        return _Look(rows, status.state, status.return_code)
+        return _Look(_rows(captured), status.state, status.return_code)
 
     def wait(self, predicate: Callable[[_Look], Any], bound: float, timeout: AgyForkFailed) -> Any:
         """Poll `predicate` on a fresh look until it returns a value, raises, or `bound` seconds pass. A

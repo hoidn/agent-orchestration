@@ -1,0 +1,10 @@
+ ┃ Introducing Gemini 4 Neon                                                                                                                                    
+ ┃ Our best balance of intelligence, cost, and latency. Get building today with Neon.
+ ┃ esc to dismiss                                                 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /exit                                                                                        
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /exit  Exit the CLI                                                                                                                                           
+
+  ↑/↓ Navigate · enter Select · tab Complete                                                                                                                    
+esc to cancel                                                                                                                               Gemini 4 Neon · high

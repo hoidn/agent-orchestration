@@ -1461,6 +1461,9 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
      executor's builder: the template's `env_unset` applied, the result locator and the site key set, the
      launch's `PATH`), and one pane, 160 by 45, running exactly `agy --conversation S` in the call's launch
      directory: no model, effort or other flag, no prompt.
+  The screen is read as rows with surrounding spaces stripped; blank rows, rows of only `─` (the rules
+  above and below the input line) and tmux's dead-pane notice are dropped, so "directly below" always
+  means the next row with content.
   3. *Ready*: within the last 5 rows of the screen, an empty input line (`>` alone) and a status line
      beginning `? for shortcuts`, within 60 s; anything above may be anything (the transcript's tail, the
      "Conversation already open" notice, the promotional box). The trust dialog ("Do you trust the
@@ -1542,6 +1545,8 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   - A fork becomes the most recent conversation of the source's workspace, so `agy -c` there resumes
     the fork. A fork references the source's artifact folder; whether its model can write there is not
     established.
+  - The step reads its own 160-by-45 pane. The confirmation block must be on that screen; in a much
+    smaller pane the block scrolls off before it is read, and the step refuses `fork_not_confirmed`.
   - Each step needs `tmux` on the `PATH`. Two steps may open one source at once (a parallel map); each
     takes its own exit pair and newness check, so each item gets its own fork.
 - **agy workspace.** Run a `:continue-session` step from the workspace the conversation was started

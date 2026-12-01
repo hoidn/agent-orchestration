@@ -700,9 +700,9 @@ def test_failed_fork_attempt_forks_again_on_resume(tmp_path, homes):
 # store of JSON-lines `<id>.db` files in `$HOME/.gemini/antigravity-cli/conversations` (the test's own HOME; the first
 # line names the conversation's workspace). Its mode and the plan of its headless launches are read at start from
 # `$AGY_KIT/plan.json`. Each TUI logs its argv, environment, every character it received and its end to
-# `tui.jsonl`; each headless launch its argv to `headless.jsonl`. Its screens follow the probes' pane captures: the
-# transcript (a line `SOURCE-TRANSCRIPT-MARK` stands for the source's turns), the promotional box, the empty input
-# line, the status line; the completion row and hint after the characters `/fork`; the confirmation after Enter; the
+# `tui.jsonl`; each headless launch its argv to `headless.jsonl`. Its screens follow the real TUI's pane captures
+# (`tests/fixtures/agy_fork_screens/`): the transcript (a line `SOURCE-TRANSCRIPT-MARK` stands for the source's
+# turns), the promotional box, the input line between two rules, the status line; the completion row and hint after the characters `/fork`; the confirmation after Enter; the
 # exit pair after `/exit` and Enter. A headless launch writes the result to the prompt's `- path:` line resolved
 # against the conversation's workspace, as probes P3 and P3b showed the real CLI do.
 AGY_FORK = r'''import json, os, signal, sys, time, uuid
@@ -713,16 +713,19 @@ plan = json.loads((kit / "plan.json").read_text()) if (kit / "plan.json").exists
 mode = plan.get("mode", "default")
 store = Path(os.environ["HOME"]) / ".gemini" / "antigravity-cli" / "conversations"
 version = "1.6.0" if mode.startswith("new_version") else "1.5.20"
-BORDER = "─" * 100
+RULE = "─" * 160        # the rules above and below the input line, as wide as the pane
+PAD = 150               # the real TUI pads its input and menu rows with spaces
 ROW = ("> /fork  Create a branch of the current conversation at this point, optionally specifying a project ID "
        "to fork into")
 HINT = "  ↑/↓ Navigate · enter Select · tab Complete"
 USER_FORK = "> /fork  Fork this repository into a new project (user command)"
-MENUS = {"user_fork": [USER_FORK, HINT], "no_hint": [ROW],
-         "quoted_menu": [USER_FORK, "  /fork  Create a branch of the current conversation at this point", HINT]}
-EXIT_MENUS = {"exit_user_cmd": ["> /exit-plan  Save the plan, then exit (user command)", "  /exit  Exit the CLI", HINT],
-              "exit_menu": ["> /exit  Exit the Antigravity CLI", HINT],
+MENUS = {"user_fork": [USER_FORK, "", HINT], "no_hint": [ROW],
+         "quoted_menu": [USER_FORK, "  /fork  Create a branch of the current conversation at this point", "", HINT]}
+EXIT_MENUS = {"exit_user_cmd": ["> /exit-plan  Save the plan, then exit (user command)", "  /exit  Exit the CLI", "",
+                                HINT],
+              "no_exit_menu": [],
               "exit_dialog": ["Messages are queued. Exit anyway?", "> Yes", "  No"]}
+EXIT_PAIR = "Resume with -c (or command below):"
 
 def log(name, row):
     with open(kit / name, "a", encoding="utf-8") as out:
@@ -803,13 +806,15 @@ def tui():
         if state["promo"]:
             rows += [" ┃ Introducing Gemini 4 Neon", " ┃ Our best balance of intelligence, cost, and latency.",
                      " ┃ esc to dismiss"]
-        rows += [BORDER, "> " + state["typed"]]
+        rows += [RULE, ("> " + state["typed"]).rstrip().ljust(PAD), RULE]
+        menu = []
         if state["typed"] == "/fork":
-            rows += MENUS.get(mode, [ROW, HINT])
+            menu = MENUS.get(mode, [ROW, "", HINT])
         if state["typed"] == "/exit":
-            rows += EXIT_MENUS.get(mode, [])
-        status = "esc to cancel" if mode == "new_version_screen" else "? for shortcuts" + " " * 60 + "Gemini 4 · low"
-        return rows + [BORDER, status]
+            menu = EXIT_MENUS.get(mode, ["> /exit  Exit the CLI", "", HINT])
+        rows += [row.ljust(PAD) if row else row for row in menu]
+        status = "esc to cancel" if menu or mode == "new_version_screen" else "? for shortcuts"
+        return rows + [status + " " * 120 + "Gemini 4 Neon · low"]
 
     def draw(rows):
         sys.stdout.write("\x1b[H\x1b[2J" + "\n".join(rows))
@@ -843,8 +848,8 @@ def tui():
             if mode in ("no_exit_line", "stale_exit_only"):     # exits leaving its last screen as it was
                 finish(0)
             named = {"exit_source": source, "stale_confirm": source, "exit_old": plan.get("old")}
-            pair = ["Resume with -c (or command below):", f"agy --conversation={named.get(mode, state['fork'])}"]
-            draw(transcript + pair + [""])
+            pair = [EXIT_PAIR, f"agy --conversation={named.get(mode, state['fork'])}"]
+            draw(screen()[:-1] + [""] + pair + [""])    # the status row gives way to a blank row and the pair
             finish(0)
 
     signal.signal(signal.SIGWINCH, lambda *_: draw(screen()))
@@ -1207,9 +1212,10 @@ def test_agy_fork_confirms_while_an_older_block_scrolls_off(tmp_path):
     assert (done.returncode, tui["keys"], len(headless_launches(root))) == (0, KEYS, 1), done.stderr
 
 
-def test_agy_fork_presses_enter_on_the_vendor_exit_row(tmp_path):
-    """8. After `/exit`, a completion row for `/exit` itself, selected directly below the input line, is pressed."""
-    root = agy_workspace(tmp_path / "w", FORK, mode="exit_menu")
+def test_agy_fork_presses_enter_on_exit_with_no_completion_row(tmp_path):
+    """8. After `/exit`, a screen with no completion row below the input line, the other screen the step accepts
+    (every other mode shows the real TUI's row `> /exit  Exit the CLI`), is pressed."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="no_exit_menu")
     seed_agy(root)
     done = run(root, AGY_ID)
     (tui,) = tuis(root)
@@ -1336,6 +1342,34 @@ def test_a_cleanup_cut_short_by_a_signal_runs_again_while_registered(tmp_path, t
         fork_step(tmp_path, transport_root, "default")
     (tui,) = tuis(tmp_path / "w")
     assert (registered, alive(tui["pid"]), list(transport_root.iterdir())) == ([True, True], False, [])
+
+
+SCREENS = ROOT / "tests" / "fixtures" / "agy_fork_screens"
+L1_SOURCE, L1_FORK = "6072ceee-9993-4d71-b08d-eb1088cb086f", "cc5dcd93-04ce-4e29-bc58-422614c96f87"
+
+
+@pytest.mark.parametrize(("screen", "predicate", "state", "expected"), [
+    ("ready.txt", "ready", "running", True),
+    ("menu.txt", "menu", "running", True),
+    ("confirmed-45-rows.txt", "confirmed", "running", True),
+    ("confirmed-10-rows.txt", "confirmed", "running", None),
+    ("exit-typed.txt", "exit_typed", "running", True),
+    ("exited.txt", "exited", "exited", True),
+    ("exited.txt", "pair", "exited", L1_FORK),
+])
+def test_real_agy_screens_meet_their_predicates(screen, predicate, state, expected):
+    """D9 steps 3 to 7 against the real `agy 1.5.20` TUI's own screens (`capture-pane -p -J`, from the live check's
+    hand-driven launch and probe P3b): each meets the predicate of its step. The 10-row capture of the confirmation
+    has scrolled the `> /fork` block off, so it keeps the step waiting (and then refuses `fork_not_confirmed`); the
+    step's own pane is 45 rows. `exit_typed` needs the same screen on two reads."""
+    from orchestrator.providers import agy_fork
+
+    rows = agy_fork._rows((SCREENS / screen).read_bytes().decode("utf-8", "replace"))
+    look = agy_fork._Look(rows, state, 0 if state == "exited" else None)
+    check = getattr(agy_fork._Screen(L1_SOURCE, "1.5.20", ROOT), predicate)
+    if predicate == "exit_typed":
+        check(look)
+    assert check(look) == expected
 
 
 def test_step_refuses_a_new_screen_naming_both_versions(tmp_path, transport_root):
