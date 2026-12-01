@@ -103,7 +103,7 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
 # and `effect` let a user style prompts and effectful calls apart; clients ignore modifiers they do not
 # know. Append-only: clients and tests hold the numbers.
 SEMANTIC_TOKENS_LEGEND = types.SemanticTokensLegend(
-    token_types=["macro", "parameter", "function", "type", "variable", "namespace"],
+    token_types=["macro", "parameter", "function", "type", "variable", "namespace", "enumMember", "property"],
     token_modifiers=["declaration", "definition", "prompt", "effect", "readonly"],
 )
 _SEMANTIC_TOKEN_TYPES = {name: index for index, name in enumerate(SEMANTIC_TOKENS_LEGEND.token_types)}
@@ -1122,8 +1122,9 @@ def create_server(
         return server.hover(params)
 
     @server.feature(types.TEXT_DOCUMENT_REFERENCES)
-    def references(params: types.ReferenceParams) -> list[types.Location] | None:
-        return server.references(params)
+    def references(params: types.ReferenceParams) -> list[types.Location]:
+        # An empty list, never null: Neovim builds that pass a null answer to `locations_to_items` raise on it.
+        return server.references(params) or []
 
     @server.feature(types.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
     def document_symbol(
