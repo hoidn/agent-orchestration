@@ -520,6 +520,13 @@ def test_incomplete_names_exactly_the_slots_not_started(p16, named):
         probing.arm_probe_readout(p16, incomplete=named, reason="the ceiling refused the next pair")
 
 
+def test_two_settled_runs_of_one_slot_refuse_the_readout(p16):
+    probe_world(p16, sonnet=6, haiku=0)
+    settled(p16, 0, "direct", False)
+    with pytest.raises(SystemExit, match="two settled arm-probe runs"):
+        readout(p16)
+
+
 def test_a_second_readout_after_an_outcome_refuses(p16):
     probe_world(p16, sonnet=5, haiku=2)
     readout(p16)

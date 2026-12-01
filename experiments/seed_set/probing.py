@@ -322,12 +322,17 @@ MIN_PAIRS, MARGIN, FLOOR = 12, 3, 2  # complete pairs; Sonnet passes minus Haiku
 
 
 def arm_runs(study):
-    """{(task, arm): (records, facts)} of the settled arm-probe runs (`calls` in their facts): one slot each."""
+    """{(task, arm): (records, facts)} of the settled arm-probe runs (`calls` in their facts); refused when a slot
+    has two."""
     found = {}
     for path in study_runs(study):
         facts = load(path)
         if facts["tranche"] == ARM_PROBE and "calls" in facts:
-            found[(facts["task"], facts["arm"])] = (path.parent, facts)
+            slot = (facts["task"], facts["arm"])
+            if slot in found:
+                raise SystemExit(f"two settled arm-probe runs of {slot[0]}/{slot[1]}: {found[slot][0]} and "
+                                 f"{path.parent}; a slot has one run")
+            found[slot] = (path.parent, facts)
     return found
 
 
