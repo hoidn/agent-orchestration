@@ -67,7 +67,8 @@ def fork_store(template: ProviderTemplate) -> str:
     """The native-store mode of the CLI that forks `template`'s sessions; ProviderSessionRefusal if it cannot."""
     cli = template.command[0] if template.command else None
     if cli not in _FORKS or (cli == "codex" and template.command[1:2] != ["exec"]):
-        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude` and `codex exec` can")
+        raise _fork_unsupported(template, f"({cli}) cannot fork a session: only `claude`, `codex exec` and an `agy` "
+                                "template with a resume command can")
     if cli == "codex":
         _check_codex_fork_options(template)
     named = next((token for token in template.command if token.partition("=")[0] in _CLAUDE_SESSION_FLAGS), None)
@@ -108,9 +109,22 @@ def continues_sessions(template: ProviderTemplate) -> bool:
     return template.command[:1] == ["agy"] and session is not None and session.resume_command is not None
 
 
+def forks_in_tui(template: Optional[ProviderTemplate]) -> bool:
+    """Whether `:fork-session` forks through the agy TUI's `/fork` step and then resumes the fork: agy with a
+    `resume_command` (design D9). Such a template is not forked by its argv (`fork_store` refuses it)."""
+    return template is not None and continues_sessions(template)
+
+
+# The agy fork step (design D9): the TUI it opens on the source, with no model, effort or other flag and no prompt,
+# and the last `agy` release whose fork screens were verified, named in a refusal on a screen (no version pin).
+AGY_FORK_TUI = ("agy", "--conversation", "${SESSION_ID}")
+AGY_FORK_VERIFIED = "1.5.20"
+
+
 # The interactive command that continues an ended plain call's conversation in an operator's own terminal (the
 # dashboard's Chat tab, design dashboard_chat A4), per CLI: the transport the session id is read from, the id's own
-# shape (a canonical UUID; `agy`'s ids by the fork design's D5), and the argv. `agy` cannot fork: it appends.
+# shape (a canonical UUID; `agy`'s ids by the fork design's D5), and the argv. `agy`'s command appends: its fork is
+# the TUI's `/fork`, which the operator types first to leave the conversation as it was (fork design D9).
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 INTERACTIVE_CONTINUE = {
     "claude": (_TRANSPORTS["claude"][2], _UUID, ("claude", "--resume", "${SESSION_ID}", "--fork-session")),

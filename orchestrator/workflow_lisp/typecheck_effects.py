@@ -1015,13 +1015,15 @@ def typecheck_provider_result_expr(
             form_path=session_operand.form_path,
             expansion_stack=session_operand.expansion_stack,
         )
-    if delivery == "two-turn" and session_operand is not None:     # design D1: the contract turns would append again
+    # The contract turns would append to the conversation again (design D1). A fork with two turns is decided at
+    # preflight by the bound template (fork design D9): an agy fork's launches all resume the fork.
+    if delivery == "two-turn" and expr.continue_session is not None:
         raise_error(
-            "`provider-result :fork-session` and `:continue-session` cannot pair with two-turn delivery",
+            "`provider-result :continue-session` cannot pair with two-turn delivery",
             code="provider_result_session_two_turn_unsupported",
-            span=session_operand.span,
-            form_path=session_operand.form_path,
-            expansion_stack=session_operand.expansion_stack,
+            span=expr.continue_session.span,
+            form_path=expr.continue_session.form_path,
+            expansion_stack=expr.continue_session.expansion_stack,
         )
     policy_summaries = []
     for field_name, policy_expr in (("model", expr.model), ("effort", expr.effort),

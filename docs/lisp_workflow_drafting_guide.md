@@ -1730,8 +1730,8 @@ its executable route is retired, with no evaluated capture port selected.
 
 ### Provider Calls From An Existing Session
 
-A call can start from the conversation of a Claude Code or Codex session you
-name by its id: `:fork-session` forks it, answers your prompt with a typed
+A call can start from the conversation of a Claude Code, Codex or `agy` session
+you name by its id: `:fork-session` forks it, answers your prompt with a typed
 result and leaves the session as it was
 ([design](design/provider_call_fork_session.md),
 [providers](../specs/providers.md#provider-calls-from-an-existing-session)).
@@ -1773,7 +1773,36 @@ each call of a role bound from it is its own step with its own fork:
   (provider-result who :model model :fork-session session :prompt prompt))
 ```
 
-`agy` cannot fork. `:continue-session conversation` with `agy` appends
+**agy.** Bound to `agy` (or `agy_metered`), `:fork-session conversation` forks
+through the TUI's `/fork`: before the call's first launch the runtime opens
+`agy --conversation <id>` in a private tmux server, types `/fork` and `/exit`,
+reads the fork's id, and every launch then resumes the fork; no model request is
+made and nothing else is typed. The fork step ran once against `agy` 1.5.20,
+as a two-turn call in a parallel map (the
+[capability matrix](capability_status_matrix.md) says what ran and what did not).
+
+- Write the paths in the prompt as absolute paths. Where a fork's model puts a
+  relative path is not stable (the source's workspace and the directory the call
+  ran from have both been seen), declared output slots included; the runtime
+  already gives the result file's path absolute.
+- Run the call from a directory the `agy` TUI already trusts, for example the
+  source's workspace. Elsewhere the step refuses `trust_dialog`: open `agy` once
+  in that directory, answer the dialog, and `resume`.
+- The step needs `tmux` and runs outside `:timeout-sec` (up to about four
+  minutes). A `result`'s `duration_seconds` on a fork counts from the source
+  conversation's start, not the launch's.
+- Each attempt leaves a fork the size of the source in the store, named in the
+  attempt's `session_source.json`. A step refused after it pressed Enter on
+  `/fork` (`fork_not_confirmed`, `exit_not_seen`, `no_fork_id`), interrupted, or
+  crashed can leave a fork that no record names: find it with
+  `agy conversations list`. Remove forks with `agy conversations clean <id>…`.
+  The newest fork becomes the source workspace's most recent conversation, so
+  `agy -c` there resumes it.
+- `:delivery :two-turn` works with an agy fork (every launch resumes the fork;
+  under `run --chat` its task launch stays headless, its input closed); with a
+  Claude or Codex fork it is refused before the step starts.
+
+`:continue-session conversation` with `agy` appends
 your prompt and the reply to that conversation, so the step never repeats in a
 run: after a failed or interrupted attempt, `resume` refuses it
 (`lexical_restore_pending_effect_unsafe`); check the conversation and start a

@@ -26,10 +26,11 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 
 from orchestrator.providers.control import signals_end_calls
 from orchestrator.providers.executor import ProviderExecutor
-from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal
+from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal, forks_in_tui
 from orchestrator.workflow.evaluated.provider_io import ProviderIOContext
 from .prompts import is_two_turn
-from .providers import ProviderPerformerError, provider_result, provider_transport, two_turn_capable
+from .providers import (AGY_FORK_DELIVERY_NAME, ProviderPerformerError, provider_result, provider_transport,
+                        two_turn_capable)
 from .spend_cap import check_spend_cap
 from .agent_sessions import allocation_result
 from . import effect_execution
@@ -396,6 +397,7 @@ def prepare_effect(
         commit, baseline, attempt_directory, result_path, owner=owner, workspace_files=workspace_files, launch_cwd=launch_cwd,
         confined=confined,
         snapshot=snapshot,
+        fresh_delivery=_fresh_delivery(provider_executor, node),
     )
     if confined is not None and commit is None:  # D5 attempt snapshot of named clone files (P1, Q3, Q5)
         parts = {**parts, **confined.clone_input_parts(node, launch_cwd, operands)}
@@ -441,13 +443,23 @@ def prepare_effect(
         phased_deadline=phased_deadline, chat=chat, interactive=interactive)
 
 
+def _fresh_delivery(executor, node) -> str | None:
+    """The rendering a fresh attempt of an agy fork call uses, `file/2-absolute` (fork design D9: the fork's model
+    takes the source's workspace as its place); None, the current default, for every other call."""
+    if (node["class"] == "provider" and "fork_session" in node["policy"] and executor is not None
+            and forks_in_tui(executor.registry.get(node["provider"]))):
+        return AGY_FORK_DELIVERY_NAME
+    return None
+
+
 def _check_session_source(executor, node, policy, identity) -> None:
-    """A call from an existing session: refuse a bad, missing or unsupported source before `started` (design D5)."""
+    """A call from an existing session: refuse a bad, missing or unsupported source before `started` (design D5);
+    a Claude or Codex fork with two-turn delivery is refused here, by the bound template (D9)."""
     if policy.get("fork_session") is None and policy.get("continue_session") is None:
         return
     try:
         executor.session_preflight(node["provider"], fork_session=policy.get("fork_session"),
-                                   continue_session=policy.get("continue_session"))
+                                   continue_session=policy.get("continue_session"), two_turn=is_two_turn(node))
     except ProviderSessionRefusal as exc:
         raise effect_inputs._PreflightRefusal(exc.code, f"{identity}: {exc}", identity=identity) from exc
 

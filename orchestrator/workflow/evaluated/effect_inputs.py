@@ -31,8 +31,8 @@ from .declaration import declaration_subject, replay_parts, written_subject
 from .memo import MemoError
 from .inputs import DocumentInputError, command_binding_kind, prepare_command_document
 from . import phased_providers
-from .providers import (DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME, check_output_slots,
-                        resolve_provider_input, ProviderTimeoutNonpositive)
+from .providers import (AGY_FORK_DELIVERY_NAME, DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME,
+                        check_output_slots, resolve_provider_input, ProviderTimeoutNonpositive)
 from .run_ref import require_run_ref_root, resolve_run_ref_input, validate_evaluated_run_ref
 
 
@@ -269,9 +269,10 @@ def _check_pending_turn(authority, snapshot, node, operands, identity, reader, w
 def _resolve_effect_input(
     authority, node, operands, identity, workspace, reader,
     commit, baseline, attempt_directory, result_path, *, owner, workspace_files=None, check_command_destinations=True, launch_cwd=None,
-    confined=None, snapshot=None,
+    confined=None, snapshot=None, fresh_delivery=None,
 ):
-    """Resolve the reached effect; `snapshot` is required for `agent_turn`.
+    """Resolve the reached effect; `snapshot` is required for `agent_turn`. `fresh_delivery` is the rendering a
+    fresh attempt of a provider call uses when not the current default (`runtime.prepare_effect` chooses it).
 
     `confined` takes C4 evidence from image bytes and a committed effect's clone
     inputs from its verified attempt snapshot (P1, Q2).
@@ -284,14 +285,15 @@ def _resolve_effect_input(
             confined, snapshot)
     else:
         resolved, parts = _resolve_external_input(authority, node, operands, identity, workspace, reader,
-            commit, result_path, launch_cwd, snapshot)
+            commit, result_path, launch_cwd, snapshot, fresh_delivery)
         implementation_files = {}
     if launch_cwd is not None:
         parts["launch_cwd"] = _cwd_digest(workspace, launch_cwd)
     return resolved, parts, implementation_files
 
 
-def _resolve_external_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot):
+def _resolve_external_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd, snapshot,
+                            fresh_delivery=None):
     if node['class'] == 'request_input':
         from .host_input import resolve_request_input
         resolved = resolve_request_input(node, operands, workspace=workspace)
@@ -307,7 +309,7 @@ def _resolve_external_input(authority, node, operands, identity, workspace, read
                 commit, result_path, launch_cwd, snapshot)
         else:
             resolved = _resolve_provider_effect_input(authority, node, operands, identity, workspace, reader,
-                commit, result_path, launch_cwd)
+                commit, result_path, launch_cwd, fresh_delivery)
     except ProviderTimeoutNonpositive as exc:
         exc.identity = identity     # the recovery lines name the refused step
         raise
@@ -331,12 +333,16 @@ def _resolve_turn_effect_input(authority, node, operands, identity, workspace, r
         raise
 
 
-def _resolve_provider_effect_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd):
-    delivery_name = _provider_delivery_name(node, commit, identity)
+def _resolve_provider_effect_input(authority, node, operands, identity, workspace, reader, commit, result_path, launch_cwd,
+                                   fresh_delivery=None):
+    delivery_name = _provider_delivery_name(node, commit, identity, fresh_delivery)
     bundle_path = workspace_relative_path(workspace, authority.run_root / result_path)
+    # `file/2-absolute` (an agy fork, fork design D9) shows the result file's absolute path; the slots check below
+    # keeps the workspace-relative one.
+    shown = str(Path(workspace) / bundle_path) if delivery_name == AGY_FORK_DELIVERY_NAME else bundle_path
     try:
         resolved = resolve_provider_input(node, operands, workspace=workspace, reader=reader,
-            result_path=bundle_path, delivery_name=delivery_name, logical_workspace=launch_cwd is not None)
+            result_path=shown, delivery_name=delivery_name, logical_workspace=launch_cwd is not None)
     except Exception as exc:
         if commit is not None:
             raise _EffectInputDiverged(identity, f"provider inputs could not be resolved: {exc}") from exc
@@ -356,12 +362,15 @@ def check_phased_output_slots(authority, node, resolved, workspace, result_path)
             result_path=workspace_relative_path(workspace, authority.run_root / result_path))
 
 
-def _provider_delivery_name(node, commit, identity):
-    """The committed row's rendering on replay (None when it predates the part), else the current one."""
+def _provider_delivery_name(node, commit, identity, fresh=None):
+    """The committed row's rendering on replay (None when it predates the part), else `fresh` when given, else the
+    current one."""
     if node.get("class") == "provider_phased":
         if commit is not None and commit.data["input_parts"].get("delivery") != canonical_sha256(PHASED_DELIVERY_NAME):
             raise _EffectInputDiverged(identity, "phased delivery rendering is not file/1")
         return PHASED_DELIVERY_NAME
+    if commit is None and fresh is not None:
+        return fresh
     if commit is None:
         # omp children never receive ORCHESTRATOR_OUTPUT_BUNDLE_PATH; they deliver by final assistant text
         # that the parent materializes (specs/providers.md), so they keep the legacy wording.

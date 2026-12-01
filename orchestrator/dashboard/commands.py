@@ -240,7 +240,8 @@ def _from_session(policy: Mapping) -> bool:
 
 
 _STREAM_HEAD = 64 * 1024
-_APPENDS = "agy cannot fork: this continues the call's own conversation, and what you send is appended to it."
+_APPENDS = ("This continues the call's own conversation, and what you send is appended to it: type `/fork` first to "
+            "leave it as it was.")
 
 
 def _continue(workspace_root: Path, run_root: Path, payload: Mapping) -> Optional[CommandModel]:

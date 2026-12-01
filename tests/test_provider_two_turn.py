@@ -268,6 +268,8 @@ ADMITTED = {
       :delivery :two-turn)))''',
     "role-procedure": ROLE,
     "parallel-map": PARALLEL,
+    # A fork is decided at preflight by the bound template (fork design D9): agy forks, Claude and Codex are refused.
+    "fork-session": TWO_TURN.replace(":delivery", f':fork-session "{CLAUDE_ID}" :delivery'),
 }
 
 
@@ -282,8 +284,6 @@ AGENT_TURN = HEAD + '''  (defworkflow run ((task String)) -> Result
     (let* ((a (agent providers.review))) (provider-result a :prompt (work :task "t") :delivery :two-turn))))'''
 REFUSALS = {
     "agent-turn": (AGENT_TURN, "agent_turn_option_unsupported"),
-    "fork-session": (TWO_TURN.replace(":delivery", f':fork-session "{CLAUDE_ID}" :delivery'),
-                     "provider_result_session_two_turn_unsupported"),
     "continue-session": (TWO_TURN.replace(":delivery", f':continue-session "{CLAUDE_ID}" :delivery'),
                          "provider_result_session_two_turn_unsupported"),
     "materialization-attempts": (TWO_TURN.replace(":delivery", ":materialization-attempts 2 :delivery"),
@@ -311,9 +311,9 @@ def _edited(tmp_path, source, edit):
     return json.dumps(tree)
 
 
-@pytest.mark.parametrize("case", ["phased", "fork_session", "continue_session"])
+@pytest.mark.parametrize("case", ["phased", "continue_session"])
 def test_checker_refuses_a_hand_edited_two_turn_node(tmp_path, case):
-    """4. The independent checker refuses `two-turn` on `provider_phased`, and beside a session operand."""
+    """4. The independent checker refuses `two-turn` on `provider_phased`, and beside `continue_session`."""
     if case == "phased":
         artifact = _edited(tmp_path, PHASED, lambda node: node["policy"]["delivery"].update(v="two-turn"))
     else:
@@ -323,6 +323,14 @@ def test_checker_refuses_a_hand_edited_two_turn_node(tmp_path, case):
         artifact = _edited(tmp_path, TWO_TURN, edit)
     with pytest.raises(ClosedProgramInvalid, match="delivery"):
         ClosedProgram.from_artifact(artifact)
+
+
+def test_checker_admits_a_hand_edited_two_turn_fork(tmp_path):
+    """4. A fork with two turns is decided at preflight by the bound template (fork design D9): the checker admits
+    `fork_session` beside two-turn delivery."""
+    artifact = _edited(tmp_path, TWO_TURN, lambda node: node["policy"].update(
+        fork_session={**node["policy"]["delivery"], "v": CLAUDE_ID}))
+    assert provider_nodes(ClosedProgram.from_artifact(artifact).tree)[0]["policy"]["fork_session"]["v"] == CLAUDE_ID
 
 
 # ---- 5: capability ------------------------------------------------------------------------------------------------
