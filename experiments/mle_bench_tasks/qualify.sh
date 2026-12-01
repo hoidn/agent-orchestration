@@ -20,8 +20,8 @@
 #     competition's images are kept (their digests are what tasks.json records).
 # Everything else goes to $OUT/qualify.log; Harbor's trials are under $OUT/jobs/<label>/, the outcomes in
 # $OUT/outcomes.json, the controls in $OUT/controls/, the images' references and sizes in $OUT/images.txt.
-# Refusals before anything is built: "qualify.sh: refused: <reason>" on stderr, exit 2. For real prepared data (the
-# data dir is ~/mle-cache/prepared, where fetch.sh writes, whatever MLE says) it refuses without fetch.sh's clean
+# Refusals before anything is built: "qualify.sh: refused: <reason>" on stderr, exit 2. For real prepared data (any
+# data dir that does not resolve inside the repository's tests/experiments/fixtures/) it refuses without fetch.sh's clean
 # mark <data dir>/.clean-<id> and without SEARCHED, the directory whose agent-context and verifier-context fetch.sh
 # --search found clean (its marks agent-context.clean and verifier-context.clean, nothing under either context
 # modified or changed in status since its mark); after
@@ -60,10 +60,11 @@ refuse() { echo "qualify.sh: refused: $*" >&2; exit 2; }
 free_gb() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
 
 REAL=0
-real_data() {  # <competition dir> <data dir>: for fetch.sh's data, its clean mark and the searched contexts (M10)
-  # fetch.sh's own fixed directory, never one derived from MLE, which the caller sets
-  [ "$(cd "$2" && pwd -P)" = "$(cd "$HOME/mle-cache/prepared" 2> /dev/null && pwd -P)" ] || return 0
-  local cid ctx
+real_data() {  # <competition dir> <data dir>: unless the data is the repository's fixtures, its clean mark and the
+  # searched contexts (M10). Fail closed: any other data directory, ~/mle-cache/prepared or a copy anywhere, is real.
+  local cid ctx fixtures
+  fixtures=$(realpath -e "$REPO/tests/experiments/fixtures") || refuse "no fixtures tree under $REPO"
+  case "$(realpath -e "$2")/" in "$fixtures"/*) return 0 ;; esac
   cid=$($PY -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["id"])' "$1/config.yaml" 2> /dev/null) \
     || refuse "$1/config.yaml: no competition id"
   [ -f "$2/.clean-$cid" ] || refuse "$cid: no clean mark of fetch.sh's account-name search ($2/.clean-$cid)"

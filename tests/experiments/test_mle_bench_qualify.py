@@ -337,6 +337,13 @@ def test_qualify_refuses_a_searched_context_changed_after_its_mark(tmp_path):
     assert (done.returncode, "changed after" in done.stderr) == (2, True)
 
 
+def test_qualify_checks_a_copy_of_the_data_outside_the_fixtures_and_outside_mle_cache(tmp_path):
+    data = tmp_path / "scratch" / "prepared"
+    data.mkdir(parents=True)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), PY=sys.executable)
+    assert (done.returncode, "clean mark" in done.stderr) == (2, True)
+
+
 def test_qualify_checks_fetch_s_data_directory_whatever_mle_says(tmp_path):
     data, env = _real_data(tmp_path, mark=False)
     done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), MLE=str(tmp_path / "other"), **env)

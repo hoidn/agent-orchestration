@@ -702,10 +702,17 @@ def test_search_killed_while_it_reads_leaves_no_mark(box, sig):
     _search_mark(clean).write_text("")
     box._tool(box.bin / "grep", SLOW_GREP)
     proc = subprocess.Popen([str(FETCH), "--search", str(clean)], cwd=box.work, env=box.env(),
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.monotonic() + 60
-    while not (box.bin / "grep-started").exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    proc.send_signal(sig)
-    proc.wait(timeout=60)
-    assert not _search_mark(clean).exists()
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not (box.bin / "grep-started").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        proc.send_signal(sig)
+        proc.wait(timeout=60)
+        assert not _search_mark(clean).exists()
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the stand-in grep, still asleep in fetch's process group
+        except ProcessLookupError:
+            pass
