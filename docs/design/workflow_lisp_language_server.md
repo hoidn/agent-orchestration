@@ -15,7 +15,7 @@ known navigation failures remain represented in its verification population.
 Header refusal or successful source selection does not waive those failures.
 
 - **Status:** current tooling contract through L0–L5; L6 remains an unselected
-  accepted utility design. Hover is built (H1, H2; [Hover](#hover)), and so
+  accepted utility design. Hover is built (H1 to H4; [Hover](#hover)), and so
   is highlighting (S1, S2; [Highlighting](#highlighting)).
 - **Kind:** feature / developer tooling architecture decision
 - **Owner:** Workflow Lisp frontend (tooling consumer)
@@ -912,7 +912,7 @@ categories:
 | go-to-definition | non-null exact `authored_callee_span` of a direct local or imported workflow `CallExpr` | defining `defworkflow` span |
 | go-to-definition | exact authored head token of one final unexpanded `PromptApplicationExpr` uniquely joined by whole span and canonical identity to original syntax and the prompt catalog | defining `defprompt` span |
 | go-to-definition | exact authored name token of one final unexpanded direct-retained `ProcRefLiteralExpr` in an authored non-generated, non-specialized procedure/workflow owner, uniquely joined by whole span and canonical identity to original syntax and the procedure catalog | defining `defproc` span |
-| document symbols | `defmodule`, `defproc`, `defworkflow` definitions in the requested document | exactly those symbols and authored spans |
+| document symbols | `defmodule`, `defproc`, `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema` and `defprompt` definitions written directly in the requested document (a `defprompt` cross-checked against the module's own prompt catalog, not produced by a macro) | exactly those symbols and authored spans; a prompt's kind is `String` |
 | completion | visible local/imported procedure names, visible local/imported workflow names, and form heads from the compiler registry | exactly that set, deterministically ordered |
 | semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current. The other names: [Highlighting](#highlighting) |
 | go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
@@ -925,7 +925,8 @@ categories:
 | go-to-definition | a `BindProcBinding.keyword_span` of a `bind-proc` over a `proc-ref`; a keyword of a workflow `CallExpr` binding, joined by its value's span (C4) | the parameter's binding name in the callee's definition |
 | go-to-definition | a `match` arm's variant name, with the union from the row of the subject; the variant name of a `UnionVariantExpr` with a row; the member part of an `EnumMemberExpr` with a row, its enum found through the type environment's own entry under the row type's name (canonical for an imported enum), whose declaring module and name give the `defenum` (C5) | the variant's list in an authored `defunion`; the value in its `defenum` |
 | find-references | the link under the cursor (the innermost), or a definition whose own name is under the cursor: `NavigationIndex.own_names` maps each definition span to its name (an authored symbol's selection, a `defprompt` or module name, a field, slot or variant list's first identifier, an enum value, a binder itself) (slice B) | the definition is read from the requesting document's index; the answer is every link with that definition span in the index of each open document with a current snapshot (each through the same `_current_navigation` gate, one cached index per open document), without duplicates, in path and source order, the definition's name first when `includeDeclaration` is true; an open document without a current snapshot adds nothing; null without a current snapshot of the requesting document. A use in a file that is not open is not listed |
-| any other node, identifier, definition kind, extern, macro head, built-in form keyword, erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
+| hover | the head of a list headed by a public registered form, a keyword whose nearest enclosing list headed by an identifier is a registered form's (or, under a list headed by a name the author chose, the next such form's nested keyword), a compiler-kept written type naming built-in types; read from the original syntax of each module, not inside a `defmacro` or a macro call's arguments, and not at a link's reference or a definition's own name (H4) | the form's or type's text from `form_registry.FORM_TEXT` and `BUILTIN_TYPE_TEXT` ([Hover](#hover)) |
+| any other node, identifier, definition kind, extern, macro head, built-in form keyword (other than its hover), erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
 an authored restriction/absence from the compiler-derived inferred summary,
@@ -1053,7 +1054,10 @@ original syntax; the answer's `range` is that token.
 | a `bind-proc` or `call` keyword (`:who`) | the parameter's type lines (those of its binding name, when every use has one type) and its binding line | H3 (C4) |
 | a field after a dot, a `record` keyword, a field's declaration | `Plan.steps: Type` as the `defrecord` writes it, and the field's line | C3 |
 | a variant or enum member and its declaration | `Union.MEMBER` and the member's line | C5 |
-| the meaning of a built-in form or of its operand keywords (`:max`), a slot's kind (`:text`), a macro head, a name inside `List[A B]`, a literal | nothing: the compiler keeps no such fact, and has no documentation table for built-in forms | not built |
+| the head of a built-in form | after the form's type, when it has one: the form's syntax line, one sentence of what it does and one line per keyword it takes, from `FORM_TEXT` in the form registry | H4 |
+| a built-in form's keyword (`:max`), a slot's kind (`:text` inside `:fills`) | the keyword's line and the form it belongs to | H4 |
+| a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type name it holds, from `BUILTIN_TYPE_TEXT` | H4 |
+| a macro head, anything inside a `defmacro` or a macro call's arguments (a library form called as a macro answers on its head only), the module header and directives (`workflow-lisp`, `:language`, `defmodule`, `import`, `export`: no original syntax is kept for them), a name inside `List[A B]`, a literal | nothing | not built |
 
 In H1 the target of a definition link decides the answer: a `defprompt`
 declaration, a procedure or workflow definition, a module, or any other span

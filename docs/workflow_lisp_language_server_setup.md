@@ -128,9 +128,10 @@ The implemented v1 surface is:
 - find-references (`textDocument/references`) for the same names, described
   in [Find references](#find-references);
 - document symbols for directly authored `defmodule`, `defproc`,
-  `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`,
-  `defresource`, and `deftransition` definitions, with full-form ranges and
-  exact name-token selection ranges;
+  `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`
+  and `defprompt` definitions (a prompt has the kind `String`), with full-form
+  ranges and exact name-token selection ranges; a definition a macro produces
+  is not one;
 - semantic tokens (`textDocument/semanticTokens/full`) for names and prompts,
   described in [Highlighting](#highlighting);
 - hover (`textDocument/hover`), described in [Hover](#hover); and
@@ -236,14 +237,29 @@ characters is itself cut there and ends in `…`.
 | a `bind-proc` or `call` keyword | the parameter's type (`task: String`, when its uses in the callee have one type) and the line that binds it |
 | a variant or enum member where go-to-definition answers, or where it is declared | `**member** Outcome.DONE` and the member's line with its fields |
 | a binding name | its type, when all its uses have the same one, and its line |
-| the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]` |
+| the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]`; for a built-in form, then its text below |
+| the head of a built-in form (`defprompt`, `let*`, `provider-result`) | `**form** name`, its syntax line as a `lisp` block, one sentence of what it does, and one line per keyword it takes |
+| a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`) | `**keyword** :model · provider-result` and that keyword's line |
+| a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type it names (`List[T]` and `String`) |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
 
+The text of built-in forms and types is kept in the form registry
+(`orchestrator/workflow_lisp/form_registry.py`, `FORM_TEXT` and
+`BUILTIN_TYPE_TEXT`), written from the frontend specification and each form's
+parser. A keyword belongs to the nearest enclosing list headed by a built-in
+form; inside a list headed by a name the author chose (a slot `(task :text)`,
+a parameter, `(result T …)`), to the form around it. A keyword or name that
+already answers keeps its answer: a fill keyword spelled like a form's
+keyword (`:model` filling a slot `model`) shows its slot.
+
 It answers nothing (`null`, which Neovim reports as "No information
 available") on a literal, a macro head or anything inside a macro's
-arguments or expansion, and the meaning of a built-in form or of its keywords
-(`:max`) or of a slot's kind (`:text`): the compiler keeps no such fact. A type is not shown where the
+arguments or expansion or a `defmacro` (a library form called as a macro,
+`review-revise-loop`, answers on its head only), and on the module header and
+directives (`workflow-lisp`, `:language`, `:target-dsl`, the `defmodule`,
+`import` and `export` heads, `:as`, `:only`), which the compile keeps no
+original syntax for. A type is not shown where the
 compiler typed the text twice with two results, where two procedures typing
 the same text disagree, or where the type has a compiler-generated name (a
 `loop/recur` `:state` record); a generic body shows its type parameters
