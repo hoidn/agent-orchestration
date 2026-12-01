@@ -283,6 +283,38 @@ written as another constructor's field value, and the keywords of a `record`
 or `variant` written as `:on-exhausted` (neither has a typechecker row; a
 dotted name inside them links).
 
+## Fifth round: hover text where none shows
+
+Selected 2026-12-01 when the owner widened the goal to "improve lsp and go to
+definition / reference / hover text coverage in nvim". The probe of the
+fourth round, rerun on its result, lists what still shows no hover over the
+36 compiling files (about 650 positions besides literals):
+
+- **H1, the file header and directives** (about 190): `workflow-lisp`,
+  `:language`, `:target-dsl`, `defmodule`, `import`, `:as`, `:only`,
+  `export`. Their text is in `FORM_TEXT` already; the reader drops the root
+  head, the header keywords and the directive lists before the original
+  syntax the hover walk reads. Needs tooling-only spans on the syntax module
+  (as `ExportDirective.name_spans` and the import spans are), with compile
+  output byte-identical before and after.
+- **H2, a symbol written as a built-in keyword's value** (25): `relpath` in
+  `(defpath P :kind relpath …)` shows the text of the keyword it is the
+  value of, where nothing else answers.
+- **H3, type names in a `loop-state` seed** (about 35): `Doc` in `(outline Doc
+  first)`, `Int`, `List[String]`: go-to-definition for authored types and
+  hover, as type names written elsewhere already have.
+- **H4, constructors written as `:on-exhausted`** (about 60): `(variant
+  Outcome BLOCKED :reason …)` and `(record Outcome :converged …)` there have
+  no typechecker row; the type is resolved by the module's own type
+  environment from the name written, giving the variant name, the keywords
+  and hover their usual targets. A generic application (`Improvement[S F
+  B]`) is resolved only where the environment resolves it.
+
+What this makes harder: H1 adds tooling-only fields to the syntax module,
+which every new header element must also fill to get hover; H4 is the one
+place a link comes from a type environment lookup rather than a row, so it
+must keep to the names the environment itself resolves.
+
 ## Not selected
 
 - Answers in an unsaved buffer (definition, hover, completion of callables
