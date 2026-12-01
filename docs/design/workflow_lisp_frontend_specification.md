@@ -1401,12 +1401,14 @@ reference that is not called is not rewritten. Limits:
   by its name. With a `Provider` parameter bound, or with the extern's name
   bound again between the reference and the local, the local would receive the
   provider as a capture, which the build does not lower, and the call is
-  `prompt_value_escape`; a reference bound inside the local from a `Provider`
-  parameter is open defect `let-proc-provider-parameter-capture` below. A
-  reference whose provider is an argument of the call builds. The local reads
-  the reference's operands by their compiler names, so a name an operand reads,
-  bound again between the local and the local's call, does not change what the
-  call reads.
+  `prompt_value_escape`; so is, where the local is called, a local that passes a
+  `Provider` parameter it captured to a `Provider` parameter (a reference bound
+  inside the local from it, or a call with it as the argument). A reference
+  whose provider is an argument of the call builds. The local reads the
+  reference's operands by compiler names that hold where each `bind-proc` is
+  written, so neither a name an operand reads, bound again between the local
+  and the local's call, nor a second reference bound under the same name
+  changes what the call reads.
 - The compiler's names for bound operands and for fill parameters contain
   `;`, which ends a token in source, so no authored name is spelled like one.
 
@@ -1601,7 +1603,6 @@ that has no row yet; the ledger gives the smallest program of each finding.
 | `T9.4` | In one `let-proc`, a local with a declared signature and a capture, used in the arguments of the call that gives a sibling its signature | `proc_ref_binding_duplicate` | declare both signatures, or bind the first local's result with `let*` |
 | `T9.3`, `E7-local` | A `let-proc` written in the body of a `list/map-effect` without `:parallel` | `proc_ref_unknown` | write the `let-proc` around the map |
 | `let-proc-generic-capture` | A local that captures a `let*` name bound to a call of a generic procedure | `procedure_call_unknown`, naming the procedure the compiler generated for the call; in a serial map's body the same | a local that calls the generic procedure itself; a captured name bound to another value |
-| `let-proc-provider-parameter-capture` | A local that captures a `Provider` parameter of its procedure and passes it to a `Provider` parameter: a role bound from it in the local's body, or a call of a role or wrapper with it as the argument | `compiler_defect` (`provider-result` on the captured parameter is `provider_result_provider_invalid`) | call the role outside the local, or in a workflow, where the provider is an extern's name |
 | `let-proc-alias-capture-rebound` | A local with an effect that captures a `let*` name bound to another name (or an expression reading one), where that other name is bound again between the local and its call | builds; the call reads the name bound again (`100` where `1` is right) | rename the inner binder |
 | `let-proc-effect-capture` | A local that captures a `let*` name bound to a call of a procedure that has effects, and calls a procedure that has effects | `compiler_defect` | a local whose own body has no effect |
 | `T9.15` | A local whose body is pure, called in the body of a pure `list/map` | `list_map_body_effect_forbidden` | a `defproc` with the same body |
