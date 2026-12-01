@@ -1122,8 +1122,9 @@ def create_server(
         return server.hover(params)
 
     @server.feature(types.TEXT_DOCUMENT_REFERENCES)
-    def references(params: types.ReferenceParams) -> list[types.Location] | None:
-        return server.references(params)
+    def references(params: types.ReferenceParams) -> list[types.Location]:
+        # An empty list, never null: Neovim builds that pass a null answer to `locations_to_items` raise on it.
+        return server.references(params) or []
 
     @server.feature(types.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
     def document_symbol(

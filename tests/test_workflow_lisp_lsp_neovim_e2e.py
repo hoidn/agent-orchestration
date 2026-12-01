@@ -846,6 +846,17 @@ local ok, failure = xpcall(function()
   if not vim.wait(90000, compiled, 20) then error("timed out waiting for the tokens") end
   result.rows = rows(bufnr, 6, 15)
   result.macro_group = vim.tbl_count(vim.api.nvim_get_hl(0, { name = "@lsp.type.macro.orc" }))
+  -- References on a built-in form: nothing to list, and the editor's own command must not raise.
+  vim.api.nvim_win_set_cursor(0, { 6, 5 })
+  local client = assert(vim.lsp.get_client_by_id(client_id))
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  params.context = { includeDeclaration = true }
+  local answer = assert(client:request_sync("textDocument/references", params, 20000, bufnr))
+  result.references_type = type(answer.result)
+  vim.v.errmsg = ""
+  vim.lsp.buf.references()
+  vim.wait(2000, function() return vim.v.errmsg ~= "" end, 20)
+  result.references_error = vim.v.errmsg
   vim.lsp.stop_client(client_id)
   vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
 end, debug.traceback)
@@ -912,3 +923,4 @@ def test_neovim_colours_members_fields_and_macros(tmp_path: Path) -> None:
     assert result["rows"] == SHAPES_ROWS
     # the syntax file links no `macro` group: prompts share that type, and a user's prompt style must not move
     assert result["macro_group"] == 0
+    assert (result["references_type"], result["references_error"]) == ("table", "")
