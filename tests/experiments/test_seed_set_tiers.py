@@ -649,6 +649,11 @@ def test_a_pool_short_of_twenty_refuses_the_draw():
         tiers.draw(rows, every_package(rows))
 
 
+def test_the_committed_draw_is_the_frozen_rule_applied_to_the_task_list():
+    rows = [json.loads(line) for line in (b.HERE / "tasks.jsonl").read_text().splitlines()]
+    assert rows == tiers.draw(rows, tiers.kept_packages())
+
+
 def test_the_draw_replaces_an_earlier_draw():
     rows = draw_rows()
     rows[-2]["draw"] = "probe"  # the T2 row, under an earlier draw
