@@ -235,9 +235,12 @@ def require_supersede(entries, programs, supersede):
 def require_order(study, tranche):
     """Refuse a start of `tranche` without the freeze of the present criterion and runtime, or before what it waits
     for: the smoke a passing arm probe (study-2 plan, Task 1; review ruling 11: always), the redraw and the
-    calibration a passed smoke, the calibration its chosen tasks under the hash the ledger names."""
+    calibration a passed smoke, the calibration its chosen tasks under the hash the ledger names; and no arm-probe
+    start once its readout recorded an outcome (review ruling 4)."""
     entries = spend.rows(study.ledger)
     require_freeze(study, entries)
+    if tranche == layout.ARM_PROBE and spend.latest(entries, layout.ARM_PROBE):
+        raise SystemExit("the arm probe's readout is recorded: no further probe start (study-2 plan, section 3)")
     if tranche == "smoke" and (spend.latest(entries, layout.ARM_PROBE) or {}).get("verdict") != "pass":
         raise SystemExit("no passing arm probe in the ledger: the smoke starts only after `arm-probe-readout` "
                          "recorded a pass (study-2 plan, Task 1)")

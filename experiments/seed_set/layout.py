@@ -5,8 +5,9 @@ directory, the task list, the judge-calibration criterion (the freeze's `criteri
 state directory holding the spend ledger (`~/.local/state/seed-set-2` for the command line; tests pass their own).
 
 The second study (`docs/plans/2026-11-30-seed-set-study-2-plan.md`) runs `STUDY_TRANCHES`: the arm-separation probe
-(`ARM_PROBE`, one Haiku and one Sonnet direct run on each of the draw's probe tasks, `drawn`), the smoke and the
-calibration. The first study's redraw and Luna smoke keep their code and planned runs here, but no cap admits them.
+(`ARM_PROBE`, one Haiku and one Sonnet direct run on each of the draw's probe tasks, `drawn`), the smoke (on the
+check-withheld package of the row the draw names `smoke`) and the calibration. The first study's redraw and Luna
+smoke keep their code and planned runs here, but no cap admits them.
 What follows is the first study's account of the tranches it ran.
 
 Tranches: the smoke runs on the manifest's `set: "smoke"` task (coordinator ruling 1, 2026-11-12: the leaking
@@ -122,16 +123,17 @@ def drawn(study, roles=("probe",)):
 
 
 def tranche_tasks(study, tranche):
-    """The tasks a tranche may run, in order: the smoke task for either smoke, the draw's probe tasks for the arm
-    probe (`drawn`), every ladder package for the first study's probe, the seed task list's survivors for the seed
-    evaluation ([] before `seed-tasks`), the chosen tasks for the calibration."""
+    """The tasks a tranche may run, in order: the smoke task for either smoke (the check-withheld package of the row
+    the draw names `smoke`), the draw's probe tasks for the arm probe (`drawn`), every ladder package for the first
+    study's probe, the seed task list's survivors for the seed evaluation ([] before `seed-tasks`), the chosen tasks
+    for the calibration."""
     if tranche == SEED_EVALUATION:
         return (seed_task_list(study) or {}).get("tasks", [])
     if tranche == ARM_PROBE:
         return drawn(study)
     rows = task_rows(study)
     if tranche in SMOKES:
-        return [row["id"] for row in rows if row.get("set") == "smoke"]
+        return [row["withheld_id"] for row in rows if row.get("draw") == "smoke"]
     if tranche == "redraw":
         return [package["id"] for package in ladder.packages(rows)]
     return [task["id"] for task in chosen(study)]
@@ -276,6 +278,24 @@ def spend_terms(study, tranche, model):
                          f"pin (path and version) of the CLI that runs {model} ({spend.CLI.get(model, 'no known CLI')}) "
                          "under \"spend\": the coordinator sets them at the freeze")
     return ceiling, per_call, cli
+
+
+def probe_pair_usd(study, arms):
+    """One arm-probe pair's worst case: each arm's calls at its model's per-call worst case (USD 1.50 under the
+    frozen terms)."""
+    return sum(arms[arm]["max_calls"] * spend_terms(study, ARM_PROBE, arms[arm]["model"])[1]
+               for arm in PLANNED[ARM_PROBE])
+
+
+def require_pair_fits(study, arms):
+    """A probe pair starts whole or not at all (review ruling 3): refused, before either run is prepared, unless the
+    probe's committed priced total plus the pair's worst case stays within its ceiling. One study command holds the
+    study lock at a time, so nothing reserves between this check and the pair's own reservations."""
+    ceiling, pair = spend_terms(study, ARM_PROBE, spend.HAIKU)[0], probe_pair_usd(study, arms)
+    committed = spend.committed_usd(spend.rows(study.ledger), ARM_PROBE)
+    if round(committed + pair, 6) > ceiling:
+        raise SystemExit(f"{ARM_PROBE}: the pair's worst case of USD {pair:g} would pass the priced ceiling of USD "
+                         f"{ceiling:g} (USD {committed:g} committed): neither run starts")
 
 
 def cli_pin(pins, name):

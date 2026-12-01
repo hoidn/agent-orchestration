@@ -247,6 +247,8 @@ def candidates(study, tranche, arm, tasks):
         planned, limits = slot_limits(study, entries, tranche, name, tasks)
         jobs += [(name, task, limits[task]) for task in due_jobs(study, entries, tranche, name, specs[name], planned,
                                                                   limits)]
+    if tranche == layout.ARM_PROBE and jobs:
+        layout.require_pair_fits(study, specs)
     return run_jobs(jobs, lambda job: one_run(study, tranche, job[0], specs[job[0]], job[1], fixes[job[1]],
                                               limit=job[2]))
 

@@ -116,6 +116,7 @@ def runner(tmp_path, monkeypatch):
     frozen criterion pair and its own state directory."""
     runtime = tmp_path / "runtime"
     tasks = committed_runtime(runtime, [{"id": i, "set": s, "commit": "f" * 40, "tier": "T3", "form": "in-tree"}
+                                        | ({"withheld_id": i, "draw": "smoke"} if s == "smoke" else {})
                                         for i, s in (("t1", "drawn"), ("t2", "drawn"), ("r1", "reserve"),
                                                      ("r2", "smoke"))])
     monkeypatch.setattr(rules, "loaded_elsewhere", lambda runtime: [])  # the tests import this checkout's modules

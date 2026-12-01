@@ -227,16 +227,16 @@ def test_the_anchor_check_resumes_past_packages_recorded_at_their_current_hash(t
     from experiments.seed_set import anchors
     rows = manifest_rows({"T3": 2}, smoke=False)
     (tmp_path / "tasks.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    done = {"T3-00": {"sha256": b.package_hash(tmp_path / "tasks" / "T3-00"), "stable": True,
-                      "scoring_path": anchors.scoring_path_hash()},
-            "T3-01": {"sha256": b.package_hash(tmp_path / "tasks" / "T3-01"), "stable": True,
-                      "scoring_path": "0" * 64}}  # measured under another scoring path: checked again
+    done = {"T3w-00": {"sha256": b.package_hash(tmp_path / "tasks" / "T3w-00"), "stable": True,
+                       "scoring_path": anchors.scoring_path_hash()},
+            "T3w-01": {"sha256": b.package_hash(tmp_path / "tasks" / "T3w-01"), "stable": True,
+                       "scoring_path": "0" * 64}}  # measured under another scoring path: checked again
     (tmp_path / anchors.FILE).write_text(json.dumps(done))
     checked = []
     monkeypatch.setattr(anchors, "check", lambda package, work: checked.append(package.name) or {"stable": True,
                         "sha256": "x", "reference_failing": [], "runs": []})
     anchors.run(tmp_path / "work", out=tmp_path)
-    assert sorted(checked) == ["T3-01", "T3w-00", "T3w-01"]
+    assert sorted(checked) == ["T3w-01"]
 
 
 def test_the_anchor_check_records_the_scoring_path_on_every_entry_it_writes(tmp_path, monkeypatch):
@@ -247,7 +247,7 @@ def test_the_anchor_check_records_the_scoring_path_on_every_entry_it_writes(tmp_
     anchors.run(tmp_path / "work", out=tmp_path)
     written = json.loads((tmp_path / anchors.FILE).read_text())
     assert {pid: e.get("scoring_path") for pid, e in written.items()} == dict.fromkeys(
-        ["T3-00", "T3w-00"], anchors.scoring_path_hash())
+        ["T3w-00"], anchors.scoring_path_hash())
 
 
 def kit_tree(root):
@@ -386,10 +386,10 @@ def audited_package(pkg):
             "statement_sha256": repos.sha256_file(pkg / "intent.txt"), "kept": True}
 
 
-def verified_kit(out, scoring_path, edit=None):
+def verified_kit(out, scoring_path, edit=None, leak=None):
     """A kit directory of one T3 task (both forms) whose packages hash as listed, the check-withheld one audited
     (`edit(package, fitness row)` changes either first), with stable anchors measured under `scoring_path` (see
-    `stable_anchors`)."""
+    `stable_anchors`) and a leak audit holding `leak` (default: a clean entry for the drawn package)."""
     rows = manifest_rows({"T3": 1}, smoke=False)
     for row in rows:
         for pid, key in ((row["id"], "package_sha256"), (row["withheld_id"], "withheld_sha256")):
@@ -402,7 +402,18 @@ def verified_kit(out, scoring_path, edit=None):
             row[key] = b.package_hash(out / "tasks" / pid)
     (out / "tasks.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     stable_anchors(out / "tasks.jsonl", scoring_path=scoring_path)
+    clean = {"packages": {"T3w-00": {"failed": []}}}
+    (out / "leak_audit.json").write_text(json.dumps(clean if leak is None else leak))
     return out
+
+
+@pytest.mark.parametrize("leak, why", [
+    ({"packages": {}}, "T3w-00 (no entry)"),
+    ({"packages": {"T3w-00": {"failed": [["lines", "seed file holds a line the change adds"]]}}}, "T3w-00 (lines)")])
+def test_verify_refuses_a_drawn_package_without_a_clean_leak_audit_entry(tmp_path, leak, why):
+    """Review ruling 8."""
+    with pytest.raises(SystemExit, match=re.escape(why)):
+        tiers.verify(verified_kit(tmp_path, "current", leak=leak))
 
 
 @pytest.mark.parametrize("edit, why", [
@@ -450,7 +461,7 @@ def test_verify_accepts_anchors_measured_under_the_current_scoring_path(tmp_path
 
 @pytest.mark.parametrize("scoring_path", ["0" * 64, None])
 def test_verify_refuses_anchors_measured_under_another_or_no_scoring_path(tmp_path, scoring_path):
-    with pytest.raises(SystemExit, match=r"T3-00 \(other scoring path\)"):
+    with pytest.raises(SystemExit, match=r"T3w-00 \(other scoring path\)"):
         tiers.verify(verified_kit(tmp_path, scoring_path))
 
 
@@ -462,11 +473,11 @@ def test_verify_refuses_anchors_measured_under_another_or_no_scoring_path(tmp_pa
     (None, "not measured")])
 def test_unstable_names_each_package_without_a_stable_anchor_and_why(tmp_path, entry, reason):
     from experiments.seed_set import anchors
-    now = {"sha256": b.package_hash(tmp_path / "T3-00"), "scoring_path": anchors.scoring_path_hash()}
-    stability = {"T3w-00": now | {"stable": True}}
+    now = {"sha256": b.package_hash(tmp_path / "T3w-00"), "scoring_path": anchors.scoring_path_hash()}
+    stability = {"T3-00": now | {"stable": True}}  # the in-tree form: no package of the draw
     if entry:
-        stability["T3-00"] = {k: now[k] if v == "now" else v for k, v in entry.items()}
-    assert anchors.unstable(manifest_rows({"T3": 1}, smoke=False), stability, tmp_path) == [f"T3-00 ({reason})"]
+        stability["T3w-00"] = {k: now[k] if v == "now" else v for k, v in entry.items()}
+    assert anchors.unstable(manifest_rows({"T3": 1}, smoke=False), stability, tmp_path) == [f"T3w-00 ({reason})"]
 
 
 def build_world(tmp_path, monkeypatch):
@@ -609,3 +620,60 @@ def test_rehide_takes_the_usable_t3_and_t4_rows_and_the_smoke():
     rows = manifest_rows({"T2": 1, "T3": 2, "T4": 1}) + [{"id": "r", "tier": "T3", "withheld_id": "rw",
                                                            "rejected": "leak", "set": "ladder"}]
     assert [r["id"] for r in tiers.rehide_rows(rows)] == ["T3-00", "T3-01", "T4-00", "smoke"]
+
+
+# --- the second study's draw (its plan, Task 10) ------------------------------------------------------------
+
+def draw_rows(t3=20, t4=3):
+    """T3 and T4 rows ranked so that the tiers interleave (rank `<k><tier>`), a T2 ladder row and the smoke row."""
+    rows = [{"id": f"{tier}-{k:02d}", "withheld_id": f"{tier}w-{k:02d}", "tier": tier, "set": "ladder",
+             "rank": f"{k:02d}{tier}"} for tier, count in (("T3", t3), ("T4", t4)) for k in range(count)]
+    return rows + [{"id": "T2-00", "withheld_id": "T2w-00", "tier": "T2", "set": "ladder", "rank": "00T2"},
+                   {"id": "smoke", "withheld_id": "smoke-withheld", "tier": "T2", "set": "smoke", "rank": "zz"}]
+
+
+def roles(rows):
+    return {row["id"]: row["draw"] for row in rows if row.get("draw")}
+
+
+def every_package(rows):
+    return {row["withheld_id"] for row in rows}
+
+
+def test_the_draw_takes_every_t4_then_t3_in_rank_order_until_twenty_and_its_first_sixteen_probe():
+    rows = draw_rows()
+    ranked = sorted([f"T3-{k:02d}" for k in range(17)] + ["T4-00", "T4-01", "T4-02"], key=lambda t: t[3:] + t[:2])
+    assert roles(tiers.draw(rows, every_package(rows))) == {
+        **{task: "probe" for task in ranked[:16]}, **{task: "calibration" for task in ranked[16:]}, "smoke": "smoke"}
+
+
+def test_the_draw_takes_a_t4_ranked_after_every_t3_in_place_of_the_last_t3():
+    """D3 (review ruling 6): every kept T4 is drawn, here one ranked after 25 T3 rows, so the T3 rows stop at 19."""
+    rows = draw_rows(t3=25, t4=0) + [{"id": "T4-late", "withheld_id": "T4w-late", "tier": "T4", "set": "ladder",
+                                      "rank": "90T4"}]
+    drawn = roles(tiers.draw(rows, every_package(rows)))
+    assert (drawn.get("T4-late"), "T3-19" in drawn, "T3-18" in drawn) == ("calibration", False, True)
+
+
+def test_the_draw_skips_a_rejected_row_and_a_package_the_audit_did_not_keep():
+    rows = draw_rows(t3=19, t4=3)
+    rows[0]["rejected"] = "leak audit: lines"
+    drawn = roles(tiers.draw(rows, every_package(rows) - {"T3w-01"}))
+    assert ("T3-00" in drawn, "T3-01" in drawn, len(drawn)) == (False, False, 21)
+
+
+def test_a_pool_short_of_twenty_refuses_the_draw():
+    rows = draw_rows(t3=16, t4=3)
+    with pytest.raises(SystemExit, match="needs 20 tasks, the pool gives 19"):
+        tiers.draw(rows, every_package(rows))
+
+
+def test_the_committed_draw_is_the_frozen_rule_applied_to_the_task_list():
+    rows = [json.loads(line) for line in (b.HERE / "tasks.jsonl").read_text().splitlines()]
+    assert rows == tiers.draw(rows, tiers.kept_packages())
+
+
+def test_the_draw_replaces_an_earlier_draw():
+    rows = draw_rows()
+    rows[-2]["draw"] = "probe"  # the T2 row, under an earlier draw
+    assert "T2-00" not in roles(tiers.draw(rows, every_package(rows)))

@@ -24,7 +24,8 @@ A test lifts the limit by rewriting the plan in place (the sandbox binds the sam
 `"paid_usage": {"judge": m}` a judge call by that model first prints the CLI's paid-extra-usage `rate_limit_event`
 (experiments/long_horizon_tasks/fixtures/token-paid-extra-usage-normal-end.json), then answers normally. With
 `"auth_error": {"task": id, "model": m}` that implementer call ends as a login that expired mid-run does (an error
-result naming the OAuth failure, status 401) and exits 1. With
+result naming the OAuth failure, status 401) and exits 1. With `"usage": {model: tokens}` every call by that model reports those tokens in place of `USAGE` (a dearer call).
+With
 `"sleep": seconds`
 every call waits that long before it answers. With `"stderr_warning": text` every call that succeeds also prints
 `text` on stderr (a CLI warning beside a successful call). With `"conftest_sleep": {"seconds": N, "pids": dir}` an
@@ -141,7 +142,8 @@ def emit(event):
 
 def ended(**result):
     emit({{"type": "result", "subtype": "success", "is_error": False, "result": "done",
-           "total_cost_usd": {REPORTED_USD!r}, "modelUsage": {{model: {USAGE!r}}}, **result}})
+           "total_cost_usd": {REPORTED_USD!r},
+           "modelUsage": {{model: (plan.get("usage") or {{}}).get(model, {USAGE!r})}}, **result}})
 
 def usage_limited(limit):
     emit({{"type": "rate_limit_event", "rate_limit_info": {{"status": "rejected", "resetsAt": limit["reset"],
@@ -314,17 +316,18 @@ def manifest_rows(sizes, smoke=True):
     """tasks.jsonl rows in the builder's format for a synthetic ladder: `sizes` maps tier to its number of tasks.
     T1 to T4 rows carry a check-withheld twin (`withheld_id` `<tier>w-<k>`), T5 rows are withheld only, T0 rows are
     variants of the T1 rows (the same commits), the first four of each tier are probe tasks, and an extra T2 row
-    is the smoke task."""
+    is the smoke task. The second study's draw names every T3 and T4 row (`probe`) and the smoke row."""
     rows = []
     for tier, count in sizes.items():
         for k in range(count):
             commit = f"{'T1' if tier == 'T0' else tier}{k:02d}".ljust(40, "0")
             rows.append({"id": f"{tier}-{k:02d}", "tier": tier, "form": "withheld" if tier == "T5" else "in_tree",
                          "withheld_id": f"{tier}w-{k:02d}" if tier in ("T1", "T2", "T3", "T4") else None,
-                         "probe": k < 4, "set": "ladder", "commit": commit})
+                         "probe": k < 4, "set": "ladder", "commit": commit,
+                         **({"draw": "probe"} if tier in ("T3", "T4") else {})})
     if smoke:
         rows.append({"id": "smoke", "tier": "T2", "form": "in_tree", "withheld_id": "smoke-withheld", "probe": False,
-                     "set": "smoke", "commit": "s" * 40})
+                     "set": "smoke", "commit": "s" * 40, "draw": "smoke"})
     return rows
 
 

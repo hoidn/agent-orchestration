@@ -77,3 +77,9 @@ def test_scan_does_not_see_a_copy_of_the_fix_without_its_hash(package, tmp_path)
     repo, fix, pkg = package
     diff = (pkg / "anchors" / f"{pkg.name}-upstream.diff").read_text()
     assert leak_audit.scan_check(fix, tmp_path, diff) == []
+
+
+def test_the_network_record_says_a_candidate_unit_shares_the_hosts_network():
+    """A candidate unit is declared with the network on; only a unit that opts out (the real-CLI check's) unshares it,
+    so the record must not read the opt-out's flag in the sandbox's source as the candidates' isolation."""
+    assert leak_audit.network()["sandbox_unshares_network"] is False

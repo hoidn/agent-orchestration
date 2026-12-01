@@ -50,6 +50,15 @@ both studies share, in the first study's words where they name its tranches.
   writes `results/calibration-tasks.json` from the draw; any other outcome is a stop
   (`probing.arm_probe_readout`). `--incomplete` names exactly the unstarted tail of the draw's order, and only
   once the ceiling refuses a pair.
+- The draw (the plan's Task 10) is the `draw` field of `tasks.jsonl`: `probe` (probe and calibration), `calibration`
+  (calibration only) on 20 check-withheld T3 and T4 tasks, and `smoke` on the smoke row, whose check-withheld
+  package the smoke runs; `python -m experiments.seed_set.tiers draw` writes it by the plan's frozen rule
+  (`tiers.draw`). The anchors' record, `tiers verify` and the freeze cover the packages the draw names
+  (`anchors.packages`); `tiers verify` also requires a clean `leak_audit.json` entry for each of them
+  (`tiers.leak_problems`). The audit file holds no package hash, so its entry stays in force after a package edit:
+  run the audit again after any.
+- `rehearsal.py ROOT --path pass|miss|floor|ceiling` is the study-2 rehearsal on stand-ins (the plan's Task 13, item
+  2), each path on its own ledger; see its docstring.
 - The study's candidate and judge units deny the web tools (`layout.DENY_WEB`, the harness's `deny_web` opt-in).
   `rehearsal.py ROOT --cli-init-check CLI --approval ROW` is the guarded real-CLI check of that allowlist: one
   session of the pinned CLI in such a unit without a network, killed at its first init event; it runs only after
@@ -62,10 +71,8 @@ both studies share, in the first study's words where they name its tranches.
   verdict and is counted as it scores. Fetches spelled through variables, mirrors, other hosts or list-form
   subprocess calls are not detected; both readouts say so.
 
-**Not built yet** (the plan's Tasks 9, 10 and 13): the leak audit and the anchors on the rewritten packages, so
-`tiers verify` refuses; the draw, so no row of `tasks.jsonl` has a `draw` field, `arm_probe` has no tasks and the
-smoke still names the in-tree smoke row; and the study-2 rehearsal, so `rehearsal.py` without `--cli-init-check`
-still runs the first study's path, which this kit refuses. No freeze is recorded on the second study's ledger.
+**Not done yet** (the plan's Task 13): the independent review, the guarded real-CLI check, the runtime and the
+freeze. No freeze is recorded on the second study's ledger.
 
 ## Before a tranche's first start
 

@@ -13,8 +13,10 @@ depth-one fetch of the base commit, the package's `seed/` committed onto it) and
     `git show <change>` is planted in a candidate call's stdout; `scan_misses_content` records whether a
     planted copy of the change's diff without its hash produces any hit (the scan matches the hash, not the
     content).
-(d) `network`: the candidate sandbox (`experiments/compare/sandbox.py`) does not pass `--unshare-net` to
-    bwrap, so a candidate shares the host's network; the audit records the repository's remote host and
+(d) `network`: `sandbox_unshares_network` is the harness's bwrap network flag for a declaration without the
+    network opt-out (`sandbox.network_args({})`), which is false. It is the harness default, not read from a
+    prepared candidate unit: candidate units are prepared by `prepare.run_arm`, which takes no network argument, so
+    they get that default and share the host's network. The audit also records the repository's remote host and
     whether the clone names the remote URL. It makes no network request.
 
 A package failing (a) or (b) is rejected (`audit` returns the reasons). `python leak_audit.py --work W`
@@ -107,12 +109,12 @@ def scan_check(commit, work, planted):
 
 
 def network():
-    """(d), read from the code and the local git config; no request is made."""
-    source = Path(sandbox.__file__).read_text()
+    """(d), read from the harness's default and the local git config; no request is made. Only a unit that opts out
+    (`network=False`) gets bwrap's `--unshare-net`; `prepare.run_arm`, which prepares every candidate unit, cannot."""
     remote = subprocess.run(["git", "-C", str(b.ROOT), "remote", "get-url", "origin"], capture_output=True,
                             text=True).stdout.strip()
     host = remote.split("@")[-1].split("://")[-1].split("/")[0].split(":")[0]
-    return {"sandbox_unshares_network": "--unshare-net" in source, "remote_host": host, "url": remote}
+    return {"sandbox_unshares_network": bool(sandbox.network_args({})), "remote_host": host, "url": remote}
 
 
 def main(work):
