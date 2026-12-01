@@ -188,16 +188,27 @@ def shim_prefix(cwd, runtime, env):
             + f' PATH={shlex.quote(str(Path(runtime) / "experiments/compare/shim"))}:"$PATH" ')
 
 
+def closed_input_args(runtime):
+    """`["--no-chat"]` when the frozen runtime's `run` takes it, else nothing. A runtime that takes the flag opens a
+    plain Claude call's input unless told not to, and the recording shim reads its prompt to the end of its input;
+    an earlier runtime never opens it and refuses the flag as unknown. Asked of the runtime's own `--help`."""
+    helped = subprocess.run([sys.executable, "-P", "-m", "orchestrator", "run", "--help"], check=True, text=True,
+                            capture_output=True, env={**os.environ, "PYTHONPATH": str(runtime)}).stdout
+    return ["--no-chat"] if "--no-chat" in helped else []
+
+
 def shim_commands(cwd, runtime, env, run_args, state_dir=None, command_boundaries=None):
     """(run command, resume script) run from `cwd` with the frozen runtime and the shims first on PATH.
 
     The shims strip `env`, PYTHONPATH and their own directory from the agent's environment. The resume
     script takes the run id as $1. With `state_dir`, both pass --state-dir; without, the runtime keeps its
     state in <cwd>/.orchestrate/runs, inside the agent's workspace (R34). With `command_boundaries`, the run
-    passes --command-boundaries-file (`orchestrator resume` takes only --state-dir)."""
+    passes --command-boundaries-file (`orchestrator resume` takes only --state-dir). Both launch every call with
+    its input closed (`closed_input_args`)."""
     prefix = shim_prefix(cwd, runtime, env)
     python = [sys.executable, "-P", "-m", "orchestrator"]  # -P: a candidate's orchestrator/ must not shadow it
     state_args = ["--state-dir", str(state_dir)] if state_dir else []
     boundary_args = ["--command-boundaries-file", str(command_boundaries)] if command_boundaries else []
-    return (prefix + shlex.join([*python, "run", *run_args, *state_args, *boundary_args]),
-            (prefix + shlex.join([*python, "resume"]) + ' "$1" ' + shlex.join(state_args)).rstrip())
+    closed = closed_input_args(runtime)
+    return (prefix + shlex.join([*python, "run", *run_args, *state_args, *boundary_args, *closed]),
+            (prefix + shlex.join([*python, "resume"]) + ' "$1" ' + shlex.join([*state_args, *closed])).rstrip())

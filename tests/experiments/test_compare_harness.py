@@ -785,3 +785,15 @@ def test_a_spec_may_not_take_the_name_of_a_fixed_arm(world):
     with pytest.raises(SystemExit, match="best_of_n names a fixed arm"):
         prepare.run_arm(world.task, "best_of_n", world.root, world.runtime,
                         spec=candidate_spec(world, candidate_root(world)))
+
+
+def test_harness_commands_close_input_only_for_a_runtime_that_takes_the_flag(tmp_path):
+    """A runtime whose `run` takes --no-chat opens a plain Claude call's input by default, and the recording shim reads
+    its prompt to the end of its input; an earlier runtime refuses the flag as unknown."""
+    from experiments.compare.repos import shim_commands
+    earlier = tmp_path / "earlier"
+    (earlier / "orchestrator").mkdir(parents=True)
+    (earlier / "orchestrator/__main__.py").write_text("print('usage: orchestrator run [--chat]')\n")
+    this = Path(__file__).resolve().parents[2]
+    assert [["--no-chat" in script for script in shim_commands(tmp_path, runtime, {}, ["w.orc"])]
+            for runtime in (this, earlier)] == [[True, True], [False, False]]
