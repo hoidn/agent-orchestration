@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -866,3 +867,23 @@ def test_signal_during_the_client_start_leaves_no_server_and_no_client(kits, hom
 
     _wait(lambda: _tui_alive(record["session_id"]) == [], timeout=10)
     assert subprocess.run(["tmux", "-S", str(socket), "list-sessions"], capture_output=True).returncode != 0
+
+
+def _watch_of(socket: Path):
+    watch = object.__new__(interactive_turns._Watch)
+    watch.handle, watch.session, watch.held, watch.notes = SimpleNamespace(socket_path=socket), "orc-peer-x", False, []
+    watch.note = watch.notes.append
+    return watch
+
+
+def test_hold_is_on_when_tmux_cannot_list_the_clients(tmp_path):
+    """A failing `list-clients` keeps the turn open (the client-exit and deadline checks still end it)."""
+    assert _watch_of(tmp_path / "no-such.sock")._held() is True
+
+
+def test_hold_is_on_when_listing_the_clients_times_out(tmp_path, monkeypatch):
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs.get("timeout"))
+
+    monkeypatch.setattr(interactive_turns.subprocess, "run", slow)
+    assert _watch_of(tmp_path / "tmux.sock")._held() is True

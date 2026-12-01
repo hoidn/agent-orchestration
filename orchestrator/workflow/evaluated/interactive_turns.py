@@ -432,10 +432,15 @@ class _Watch:
 
     def _held(self) -> bool:
         """Whether a read-write tmux client is attached (tmux state, not pane text); a notice when a hold starts and
-        when it ends."""
-        listed = subprocess.run(["tmux", "-S", str(self.handle.socket_path), "list-clients", "-t", self.session,
-                                 "-F", "#{client_readonly} #{client_name}"], capture_output=True, text=True,
-                                timeout=ADAPTER_BOUND_SEC)
+        when it ends. A listing that fails or times out reads as held."""
+        try:
+            listed = subprocess.run(["tmux", "-S", str(self.handle.socket_path), "list-clients", "-t", self.session,
+                                     "-F", "#{client_readonly} #{client_name}"], capture_output=True, text=True,
+                                    timeout=ADAPTER_BOUND_SEC)
+        except (subprocess.TimeoutExpired, OSError):
+            listed = None
+        if listed is None or listed.returncode != 0:    # unknown: held, never "nobody holds it"; the client's
+            return True                                 # exit and the deadline still end the turn
         writers = [line.split(" ", 1)[1] for line in listed.stdout.splitlines() if line.startswith("0 ")]
         if writers and not self.held:
             for client in writers:
