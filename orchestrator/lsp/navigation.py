@@ -2295,17 +2295,20 @@ def _type_rows(
 
 
 def _field_contexts(compiled: object, syntax: Mapping[SourceSpan, object]) -> dict[str, tuple[NavigationCompletion, ...]]:
-    """`dot NAME`: the fields of each record type the typechecker recorded for a name written in the module."""
+    """`dot NAME`: the fields of each record type the typechecker recorded for a name written in the module, or
+    a parameter declares (used or not). A binder whose type is only inferred offers fields only once it is used."""
 
     fields: dict[str, dict[tuple[str, str], NavigationCompletion]] = {}
     for owner in _authored_owners(compiled):
-        for node, type_ref, _ in owner.typed_body.expression_types:
-            if type(node) is not NameExpr or node.span not in syntax or type(type_ref) is not RecordTypeRef:
+        used = ((node.name, type_ref) for node, type_ref, _ in owner.typed_body.expression_types
+                if type(node) is NameExpr and node.span in syntax)
+        for binder, type_ref in (*owner.signature.params, *used):
+            if type(type_ref) is not RecordTypeRef:
                 continue
             record = type_ref.name.rsplit("::", 1)[-1]
             for name, field_type in type_ref.field_types.items():
                 detail = f"{record}.{name}: {render_type_ref(field_type)}"
-                fields.setdefault(node.name, {})[(name, detail)] = NavigationCompletion(name, "field", record, detail)
+                fields.setdefault(binder, {})[(name, detail)] = NavigationCompletion(name, "field", record, detail)
     return {f"dot {name}": tuple(rows.values()) for name, rows in fields.items()}
 
 
@@ -2383,7 +2386,9 @@ def completion_context_rows(
     if len(lists) < 2:
         return ()
     items = lists[-1]
-    written = {item for item in items if type(item) is str and item.startswith(":")}
+    # written: a bare keyword, or one heading a closed child list (`(:language …)`, `(:fills …)`)
+    written = {item[0] if type(item) is tuple and item else item for item in items}
+    written = {item for item in written if type(item) is str and item.startswith(":")}
     return tuple(row for row in _list_keywords(items, contexts) if row.label not in written)
 
 
@@ -2447,25 +2452,27 @@ def _open_lists(text: str) -> tuple[list[list[object]], str] | None:
 
 
 def _string_end(text: str, index: int) -> int:
-    """The index after the string starting at `index`, or its line's end; -1 when `text` ends inside it."""
+    """The index after the string starting at `index`, or its line's end (an escape never takes the newline);
+    -1 when `text` ends inside it."""
 
     index += 1
     while index < len(text):
         if text[index] in '"\n':
             return index + (text[index] == '"')
-        index += 2 if text[index] == "\\" else 1
+        index += 2 if text[index] == "\\" and text[index + 1:index + 2] != "\n" else 1
     return -1
 
 
 def _atom_end(text: str, index: int) -> int:
-    """The end of the atom at `index`; inside `[...]` (a type such as `Map[String, V]`) spaces do not end it."""
+    """The end of the atom at `index`; inside `[...]` (a type such as `Map[String, V]`) spaces do not end it,
+    a newline does whatever the depth (an unclosed `[`)."""
 
     depth = 0
     while index < len(text):
         char = text[index]
-        if depth == 0 and (char.isspace() or char in _ATOM_DELIMITERS):
+        if char == "\n" or depth == 0 and (char.isspace() or char in _ATOM_DELIMITERS):
             break
-        depth += (char == "[") - (char == "]")
+        depth = max(0, depth + (char == "[") - (char == "]"))
         index += 1
     return index
 

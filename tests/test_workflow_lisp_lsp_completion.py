@@ -7,17 +7,34 @@ read from the buffer's text before the cursor. Positions are 0-based LSP (line, 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+import shutil
+import sys
 
+from lsprotocol import types
 import pytest
 
+from orchestrator.lsp import compile_driver as lsp_compile_driver
+from orchestrator.lsp import server as server_module
+from orchestrator.lsp import state as lsp_state
+from orchestrator.lsp.server import WorkflowLispLanguageServer
 from orchestrator.workflow_lisp.form_registry import FORM_TEXT, registered_form_heads
 from tests.test_workflow_lisp_lsp_definition_coverage import _Workspace
+from tests.test_workflow_lisp_lsp_integration import (
+    CONTROLLED_SERVER,
+    _LspProcess,
+    _initialize,
+    _open,
+    _request,
+    _wait_for_path,
+)
 
 
 ROOT = Path(__file__).parent / "fixtures" / "workflow_lisp" / "modules" / "valid" / "lsp_completion"
 ENTRY = "lsp_completion/entry.orc"
 OTHER = "lsp_completion/other.orc"
+DRAFT = "lsp_completion/draft.orc"
 
 # LSP CompletionItemKind
 TEXT, FUNCTION, FIELD, VARIABLE, CLASS, PROPERTY, ENUM, KEYWORD, ENUM_MEMBER, STRUCT = 1, 3, 5, 6, 7, 10, 13, 14, 20, 22
@@ -176,13 +193,21 @@ def test_an_alias_qualified_prompt_and_type_appear(server: _CompletionWorkspace)
 # C3: what fits at the cursor, from the unsaved text before it.
 
 
-def _context(fresh: _CompletionWorkspace, typed: str) -> list[tuple[str, int, str]]:
-    """The context rows offered at the end of `typed`, written on a new last line of the open entry."""
+def _context(
+    fresh: _CompletionWorkspace, typed: str, document: str = ENTRY, newline: str = "\n",
+) -> list[tuple[str, int, str]]:
+    """The context rows offered at the end of `typed`, written from a new last line of the open document
+    (its lines ended by `newline`)."""
 
-    fresh.open(ENTRY)
-    text = fresh.text(ENTRY)
-    fresh.edit(ENTRY, f"{text}{typed}")
-    result = fresh.complete(ENTRY, text.count("\n"), len(typed))
+    fresh.open(document)
+    text = fresh.text(document).replace("\n", newline)
+    fresh.edit(document, f"{text}{typed}")
+    last = typed.rsplit("\n", 1)[-1]
+    result = fresh.complete(document, text.count("\n") + typed.count("\n"), len(last.encode("utf-16-le")) // 2)
+    return _context_rows(result)
+
+
+def _context_rows(result: dict[str, object]) -> list[tuple[str, int, str]]:
     return [(item["label"], item["kind"], item["detail"]) for item in result["items"]
             if item["sortText"].startswith(" ")]
 
@@ -240,3 +265,145 @@ def test_context_rows_come_first_and_the_documents_names_follow(fresh: _Completi
     fresh.edit(ENTRY, f"{text}{typed}")
     labels = _labels(fresh.complete(ENTRY, text.count("\n"), len(typed)))
     assert (labels[:2], "describe" in labels[2:]) == (["steps", "text"], True)
+
+
+# Review fixes.
+
+
+def test_the_trigger_characters_are_announced(server: _CompletionWorkspace) -> None:
+    assert server.capabilities["completionProvider"]["triggerCharacters"] == [".", ":", "("]
+
+
+def test_a_keyword_heading_a_closed_child_list_counts_as_written(server: _CompletionWorkspace) -> None:
+    # line 8 is blank, directly inside `(workflow-lisp …)`, after `(:language …)` and `(:target-dsl …)`
+    labels = {label for label, _, _ in _context_rows(server.complete(ENTRY, 7, 0))}
+    assert {":language", ":target-dsl"} & labels == set()
+
+
+def test_a_form_keyword_written_as_a_child_list_is_not_offered_again(fresh: _CompletionWorkspace) -> None:
+    labels = {label for label, _, _ in _context(fresh, '  (defprompt p2 (:fills (a :text)) -> Note "x" ')}
+    assert ":fills" not in labels
+
+
+def test_a_parameter_never_used_offers_its_records_fields(fresh: _CompletionWorkspace) -> None:
+    assert sorted(_context(fresh, "  (f draft.", DRAFT)) == [
+        ("steps", FIELD, "Plan.steps: List[String]"), ("text", FIELD, "Plan.text: String")]
+
+
+PROVIDER_KEYWORDS = [(keyword, KEYWORD, line) for keyword, line in FORM_TEXT["provider-result"].keywords.items()
+                     if keyword != ":model"]
+OUTLINE_FIELDS = [("steps", FIELD, "Plan.steps: List[String]"), ("text", FIELD, "Plan.text: String")]
+
+
+@pytest.mark.parametrize("broken", ("  (f List[String\n", "  (f x]\n", '  (f "abc\\\n'))
+def test_rows_are_offered_after_broken_text(fresh: _CompletionWorkspace, broken: str) -> None:
+    assert _context(fresh, f'{broken}  (provider-result providers.review :model "m" ') == PROVIDER_KEYWORDS
+
+
+@pytest.mark.parametrize("typed", ('  (f "\U0001F600" outline.', '  (f "say \\"hi\\"" outline.'))
+def test_a_wide_character_or_an_escaped_quote_before_the_cursor(fresh: _CompletionWorkspace, typed: str) -> None:
+    assert sorted(_context(fresh, typed)) == OUTLINE_FIELDS
+
+
+def test_a_crlf_document_offers_rows_at_the_cursor(fresh: _CompletionWorkspace) -> None:
+    assert sorted(_context(fresh, "  (f outline.", newline="\r\n")) == OUTLINE_FIELDS
+
+
+# One index per snapshot, built only when an answer needs it (in-process server, builds counted).
+
+
+class _InProcess:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, fail: bool = False) -> None:
+        root = tmp_path / "workspace"
+        shutil.copytree(ROOT, root)
+        self.entry = root / ENTRY
+        self.driver = lsp_compile_driver.initialize_compile_driver(lsp_state.initialize_lsp_state(
+            root_uri=root.as_uri(),
+            initialization_options={"source_roots": (str(root),), "provider_externs_path": "providers.json"}))
+        self.server = WorkflowLispLanguageServer()
+        self.server.driver = self.driver
+        self.builds, self.logged = 0, []
+        build = server_module.build_navigation_index
+
+        def counting_build(*args: object, **kwargs: object) -> object:
+            self.builds += 1
+            if fail:
+                raise ValueError("index build failed")
+            return build(*args, **kwargs)
+
+        monkeypatch.setattr(server_module, "build_navigation_index", counting_build)
+        monkeypatch.setattr(self.server, "text_document_publish_diagnostics", lambda *_: None)
+        monkeypatch.setattr(self.server, "window_log_message", self.logged.append)
+        text = self.entry.read_text(encoding="utf-8")
+        self.driver.apply_transition(lsp_state.open_entry(
+            self.driver.state, document_uri=self.entry.as_uri(), editor_text=text,
+            disk_snapshot=lsp_compile_driver.probe_disk_source(self.entry)))
+        self.server._emit_transition_effects(self.driver.drain())
+        self.document = types.TextDocumentIdentifier(uri=self.entry.as_uri())
+
+    def complete(self) -> types.CompletionList:
+        return self.server.completion(types.CompletionParams(text_document=self.document, position=types.Position(0, 0)))
+
+    def hover(self) -> object:
+        return self.server.hover(types.HoverParams(text_document=self.document, position=types.Position(29, 13)))
+
+    def edit(self) -> None:
+        self.driver.apply_transition(lsp_state.change_entry(
+            self.driver.state, document_uri=self.entry.as_uri(),
+            editor_text=self.entry.read_text(encoding="utf-8") + "; typing\n"))
+
+
+def test_a_completion_then_a_hover_on_a_current_document_build_one_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    served = _InProcess(tmp_path, monkeypatch)
+    assert (served.complete().is_incomplete, served.hover() is not None, served.builds) == (False, True, 1)
+
+
+def test_a_completion_answering_nothing_builds_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    served = _InProcess(tmp_path, monkeypatch)
+    served.driver.state = replace(served.driver.state, configuration_stale=True)
+    assert (list(served.complete().items), served.builds) == ([], 0)
+
+
+def test_a_failed_index_build_is_not_retried_for_the_same_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    served = _InProcess(tmp_path, monkeypatch, fail=True)
+    served.edit()
+    served.complete()
+    served.complete()
+    assert (served.builds, len(served.logged)) == (1, 1)
+
+
+def test_a_completion_while_a_saved_edit_compiles_offers_the_last_good_rows(tmp_path: Path) -> None:
+    workspace = (tmp_path / "workspace").resolve()
+    control = (tmp_path / "control").resolve()
+    shutil.copytree(ROOT, workspace)
+    control.mkdir()
+    entry = workspace / ENTRY
+    process = _LspProcess(workspace, server_command=(sys.executable, str(CONTROLLED_SERVER)), extra_environment={
+        "WORKFLOW_LSP_TEST_CONTROL_ROOT": str(control), "WORKFLOW_LSP_TEST_GATED_BUILD": "2"})  # the save's build waits
+    try:
+        _initialize(process, workspace=workspace, initialization_options={
+            "source_roots": [str(workspace)], "provider_externs_path": "providers.json"})
+        _open(process, source_path=entry, text=entry.read_text(encoding="utf-8"))
+        assert _wait_for_path(control / "build-1-finished", timeout=60.0)
+        _request(process, request_id="current", method="textDocument/completion",
+                 params={"textDocument": {"uri": entry.as_uri()}, "position": {"line": 0, "character": 0}})
+        text = entry.read_text(encoding="utf-8") + "; saved\n"
+        entry.write_text(text, encoding="utf-8")
+        process.send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": entry.as_uri(), "version": 2}, "contentChanges": [{"text": text}]}})
+        process.send({"jsonrpc": "2.0", "method": "textDocument/didSave",
+                      "params": {"textDocument": {"uri": entry.as_uri()}}})
+        assert _wait_for_path(control / "build-2-started", timeout=60.0)
+        response, _ = _request(process, request_id="pending", method="textDocument/completion",
+                               params={"textDocument": {"uri": entry.as_uri()}, "position": {"line": 0, "character": 0}})
+        labels = {item["label"] for item in response["result"]["items"]}
+        assert (response["result"]["isIncomplete"], {"describe", "judge", "task"} <= labels) == (True, True)
+        (control / "release-build-2").touch()
+        process.shutdown()
+    finally:
+        (control / "release-build-2").touch(exist_ok=True)
+        process.close()

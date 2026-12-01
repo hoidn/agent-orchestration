@@ -1217,6 +1217,8 @@ def test_document_symbol_protocol_exposes_eight_kinds_and_selection_ranges(
                 dirty_completion = dirty_response["result"]
                 assert dirty_completion["isIncomplete"] is True
                 assert dirty_completion["items"] == completion["items"]
+                assert [item for item in dirty_completion["items"] if item["label"] == "defproc"] == [
+                    {"label": "defproc", "kind": 14, "detail": "form", "sortText": "defproc"}]
             else:
                 assert dirty_response["result"] is None
         process.shutdown()

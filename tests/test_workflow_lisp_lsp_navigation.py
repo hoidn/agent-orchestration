@@ -14,7 +14,6 @@ from lsprotocol import types
 
 from orchestrator.lsp import compile_driver as lsp_compile_driver
 from orchestrator.lsp import state as lsp_state
-from orchestrator.lsp import server as server_module
 from orchestrator.lsp.coordinates import source_span_to_lsp_range
 from orchestrator.lsp.server import WorkflowLispLanguageServer
 from orchestrator.workflow_lisp.compiler import (
@@ -3997,7 +3996,21 @@ def test_server_navigation_never_serves_a_non_current_snapshot(
         (item.label, item.kind, item.detail)
         for item in current_completion.items
     ) == tuple(
-        (item.label, server_module._COMPLETION_ITEM_KIND_BY_INTERNAL_KIND[item.kind], item.detail)
+        (
+            item.label,
+            {
+                "procedure": types.CompletionItemKind.Function,
+                "workflow": types.CompletionItemKind.Function,
+                "form": types.CompletionItemKind.Keyword,
+                "prompt": types.CompletionItemKind.Text,
+                "record": types.CompletionItemKind.Struct,
+                "union": types.CompletionItemKind.Enum,
+                "enum": types.CompletionItemKind.Enum,
+                "path": types.CompletionItemKind.Class,
+                "local": types.CompletionItemKind.Variable,
+            }[item.kind],
+            item.detail,
+        )
         for item in _completions(current_index, entry_path)
     )
 

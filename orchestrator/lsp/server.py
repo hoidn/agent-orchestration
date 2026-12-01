@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Iterable, Mapping
 import logging
 from pathlib import Path
+from typing import Literal
 
 from lsprotocol import types
 from pygls.exceptions import JsonRpcContentModified, JsonRpcInvalidParams
@@ -149,7 +150,8 @@ class WorkflowLispLanguageServer(LanguageServer):
         self._navigation_cache: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex]] = {}
         # Each open document's last successful compile and, once built, its index: completion only answers from
         # it while the document is unsaved, compiling or failing (owner's ruling, 2026-11-30). Dropped on close.
-        self._last_good: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex | None]] = {}
+        # index None: not built yet; False: its build failed
+        self._last_good: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex | Literal[False] | None]] = {}
         self._build_in_memory = build_in_memory
         self._defer_compiles = _defer_compiles
         self._compile_task: asyncio.Task[None] | None = None
@@ -637,16 +639,14 @@ class WorkflowLispLanguageServer(LanguageServer):
         if snapshot is None and not transitions:
             return _completion_list((), is_incomplete=False)
         source_path = _file_uri_path(uri)
-        index = self._completion_index(source_path)  # the last good compile as of this request
+        recovery_selection = None if snapshot is not None else classify_completion_recovery(
+            driver.state,
+            entry_path=source_path,
+        )
+        # Read before the compile advances: the last good compile as of this request; nothing built for `empty`.
+        index = None if recovery_selection not in (None, "static-incomplete") else self._completion_index(source_path)
         if snapshot is None:
-            recovery_selection = classify_completion_recovery(
-                driver.state,
-                entry_path=source_path,
-            )
-            if self._defer_compiles:
-                self._schedule_compile_pump()
-            else:
-                self._emit_transition_effects(driver.drain())
+            self._advance_compiles()
             if recovery_selection != "static-incomplete":
                 return _completion_list((), is_incomplete=False)
         if index is None:
@@ -659,8 +659,17 @@ class WorkflowLispLanguageServer(LanguageServer):
         return _completion_list(
             completion_for_document(index, source_path=source_path), context=context, is_incomplete=snapshot is None)
 
+    def _advance_compiles(self) -> None:
+        """Let pending compiles run: schedule the pump on the real transport, else drain now."""
+
+        if self._defer_compiles:
+            self._schedule_compile_pump()
+        else:
+            self._emit_transition_effects(self._require_driver().drain())
+
     def _completion_index(self, path: Path) -> NavigationIndex | None:
-        """The index of the document's last good compile, built once per snapshot (the current one's is shared)."""
+        """The index of the document's last good compile, built once per snapshot and shared with the strict
+        requests while that snapshot is current. A failed build is remembered (`False`) and not retried."""
 
         found = self._last_good.get(path)
         if found is None:
@@ -677,9 +686,9 @@ class WorkflowLispLanguageServer(LanguageServer):
                 )
             except (TypeError, ValueError) as error:
                 self.log_internal_error(error)
-                return None
+                index = False
         self._last_good[path] = (snapshot, index)
-        return index
+        return index or None
 
     def _remember_last_good(self) -> None:
         """Keep each open document's newest successful compile; forget documents no longer open."""
@@ -775,15 +784,16 @@ class WorkflowLispLanguageServer(LanguageServer):
         self._navigation_cache = {  # drop closed documents and replaced snapshots
             path: cached for path, cached in self._navigation_cache.items() if current.get(path) is cached[0]}
         if snapshot is None:
-            if self._defer_compiles:
-                self._schedule_compile_pump()
-            else:
-                self._emit_transition_effects(driver.drain())
+            self._advance_compiles()
             return None
         path = _file_uri_path(document_uri)
         cached = self._navigation_cache.get(path)
         if cached is not None and cached[0] is snapshot:
             return cached
+        remembered = self._last_good.get(path)  # completion built this very snapshot's index already
+        if remembered is not None and remembered[0] is snapshot and remembered[1]:
+            self._navigation_cache[path] = remembered
+            return remembered
         compile_result = getattr(snapshot.build_value, "compile_result", None)
         try:
             index = build_navigation_index(
