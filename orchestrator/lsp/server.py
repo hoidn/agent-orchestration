@@ -514,16 +514,19 @@ class WorkflowLispLanguageServer(LanguageServer):
         uri: str,
         *,
         include_declaration: bool,
-    ) -> list[types.Location]:
+    ) -> list[types.Location] | None:
         """Every token naming one extern or command in the open documents' indexes, in file and source order;
-        with the declaration, its manifest key first when the manifest has it."""
+        with the declaration, its manifest key first when the manifest has it. `None`, as for other names,
+        when a token cannot be placed in its accepted text."""
 
         uses: dict[tuple[str, int, int], types.Location | None] = {}
         for snapshot, index in (navigation, *self._open_navigations(exclude=_file_uri_path(uri))):
             texts = dict(snapshot.accepted_text_by_path)
             for span in extern_uses(index, *extern):
                 uses.setdefault(_span_order(span), _location_for_span(span, accepted_text_by_path=texts))
-        locations = [uses[key] for key in sorted(uses) if uses[key] is not None]
+        locations = [uses[key] for key in sorted(uses)]
+        if None in locations:
+            return None
         key = self._manifest_key_location(*extern) if include_declaration else None
         return locations if key is None else [key, *locations]
 
@@ -1305,10 +1308,10 @@ _KEY_COLON = re.compile(r"\s*:")
 
 def _top_level_key(text: str, name: str) -> tuple[int, int] | None:
     """The offsets of the string token, at depth 1 of a parsed JSON text and followed by `:`, that decodes to
-    `name`: a key of the top-level object, never one nested in a value. Strings are skipped whole, so a
-    bracket inside one does not count."""
+    `name`: a key of the top-level object, never one nested in a value, and its last spelling when it is
+    written twice. Strings are skipped whole, so a bracket inside one does not count."""
 
-    depth, index = 0, 0
+    depth, index, found = 0, 0, None
     while index < len(text):
         token = _JSON_STRING.match(text, index) if text[index] == '"' else None
         if token is None:
@@ -1316,9 +1319,9 @@ def _top_level_key(text: str, name: str) -> tuple[int, int] | None:
             index += 1
             continue
         if depth == 1 and _KEY_COLON.match(text, token.end()) and json.loads(token.group()) == name:
-            return token.start(), token.end()
+            found = token.start(), token.end()  # a key written twice: the last, as a JSON reader keeps it
         index = token.end()
-    return None
+    return found
 
 
 def _text_position(text: str, offset: int) -> types.Position:

@@ -558,11 +558,10 @@ def _typed_hover_views(
     """
 
     tables, externs = [], []
+    specializations = _prompt_specializations(compile_result)
     for compiled in compile_result.compiled_results_by_name.values():
-        bindings = compiled.extern_environment.bindings_by_name
-        for owner in _authored_owners(compiled):
-            tables.append(owner.typed_body.expression_types)
-            externs.extend(_extern_targets(owner.typed_body.expression_types, bindings, syntax))
+        tables.extend(owner.typed_body.expression_types for owner in _authored_owners(compiled))
+        externs.extend(_extern_targets(compiled, syntax, specializations))
         externs.extend((span, HoverTarget("command", name, _command_line(binding)))
                        for span, name, binding in _command_names(compiled, syntax))
     found: dict[SourceSpan, set[HoverTarget]] = {}
@@ -661,39 +660,99 @@ def _binder_type_lines(
 
 
 def _extern_targets(
+    compiled: object,
+    syntax: Mapping[SourceSpan, object],
+    specializations: Mapping[str, object],
+) -> Iterator[tuple[SourceSpan, HoverTarget]]:
+    """A provider or prompt extern written in a body (`_written_externs`): what it is bound to, keyed by its token."""
+
+    for span, name, binding in _written_externs(compiled, syntax, specializations):
+        if isinstance(binding, ProviderExtern):
+            yield span, HoverTarget("provider", name, binding.provider_id)
+        else:
+            yield span, HoverTarget("prompt file", name, f"{binding.source_kind}: {binding.path}")
+
+
+def _written_externs(
+    compiled: object,
+    syntax: Mapping[SourceSpan, object],
+    specializations: Mapping[str, object],
+) -> Iterator[tuple[SourceSpan, str, object]]:
+    """Each provider or prompt extern written in a body, with its name and binding.
+
+    The rows of the specializations are read too: an extern written in a procedure that takes a `Provider`
+    is typed only there. A node counts only where the original identifier at its exact span spells its
+    name, so a parameter replaced by the extern it was given (`who`) is not one. An extern passed to a
+    `Provider` or `Prompt[T]` parameter is erased from the call, and a specialization keeps the span of one
+    call only: each call is joined through its own list (`_bound_externs`).
+    """
+
+    bindings = compiled.extern_environment.bindings_by_name
+    specialized = (owner for owner in compiled.typed_procedures if owner.specialization is not None)
+    for owner in (*_authored_owners(compiled), *specialized):
+        yield from _row_externs(owner.typed_body.expression_types, bindings, syntax)
+    for owner in _authored_owners(compiled):
+        for node in walk_expr(owner.typed_body.expr):
+            if type(node) is ProcedureCallExpr and node.callee_name in specializations:
+                yield from _bound_externs(syntax.get(node.span), specializations[node.callee_name], bindings)
+
+
+def _row_externs(
     rows: tuple[tuple[object, object, int], ...],
     bindings: Mapping[str, object],
     syntax: Mapping[SourceSpan, object],
-) -> Iterator[tuple[SourceSpan, HoverTarget]]:
-    """A provider or prompt extern named in an authored body: what it is bound to, keyed by its token."""
+) -> Iterator[tuple[SourceSpan, str, object]]:
+    """Each extern name node of one owner's rows whose original identifier at that exact span spells it."""
 
-    for node, _type_ref, _mark in rows:
+    for node, _, _ in rows:
         binding = bindings.get(node.name) if type(node) is NameExpr else None
-        if type(syntax.get(node.span)) is not SyntaxIdentifier or binding is None:
-            continue
-        if isinstance(binding, ProviderExtern):
-            yield node.span, HoverTarget("provider", node.name, binding.provider_id)
-        elif isinstance(binding, PromptExtern):
-            yield node.span, HoverTarget("prompt file", node.name, f"{binding.source_kind}: {binding.path}")
+        item = syntax.get(node.span)
+        if isinstance(binding, (ProviderExtern, PromptExtern)) and type(item) is SyntaxIdentifier \
+                and item.resolved_name == node.name:
+            yield node.span, node.name, binding
+
+
+def _bound_externs(
+    form: object,
+    specialization: object,
+    bindings: Mapping[str, object],
+) -> Iterator[tuple[SourceSpan, str, object]]:
+    """The arguments of one call's original list that spell an extern its specialization bound to a parameter."""
+
+    names = {value.name for value in specialization.prompt_bindings.values() if type(value) is NameExpr}
+    for item in form.items[1:] if type(form) is SyntaxList else ():
+        binding = bindings.get(item.resolved_name) if type(item) is SyntaxIdentifier and item.resolved_name in names else None
+        if isinstance(binding, (ProviderExtern, PromptExtern)):
+            yield item.span, item.resolved_name, binding
 
 
 def _command_names(compiled: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, str, object]]:
-    """The step name of each `command-result` of an authored body (the identifier after the head), with
-    the command boundary it names."""
+    """The name each `command-result` of an authored body binds, with that command boundary: the identifier
+    after `:adapter` when there is one (the compiler binds the adapter), else the step name after the head."""
 
     commands = compiled.command_boundary_environment.bindings_by_name
     for owner in _authored_owners(compiled):
         for node in walk_expr(owner.typed_body.expr):
-            name = _identifier_at(syntax.get(node.span), 1, node.step_name) if type(node) is CommandResultExpr else None
-            if name is not None and node.step_name in commands:
-                yield name.span, node.step_name, commands[node.step_name]
+            name = _command_identifier(syntax.get(node.span), node) if type(node) is CommandResultExpr else None
+            if name is not None and name.resolved_name in commands:
+                yield name.span, name.resolved_name, commands[name.resolved_name]
+
+
+def _command_identifier(form: object, node: CommandResultExpr) -> SyntaxIdentifier | None:
+    """The identifier of a `command-result` list naming the command it binds."""
+
+    if node.adapter_name is None:
+        return _identifier_at(form, 1, node.step_name)
+    items = form.items if type(form) is SyntaxList else ()
+    value = next((value for keyword, value in zip(items, items[1:])
+                  if type(keyword) is SyntaxKeyword and keyword.value == ":adapter"), None)
+    return value if type(value) is SyntaxIdentifier and value.resolved_name == node.adapter_name else None
 
 
 def _command_line(binding: object) -> str:
-    """What a command boundary runs: `stable_command: python check.py`, or its kind for an adapter."""
+    """What a command boundary runs, as both external tools and adapters state it: `stable_command: python check.py`."""
 
-    command = getattr(binding, "stable_command", None)
-    return type(binding).__name__ if command is None else f"stable_command: {' '.join(command)}"
+    return f"stable_command: {' '.join(binding.stable_command)}"
 
 
 def _extern_names(
@@ -703,14 +762,11 @@ def _extern_names(
     """Each provider or prompt extern token and `command-result` step name of the compile, with its kind and name."""
 
     kinds = {ProviderExtern: "provider", PromptExtern: "prompt"}
+    specializations = _prompt_specializations(compile_result)
     found: dict[SourceSpan, tuple[str, str]] = {}
     for compiled in compile_result.compiled_results_by_name.values():
-        bindings = compiled.extern_environment.bindings_by_name
-        for owner in _authored_owners(compiled):
-            for node, _, _ in owner.typed_body.expression_types:
-                kind = kinds.get(type(bindings.get(node.name))) if type(node) is NameExpr else None
-                if kind is not None and type(syntax.get(node.span)) is SyntaxIdentifier:
-                    found[node.span] = (kind, node.name)
+        found.update((span, (kinds[type(binding)], name))
+                     for span, name, binding in _written_externs(compiled, syntax, specializations))
         found.update((span, ("command", name)) for span, name, _ in _command_names(compiled, syntax))
     return tuple((span, kind, name) for span, (kind, name) in found.items())
 
@@ -996,7 +1052,7 @@ def hover_at_lsp_position(
         return None
     types = dict(index.expression_types)
     subject = (_link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
-               or _command_subject(index, at))
+               or _token_target_subject(index, at))
     builtin = next(((text, span) for span, text in index.builtin_hovers if at(span)), None)
     if subject is None:
         return builtin
@@ -1086,10 +1142,14 @@ def _own_name_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) 
     return None if found is None else (targets[found[0]], None, found[1], found[0], found[1])
 
 
-def _command_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
-    """A `command-result` step name under the cursor: its command's target, keyed by the name itself."""
+_TOKEN_TARGET_KINDS = frozenset({"provider", "prompt file", "command"})
 
-    span = next((span for span, target in index.hover_targets if target.kind == "command" and at(span)), None)
+
+def _token_target_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
+    """An extern or command name under the cursor with no type of its own (a command name, an extern passed to
+    a `Provider` parameter): its target, keyed by the token itself."""
+
+    span = next((span for span, target in index.hover_targets if target.kind in _TOKEN_TARGET_KINDS and at(span)), None)
     return None if span is None else (dict(index.hover_targets)[span], None, span, span, None)
 
 

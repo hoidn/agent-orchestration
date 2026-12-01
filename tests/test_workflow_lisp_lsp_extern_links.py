@@ -27,15 +27,23 @@ OPTIONS = {
 }
 PLANNER_KEY = ("providers.json", 1, 2, 1, 21)
 PROMPT_KEY = ("prompts.json", 1, 2, 1, 15)
+CODER_KEY = ("providers.json", 2, 2, 2, 19)
 
 DEFINITION_CASES = {
     "provider": ((ENTRY, 10, 34), PLANNER_KEY),
     "part-after-the-dot-of-a-provider": ((ENTRY, 10, 45), PLANNER_KEY),
-    "second-provider": ((ENTRY, 11, 35), ("providers.json", 2, 2, 2, 19)),
+    "second-provider": ((ENTRY, 11, 35), CODER_KEY),
     "prompt-extern": ((ENTRY, 10, 60), PROMPT_KEY),
     "prompt-extern-again": ((ENTRY, 12, 97), PROMPT_KEY),
     "command-step-name": ((ENTRY, 13, 23), ("commands.json", 1, 2, 1, 13)),
     "command-result-head": ((ENTRY, 13, 8), None),
+    # with `:adapter` the compiler binds the adapter: its name goes to the key, the step name answers nothing
+    "adapter-name": ((ENTRY, 16, 45), ("commands.json", 2, 2, 2, 16)),
+    "step-name-of-an-adapter-call": ((ENTRY, 16, 22), None),
+    # an extern passed to a `Provider` parameter, at each call; an extern inside a procedure that takes one
+    "provider-passed-to-a-parameter": ((ENTRY, 22, 25), CODER_KEY),
+    "provider-passed-again": ((ENTRY, 23, 25), CODER_KEY),
+    "prompt-extern-in-a-procedure-taking-a-provider": ((ENTRY, 19, 35), PROMPT_KEY),
 }
 
 REFERENCE_CASES = {
@@ -43,10 +51,15 @@ REFERENCE_CASES = {
         (ENTRY, 10, 34, True), [PLANNER_KEY, (ENTRY, 10, 34, 10, 51), (ENTRY, 12, 35, 12, 52)],
     ),
     "provider-without-its-key": ((ENTRY, 12, 40, False), [(ENTRY, 10, 34, 10, 51), (ENTRY, 12, 35, 12, 52)]),
-    "prompt-extern-used-three-times": (
+    "prompt-extern-used-four-times": (
         (ENTRY, 11, 60, True),
-        [PROMPT_KEY, (ENTRY, 10, 60, 10, 71), (ENTRY, 11, 58, 11, 69), (ENTRY, 12, 97, 12, 108)],
+        [PROMPT_KEY, (ENTRY, 10, 60, 10, 71), (ENTRY, 11, 58, 11, 69), (ENTRY, 12, 97, 12, 108), (ENTRY, 19, 33, 19, 44)],
     ),
+    "provider-passed-to-a-provider-parameter": (
+        (ENTRY, 23, 25, True),
+        [CODER_KEY, (ENTRY, 11, 34, 11, 49), (ENTRY, 22, 23, 22, 38), (ENTRY, 23, 23, 23, 38)],
+    ),
+    "adapter-name": ((ENTRY, 16, 45, True), [("commands.json", 2, 2, 2, 16), (ENTRY, 16, 42, 16, 54)]),
     "command-step-name": ((ENTRY, 13, 23, True), [("commands.json", 1, 2, 1, 13), (ENTRY, 13, 22, 13, 31)]),
 }
 
@@ -99,10 +112,18 @@ def test_references_of_an_extern_list_every_token_naming_it(extern_server: _Exte
     assert extern_server.references(*cursor, ends=True) == expected
 
 
-def test_hover_on_a_command_step_name_shows_its_command(extern_server: _ExternWorkspace) -> None:
-    assert extern_server.hover_value(ENTRY, 13, 23) == (
-        "**command** `dev-check`\n\n```text\nstable_command: python check.py\n```"
-    )
+HOVER_CASES = {
+    "command-step-name": ((ENTRY, 13, 23), "**command** `dev-check`\n\n```text\nstable_command: python check.py\n```"),
+    "adapter-name": (
+        (ENTRY, 16, 45), "**command** `fetch_report`\n\n```text\nstable_command: python check.py fetch-report\n```"),
+    "provider-passed-to-a-parameter": ((ENTRY, 22, 25), "**provider** `providers.coder`\n\n```text\nclaude\n```"),
+}
+
+
+@pytest.mark.parametrize("case", HOVER_CASES)
+def test_hover_on_a_command_or_an_untyped_extern_shows_its_binding(extern_server: _ExternWorkspace, case: str) -> None:
+    cursor, expected = HOVER_CASES[case]
+    assert extern_server.hover_value(*cursor) == expected
 
 
 def test_a_key_written_with_an_escape_is_found_where_it_is_written(tmp_path: Path) -> None:
@@ -133,10 +154,12 @@ def test_a_manifest_without_that_top_level_key_has_no_location(tmp_path: Path, t
     assert _json_key_location(manifest, "dev-check") is None
 
 
-# a name that is also a key nested in another entry's value, or written inside a string, is found at the top level
+# a name that is also a key nested in another entry's value, or written inside a string, is found at the top
+# level; a key written twice is found where a JSON reader takes it, the last time
 TOP_LEVEL_CASES = {
     "nested-key-of-the-same-name": (
         '{"dev-check": {"stable_command": ["python"], "closure": ["x"]}, "closure": {}}', "closure"),
+    "a-key-written-twice-is-the-last": ('{"closure": 1, "dev-check": 2, "closure": 3}', "closure"),
     "brackets-and-quotes-inside-strings": ('{"a": "[{\\"closure\\": ", "closure": 1}', "closure"),
 }
 

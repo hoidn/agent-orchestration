@@ -321,7 +321,7 @@ renamed definition) and the old answer would then be wrong.
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
 | a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
-| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it; the step name of `(command-result dev-check …)` | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request; with no such manifest, or no such key in its top-level object (a key nested in another entry's value does not count), the answer is `null` |
+| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it, also where it is passed to a `Provider` or `Prompt[T]` parameter; the step name of `(command-result dev-check …)`, or with `:adapter` the adapter's name (the command the compiler binds) | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request; with no such manifest, or no such key in its top-level object (a key nested in another entry's value does not count), the answer is `null` |
 
 Everything else answers `null`: a standard operator (`list/take`), a form head, a macro head, a built-in
 form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
@@ -402,7 +402,7 @@ characters is itself cut there and ends in `…`.
 | a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`) | `**keyword** :model · provider-result` and that keyword's line |
 | a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type it names (`List[T]` and `String`) |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
-| the step name of `(command-result dev-check …)` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
+| the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
 
 The text of built-in forms and types is kept in the form registry
