@@ -149,6 +149,12 @@ def test_hover_in_an_unsaved_buffer_still_gives_the_reason(tmp_path: Path) -> No
 
 # Review fixes: a name the author chose is no form and holds no form's keywords.
 
+
+def _loop_state_field(name: str, type_name: str) -> str:
+    return (f"```text\n{name}: {type_name}\n```\n\n**field** `loop-state.{name}` · `lsp_builtin_hover/names.orc:26`"
+            "\n\n```lisp\n(let* ((s (loop-state (list Int 1) (agent String topic)))\n```")
+
+
 NAME_CASES = {
     # a keyword in the value of `run-ref :inputs` or `:setup … :env` names the child's input or a variable
     "child-input-named-like-a-run-ref-keyword": ((21, 62), None),
@@ -156,9 +162,9 @@ NAME_CASES = {
     "environment-variable-named-like-a-keyword": ((22, 100), None),
     "run-ref-keyword-of-the-program": ((21, 26), ((21, 26, 21, 31), _keyword(":path", "run-ref"))),
     "run-ref-keyword-inside-setup": ((22, 94), ((22, 94, 22, 98), _keyword(":env", "run-ref"))),
-    # a list whose first atom is a name the author chose is no form
-    "loop-state-field-named-list": ((25, 27), None),
-    "loop-state-field-named-agent": ((25, 40), None),
+    # a list whose first atom is a name the author chose is no form: a `loop-state` field answers as that field
+    "loop-state-field-named-list": ((25, 27), ((25, 27, 25, 31), _loop_state_field("list", "Int"))),
+    "loop-state-field-named-agent": ((25, 40), ((25, 40, 25, 45), _loop_state_field("agent", "String"))),
     "command-input-named-max": ((26, 51), None),
     # and the keyword inside it belongs to the form around it
     "default-of-a-parameter-named-agent": ((19, 51), ((19, 51, 19, 59), _keyword(":default", "defworkflow", nested=True))),

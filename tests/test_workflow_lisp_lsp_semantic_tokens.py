@@ -433,6 +433,7 @@ COVERAGE_ROWS = [
     (35, "s", "variable", ""), (35, "s", "variable", ""), (35, "s", "variable", ""),
     (37, "state-loop", "function", "d"), (37, "state", "parameter", "d"), (37, "String", "type", ""),
     (37, "Int", "type", ""),
+    (38, "i", "property", "d"),
     (38, "state.i", "variable", ""),  # a `loop-state` field's type is not kept with its span
     (39, "state", "variable", "d"), (39, "state.i", "variable", ""), (39, "state.i", "variable", ""),
     (39, "state", "variable", ""), (39, "state.i", "variable", ""),

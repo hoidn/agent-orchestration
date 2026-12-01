@@ -317,7 +317,7 @@ renamed definition) and the old answer would then be wrong.
 | a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; in `plan.steps` only the root `plan` goes to `plan` (a part after the dot: the field row, or nothing). Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
 | the module path in `(import M …)` | the top of `M`'s file |
 | a name in `:only (…)` or in `(export …)` | the exported procedure, workflow, prompt or type |
-| a field: a part after a dot (`steps` in `plan.steps`, each part of `a.b.c`), a keyword of `(record Plan :steps …)` | the field in its `defrecord`, when the compiler typed what comes before it (the root, the constructor) as an authored record |
+| a field: a part after a dot (`steps` in `plan.steps`, each part of `a.b.c`, `reasons` in `gap.reasons` of a `match` binder, `round` in `state.round` of a `loop/recur` `:state` binder), a keyword of `(record Plan :steps …)`, `(variant Verdict NOT_MET :reasons …)` or `(loop-state :like state :round …)` | the field in its `defrecord`, in its variant in the `defunion` (`(reasons List[String])`), or in the `loop-state` seed (`(round Int 0)`), when the compiler typed what comes before it (the root, the constructor) as an authored record, a variant of an authored union, or the record of a `loop-state` seed. `:like` answers `null` |
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
 | a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
@@ -326,15 +326,14 @@ Everything else answers `null`: a provider or prompt extern
 (`providers.claude`, `prompts.review`: bound in the extern files, no source),
 a standard operator (`list/take`), a form head, a macro head, a built-in
 form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
-kind (`:text`), a variant's field keyword (`:note` in `(variant U DONE :note
-…)`), the enum name of `Enum.MEMBER`, a name inside a macro's arguments or a
-macro's expansion, a name at its own binding or definition, and anything the
-compiler generated. A part after a dot answers `null` too when the compiler
-typed the part before it as no authored record: a `match` binder (the
-compiler types `done` in `done.note` as the whole union), a `loop/recur`
-`:state` record, and a record written as another constructor's field value
-(`:text note.text` inside a `variant`), which the compiler types without
-keeping a type for it. Its root still goes to the binder.
+kind (`:text`), the enum name of `Enum.MEMBER`, a name inside a macro's
+arguments or a macro's expansion, a name at its own binding or definition, and
+anything the compiler generated. A part after a dot answers `null` too when the
+compiler typed the part before it as no record or variant with authored
+fields; its root still goes to the binder. A keyword of a `record` written as
+another constructor's field value (`:text` in `(variant U DONE :note (record
+Note :text …))`) answers `null`: the compiler types that record without
+keeping a type for it.
 
 The procedure, workflow, `proc-ref` and in-place prompt rows are exact: a
 failed or conflicting original-syntax/compiler-catalog join fails the whole
@@ -350,7 +349,8 @@ Find-references (Neovim `grr`, or `gr` when mapped to
 go-to-definition and is `null` without one. The cursor is on a name the table
 above links, or on a definition's own name: a `defproc`, `defworkflow`,
 `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath` or `defmodule`
-name, a field, slot, variant or enum value where it is declared, or a binder.
+name, a field (a variant's or a `loop-state` seed's included), slot, variant
+or enum value where it is declared, or a binder.
 The answer is every name the table links to that same definition, in file and
 source order, with the definition's own name first when the request includes
 the declaration (Neovim's does); a use under a dotted name is its root's
@@ -385,8 +385,8 @@ characters is itself cut there and ends in `…`.
 | the name in its own `defprompt`, an `:only` or `export` prompt | what a prompt reference shows |
 | a use of a parameter or local name | its type (`task: String`) and the line that binds it |
 | the root of a dotted access (`plan` in `plan.steps`) | `plan.steps: List[String]` and `plan: Plan`, and the line that binds `plan` |
-| a part after a dot with no field (`note` in `done.note` of a `match` binder) | the access's types only (`done.note: Note`, `done: Outcome`) |
-| a field where go-to-definition answers, or where it is declared | `Plan.steps: List[String]` (the type as the `defrecord` writes it) and the field's line |
+| a part after a dot that go-to-definition does not link | the access's types only |
+| a field where go-to-definition answers, or where it is declared | `Plan.steps: List[String]` (the type as the `defrecord` writes it; a variant's field `Verdict.NOT_MET.reasons: List[String]`, a `loop-state` field `round: Int` as the seed writes it) and the field's line |
 | a fill keyword, or a slot where it is declared | the slot's name, kind and type as written (`steps :value List[String]`) and its line |
 | a `bind-proc` or `call` keyword | the parameter's type (`task: String`, when its uses in the callee have one type) and the line that binds it |
 | a variant or enum member where go-to-definition answers, or where it is declared | `**member** Outcome.DONE` and the member's line with its fields |
@@ -404,7 +404,7 @@ The text of built-in forms and types is kept in the form registry
 parser. A list is a built-in form only where the compiler elaborated that
 form at the list's span, so a list whose first atom is a name the author
 chose is none even when the name is spelled like a form: a `loop-state` field
-`(list Int 1)`, a `command-result :inputs` item `(max x)`, a parameter
+`(list Int 1)` (it shows as that field), a `command-result :inputs` item `(max x)`, a parameter
 `(agent String)`, a slot `(run-ref :text)`. A keyword belongs to the nearest
 enclosing list headed by a built-in form; inside a list headed by a name the
 author chose (a slot `(task :text)`, a parameter, `(result T …)`), to the form
@@ -427,7 +427,8 @@ compiler typed the text twice with two results, where two procedures typing
 the same text disagree, or where the type has a compiler-generated name (a
 `loop/recur` `:state` record); a generic body shows its type parameters
 (`T`), a call site the caller's types. Known gaps: a field access written as a
-`record` field value (`:text note.text`) shows only its root's type, and a
+`record` field value (`:text note.text`) has no type of its own (its part
+after the dot shows the field, its root the root's type), and a
 call lowered inside `list/map` has no type; neither shows a wrong one.
 
 Without a current compile, hover answers one line that says why, with no
@@ -569,7 +570,7 @@ custom modifiers, which clients that do not know them ignore.
 | a provider extern (`providers.claude`) | `variable` with `readonly` |
 | the module path in `(import M …)`; a name in `:only (…)` or in `(export …)` | `namespace`; the token type of what it names, without modifiers |
 | a variant or enum member where declared, in a `match` pattern (`DONE` in `((DONE done) …)`), in `(variant U DONE …)`; a whole `Pace.FAST` | `enumMember`; with `declaration`, `definition` where declared |
-| a record field, a variant's field or a prompt slot where declared (`steps` in `(defrecord Plan (steps List[String]))`, `task` in `(:fills (task :text))`) | `property` with `declaration`, `definition` |
+| a record field, a variant's field, a `loop-state` seed's field or a prompt slot where declared (`steps` in `(defrecord Plan (steps List[String]))`, `task` in `(:fills (task :text))`) | `property` with `declaration`, `definition` |
 | a `defmacro` name; the head of a macro call (`with-phase`, `twice` in `(twice x)`) | `macro` with `declaration`, `definition`; `macro` |
 | prompts | as in [Prompt highlighting](#prompt-highlighting) |
 

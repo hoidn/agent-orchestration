@@ -36,6 +36,7 @@ ENTRY = "lsp_prompt_tokens/entry.orc"
 GD_ENTRY = "lsp_gd/entry.orc"
 GD_TYPES = "lsp_gd/types.orc"
 GD_TWINS = "lsp_gd/twins.orc"
+GD_FIELDS = "lsp_gd/fields.orc"
 
 ASK = (
     "procedure (who: Provider, model: String, effort: String, timeout: Int, prompt: Prompt[T]) -> T "
@@ -263,6 +264,17 @@ PROMPT_CASES = {
 PLAN_STEPS = _typed(("Plan.steps: List[Note]",), _hover(
     "**field** `Plan.steps` · `lsp_gd/entry.orc:8`", ("lisp", "(defrecord Plan (steps List[Note]) (mood types.Mood))")))
 
+DONE_NOTE = _typed(("Outcome.DONE.note: Note",), _hover(
+    "**field** `Outcome.DONE.note` · `lsp_gd/types.orc:10`", ("lisp", "(DONE (note Note))")))
+
+VERDICT_REASONS = _typed(("Verdict.NOT_MET.reasons: List[String]",), _hover(
+    "**field** `Verdict.NOT_MET.reasons` · `lsp_gd/fields.orc:8`",
+    ("lisp", "(defunion Verdict (MET (notes String)) (NOT_MET (reasons List[String])))")))
+
+LOOP_ROUND = _typed(("round: Int",), _hover(
+    "**field** `loop-state.round` · `lsp_gd/fields.orc:19`",
+    ("lisp", '(loop/recur :max 3 :state (loop-state (round Int 0) (notes String "start")) :on-exhausted state.notes')))
+
 DONE_MEMBER = _hover("**member** `Outcome.DONE` · `lsp_gd/types.orc:10`", ("lisp", "(DONE (note Note))"))
 
 COVERAGE_CASES = {
@@ -355,10 +367,14 @@ COVERAGE_CASES = {
         ((51, 44, 51, 51), _typed(("prefix: String",), _hover(
             "**binding** `prefix` · `lsp_gd/entry.orc:48`", ("lisp", "(defproc label ((prefix String) (note Note)) -> String")))),
     ),
-    # a part after a dot with no field link shows the access's types, not the root's binding
-    "field-of-a-match-binder": (
-        (GD_ENTRY, 19, 34), ((19, 29, 19, 38), _types("done.note: lsp_gd/types::Note", "done: lsp_gd/types::Outcome")),
-    ),
+    # a variant's field: after the dot of a `match` binder, as a `variant` keyword, at its declaration
+    "field-of-a-match-binder": ((GD_ENTRY, 19, 34), ((19, 34, 19, 38), DONE_NOTE)),
+    "variant-field-keyword": ((GD_ENTRY, 23, 26), ((23, 26, 23, 31), DONE_NOTE)),
+    "variant-field-declaration": ((GD_FIELDS, 7, 51), ((7, 51, 7, 58), VERDICT_REASONS)),
+    # a `loop-state` field: after a dot, as a `loop-state :like` keyword, at its declaration in the seed
+    "loop-state-field-after-a-dot": ((GD_FIELDS, 19, 31), ((19, 31, 19, 36), LOOP_ROUND)),
+    "loop-state-update-keyword": ((GD_FIELDS, 19, 97), ((19, 97, 19, 103), LOOP_ROUND)),
+    "loop-state-field-declaration": ((GD_FIELDS, 18, 43), ((18, 43, 18, 48), LOOP_ROUND)),
     # names written alike in two definitions keep their own targets
     "field-of-the-local-record": (
         (GD_TWINS, 14, 24),
