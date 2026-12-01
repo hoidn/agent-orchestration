@@ -1699,8 +1699,24 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   of the broken-resume path only the refusal on resume is in place; the minor version increment,
   the tag of the last release that resumes such runs and the compatibility-table row are not done.
   The same holds for the correction of a loop state or `match` arm binder that hides a bound
-  argument, above. Both are owed at the next release, `0.4.0`, which creates the compatibility
-  table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
+  argument, above, and for the next one. All three are owed at the next release, `0.4.0`, which
+  creates the compatibility table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
+- **A `let-proc` local called by name reads each capture where the local is written.** A local
+  called by name (or through a `let*` name bound to it and called) passed each capture the
+  expression its name was bound to, read where the local was called: a name that expression read,
+  or the captured name itself, bound again between the binding and the call changed the value
+  (`100` where `1` is right, row let-proc-alias-capture-rebound and its neighbours), and an
+  expression with an effect or a record ended in `compiler_defect` (rows let-proc-effect-capture,
+  `D24`, finding T9.6). The call now reads the captured binder, as a local passed with `proc-ref`
+  already did; a binder hidden at the call by another of its name is kept before it. A program
+  whose local, called so, captures a `let*` name bound to anything but a literal (another name, a
+  field read, a computed value, an effect's result), or a captured name bound again before the call,
+  compiles under a new digest, so `resume` of a run of it recorded before this change refuses with
+  `resume_program_changed`: start a new run. A local that captures a `Provider` parameter of a
+  procedure expanded into its caller (called with a `Provider` parameter passed on, for example)
+  is `prompt_value_escape` at that procedure's call, also in a procedure no call reaches (before:
+  `compiler_defect`; row let-proc-provider-parameter-capture-forwarded). Every other program that
+  compiled before keeps its closed program, digest and identities.
 
 ### Run-time corrections without a new target
 
