@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from .diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
 from .effects import EffectSummary
-from .expression_traversal import _rebuild_with_replacements, iter_child_exprs
+from .expression_traversal import _rebuild_with_replacements, iter_child_exprs, walk_expr
 from .expressions import (
     AgentExpr,
     BindProcExpr,
@@ -514,20 +514,13 @@ def _normalize_let_value(
     # Keep each authored `let*` binding in its own lexical scope; normalize
     # binding expressions and the body but do not export authored names to the
     # enclosing condition prefix (that would break shadowing).
-    new_bindings: list[tuple[str, ExprNode]] = []
-    for index, (binding_name, binding_expr) in enumerate(expr.bindings):
-        prefix, terminal = _normalize_operand(binding_expr, path=path + (index,), closed_program=closed_program)
-        new_bindings.append(
-            (binding_name, _wrap_bindings(prefix, terminal, binding_expr))
-        )
     body_prefix, body_terminal = _normalize_operand(
         expr.body,
         path=path + (len(expr.bindings),),
         closed_program=closed_program,
     )
     nested_let = dataclasses.replace(
-        expr,
-        bindings=tuple(new_bindings),
+        _normalize_let_bindings(expr, path=path, normalize=_normalize_operand, closed_program=closed_program),
         body=_wrap_bindings(body_prefix, body_terminal, expr.body),
     )
     binding_name = _condition_binding_name(expr, role="value", path=path)
@@ -776,23 +769,84 @@ def _normalize_loop_body_let(
     path: tuple[int, ...],
     closed_program: bool = False,
 ) -> tuple[tuple[tuple[str, ExprNode], ...], ExprNode]:
-    new_bindings: list[tuple[str, ExprNode]] = []
-    for index, (binding_name, binding_expr) in enumerate(expr.bindings):
-        prefix, terminal = _normalize_loop_body(binding_expr, path=path + (index,), closed_program=closed_program)
-        new_bindings.append(
-            (binding_name, _wrap_bindings(prefix, terminal, binding_expr))
-        )
     body_prefix, body_terminal = _normalize_loop_body(
         expr.body,
         path=path + (len(expr.bindings),),
         closed_program=closed_program,
     )
     rebuilt = dataclasses.replace(
-        expr,
-        bindings=tuple(new_bindings),
+        _normalize_let_bindings(expr, path=path, normalize=_normalize_loop_body, closed_program=closed_program),
         body=_wrap_bindings(body_prefix, body_terminal, expr.body),
     )
     return (), rebuilt
+
+
+# A normalizer of one operand: `_normalize_operand` or `_normalize_loop_body`, the hoisted bindings and the terminal.
+_Normalizer = Callable[..., tuple[tuple[tuple[str, ExprNode], ...], ExprNode]]
+
+# The per-binding tuples of a `let*`, parallel to its bindings.
+_LET_PARALLEL_FIELDS = ("binding_labels", "binding_identities", "binding_capture_sources")
+
+
+def _normalize_let_bindings(
+    expr: LetStarExpr,
+    *,
+    path: tuple[int, ...],
+    normalize: _Normalizer,
+    closed_program: bool,
+) -> LetStarExpr:
+    """``expr`` with each binding's value normalized by ``normalize`` (the body is the caller's).
+
+    - A binding read from its binder (``binding_capture_sources``) whose right side is one effect is left alone:
+      closed elaboration reads the binder, and that right side is only the history of the value (normalized, a
+      generic call's history became a ``let*`` closed elaboration could not type). A composite history, such as
+      ``(+ k E)``, is normalized as before: leaving it alone built the same values under another digest.
+    - A ``bind-proc`` bound here keeps each bound value read from its binder, and in a closed program binds a bound
+      value holding an effect whole to a fresh name (``_normalize_bind_proc``).
+    - In a closed program, a binding whose value normalizes to a compile-time reference (``bind-proc``,
+      ``proc-ref``) keeps that reference as its value and takes the hoisted bindings as siblings just before it,
+      so it stays a reference binding; the hoisted names are fresh and see exactly the scope the value saw.
+    - Any other binding wraps its hoisted bindings around its value.
+
+    Where the first three rules differ from wrapping, the wrapped form failed: a reference binding wrapped in
+    hoisted bindings is refused by the strict pass (``proc_ref_literal_required``) and closed elaboration does
+    not lower it. Outside closed programs (the typechecker's ``if`` and ``cond``) the splice is not applied:
+    there it let the strict pass accept bindings that closed elaboration then crashes on.
+    """
+
+    bindings: list[tuple[str, ExprNode]] = []
+    origins: list[int | None] = []  # the source index of each new binding; None for a spliced one
+    for index, (binding_name, binding_expr) in enumerate(expr.bindings):
+        if (_parallel_entry(expr.binding_capture_sources, index) is not None
+                and isinstance(binding_expr, _EFFECT_EXPRS)):
+            bindings.append((binding_name, binding_expr))
+        else:
+            value_path = path + (index,)
+            prefix, terminal = (
+                _normalize_bind_proc(binding_expr, path=value_path, normalize=normalize, closed_program=closed_program,
+                                     bind_whole=closed_program)
+                if isinstance(binding_expr, BindProcExpr)
+                else normalize(binding_expr, path=value_path, closed_program=closed_program)
+            )
+            if closed_program and isinstance(terminal, (BindProcExpr, ProcRefLiteralExpr)):
+                bindings.extend(prefix)
+                origins.extend([None] * len(prefix))
+                bindings.append((binding_name, terminal))
+            else:
+                bindings.append((binding_name, _wrap_bindings(prefix, terminal, binding_expr)))
+        origins.append(index)
+    if len(bindings) == len(expr.bindings):
+        return dataclasses.replace(expr, bindings=tuple(bindings))
+    padded = {
+        name: tuple(None if origin is None else _parallel_entry(getattr(expr, name), origin) for origin in origins)
+        for name in _LET_PARALLEL_FIELDS
+        if getattr(expr, name)
+    }
+    return dataclasses.replace(expr, bindings=tuple(bindings), **padded)
+
+
+def _parallel_entry(entries: tuple, index: int):
+    return entries[index] if index < len(entries) else None
 
 
 def _normalize_loop_body_composite(
@@ -945,17 +999,7 @@ def _normalize_composite(
     closed_program: bool = False,
 ) -> tuple[tuple[tuple[str, ExprNode], ...], ExprNode]:
     if closed_program and isinstance(expr, BindProcExpr):
-        prefix, base = _normalize_operand(expr.base_expr, path=path + (0,), closed_program=True)
-        hoisted = list(prefix)
-        bindings = []
-        for index, binding in enumerate(expr.bindings):
-            value = binding.value_expr
-            # A whole-binding origin owns this value; its RHS is historical.
-            if binding.source_binding_identity is None or isinstance(value, BindProcExpr):
-                prefix, value = _normalize_operand(value, path=path + (index + 1,), closed_program=True)
-                hoisted.extend(prefix)
-            bindings.append(dataclasses.replace(binding, value_expr=value))
-        return tuple(hoisted), dataclasses.replace(expr, base_expr=base, bindings=tuple(bindings))
+        return _normalize_bind_proc(expr, path=path, normalize=_normalize_operand, closed_program=True)
     children = iter_child_exprs(expr)
     if not children:
         return (), expr
@@ -968,6 +1012,70 @@ def _normalize_composite(
         hoisted.extend(child_prefix)
         replacements[id(child)] = child_terminal
     return tuple(hoisted), _rebuild_with_replacements(expr, replacements)
+
+
+def _normalize_bind_proc(
+    expr: BindProcExpr,
+    *,
+    path: tuple[int, ...],
+    normalize: _Normalizer,
+    closed_program: bool,
+    bind_whole: bool = False,
+) -> tuple[tuple[tuple[str, ExprNode], ...], BindProcExpr]:
+    """One ``bind-proc`` with its base and bound values normalized by ``normalize``.
+
+    A value read from its binder (``_is_history``) is kept: elaboration reads the binder, so that right side is
+    history and hoisting its effects would run them again. With ``bind_whole`` (a ``let*``-bound ``bind-proc`` in a
+    closed program), a value holding an effect is bound whole to a fresh name, the spelling an author writes
+    (``(a (+ y E)) (h (bind-proc ... :a a))``): hoisting only the effect left a computed value beside it that a
+    reference passed on could not be lowered from, and the program built and then failed at run time."""
+
+    prefix, base = normalize(expr.base_expr, path=path + (0,), closed_program=closed_program)
+    hoisted = list(prefix)
+    bindings = []
+    for index, binding in enumerate(expr.bindings):
+        value, value_path = binding.value_expr, path + (index + 1,)
+        if _is_history(binding, closed_program):
+            pass
+        elif bind_whole and not isinstance(value, BindProcExpr) and _contains_effect(value):
+            name = _condition_binding_name(value, role="bound", path=value_path)
+            hoisted.append((name, _wrap_bindings(*normalize(value, path=value_path, closed_program=closed_program),
+                                                 value)))
+            value = _name_expr(name, value)
+        else:
+            prefix, value = normalize(value, path=value_path, closed_program=closed_program)
+            hoisted.extend(prefix)
+        bindings.append(dataclasses.replace(binding, value_expr=value))
+    return tuple(hoisted), dataclasses.replace(expr, base_expr=base, bindings=tuple(bindings))
+
+
+def _is_history(binding, closed_program: bool) -> bool:
+    """Whether a bound value is read from its binder (``source_binding_identity``, a whole-binding origin such as a
+    ``let-proc`` capture) and so is kept as it is. Outside closed programs a value that reads a procedure parameter
+    is not (``_reads_procedure_parameter``)."""
+
+    value = binding.value_expr
+    return (
+        binding.source_binding_identity is not None
+        and not isinstance(value, BindProcExpr)
+        and (closed_program or not _reads_procedure_parameter(value))
+    )
+
+
+def _reads_procedure_parameter(expr: ExprNode) -> bool:
+    """Whether a captured value reads a parameter of the procedure it is written in (its free names' binders).
+
+    The typechecker's normalization keeps such a value hoisted as before, so its program stays refused: kept as
+    history, the program builds until the closed build folds a literal argument into the parameter, which crashes
+    (``Renamer.ref``, the effectful-literal class, open)."""
+
+    return any(
+        isinstance(node, NameExpr)
+        and node.capture_origin is not None
+        and getattr(node.capture_origin[0], "kind", None) == "root"
+        and "defworkflow" not in getattr(node.capture_origin[0], "path", ("defworkflow",))
+        for node in walk_expr(expr)
+    )
 
 
 def normalize_expanded_conditions(expr: ExprNode) -> ExprNode:

@@ -96,6 +96,9 @@ the if-called fix, which had fixed it. Rows bind-proc-rebound-name-passed and bi
 name bound again between two `bind-proc`s of one procedure, both passed on) and the row
 let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01); its fix
 (Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows.
+Rows T9.1-* (finding T9.1 of the corpus rule ledger: a local capturing an effect's result in a condition or a map
+body, a `bind-proc` over an effect in an operand or a map body) were entered by the fix of the condition hoister
+(2026-12-01), Part C of the let-proc capture binders design.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -211,7 +214,11 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
-    "let-proc-role-result-capture-passed-loop-in-procedure": BINDER_OUT_OF_SCOPE,
+    "T9.1-bind-proc-map-body": refused("procedure_lowering_unresolved"),
+    "T9.1-bind-proc-if-condition": refused("proc_ref_literal_required"),
+    "T9.1-bind-proc-passed-computed-map": refused("procedure_lowering_unresolved"),
+    "T9.1-local-parameter-capture-if-literal": refused("proc_ref_literal_required"),
+    "T9.1-local-parameter-capture-if-input": refused("proc_ref_literal_required"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -440,6 +447,15 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "bound-argument-macro-loop-state": ("value", 9),
     "bound-argument-arm-binder": ("crash", "CheckedFormError", "contracts/closed_program/check.py:_Checker._field_type"),
     "proc-ref-parameter-loop-state": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
+    "T9.1-local-if-condition": ("refused", "proc_ref_literal_required"),
+    "T9.1-local-map-body": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
+    "T9.1-local-map-body-bound": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
+    "T9.1-bind-proc-operand": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value"),
+    "T9.1-bind-proc-map-body": ("refused", "procedure_lowering_unresolved"),
+    "T9.1-bind-proc-if-condition": ("refused", "proc_ref_literal_required"),
+    "T9.1-bind-proc-passed-computed-map": ("refused", "procedure_lowering_unresolved"),
+    "T9.1-local-parameter-capture-if-literal": ("refused", "proc_ref_literal_required"),
+    "T9.1-local-parameter-capture-if-input": ("refused", "proc_ref_literal_required"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -718,6 +734,18 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "bound-argument-arm-binder-distinct": ("value", 1),
     "proc-ref-parameter-loop-state": ("value", 2),
     "proc-ref-parameter-loop-state-distinct": ("value", 2),
+    "T9.1-local-if-condition": ("value", 1, "e"),
+    "T9.1-local-map-body": ("value", 2, "e"),
+    "T9.1-local-map-body-bound": ("value", 2, "e"),
+    "T9.1-bind-proc-operand": ("value", 8, "e"),
+    "T9.1-bind-proc-map-body": ("value", 2, "e", "e"),
+    "T9.1-bind-proc-outside-operand": ("value", 8, "e"),
+    "T9.1-bind-proc-map-bound-first": ("value", 2, "e", "e"),
+    "T9.1-bind-proc-if-condition": ("value", 1, "e"),
+    "T9.1-bind-proc-passed-computed-map": ("value", [1, 8], "e", "e"),
+    "T9.1-bind-proc-passed-map-bound-first": ("value", [1, 8], "e", "e"),
+    "T9.1-local-parameter-capture-if-literal": ("value", 0, "e"),
+    "T9.1-local-parameter-capture-if-input": ("value", 0, "e"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -777,6 +805,11 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "E24": ("E24-imported", "E24-qualified"),
     "E27": ("E27-plain-resume",),
     "E28": ("E28-invalidate-itself",),
+    "T9.1-bind-proc-map-body": ("T9.1-bind-proc-map-bound-first",),
+    "T9.1-bind-proc-if-condition": ("T9.1-bind-proc-outside-operand",),
+    "T9.1-bind-proc-passed-computed-map": ("T9.1-bind-proc-passed-map-bound-first",),
+    "T9.1-local-parameter-capture-if-literal": ("T9.1-local-if-condition",),
+    "T9.1-local-parameter-capture-if-input": ("T9.1-local-if-condition",),
     **{row_id: (f"{row_id}-distinct",) for row_id in ("bound-argument-loop-state", "bound-argument-fn-state",
         "bound-argument-macro-loop-state", "bound-argument-arm-binder", "proc-ref-parameter-loop-state")},
 }
@@ -870,6 +903,16 @@ IF_EFFECT_LOCAL = replace_exact(EFFECT_LOCAL.replace("() -> Int", "((k Int)) -> 
 SPIN = ("(defproc spin ((f ProcRef[Int -> Int])) -> Int (loop/recur :max 3 :state 0 :on-exhausted 0 "
         "(fn (s) (if (< s 6) (continue (+ s (f 0))) (done s)))))")
 MAP_12 = "(list/length (list/map-effect ((x (list 1 2))) :max 2 CALL))"
+SUB = "(defproc sub ((a Int) (b Int)) -> Int (- a b))"
+# Finding T9.1: a local capturing an effect's result (BODY its use), and a `bind-proc` of `sub` over an effect.
+T91_LOCAL = f"() -> Int (let* ((v {E('e', 1, 'Int')})) (let-proc ((f ((x Int)) -> Int (+ x v))) BODY))"
+T91_MAP = "(list/length (list/map-effect ((y (list 1 2))) :max 2 BODY))"
+T91_BIND = f"(let* ((h (bind-proc (proc-ref sub) :a {E('e', 9, 'Int')}))) CALL)"
+# A reference over an effectful computed value passed to `spin` in a map body (the review of 2026-12-01), and a local
+# capturing a value that reads `go`'s parameter and an effect, called in an `if` condition.
+T91_SPIN_MAP = "() -> List[Int] (list/map-effect ((y (list 1 2))) :max 2 (+ (let* (BINDINGS) (spin h)) y))"
+T91_GO = (f"(defproc go ((n Int)) -> Int (let* ((v (+ n {E('e', 1, 'Int')}))) "
+          "(let-proc ((h ((x Int)) -> Int (+ x v))) (if (> (h n) 7) 1 0))))")
 D12 = ("(defrecord Box (n Int))", "(defworkflow helper ((b Box)) -> Box b)",
        "(defworkflow invoke ((runner WorkflowRef[Box -> Box])) -> Box (record Box :n 1))")
 D17_EFFECT = ("(defproc total ((n Int) (xs List[Int])) -> Int\n"
@@ -1462,6 +1505,39 @@ ROWS: dict[str, Row] = {
                f'((r (list "a"))) :max 1 :parallel 1 :workspace r {E("p", 1, "Int")})) 1) 1 0)'),
     "E26": row(None, f"() -> Int (apply1 (bind-proc (proc-ref add2) :n {E('e', 1, 'Int')}) 1)", AP,
                "(defproc add2 ((n Int) (x Int)) -> Int (+ n x))"),
+    # Finding T9.1 (the hoister treated a value read from its binder as code, and wrapped a `bind-proc` binding
+    # in its hoisted effects). A `bind-proc` evaluates its bound value once where it is written (section 7.8): in
+    # a map body once per item. The map-body `bind-proc` stays open: on `main` it crashed (`TypeError` in
+    # `_elaborate_expr_to_value`); this change turns the crash into a refusal, because the value bound beside the
+    # reference has a fresh name, which moves the specialization key (finding T9.5's cause, which the frozen key
+    # should fix); `KNOWN_AT_T0` holds the refusal, as a row whose kind moved cannot be amended. The same holds for
+    # the computed value passed to `spin` (built and then failed at run time before the whole value was bound).
+    # The `bind-proc` in an `if` condition stays refused: the typechecker's normalization of a condition does not
+    # splice (spliced there, the strict pass accepted it and closed elaboration crashed), and its row guards that.
+    # A local whose capture reads a procedure parameter and an effect, in a condition, stays refused (with a
+    # literal argument the closed build crashes in `Renamer.ref`, the open effectful-literal class); its two rows,
+    # literal and input argument, refused on `main` too, guard that narrowing.
+    "T9.1-local-if-condition": row(value(1, "e"), replace_exact(T91_LOCAL, "BODY", "(if (> (f 1) 0) 1 0)")),
+    "T9.1-local-map-body": row(value(2, "e"), replace_exact(T91_LOCAL, "BODY", replace_exact(
+        T91_MAP, "BODY", "(f y)"))),
+    "T9.1-local-map-body-bound": row(value(2, "e"), replace_exact(T91_LOCAL, "BODY", replace_exact(
+        T91_MAP, "BODY", "(let* ((z (f y))) z)"))),
+    "T9.1-bind-proc-operand": row(value(8, "e"), "() -> Int (+ " + replace_exact(T91_BIND, "CALL", "(h 1)") + " 0)",
+                                  SUB),
+    "T9.1-bind-proc-map-body": row(value(2, "e", "e"), "() -> Int " + replace_exact(
+        T91_MAP, "BODY", replace_exact(T91_BIND, "CALL", "(h y)")), SUB),
+    "T9.1-bind-proc-if-condition": row(value(1, "e"), "() -> Int (if (> " + replace_exact(T91_BIND, "CALL", "(h 1)")
+                                       + " 0) 1 0)", SUB),
+    "T9.1-bind-proc-outside-operand": row(value(8, "e"), "() -> Int " + replace_exact(T91_BIND, "CALL", "(+ (h 1) 0)"),
+                                          SUB),
+    "T9.1-bind-proc-map-bound-first": row(value(2, "e", "e"), "() -> Int " + replace_exact(T91_MAP, "BODY",
+        f"(let* ((a {E('e', 9, 'Int')}) (h (bind-proc (proc-ref sub) :a a))) (h y))"), SUB),
+    "T9.1-bind-proc-passed-computed-map": row(value([1, 8], "e", "e"), replace_exact(
+        T91_SPIN_MAP, "BINDINGS", f"(h (bind-proc (proc-ref sub) :a (+ y {E('e', 1, 'Int')})))"), SUB, SPIN),
+    "T9.1-bind-proc-passed-map-bound-first": row(value([1, 8], "e", "e"), replace_exact(
+        T91_SPIN_MAP, "BINDINGS", f"(a (+ y {E('e', 1, 'Int')})) (h (bind-proc (proc-ref sub) :a a))"), SUB, SPIN),
+    "T9.1-local-parameter-capture-if-literal": row(value(0, "e"), "() -> Int (go 1)", T91_GO),
+    "T9.1-local-parameter-capture-if-input": row(value(0, "e"), "((a Int)) -> Int (go a)", T91_GO, inputs=("a=1",)),
     # The loop state counts 0, 1 and is exhausted at 2; a bound argument of the same name is 9, which the
     # body and `:on-exhausted` read instead (the body then finishes with 9).
     "bound-argument-loop-state": row(value(2), BOUND_LOOP_RUN, BOUND_LOOP.replace("STATE", "n"), inputs=("k=7",)),
@@ -1810,8 +1886,6 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
         CAPTURED_PROVIDER_RESULT, in_procedure=True)),
     "let-proc-role-result-capture-passed-map-in-procedure": ProviderRow(COMMITTED, captured_result_map(
         CAPTURED_ROLE_CALL, in_procedure=True)),
-    # Found by the differential of that fix, a crash on `main` too (another signature): the same local passed to a
-    # procedure that calls it in a loop's condition.
     # Found by the review of the specialization-key fix (2026-12-01). The model through two references over one
     # pure procedure, `message` bound again between them: `main` launched `hainet` second.
     "bind-proc-rebound-name-passed-models": ProviderRow(("models", "haiku", "sonnet"), REBOUND_MODELS,
@@ -1843,6 +1917,9 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
         '(provider-result providers.review :model m3 :timeout-sec 60 :prompt (work :task "t"))')),
     "role-model-let-condition": ProviderRow(("models", "haiku"), replace_exact(ROLE_MODEL_IF_LET,
         '(let* ((c (= "x" "x"))) (if c "haiku" "sonnet"))', '(if (= "x" "x") "haiku" "sonnet")')),
+    # Found by the differential of the let-proc-effect-capture-passed fix, a crash on `main` too (another
+    # signature): the same local passed to a procedure that calls it in a loop's condition. Fixed by the hoister
+    # leaving the captured history alone.
     "let-proc-role-result-capture-passed-loop-in-procedure": ProviderRow(COMMITTED, captured_result_map(
         CAPTURED_ROLE_CALL, in_procedure=True, use="(spin (proc-ref f))")),
 }
