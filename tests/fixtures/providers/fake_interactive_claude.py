@@ -15,7 +15,8 @@ config home of its own environment (`CLAUDE_CONFIG_DIR`, else `$HOME/.claude`):
 The registry moves as the real client's did in the probe: `idle` at its prompt, `busy` from the submitted prompt,
 `idle` 0.1 s before a turn's `turn_duration` (unless a typed line is already waiting); with background work `shell`
 from a `turn_duration` while the work runs, and `busy` while its report starts a turn. Each line typed into its
-terminal is a further turn. A hang-up ends it with status 0: SIGHUP, or the loss of its terminal (after
+terminal is a further turn, except `/model NAME`, which names the model of the turns after it and writes no row. A
+hang-up ends it with status 0: SIGHUP, or the loss of its terminal (after
 `kill-pane` the `sh -c` wrapper's child sees its terminal read fail, and on Linux 7.0 it is not reliably sent
 SIGHUP; a real TUI exits then too).
 
@@ -206,6 +207,7 @@ def hang_up(_signal, _frame):
 
 
 def main():
+    global model
     if mode == "exit_unstarted":
         raise SystemExit(1)
     signal.signal(signal.SIGHUP, signal.SIG_IGN if mode == "ignore_hup" else hang_up)
@@ -220,6 +222,8 @@ def main():
         line = read_line()
         if mode == "switch" and line.strip() == "/clear":
             clear()
+        elif line.startswith("/model "):
+            model = line.split(None, 1)[1].strip()
         elif line.strip():
             turn(line.rstrip("\n"))
 

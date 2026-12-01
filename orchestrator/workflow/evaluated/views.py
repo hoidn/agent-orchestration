@@ -17,8 +17,8 @@ from orchestrator.providers.pricing import load_price_table
 from orchestrator.providers.usage import run_usage
 from orchestrator.run_lock import ReservedRunRootError, run_writer_active
 from orchestrator.workflow.evaluated.attempts import map_group, map_item
-from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal
-from orchestrator.workflow.evaluated.operator_messages import counts, row_messages
+from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal, recorded_turn
+from orchestrator.workflow.evaluated.operator_messages import attempt_directory, counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthorityError,
     load_run_authority_from_bytes, _require_retained_root,
@@ -464,10 +464,27 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     if metered:     # a run without provider-class steps has no `run.usage`
         run["usage"] = {**total, "price_table": {"source": table["source"], "date": table["date"]}}
     _operator_message_counts(run, metered, run_root)
+    _typed_in_terminal(metered, run_root)
     progress = {status: sum(row["status"] == status for row in steps)
                 for status in ("completed", "running", "failed", "pending", "skipped", "settling", "suspended", "invalidated")}
     progress["total"] = len(steps)
     return {"run": run, "progress": progress, "steps": steps}
+
+
+def _typed_in_terminal(steps: list[dict[str, Any]], run_root: Path) -> None:
+    """`typed_in_terminal`, `[{"attempt", "typed"}]` for each attempt of a provider-class step whose interactive task
+    turn left an `interactive-turn.json` with a count (design provider_interactive_calls N9); no key without one."""
+    for step in steps:
+        if not step.get("result_path") or not isinstance(step.get("attempt"), int):
+            continue
+        found = []
+        for attempt in range(1, step["attempt"] + 1):
+            record = recorded_turn(Path(run_root) / attempt_directory(step["result_path"], attempt))
+            typed = None if record is None else record.get("typed")
+            if type(typed) is int and typed >= 0:
+                found.append({"attempt": attempt, "typed": typed})
+        if found:
+            step["typed_in_terminal"] = found
 
 
 def _operator_message_counts(run: dict[str, Any], steps: list[dict[str, Any]], run_root: Path) -> None:

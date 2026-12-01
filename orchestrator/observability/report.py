@@ -166,6 +166,8 @@ def _render_step_details(number: int, step: Mapping[str, Any]) -> list[str]:
                                             "agent", "predecessor", "continuation", "locator_present", "program"))])]
     lines.extend(_render_step_usage(step))
     lines.extend(_render_step_messages(step))
+    lines.extend(_render_kv_lines([("typed in the terminal", f"{entry['typed']} (attempt {entry['attempt']})")])
+                 for entry in step.get("typed_in_terminal", ()) if entry["typed"] > 0)
     if "value" in step:
         lines.append(_render_json_fence(step["value"]))
     if isinstance(step.get("host_settlement"), Mapping):

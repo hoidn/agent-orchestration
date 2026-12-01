@@ -579,3 +579,69 @@ def test_switch_by_clear_fails_interactive_session_switched_once_the_terminal_de
     assert (process.returncode, _failed(kit)) == (1, ["interactive_session_switched"]), stderr
     assert len(_argvs(kit, "item0")) == 1           # no contract launch resumes the old session
     _nothing_left(kit, record)
+
+
+# --- record: `session.jsonl` and `interactive-turn.json` once the client has ended (design N9) --------------------
+
+
+def _turn_record(kit) -> dict:
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive-turn.json")
+    return json.loads(path.read_text())
+
+
+@pytest.mark.parametrize("mode, timeout, ended", [("ok", None, "idle"), ("block", 3, "timeout"),
+                                                  ("exit_early", None, "client_exited"),
+                                                  ("exit_unstarted", None, "not_taken")])
+def test_record_names_how_the_turn_ended(kits, mode, timeout, ended):
+    kit = kits(mode, timeout=timeout)
+    _run(kit, *RUN, "--chat")
+
+    assert _turn_record(kit)["ended"] == ended
+
+
+def test_record_of_a_signal(kits, homes):
+    kit = kits("block")
+    process = start_cli(kit, *RUN, "--chat")
+    _turn_running(kit, homes)
+    process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert _turn_record(kit)["ended"] == "signal"
+
+
+def test_record_copies_the_transcript_at_hang_up_with_mode_0600(kits, homes):
+    kit = kits("ok")
+    _run(kit, *RUN, "--chat")
+    record = _turn_record(kit)
+    (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
+    (store,) = homes.glob(f"projects/*/{record['session_id']}.jsonl")
+
+    assert (copy.read_bytes(), oct(copy.stat().st_mode & 0o777)) == (store.read_bytes(), "0o600")
+    assert (record["typed"], record["peer"], record["models"]) == (0, 0, ["stand-in"])
+    assert record["registry"] == {"session_id": record["session_id"], "status": "idle"}
+
+
+def test_record_counts_a_peer_message_apart_from_typed_lines(kits):
+    kit = kits("peer")
+    _run(kit, *RUN, "--chat")
+
+    assert (_turn_record(kit)["peer"], _turn_record(kit)["typed"]) == (1, 0)
+
+
+def test_record_names_a_model_switched_in_the_terminal_and_counts_the_typed_line(kits, homes):
+    kit = kits("block")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _turn_running(kit, homes)
+        _send(record, "/model stand-in-other", "Enter")
+        _send(record, "go on", "Enter")
+        time.sleep(1)
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert process.returncode == 0, stderr
+    assert (_turn_record(kit)["models"], _turn_record(kit)["typed"]) == (["stand-in", "stand-in-other"], 1)

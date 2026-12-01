@@ -122,3 +122,43 @@ def test_report_latest_skips_retired_runs(tmp_path, capsys, monkeypatch):
     assert result == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["run"]["run_id"] == run_root.name
+
+
+# --- interactive: the typed-line count of an interactive attempt (interactive provider calls design N9, N10) -----
+
+from tests.test_workflow_evaluated_interactive_turn import (_run as _kit_run, _run_dir, _send, _turn_running,  # noqa: E402
+                                                            homes, kits)  # noqa: F401
+import time  # noqa: E402
+
+from tests.stand_in_kit import RUN, start_cli  # noqa: E402
+
+
+def test_report_of_an_interactive_attempt_with_a_typed_line_prints_its_count(kits, homes):
+    kit = kits("block")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _turn_running(kit, homes)
+        _send(record, "go on", "Enter")
+        time.sleep(1)
+        kit.release("item0")
+        process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    _code, text, _err = _kit_run(kit, "report", "--run-id", _run_dir(kit).name)
+    _code, raw, _err = _kit_run(kit, "report", "--run-id", _run_dir(kit).name, "--format", "json")
+    steps = json.loads(raw)["steps"]
+
+    assert [line for line in text.splitlines() if "typed in the terminal" in line] == [
+        "- typed in the terminal: `1 (attempt 1)`"]
+    assert [step.get("typed_in_terminal") for step in steps if "typed_in_terminal" in step] == [
+        [{"attempt": 1, "typed": 1}]]
+
+
+def test_report_of_an_interactive_attempt_without_typing_prints_no_line(kits):
+    kit = kits("ok")
+    _kit_run(kit, *RUN, "--chat")
+    _code, text, _err = _kit_run(kit, "report", "--run-id", _run_dir(kit).name)
+
+    assert "typed in the terminal" not in text

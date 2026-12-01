@@ -16,7 +16,8 @@ first signal ends the turn and hangs the client up, its third SIGKILLs both. `at
 that reach a client a killed run left behind, for `resume`'s refusal (N11 P2).
 
 A client that moves to another session (`/clear`, `/resume`) fails the attempt once no read-write client holds it
-(N6, N10). Not here yet: the turn's records (T1.8).
+(N6, N10). Once the client has ended, however the turn ended, the attempt keeps a copy of the transcript and a record
+of the turn (N9).
 """
 from __future__ import annotations
 
@@ -128,18 +129,22 @@ def recorded_terminal(raw: bytes | None) -> Terminal | None:
 
 
 def attempt_terminal(attempt: Path) -> Terminal | None:
-    """`recorded_terminal` of the attempt directory's `interactive.json`, not followed when it is a symlink."""
+    """`recorded_terminal` of the attempt directory's `interactive.json`."""
+    return recorded_terminal(_read_record(attempt / "interactive.json"))
+
+
+def _read_record(path: Path) -> bytes | None:
+    """At most `RECORD_LIMIT` bytes of a regular file, not followed when it is a symlink; None otherwise."""
     try:
-        descriptor = os.open(attempt / "interactive.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
-        raw = os.read(descriptor, RECORD_LIMIT) if stat.S_ISREG(os.fstat(descriptor).st_mode) else None
+        return os.read(descriptor, RECORD_LIMIT) if stat.S_ISREG(os.fstat(descriptor).st_mode) else None
     except OSError:
         return None
     finally:
         os.close(descriptor)
-    return recorded_terminal(raw)
 
 
 class _Live:
@@ -196,19 +201,19 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         if not outcome.provider_zero_survivor_proven:
             raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
                                        f"({outcome.error_code}) and its cleanup is incomplete")
+        _record(attempt_files, invocation.env, session_id, "not_taken", (None, None))
         return TaskTurn(None, "interactive_task_not_taken")
-    ended = _started_turn(adapter, outcome.handle, invocation.env, session_id, reservation.session, deadline, say,
-                          note)
-    if ended == "not_taken" and claude_transcript(invocation.env, session_id) is not None:
-        raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
+    ended = _started_turn(adapter, outcome.handle, attempt_files, invocation.env, session_id, reservation.session,
+                          deadline, say, note)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
 
 
-def _started_turn(adapter, handle, env, session_id: str, session: str, deadline, say, note) -> str:
-    """From a started client to its hang-up, with its process group and tmux server in the run's live calls through
-    the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal included, hangs the client
-    up first."""
+def _started_turn(adapter, handle, attempt_files, env, session_id: str, session: str, deadline, say, note) -> str:
+    """From a started client to its hang-up and the turn's record (N9), with its process group and tmux server in the
+    run's live calls through the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal
+    included, hangs the client up and writes the record first."""
+    watch = None
     with ExitStack() as live:
         try:
             registered = [_Live(pgid) for pgid in (adapter.client_process_group(), adapter.server_pid())
@@ -218,14 +223,68 @@ def _started_turn(adapter, handle, env, session_id: str, session: str, deadline,
             watch_line, type_line = attach_lines(handle.socket_path, session)
             say(console_line("interactive", "interactive", f"attach: {type_line}"))
             note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
-            ended = _Watch(adapter, handle, env, session_id, deadline, session, note,
-                           cancelled=lambda: any(registration.cancellation_requested for registration in registered)
-                           ).run()
-        except BaseException:
+            watch = _Watch(adapter, handle, env, session_id, deadline, session, note,
+                           cancelled=lambda: any(registration.cancellation_requested for registration in registered))
+            ended = watch.run()
+        except BaseException as error:
             _hang_up(adapter, handle, in_flight=True)
+            _record(attempt_files, env, session_id, _ending(error), _seen(watch), in_flight=True)
             raise
         _hang_up(adapter, handle)
+    if ended == "not_taken" and claude_transcript(env, session_id) is not None:
+        _record(attempt_files, env, session_id, "client_exited", _seen(watch))
+        raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
+    _record(attempt_files, env, session_id, ended, _seen(watch))
     return ended
+
+
+# How a turn ended, in `interactive-turn.json` (N9), by the failure that ended it.
+_ENDINGS = {"provider_timeout": "timeout", "interactive_client_exited": "client_exited",
+            "interactive_session_switched": "session_switched", "provider_exit_nonzero": "signal"}
+
+
+def _ending(error: BaseException) -> str:
+    if isinstance(error, InteractiveTurnError):
+        return _ENDINGS.get(error.code, error.code)
+    return "signal" if isinstance(error, KeyboardInterrupt) else "error"
+
+
+def _seen(watch) -> tuple:
+    return (None, None) if watch is None else watch.last_registry
+
+
+def _record(attempt_files, env, session_id: str, ended: str, registry: tuple, *, in_flight: bool = False) -> None:
+    """N9, once the client has ended: `session.jsonl`, a byte copy of the transcript (mode 0600), and
+    `interactive-turn.json` with how the turn ended, its typed and peer counts, its models and the last registry
+    `sessionId` and `status` the poll saw. A failure to write them while an error is in flight is logged; that
+    error stays the attempt's."""
+    try:
+        path = claude_transcript(env, session_id)
+        rows = [] if path is None else read_complete_lines(path)[0]
+        if path is not None:
+            attempt_files.create("session.jsonl", path.read_bytes(), exclusive=True, mode=0o600)
+        facts = claude_turn_facts(rows)
+        attempt_files.create("interactive-turn.json", (json.dumps(
+            {"schema_version": "interactive_turn.v1", "session_id": session_id, "ended": ended,
+             "typed": facts.typed, "peer": facts.peer, "models": list(facts.models),
+             "registry": {"session_id": registry[0], "status": registry[1]}}, sort_keys=True) + "\n").encode(),
+            exclusive=True)
+    except (OSError, NativeStoreError) as error:
+        if in_flight:
+            logger.warning("[interactive_record_incomplete] %s", error)
+        elif isinstance(error, NativeStoreError):
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+        else:
+            raise
+
+
+def recorded_turn(attempt: Path) -> dict | None:
+    """The attempt directory's `interactive-turn.json` (a file the agent can write) as an object, when it is one."""
+    try:
+        record = json.loads(_read_record(attempt / "interactive-turn.json"))
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id):
