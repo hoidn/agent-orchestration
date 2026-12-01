@@ -1624,7 +1624,8 @@ differs. No call keyword or binding selects it.
   the registry names the pinned session and has read `idle` for 3 seconds in a row, and no read-write tmux client is
   attached. The registry reads `busy` while a background agent runs and `shell` while a background shell command
   runs, so such work holds the turn open (*Live*, L1). A read-write client holds the turn while it is attached; the
-  runtime shows it a notice and writes one line to `activity.txt` when a hold starts and one when it ends.
+  runtime shows it a notice and writes one line to `activity.txt` when a hold starts and one when it ends. The
+  3 seconds are counted from the end of the last hold, never across one.
 - **Ending the client.** The runtime closes the pane (`kill-pane`), gives the client's process group 5 seconds to
   empty, then ends whatever is left and the server, with proof of absence (design N7). A cleanup it cannot prove
   fails the attempt `interactive_cleanup_incomplete`. It then writes `session.jsonl` and `interactive-turn.json`

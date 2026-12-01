@@ -210,7 +210,7 @@ mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
     argvs.write(json.dumps(sys.argv[1:]) + "\n")
 TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
-             "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn", "garbled"}
+             "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn", "garbled", "slow_busy"}
 tui_ran = (kit / f"tui-{name}").exists()       # the call's task turn ran in the TUI: its resumed launch converses
 if "-p" in sys.argv[1:] and (mode in TUI_MODES or ((mode == "ok" or tui_ran) and "--resume" in sys.argv)):
     mode = "converse"       # a headless launch of a TUI call, or a resumed one: an answered stream

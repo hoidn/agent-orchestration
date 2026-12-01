@@ -703,3 +703,38 @@ def test_kill_refusal_prints_the_lines_of_the_live_attempt_not_of_a_dead_one_bes
 
     assert code == 2, stderr
     assert _kill_server_line(stderr) == [["tmux", "-S", str(_socket(second)), "kill-server"]]
+
+
+
+def _tui_exit(kit, name: str = "item0") -> dict:
+    return json.loads((kit.control / f"tui-exit-{name}.json").read_text())
+
+
+def test_hold_released_restarts_the_quiet_window(kits, homes):
+    """A person who types and detaches at once: the registry still reads `idle` for a moment, so the idle clock
+    must not have run during the hold, or the client is hung up before the typed turn starts."""
+    kit = kits("slow_busy")
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        record = _turn_running(kit, homes)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=False)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
+        _wait(lambda: _ends(_transcript(homes, record["session_id"])) == 1)
+        time.sleep(interactive_turns.QUIET_SEC + 1)         # held, the registry idle all along
+        os.write(primary, b"one more thing\r")
+        time.sleep(0.2)
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert process.returncode == 0, stderr
+    assert _tui_exit(kit)["ends"] == 2              # hung up after the typed turn, not in it

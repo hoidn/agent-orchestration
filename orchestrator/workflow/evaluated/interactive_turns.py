@@ -364,6 +364,8 @@ class _Watch:
             return "not_taken" if now - self.started >= START_GRACE_SEC else None
         self._read_registry(now)
         held = self._held()
+        if held:        # the quiet window starts again once the hold is released: a line typed just before a
+            self.idle_since = None      # detach may reach the session after the detach
         if self.last_registry[0] not in (None, self.session_id) and not held:
             raise InteractiveTurnError("interactive_session_switched", "evaluated provider failed: the client moved "
                                        "to another session (/clear or /resume), so its task turn is not resumed")

@@ -415,8 +415,10 @@ because it does not know `turn_aborted`.
 - *The hold.* While a read-write tmux client is attached to the pane, the turn is not ended,
   whatever the store shows. The runtime asks tmux, which is tmux state and not pane text:
   `tmux -S <socket> list-clients -t <session> -F '#{client_readonly}'` holds when any line is
-  `0`. A read-only client never holds. Detaching releases the hold. `:timeout-sec` still bounds
-  the call.
+  `0`. A read-only client never holds. Detaching releases the hold. While a hold is on, the quiet
+  window's clock does not run, so after a detach the registry must read `idle` for the whole window
+  again: a line typed just before the detach may reach the session a moment after it.
+  `:timeout-sec` still bounds the call.
 - *What a person attached read-write sees.* When the turn ends, the agent waits at its prompt as
   in any TUI session, and the person can type again. tmux's status line shows a one-line notice
   (`display-message` to that client) that the call goes on once they detach (`C-b d`).

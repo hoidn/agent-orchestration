@@ -29,7 +29,10 @@ enqueued and removed inside the turn, `busy` throughout, one `turn_duration`); `
 its `turn_duration`); `peer` (a `turnOrigin` `peer` row mid-turn); `switch` (a typed `/clear` moves it to a new
 session id, in its registry file and a new transcript); `exit_early` (exits 3 before any `turn_duration`);
 `ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its `turn_duration` line in two parts, a second apart);
-`garbled` (writes a line that is not JSON into its transcript before it answers).
+`garbled` (writes a line that is not JSON into its transcript before it answers); `slow_busy` (a typed line turns the
+registry `busy` 1.5 s after it is read, not at once, as a person's line may reach the real client a moment late).
+When it exits it writes `kit/tui-exit-<name>.json`: the number of `turn_duration` rows it wrote by then (`ends`) and
+its exit time (`at`, Unix seconds).
 """
 import json
 import os
@@ -49,7 +52,7 @@ release = Path(os.environ["STAND_IN_KIT"]) / f"release-{os.environ['STAND_IN_NAM
 home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
 project = home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
 registry = home / "sessions" / f"{os.getpid()}.json"
-state = {"sid": argv[argv.index("--session-id") + 1], "parent": None, "status": None}
+state = {"sid": argv[argv.index("--session-id") + 1], "parent": None, "status": None, "ends": 0}
 
 
 def set_status(status):
@@ -115,6 +118,7 @@ def end(status="idle", torn=False):
         set_status("idle")
         time.sleep(0.1)
     row("system", torn, subtype="turn_duration", durationMs=int(STEP * 3000), isMeta=False)
+    state["ends"] += 1
 
 
 def block():
@@ -172,6 +176,8 @@ FIRST = {"block": block, "exit_early": exit_early, "interrupted": interrupted, "
 
 
 def turn(text, first=False):
+    if mode == "slow_busy" and not first:
+        time.sleep(1.5)
     set_status("busy")
     user(text)
     time.sleep(STEP)
@@ -212,6 +218,7 @@ def main():
     if mode == "exit_unstarted":
         raise SystemExit(1)
     signal.signal(signal.SIGHUP, signal.SIG_IGN if mode == "ignore_hup" else hang_up)
+    signal.signal(signal.SIGTERM, hang_up)          # the cleanup's SIGTERM: exit through `finally` too
     if mode == "dialog":
         print("Do you trust the files in this folder? Type a line to go on.", flush=True)
         read_line()
@@ -233,3 +240,5 @@ try:
     main()
 finally:
     registry.unlink(missing_ok=True)
+    (Path(os.environ["STAND_IN_KIT"]) / f"tui-exit-{os.environ['STAND_IN_NAME']}.json").write_text(
+        json.dumps({"ends": state["ends"], "at": time.time()}))

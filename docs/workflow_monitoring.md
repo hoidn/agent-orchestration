@@ -207,7 +207,9 @@ Every other two-turn call prints the same kind of line with `open input` or
 - **Leave** with Ctrl-b d (or close the terminal). Once nobody is attached to
   type and the agent has stopped, with no background work of its own still
   running, the call closes the terminal a few seconds later and sends the
-  output contract in a headless turn of the same session.
+  output contract in a headless turn of the same session. Those seconds
+  start again at every detach, so a line you submit just before you detach
+  is still answered.
 
 What typing does to the result: the call still commits only the typed result
 the contract asks for, validated as always, so a steered result commits like
