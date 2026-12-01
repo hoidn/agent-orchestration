@@ -1645,8 +1645,12 @@ differs. No call keyword or binding selects it.
 - **Usage.** The task turn has no stream, so `usage.json` is two-turn's merge of the contract launches, marked
   `complete: false` with `reason: interactive_task_turn`; `report` prints the step's tokens as a lower bound and
   its cost as unknown, and a later `--max-cost-usd` of the run refuses `spend_cap_unmetered` (cause
-  `attempt_unmetered`). Live (L1), the contract launch's reported totals were at least the transcript's sum for both
-  turns; no exact reconciliation is made.
+  `attempt_unmetered`). An attempt whose task turn failed or was interrupted has no contract launch: its
+  `usage.json` is `{"status": "unknown", "reason": "interactive_task_turn"}`, `report` shows its cost as unknown, and
+  a later `--max-cost-usd` of the run, or a capped `resume`, refuses `spend_cap_unmetered` likewise. A call that
+  dispatched nothing (its interactive launch could not be prepared, or it fell back before its client started)
+  keeps the usage of an attempt that dispatched nothing. Live (L1), the contract launch's reported totals were at
+  least the transcript's sum for both turns; no exact reconciliation is made.
 - **Verified** against the real `claude` 2.1.333 on 2026-11-30 (design *Live*: L0, the registry probe and L1's two
   runs, on commit `ea8b87226`). The end path's later changes (the live-call registration, the turn's records, where the hang-up and the console line sit, the reservation's removal) have run against stand-ins only. Covered by stand-ins only: the fallbacks other than a direct start, a timeout, a signal,
   `resume` beside a surviving client, the switched session, a peer message, the record's counts, and a config home
