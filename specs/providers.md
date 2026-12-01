@@ -1484,7 +1484,7 @@ in a parallel-map worker, also through called helpers and by the independent che
   `claude ... --resume ID --fork-session --system-prompt-snapshot off` makes the launch's prompt apply
   instead (Claude Code `2.1.332`). Project instructions travel in the copied transcript whatever the
   flag says.
-- **Metering.** Only the call's own usage is recorded, never the source session's
+- **Metering.** The call's own usage is recorded, never the source session's as the call's own
   ([launches with history](#launches-with-history)): a Claude fork's `result.usage` (the session
   total as an upper bound when it ran a subagent); a Codex fork
   has no baseline, so it records the thread's total as an upper bound (`reason:

@@ -281,7 +281,8 @@ The attempt directory keeps what every provider attempt keeps, and no new file:
   only, so a CLI whose input is cumulative and whose output is per launch would be judged `sum`
   and over-count input. A wrong `sum` over-counts, the safe direction under a cap. The same
   question applies to resumed agent turns and, for Codex, to forks; the probe's answer is reported
-  to their owners.
+  to their owners (answered since by [launches with history](../../specs/providers.md#launches-with-history):
+  they are read with the session's history excluded, or record the session total as an upper bound).
 - **Spend cap.** For a two-turn node the cap's meterability check reads the session transport, as
   it does for agent turns, so a plain session template is not refused as unmetered. The cap is
   checked once, before `started`. It is not checked between launches: refusing the contract launch
