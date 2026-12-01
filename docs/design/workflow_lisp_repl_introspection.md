@@ -48,7 +48,7 @@ Current owners and introspection seams:
 | `type_env.py`, procedure/workflow/function catalogs, `prompts.py::PromptCatalog` | Own resolved definitions, aliases, signature/type facts and prompt slots/output. Type environment exposes `resolve_declared_type`, `declaring_module`, `declaring_name` and `retained_type_ref`. |
 | `reader.py::SourceReadTrace` | Retains immutable `raw_bytes_by_path` and revision identities; both REPL build paths transfer them into the loaded context. |
 | `closed/frontend.py::compile_typed_program_with_result` | Returns the typed program and entry Stage-3 result with transient expression context; the public result shape is unchanged. |
-| `authored_symbols.py`, `lsp/navigation.py` | Existing authored-span cross-check and editor projection; their closed kinds omit `defun` and `defprompt`, so they are not a complete REPL catalog. |
+| `authored_symbols.py`, `lsp/navigation.py` | Existing authored-span cross-check and editor projection; their closed kinds omit `defun`, so they are not a complete REPL catalog. |
 
 The motivating failure is concrete: `Plan` and `revise-plan` are declarations,
 so entering either as a value is not a way to discover its fields or template.

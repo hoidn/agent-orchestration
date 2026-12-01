@@ -16,7 +16,6 @@ import zipfile
 
 import pytest
 
-from orchestrator.workflow_lisp.form_registry import registered_form_heads
 from tests.test_workflow_lisp_lsp_stdio import (
     _LspProcess,
     _initialize_request,
@@ -222,18 +221,6 @@ def _save_and_wait_for_diagnostics(
         timeout=30.0,
     )
     return published
-
-
-def _frozen_form_completion_items() -> list[dict[str, object]]:
-    return [
-        {
-            "label": head,
-            "kind": 14,
-            "detail": "form",
-            "sortText": head,
-        }
-        for head in registered_form_heads(target_dsl_version=None)
-    ]
 
 
 def _fixture_workspace(
@@ -1827,9 +1814,10 @@ def test_real_stdio_recovery_to_full_transition_and_cleanup_write_nothing(
                 "position": {"line": 0, "character": 0},
             },
         )
+        # The owner's ruling (2026-11-30): an unsaved buffer offers the last good compile's names.
         assert dirty_completion["result"] == {
             "isIncomplete": True,
-            "items": _frozen_form_completion_items(),
+            "items": completion["result"]["items"],
         }
 
         entry_path.write_text(broken_text, encoding="utf-8")
@@ -1868,9 +1856,10 @@ def test_real_stdio_recovery_to_full_transition_and_cleanup_write_nothing(
                 "position": {"line": 0, "character": 0},
             },
         )
+        # And so does a saved text that fails to compile.
         assert failed_completion["result"] == {
             "isIncomplete": True,
-            "items": _frozen_form_completion_items(),
+            "items": completion["result"]["items"],
         }
 
         _change(

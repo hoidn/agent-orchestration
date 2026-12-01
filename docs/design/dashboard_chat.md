@@ -144,7 +144,7 @@ edit lands with the code.
   `report`, tmux, provider CLIs, shell commands, or child processes".
 - A run's command set holds `report` and `resume` (`CommandSet`); a step's Chat commands are
   built by `chat_state`, as inert text (both in `orchestrator/dashboard/commands.py`).
-- The run page has five tabs (`TABS`, `orchestrator/dashboard/run_page.py`); the fifth, Chat, is
+- The run page has six tabs (`TABS`, `orchestrator/dashboard/run_page.py`); the fifth, Chat, is
   level 1 of this design: one reason and the commands to copy, and it sends nothing. The page reloads a live
   run's page every 5 seconds (`page`, `orchestrator/dashboard/file_pages.py`), which would
   discard text being typed.

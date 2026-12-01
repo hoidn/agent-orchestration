@@ -26,6 +26,7 @@ AuthoredSymbolKind = Literal[
     "record",
     "union",
     "schema",
+    "prompt",
 ]
 
 
@@ -52,6 +53,7 @@ _DIRECT_HEAD_KINDS: dict[str, AuthoredSymbolKind] = {
     "defrecord": "record",
     "defunion": "union",
     "defschema": "schema",
+    "defprompt": "prompt",
 }
 
 
@@ -143,7 +145,21 @@ def _compiled_candidates(
             if isinstance(definition, UnionDef)
         ),
         "schema": tuple(compiled_result.module.schemas),
+        "prompt": _local_prompt_declarations(compiled_result),
     }
+
+
+def _local_prompt_declarations(compiled_result: Stage3CompileResult) -> tuple[object, ...]:
+    """Each `defprompt` written in this module itself, once: not imported, not produced by a macro."""
+
+    prefix = f"{compiled_result.module.module_name}::"
+    catalog = compiled_result.prompt_catalog
+    declarations = {
+        id(prompt.declaration): prompt.declaration
+        for prompt in (() if catalog is None else catalog.definitions_by_name.values())
+        if prompt.qualified_name.startswith(prefix) and not prompt.declaration.expansion_stack
+    }
+    return tuple(declarations.values())
 
 
 def _candidate_name(

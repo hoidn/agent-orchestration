@@ -10,7 +10,6 @@ import shutil
 from tests.test_workflow_lisp_lsp_integration import (
     _LspProcess,
     _change,
-    _frozen_form_completion_items,
     _initialize,
     _l3_stdio_session,
     _open,
@@ -403,9 +402,10 @@ def test_current_l2_recovery_to_full_is_read_only(
                 "position": {"line": 25, "character": 2},
             },
         )
+        # The owner's ruling (2026-11-30): an unsaved buffer offers the last good compile's names.
         assert dirty_completion["result"] == {
             "isIncomplete": True,
-            "items": _frozen_form_completion_items(),
+            "items": completion["result"]["items"],
         }
 
         _change(
