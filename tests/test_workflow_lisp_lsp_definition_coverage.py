@@ -20,6 +20,7 @@ GD_ENTRY = "lsp_gd/entry.orc"
 GD_TYPES = "lsp_gd/types.orc"
 GD_TWINS = "lsp_gd/twins.orc"
 GD_FIELDS = "lsp_gd/fields.orc"
+GD_GENERIC = "lsp_gd/generic.orc"
 PROMPT_ENTRY = "lsp_prompt_tokens/entry.orc"
 PROMPT_LIB = "lsp_prompt_tokens/lib.orc"
 
@@ -121,6 +122,18 @@ COVERAGE_CASES = {
     "second-loop-field-after-a-dot": ((GD_FIELDS, 23, 23), (GD_FIELDS, 22, 42)),
     "second-loop-update-keyword": ((GD_FIELDS, 23, 81), (GD_FIELDS, 22, 42)),
     "second-loop-field-in-on-exhausted": ((GD_FIELDS, 22, 96), (GD_FIELDS, 22, 56)),
+    # nested loops both bound `s`: inside the inner loop `s` is the inner state, after it the outer one again
+    "inner-loop-field-in-on-exhausted": ((GD_FIELDS, 29, 104), (GD_FIELDS, 29, 75)),
+    "inner-loop-field-shadows-the-outer": ((GD_FIELDS, 30, 41), (GD_FIELDS, 29, 60)),
+    "inner-loop-update-keyword": ((GD_FIELDS, 30, 97), (GD_FIELDS, 29, 60)),
+    "outer-loop-field-after-the-inner-loop": ((GD_FIELDS, 31, 19), (GD_FIELDS, 27, 42)),
+    "outer-loop-update-keyword": ((GD_FIELDS, 31, 77), (GD_FIELDS, 27, 42)),
+    # a generic union's variant field, then the field of the record it holds (`Box[Pair]`)
+    "field-of-a-generic-variant": ((GD_FIELDS, 39, 24), (GD_FIELDS, 35, 34)),
+    "field-of-the-record-in-a-generic-variant": ((GD_FIELDS, 39, 30), (GD_FIELDS, 34, 18)),
+    # a variant known only from a `:where` constraint has no `defunion`: its field answers nothing
+    "field-of-a-constraint-variant": ((GD_GENERIC, 16, 22), None),
+    "root-of-a-constraint-variant-field": ((GD_GENERIC, 16, 20), (GD_GENERIC, 16, 17)),
     # unchanged: a direct call head
     "procedure-call-head": ((GD_ENTRY, 14, 46), (GD_TYPES, 12, 2)),
 }

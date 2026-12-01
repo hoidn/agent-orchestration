@@ -1826,9 +1826,15 @@ def _field_owner(
     syntax: Mapping[SourceSpan, object],
     seeds: Mapping[SourceSpan, tuple[LoopStateField, ...]],
 ) -> _FieldOwner | None:
-    """The fields read from a type: an authored record's, a `loop-state` seed's, a matched variant's."""
+    """The fields read from a type: an authored record's, a `loop-state` seed's, a matched variant's.
+
+    A variant counts only where it is written as `(NAME …)`: a variant the compiler built from a `:where`
+    constraint of a `:forall` union parameter has the constraint's span and no `defunion` to go to.
+    """
 
     if isinstance(type_ref, VariantCaseTypeRef):
+        if _identifier_at(syntax.get(type_ref.definition.span), 0, type_ref.variant_name) is None:
+            return None
         return (f"{type_ref.union_name.rpartition('::')[2]}.{type_ref.variant_name}",
                 {item.name: item.span for item in type_ref.definition.fields})
     if not isinstance(type_ref, RecordTypeRef):

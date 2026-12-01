@@ -278,8 +278,10 @@ there too.
 Still answering nothing after this round, by design or for want of a
 compiler fact: built-in form heads, keywords and types (hover only, no
 source), `Path.state-root` and other built-in path roots, the `relpath` kind,
-`:forall` type parameters, names inside `defmacro` templates, and a `record`
-written as another constructor's field value.
+`:forall` type parameters, names inside `defmacro` templates, a `record`
+written as another constructor's field value, and the keywords of a `record`
+or `variant` written as `:on-exhausted` (neither has a typechecker row; a
+dotted name inside them links).
 
 ## Not selected
 

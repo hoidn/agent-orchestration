@@ -70,6 +70,12 @@ COVERAGE_CASES = {
     "from-a-loop-state-field-declaration": (
         (GD_FIELDS, 18, 43, True), [(GD_FIELDS, 18, 43), (GD_FIELDS, 19, 31), (GD_FIELDS, 19, 97), (GD_FIELDS, 19, 113)],
     ),
+    "from-an-inner-loop-field-declaration": (
+        (GD_FIELDS, 29, 61, True), [(GD_FIELDS, 29, 61), (GD_FIELDS, 30, 41), (GD_FIELDS, 30, 97), (GD_FIELDS, 30, 109)],
+    ),
+    "from-an-outer-loop-field-declaration": (
+        (GD_FIELDS, 27, 43, True), [(GD_FIELDS, 27, 43), (GD_FIELDS, 31, 19), (GD_FIELDS, 31, 77), (GD_FIELDS, 31, 89)],
+    ),
     "binding-with-no-use": ((GD_ENTRY, 13, 12, False), []),
     "form-head": ((GD_ENTRY, 11, 3, True), []),
     "builtin-type": ((GD_ENTRY, 11, 39, True), []),

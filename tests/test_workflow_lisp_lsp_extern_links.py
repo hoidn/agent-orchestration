@@ -105,15 +105,15 @@ def test_hover_on_a_command_step_name_shows_its_command(extern_server: _ExternWo
     )
 
 
-def test_a_key_the_manifest_text_does_not_spell_answers_null(tmp_path: Path) -> None:
+def test_a_key_written_with_an_escape_is_found_where_it_is_written(tmp_path: Path) -> None:
     root = tmp_path / "fixture"
     shutil.copytree(EXTERN_ROOT, root)
     (root / "providers.json").write_text(
         '{"providers\\u002eplanner": "claude", "providers.coder": "claude"}', encoding="utf-8")
     workspace = _ExternWorkspace(root, tmp_path, OPTIONS)
     try:
-        assert workspace.definition_range(ENTRY, 10, 34) is None
-        assert workspace.references(ENTRY, 10, 34, True) == [(ENTRY, 10, 34), (ENTRY, 12, 35)]
+        assert workspace.definition_range(ENTRY, 10, 34) == ("providers.json", 0, 1, 0, 25)
+        assert workspace.references(ENTRY, 10, 34, True) == [("providers.json", 0, 1), (ENTRY, 10, 34), (ENTRY, 12, 35)]
         assert workspace.definition_range(ENTRY, 11, 35) == ("providers.json", 0, 37, 0, 54)
     finally:
         workspace.close()
@@ -131,6 +131,24 @@ def test_a_manifest_without_that_top_level_key_has_no_location(tmp_path: Path, t
     manifest = tmp_path / "commands.json"
     manifest.write_text(text, encoding="utf-8")
     assert _json_key_location(manifest, "dev-check") is None
+
+
+# a name that is also a key nested in another entry's value, or written inside a string, is found at the top level
+TOP_LEVEL_CASES = {
+    "nested-key-of-the-same-name": (
+        '{"dev-check": {"stable_command": ["python"], "closure": ["x"]}, "closure": {}}', "closure"),
+    "brackets-and-quotes-inside-strings": ('{"a": "[{\\"closure\\": ", "closure": 1}', "closure"),
+}
+
+
+@pytest.mark.parametrize("case", TOP_LEVEL_CASES)
+def test_only_a_key_of_the_top_level_object_is_found(tmp_path: Path, case: str) -> None:
+    text, name = TOP_LEVEL_CASES[case]
+    manifest = tmp_path / "commands.json"
+    manifest.write_text(text, encoding="utf-8")
+    found = _json_key_location(manifest, name)
+    start = text.rindex(f'"{name}"')
+    assert (found.range.start.character, found.range.end.character) == (start, start + len(name) + 2)
 
 
 def test_a_missing_manifest_has_no_location(tmp_path: Path) -> None:

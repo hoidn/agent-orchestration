@@ -1284,20 +1284,41 @@ def _location_for_span(
 
 
 def _json_key_location(path: Path, name: str) -> types.Location | None:
-    """The range of `"name"` as a top-level key of a JSON object file; `None` when the file cannot be read or
-    parsed, or has no such key. The first `"name"` followed by `:` in the text is taken as that key."""
+    """The range of `"name"` as a key of the top-level object of a JSON file; `None` when the file cannot be
+    read or parsed, or has no such key."""
 
     try:
         text = path.read_text(encoding="utf-8")
         keys = json.loads(text)
     except (OSError, ValueError):
         return None
-    quoted = json.dumps(name, ensure_ascii=False)
-    found = re.search(re.escape(quoted) + r"\s*:", text) if isinstance(keys, dict) and name in keys else None
+    found = _top_level_key(text, name) if isinstance(keys, dict) and name in keys else None
     if found is None:
         return None
-    start, end = found.start(), found.start() + len(quoted)
-    return types.Location(uri=path.as_uri(), range=types.Range(start=_text_position(text, start), end=_text_position(text, end)))
+    return types.Location(uri=path.as_uri(), range=types.Range(start=_text_position(text, found[0]),
+                                                               end=_text_position(text, found[1])))
+
+
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_KEY_COLON = re.compile(r"\s*:")
+
+
+def _top_level_key(text: str, name: str) -> tuple[int, int] | None:
+    """The offsets of the string token, at depth 1 of a parsed JSON text and followed by `:`, that decodes to
+    `name`: a key of the top-level object, never one nested in a value. Strings are skipped whole, so a
+    bracket inside one does not count."""
+
+    depth, index = 0, 0
+    while index < len(text):
+        token = _JSON_STRING.match(text, index) if text[index] == '"' else None
+        if token is None:
+            depth += (text[index] in "{[") - (text[index] in "}]")
+            index += 1
+            continue
+        if depth == 1 and _KEY_COLON.match(text, token.end()) and json.loads(token.group()) == name:
+            return token.start(), token.end()
+        index = token.end()
+    return None
 
 
 def _text_position(text: str, offset: int) -> types.Position:

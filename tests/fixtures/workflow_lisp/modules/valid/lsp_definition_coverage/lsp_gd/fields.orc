@@ -22,4 +22,21 @@
   (defproc rounds-again ((limit Int)) -> String
     (loop/recur :max 4 :state (loop-state (round Int 1) (notes String "again")) :on-exhausted s.notes
       (fn (s) (if (> s.round limit) (done s.notes) (continue (loop-state :like s :round (+ s.round 2)))))))
+
+  ;; nested loops whose states are both bound `s`: the inner one shadows the outer
+  (defproc nested ((limit Int)) -> Int
+    (loop/recur :max 3 :state (loop-state (round Int 0) (total Int 0)) :on-exhausted s.total
+      (fn (s)
+        (let* ((inner (loop/recur :max 2 :state (loop-state (round Int 10) (acc Int 0)) :on-exhausted s.acc
+                        (fn (s) (if (> s.round limit) (done s.acc) (continue (loop-state :like s :round (+ s.round 1))))))))
+          (if (> s.round limit) (done s.total) (continue (loop-state :like s :round (+ s.round 1) :total inner)))))))
+
+  ;; a field of a generic union's variant, then a field of the record it holds
+  (defrecord Pair (left String) (right String))
+  (defunion Box :forall (T) (FULL (value T)) (EMPTY (why String)))
+
+  (defproc left-of ((box Box[Pair])) -> String
+    (match box
+      ((FULL full) full.value.left)
+      ((EMPTY e) e.why)))
 )

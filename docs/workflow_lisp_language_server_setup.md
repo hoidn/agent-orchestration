@@ -321,7 +321,7 @@ renamed definition) and the old answer would then be wrong.
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
 | a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
-| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it; the step name of `(command-result dev-check …)` | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request; with no such manifest, or no such top-level key spelled as written, the answer is `null` |
+| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it; the step name of `(command-result dev-check …)` | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request; with no such manifest, or no such key in its top-level object (a key nested in another entry's value does not count), the answer is `null` |
 
 Everything else answers `null`: a standard operator (`list/take`), a form head, a macro head, a built-in
 form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
@@ -333,7 +333,10 @@ compiler typed the part before it as no record or variant with authored
 fields; its root still goes to the binder. A keyword of a `record` written as
 another constructor's field value (`:text` in `(variant U DONE :note (record
 Note :text …))`) answers `null`: the compiler types that record without
-keeping a type for it.
+keeping a type for it. So do the keywords of a `record` or `variant` written
+as `:on-exhausted` (`:reason` in `:on-exhausted (variant Outcome BLOCKED
+:reason "…")`), for the same reason; a dotted name inside it (`state.notes`)
+still goes to its field.
 
 The procedure, workflow, `proc-ref` and in-place prompt rows are exact: a
 failed or conflicting original-syntax/compiler-catalog join fails the whole
