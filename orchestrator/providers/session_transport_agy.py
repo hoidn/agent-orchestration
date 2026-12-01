@@ -5,6 +5,12 @@ One JSON object per line, keyed by `event` (`init`, `step_update`, `result`). Bi
 `text_delta` strings of `agent_response` steps) and completion (the `result` line, whose `status` is the
 `result_subtype`; any status but `SUCCESS` is an error). Stdout itself is never altered; this codec only
 observes it.
+
+For a call whose input is a stream (`--input-format stream-json`, design dashboard_chat I1 to I3),
+`frame_input_line` frames one input line, which carries no id. Each input line runs a turn of its own, which
+begins with a `user_input` step; the optional `acknowledgment_callback` receives at each `result` line the
+ordinals `("1", ..., "k")` of the `k` `user_input` steps seen so far (the first `k` lines written have been taken
+up; a turn the CLI started by itself adds none), or None, once, when the stream becomes unreadable (I5).
 """
 
 from __future__ import annotations
@@ -25,6 +31,12 @@ from .session_transport import (
 _TERMINAL_EVENT = "result"
 
 
+def frame_input_line(text: str, _line_id: str) -> bytes:
+    """One input line carrying `text` as a user message: one JSON object and a newline, whatever `text` holds (the
+    shape gate G2 captured). The line has no id; `_line_id` is ignored."""
+    return (json.dumps({"event": "user", "message": {"content": text}}) + "\n").encode("utf-8")
+
+
 class AgyStreamJsonAccumulator:
     """Implements `SessionTransportAccumulator` for `agy` stream-json stdout."""
 
@@ -33,13 +45,16 @@ class AgyStreamJsonAccumulator:
         *,
         assistant_text_callback: Callable[[str], None] | None = None,
         tool_activity_callback: Callable[[str], None] | None = None,
+        acknowledgment_callback: Callable[[tuple[str, ...] | None], None] | None = None,
     ) -> None:
         self._callback = assistant_text_callback
         self._tool_activity_callback = tool_activity_callback
+        self._acknowledgment_callback = acknowledgment_callback
         self._buffer = bytearray()
         self._session_ids: set[str] = set()
         self._text_parts: list[str] = []
         self._tool_states: dict[int, str] = {}
+        self._user_inputs: set[Any] = set()       # the step indices of `user_input` steps
         self._terminal: dict[str, Any] | None = None
         self._event_count = 0
         self._line_number = 0
@@ -60,7 +75,7 @@ class AgyStreamJsonAccumulator:
     def feed(self, chunk: bytes) -> None:
         if not isinstance(chunk, bytes):
             raise TypeError("session transport chunks must be bytes")
-        emitted: list[tuple[str, str]] = []
+        emitted: list[tuple[str, Any]] = []
         with self._lock:
             if self._finalized:
                 raise RuntimeError("session transport accumulator is finalized")
@@ -97,7 +112,7 @@ class AgyStreamJsonAccumulator:
         require_terminal: bool,
     ) -> tuple[Mapping[str, Any] | None, Mapping[str, Any] | None]:
         """Parse the EOF tail and return normalized metadata or an error."""
-        emitted: list[tuple[str, str]] = []
+        emitted: list[tuple[str, Any]] = []
         with self._lock:
             if not self._finalized:
                 self._finalized = True
@@ -144,8 +159,8 @@ class AgyStreamJsonAccumulator:
             "is_error": self._terminal is not None and status != "SUCCESS",
         }, None
 
-    def _consume(self, raw: bytes) -> list[tuple[str, str]]:
-        """Parse one line; return its ordered display callbacks."""
+    def _consume(self, raw: bytes) -> list[tuple[str, Any]]:
+        """Parse one line; return its ordered callbacks."""
         if not raw.strip():
             return []
         self._line_number += 1
@@ -156,13 +171,13 @@ class AgyStreamJsonAccumulator:
                 "Session transport is not valid stream-json",
                 {"line": self._line_number, "error": str(exc)},
             )
-            return []
+            return [("acknowledgment", None)]
         if not isinstance(event, dict) or not isinstance(event.get("event"), str):
             self._invalid = self._error(
                 "Session transport event must be a JSON object with a string event",
                 {"line": self._line_number},
             )
-            return []
+            return [("acknowledgment", None)]
         self._event_count += 1
         payload = event.get(event["event"])
         payload = payload if isinstance(payload, dict) else {}
@@ -171,10 +186,17 @@ class AgyStreamJsonAccumulator:
                 self._session_ids.add(candidate)
         if event["event"] == _TERMINAL_EVENT:
             self._terminal = payload
-            return _failure_events(payload)
+            taken = tuple(str(ordinal) for ordinal in range(1, len(self._user_inputs) + 1))
+            return [*_failure_events(payload), ("acknowledgment", taken)]
         if event["event"] != "step_update":
             return []
+        self._note_user_input(payload)
         return self._step_events(payload)
+
+    def _note_user_input(self, step: Mapping[str, Any]) -> None:
+        """Count a `user_input` step once per step index: a turn the CLI began on an input line."""
+        if step.get("step_type") == "user_input":
+            self._user_inputs.add(step.get("step_index", len(self._user_inputs)))
 
     def _step_events(self, step: Mapping[str, Any]) -> list[tuple[str, str]]:
         kind = step.get("step_type")
@@ -196,12 +218,12 @@ class AgyStreamJsonAccumulator:
         info = step.get("tool_info")
         return [("activity", tool_started_notice(name[:64], info.get("parameters") if isinstance(info, Mapping) else None))]
 
-    def _emit_events(self, events: list[tuple[str, str]]) -> None:
+    def _emit_events(self, events: list[tuple[str, Any]]) -> None:
+        callbacks = {"text": self._callback, "activity": self._tool_activity_callback,
+                     "acknowledgment": self._acknowledgment_callback}
         for kind, text in events:
-            callback = (
-                self._callback if kind == "text" else self._tool_activity_callback
-            )
-            if callback is None or not text:
+            callback = callbacks[kind]
+            if callback is None or (kind != "acknowledgment" and not text):
                 continue
             try:
                 callback(text)
@@ -226,4 +248,4 @@ def _failure_events(result: Mapping[str, Any]) -> list[tuple[str, str]]:
     return [("activity", notice)] if notice else []
 
 
-__all__ = ["AgyStreamJsonAccumulator"]
+__all__ = ["AgyStreamJsonAccumulator", "frame_input_line"]

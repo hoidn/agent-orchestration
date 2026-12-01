@@ -65,7 +65,7 @@ def live(tmp_path):
 
 
 @pytest.mark.parametrize(("name", "reason"), [("item0", "run_without_chat"), ("item1", "cli_reads_prompt_once"),
-                                              ("item2", "prompt_in_argv")])
+                                              ("item2", "run_without_chat")])
 def test_reason_of_a_live_plain_call_follows_its_cli_and_input_mode(live, name, reason):
     kit, run_root = live
     assert chat(_tab(kit.ws, run_root, _names(run_root)[name]))["reasons"] == [reason]
@@ -334,20 +334,23 @@ def test_omp_or_unknown_template_of_a_live_call_has_no_open_input(live, template
 # A live call that never opens its input, even under `--chat`, shows `no_open_input`, not `run_without_chat`.
 
 CLAUDE_ITEM = "(provider-result providers.claude :prompt prompts.item :inputs (task r.dir)"
+CODEX_ITEM = "(provider-result providers.codex :prompt prompts.item :inputs (task r.dir)"
+AGY_ITEM = "(provider-result providers.agy :prompt prompts.item :inputs (task r.dir)"
 SERIAL = "(provider-result providers.claude :prompt prompts.serial :inputs (task reports)"
 SOURCE_ID = "11111111-1111-4111-8111-111111111111"
 
 
-def _live_reason(tmp_path, name: str, *, item: str = CLAUDE_ITEM, operand: str = "", bind=None,
+def _live_reason(tmp_path, name: str, *, item: str = CLAUDE_ITEM, operand: str = "", bind=None, mode: str = "block",
                  **kit_options) -> list[str]:
     """The Chat tab's reasons for the live call `name` of a `--chat` run of the kit, the call `item` given
-    `operand` and the externs rebound by `bind`."""
+    `operand` and the externs rebound by `bind`; `name` waits in `mode` (`converse_block` for a call that opens its
+    input)."""
     kit = build_kit(tmp_path, **kit_options)
     source = (kit.ws / "main.orc").read_text()
     (kit.ws / "main.orc").write_text(source.replace(item, f"{item} {operand}"))
     providers = json.loads((kit.ws / "providers.json").read_text())
     (kit.ws / "providers.json").write_text(json.dumps({**providers, **(bind or {})}))
-    kit.plan({"serial": "converse", name: "block"})     # the serial call opens its input when it is a plain one
+    kit.plan({"serial": "converse", name: mode})     # the serial call opens its input when it is a plain one
     process = start_cli(kit, *RUN, "--chat")
     try:
         kit.wait_started(name, process=process)
@@ -364,8 +367,35 @@ def test_reason_of_an_explicit_metered_or_plain_claude_name_is_no_open_input(tmp
     assert _live_reason(tmp_path, "item0", **{binding: True}) == ["no_open_input"]
 
 
-def test_reason_of_a_two_turn_call_is_no_open_input(tmp_path):
-    assert _live_reason(tmp_path, "item0", operand=":delivery :two-turn") == ["no_open_input"]
+@pytest.mark.parametrize("binding", ["metered", "plain"])
+def test_reason_of_an_explicit_metered_or_plain_agy_name_is_prompt_in_argv(tmp_path, binding):
+    assert _live_reason(tmp_path, "item2", **{binding: True}) == ["prompt_in_argv"]
+
+
+@pytest.mark.parametrize(("name", "item"), [("item0", CLAUDE_ITEM), ("item2", AGY_ITEM)])
+def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tmp_path, name, item):
+    """Ruling F: the task turn of a two-turn call accepts messages."""
+    assert _live_reason(tmp_path, name, item=item, operand=":delivery :two-turn", mode="converse_block") == []
+
+
+def test_reason_of_a_two_turn_codex_call_is_no_open_input(tmp_path):
+    assert _live_reason(tmp_path, "item1", item=CODEX_ITEM, operand=":delivery :two-turn") == ["no_open_input"]
+
+
+def test_reason_of_a_live_agy_call_under_chat_is_none_and_it_shows_the_message_line(tmp_path):
+    kit = build_kit(tmp_path, ("agy",))
+    kit.plan({"item0": "converse_block", "serial": "converse"})
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        kit.wait_started("item0", process=process)
+        (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+        identity = _names(run_root)["item0"]
+        facts = chat(_tab(kit.ws, run_root, identity))
+    finally:
+        kit.release("item0")
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+    assert (facts["reasons"], facts["commands"][-1][3:6]) == ([], ["orchestrator", "message", run_root.name])
 
 
 def test_reason_of_a_fork_call_is_no_open_input(tmp_path, monkeypatch):

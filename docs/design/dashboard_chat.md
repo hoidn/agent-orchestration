@@ -11,8 +11,11 @@ continued conversation, which level 1 gives as a command; a live call still has 
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
 browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
 [`specs/security.md`](../../specs/security.md), tested with stand-ins and with the real tmux and
-`ttyd`, and awaits its attack review and its check in a browser (plan T6.6, T6.7); the open
-input, operator messages and the message box are designed, not built. The
+`ttyd`, and awaits its attack review and its check in a browser (plan T6.6, T6.7); open input
+(I1 to I6) and operator messages (O1 to O6) are built, stated in the specs and verified once
+against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
+gate G2, covered by stand-ins only and not yet confirmed live; the message box (B1 to B4, plan
+T4) is designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
@@ -20,10 +23,11 @@ where if the provider / agent is active we drop into chat/tui and are able to me
 today's code name the file and symbol they rest on. Statements about a provider CLI rest on its
 `--help`, read on this machine (`claude` 2.1.332, `codex-cli` 0.172.0, `agy` 1.5.20). Statements
 about Claude's stream input rest on two captured calls of that `claude`
-([Claude Stream Input, As Captured](#claude-stream-input-as-captured)). Statements about `ttyd`
+([Claude Stream Input, As Captured](#claude-stream-input-as-captured)), and about `agy`'s on two
+launches of that `agy` ([`agy` Stream Input, As Captured](#agy-stream-input-as-captured)). Statements about `ttyd`
 and tmux rest on their help and manual pages and on probes run on this machine with a stand-in
 command ([`ttyd` And tmux, As Probed](#ttyd-and-tmux-as-probed)). What none of these says is under
-[Not Established](#not-established), and no contract assumes it. `codex` and `agy` were not
+[Not Established](#not-established), and no contract assumes it. `codex` was not
 called. Until a tranche lands, the dashboard is read-only and a running call cannot
 be sent anything; a person follows it with `tail -f` on the path `report` prints. This page is
 not copy-safe guidance.
@@ -62,15 +66,16 @@ edit lands with the code.
   box. The terminal of level 3 opens an ended call's continued conversation.
 - **The terminal's password can be read by the machine's other accounts**, in the process list
   (X3). `--terminal` is for a machine only its owner uses.
-- **Messages reach one kind of call at first:** a plain call of `claude_unrestricted_workspace`
-  in a run started with `--chat`.
+- **Messages reach two built-ins:** a plain or two-turn call of `claude_unrestricted_workspace`
+  or of `agy` in a run started with `--chat` (a two-turn call in its task turn only).
 - **Agent turns cannot be messaged.** Their completion proof counts turns; lifting that is a
   change to Agent Sessions with its own design.
 - **Codex plain calls cannot be messaged.** `codex exec` reads its prompt once. The one candidate
   in its help, `codex queue`, speaks of resuming "the thread on the local daemon or selected
   --remote server", which points at app-server threads and not at `codex exec`: gate G3 will
   probably fail. What remains is `codex app-server`, an [owner decision](#owner-decisions).
-- **`agy` waits for a live check** (gate G2).
+- **`agy` messages: built after G2; covered by stand-ins only.** A message to it always runs as
+  a turn of its own after the running one, where Claude folds it into the running turn.
 
 ## What Is True Today
 
@@ -215,6 +220,26 @@ its first turn. Each stream line was stored with its arrival time.
   written), `started` and `completed`; the prompt line's `completed` follows the `result` line.
   No contract uses these lines.
 
+### `agy` Stream Input, As Captured
+
+Two launches of `agy` 1.5.20 were captured under gate G2 (plan ledger, "G2 run, passed"):
+`agy --dangerously-skip-permissions --model gemini-3.8-flash --effort low --input-format stream-json
+--output-format stream-json -p ""`, under the owner's Google login. Launch 1 wrote a second line 3
+seconds after the first `result` line; launch 2 wrote one while the first turn ran a 15-second tool.
+The reduced captures are `tests/fixtures/providers/agy_stream_input/`.
+
+- **Prompt.** With the input flags, print mode takes its prompt from the stream when `-p` is given
+  the empty string. With no input line the CLI prints `init` and exits 0 at end of input.
+- **Input line.** `{"event": "user", "message": {"content": "<text>"}}`, one JSON object per line.
+  It carries no id.
+- **Every line runs its own turn.** A line written while a turn runs is queued: the running turn
+  ends with its own `result` line, then the line runs as the next turn, with another `result`.
+  Each turn begins with a `step_update` whose step type is `user_input`.
+- **Exit.** The process stays alive after a `result` line while its input is open, and exits 0
+  within half a second of end of input.
+- **Usage.** A `result` line's `num_turns` and `usage` are cumulative over the launch, so the last
+  one covers the launch; the launch's `step_update` usages sum to it.
+
 ### Not Established
 
 - **Claude input: a second `result` line in one stream-input process.** No captured
@@ -230,8 +255,10 @@ its first turn. Each stream line was stored with its arrival time.
   and I6 hold either way. The input schema's
   optional `priority` (`now`, `next`, `later`), read from the binary's text, is not established
   and no contract uses it.
-- **`agy` input** (G2): how `--print`, which takes the prompt as its value, combines with stream
-  input; the line shape; exit at end of input.
+- **`agy` input beyond G2.** Whether `agy` starts turns on its own, and so prints a `result` with
+  no `user_input` step (I3 counts such a turn as acknowledging no line); G2 saw none. Whether a line still
+  queued at end of input runs before the process exits. Everything `run --chat` builds for `agy`
+  (I1 to I6, O1 to O6, two-turn task launches) is covered by stand-ins only.
 - **Codex** (G3): whether `codex queue` reaches a running `codex exec`.
 - **Interactive forks.** The fork design's probes fork without a terminal. That
   `claude --resume ID --fork-session` and `codex fork ID` also leave the source file unchanged is
@@ -256,9 +283,14 @@ its first turn. Each stream line was stored with its arrival time.
 
 **I1. `run` and `resume` take `--chat`.** In such an invocation, a plain provider call (effect
 class `provider`) is launched as an *open-input call* when its template is a built-in whose
-prompt already travels on standard input and whose CLI has a streaming input format. Today that
-is `claude_unrestricted_workspace`: its metered command plus `--input-format stream-json
---replay-user-messages`, with standard input kept open. Every other call, and every call of an
+prompt already travels on standard input, or as the trailing `-p ${PROMPT}` of `agy`, and whose
+CLI has a streaming input format. Today that is `claude_unrestricted_workspace`, by its metered
+command plus `--input-format stream-json --replay-user-messages`, and `agy`, by its metered command
+with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}`; standard input is
+kept open. The explicit `<name>_metered` and `<name>_plain` names and a workflow template
+registered under either name do not open their input. The task launch of a `:delivery :two-turn`
+call of either built-in opens its input by the same rules, from its fresh-session command with the
+same flags; its contract and correction launches do not. Every other call, and every call of an
 invocation without `--chat`, launches as today.
 
 - **M1 is a prerequisite.** Open input is one argument of M1's `ProviderRegistry.plain_call`,
@@ -267,13 +299,14 @@ invocation without `--chat`, launches as today.
 - Template data does not change, so the program digest, a step's input digest and an agent's pin
   do not change. `--chat` belongs to the invocation, like `--quiet`: a run started without it can
   be resumed with it, and the reverse. An experiment launcher never passes it.
-- Leaving out templates whose prompt is in argv (`claude`, `agy`) is a choice of scope, not a
-  limit of those CLIs.
+- Leaving out the Claude templates whose prompt is in argv (`claude`) is a choice of scope, not a
+  limit of that CLI.
 
 **I2. The prompt is the first input line.** The runtime writes the composed prompt as one user
-message with a `uuid` of its own, then keeps the pipe. `prompt.txt` holds the same bytes as
-today. The line is the captured input line: one JSON object, `type` `user`, the text as
-`message.content`, `parent_tool_use_id` null, and the `uuid`.
+message, then keeps the pipe. `prompt.txt` holds the same bytes as today. The line is the
+captured input line of the call's CLI. Claude: one JSON object, `type` `user`, the text as
+`message.content`, `parent_tool_use_id` null, and a `uuid` of its own. `agy`: one JSON object,
+`event` `user`, the text as `message.content`, and no id.
 
 **I3. The input closes at the end of a turn and never waits without limit.**
 
@@ -281,10 +314,17 @@ today. The line is the captured input line: one JSON object, `type` `user`, the 
    else the stream shows. The process does not end the call by itself: it stays alive while its
    input is open.
 2. *Messages were written.* It closes the input at a `result` event once every written line has
-   been acknowledged. A line is acknowledged when its `uuid` is in a `result`'s
-   `user_message_uuids`. A line written while a turn runs joins that turn, so one `result` can
-   acknowledge several lines. If a `result` has been seen and no stream event arrives for 30
-   seconds, it closes the input anyway; lines not acknowledged keep the outcome `offered`.
+   been acknowledged, after the last look for messages found nothing new. Claude: a line is
+   acknowledged when its `uuid` is in a `result`'s `user_message_uuids`; a line written while a
+   turn runs joins that turn, so one `result` can acknowledge several lines. `agy`: a line has no
+   id and runs a turn of its own, which begins with a `user_input` step; at each `result` the first
+   `k` lines written are acknowledged, `k` being the number of `user_input` steps seen in the
+   launch, so a turn the CLI started by itself acknowledges nothing new. For Claude, if a `result`
+   has been seen and no stream event arrives for 30 seconds, it closes the input anyway; lines not
+   acknowledged keep the outcome `offered`. For `agy` this quiet close does not apply while a
+   written line is unacknowledged: its own turn is still to end in a `result`, and a tool in it
+   may be silent for longer than 30 seconds (G2 saw 15). The unreadable-stream close (I5),
+   `:timeout-sec` and the process's own exit still bound such a call.
 3. *After the close.* The process exits by itself (in the captures, 0.3 seconds after the
    close, with status 0), and its exit code and `result.json` decide the outcome as today. A
    process may go on after the close: a recorded one-shot call ran two more turns of its own,
@@ -306,7 +346,9 @@ messages not yet written are `offer_failed`.
 **I6. The limits of a call are unchanged.** One `:timeout-sec`, when the author set one, bounds
 the whole call, operator turns included; a timeout or a signal ends the call's process tree; a
 spend cap is checked before the call. `usage.json` is read as today, from the last `result`
-line (`_claude`, `orchestrator/providers/usage.py`). A `result` line covers every model request
+line (`_claude`, `orchestrator/providers/usage.py`); for `agy` from the launch's `step_update`
+usages (`_agy`), which in both G2 captures sum to the last `result` line's usage, the one that
+covers the launch, and are recorded complete. A `result` line covers every model request
 of its turn, a message that joined the turn included, so a call whose stream has one `result`
 line reports its whole usage. A stream with more than one `result` line reports the last line's
 usage, complete, as the reader does for any Claude stream: in a recorded one-shot call with three
@@ -366,7 +408,7 @@ call's attempt directory has a subdirectory `messages/`, created by the runtime 
 | State | Meaning |
 | --- | --- |
 | `recorded` | the message file exists and has no outcome yet |
-| `offered` | the runtime wrote it to the call's input. Nothing is named seen or understood |
+| `offered` | the runtime wrote it to the call's input. Nothing is named seen or understood. For `agy`, `offered` means the line was written to the input; it runs as a turn of its own after the running one. On a path that ends the launch first (an unreadable stream, an error `result` that ends the launch, the call's timeout) an offered line may never have run. |
 | `offer_failed` | it was not written; `reason` is `input_closed`, `stream_unreadable`, `write_failed` or `call_ended`. A reader shows a message without an outcome as `offer_failed`, `call_ended`, when its attempt has a terminal record or its run is not live |
 
 The text is data. It is JSON-encoded into one input line and cannot add a line, a flag or an
@@ -374,7 +416,9 @@ argument. Limits: UTF-8, no NUL, at most 8,000 bytes; at most 100 messages per a
 
 **O4. The readable stream shows a message where it was offered.** The runtime appends
 `Operator (<by>): <text>` to `activity.txt` and, unless quiet, to the console, sanitized as
-assistant text is. Re-emitted user messages are not printed a second time.
+assistant text is. Re-emitted user messages are not printed a second time. For `agy` the entry
+falls where the line was written, which for a line written mid-turn is before the rest of that
+turn's text; the line's own reply follows that turn, as the next turn's text.
 
 **O5. The step's contract and the memo are unchanged.** The call must still write its typed
 result; a call that was told to stop and writes none fails as today. The memo gains no field and
@@ -386,6 +430,12 @@ attempt, like `usage.json`:
 - **Resume.** An attempt that stopped before its commit is discarded and run again, as for any
   provider call. The new attempt receives none of the old attempt's messages.
 - **Invalidate.** Unchanged: the step runs again without the messages.
+- **A later turn.** An `agy` message runs a further turn after the turn that wrote the typed
+  result, and that turn may rewrite the result bundle. The result is read after the process exits,
+  so the last write is the one validated and committed.
+- **A two-turn call's task launch** is judged by its last `result` (`is_error`). An operator's turn
+  that ends in an error therefore fails the task launch, and the attempt, even when the first turn
+  succeeded.
 
 **O6. `report` and the dashboard say that a step was steered.** For a provider-class row with
 message files, `report` prints `operator messages: 2 offered, 1 offer_failed (attempt 1)`, and
@@ -403,7 +453,10 @@ named live check passes.
 | Plain call, `claude_unrestricted_workspace`, run with `--chat` | follow and message commands | **yes** | fork command |
 | The same, run without `--chat` | follow command; reason `run_without_chat` | no | fork command |
 | Plain call, other Claude templates | follow command; reason `prompt_in_argv` | no | fork command |
-| Plain call, `agy` | follow command; reason `prompt_in_argv` | no (*gate G2*) | `agy --conversation`, which appends |
+| Plain call, `agy`, run with `--chat` | follow and message commands | **yes** | `agy --conversation`, which appends |
+| The same, run without `--chat` | follow command; reason `run_without_chat` | no | `agy --conversation`, which appends |
+| Plain call, `agy_metered` or `agy_plain` | follow command; reason `prompt_in_argv` | no | `agy --conversation`, which appends |
+| Two-turn call of `claude_unrestricted_workspace` or `agy`, run with `--chat` | in its task turn as a plain call; reason `input_closed` from its contract turn on | in its task turn | as the plain call |
 | Plain call, Codex templates | follow command; reason `cli_reads_prompt_once` | no (*gate G3*, expected to fail) | fork command |
 | Agent turn (Claude or Codex adapter) | follow command; reason `agent_turn` | no | fork command, after the fork probes (A4) |
 | Phased call (`:delivery :phased`) | `tmux ... attach -r` | no; reason `phased` | none; reason `no_session_id` |
@@ -859,7 +912,7 @@ tmux:
 | Option | Why not |
 | --- | --- |
 | (a) Stop at the level 1 command | The recommendation while a terminal meant a vendored script, a pseudo-terminal per session and a live connection in the dashboard. The command text stays on the tab |
-| (c) A terminal-backed launch mode for plain Claude and `agy` calls | Still the only option that gives a live call a TUI, and still a separate question with its own design. For an ordinary call the interactive mode lacks an end-of-turn signal (phased delivery has one only through its submit turn), usage (`no_transport`), a readable stream (it never reads pane text) and support per CLI (among the built-ins only `codex` declares it; submit keys and trust prompts differ by client and version). Claude's `--bg` and `claude attach` (help) may be a vendor route; help does not say how a background session reports completion or usage. Better decided once level 2 is in use and shows whether a message box is enough |
+| (c) A terminal-backed launch mode for plain Claude and `agy` calls | Still the only option that gives a live call a TUI, and still a separate question with its own design. For an ordinary call the interactive mode lacks an end-of-turn signal (phased delivery has one only through its submit turn), usage (`no_transport`), a readable stream (it never reads pane text) and support per CLI (among the built-ins only `codex` declares it; submit keys and trust prompts differ by client and version). Claude's `--bg` and `claude attach` (help) may be a vendor route; help does not say how a background session reports completion or usage. Better decided once level 2 is in use and shows whether a message box is enough. Designed since 2026-11-30, for two-turn calls under `--chat`, in [Interactive Provider Calls](provider_interactive_calls.md) |
 | A link to a live phased call's pane, read-only (the withdrawn X11) | The owner asked for the ended call only. Level 1's attach line (A3) already opens the pane in the operator's own terminal. It would need a second `ttyd` without `-W`, and it rests on a check that has not been run: that a client attached to a phased attempt leaves the attempt's shutdown proof intact ([Not Established](#not-established)) |
 | A dashboard route that starts one `ttyd` per click | It needs the write path's credential and `Origin` checks (S1 to S9, not built), makes the dashboard start a process per request, and gives every session a port and a credential of its own. What it would add, that another site's page cannot start a session, the path of X3 gives |
 | The operator's default tmux server | The sessions would sit among the operator's own, where other tools on the machine list panes and type into them. `-L orc-chat` is one flag, and one place to list and end them |
@@ -1016,7 +1069,7 @@ another `claude` version, is spend like any other check.
 | --- | --- | --- | --- |
 | G1a | Claude stream input, by a direct scripted call (below) | `claude-haiku-5-5`, effort `low`; 2 calls; USD 0.50 priced; the owner's Claude subscription login | Any open-input code (I1 to I6) |
 | G1b | The same through `orchestrator run --chat` and `orchestrator message`. **Run, passed** (2026-11-30): 3 calls, the third the one allowed for an infrastructure failure, USD 0.018 priced ([ledger](../plans/2026-11-29-dashboard-chat-plan.md#ledger)) | `claude-haiku-5-5`, effort `low`; 2 calls, one more on an infrastructure failure; USD 0.50 priced; the Claude subscription login | Calling I and O `Implemented` for Claude |
-| G2 | `agy` stream input: how print mode takes the first prompt, the line shape, exit at end of input | `gemini-3.8-flash`, effort `low`; 2 calls; 60,000 input tokens, since Gemini has no price row, and USD 0.25 if a priced model serves it; the owner's Google login of `agy`, key variables unset. The credential rule names the Claude and ChatGPT subscriptions only, so this needs the owner's word | Extending I1 to `agy` |
+| G2 | `agy` stream input: how print mode takes the first prompt, the line shape, exit at end of input. **Run, passed** (2026-11-30): 2 launches ([captured](#agy-stream-input-as-captured)) | `gemini-3.8-flash`, effort `low`; 2 calls; 60,000 input tokens, since Gemini has no price row, and USD 0.25 if a priced model serves it; the owner's Google login of `agy`, key variables unset. The credential rule names the Claude and ChatGPT subscriptions only, so this needs the owner's word | Extending I1 to `agy` |
 | G3 | Whether `codex queue` reaches a running `codex exec` | `gpt-6-luna`, effort `low`; 2 calls; USD 0.10 priced; the Codex CLI's ChatGPT login (`codex login status` first) | Any level 2 reach for Codex |
 
 The fork checks are not this page's: they are probes P1 and P2 of the fork design's plan
@@ -1171,8 +1224,9 @@ narrow selectors, the sampled suite and one end-to-end run through the public co
 4. **The web form and the write path (B1 to B4, S1 to S9).** After tranche 3 has shown
    `orchestrator message` working from a terminal. *Gate:* the B and S tests against a real
    server; the check by hand in a browser; an independent security review of the diff.
-5. **`agy` and Codex reach.** `agy` open input after *G2*; a Codex route only if *G3* shows one.
-   Each returns to this page for its contract lines first.
+5. **`agy` and Codex reach.** `agy` open input, and the task turn of two-turn calls, built after
+   *G2* with stand-ins (I1 to I3 above); a Codex route only if *G3* shows one, returning to this
+   page for its contract lines first.
 6. **The browser terminal (X1 to X10).** Needs tranche 1 only: it is independent of tranches 2 to
    5 and of the write path, and makes no provider call. `--terminal`, `ttyd` started and ended,
    the wrapper, the link. *Gate:* the X tests with the stand-in `ttyd` and tmux; the tests on the
