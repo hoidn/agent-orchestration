@@ -61,7 +61,7 @@ Source references name paths and symbols; see the
 | Executable site identity | `assign_sites` rows `(owner definition, label path)` in `orchestrator/contracts/closed_program/sites.py`; `@` start position and form path on AST nodes; `program_digest` strips `@` (`program.py`) | reuse as is; join needed |
 | Exact source bytes read | `SourceReadRecord.revision` in `orchestrator/workflow_lisp/reader.py` (sha256 over the raw bytes read) and `_source_file_digests_from_trace` in `orchestrator/workflow_lisp/build_artifacts.py` | reuse as is |
 | Free names of an expression | `free_expr_names` in `orchestrator/workflow_lisp/expression_traversal.py`, as W3 uses for `LetProcBinding.capture_names` | reuse as is |
-| Structured "every fact at this span" query | none: the REPL returns text (`repl_inspect.py`), the LSP has no hover and no span → type table ([language server](workflow_lisp_language_server.md)) | missing: this design |
+| Structured "every fact at this span" query | none: the REPL returns text (`repl_inspect.py`), and the language server's hover answers one name at a time as Markdown, from tooling-only type rows on each typed body ([language server](workflow_lisp_language_server.md#hover)) | missing: this design |
 
 The implementation (`orchestrator/workflow_lisp/source_sites.py`) also reads
 three private internals, so a rename there breaks it: the typed program's

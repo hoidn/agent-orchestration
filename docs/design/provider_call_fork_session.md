@@ -342,9 +342,13 @@ reviewed as such, not an exception granted by this design.
 
 ### D7. Metering and the spend cap
 
-Nothing changes in the usage reader or the price table. The inherited context is billed and
-reported as the provider reports it: cache reads when the prompt cache still holds the prefix,
-otherwise cache writes or input for the whole context, on every call. A `<name>_plain` binding
+Nothing changes in the price table. The inherited context is billed as the provider reports it:
+cache reads when the prompt cache still holds the prefix, otherwise cache writes or input for the
+whole context, on every call. As designed, the usage reader was unchanged too; since the defect
+backlog's change of 2026-11-30 a fork or an append records only its own usage, and where its stream
+gives none (a Codex fork, which has no baseline; a Claude fork that ran a subagent) the session's
+total as an upper bound, which the cap counts and `report` marks `≤`
+([launches with history](../../specs/providers.md#launches-with-history)). A `<name>_plain` binding
 records `unknown` (a built-in name records usage by default), so under `--max-cost-usd` the call
 is refused as unmetered (existing rule); agy's Gemini
 models have no price row, so a capped run refuses them as unpriced (existing rule).

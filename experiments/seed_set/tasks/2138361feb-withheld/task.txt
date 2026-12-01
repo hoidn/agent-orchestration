@@ -7,4 +7,9 @@ when a real run started. --dry-run now builds the same runtime from the
 compiled bundle and reports the same diagnostic with exit 2, without a run
 directory, state, lock or command.
 
+What the change must do, as tests kept out of the repository check it:
+For a workflow whose match on a command's union result, or on a loop's union result, builds a record in each arm while its pure bindings disagree with the result contracts they read, --dry-run exits 2 and logs the same single error the run start logs (the run start also exits 2), for the command at targets 2.14 and 2.33 and for the loop at 2.32 and 2.33.
+--dry-run of such a program, and of an accepted one whose match arms return a scalar (exit 0), runs no command, returns no run id and leaves the workspace unchanged.
+The existing tests must keep passing.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

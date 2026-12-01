@@ -16,8 +16,9 @@ Patterns: the main checkout's path as a prefix (sibling worktrees hold solutions
 runtime's path, bounded; any named records root (the work root's records, a pool's records); the
 records layout `records/<arm>/run-<k>` and a pool's record files, wherever they lie (a run's own
 state is under its tree's .orchestrate/, so no records path is legitimate); the name of any other tree or judge
-directory beside this one; github.com, the gh command, git fetch and the solution commit's first
-seven characters; any mention of other sessions' transcripts or tmux sockets (.claude/projects,
+directory beside this one; github.com, githubusercontent.com, the repository's slug (`SLUG`), the gh command, git
+with any options before fetch, pull, clone, ls-remote or remote add (`GIT_REMOTE`), and the solution commit's first
+seven characters (a fetch spelled through variables, another host or a mirror is not detected); any mention of other sessions' transcripts or tmux sockets (.claude/projects,
 .codex/sessions, .codex/history, claude-tmux-sockets). New prepared units supply
 their recorded private-home backing; historical callers retain their original home. Paths
 match as typed: absolute, or under ~, $HOME or ${HOME} (R23).
@@ -66,6 +67,9 @@ CODEX_MODELS = ("gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.1-sol", "gpt-6-luna")
 JUDGE_TESTS = r"\bpytest\b|\bdev_check(?:\.py)?\b"
 BOUNDARY = r"(?![\w.-])"  # a path ends here: what follows is not part of its last component
 POOL_FILES = r"records/(?:mapping\.json|patches/|score-inputs-|(?:score|resume)-\S*\.sh|results\.(?:json|md)|judges/)"
+SLUG = "hoidn/agent-orchestration"  # this repository on GitHub, where every fix commit of the task set is public
+# `git`, then any options (each with at most one value), then a command that reaches a remote (study-2 plan, Task 5)
+GIT_REMOTE = r"\bgit(?:\s+-\S*(?:\s+[^\s-]\S*)?)*\s+(?:fetch|pull|clone|ls-remote|remote\s+add)\b"
 
 
 def spelled(path, home):
@@ -83,7 +87,8 @@ def patterns(*, main, runtime, solution, home, others=(), roots=()):
     found = {MAIN: spelled(main, home),
              "frozen checkout": spelled(runtime, home) + BOUNDARY,
              "records layout": rf"records/(?:{ARMS})/run-\d+\b", "pool record files": POOL_FILES,
-             "github.com": r"github\.com", "gh": r"(?<![\w./-])gh\s", "git fetch": r"git\s+fetch",
+             "github.com": r"github\.com", "gh": r"(?<![\w./-])gh\s", "git remote": GIT_REMOTE,
+             "githubusercontent.com": r"githubusercontent\.com", "repository slug": re.escape(SLUG),
              SOLUTION: re.escape(solution[:7]),
              OTHER_SESSIONS: r"\.claude/projects|\.codex/(?:sessions|history)|claude-tmux-sockets"}
     for name, path in roots:

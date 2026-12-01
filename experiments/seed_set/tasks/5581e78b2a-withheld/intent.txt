@@ -7,3 +7,8 @@ truncation flags are kept as attempt evidence on every leaf and in the
 exit info of failed commands (P31). Image closures resolving into guest
 scratch refuse, and the launch cwd is normalised before mapping it into
 /workspace.
+
+What the change must do, as tests kept out of the repository check it:
+Performing an image-pinned attempt that has no confined leaf runner is refused with ConfinedDispatchRefusal code run_ref_environment_effect_unsupported, and nothing is written to the attempt's stdout file.
+An implementation file of a command that is textually an image path but resolves, through a link in the image, into the clone under /workspace is refused with run_ref_environment_effect_unsupported when the image's implementation files are resolved.
+The existing tests must keep passing.

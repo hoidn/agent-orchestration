@@ -126,8 +126,8 @@ EVERY_TRANCHE = ["calibration", "redraw", "smoke", layout.SEED_EVALUATION, layou
 
 
 def test_a_first_pool_holds_only_calibration_runs_beside_seed_runs_of_its_task(tmp_path):
-    s = fabricated_study(tmp_path, EVERY_TRANCHE)
-    assert tranches_pooled(s, "first") == ["calibration", "redraw", "smoke"]
+    s = fabricated_study(tmp_path, EVERY_TRANCHE + [layout.ARM_PROBE])
+    assert tranches_pooled(s, "first") == ["calibration", "smoke"]  # no probe run (study 2, ruling R6)
 
 
 def test_a_seed_pool_holds_only_seed_evaluation_runs(tmp_path):
@@ -808,19 +808,19 @@ def name_seed_criterion(s, value):
 
 
 def test_a_named_seed_judge_criterion_written_into_the_runtime_freezes_and_lets_a_start_pass(frozen):
-    assert rules.require_order(frozen, "smoke") is None
+    assert rules.require_order(frozen, layout.ARM_PROBE) is None
 
 
 def test_an_edit_to_the_seed_judge_criterion_after_the_freeze_refuses_the_next_start(frozen):
     dump(frozen.seed_criterion, GOOD | {"primary": ["edited"]})
     with pytest.raises(SystemExit, match=r"does not name the current sha256 of \['judge-seeds.json'\]"):
-        rules.require_order(frozen, "smoke")
+        rules.require_order(frozen, layout.ARM_PROBE)
 
 
 def test_a_named_seed_judge_criterion_that_is_missing_refuses_the_next_start(frozen):
     frozen.seed_criterion.unlink()
     with pytest.raises(SystemExit, match=r"does not name the current sha256 of \['judge-seeds.json'\]"):
-        rules.require_order(frozen, "smoke")
+        rules.require_order(frozen, layout.ARM_PROBE)
 
 
 @pytest.mark.parametrize("value", [None, "not a digest"])
@@ -840,7 +840,7 @@ def test_a_criterion_that_does_not_name_the_seed_judge_criterion_does_not_bind_i
     write_frozen_criterion(frozen, sha256=named)
     rules.record_freeze(frozen)
     dump(frozen.seed_criterion, GOOD | {"primary": ["edited"]})
-    assert rules.require_order(frozen, "smoke") is None
+    assert rules.require_order(frozen, layout.ARM_PROBE) is None
 
 
 @pytest.mark.parametrize("change", [c for c in BAD if c != {"judges": [gates.SONNET]}])  # no judge selected yet

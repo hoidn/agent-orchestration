@@ -7,7 +7,7 @@
     "-p",
     "no:cacheprovider",
     "--tb=short",
-    "tests/test_provider_attempt_allocation.py::test_provider_attempt_barrier_failure_prevents_allocator_commit"
+    "tests/test_provider_attempt_allocation.py::test_repair_refuses_allocator_bearing_backup_without_legacy_signal"
   ],
   "timeout_sec": 600,
   "withheld": true

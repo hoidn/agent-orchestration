@@ -2400,6 +2400,7 @@ def test_completion_preserves_exact_import_scope_spellings_and_namespaces(
     assert tuple(
         (item.label, item.kind, item.canonical_target)
         for item in completions
+        if item.kind in kind_rank  # prompts, types and locals have their own tests
     ) == expected_order
 
     callable_rows = {
@@ -3763,8 +3764,9 @@ def test_full_and_recovery_completion_ignore_post_init_registry_mutation(
         for item in full.items
         if item.kind == types.CompletionItemKind.Keyword
     } <= set(frozen_labels)
+    # The owner's ruling (2026-11-30): the unsaved buffer offers the last good compile's names.
     assert recovery.is_incomplete is True
-    assert tuple(item.label for item in recovery.items) == frozen_labels
+    assert tuple(item.label for item in recovery.items) == tuple(item.label for item in full.items)
     assert "zz-late-form" not in {
         item.label for item in (*full.items, *recovery.items)
     }
@@ -3996,11 +3998,17 @@ def test_server_navigation_never_serves_a_non_current_snapshot(
     ) == tuple(
         (
             item.label,
-            (
-                types.CompletionItemKind.Function
-                if item.kind in {"procedure", "workflow"}
-                else types.CompletionItemKind.Keyword
-            ),
+            {
+                "procedure": types.CompletionItemKind.Function,
+                "workflow": types.CompletionItemKind.Function,
+                "form": types.CompletionItemKind.Keyword,
+                "prompt": types.CompletionItemKind.Text,
+                "record": types.CompletionItemKind.Struct,
+                "union": types.CompletionItemKind.Enum,
+                "enum": types.CompletionItemKind.Enum,
+                "path": types.CompletionItemKind.Class,
+                "local": types.CompletionItemKind.Variable,
+            }[item.kind],
             item.detail,
         )
         for item in _completions(current_index, entry_path)

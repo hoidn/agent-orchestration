@@ -22,6 +22,7 @@ from orchestrator.lsp.server import WorkflowLispLanguageServer
 from orchestrator.workflow_lisp.build_manifest_io import _json_data
 from orchestrator.workflow_lisp.compiler import compile_stage3_entrypoint
 from orchestrator.workflow_lisp.expressions import NameExpr
+from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEXT
 from orchestrator.workflow_lisp.procedure_typecheck import _semantic_identity
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 from orchestrator.workflow_lisp.syntax import SyntaxIdentifier
@@ -74,6 +75,23 @@ def _types(*lines: str) -> str:
 
 def _typed(lines: tuple[str, ...], rest: str) -> str:
     return f"{_types(*lines)}\n\n{rest}"
+
+
+def _form(name: str) -> str:
+    """The hover a built-in form's head gets from its registry entry: name, syntax, summary, one line per keyword."""
+
+    text = FORM_TEXT[name]
+    parts = [f"**form** `{name}`", f"```lisp\n{text.syntax}\n```", text.summary]
+    keywords = {**text.keywords, **text.nested_keywords}
+    if keywords:
+        parts.append("\n".join(f"- `{keyword}` — {line}" for keyword, line in keywords.items()))
+    return "\n\n".join(parts)
+
+
+def _type(*names: str) -> str:
+    """The hover of a written type naming built-in types: one line per built-in name, from the type table."""
+
+    return "\n\n".join(f"**type** `{BUILTIN_TYPE_TEXT[name][0]}` — {BUILTIN_TYPE_TEXT[name][1]}" for name in names)
 
 
 LOCAL_ASK = _hover(
@@ -239,7 +257,7 @@ PROMPT_CASES = {
         ((34, 63, 34, 77), _typed(("prompts.review: Prompt",),
                                   "**prompt file** `prompts.review`\n\n```text\nasset_file: prompts/review.md\n```")),
     ),
-    "form-head": ((ENTRY, 22, 5), ((22, 5, 22, 9), _types("(let* …): lsp_prompt_tokens/lib::Note"))),
+    "form-head": ((ENTRY, 22, 5), ((22, 5, 22, 9), _typed(("(let* …): lsp_prompt_tokens/lib::Note",), _form("let*")))),
 }
 
 PLAN_STEPS = _typed(("Plan.steps: List[Note]",), _hover(
@@ -290,7 +308,7 @@ COVERAGE_CASES = {
     # a capture has no binding span, so no binding line; with H2 its type, and the local's call its type
     "let-proc-capture": ((GD_ENTRY, 41, 42), ((41, 42, 41, 43), _types("n: Int"))),
     "let-proc-call-head": ((GD_ENTRY, 42, 7), ((42, 7, 42, 10), _types("(add …): Int"))),
-    "builtin-type": ((GD_ENTRY, 11, 39), None),
+    "builtin-type": ((GD_ENTRY, 11, 39), ((11, 39, 11, 45), _type("String"))),
     # a definition's own name: a type, a module
     "defrecord-name": (
         (GD_ENTRY, 7, 13),
@@ -563,8 +581,8 @@ TYPE_CASES = {
         ((12, 18, 12, 22), _typed(("plan.steps: List[Note]", "plan: Plan"), _hover(
             "**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String")))),
     ),
-    "form-head": ((GD_ENTRY, 13, 19), ((13, 19, 13, 30), _types("(list/length …): Int"))),
-    "form-head-of-a-body": ((GD_ENTRY, 15, 9), ((15, 9, 15, 16), _types("(or-else …): String"))),
+    "form-head": ((GD_ENTRY, 13, 19), ((13, 19, 13, 30), _typed(("(list/length …): Int",), _form("list/length")))),
+    "form-head-of-a-body": ((GD_ENTRY, 15, 9), ((15, 9, 15, 16), _typed(("(or-else …): String",), _form("or-else")))),
     "let-binder": (
         (GD_ENTRY, 12, 12),
         ((12, 12, 12, 17), _typed(("notes: List[Note]",), _hover(
@@ -591,7 +609,6 @@ TYPE_CASES = {
         ((26, 21, 26, 37), _typed(("providers.review: Provider",), "**provider** `providers.review`\n\n```text\nclaude\n```")),
     ),
     "binder-with-no-use": ((GD_ENTRY, 13, 12), None),
-    "builtin-type-still-nothing": ((GD_ENTRY, 11, 39), None),
     # a loop-state record's name is generated: `state` gets no type, its field does
     "generated-type-not-shown": (
         (GD_ENTRY, 38, 25),

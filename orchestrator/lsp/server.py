@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Iterable, Mapping
 import logging
 from pathlib import Path
+from typing import Literal
 
 from lsprotocol import types
 from pygls.exceptions import JsonRpcContentModified, JsonRpcInvalidParams
@@ -32,6 +33,7 @@ from .navigation import (
     NavigationCompletion,
     NavigationIndex,
     build_navigation_index,
+    completion_context_rows,
     completion_for_document,
     definition_at_lsp_position,
     declaration_name,
@@ -73,6 +75,7 @@ _DOCUMENT_SYMBOL_KIND_BY_INTERNAL_KIND: dict[str, types.SymbolKind] = {
     "record": types.SymbolKind.Struct,
     "union": types.SymbolKind.Enum,
     "schema": types.SymbolKind.Interface,
+    "prompt": types.SymbolKind.String,
 }
 
 _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
@@ -82,6 +85,16 @@ _COMPLETION_ITEM_KIND_BY_INTERNAL_KIND: dict[
     "procedure": types.CompletionItemKind.Function,
     "workflow": types.CompletionItemKind.Function,
     "form": types.CompletionItemKind.Keyword,
+    "prompt": types.CompletionItemKind.Text,  # a prompt is a `String` document symbol (D1); Text is the nearest kind
+    "record": types.CompletionItemKind.Struct,
+    "union": types.CompletionItemKind.Enum,
+    "enum": types.CompletionItemKind.Enum,
+    "path": types.CompletionItemKind.Class,
+    "local": types.CompletionItemKind.Variable,
+    "field": types.CompletionItemKind.Field,
+    "member": types.CompletionItemKind.EnumMember,
+    "argument": types.CompletionItemKind.Property,
+    "option": types.CompletionItemKind.Keyword,
 }
 
 # Standard LSP types, so any theme colours them without editor configuration: a prompt is a
@@ -135,6 +148,10 @@ class WorkflowLispLanguageServer(LanguageServer):
         self._token_snapshots: dict[Path, object] = {}
         # One built index per open document, for its current snapshot only (`_current_navigation`).
         self._navigation_cache: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex]] = {}
+        # Each open document's last successful compile and, once built, its index: completion only answers from
+        # it while the document is unsaved, compiling or failing (owner's ruling, 2026-11-30). Dropped on close.
+        # index None: not built yet; False: its build failed
+        self._last_good: dict[Path, tuple[AcceptedCompileSnapshot, NavigationIndex | Literal[False] | None]] = {}
         self._build_in_memory = build_in_memory
         self._defer_compiles = _defer_compiles
         self._compile_task: asyncio.Task[None] | None = None
@@ -403,7 +420,7 @@ class WorkflowLispLanguageServer(LanguageServer):
         self,
         params: types.DefinitionParams,
     ) -> types.Location | None:
-        """Resolve only an exact compiler-authored direct call head."""
+        """The definition of the innermost link under the cursor, from the current compile; else nothing."""
 
         uri = params.text_document.uri
         navigation = self._current_navigation(uri)
@@ -607,7 +624,9 @@ class WorkflowLispLanguageServer(LanguageServer):
         self,
         params: types.CompletionParams,
     ) -> types.CompletionList:
-        """Return full, frozen recovery, or exact empty completion."""
+        """Names of the current compile; while the document is unsaved, compiling or failing, those of its last
+        good compile, or the form heads without one; nothing for a stale configuration or a closed document.
+        Rows that fit at the cursor come first."""
 
         uri = params.text_document.uri
         driver = self._require_driver()
@@ -620,42 +639,67 @@ class WorkflowLispLanguageServer(LanguageServer):
         if snapshot is None and not transitions:
             return _completion_list((), is_incomplete=False)
         source_path = _file_uri_path(uri)
-        if snapshot is not None:
-            compile_result = getattr(
-                snapshot.build_value,
-                "compile_result",
-                None,
-            )
-            try:
-                index = build_navigation_index(
-                    compile_result,
-                    frozen_form_completions=driver.frozen_form_completions,
-                )
-            except (TypeError, ValueError) as error:
-                self.log_internal_error(error)
-                return _completion_list((), is_incomplete=False)
-            return _completion_list(
-                completion_for_document(
-                    index,
-                    source_path=source_path,
-                ),
-                is_incomplete=False,
-            )
-
-        recovery_selection = classify_completion_recovery(
+        recovery_selection = None if snapshot is not None else classify_completion_recovery(
             driver.state,
             entry_path=source_path,
         )
+        # Read before the compile advances: the last good compile as of this request; nothing built for `empty`.
+        index = None if recovery_selection not in (None, "static-incomplete") else self._completion_index(source_path)
+        if snapshot is None:
+            self._advance_compiles()
+            if recovery_selection != "static-incomplete":
+                return _completion_list((), is_incomplete=False)
+        if index is None:
+            rows = () if snapshot is not None else driver.frozen_form_completions
+            return _completion_list(rows, is_incomplete=snapshot is None)
+        entry = next(entry for entry in driver.state.entries if entry.path == source_path)
+        context = completion_context_rows(
+            index, source_path=source_path, text=entry.editor_text or "",
+            line=params.position.line, character=params.position.character)
+        return _completion_list(
+            completion_for_document(index, source_path=source_path), context=context, is_incomplete=snapshot is None)
+
+    def _advance_compiles(self) -> None:
+        """Let pending compiles run: schedule the pump on the real transport, else drain now."""
+
         if self._defer_compiles:
             self._schedule_compile_pump()
         else:
-            self._emit_transition_effects(driver.drain())
-        if recovery_selection == "static-incomplete":
-            return _completion_list(
-                driver.frozen_form_completions,
-                is_incomplete=True,
-            )
-        return _completion_list((), is_incomplete=False)
+            self._emit_transition_effects(self._require_driver().drain())
+
+    def _completion_index(self, path: Path) -> NavigationIndex | None:
+        """The index of the document's last good compile, built once per snapshot and shared with the strict
+        requests while that snapshot is current. A failed build is remembered (`False`) and not retried."""
+
+        found = self._last_good.get(path)
+        if found is None:
+            return None
+        snapshot, index = found
+        cached = self._navigation_cache.get(path)
+        if index is None and cached is not None and cached[0] is snapshot:
+            index = cached[1]
+        if index is None:
+            try:
+                index = build_navigation_index(
+                    getattr(snapshot.build_value, "compile_result", None),
+                    frozen_form_completions=self._require_driver().frozen_form_completions,
+                )
+            except (TypeError, ValueError) as error:
+                self.log_internal_error(error)
+                index = False
+        self._last_good[path] = (snapshot, index)
+        return index or None
+
+    def _remember_last_good(self) -> None:
+        """Keep each open document's newest successful compile; forget documents no longer open."""
+
+        entries = self._require_driver().state.entries
+        kept = {path: found for path, found in self._last_good.items() if any(entry.path == path for entry in entries)}
+        for entry in entries:
+            snapshot = entry.navigation_snapshot
+            if snapshot is not None and kept.get(entry.path, (None, None))[0] is not snapshot:
+                kept[entry.path] = (snapshot, None)
+        self._last_good = kept
 
     def log_internal_error(self, error: Exception) -> None:
         """Report an internal failure without creating a language diagnostic."""
@@ -740,15 +784,16 @@ class WorkflowLispLanguageServer(LanguageServer):
         self._navigation_cache = {  # drop closed documents and replaced snapshots
             path: cached for path, cached in self._navigation_cache.items() if current.get(path) is cached[0]}
         if snapshot is None:
-            if self._defer_compiles:
-                self._schedule_compile_pump()
-            else:
-                self._emit_transition_effects(driver.drain())
+            self._advance_compiles()
             return None
         path = _file_uri_path(document_uri)
         cached = self._navigation_cache.get(path)
         if cached is not None and cached[0] is snapshot:
             return cached
+        remembered = self._last_good.get(path)  # completion built this very snapshot's index already
+        if remembered is not None and remembered[0] is snapshot and remembered[1]:
+            self._navigation_cache[path] = remembered
+            return remembered
         compile_result = getattr(snapshot.build_value, "compile_result", None)
         try:
             index = build_navigation_index(
@@ -811,6 +856,7 @@ class WorkflowLispLanguageServer(LanguageServer):
                     self.text_document_publish_diagnostics(publication)
         self._reconcile_progress()
         self.refresh_semantic_tokens_if_newly_current()
+        self._remember_last_good()
         if not any(
             transition.effects.restart_notice_required
             for transition in retained_transitions
@@ -1085,7 +1131,7 @@ def create_server(
     ) -> tuple[types.DocumentSymbol, ...] | None:
         return server.document_symbols(params)
 
-    @server.feature(types.TEXT_DOCUMENT_COMPLETION)
+    @server.feature(types.TEXT_DOCUMENT_COMPLETION, types.CompletionOptions(trigger_characters=[".", ":", "("]))
     def completion(params: types.CompletionParams) -> types.CompletionList:
         return server.completion(params)
 
@@ -1114,7 +1160,10 @@ def _completion_list(
     rows: Iterable[NavigationCompletion],
     *,
     is_incomplete: bool,
+    context: tuple[NavigationCompletion, ...] = (),
 ) -> types.CompletionList:
+    """The context rows first, their sort text led by a space, then the document's rows."""
+
     return types.CompletionList(
         is_incomplete=is_incomplete,
         items=tuple(
@@ -1122,9 +1171,10 @@ def _completion_list(
                 label=item.label,
                 kind=_COMPLETION_ITEM_KIND_BY_INTERNAL_KIND[item.kind],
                 detail=item.detail,
-                sort_text=item.label,
+                sort_text=f"{lead}{item.label}",
             )
-            for item in rows
+            for lead, group in ((" ", context), ("", rows))
+            for item in group
         ),
     )
 

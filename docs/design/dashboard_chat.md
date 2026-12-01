@@ -11,10 +11,10 @@ continued conversation, which level 1 gives as a command; a live call still has 
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
 browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
 [`specs/security.md`](../../specs/security.md), tested with stand-ins and with the real tmux and
-`ttyd`, and awaits its attack review and its check in a browser (plan T6.6, T6.7); open input
+`ttyd`, attack-reviewed (plan T6.6) and in the owner's use; the plan's twelve-step check in a browser (T6.7) is not recorded as done; open input
 (I1 to I6) and operator messages (O1 to O6) are built, stated in the specs and verified once
 against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
-gate G2, covered by stand-ins only and not yet confirmed live; the message box (B1 to B4, plan
+gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call under `--chat` are covered by stand-ins only; the message box (B1 to B4, plan
 T4) is designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
@@ -74,7 +74,7 @@ edit lands with the code.
   in its help, `codex queue`, speaks of resuming "the thread on the local daemon or selected
   --remote server", which points at app-server threads and not at `codex exec`: gate G3 will
   probably fail. What remains is `codex app-server`, an [owner decision](#owner-decisions).
-- **`agy` messages: built after G2; covered by stand-ins only.** A message to it always runs as
+- **`agy` messages: built after G2; confirmed live once, on a two-turn call.** A message to it always runs as
   a turn of its own after the running one, where Claude folds it into the running turn.
 
 ## What Is True Today
@@ -144,7 +144,7 @@ edit lands with the code.
   `report`, tmux, provider CLIs, shell commands, or child processes".
 - A run's command set holds `report` and `resume` (`CommandSet`); a step's Chat commands are
   built by `chat_state`, as inert text (both in `orchestrator/dashboard/commands.py`).
-- The run page has five tabs (`TABS`, `orchestrator/dashboard/run_page.py`); the fifth, Chat, is
+- The run page has six tabs (`TABS`, `orchestrator/dashboard/run_page.py`); the fifth, Chat, is
   level 1 of this design: one reason and the commands to copy, and it sends nothing. The page reloads a live
   run's page every 5 seconds (`page`, `orchestrator/dashboard/file_pages.py`), which would
   discard text being typed.
@@ -257,8 +257,11 @@ The reduced captures are `tests/fixtures/providers/agy_stream_input/`.
   and no contract uses it.
 - **`agy` input beyond G2.** Whether `agy` starts turns on its own, and so prints a `result` with
   no `user_input` step (I3 counts such a turn as acknowledging no line); G2 saw none. Whether a line still
-  queued at end of input runs before the process exits. Everything `run --chat` builds for `agy`
-  (I1 to I6, O1 to O6, two-turn task launches) is covered by stand-ins only.
+  queued at end of input runs before the process exits. Of what `run --chat` builds for `agy`, a
+  two-turn call messaged in its task turn was run once against the real CLI (the message offered, its
+  own turn, the input closed after it, the contract launch resuming the same conversation, complete
+  usage); a plain `agy` call, an operator turn that ends in an error and a two-turn Claude call are
+  covered by stand-ins only.
 - **Codex** (G3): whether `codex queue` reaches a running `codex exec`.
 - **Interactive forks.** The fork design's probes fork without a terminal. That
   `claude --resume ID --fork-session` and `codex fork ID` also leave the source file unchanged is

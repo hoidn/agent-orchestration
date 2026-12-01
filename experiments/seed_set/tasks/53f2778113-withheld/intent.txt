@@ -7,3 +7,13 @@ directories and bound tmpfs entries; record full modes in pure manifests so
 freeze_tree baselines validate; recount special files during repair. Tests
 cover a SIGKILLed checkpoint, a deep tree, setgid baselines and a foreign
 device entry.
+
+What the change must do, as tests kept out of the repository check it:
+A guest tree 600 directories deep makes the checkpoint refuse with run_ref_environment_escape_rejected, and the clone's preflight then still repairs it to a committed header.
+Preflight of an intact clone that holds a setgid directory (mode 2750) and a setuid file validates against its freeze_tree baseline and reports committed.
+A guest file whose name has the copier's temporary shape (.rr- followed by 16 hex digits and .tmp) makes the checkpoint refuse with run_ref_environment_escape_rejected.
+A guest symlink whose target is not valid UTF-8 makes the checkpoint refuse, and the clone's preflight then still repairs it to committed.
+After a checkpoint process is killed with SIGKILL while copying a file, preflight removes every copier temporary from the clone and reports committed, with a manifest digest equal to the clone's freeze_tree digest.
+After a checkpoint fails mid-copy and leaves an intent header, preflight's repair counts the special files in the clone again: a FIFO added to the clone counts as one skipped special file.
+When the rename of a copied temporary onto its final name fails, the checkpoint raises and leaves no copier temporary, and no other entry, in the clone.
+The existing tests must keep passing.

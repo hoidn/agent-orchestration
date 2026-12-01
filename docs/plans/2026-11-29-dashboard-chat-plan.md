@@ -1,9 +1,10 @@
 # A Chat Tab On The Run Page: Implementation Plan
 
-**Status: Plan in execution.** T1 (level 1), T2 (open input) and T6 (the browser terminal) are
-on `main`; T3 (operator messages) is built and reviewed on `chat/t3`, its review's rulings
-applied, and waits for its merge and then G1b; T4 is not started; T5's `agy` reach (and the task turn of
-two-turn calls) is built on `chat/agy`, stand-ins only; its review's fixes are on `chat/agy-2`. The owner asked for the tab on 2026-11-29 and decided
+**Status: Plan in execution.** T1 (level 1), T2 (open input), T3 (operator messages), T5's `agy`
+reach with the task turn of two-turn calls, and T6 (the browser terminal) are on `main`; gates G1a,
+G1b and G2 are run, and `agy` under two-turn was confirmed live once. Not started: T4 (the message
+box on the tab). Not done: T6.7, the owner's twelve-step check of the terminal in a browser, as a
+recorded check. The owner asked for the tab on 2026-11-29 and decided
 level 3 on 2026-11-30; the [ledger](#ledger) holds both and the coordinator's rulings. It plans
 the three levels of the [design](../design/dashboard_chat.md) and the open-input launch mode
 level 2 needs. Level 3, a link to a terminal in the browser for an ended call's conversation, is
@@ -397,12 +398,12 @@ finding; T6.7 passed and recorded; the whole suite before the merge.
 ## Order And Dependencies
 
 ```text
-T1: done, on main (four tasks; no M1)
-T2: in implementation; M1 has landed, so T2.1 to T2.7 run in the table's order
-T3: built and reviewed on chat/t3 (T3.1 to T3.6, review rulings R1 to R7); merge, then G1b (approved)
-T4: after T3 is merged; merges after G1b or the owner's own use
-T5: `agy` built on chat/agy (T5.1 to T5.6); Codex after G3 is approved and passed, and a design revision
-T6: buildable now; needs T1 only and stands apart from T2 to T5
+T1: done, on main
+T2: done, on main
+T3: done, on main; G1b run and passed
+T4: not started; needs T3 (on main)
+T5: `agy` done, on main (G2 run; one live confirmation); Codex after G3 is approved and passed, and a design revision
+T6: done, on main (T6.1 to T6.6); T6.7, the owner's check in a browser, not recorded
     T6.1 → T6.2 → T6.3, with T6.4 beside T6.2 and T6.3 → T6.5 → T6.6 → T6.7 (the owner)
 ```
 
