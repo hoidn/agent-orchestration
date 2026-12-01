@@ -262,9 +262,11 @@ python -m orchestrator resume <run_id>
 ```
 
 A read-only language server over the same compiler gives editors diagnostics,
-go-to-definition, hover, symbols and highlighting (names from the server, the
-rest from a Vim syntax file generated from the compiler): install the `[lsp]`
-extra and run `python -m orchestrator.lsp`
+go-to-definition, find-references, hover, an outline, completion and
+highlighting (names from the server, the rest from a Vim syntax file generated
+from the compiler): install the `[lsp]` extra and run
+`python -m orchestrator.lsp`; for Neovim, put the checkout's `editors/nvim` on
+the `runtimepath` and it starts the server for each `.orc` file
 ([setup](docs/workflow_lisp_language_server_setup.md)).
 
 Inspect a run:
@@ -276,6 +278,7 @@ Inspect a run:
 | Readable report | `python -m orchestrator report --run-id <run_id> --format md` |
 | What is a running call doing now? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
+| Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
 
 If agent behavior looks wrong, read the composed prompt before changing
