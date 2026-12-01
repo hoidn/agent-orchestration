@@ -122,7 +122,7 @@ The informal YAML-only trial runner was retired in Stage 6 Task 7. For changes
 to retained demo workspace staging, run the provisioning coverage:
 
 ```bash
-pytest tests/test_demo_provisioning.py tests/test_demo_nanobragg_provisioning.py -q
+pytest tests/test_demo_provisioning.py -q
 ```
 
 ## Conventions
