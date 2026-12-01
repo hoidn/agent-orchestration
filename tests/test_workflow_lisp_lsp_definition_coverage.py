@@ -131,6 +131,10 @@ COVERAGE_CASES = {
     # a generic union's variant field, then the field of the record it holds (`Box[Pair]`)
     "field-of-a-generic-variant": ((GD_FIELDS, 39, 24), (GD_FIELDS, 35, 34)),
     "field-of-the-record-in-a-generic-variant": ((GD_FIELDS, 39, 30), (GD_FIELDS, 34, 18)),
+    # a type written in a `loop-state` seed field goes to its definition; a built-in one answers nothing
+    "authored-type-of-a-loop-state-field": ((GD_FIELDS, 44, 49), (GD_FIELDS, 34, 2)),
+    "builtin-type-of-a-loop-state-field": ((GD_FIELDS, 44, 93), None),
+    "loop-state-field-of-an-authored-type-after-a-dot": ((GD_FIELDS, 44, 118), (GD_FIELDS, 44, 42)),
     # a variant known only from a `:where` constraint has no `defunion`: its field answers nothing
     "field-of-a-constraint-variant": ((GD_GENERIC, 16, 22), None),
     "root-of-a-constraint-variant-field": ((GD_GENERIC, 16, 20), (GD_GENERIC, 16, 17)),

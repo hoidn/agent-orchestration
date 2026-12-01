@@ -39,4 +39,9 @@
     (match box
       ((FULL full) full.value.left)
       ((EMPTY e) e.why)))
+
+  ;; a `loop-state` field of an authored type
+  (defproc pair-loop ((limit Int)) -> String
+    (loop/recur :max 2 :state (loop-state (pair Pair (record Pair :left "a" :right "b")) (n Int 0)) :on-exhausted s.pair.left
+      (fn (s) (if (> s.n limit) (done s.pair.right) (continue (loop-state :like s :n (+ s.n 1)))))))
 )

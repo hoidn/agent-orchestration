@@ -849,7 +849,8 @@ def _builtin_hovers(
     first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
     name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
     called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
-    token that is a definition's own name or a link's reference keeps that answer. The file header and the
+    token where a definition's own name or a link's reference starts (the root of `state.notes`) keeps that
+    answer. The file header and the
     directives answer from the reader's `header_tokens` (`_header_rows`). An identifier written as a built-in
     keyword's value (`relpath` after `:kind`) shows that keyword's text, unless a type line is kept for it
     (`typed`: an author's name, such as a parameter after `:max`).
@@ -866,8 +867,8 @@ def _builtin_hovers(
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_header_rows(source.syntax_module))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
-    taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
-    return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
+    taken = {_start_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
+    return tuple((span, text) for span, text in rows.items() if _start_key(span) not in taken)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2252,7 +2253,8 @@ def _prompt_types(catalog: object) -> Iterator[tuple[str, SourceSpan, frozenset[
 
 
 def _owner_types(owner: object) -> Iterator[tuple[str, SourceSpan, frozenset[str]]]:
-    """The types of a procedure's or workflow's parameters and result, and those written in its body."""
+    """The types of a procedure's or workflow's parameters and result, and those written in its body (a
+    `loop-state` seed's field types included, each at its field's `(name Type value)` span)."""
 
     definition = owner.definition
     params = frozenset(param.name for param in getattr(definition, "type_params", ()))
@@ -2266,6 +2268,8 @@ def _owner_types(owner: object) -> Iterator[tuple[str, SourceSpan, frozenset[str
             yield node.type_name, node.span, params
         if isinstance(getattr(node, "return_spec", None), ReturnSpec):
             yield node.return_spec.type_name, node.return_spec.span, params
+        if type(node) is LoopStateSeedExpr:
+            yield from ((item.type_name, item.span, params) for item in node.fields)
 
 
 def _type_identifier(syntax: Mapping[SourceSpan, object], span: SourceSpan, type_name: str) -> SyntaxIdentifier | None:

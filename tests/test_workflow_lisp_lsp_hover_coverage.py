@@ -1,7 +1,7 @@
 """Hover where none showed before, through a real stdio server (plan 2026-11-30, fifth round).
 
 Positions are 0-based LSP (line, UTF-16 character). An expected answer is the hover range and the first line of
-the Markdown (its heading), or `None` for a `null` answer; the registry prose below the heading is not asserted.
+the Markdown (its heading, before any ` — `), or `None` for a `null` answer; the registry prose below the heading is not asserted.
 """
 
 from __future__ import annotations
@@ -34,9 +34,16 @@ KEYWORD_VALUE_CASES = {
 }
 
 
+# a type written in a `loop-state` seed field: an authored type shows its definition, a built-in one its text
+SEED_TYPE_CASES = {
+    "authored-type": ((GD_FIELDS, 44, 49), ((44, 48, 44, 52), "**record** `Pair` · `lsp_gd/fields.orc:35`")),
+    "builtin-type": ((GD_FIELDS, 44, 93), ((44, 92, 44, 95), "**type** `Int`")),
+}
+
+
 def _heading(result: dict[str, object] | None) -> tuple[tuple[int, int, int, int], str] | None:
     answer = _answer(result)
-    return None if answer is None else (answer[0], answer[1].split("\n", 1)[0])
+    return None if answer is None else (answer[0], answer[1].split("\n", 1)[0].split(" — ", 1)[0])
 
 
 @pytest.fixture(scope="module")
@@ -57,4 +64,10 @@ def test_hover_on_the_file_header_and_directives(coverage_server: _HoverWorkspac
 @pytest.mark.parametrize("case", KEYWORD_VALUE_CASES)
 def test_hover_on_a_symbol_written_as_a_keyword_value(coverage_server: _HoverWorkspace, case: str) -> None:
     cursor, expected = KEYWORD_VALUE_CASES[case]
+    assert _heading(coverage_server.hover(*cursor)) == expected
+
+
+@pytest.mark.parametrize("case", SEED_TYPE_CASES)
+def test_hover_on_a_type_written_in_a_loop_state_seed(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = SEED_TYPE_CASES[case]
     assert _heading(coverage_server.hover(*cursor)) == expected
