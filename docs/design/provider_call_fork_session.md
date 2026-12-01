@@ -340,6 +340,10 @@ notifications and resume clean-up notices, uncommitted work of another session).
 amendment to the Agent Sessions decision "There is no mailbox, fleet, cross-run import, ...",
 reviewed as such, not an exception granted by this design.
 
+That amendment is written and reviewed, and not built: [Agents from an existing session](agent_session_fork.md)
+(2026-11-30) with its [plan](../plans/2026-11-30-agent-session-fork-plan.md). Until it is built,
+`:fork-session` on `agent` or on an agent turn is refused.
+
 ### D7. Metering and the spend cap
 
 Nothing changes in the price table. The inherited context is billed as the provider reports it:
