@@ -18,8 +18,9 @@ from tests.workflow_lisp_d22_differential_cases import CASES, observe
 
 MAIN = json.loads((Path(__file__).parent / "fixtures" / "workflow_lisp" / "d22_differential_main.json").read_text())
 D22 = ["crash", "AttributeError", "workflow_lisp/typecheck_structural_values.py:typecheck_structural_value_expr"]
-# 2026-12-01, a captured effect's result read once when its local is passed: WCC normalizes an operand by the
-# closed rules, so the command that ends the inner loop runs inside that loop's iteration, not before the loop.
+# 2026-12-01, a loop written as a map body runs its body's effects inside the loop (`specs/versioning.md`): `main`
+# ran the command that ends the inner loop before that loop, so also at zero rounds and before a spurious
+# `:on-exhausted` (rows loop-body-effect-outside-loop*). These two run one round, so their log is unchanged.
 MOVED = dict.fromkeys(("extra-binder-map-effect-body-inner-loop", "extra-fn-map-effect-body-inner-loop"),
                       ["builds", "sha256:b081f5a12aa277a0fd8cf00beb864312dcd69d40160e9e0d66da607239c4984e"])
 

@@ -82,7 +82,9 @@ let-proc-provider-parameter-capture-second-capture, -map-body, -map-body-forward
 The fix of row let-proc-effect-capture-passed (2026-12-01) added its neighbours let-proc-effect-capture-passed-*,
 let-proc-effect-local-called-twice and the four rows of a captured provider or role result passed to a mapping
 procedure, fixed with it, and its differential found the open rows let-proc-effect-capture-if-called(-twice) and
-let-proc-role-result-capture-passed-loop-in-procedure; it fixed D7 and D7-hoisted too.
+let-proc-role-result-capture-passed-loop-in-procedure; it fixed D7 and D7-hoisted too. Its review found the
+loop rows it fixed as well: loop-body-effect-outside-loop* (a loop as an operand or a map body ran its body's
+command outside the loop) and loop-head-order-operand(-fn) (a loop in an operand ran `:max` before `:state`).
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -278,6 +280,12 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "D6": ("crash", "CheckedFormError", "contracts/closed_program/check.py:_Checker._field_type"),
     "D7": ("crash", "KeyError", "workflow_lisp/wcc/elaborate.py:_infer_expr_type"),
     "D7-hoisted": ("crash", "KeyError", "workflow_lisp/wcc/elaborate.py:_infer_expr_type"),
+    "loop-body-effect-outside-loop": ("value", 4, "i", "ex"),
+    "loop-body-effect-outside-loop-on-exhausted": ("value", 2, "i", "ex"),
+    "loop-body-effect-outside-loop-map-body": ("value", 1, "i", "ex"),
+    "loop-body-effect-outside-loop-map-body-on-exhausted": ("value", 1, "i", "ex"),
+    "loop-head-order-operand": ("value", 2, "A", "Bm", "Bs"),
+    "loop-head-order-operand-fn": ("value", 2, "A", "Bm", "Bs"),
     "D8": ("crash", "KeyError", "workflow_lisp/wcc/elaborate.py:_infer_expr_type"),
     "D9-fn": ("traceback", "RuntimeError", "workflow_lisp/loop_state.py:_typecheck_loop_state_seed"),
     "D9-map": ("traceback", "RuntimeError", "workflow_lisp/loop_state.py:_typecheck_loop_state_seed"),
@@ -372,8 +380,9 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "e", "w"),
     "let-proc-effect-capture-if-called": ("exit", 2),
-    # Entered with the effect-capture fix, which moved both from the signature they have on `main`: the first from
-    # a crash (TypeError, wcc/elaborate.py:_elaborate_expr_to_value) to the run's stop, the second from that crash.
+    # Entered with the effect-capture fix, which moved both from their signature on `main`, ("crash", "TypeError",
+    # "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value") for each. Frozen here at the branch's: a frozen
+    # crash keeps its class (`_same_defect`), so `main`'s could not be amended to these.
     "let-proc-effect-capture-if-called-twice": ("exit", 2),
     "let-proc-role-result-capture-passed-loop-in-procedure": ("crash", "KeyError", "workflow_lisp/wcc/elaborate.py:_infer_expr_type"),
     "let-proc-effect-capture-passed-twice": ("value", 6, "e", "e", "w", "e", "w"),
@@ -487,6 +496,12 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "D7": ("value", 2, "step", "step", "check"),
     "D7-bound": ("value", 2, "step", "step", "check"),
     "D7-hoisted": ("value", 2, "step", "step", "check"),
+    "loop-body-effect-outside-loop": ("value", 4, "ex"),
+    "loop-body-effect-outside-loop-on-exhausted": ("value", 2, "i"),
+    "loop-body-effect-outside-loop-map-body": ("value", 1, "ex"),
+    "loop-body-effect-outside-loop-map-body-on-exhausted": ("value", 1, "i"),
+    "loop-head-order-operand": ("value", 2, "A", "Bs", "Bm"),
+    "loop-head-order-operand-fn": ("value", 2, "A", "Bs", "Bm"),
     "D8": ("value", 1),
     "D9-fn": ("value", 5),
     "D9-map": ("value", 2, "m", "m"),
@@ -780,6 +795,11 @@ D7_LOOP = ("(loop/recur :max 2 :state tmp :on-exhausted s (fn (s) (if (check s) 
            "(continue (loop/recur :max 1 :state (+ s tmp) :on-exhausted u (fn (u) (done (step u))))))))")
 D7_RUNS = ("step", "step", "check")
 # The state starts at 5 and `:on-exhausted` is 0: a fix that exhausts the loop instead of finishing it shows.
+# A loop whose body ends in a command, MAX its bound: in the `done` value of a loop in an operand, or as a map body.
+INNER_LOOP = (f"(+ 1 (loop/recur ((t 0)) :max 2 :on-exhausted 0 (done (loop/recur ((u t)) :max MAX "
+              f":on-exhausted {E('ex', 3, 'Int')} (done {E('i', 1, 'Int')})))))")
+MAP_LOOP = (f"(list/length (list/map-effect ((x (list 1))) :max 1 (loop/recur ((u x)) :max MAX "
+            f":on-exhausted {E('ex', 3, 'Int')} (done {E('i', 1, 'Int')}))))")
 D9_STATE = "(loop/recur ((s (loop-state (i Int 5)))) :max 1 :on-exhausted 0 (done s.i))"
 D9_FN = "(loop/recur :max 1 :state (loop-state (i Int 5)) :on-exhausted 0 (fn (s) (done s.i)))"
 D9_MAP = f"(list/length (list/map-effect ((x (list 1 2))) :max 2 {E('m', 1, 'Int')}))"
@@ -1056,6 +1076,20 @@ ROWS: dict[str, Row] = {
                     f"() -> Int (let* ((tmp (step 3)) (r (let* ((tmp (step 1))) {D7_LOOP}))) (+ tmp r))", STEP, CHK),
     "D7-hoisted": row(value(2, *D7_RUNS),
                       f"() -> Int (let* ((tmp0 (step 3)) (tmp (step 1))) (+ tmp0 {D7_LOOP}))", STEP, CHK),
+    # Found by the review of the effect-capture fix (2026-12-01), fixed by it (WCC normalizes an operand by the
+    # closed rules): a loop written as an operand's or a map body's value ran its body's command outside the loop,
+    # also at zero rounds and before a spurious `:on-exhausted` (specification 16.3: once per loop round).
+    "loop-body-effect-outside-loop": row(value(4, "ex"), "() -> Int " + replace_exact(INNER_LOOP, "MAX", "(- 1 1)")),
+    "loop-body-effect-outside-loop-on-exhausted": row(value(2, "i"), "() -> Int " + replace_exact(INNER_LOOP, "MAX", "1")),
+    "loop-body-effect-outside-loop-map-body": row(value(1, "ex"), "() -> Int " + replace_exact(MAP_LOOP, "MAX", "(- 1 1)")),
+    "loop-body-effect-outside-loop-map-body-on-exhausted": row(value(1, "i"),
+        "() -> Int " + replace_exact(MAP_LOOP, "MAX", "1")),
+    # Found by the same review, fixed by it: a loop in an operand evaluates the binder form's `:state` before its
+    # `:max`, and the `fn` form's operands in their written order (`main`: `:max` first in both).
+    "loop-head-order-operand": row(value(2, "A", "Bs", "Bm"), f"() -> Int (+ {E('A', 1, 'Int')} (loop/recur "
+        f"((s {E('Bs', 0, 'Int')})) :max {E('Bm', 2, 'Int')} :on-exhausted 0 (done (+ s 1))))"),
+    "loop-head-order-operand-fn": row(value(2, "A", "Bs", "Bm"), f"() -> Int (+ {E('A', 1, 'Int')} (loop/recur "
+        f":state {E('Bs', 0, 'Int')} :max {E('Bm', 2, 'Int')} :on-exhausted 0 (fn (s) (done (+ s 1)))))"),
     # Task 0b of the staged-authoring plan fixed D8 (its D1) and E7 (its D3); E8 (its D5) is refused by name.
     "D8": row(value(1), "((u U)) -> Int (loop/recur ((s 0)) :max 2 :on-exhausted 0 (if (= (list/length "
               "(list/map ((v (list u u))) (match v ((A a) a.n) ((B b) 0)))) 2) (done 1) (continue (+ s 1))))",
