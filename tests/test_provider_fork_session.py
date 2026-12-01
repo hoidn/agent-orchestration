@@ -153,6 +153,7 @@ def workspace(root: Path, source: str, template: str) -> Path:
 def _env(root: Path, standin: dict) -> dict:
     return {**os.environ, "PATH": closed_path(root / "bin"), "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1",
             "STANDIN_LOG": str(root / "requests.jsonl"), "STANDIN_STORE": str(root / "store"),
+            "AGY_KIT": str(root / "kit"),
             **{f"STANDIN_{key.upper()}": value for key, value in standin.items()}}
 
 
@@ -340,7 +341,7 @@ def test_prepared_argv_holds_the_fork_fragment(tmp_path, name):
 
 
 @pytest.mark.parametrize(("name", "command", "named"), [
-    ("agy", None, "agy"), ("gemini", None, "gemini"),
+    ("gemini", None, "gemini"),
     ("codex_ro", ["codex", "exec", "-s", "read-only", "--json"], "-s"),
     ("codex_box", ["codex", "exec", "-c", 'sandbox_mode="read-only"', "--json"], "sandbox_mode"),
     ("codex_resume", ["codex", "exec", "resume", "--json"], "resume"),
@@ -351,7 +352,7 @@ def test_prepared_argv_holds_the_fork_fragment(tmp_path, name):
     ("claude_resume_inline", ["claude", "-p", f"--resume={CODEX_ID}"], "--resume"),
 ])
 def test_template_that_cannot_fork_is_refused_naming_it(tmp_path, name, command, named):
-    """4. `agy` and `gemini` cannot fork; a workflow Codex template with an option `codex exec fork` does not take,
+    """4. `gemini` cannot fork (`agy` forks through its TUI, design D9); a workflow Codex template with an option `codex exec fork` does not take,
     or that asks for a sandbox or a profile through `-c` (not verified for a fork), is refused naming it; so is a
     Claude template that already names a session to resume or continue."""
     registry = ProviderRegistry()
@@ -606,7 +607,7 @@ PREFLIGHT = {
     "codex-short-id": (FORK, "codex_metered", "2222", "provider_session_id_invalid"),
     "claude-unknown": (FORK, "claude_metered", UNKNOWN_ID, "provider_session_not_found"),
     "codex-id-to-claude": (FORK, "claude_metered", CODEX_ID, "provider_session_not_found"),
-    "agy-fork": (FORK, "agy_metered", AGY_ID, "provider_session_fork_unsupported"),
+    "gemini-fork": (FORK, "gemini", AGY_ID, "provider_session_fork_unsupported"),
     "claude-continue": (APPEND, "claude_metered", CLAUDE_ID, "provider_session_continue_unsupported"),
     "agy-flag-id": (APPEND, "agy_metered", "-p", "provider_session_id_invalid"),
 }
@@ -691,3 +692,685 @@ def test_failed_fork_attempt_forks_again_on_resume(tmp_path, homes):
     calls = requests(root)
     assert (resumed.returncode, [call["argv"][-3:] for call in calls], source.read_bytes()) == (
         0, [["--resume", CLAUDE_ID, "--fork-session"]] * 2, before), resumed.stderr
+
+
+# ---- D9: the agy fork through the TUI's `/fork` (plan docs/plans/2026-11-30-agy-fork-session-plan.md, A1) --------
+
+# The `agy` stand-in of the D9 tests: a fake of `agy 1.5.20`'s TUI, run in real tmux, and of its headless mode, over a
+# store of JSON-lines `<id>.db` files in `$HOME/.gemini/antigravity-cli/conversations` (the test's own HOME; the first
+# line names the conversation's workspace). Its mode and the plan of its headless launches are read at start from
+# `$AGY_KIT/plan.json`. Each TUI logs its argv, environment, every character it received and its end to
+# `tui.jsonl`; each headless launch its argv to `headless.jsonl`. Its screens follow the probes' pane captures: the
+# transcript (a line `SOURCE-TRANSCRIPT-MARK` stands for the source's turns), the promotional box, the empty input
+# line, the status line; the completion row and hint after the characters `/fork`; the confirmation after Enter; the
+# exit pair after `/exit` and Enter. A headless launch writes the result to the prompt's `- path:` line resolved
+# against the conversation's workspace, as probes P3 and P3b showed the real CLI do.
+AGY_FORK = r'''import json, os, signal, sys, time, uuid
+from pathlib import Path
+argv = sys.argv[1:]
+kit = Path(os.environ["AGY_KIT"])
+plan = json.loads((kit / "plan.json").read_text()) if (kit / "plan.json").exists() else {}
+mode = plan.get("mode", "default")
+store = Path(os.environ["HOME"]) / ".gemini" / "antigravity-cli" / "conversations"
+version = "1.6.0" if mode.startswith("new_version") else "1.5.20"
+BORDER = "─" * 100
+ROW = ("> /fork  Create a branch of the current conversation at this point, optionally specifying a project ID "
+       "to fork into")
+HINT = "  ↑/↓ Navigate · enter Select · tab Complete"
+MENUS = {"user_fork": ["> /fork  Fork this repository into a new project (user command)", HINT], "no_hint": [ROW]}
+
+def log(name, row):
+    with open(kit / name, "a", encoding="utf-8") as out:
+        out.write(json.dumps({"pid": os.getpid(), **row}) + "\n")
+
+def usage(n_in, n_out, cached):
+    return {"input_tokens": n_in, "output_tokens": n_out, "thinking_tokens": 0, "cache_read_tokens": cached,
+            "total_tokens": n_in + n_out}
+
+def headless():
+    prompt = argv[argv.index("-p") + 1]
+    target = argv[argv.index("--conversation") + 1] if "--conversation" in argv else None
+    launches = (kit / "headless.jsonl").read_text().splitlines() if (kit / "headless.jsonl").exists() else []
+    log("headless.jsonl", {"argv": argv, "cwd": os.getcwd()})
+    steps = plan.get("headless", [])
+    step = steps[len(launches)] if len(launches) < len(steps) else {}
+    if target is None:
+        target = str(uuid.uuid4())
+        store.mkdir(parents=True, exist_ok=True)
+        (store / f"{target}.db").write_text(json.dumps({"workspace": os.getcwd()}) + "\n")
+    elif not (store / f"{target}.db").exists():
+        sys.stderr.write(f'conversation "{target}" not found\n')
+        sys.exit(1)
+    if step.get("exit"):
+        sys.exit(step["exit"])
+    rows = [json.loads(line) for line in (store / f"{target}.db").read_text().splitlines()]
+    index = sum(1 for row in rows if "usage" in row) + 1
+    own = usage(5, 2, 7)
+    rows += [{"turn": "headless"}, {"step": index, "usage": own}]
+    (store / f"{target}.db").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    total = {key: sum(row["usage"][key] for row in rows if "usage" in row) for key in own}
+    for row in ({"event": "init", "conversation_id": target, "init": {"model": "gemini-4-hydrogen"}},
+                {"event": "step_update", "step_update": {"conversation_id": target, "step_index": index,
+                 "state": "DONE", "step_type": "agent_response", "text_delta": "done", "usage": own}},
+                {"event": "result", "result": {"conversation_id": target, "status": "SUCCESS", "response": "done",
+                 "usage": total, "num_turns": sum(1 for row in rows if "turn" in row)}}):
+        print(json.dumps(row))
+    paths = [line[len("- path: "):].strip() for line in prompt.splitlines() if line.startswith("- path: ")]
+    if paths:
+        result = Path(rows[0]["workspace"]) / paths[-1]
+        result.parent.mkdir(parents=True, exist_ok=True)
+        result.write_text('{"ok": "no"}' if step.get("result") == "invalid" else '{"ok": true}', encoding="utf-8")
+
+def tui():
+    import tty
+    source = argv[argv.index("--conversation") + 1]
+    log("tui.jsonl", {"start": time.time(), "argv": argv, "env": dict(os.environ), "cwd": os.getcwd()})
+    while mode == "slow_start" and not (kit / "release").exists():
+        time.sleep(0.1)
+    tty.setcbreak(0)
+    transcript = [f"Antigravity CLI {version}", "Gemini 4 Hydrogen (Low)", os.getcwd(), "> Remember the code word.",
+                  "SOURCE-TRANSCRIPT-MARK"]
+    transcript += [f"  transcript line {i}" for i in range(240 if mode == "long_transcript" else 0)]
+    if mode == "stale_confirm":
+        transcript += ["> /fork", "  ⎿  Forked conversation.", f"     To go back, use: /resume {source}"]
+    if mode in ("stale_exit", "stale_exit_only"):
+        transcript += ["Resume with -c (or command below):", f"agy --conversation={plan['stale']}"]
+    state = {"typed": "", "fork": None}
+
+    def screen():
+        if mode == "trust":
+            return ["Do you trust the contents of this project?", "> Yes, I trust this folder", "  No, exit"]
+        rows = list(transcript)
+        if mode == "open_notice":
+            rows += ["⚠ Conversation already open", "  ⎿  When you opened this conversation it was already "
+                     "open in another CLI instance on this machine."]
+        if mode != "no_promo":
+            rows += [" ┃ Introducing Gemini 4 Neon", " ┃ Our best balance of intelligence, cost, and latency.",
+                     " ┃ esc to dismiss"]
+        rows += [BORDER, "> " + state["typed"]]
+        if state["typed"] == "/fork":
+            rows += MENUS.get(mode, [ROW, HINT])
+        status = "esc to cancel" if mode == "new_version_screen" else "? for shortcuts" + " " * 60 + "Gemini 4 · low"
+        return rows + [BORDER, status]
+
+    def draw(rows):
+        sys.stdout.write("\x1b[H\x1b[2J" + "\n".join(rows))
+        sys.stdout.flush()
+
+    def finish(code):
+        log("tui.jsonl", {"end": time.time(), "status": code})
+        sys.exit(code)
+
+    def enter():
+        typed, state["typed"] = state["typed"], ""
+        if typed == "/fork" and mode == "no_confirm":
+            finish(1)
+        if typed == "/fork" and mode not in ("no_confirm_wait", "stale_confirm"):
+            state["fork"] = str(uuid.uuid4())
+            (store / f"{state['fork']}.db").write_text(
+                (store / f"{source}.db").read_text() + json.dumps({"parent": source}) + "\n")
+            transcript.extend(["> /fork", "  ⎿  Forked conversation.", f"     To go back, use: /resume {source}"])
+        if typed == "/exit":
+            if mode == "bad_exit":
+                finish(1)
+            named = {"exit_source": source, "exit_old": plan.get("old")}.get(mode, state["fork"])
+            pair = ([] if mode in ("no_exit_line", "stale_exit_only")
+                    else ["Resume with -c (or command below):", f"agy --conversation={named}"])
+            draw(transcript + pair + [""])
+            finish(0)
+
+    signal.signal(signal.SIGWINCH, lambda *_: draw(screen()))
+    draw(screen())
+    while True:
+        key = os.read(0, 1).decode()
+        log("tui.jsonl", {"key": key})
+        if key == "\n":
+            enter()
+        else:
+            state["typed"] += key
+        draw(screen())
+
+if argv == ["--version"]:
+    print(version)
+elif "-p" in argv:
+    headless()
+else:
+    tui()
+'''
+
+
+@pytest.fixture(autouse=True)
+def agy_home_dir(tmp_path, monkeypatch):
+    """Every test's `HOME`, where the stand-in and the fork step find the agy store: never the owner's `~/.gemini`."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return tmp_path / "home"
+
+
+def agy_store() -> Path:
+    return Path(os.environ["HOME"]) / ".gemini" / "antigravity-cli" / "conversations"
+
+
+def _usage(n_in: int, n_out: int, cached: int) -> dict:
+    return {"input_tokens": n_in, "output_tokens": n_out, "thinking_tokens": 0, "cache_read_tokens": cached,
+            "total_tokens": n_in + n_out}
+
+
+def seed_agy(workspace_dir: Path, sid: str = AGY_ID) -> Path:
+    """An agy conversation of two steps with their usage, started in `workspace_dir`."""
+    store = agy_store()
+    store.mkdir(parents=True, exist_ok=True)
+    rows = [{"workspace": str(workspace_dir)}, {"turn": "remember HERON-7Q"},
+            {"step": 1, "usage": _usage(100, 10, 0)}, {"step": 2, "usage": _usage(50, 5, 40)}]
+    (store / f"{sid}.db").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return store / f"{sid}.db"
+
+
+def agy_workspace(root: Path, source: str, template: str = "agy_metered", **plan) -> Path:
+    """A run's workspace with the D9 `agy` stand-in and its kit; the directories `a` and `b` are a parallel map's."""
+    workspace(root, source, template)
+    for item in ("a", "b"):
+        (root / item).mkdir()
+    (root / "bin" / "agy").write_text(f"#!{sys.executable}\n" + AGY_FORK, encoding="utf-8")
+    (root / "kit").mkdir()
+    set_plan(root, **plan)
+    return root
+
+
+def set_plan(root: Path, **plan) -> None:
+    (root / "kit" / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+
+def _kit_rows(root: Path, name: str) -> list[dict]:
+    path = root / "kit" / name
+    return [json.loads(row) for row in path.read_text().splitlines()] if path.exists() else []
+
+
+def tuis(root: Path) -> list[dict]:
+    """Each TUI the stand-in ran, in start order: argv, environment, the characters received, its end."""
+    found: dict[int, dict] = {}
+    for row in _kit_rows(root, "tui.jsonl"):
+        tui = found.setdefault(row["pid"], {"keys": "", "status": None})
+        if "start" in row:
+            tui.update(argv=row["argv"], env=row["env"], cwd=row["cwd"])
+        elif "key" in row:
+            tui["keys"] += row["key"]
+        else:
+            tui["status"] = row["status"]
+        tui["pid"] = row["pid"]
+    return list(found.values())
+
+
+def headless_launches(root: Path) -> list[list[str]]:
+    return [row["argv"] for row in _kit_rows(root, "headless.jsonl")]
+
+
+def conversation(argv: list[str]) -> str | None:
+    return argv[argv.index("--conversation") + 1] if "--conversation" in argv else None
+
+
+def namespace(tui: dict) -> Path:
+    """The private tmux namespace the TUI ran in, from the `TMUX` its pane was given."""
+    return Path(tui["env"]["TMUX"].split(",")[0]).parent
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+
+
+def no_leftovers(root: Path) -> tuple:
+    """What the cleanup must leave: no process carrying a result locator of the run, every TUI ended, every
+    namespace (its socket included) removed."""
+    from orchestrator.workflow.evaluated.attempt_processes import attempt_processes
+
+    found = attempt_processes(run_root(root).name, ["effects"])
+    return (found, [tui["pid"] for tui in tuis(root) if alive(tui["pid"])],
+            [str(namespace(tui)) for tui in tuis(root) if namespace(tui).exists()])
+
+
+CLEAN = ({"effects": []}, [], [])
+KEYS = "/fork\n/exit\n"
+TWO_TURN_FORK = FORK.replace(":returns Result", ":returns Result :delivery :two-turn")
+PARALLEL_FORK = HEAD + '''  (defworkflow run ((message String) (session String)) -> List[Result]
+    (list/map-effect ((item (list "a" "b"))) :max 2 :parallel 2 :workspace item
+      (provider-result providers.review :prompt prompts.base :inputs (item) :fork-session session :returns Result))))'''
+
+
+def failure(root: Path) -> dict:
+    (row,) = [row for row in memo(root) if row["record"] == "failed"]
+    return row
+
+
+# ---- D9, A1 item 1: preflight -------------------------------------------------------------------------------------
+
+def test_agy_fork_of_a_missing_conversation_is_refused_naming_the_home(tmp_path):
+    """1. No `<S>.db`: `provider_session_not_found` before `started`, naming the home and not the file; once seeded,
+    `resume` completes."""
+    root = agy_workspace(tmp_path / "w", FORK)
+    done = run(root, AGY_ID)
+    home = agy_store().parent
+    assert (done.returncode, first_code(done), records(root), tuis(root), str(home) in done.stderr,
+            ".db" in done.stderr) == (1, "provider_session_not_found", [], [], True, False), done.stderr
+    seed_agy(root)
+    resumed = _refused_resume(root)
+    assert (resumed.returncode, memo(root)[-1]["value"]) == (0, {"ok": True}), resumed.stderr
+
+
+def test_agy_fork_of_a_malformed_id_is_refused(tmp_path):
+    """1. A session id that is not agy's id form: `provider_session_id_invalid` before `started`."""
+    root = agy_workspace(tmp_path / "w", FORK)
+    done = run(root, "-p")
+    assert (done.returncode, first_code(done), records(root), tuis(root)) == (
+        1, "provider_session_id_invalid", [], []), done.stderr
+
+
+def test_agy_fork_without_tmux_is_refused_and_resumes_with_it(tmp_path):
+    """1. A run whose `PATH` holds no `tmux` (the stand-ins' and Python's directories only, never `closed_path`,
+    which holds `/usr/bin`): `provider_session_fork_unsupported` naming tmux; with tmux, `resume` completes."""
+    root = agy_workspace(tmp_path / "w", FORK)
+    seed_agy(root)
+    no_tmux = os.pathsep.join([str(root / "bin"), os.path.dirname(sys.executable)])
+    assert shutil_which("tmux", no_tmux) is None
+    done = subprocess.run([sys.executable, "-m", "orchestrator", *RUN, "--input", "message=hi", "--input",
+                           f"session={AGY_ID}"], cwd=root, env={**_env(root, {}), "PATH": no_tmux},
+                          capture_output=True, text=True, check=False, timeout=180)
+    assert (done.returncode, first_code(done), "tmux" in done.stderr, records(root), tuis(root)) == (
+        1, "provider_session_fork_unsupported", True, [], []), done.stderr
+    resumed = _refused_resume(root)
+    assert (resumed.returncode, memo(root)[-1]["value"]) == (0, {"ok": True}), resumed.stderr
+
+
+def shutil_which(name: str, path: str) -> str | None:
+    import shutil
+
+    return shutil.which(name, path=path)
+
+
+@pytest.mark.parametrize("template", ["claude_unrestricted_workspace", "codex_unrestricted_workspace"])
+def test_claude_or_codex_two_turn_fork_is_refused_at_preflight(tmp_path, homes, template):
+    """1. `:fork-session` with `:delivery :two-turn` compiles; bound to Claude or Codex it is refused
+    `provider_session_fork_unsupported` before `started`, the message naming two-turn; the stand-in is not called."""
+    seed_claude(homes[0])
+    seed_codex(homes[1])
+    root = workspace(tmp_path / "w", TWO_TURN_FORK, template)
+    done = run(root, CLAUDE_ID if template.startswith("claude") else CODEX_ID)
+    assert (done.returncode, first_code(done), "two-turn" in done.stderr, records(root), requests(root)) == (
+        1, "provider_session_fork_unsupported", True, [], []), done.stderr
+
+
+def test_plain_claude_two_turn_fork_is_refused_by_the_two_turn_check_first(tmp_path, homes):
+    """1. Plain `claude` has no session support: `provider_two_turn_unsupported`, the preflight's first check."""
+    seed_claude(homes[0])
+    root = workspace(tmp_path / "w", TWO_TURN_FORK, "claude")
+    done = run(root, CLAUDE_ID)
+    assert (done.returncode, first_code(done), records(root), requests(root)) == (
+        1, "provider_two_turn_unsupported", [], []), done.stderr
+
+
+# ---- D9, A1 items 3 to 7: one fork, its environment, records, two-turn and a parallel map --------------------------
+
+@pytest.mark.parametrize("mode", ["default", "long_transcript", "open_notice", "no_promo"])
+def test_agy_fork_types_only_the_fork_keys_and_resumes_the_new_fork(tmp_path, mode):
+    """3. The TUI's argv is exactly `agy --conversation S`; it received exactly `/fork`, Enter, `/exit`, Enter; the one
+    headless launch names a new `F` and none names `S`; `<S>.db` is byte-identical; the result is committed;
+    `session_source.json` holds exactly its keys and no path; `usage.json` is the launch's own steps, complete;
+    nothing is left running and the namespace is gone."""
+    root = agy_workspace(tmp_path / "w", FORK, mode=mode)
+    source = seed_agy(root)
+    before = source.read_bytes()
+    done = run(root, AGY_ID)
+    assert done.returncode == 0, done.stderr
+    (tui,) = tuis(root)
+    (launch,) = headless_launches(root)
+    fork_id = conversation(launch)
+    (attempt,) = attempts(root)
+    evidence = (attempt / "session_source.json").read_text()
+    record = json.loads(evidence)
+    usage = json.loads((attempt / "usage.json").read_text())
+    assert (tui["argv"], tui["keys"], fork_id != AGY_ID, (agy_store() / f"{fork_id}.db").exists(),
+            source.read_bytes() == before, memo(root)[-1]["value"]) == (
+        ["--conversation", AGY_ID], KEYS, True, True, True, {"ok": True})
+    assert (sorted(record), record["agy_version"], record["fork_id"], record["session_id"], str(source) in evidence,
+            sorted(record["source_before"])) == (
+        ["agy_version", "cli", "fork_id", "home", "session_id", "source_after", "source_before"], "1.5.20", fork_id,
+        AGY_ID, False, ["db", "wal"])
+    assert (usage["rows"], usage["complete"]) == (
+        [{"model": "gemini-4-hydrogen", "tokens": {"input": 5, "output": 2, "cache_read": 7, "cache_write": 0}}], True)
+    assert no_leftovers(root) == CLEAN
+
+
+def test_agy_fork_tui_gets_the_launch_environment(tmp_path, monkeypatch):
+    """4. The TUI's environment holds the attempt's result locator and none of `AGY_ENV_UNSET`, set in the parent."""
+    from orchestrator.providers.registry import AGY_ENV_UNSET
+
+    for name in AGY_ENV_UNSET:
+        monkeypatch.setenv(name, "parent-secret")
+    root = agy_workspace(tmp_path / "w", FORK)
+    seed_agy(root)
+    assert run(root, AGY_ID).returncode == 0
+    (tui,) = tuis(root)
+    (attempt,) = attempts(root)
+    assert (tui["env"]["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"], sorted(set(AGY_ENV_UNSET) & set(tui["env"]))) == (
+        str(attempt / "result.json"), [])
+
+
+def test_agy_fork_records_no_screen(tmp_path):
+    """5. No file under the run root holds the source's transcript."""
+    root = agy_workspace(tmp_path / "w", FORK)
+    seed_agy(root)
+    assert run(root, AGY_ID).returncode == 0
+    files = [path for path in run_root(root).rglob("*") if path.is_file()]
+    assert (len(files) > 0, [str(path) for path in files if b"SOURCE-TRANSCRIPT-MARK" in path.read_bytes()]) == (
+        True, [])
+
+
+def test_two_turn_agy_fork_resumes_the_fork_in_every_launch(tmp_path):
+    """6. Task, contract and a correction after an invalid first result all name `--conversation F`; `usage.json`
+    merges the three launches' own steps by `sum`."""
+    root = agy_workspace(tmp_path / "w", TWO_TURN_FORK, headless=[{}, {"result": "invalid"}, {}])
+    seed_agy(root)
+    done = run(root, AGY_ID)
+    assert done.returncode == 0, done.stderr
+    launches = headless_launches(root)
+    (attempt,) = attempts(root)
+    usage = json.loads((attempt / "usage.json").read_text())
+    own = {"model": "gemini-4-hydrogen", "tokens": {"input": 5, "output": 2, "cache_read": 7, "cache_write": 0}}
+    assert (len(launches), len({conversation(argv) for argv in launches}), conversation(launches[0]) != AGY_ID,
+            usage["rows"], usage["complete"], memo(root)[-1]["value"]) == (3, 1, True, [own] * 3, True, {"ok": True})
+
+
+def test_parallel_map_of_agy_forks_forks_once_per_item(tmp_path):
+    """7. Two items fork the one source: two new forks, both committed, the source unchanged."""
+    root = agy_workspace(tmp_path / "w", PARALLEL_FORK)
+    source = seed_agy(root)
+    before = source.read_bytes()
+    done = run(root, AGY_ID)
+    assert done.returncode == 0, done.stderr
+    forks = {conversation(argv) for argv in headless_launches(root)}
+    committed = [row for row in memo(root) if row["record"] == "committed"]
+    assert (len(forks), AGY_ID in forks, all((agy_store() / f"{fork}.db").exists() for fork in forks),
+            len(committed), source.read_bytes() == before, no_leftovers(root)) == (2, False, True, 2, True, CLEAN)
+
+
+# ---- D9, A1 items 8 and 9: never the source, and the version ------------------------------------------------------
+
+NEVER = {
+    "trust": ("trust_dialog", ""),
+    "user_fork": ("unexpected_screen", "/fork"),
+    "no_hint": ("unexpected_screen", "/fork"),
+    "no_confirm": ("fork_not_confirmed", "/fork\n"),
+    "exit_source": ("fork_is_source", KEYS),
+    "exit_old": ("fork_not_new", KEYS),
+    "no_exit_line": ("no_fork_id", KEYS),
+    "stale_exit_only": ("no_fork_id", KEYS),
+    "bad_exit": ("exit_not_seen", KEYS),
+}
+OLD_ID = "01d00000-0000-4000-8000-000000000000"
+
+
+@pytest.mark.parametrize("mode", sorted(NEVER))
+def test_agy_fork_refusal_launches_nothing(tmp_path, mode):
+    """8. Each case fails the attempt `provider_preparation_failed` with `exit_info.error.reason`; the TUI received
+    only the keys its screens allowed; there is no headless launch, `<S>.db` is unchanged and the cleanup ran. The
+    trust dialog is refused on sight, well within the ready bound, the message naming the directory."""
+    reason, keys = NEVER[mode]
+    root = agy_workspace(tmp_path / "w", FORK, mode=mode, old=OLD_ID, stale=OLD_ID)
+    source = seed_agy(root)
+    seed_agy(root, OLD_ID)
+    before = source.read_bytes()
+    started = time.monotonic()
+    done = run(root, AGY_ID)
+    elapsed = time.monotonic() - started
+    (tui,) = tuis(root)
+    row = failure(root)
+    assert (done.returncode, row["code"], row["exit_info"]["error"], tui["keys"], headless_launches(root),
+            source.read_bytes() == before, no_leftovers(root)) == (
+        1, "provider_preparation_failed", {"type": "agy_fork_failed", "reason": reason}, keys, [], True, CLEAN), \
+        done.stderr
+    if mode == "trust":
+        assert (elapsed < 45, str(root) in done.stderr) == (True, True), done.stderr
+
+
+def test_agy_fork_ignores_a_stale_exit_pair(tmp_path):
+    """8. An earlier exit pair naming another id in the transcript: the fork is the real pair's."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="stale_exit", stale=OLD_ID)
+    seed_agy(root)
+    done = run(root, AGY_ID)
+    assert done.returncode == 0, done.stderr
+    (launch,) = headless_launches(root)
+    assert (conversation(launch) not in (OLD_ID, AGY_ID), (agy_store() / f"{conversation(launch)}.db").exists()) == (
+        True, True)
+
+
+def test_agy_fork_records_a_new_version_whose_screens_match(tmp_path):
+    """9. `--version` prints `1.6.0` and the screens are unchanged: the fork succeeds and records `1.6.0`."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="new_version")
+    seed_agy(root)
+    done = run(root, AGY_ID)
+    assert done.returncode == 0, done.stderr
+    (attempt,) = attempts(root)
+    assert json.loads((attempt / "session_source.json").read_text())["agy_version"] == "1.6.0"
+
+
+# ---- D9, A1 items 8 to 10 in process: the step with short bounds in real tmux -------------------------------------
+
+@pytest.fixture
+def transport_root():
+    """A short private root for the step's tmux namespace (the socket path must stay under 104 bytes)."""
+    import shutil
+    import tempfile
+
+    root = Path(tempfile.mkdtemp(prefix="af-", dir="/tmp"))
+    yield root
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def fork_step(tmp_path: Path, transport: Path, mode: str, **bounds):
+    """Run the step function directly on a seeded source; returns (the refusal or the record, elapsed, the root)."""
+    from orchestrator.providers import agy_fork
+
+    root = tmp_path / "w"
+    (root / "bin").mkdir(parents=True)
+    (root / "bin" / "agy").write_text(f"#!{sys.executable}\n" + AGY_FORK, encoding="utf-8")
+    (root / "bin" / "agy").chmod(0o700)
+    (root / "kit").mkdir()
+    set_plan(root, mode=mode)
+    seed_agy(root)
+    env = {"PATH": closed_path(root / "bin"), "HOME": os.environ["HOME"], "AGY_KIT": str(root / "kit"),
+           "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(root / "result.json")}
+    started = time.monotonic()
+    try:
+        outcome = agy_fork.fork(AGY_ID, home=agy_fork.agy_home(), cwd=root, env=env, transport_root=transport,
+                                bounds=agy_fork.Bounds(**bounds))
+    except agy_fork.AgyForkFailed as refused:
+        outcome = refused
+    return outcome, time.monotonic() - started, root
+
+
+@pytest.mark.parametrize(("mode", "bound", "reason", "keys"), [
+    ("slow_start", "ready", "unexpected_screen", ""),
+    ("no_confirm_wait", "confirm", "fork_not_confirmed", "/fork\n"),
+    ("stale_confirm", "confirm", "fork_not_confirmed", "/fork\n"),
+])
+def test_step_refuses_after_its_bound_and_cleans_up(tmp_path, transport_root, mode, bound, reason, keys):
+    """10 and 8. A TUI never ready, a fork never confirmed, and a confirmation already in the transcript: refused after
+    the bound; the TUI ended and the namespace removed. The TUI ran with the step's own `PATH`, not this process's
+    (which leads to the suite's blocking stubs): tmux would give the pane its creating client's."""
+    outcome, elapsed, root = fork_step(tmp_path, transport_root, mode, **{bound: 2.0})
+    (tui,) = tuis(root)
+    assert (getattr(outcome, "reason", outcome), tui["keys"], elapsed >= 2.0, alive(tui["pid"]),
+            list(transport_root.iterdir()), tui["env"]["PATH"]) == (
+        reason, keys, True, False, [], closed_path(root / "bin"))
+
+
+def test_step_refuses_a_new_screen_naming_both_versions(tmp_path, transport_root):
+    """9. `--version` prints `1.6.0` and there is no status line: `unexpected_screen`, the message naming the version
+    seen, the version last verified and the live check; nothing was typed."""
+    outcome, _elapsed, root = fork_step(tmp_path, transport_root, "new_version_screen", ready=2.0)
+    (tui,) = tuis(root)
+    assert (outcome.reason, "1.6.0" in str(outcome), "1.5.20" in str(outcome), "live check" in str(outcome),
+            tui["keys"], list(transport_root.iterdir())) == ("unexpected_screen", True, True, True, "", [])
+
+
+# ---- D9, A1 items 11 to 14: signals, retry, reuse, the result path ------------------------------------------------
+
+def start_run(root: Path, session: str = AGY_ID) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-m", "orchestrator", *RUN, "--input", "message=hi", "--input",
+                             f"session={session}"], cwd=root, env=_env(root, {}), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+
+def wait_tuis(root: Path, count: int, timeout: float = 90) -> list[dict]:
+    deadline = time.monotonic() + timeout
+    while len(tuis(root)) < count and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert len(tuis(root)) >= count, "the TUI did not start"
+    return tuis(root)
+
+
+def finished(process: subprocess.Popen, timeout: float = 60) -> str:
+    try:
+        return process.communicate(timeout=timeout)[1]
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise AssertionError(f"the run did not exit within {timeout} s") from None
+
+
+@pytest.mark.parametrize("source", [FORK, PARALLEL_FORK], ids=["main-thread", "worker-thread"])
+def test_sigint_during_the_step_cleans_up_and_resume_forks_anew(tmp_path, source):
+    """11. SIGINT while the TUI is not ready (on the main thread, and in a parallel item's worker thread): exit 130,
+    nothing left running, the namespace gone; `resume` forks anew and commits."""
+    root = agy_workspace(tmp_path / "w", source, mode="slow_start")
+    seed_agy(root)
+    process = start_run(root)
+    wait_tuis(root, 1)
+    process.send_signal(signal.SIGINT)
+    stderr = finished(process)
+    assert (process.returncode, no_leftovers(root)) == (130, CLEAN), stderr
+    set_plan(root)
+    resumed = _refused_resume(root)
+    assert (resumed.returncode, len(headless_launches(root)) >= 1, no_leftovers(root)) == (0, True, CLEAN), \
+        resumed.stderr
+
+
+def _recover_after_kill(root: Path) -> subprocess.CompletedProcess[str]:
+    """`resume` beside the left tmux server is refused naming its pid; after `kill_processes_under` (and the
+    namespace removed, which only the cleanup removes) `resume` forks anew and commits."""
+    import shutil
+    from tests.stand_in_kit import kill_processes_under
+
+    servers = [json.loads((namespace(tui) / "server.json").read_text())["server_pid"]
+               for tui in tuis(root) if (namespace(tui) / "server.json").exists()]
+    refused = _refused_resume(root)
+    assert (kill_processes_under(root), refused.returncode) == ([], 2), refused.stderr
+    assert (first_code(refused), all(str(pid) in refused.stderr for pid in servers), len(servers)) == (
+        "resume_attempt_process_alive", True, 1), refused.stderr
+    for tui in tuis(root):
+        shutil.rmtree(namespace(tui), ignore_errors=True)
+    set_plan(root)
+    return _refused_resume(root)
+
+
+def test_sigkill_of_the_run_during_the_step_leaves_a_server_resume_refuses(tmp_path):
+    """11. SIGKILL of the run while the TUI is not ready: `resume` is refused `resume_attempt_process_alive`, naming
+    the tmux server; once it is killed, `resume` forks anew and commits."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="slow_start")
+    seed_agy(root)
+    process = start_run(root)
+    wait_tuis(root, 1)
+    os.kill(process.pid, signal.SIGKILL)
+    finished(process)
+    resumed = _recover_after_kill(root)
+    assert (resumed.returncode, len(headless_launches(root)), no_leftovers(root)) == (0, 1, CLEAN), resumed.stderr
+
+
+def test_three_sigints_during_the_step_end_the_run_at_once(tmp_path):
+    """11. Three SIGINTs while the TUI is not ready: the run exits 130 at once and the TUI's group is ended. When the
+    third lands before the cleanup has ended the tmux server, `resume` is refused `resume_attempt_process_alive`
+    naming it (the SIGKILL test pins that refusal); either way `resume` then forks anew and commits."""
+    from tests.stand_in_kit import kill_processes_under
+
+    root = agy_workspace(tmp_path / "w", FORK, mode="slow_start")
+    seed_agy(root)
+    process = start_run(root)
+    (tui,) = wait_tuis(root, 1)
+    for _ in range(3):
+        process.send_signal(signal.SIGINT)
+        time.sleep(0.05)
+    stderr = finished(process, timeout=30)
+    assert (process.returncode, alive(tui["pid"])) == (130, False), stderr
+    set_plan(root)
+    resumed = _refused_resume(root)
+    if resumed.returncode == 2:
+        assert first_code(resumed) == "resume_attempt_process_alive", resumed.stderr
+        resumed = _recover_after_kill(root)
+    kill_processes_under(root, timeout=0)
+    assert (resumed.returncode, len(headless_launches(root)), no_leftovers(root)) == (0, 1, CLEAN), resumed.stderr
+
+
+def test_a_failed_launch_forks_anew_on_resume(tmp_path):
+    """12. The first headless launch exits 1; on `resume` attempt 2 forks again: `F2` differs from `F1`, attempt 1's
+    `session_source.json` names `F1`, and no launch of attempt 2 names `F1`."""
+    root = agy_workspace(tmp_path / "w", FORK, headless=[{"exit": 1}])
+    seed_agy(root)
+    assert run(root, AGY_ID).returncode == 1
+    resumed = _refused_resume(root)
+    assert resumed.returncode == 0, resumed.stderr
+    first, second = attempts(root)
+    f1, f2 = (json.loads((attempt / "session_source.json").read_text())["fork_id"] for attempt in (first, second))
+    launches = headless_launches(root)
+    assert (f1 != f2, [conversation(argv) for argv in launches], len(tuis(root))) == (True, [f1, f2], 2)
+
+
+def test_committed_agy_fork_is_reused_without_its_source(tmp_path):
+    """13. `<S>.db` deleted after the commit: `resume` launches nothing and reports no changed input."""
+    root = agy_workspace(tmp_path / "w", FORK)
+    source = seed_agy(root)
+    assert run(root, AGY_ID).returncode == 0
+    source.unlink()
+    resumed = _refused_resume(root)
+    assert (resumed.returncode, len(tuis(root)), len(headless_launches(root)), "changed" in resumed.stderr) == (
+        0, 1, 1, False), resumed.stderr
+
+
+def test_agy_fork_from_another_directory_commits_through_the_absolute_path(tmp_path):
+    """14. The source's workspace is another directory: the fork's result path is absolute, so it commits."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    root = agy_workspace(tmp_path / "w", FORK)
+    seed_agy(elsewhere)
+    done = run(root, AGY_ID)
+    assert (done.returncode, memo(root)[-1]["value"], list(elsewhere.iterdir())) == (0, {"ok": True}, []), done.stderr
+
+
+def test_agy_append_from_another_directory_still_misses_its_result(tmp_path):
+    """14. An agy append (D3 unchanged) launched outside the conversation's workspace: `provider_result_missing`."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    root = agy_workspace(tmp_path / "w", APPEND)
+    seed_agy(elsewhere)
+    done = run(root, AGY_ID)
+    assert (done.returncode, failure(root)["code"]) == (1, "provider_result_missing"), done.stderr
+
+
+@pytest.mark.parametrize(("source", "template", "session", "rendering"), [
+    (FORK, "agy_metered", AGY_ID, "file/2-absolute"),
+    (FORK, "claude_metered", CLAUDE_ID, "file/2"),
+    (APPEND, "agy_metered", AGY_ID, "file/2"),
+    (PLAIN, "agy_metered", AGY_ID, "file/2"),
+], ids=["agy-fork", "claude-fork", "agy-append", "agy-plain"])
+def test_only_an_agy_fork_renders_the_absolute_result_path(tmp_path, homes, source, template, session, rendering):
+    """14. The step's `delivery` input part: `file/2-absolute` for an agy fork, `file/2` for every other call."""
+    from orchestrator.workflow.run_ref.contracts import canonical_sha256
+
+    seed_claude(homes[0])
+    root = agy_workspace(tmp_path / "w", source, template)
+    seed_agy(root)
+    done = run(root, session)
+    assert done.returncode == 0, done.stderr
+    (committed,) = [row for row in memo(root) if row["record"] == "committed"]
+    assert committed["input_parts"]["delivery"] == canonical_sha256(rendering)
