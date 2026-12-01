@@ -717,7 +717,9 @@ BORDER = "─" * 100
 ROW = ("> /fork  Create a branch of the current conversation at this point, optionally specifying a project ID "
        "to fork into")
 HINT = "  ↑/↓ Navigate · enter Select · tab Complete"
-MENUS = {"user_fork": ["> /fork  Fork this repository into a new project (user command)", HINT], "no_hint": [ROW]}
+USER_FORK = "> /fork  Fork this repository into a new project (user command)"
+MENUS = {"user_fork": [USER_FORK, HINT], "no_hint": [ROW],
+         "quoted_menu": [USER_FORK, "  /fork  Create a branch of the current conversation at this point", HINT]}
 
 def log(name, row):
     with open(kit / name, "a", encoding="utf-8") as out:
@@ -776,10 +778,12 @@ def tui():
         transcript += ["> /fork", "  ⎿  Forked conversation.", f"     To go back, use: /resume {source}"]
     if mode in ("stale_exit", "stale_exit_only"):
         transcript += ["Resume with -c (or command below):", f"agy --conversation={plan['stale']}"]
+    if mode == "quoted_menu":       # a reply quoting the vendor's menu, as this repository's conversations do
+        transcript += ["  The completion menu reads:", ROW, HINT.strip()]
     state = {"typed": "", "fork": None}
 
     def screen():
-        if mode == "trust":
+        if mode == "trust" or (mode == "late_trust" and state["typed"]):
             return ["Do you trust the contents of this project?", "> Yes, I trust this folder", "  No, exit"]
         rows = list(transcript)
         if mode == "open_notice":
@@ -806,6 +810,9 @@ def tui():
         typed, state["typed"] = state["typed"], ""
         if typed == "/fork" and mode == "no_confirm":
             finish(1)
+        if typed == "/fork" and mode in ("user_fork", "quoted_menu"):
+            transcript.extend(["> /fork", "  Running the user command fork"])
+            return
         if typed == "/fork" and mode not in ("no_confirm_wait", "stale_confirm"):
             state["fork"] = str(uuid.uuid4())
             (store / f"{state['fork']}.db").write_text(
@@ -1102,6 +1109,8 @@ NEVER = {
     "trust": ("trust_dialog", ""),
     "user_fork": ("unexpected_screen", "/fork"),
     "no_hint": ("unexpected_screen", "/fork"),
+    "quoted_menu": ("unexpected_screen", "/fork"),
+    "late_trust": ("trust_dialog", "/fork"),
     "no_confirm": ("fork_not_confirmed", "/fork\n"),
     "exit_source": ("fork_is_source", KEYS),
     "exit_old": ("fork_not_new", KEYS),

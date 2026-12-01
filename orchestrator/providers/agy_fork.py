@@ -166,6 +166,12 @@ def _pairs(rows: list[str]) -> list[str]:
             if first == EXIT_LINE and (match := _EXIT_ID.fullmatch(second)) is not None]
 
 
+def _below_last(rows: list[str], line: str) -> list[str] | None:
+    """The rows below the last row that is exactly `line` (the input line), or None when there is none."""
+    index = max((i for i, row in enumerate(rows) if row == line), default=None)
+    return None if index is None else rows[index + 1:]
+
+
 def _without_dead_notice(row: str) -> str:
     return _DEAD_NOTICE.sub("", row)
 
@@ -193,30 +199,37 @@ class _Screen:
                      f"{AGY_FORK_VERIFIED}: run the live check again)")
         return AgyForkFailed(reason, what)
 
-    def ready(self, look: _Look) -> int | None:
-        """Step 3: within the last rows, an empty input line and the status line; the trust dialog refuses on sight.
-        Returns the number of `/fork` lines already on the screen."""
+    def guard(self, look: _Look, reason: str, what: str) -> None:
+        """Every predicate's first check: the trust dialog refuses on sight; then the TUI must still be running."""
         if any(TRUST in row for row in look.rows):
             raise AgyForkFailed("trust_dialog", f"agy asks whether to trust {self.cwd}: open `agy` once in that "
                                 "directory and answer it there, then resume the run")
         if look.state != "running":
-            raise self.refuse("unexpected_screen", "the TUI ended before it was ready")
+            raise self.refuse(reason, what)
+
+    def ready(self, look: _Look) -> int | None:
+        """Step 3: within the last rows, an empty input line and the status line. Returns the number of `/fork`
+        lines already on the screen."""
+        self.guard(look, "unexpected_screen", "the TUI ended before it was ready")
         tail = look.rows[-READY_ROWS:]
         return 0 if ">" in tail and any(row.startswith("? for shortcuts") for row in tail) else None
 
     def menu(self, look: _Look) -> int | None:
-        """Step 4: the vendor's completion row for `/fork` and its hint. Returns how many lines are exactly
-        `> /fork`, the typed input line included."""
-        if look.state != "running":
-            raise self.refuse("unexpected_screen", "the TUI ended while /fork was typed")
-        shown = any(row.startswith(MENU_ROW) for row in look.rows) and MENU_HINT in look.rows
+        """Step 4: directly below the input line (the last row that is exactly `> /fork`), the vendor's completion
+        row, selected, and its hint after it; no other selected row (`>`-led, the empty input line included) below
+        the input line, so a menu quoted in the transcript never counts. Returns how many lines are exactly
+        `> /fork`, the input line included."""
+        self.guard(look, "unexpected_screen", "the TUI ended while /fork was typed")
+        below = _below_last(look.rows, FORK_LINE)
+        if below is None or [row for row in below if row.startswith(">")] != below[:1]:
+            return None
+        shown = below[0].startswith(MENU_ROW) and MENU_HINT in below[1:]
         return look.rows.count(FORK_LINE) if shown else None
 
     def confirmed(self, look: _Look, forks: int) -> bool | None:
         """Step 5: below the last line that is exactly `> /fork`, the confirmation naming the source. That line is
         this step's only while no `> /fork` line has gone since the menu showed this step's input line."""
-        if look.state != "running":
-            raise self.refuse("fork_not_confirmed", "the TUI ended before it confirmed the fork")
+        self.guard(look, "fork_not_confirmed", "the TUI ended before it confirmed the fork")
         lines = [index for index, row in enumerate(look.rows) if row == FORK_LINE]
         if len(lines) < forks or not lines:
             return None
@@ -225,6 +238,8 @@ class _Screen:
 
     def exited(self, look: _Look) -> bool | None:
         """Step 6: the TUI exited with status 0."""
+        if any(TRUST in row for row in look.rows):
+            self.guard(look, "exit_not_seen", "")
         if look.state == "exited":
             if look.status != 0:
                 raise self.refuse("exit_not_seen", f"the TUI exited with status {look.status}")
@@ -235,6 +250,8 @@ class _Screen:
 
     def pair(self, look: _Look, before: int) -> str | None:
         """Step 7: the last exit pair, counted only when the exit added one to those on the screen before it."""
+        if any(TRUST in row for row in look.rows):
+            self.guard(look, "no_fork_id", "")
         ids = _pairs(look.rows)
         return ids[-1] if len(ids) > before else None
 
