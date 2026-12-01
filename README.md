@@ -276,6 +276,7 @@ Inspect a run:
 | Readable report | `python -m orchestrator report --run-id <run_id> --format md` |
 | What is a running call doing now? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
+| Send a message to a running call, or reopen an ended call's conversation | start the run with `--chat`, then `python -m orchestrator message <run_id> "text"`; the dashboard's Chat tab shows the command for each step, and `dashboard --terminal` adds a browser terminal; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
 
 If agent behavior looks wrong, read the composed prompt before changing
