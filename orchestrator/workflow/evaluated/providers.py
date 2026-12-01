@@ -584,6 +584,8 @@ def _interactive_task_turn(node, resolved, task, output, *, executor, capped, de
             logical_workspace_root=logical_workspace_root, identity=identity, deadline=deadline, capped=capped,
             say=say, note=partial(output.note, provider_transport(executor, node)))
     except interactive_turns.InteractiveTurnError as error:
+        if error.code == "provider_preparation_failed":     # nothing was dispatched
+            output.incomplete = None
         raise ProviderPerformerError(error.code, str(error)) from error
 
 

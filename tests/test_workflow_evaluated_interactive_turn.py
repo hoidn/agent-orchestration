@@ -697,6 +697,34 @@ def test_cap_usage_of_an_interrupted_interactive_attempt_is_unknown_and_a_capped
     assert code != 0 and "spend_cap_unmetered" in refused and "attempt_unmetered" in refused
 
 
+def test_cap_usage_of_an_attempt_whose_interactive_launch_was_not_prepared_is_not_dispatched(kits, monkeypatch,
+                                                                                            capsys, transport_root):
+    """Nothing was dispatched, so the attempt's usage is that of any attempt that dispatched nothing, and a capped
+    resume is admitted: it starts the call's next attempt (whose stand-in stream has no priced usage, so the run
+    stops after it)."""
+    from orchestrator.workflow.evaluated.providers import NOT_DISPATCHED_USAGE
+
+    def unprepared(*args, **kwargs):
+        raise interactive_turns.InteractiveTurnError("provider_preparation_failed", "not prepared")
+
+    monkeypatch.setattr(interactive_turns, "_invocation", unprepared)
+    kit = kits("dialog", model="claude-haiku-5-5")       # a TUI mode: the kit's headless launches converse
+    assert _in_process(kit, monkeypatch, "--chat") == 1
+    capsys.readouterr()
+    (attempt,) = _started(kit)
+    usage = json.loads((_run_dir(kit) / Path(attempt).parent / "usage.json").read_text())
+
+    _code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name, "--max-cost-usd", "5")
+
+    assert (_failed(kit)[:1], usage) == (["provider_preparation_failed"], NOT_DISPATCHED_USAGE)
+    assert len(_started(kit)) == 2, stderr
+
+
+def _started(kit) -> list[str]:
+    rows = [json.loads(line) for line in (_run_dir(kit) / "memo.jsonl").read_text().splitlines()]
+    return [row["result_path"] for row in rows if row["record"] == "started" and row.get("result_path")]
+
+
 def test_kill_refusal_prints_the_lines_of_the_live_attempt_not_of_a_dead_one_beside_it(kits, homes):
     kit = kits("block", clis=("claude", "claude"))
     process = start_cli(kit, *RUN, "--chat")
