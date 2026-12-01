@@ -92,12 +92,7 @@ uses ordinary import/export visibility, ambiguity, and source-location rules.
     (checks_report :path WorkReportPath)
     (review_report_target_path :path ReviewReportTargetPath))
   -> ReviewDecision
-  "Take the role of a principal engineer.
-
-   Review the injected target document using {review_focus}.
-   Read the context paths in {context_docs}.
-   Read the checks report at {checks_report}.
-   Write the review to {review_report_target_path}.")
+  "Take the role of a principal engineer.\n\nReview the injected target document using {review_focus}.\nRead the context paths in {context_docs}.\nRead the checks report at {checks_report}.\nWrite the review to {review_report_target_path}.")
 ```
 
 The declaration contains:
@@ -534,8 +529,7 @@ Q2 adds only an output role to a rendered path slot:
     (target_doc :doc DesignDocPath)
     (review_report_target_path :path :out ReviewReportTargetPath))
   -> ReviewDecision
-  "Review the injected document.
-   Write the review to {review_report_target_path}.")
+  "Review the injected document.\nWrite the review to {review_report_target_path}.")
 ```
 
 The closed slot grammar becomes:
