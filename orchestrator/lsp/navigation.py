@@ -80,7 +80,6 @@ from orchestrator.workflow_lisp.workflows import (
 )
 
 from .coordinates import CoordinateTranslationError, lsp_position_to_offset, source_span_to_lsp_range
-from .form_index import form_meanings
 from .vim_syntax import head_group
 
 
@@ -160,9 +159,8 @@ class HoverTarget:
     """What hover says about one definition span (language-server design, "Hover").
 
     `kind` is `procedure`, `workflow`, `prompt`, `module`, `record`, `union`, `enum`, `path`, `binding`,
-    `provider`, `prompt file`, `field`, `slot`, `member`, `form` or `keyword`; `text` is a callable's
-    compiler-rendered signature and effects, a prompt's decoded template (whose span `template_span` ends the
-    prompt's header), what an extern is bound to, or a form's or keyword's whole answer from the Form Index.
+    `provider` or `prompt file`; `text` is a callable's compiler-rendered signature and effects, a prompt's
+    decoded template (whose span `template_span` ends the prompt's header) or what an extern is bound to.
     """
 
     kind: str
@@ -452,10 +450,9 @@ def build_navigation_index(
     for link in _coverage_links(compile_result, prompt_tokens, syntax):
         if _span_key(link.reference_span) not in reference_kinds_by_span:
             _insert_unique_reference_link(definition_links, reference_kinds_by_span, link)
-    own_names = _own_names(compile_result, syntax, normalized_symbols)
     hover_views = _typed_hover_views(
-        compile_result, syntax, definition_spans, normalized_completions, tuple(definition_links.values()),
-        frozenset(name for _, name in own_names))
+        compile_result, syntax, definition_spans, normalized_completions, tuple(definition_links.values()))
+    own_names = _own_names(compile_result, syntax, normalized_symbols)
     return NavigationIndex(
         definition_links=tuple(
             sorted(
@@ -532,12 +529,10 @@ def _typed_hover_views(
     definition_spans: Mapping[tuple[str, str], SourceSpan],
     completions: tuple[tuple[Path, tuple[NavigationCompletion, ...]], ...],
     links: tuple[DefinitionLink, ...],
-    names: frozenset[SourceSpan],
 ) -> dict[str, tuple]:
     """`hover_targets` and `expression_types` of the index; types come from the rows of authored owners only.
 
-    A target is keyed by its definition span, an extern name or a form head or keyword by its token; a span
-    with two targets gets none. `names` are the spans of declared names and binders, which are never forms.
+    A target is keyed by its definition span, an extern name by its token; a span with two targets gets none.
     """
 
     tables, externs = [], []
@@ -547,8 +542,7 @@ def _typed_hover_views(
             tables.append(owner.typed_body.expression_types)
             externs.extend(_extern_targets(owner.typed_body.expression_types, bindings, syntax))
     found: dict[SourceSpan, set[HoverTarget]] = {}
-    for span, target in (*_callable_targets(definition_spans, completions), *_declared_targets(compile_result),
-                         *externs, *_form_targets(syntax, names)):
+    for span, target in (*_callable_targets(definition_spans, completions), *_declared_targets(compile_result), *externs):
         found.setdefault(span, set()).add(target)
     lines = _type_lines_by_span(tables, syntax)
     return {
@@ -690,29 +684,6 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
                 yield from ((slot.span, HoverTarget("slot", slot.name, _slot_line(slot))) for slot in declaration.slots)
 
 
-def _form_targets(
-    syntax: Mapping[SourceSpan, object],
-    names: frozenset[SourceSpan],
-) -> Iterator[tuple[SourceSpan, HoverTarget]]:
-    """Each head of an original list that the Form Index describes, and each keyword written in such a list.
-
-    A head is the list's first identifier, unless it is a binder or a declared name (`(list (f))` in `let*`).
-    The text is the index row: what the form is and where it is defined; a keyword's names its form.
-    """
-
-    meanings = form_meanings()
-    for form in syntax.values():
-        head = _identifier_at(form, 0)
-        row = None if head is None or head.span in names else meanings.get(head.resolved_name)
-        if row is None:
-            continue
-        name, (meaning, where) = _code_span(head.resolved_name), row
-        yield head.span, HoverTarget("form", head.resolved_name, f"**form** {name} · {where}\n\n{meaning}")
-        yield from ((item.span, HoverTarget(
-            "keyword", item.value, f"**keyword** {_code_span(item.value)} of {name} · {where}\n\n{name}: {meaning}"))
-            for item in form.items[1:] if type(item) is SyntaxKeyword)
-
-
 def _member_targets(module: object) -> Iterator[tuple[SourceSpan, HoverTarget]]:
     """Each record field of a module, with its `Record.field: Type` line as written; each variant and enum value."""
 
@@ -751,8 +722,7 @@ def hover_at_lsp_position(
     if at is None:
         return None
     types = dict(index.expression_types)
-    subject = (_link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
-               or _form_subject(index, at))
+    subject = _link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
     if subject is None:
         return None
     target, call, token, definition, typed = subject
@@ -819,10 +789,8 @@ def _link_subject(
     if target is None and link.target_kind == "binding":
         target = HoverTarget("binding", link.canonical_target)
     call = dict(index.call_results).get(link.canonical_target) if link.reference_kind == "procedure-call" else None
-    start = link.reference_span.start.offset  # compared first: resolving every path made a hover slow
     typed = link.definition_span if link.reference_kind == "argument-keyword" else next(
-        (span for span in types if span.start.offset == start and _start_key(span) == _start_key(link.reference_span)),
-        None)
+        (span for span in types if _start_key(span) == _start_key(link.reference_span)), None)
     return None if target is None else (target, call, link.reference_span, link.definition_span, typed)
 
 
@@ -853,14 +821,6 @@ def _typed_subject(
     return target, None, token, token, token
 
 
-def _form_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
-    """An untyped form head or a keyword of a form under the cursor (a typed head is a typed subject)."""
-
-    token = next((span for span, target in index.hover_targets if target.kind in _FORM_KINDS and at(span)), None)
-    return None if token is None else (dict(index.hover_targets)[token], None, token, token, None)
-
-
-_FORM_KINDS = frozenset({"form", "keyword"})  # `text` is the whole Markdown answer
 _EXTERN_KINDS = frozenset({"provider", "prompt file"})
 _SUMMARY_KINDS = frozenset({"field", "slot"})  # `text` is one line naming the type, shown first as types are
 
@@ -868,8 +828,6 @@ _SUMMARY_KINDS = frozenset({"field", "slot"})  # `text` is one line naming the t
 def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None, source: str, roots: tuple[Path, ...]) -> str:
     """`**kind** name · file:line`, then what is there: authored text as `lisp`, compiler text as `text`."""
 
-    if target.kind in _FORM_KINDS:
-        return target.text
     if target.kind in _EXTERN_KINDS:  # bound in the extern files: no source span
         return f"**{target.kind}** {_code_span(target.name)}\n\n{_fence('text', target.text)}"
     parts = [_fence("text", target.text)] if target.kind in _SUMMARY_KINDS else []
