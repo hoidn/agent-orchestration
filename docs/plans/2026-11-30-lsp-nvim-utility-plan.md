@@ -165,14 +165,51 @@ existing fixtures (extended where a row has no instance). Semantic tokens are
 unchanged unless a row gives one for free (an `export` name takes the token
 of what it names).
 
+## Second round: built-in forms and the outline
+
+Selected 2026-11-30 from what the first round left: on the seven files of the
+probe, the atoms that still answer nothing are almost all built-in language
+(form heads 35% of 432 without hover, keywords 74% of 332, the built-in types
+among the capitalised atoms), and a check in the owner's editor showed that
+the outline (`textDocument/documentSymbol`) lists no `defprompt`.
+
+- **D1, prompts in the outline.** A directly authored `defprompt` is a
+  document symbol like the other definitions, with its form's range and its
+  name's selection range, kind `String`.
+- **H4, hover for the built-in language.** The form registry
+  (`orchestrator/workflow_lisp/form_registry.py`) gains, for every public
+  registered head, tooling-only text: one line of syntax, one sentence of what
+  the form does, and one line for each keyword it takes. Hover shows it on a
+  form's head, and the keyword's line on a keyword whose nearest enclosing
+  list has a registered head with an entry for it (a slot kind `:text` inside
+  `defprompt`'s `:fills` included). A built-in type name written as a type
+  (`String`, `List[T]`, `Prompt[T]`) shows one line from a small table beside
+  the registry text. Where hover already answers on a head (the type of the
+  whole form), the new text is added below it, not in its place.
+
+Rules for H4: the text is authored from the
+[frontend specification](../design/workflow_lisp_frontend_specification.md)
+and the form's own parser, never from memory of another Lisp; a keyword is
+listed only if the form's parser accepts it; a test fails when a public
+registered head has no text or the table names a head or a type that does
+not exist, so the text cannot fall behind the registry silently. Heads are
+joined by the original syntax of the current compile, like every other row;
+nothing is answered inside a macro's arguments or a `defmacro`. Hover in an
+unsaved buffer is unchanged (the reason line).
+
+What this makes harder: the registry now carries prose that must change when
+a form's keywords change; the test checks presence, and the keyword check
+goes only as far as each parser exposes its accepted keywords. Hover on a
+keyword now depends on which list encloses it, so a keyword of a user's
+procedure call and a keyword of a built-in form are told apart by the
+enclosing head, by structure and not by spelling.
+
 ## Not selected
 
 - Answers in an unsaved buffer (definition, hover, completion of callables
   from the last good compile). The coverage plan's owner question 4 stands:
   default no. This is the largest remaining limit on use while typing, and
   signature help depends on it.
-- Hover for built-in forms, their keywords and built-in types: the compiler
-  holds no text about them; it needs an authored table.
 - A provider or prompt extern to its entry in the manifest file.
 - `textDocument/documentHighlight`, rename, workspace symbols.
 
@@ -200,3 +237,4 @@ options; the ledger records both tables.
 | 2026-11-30 | Review of B and C: merge after fixes. Revision: (1) a module's own name belongs only to its file span, the target of `import` links (the `defmodule` symbol no longer claims it), and a test holds that no own name has two definitions over the fixtures; through the server this was not visible, since each open file is its own entry and a module's own compile holds no import of it; (2) a local name's link covers only the root part of a dotted name: a later part goes to its field or answers `null` (a `match` binder's or a `:state` record's field), its hover shows the access's type lines without the binder's line, a reference to a binder has the root's range; semantic tokens unchanged; (3) an `Enum.MEMBER` of an imported enum answers: the type environment's entry is looked up under the row type's own name (canonical when imported), which also replaces the lookup by the node's enum name for local enums; (4) a `bind-proc` or `call` keyword's hover leads with the parameter's type lines from its binding name, when its uses in the callee are typed (`std/ask`'s parameters are used only as `provider-result` operands, which have no row, so they show none); (5) fixture `lsp_gd/twins.orc`: a second record with `text`, a second union with `DONE`, an enum value `DONE`, an imported enum member, a `defpath`, each with definition, hover and whole-range references cases; (6) `export` spans zipped strictly, the original syntax and keyword map built once per index. Probe on the four example files, both passes: unchanged from the row above (their field parts all link; none of the uncovered cases occurs in them). |
 | 2026-11-30 | Find-references from every open file: the definition is read from the requesting document's index as before; its links are gathered from the index of every open document whose compile is current, each through `_current_navigation`, without duplicates, in file and source order. An open document without a current compile adds nothing; the requesting document without one still answers `null`. The navigation cache holds one `(snapshot, index)` per open document and drops a document's pair when it closes or its snapshot is no longer the entry's current one. `gr` on a `defproc` or `defmodule` name in a library now lists its uses in an open caller. Tests: both files open, one open, the caller unsaved, the module name, a saved change in the caller read from its new compile. |
 | 2026-11-30 | On `main` (`34ed492aa`). Independent review of B and C: "merge after fixes"; the fixes and find-references across open files are the rows above. Whole suite on the branch: 26,331 passed, 6 failed, none in the language server (four `nanoBragg` harness tests that need a checkout beside the repository and fail the same way in any worktree, the base included; two provider timing tests that pass alone; load average about 60). After merging `main`: 835 language-server and Neovim tests passed; sampled tenth 2,628 passed, 1 failed (`test_host_work_is_charged_to_the_wall_budget`, passes alone three times). Probe with the Neovim files' options on the seven current files (all seven compile; before, four of seven), definition / hover answer rates at the first character of each atom: name (168) 60% / 92%; capitalised (225) 56% / 68%; dotted (94) 64% / 100%; keyword (332) 26% / 26%; first atom of a list (432) 12% / 65%. What answers nothing is built-in types, form heads and form keywords ("Not selected"). The owner's `init.lua` block is replaced by the `runtimepath` line, `vim.g.workflow_lisp_cmd` and the two highlight lines (owner: "you decide"); the old file is kept beside it. Checked in the owner's Neovim configuration on `main`: `gd` on a field, a fill keyword, an export name and a `bind-proc` keyword, `gr` from a binder and from a field's declaration, hover on a field; `chess.orc`, `improve_experiment_proposal.orc` and `designed.orc` open without diagnostics. |
+| 2026-11-30 | Second round selected by the coordinator while the owner asked for more work on the same goal: D1 (prompts in the outline) and H4 (hover for built-in forms, their keywords and built-in types, text in the form registry). Also observed in the owner's editor and not selected, because it needs the owner's ruling on unsaved buffers: completion offers procedures, workflows and form heads only (no local, type, prompt, field or keyword), and in an unsaved buffer form heads only. Branch `lsp-builtin-hover`. |
