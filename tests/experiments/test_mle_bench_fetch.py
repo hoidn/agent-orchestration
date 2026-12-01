@@ -26,6 +26,9 @@ from tests.agent_session_shims import closed_path
 FETCH = Path(__file__).resolve().parents[2] / "experiments" / "mle_bench_tasks" / "fetch.sh"
 FLOOR = 20 * 10**9  # the ladder's free-disk floor, 20 GB (family plan M9)
 DONE, FAILED, NO_ROOM = "done", "rules not accepted or download failed", "no room"
+# The fixed line after every search (what it cannot read).
+NOT_SEARCHED = ("  not searched: the inside of compressed archives, and text in encodings other than ASCII and UTF-8"
+                " (UTF-16 among them)")
 
 # Slug suffixes pick the stand-in's behaviour: `-fail` fails noisily, `-ask` asks the rules question, `-killed` kills
 # itself with SIGKILL, `-hang` starts a child in its process group and sleeps, `-stubborn` does the same ignoring
@@ -91,6 +94,10 @@ os.execv("/usr/bin/" + pathlib.Path(sys.argv[0]).name, sys.argv)
 RACING_RM = r'''
 import os, sys
 path = sys.argv[-1]
+if not os.path.basename(path).startswith("fetch-"):
+    if os.path.lexists(path):
+        os.unlink(path)
+    sys.exit(0)
 if os.path.lexists(path):
     os.unlink(path)
 with open(path, "w"):
@@ -257,7 +264,7 @@ def test_refuses_a_temporary_directory_in_the_token_directory_that_is_a_link(box
 
 def test_prints_one_fixed_line_per_competition_when_the_tool_fails_noisily_or_asks(box):
     done = box.run("leaf-classification", "birds-fail", "patent-ask")
-    want = (1, [f"leaf-classification: {DONE}", f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"], "")
+    want = (1, [f"leaf-classification: {DONE}", NOT_SEARCHED, f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"], "")
     assert (done.returncode, done.stdout.splitlines(), done.stderr) == want
 
 
@@ -285,7 +292,8 @@ def test_an_unreadable_disk_reading_counts_as_no_room(tmp_path):
 
 def test_runs_the_benchmark_s_python_and_never_a_mlebench_found_on_path(box):
     done = box.run("leaf-classification")
-    assert (done.stdout.splitlines(), (box.bin / "decoy-called").exists()) == ([f"leaf-classification: {DONE}"], False)
+    assert (done.stdout.splitlines(), (box.bin / "decoy-called").exists()) == (
+        [f"leaf-classification: {DONE}", NOT_SEARCHED], False)
 
 
 # --- where the key and the account name can go -----------------------------------------------------------------
@@ -430,7 +438,7 @@ def _run_on_a_terminal(box: Box, *slugs: str) -> tuple[int, bytes]:
 
 def test_on_a_terminal_the_pane_shows_only_the_fixed_lines(box):
     code, shown = _run_on_a_terminal(box, "leaf-classification", "birds-fail", "patent-ask")
-    want = [f"leaf-classification: {DONE}", f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"]
+    want = [f"leaf-classification: {DONE}", NOT_SEARCHED, f"birds-fail: {FAILED}", f"patent-ask: {FAILED}"]
     assert (code, shown.decode().splitlines()) == (1, want)
 
 
@@ -451,8 +459,9 @@ def _shows_the_name(box: Box, *texts: str) -> bool:
 
 def test_a_competition_whose_prepared_data_holds_the_account_name_is_dropped_with_a_count_and_its_paths(box):
     done = box.run("leaf-named")
-    want = [f"leaf-named: {FOUND.format(2)}", f"  prepared/public/by-{REDACTED}.txt", "  prepared/public/train.csv"]
-    assert (done.returncode, sorted(done.stdout.splitlines())) == (1, sorted(want))
+    lines = done.stdout.splitlines()
+    want = [f"leaf-named: {FOUND.format(2)}", f"  prepared/public/{REDACTED}", "  prepared/public/train.csv"]
+    assert (done.returncode, lines[0], sorted(lines[1:3]), lines[3:]) == (1, want[0], sorted(want[1:]), [NOT_SEARCHED])
 
 
 def test_a_competition_with_the_name_is_not_reported_done(box):
@@ -484,7 +493,7 @@ def test_the_search_gives_the_name_to_no_child_s_arguments_or_environment(box):
 def test_an_unreadable_file_in_the_prepared_data_fails_the_search_and_drops_the_competition(box):
     done = box.run("leaf-unreadable")
     assert (done.returncode, done.stdout.splitlines(), done.stderr) == (
-        1, ["leaf-unreadable: account name search failed"], "")
+        1, ["leaf-unreadable: account name search failed", NOT_SEARCHED], "")
 
 
 def _contexts(box: Box) -> tuple[Path, Path]:
@@ -499,7 +508,7 @@ def _contexts(box: Box) -> tuple[Path, Path]:
 def test_search_reports_each_build_context_with_a_count_and_its_paths(box):
     clean, named = _contexts(box)
     done = box.run("--search", str(clean), str(named))
-    want = [f"{clean}: no account name", f"{named}: {FOUND.format(1)}", "  data/notes.txt"]
+    want = [f"{clean}: no account name", NOT_SEARCHED, f"{named}: {FOUND.format(1)}", "  data/notes.txt", NOT_SEARCHED]
     assert (done.returncode, done.stdout.splitlines(), done.stderr) == (1, want, "")
 
 
@@ -515,13 +524,16 @@ def test_search_starts_no_download(box):
     assert (done.returncode, box.calls()) == (1, [])
 
 
-def test_search_redacts_the_name_in_a_directory_it_was_given(box):
-    ctx = box.root / f"ctx-{box.username}"
-    ctx.mkdir()
-    (ctx / "a.txt").write_text(box.username)
+def test_search_replaces_each_path_component_that_holds_the_name_whole(box):
+    ctx = box.root / "ctx"
+    (ctx / f"sub-{box.username}-x").mkdir(parents=True)
+    (ctx / f"sub-{box.username}-x" / "train.csv").write_text("id\n1\n")
+    (ctx / "data").mkdir()
+    (ctx / "data" / f"by-{box.username.upper()}.txt").write_text("x\n")
     done = box.run("--search", str(ctx))
-    want = [f"{box.root}/ctx-{REDACTED}: {FOUND.format(1)}", "  a.txt"]
-    assert done.stdout.splitlines() == want
+    lines = done.stdout.splitlines()
+    assert (lines[0], sorted(lines[1:4]), lines[4:]) == (f"{ctx}: {FOUND.format(3)}",
+        sorted([f"  data/{REDACTED}", f"  {REDACTED}", f"  {REDACTED}/train.csv"]), [NOT_SEARCHED])
 
 
 @pytest.mark.parametrize("given", ["relative-ctx", "/nonexistent-ctx-dir", ""])
@@ -563,3 +575,83 @@ def test_a_log_put_back_after_its_removal_is_not_written_and_the_tool_is_not_sta
     log = box.token_dir / "fetch-birds-fail.log"
     assert (done.stdout.splitlines(), done.stderr, box.calls(), log.read_text()) == (
         [f"birds-fail: {FAILED}"], "", [], "")
+
+
+# --- the review's findings (2026-11-30) ---------------------------------------------------------------------------
+
+TRACE_WAYS = [((), {"SHELLOPTS": "xtrace"}), (("/bin/bash",), {"SHELLOPTS": "xtrace"}), (("/bin/bash", "-x"), {}),
+              ((), {"BASH_ENV": "set -x"}), (("/bin/bash",), {"BASH_ENV": "set -x"})]
+
+
+@pytest.mark.parametrize("prefix, extra", TRACE_WAYS, ids=["shellopts", "bash-shellopts", "bash-x", "bash_env",
+                                                           "bash-bash_env"])
+def test_a_trace_the_caller_turns_on_shows_neither_the_key_nor_the_name(box, prefix, extra):
+    if "BASH_ENV" in extra:
+        rc = box.root / "trace-rc"
+        rc.write_text(extra["BASH_ENV"] + "\n")
+        extra = {"BASH_ENV": str(rc)}
+    done = box.run("leaf-named", prefix=prefix, **extra)
+    shown = done.stdout + done.stderr
+    assert (FOUND.format(2) in shown, box.key in shown, _shows_the_name(box, shown)) == (True, False, False)
+
+
+def test_a_utf8_locale_does_not_let_another_spelling_of_the_name_through_to_the_pane(box):
+    box.username = "ki" + box.username
+    (box.token_dir / "kaggle.json").write_text(json.dumps({"username": box.username, "key": box.key}))
+    other = "Kİ" + box.username[2:]  # KELVIN SIGN, I WITH DOT ABOVE: a UTF-8 locale folds them to "ki"
+    ctx = box.root / "ctx"
+    ctx.mkdir()
+    (ctx / f"by-{other}.txt").write_text("x\n")
+    done = box.run("--search", str(ctx), LC_ALL="C.UTF-8")
+    assert other not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "//"])
+def test_search_refuses_a_directory_that_is_a_link(box, suffix):
+    real = box.root / "real-ctx"
+    real.mkdir()
+    (real / f"by-{box.username}.txt").write_text("x\n")
+    (box.root / "link-ctx").symlink_to(real)
+    done = box.run("--search", str(box.root / "link-ctx") + suffix)
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+def test_refuses_a_token_file_with_two_account_names(box):
+    (box.token_dir / "kaggle.json").write_text(
+        '{"username": "decoy", "username": "' + box.username + '", "key": "' + box.key + '"}')
+    done = box.run("leaf-classification")
+    assert (done.returncode, done.stdout, box.calls()) == (2, "", [])
+
+
+def test_every_search_ends_with_the_line_of_what_it_cannot_read(box):
+    clean, _ = _contexts(box)
+    lines = box.run("leaf-classification", "leaf-named", "leaf-unreadable").stdout.splitlines()
+    lines += box.run("--search", str(clean)).stdout.splitlines()
+    assert lines.count(NOT_SEARCHED) == 4
+
+
+def _mark(box: Box, slug: str) -> Path:
+    return box.home / "mle-cache" / "prepared" / f".clean-{slug}"
+
+
+def test_a_clean_search_leaves_an_empty_mark_beside_the_competition_s_directory(box):
+    box.run("leaf-classification")
+    mark = _mark(box, "leaf-classification")
+    assert (mark.is_file(), mark.read_bytes()) == (True, b"")
+
+
+@pytest.mark.parametrize("slug", ["leaf-named", "leaf-unreadable", "leaf-killed", "birds-fail"])
+def test_a_matching_failed_or_killed_run_leaves_no_mark_and_removes_an_old_one(box, slug):
+    mark = _mark(box, slug)
+    mark.parent.mkdir(parents=True)
+    mark.write_text("")
+    box.run(slug)
+    assert not mark.exists()
+
+
+def test_a_run_stopped_while_the_tool_runs_leaves_no_mark(box):
+    mark = _mark(box, "leaf-hang")
+    mark.parent.mkdir(parents=True)
+    mark.write_text("")
+    _stop_while_running(box, "leaf-hang")
+    assert not mark.exists()
