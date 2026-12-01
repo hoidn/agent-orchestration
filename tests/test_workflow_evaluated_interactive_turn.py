@@ -866,6 +866,26 @@ def test_headless_never_after_a_watch_that_read_not_taken_just_before_the_transc
     assert (_failed(kit), len(_argvs(kit, "item0"))) == (["interactive_client_exited"], 1)
 
 
+@pytest.mark.parametrize("failing", ["reserve", "adapter"])
+def test_headless_when_the_private_terminal_cannot_be_set_up(kits, monkeypatch, capsys, transport_root, failing):
+    """The reservation or the adapter fails before anything has launched: the call runs headless with
+    `interactive_tmux_unavailable` and leaves no reservation and no interactive record."""
+    from orchestrator.providers.interactive_terminal import InteractiveTerminalError
+    from orchestrator.providers.interactive_terminal import InteractiveTerminalTurnQueueAdapter as Adapter
+
+    def fail(*args, **kwargs):
+        raise InteractiveTerminalError("interactive_terminal_socket_path_unavailable")
+
+    monkeypatch.setattr(Adapter, *(("reserve_recoverable", staticmethod(fail)) if failing == "reserve"
+                                   else ("__init__", fail)))
+    kit = kits("dialog")        # a TUI mode: the kit's headless launches converse
+    code = _in_process(kit, monkeypatch, "--chat")
+    out, err = capsys.readouterr()
+
+    assert (code, [reason for _how, reason in _codes(out + err)]) == (0, ["interactive_tmux_unavailable"])
+    assert (list(transport_root.iterdir()), _interactive(kit)) == ([], None)
+
+
 # --- launch: the three rules of the end, pinned by when the client is hung up (design N5) --------------------------
 
 

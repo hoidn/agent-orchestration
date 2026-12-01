@@ -58,7 +58,7 @@ REASONS = {
     "interactive_unsupported_template": "the template has no interactive client",
     "interactive_capped_run": "the run has a spend cap",
     "interactive_task_leading_dash": "the task begins with '-', which the CLI could read as an option",
-    "interactive_tmux_unavailable": "tmux is not installed",
+    "interactive_tmux_unavailable": "tmux is not installed, or its private server's directory cannot be set up",
     "interactive_task_too_long": f"the tmux command would be {TMUX_COMMAND_LIMIT} bytes or more",
     "interactive_task_not_taken": "the client did not take the task (a dialog, or it exited first)",
 }
@@ -200,13 +200,14 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     if sum(len(word.encode("utf-8")) + 1 for word in invocation.resolved_command) + PANE_WORDS_ALLOWANCE \
             >= TMUX_COMMAND_LIMIT:
         return TaskTurn(None, "interactive_task_too_long")
-    reservation = InteractiveTerminalTurnQueueAdapter.reserve_recoverable(TRANSPORT_ROOT)
+    transport = _transport(attempt_files.workspace)
+    if transport is None:
+        return TaskTurn(None, "interactive_tmux_unavailable")
+    reservation, adapter = transport
     attempt_files.create("interactive.json", (json.dumps(
         {"schema_version": "interactive_task_turn.v1", "cli": invocation.resolved_command[0],
          "reservation": reservation.to_dict(), "session_id": session_id}, sort_keys=True) + "\n").encode(),
         exclusive=True)
-    adapter = InteractiveTerminalTurnQueueAdapter(attempt_files.workspace, socket_root=TRANSPORT_ROOT,
-                                                  reservation=reservation)
     watch_line, type_line = attach_lines(reservation.path / "tmux.sock", reservation.session)
     say(console_line("interactive", "interactive", f"attach: {type_line}"))
     note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
@@ -221,6 +222,23 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
                           note)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
+
+
+def _transport(workspace: Path):
+    """A tmux reservation and its adapter, or None when either cannot be set up: nothing has launched, so the call
+    runs headless (N1), and a reservation already made is removed."""
+    try:
+        reservation = InteractiveTerminalTurnQueueAdapter.reserve_recoverable(TRANSPORT_ROOT)
+    except InteractiveTerminalError as error:
+        logger.warning("[interactive_tmux_unavailable] no reservation: %s", error)
+        return None
+    try:
+        return reservation, InteractiveTerminalTurnQueueAdapter(workspace, socket_root=TRANSPORT_ROOT,
+                                                                reservation=reservation)
+    except InteractiveTerminalError as error:
+        logger.warning("[interactive_tmux_unavailable] no adapter: %s", error)
+        _remove_reservation(reservation)
+        return None
 
 
 def _abandon_start(adapter, reservation, attempt_files, env, session_id: str, error: BaseException) -> None:

@@ -1605,7 +1605,8 @@ differs. No call keyword or binding selects it.
   - `interactive_unsupported_template`: no interactive row;
   - `interactive_capped_run`: the run has `--max-cost-usd`;
   - `interactive_task_leading_dash`: `T1` begins with `-`;
-  - `interactive_tmux_unavailable`: `tmux` is not on `PATH`;
+  - `interactive_tmux_unavailable`: `tmux` is not on `PATH`, or its private server's reservation or adapter cannot
+    be set up (nothing has launched yet);
   - `interactive_task_too_long`: the pane command would be 16,000 bytes or more;
   - `interactive_task_not_taken`: the client wrote no transcript within 60 seconds (a dialog at start, such as
     Claude's folder-trust question in a git repository it has never opened), or exited before writing one. This

@@ -263,7 +263,8 @@ The two sets of calls are disjoint: one flag, no conflict.
   - `T1` begins with `-`, which the CLI could read as an option
     (`interactive_task_leading_dash`);
   - the run has a spend cap (`interactive_capped_run`, N12);
-  - `tmux` is not on `PATH` (`interactive_tmux_unavailable`);
+  - `tmux` is not on `PATH`, or its private server's reservation or adapter cannot be set up,
+    before anything has launched (`interactive_tmux_unavailable`);
   - the client did not take the task (`interactive_task_not_taken`, N5).
 
   This is not a fallback in delivery: the bytes, the session and the contract launches are the
