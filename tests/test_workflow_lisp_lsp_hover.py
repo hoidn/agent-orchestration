@@ -18,10 +18,12 @@ import pytest
 from orchestrator.lsp import compile_driver as lsp_compile_driver
 from orchestrator.lsp import server as server_module
 from orchestrator.lsp import state as lsp_state
+from orchestrator.lsp.form_index import form_meanings
 from orchestrator.lsp.server import WorkflowLispLanguageServer
 from orchestrator.workflow_lisp.build_manifest_io import _json_data
 from orchestrator.workflow_lisp.compiler import compile_stage3_entrypoint
 from orchestrator.workflow_lisp.expressions import NameExpr
+from orchestrator.workflow_lisp.form_registry import registered_form_heads
 from orchestrator.workflow_lisp.procedure_typecheck import _semantic_identity
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 from orchestrator.workflow_lisp.syntax import SyntaxIdentifier
@@ -74,6 +76,15 @@ def _types(*lines: str) -> str:
 
 def _typed(lines: tuple[str, ...], rest: str) -> str:
     return f"{_types(*lines)}\n\n{rest}"
+
+
+SPEC_DOC = "`docs/design/workflow_lisp_frontend_specification.md`"
+
+
+def _form(head: str, section: str, meaning: str) -> str:
+    """H3: a form head's row of the Form Index, the specification's table of every registered head."""
+
+    return f"**form** `{head}` · {SPEC_DOC} {section}\n\n{meaning}"
 
 
 LOCAL_ASK = _hover(
@@ -239,7 +250,8 @@ PROMPT_CASES = {
         ((34, 63, 34, 77), _typed(("prompts.review: Prompt",),
                                   "**prompt file** `prompts.review`\n\n```text\nasset_file: prompts/review.md\n```")),
     ),
-    "form-head": ((ENTRY, 22, 5), ((22, 5, 22, 9), _types("(let* …): lsp_prompt_tokens/lib::Note"))),
+    "form-head": ((ENTRY, 22, 5), ((22, 5, 22, 9), _typed(
+        ("(let* …): lsp_prompt_tokens/lib::Note",), _form("let*", "§10", "Sequential bindings")))),
 }
 
 PLAN_STEPS = _typed(("Plan.steps: List[Note]",), _hover(
@@ -563,8 +575,10 @@ TYPE_CASES = {
         ((12, 18, 12, 22), _typed(("plan.steps: List[Note]", "plan: Plan"), _hover(
             "**binding** `plan` · `lsp_gd/entry.orc:12`", ("lisp", "(defproc first-text ((plan Plan)) -> String")))),
     ),
-    "form-head": ((GD_ENTRY, 13, 19), ((13, 19, 13, 30), _types("(list/length …): Int"))),
-    "form-head-of-a-body": ((GD_ENTRY, 15, 9), ((15, 9, 15, 16), _types("(or-else …): String"))),
+    "form-head": ((GD_ENTRY, 13, 19), ((13, 19, 13, 30), _typed(
+        ("(list/length …): Int",), _form("list/length", "§10.3", "A list's length")))),
+    "form-head-of-a-body": ((GD_ENTRY, 15, 9), ((15, 9, 15, 16), _typed(
+        ("(or-else …): String",), _form("or-else", "§10.2", "An `Optional`'s value, or a typed fallback")))),
     "let-binder": (
         (GD_ENTRY, 12, 12),
         ((12, 12, 12, 17), _typed(("notes: List[Note]",), _hover(
@@ -662,3 +676,61 @@ def test_a_name_typed_twice_with_two_results_or_by_two_owners_has_no_type() -> N
     assert _type_lines_by_span(((first, second),), syntax) == {}
     assert _type_lines_by_span(((first,), (second,)), syntax) == {}
     assert _type_lines_by_span(((first,), (first,)), syntax) == {first[0].span: ("a: Int",)}
+
+
+# H3: what a built-in form and a keyword written in it are, from the specification's Form Index.
+
+FORM_CASES = {
+    "form-head-with-no-type": ((GD_ENTRY, 11, 3), ((11, 3, 11, 10), _form("defproc", "§8.8", "A reusable effectful procedure"))),
+    "keyword-of-a-form": (
+        (GD_ENTRY, 29, 28),
+        ((29, 27, 29, 31), f"**keyword** `:max` of `loop/recur` · {SPEC_DOC} §13.1\n\n`loop/recur`: A bounded loop over typed state"),
+    ),
+    # a slot's kind is written in `(task :text)`, a list no form heads
+    "slot-kind": ((GD_ENTRY, 8, 33), None),
+}
+
+
+@pytest.mark.parametrize("case", FORM_CASES)
+def test_hover_on_forms_and_their_keywords(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = FORM_CASES[case]
+    assert _answer(coverage_server.hover(*cursor)) == expected
+
+
+def test_a_form_defined_in_another_document_names_that_document(prompt_server: _HoverWorkspace) -> None:
+    _, value = _answer(prompt_server.hover(ENTRY, 19, 5))
+    assert value.endswith(
+        "**form** `request-input` · `docs/design/workflow_lisp_durable_host_input.md`\n\n"
+        "Durable input from the host; its `HostReply` type comes from `(import std/host :only (HostReply))`")
+
+
+SHADOWS = """(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule shadows)
+  (export pick)
+  (defproc pick ((list Int)) -> Int
+    (let* ((max (+ list 1)))
+      max)))
+"""
+
+
+def test_a_binder_spelled_like_a_form_is_not_a_form(tmp_path: Path) -> None:
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "shadows.orc").write_text(SHADOWS, encoding="utf-8")
+    workspace = _HoverWorkspace(root, tmp_path, {})
+    try:
+        answers = {name: _answer(workspace.hover("shadows.orc", line, character))
+                   for name, (line, character) in {"list": (5, 18), "max": (6, 12), "let*": (6, 5)}.items()}
+    finally:
+        workspace.close()
+    assert {name: "**form**" in (answer or (None, ""))[1] for name, answer in answers.items()} == {
+        "list": False, "max": False, "let*": True}
+
+
+def test_every_registered_head_has_a_row_hover_reads() -> None:
+    """The Form Index is the only description of a form; the reference-coverage test keeps it complete."""
+
+    heads = set(registered_form_heads(target_dsl_version=None))
+    assert sorted(heads - set(form_meanings())) == []
