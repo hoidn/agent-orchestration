@@ -36,7 +36,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from experiments.compare.repos import dump, load, sha256_file
-from experiments.seed_set import host, ladder, layout, rules, seeds, spend, units
+from experiments.seed_set import host, ladder, layout, readout, rules, seeds, spend, units
 from experiments.seed_set import study as runner
 from experiments.seed_set.layout import (
     ARM_PROBE, CHOSEN, PLANNED, load_arms, study_runs, task_dir, task_rows, tranche_tasks,
@@ -427,6 +427,13 @@ def probe_rows(tasks, runs, settled):
             for task in tasks}
 
 
+def reference_patches(tasks, runs):
+    """The slots ("<task>/<arm>") whose final patch equals the reference diff: listed, counted as they score
+    (review ruling 3)."""
+    return [f"{task}/{arm}" for task in tasks for arm in PLANNED[ARM_PROBE]
+            if runs.get((task, arm), (None, {}))[1].get("reference_patch")]
+
+
 def complete_pairs(rows):
     """The tasks whose two runs are both valid."""
     return [task for task, row in rows.items() if all(slot["valid"] for slot in row.values())]
@@ -485,7 +492,9 @@ def arm_probe_readout(study, incomplete=(), reason=None):
             if "hidden" not in facts and not ended(facts):
                 give_hidden(study, records, facts)
         rows = probe_rows(tasks, runs, settled)  # a check past its backstop voids its pair now
-    out = arm_probe_result(rows) | {"incomplete_slots": list(incomplete), "reason": reason}
+    out = arm_probe_result(rows) | {"incomplete_slots": list(incomplete), "reason": reason,
+                                    "reference_patches": reference_patches(tasks, runs),
+                                    "limits": [readout.NETWORK_LIMIT]}
     study.results.mkdir(parents=True, exist_ok=True)
     dump(study.results / "arm-probe-readout.json", out)
     if out["verdict"] == "pass":

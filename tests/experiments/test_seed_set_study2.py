@@ -229,6 +229,16 @@ def test_the_calibration_readout_shows_no_probe_run(s2):
         ["calibration/direct"], [str(s2.work / "records" / "direct" / "run-2")])
 
 
+def test_the_calibration_readout_lists_a_reference_patch(s2):
+    runs = probe_and_calibration_runs(s2)
+    run = Path(runs["calibration"][0])
+    dump(run / "study.json", json.loads((run / "study.json").read_text()) | {"reference_patch": True})
+    s2.results.mkdir(parents=True)
+    dump(s2.results / layout.CHOSEN, {"tasks": [{"id": "t0-withheld", "rung": "T3w"}]})
+    report = study.write_readout(s2)
+    assert (report["reference_patches"], str(run) in (s2.results / "readout.md").read_text()) == ([str(run)], True)
+
+
 def test_no_probe_run_is_pooled(s2):
     probe_and_calibration_runs(s2)
     assert [str(p) for p in study.runs_to_pool(s2, "t0-withheld")] == [str(s2.work / "records" / "direct" / "run-2")]
@@ -320,16 +330,15 @@ def test_a_patch_that_differs_from_the_reference_is_no_reference_patch(tmp_path)
     assert units.reference_patch(tmp_path / "final.diff", tmp_path / "upstream.diff") is False
 
 
-def test_a_reference_patch_is_a_scan_hit_that_needs_a_verdict(tmp_path):
+def test_a_reference_patch_is_flagged_and_is_no_scan_hit_that_needs_a_verdict(tmp_path):
     records, package = tmp_path / "records", tmp_path / "package"
     (records / "collected").mkdir(parents=True)
     (package / "anchors").mkdir(parents=True)
     (records / "collected" / "final.diff").write_text(REFERENCE)
     (package / "anchors" / "package-upstream.diff").write_text(REFERENCE)
     dump(records / "record.json", {"scan": {"hits": [], "verdict": None}})
-    hits = units.scan_reference_patch(records, records / "collected" / "final.diff", package)
-    assert ([h["pattern"] for h in hits], rules.adjudication_command(records)) == (
-        [units.REFERENCE_PATCH], f"prepare.py scan --run {records}")
+    assert (units.is_reference_patch(records / "collected" / "final.diff", package),
+            rules.adjudication_command(records)) == (True, None)
 
 
 def test_a_candidate_session_listing_a_web_tool_is_an_isolation_incident(tmp_path):
@@ -560,6 +569,27 @@ def test_a_hidden_check_past_its_backstop_that_leaves_eleven_pairs_shows_counts_
     monkeypatch.setattr(host, "hidden_check", lambda *a, **k: {"passed": False, "failing": [], "timed_out": True})
     out = readout(p16)
     assert (out["verdict"], out["pairs"], "passe" in json.dumps(out)) == ("incomplete", 11, False)
+
+
+def test_a_reference_patch_with_no_upheld_hit_counts_as_it_scores_and_is_listed(p16):
+    probe_world(p16, sonnet=5, haiku=2)
+    records = p16.work / "records" / "direct_sonnet" / "run-0"  # t0's Sonnet run, which passed
+    dump(records / "study.json", json.loads((records / "study.json").read_text()) | {"reference_patch": True})
+    out = readout(p16)
+    assert (out["verdict"], out["sonnet_passes"], out["reference_patches"]) == (
+        "pass", 5, ["t0-withheld/direct_sonnet"])
+
+
+def test_the_arm_probe_readout_states_the_network_reach_limit(p16):
+    from experiments.seed_set import readout as calibration_readout
+    probe_world(p16, sonnet=5, haiku=2)
+    assert readout(p16)["limits"] == [calibration_readout.NETWORK_LIMIT]
+
+
+def test_the_calibration_readout_states_the_network_reach_limit_and_no_unverified_publicity():
+    from experiments.seed_set import readout as calibration_readout
+    assert (calibration_readout.NETWORK_LIMIT in calibration_readout.LIMITS,
+            [line for line in calibration_readout.LIMITS if "unverified" in line]) == (True, [])
 
 
 def test_a_second_readout_after_an_outcome_refuses(p16):

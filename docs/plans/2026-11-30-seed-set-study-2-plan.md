@@ -161,7 +161,8 @@ and this task closes what it can:
 - **How a run that reached the fix is counted.** Every hit needs a recorded verdict before a pool or a readout reads
   the run (the kit already refuses otherwise). A run adjudicated `contaminated` is invalid in the probe and excluded
   in the calibration (G4 counts it); three contaminated tasks stop the study (the kit's rule).
-- **Residual limit, stated in the readout:** a fetch spelled through variables, another host or a mirror is not
+- **Residual limit, stated in the readouts** (the calibration's and the arm probe's; review ruling 7): a fetch
+  spelled through variables, another host, a mirror or a list-form subprocess call is not
   detected; full network isolation needs a host-side relay for the vendor's API, the long-horizon kit's route,
   which this study does not build.
 - **Test first:** a planted line for each new pattern is a hit; a patch equal to the reference is a hit; a
@@ -358,7 +359,9 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   node past its 240 s bound is a failing node and the run stays valid; only the check's own backstop (the harness
   hanging, not a test) makes a run invalid (open point 12). A run that failed (no final patch, the 2,400 s call
   limit, a failing visible check) is valid and fails the hidden set: the limits are the same for both arms. An
-  invalid run is not replaced, since the caps are full and there is no retry.
+  invalid run is not replaced, since the caps are full and there is no retry. A run is contaminated, and so
+  invalid, only when a network-reach scan hit on it is upheld; a final patch equal to the reference with no such hit
+  is counted as it scores and listed in the readout (review ruling 3, 2026-11-30).
 - **Read on complete pairs only:** a task whose two runs are both valid. A pass is a run whose hidden set passes on
   every node. `S` and `H` are Sonnet's and Haiku's passes over the complete pairs, `n` their number.
 - **Outcomes, in this order (frozen):**
