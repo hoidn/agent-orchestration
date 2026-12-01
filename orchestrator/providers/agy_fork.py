@@ -53,13 +53,14 @@ class Bounds:
 
 BOUNDS = Bounds()
 POLL_SEC = 0.1
-EXIT_SETTLE_SEC = 1.0       # between the keys `/exit` and their Enter, as the probes typed them
 PANE_SIZE = "160x45"
 READY_ROWS = 5
 TRUST = "Do you trust the contents of this project?"
 MENU_ROW = "> /fork  Create a branch of the current conversation"
 MENU_HINT = "↑/↓ Navigate · enter Select · tab Complete"
 FORK_LINE = "> /fork"
+EXIT_INPUT = "> /exit"
+_EXIT_ROW = re.compile(r"> /exit(\s.*)?")     # a completion row for `/exit` itself, not a command that starts so
 CONFIRMED = "Forked conversation."
 EXIT_LINE = "Resume with -c (or command below):"
 _EXIT_ID = re.compile(r"agy --conversation=(\S+)")
@@ -153,7 +154,8 @@ def _dialogue(tui: "_Tui", session_id: str, version: str | None, cwd: Path) -> s
              screen.refuse("fork_not_confirmed", "the TUI did not confirm the fork"))
     pairs = len(_pairs(tui.look().rows))
     tui.type_literal("/exit")
-    time.sleep(EXIT_SETTLE_SEC)
+    tui.wait(screen.exit_typed, tui.bounds.menu,
+             screen.refuse("unexpected_screen", "the screen after /exit is not one that Enter may exit"))
     tui.press_enter()
     tui.wait(screen.exited, tui.bounds.exit, screen.refuse("exit_not_seen", "the TUI did not exit"))
     return tui.wait(partial(screen.pair, before=pairs), tui.bounds.pair,
@@ -192,6 +194,7 @@ class _Screen:
 
     def __init__(self, session_id: str, version: str | None, cwd: Path) -> None:
         self.session_id, self.version, self.cwd = session_id, version, cwd
+        self.previous: list[str] | None = None
 
     def refuse(self, reason: str, what: str) -> AgyForkFailed:
         if reason in _SCREEN_REASONS:
@@ -235,6 +238,19 @@ class _Screen:
             return None
         below = [row.removeprefix("⎿").strip() for row in look.rows[lines[-1] + 1:]]
         return True if CONFIRMED in below and f"To go back, use: /resume {self.session_id}" in below else None
+
+    def exit_typed(self, look: _Look) -> bool | None:
+        """Before the Enter of step 6: the input line (the last row exactly `> /exit`) with either no selected row
+        below it, or one selected row directly below it that is a completion row for `/exit` itself. The vendor's
+        `/exit` menu was not captured by the probes, so both are accepted. The screen must hold still across two
+        looks, so a menu still being drawn is not pressed."""
+        self.guard(look, "unexpected_screen", "the TUI ended while /exit was typed")
+        below = _below_last(look.rows, EXIT_INPUT)
+        settled, self.previous = look.rows == self.previous, look.rows
+        if below is None or not settled:
+            return None
+        selected = [row for row in below if row.startswith(">")]
+        return True if not selected or (selected == below[:1] and _EXIT_ROW.fullmatch(below[0])) else None
 
     def exited(self, look: _Look) -> bool | None:
         """Step 6: the TUI exited with status 0."""

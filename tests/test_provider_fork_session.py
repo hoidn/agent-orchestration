@@ -720,6 +720,9 @@ HINT = "  ↑/↓ Navigate · enter Select · tab Complete"
 USER_FORK = "> /fork  Fork this repository into a new project (user command)"
 MENUS = {"user_fork": [USER_FORK, HINT], "no_hint": [ROW],
          "quoted_menu": [USER_FORK, "  /fork  Create a branch of the current conversation at this point", HINT]}
+EXIT_MENUS = {"exit_user_cmd": ["> /exit-plan  Save the plan, then exit (user command)", "  /exit  Exit the CLI", HINT],
+              "exit_menu": ["> /exit  Exit the Antigravity CLI", HINT],
+              "exit_dialog": ["Messages are queued. Exit anyway?", "> Yes", "  No"]}
 
 def log(name, row):
     with open(kit / name, "a", encoding="utf-8") as out:
@@ -795,6 +798,8 @@ def tui():
         rows += [BORDER, "> " + state["typed"]]
         if state["typed"] == "/fork":
             rows += MENUS.get(mode, [ROW, HINT])
+        if state["typed"] == "/exit":
+            rows += EXIT_MENUS.get(mode, [])
         status = "esc to cancel" if mode == "new_version_screen" else "? for shortcuts" + " " * 60 + "Gemini 4 · low"
         return rows + [BORDER, status]
 
@@ -818,6 +823,9 @@ def tui():
             (store / f"{state['fork']}.db").write_text(
                 (store / f"{source}.db").read_text() + json.dumps({"parent": source}) + "\n")
             transcript.extend(["> /fork", "  ⎿  Forked conversation.", f"     To go back, use: /resume {source}"])
+        if typed == "/exit" and mode == "exit_user_cmd":
+            transcript.extend(["> /exit-plan", "  Running the user command exit-plan"])
+            return
         if typed == "/exit":
             if mode == "bad_exit":
                 finish(1)
@@ -1111,6 +1119,8 @@ NEVER = {
     "no_hint": ("unexpected_screen", "/fork"),
     "quoted_menu": ("unexpected_screen", "/fork"),
     "late_trust": ("trust_dialog", "/fork"),
+    "exit_user_cmd": ("unexpected_screen", "/fork\n/exit"),
+    "exit_dialog": ("unexpected_screen", "/fork\n/exit"),
     "no_confirm": ("fork_not_confirmed", "/fork\n"),
     "exit_source": ("fork_is_source", KEYS),
     "exit_old": ("fork_not_new", KEYS),
@@ -1153,6 +1163,15 @@ def test_agy_fork_ignores_a_stale_exit_pair(tmp_path):
     (launch,) = headless_launches(root)
     assert (conversation(launch) not in (OLD_ID, AGY_ID), (agy_store() / f"{conversation(launch)}.db").exists()) == (
         True, True)
+
+
+def test_agy_fork_presses_enter_on_the_vendor_exit_row(tmp_path):
+    """8. After `/exit`, a completion row for `/exit` itself, selected directly below the input line, is pressed."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="exit_menu")
+    seed_agy(root)
+    done = run(root, AGY_ID)
+    (tui,) = tuis(root)
+    assert (done.returncode, tui["keys"], len(headless_launches(root))) == (0, KEYS, 1), done.stderr
 
 
 def test_agy_fork_records_a_new_version_whose_screens_match(tmp_path):
