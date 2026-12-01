@@ -1750,10 +1750,18 @@ class InteractiveTerminalTurnQueueAdapter:
                 proof = self.abort(handle, deadline)
             return proof
 
+    def client_process_group(self) -> int | None:
+        """The process group of the started client, as its pane recorded it in `client.json`; None before."""
+        client = self._client_record()
+        return None if client is None else client["pgid"]
+
+    def _client_record(self) -> dict | None:
+        with lifecycle.opened(self._ensure_reservation()) as files:
+            return lifecycle.record(self._reservation, files, "client.json")
+
     def _wait_for_group_exit(self, until: float) -> None:
         """Poll the client's process group, recorded in `client.json`, until it is empty or `until`."""
-        with lifecycle.opened(self._ensure_reservation()) as files:
-            client = lifecycle.record(self._reservation, files, "client.json")
+        client = self._client_record()
         while client is not None and not lifecycle.group_empty(client) and self._monotonic() < until:
             self._wait(min(self._poll_interval_sec, max(0.0, until - self._monotonic())))
 

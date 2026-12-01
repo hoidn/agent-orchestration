@@ -2607,6 +2607,7 @@ def hang_up_client(tmp_path):
 @pytest.mark.parametrize("ended", [False, True], ids=["mid_turn", "at_prompt"])
 def test_interactive_adapter_hang_up_ends_the_client_within_the_grace(hang_up_client, ended) -> None:
     client = hang_up_client("ok")
+    assert client.adapter.client_process_group() == os.getpgid(client.pid)
     if ended:
         client.wait_turn_ended()
     began = time.monotonic()

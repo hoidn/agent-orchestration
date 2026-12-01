@@ -202,10 +202,13 @@ an owner choice ([Owner Decisions](#owner-decisions), 1).
     refused. Phased delivery passes its task in that list, so a phased task near that size cannot
     start. That is a latent defect of phased delivery, which has never run live; this design does
     not change it.
-  - A pane gets the environment its server was started with, not the environment of the client
-    that created the window, and the server's own `/proc/<pid>/environ` holds the same variables.
-  - `kill-pane` delivers SIGHUP to the CLI that the `sh -c` wrapper runs as a child, and the
-    wrapper then writes no exit-status file.
+  - A pane gets every variable of the environment its server was started with, except `PATH`,
+    which comes from the client that creates the window (T1.2). The adapter therefore creates the
+    pane with the server's environment, so the pane has exactly that environment.
+  - `kill-pane` ends the `sh -c` wrapper, which then writes no exit-status file. The CLI it runs
+    as a child loses its terminal, and on this machine (Linux 7.0) it is not reliably sent SIGHUP
+    as well: the stand-in saw its terminal read fail with no SIGHUP in about half of the hang-ups
+    (T1.2).
 
 ## Decisions
 
@@ -462,11 +465,13 @@ here. The new rules sit beside it in `native_store.py` and reuse its JSON line p
 ### N7. Ending the client
 
 The client is ended after the end rule (N5), on a timeout and on a signal (N11), by hanging up the
-pane. `kill-pane` closes the pane's terminal, and the CLI, which the `sh -c` wrapper runs as its
-child, receives SIGHUP. This is the path a TUI takes when its terminal window is closed. The
-wrapper then writes no exit-status file (*Measured*), so the runtime does not read one. The runtime
-waits up to 5 seconds for the client's process group to empty (`lifecycle.group_empty`), then runs
-the adapter's cleanup (SIGTERM, SIGKILL, `kill-server`, proof of absence).
+pane. `kill-pane` closes the pane's terminal: the `sh -c` wrapper ends, and the CLI it runs as
+its child loses its terminal, which a SIGHUP may or may not accompany (*Measured*). This is the
+path a TUI takes when its terminal window is closed. The wrapper then writes no exit-status file
+(*Measured*), so the runtime does not read one. The runtime waits up to 5 seconds for the client's
+process group to empty (`lifecycle.group_empty`), then runs the adapter's cleanup (SIGTERM,
+SIGKILL, `kill-server`, proof of absence). That grace and the cleanup are the rule; how the CLI
+reacts to the hang-up decides only how much of the grace it takes.
 
 The adapter gains two things:
 
@@ -577,8 +582,7 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - Processes the CLI moves out of its group are missed, as for a headless call, and P2 finds them.
 - **P2, `resume` and `invalidate` beside a surviving client.** After a SIGKILL of the run, the
   client and its tmux server live on. Both carry the attempt's result locator: the server was
-  started with the attempt's environment, and the pane gets the server's environment
-  (*Measured*).
+  started with the attempt's environment, and the pane is created with it (*Measured*).
   - `resume` and `invalidate` refuse `resume_attempt_process_alive`, as for a surviving headless
     process. The message adds the attach line and the exact `tmux -S <socket> kill-server`
     command, built from `interactive.json`.
@@ -605,8 +609,9 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   - It drops the exact names of `SESSION_UNSET` (`orchestrator/dashboard/terminal.py`) other
     than the result locator, which the call needs. These are the variables a surrounding Claude
     Code session sets. No whole prefix is stripped, since headless launches strip none today.
-  - The server is new for each attempt and started with exactly that environment, and a pane gets
-    the server's start environment (*Measured*). So the browser-terminal review's finding, that a
+  - The server is new for each attempt and started with exactly that environment, and the pane is
+    created with it too, since tmux takes a new window's `PATH` from the creating client
+    (*Measured*). So the browser-terminal review's finding, that a
     long-lived tmux server fixes its environment for later sessions, cannot apply here: no server
     outlives its attempt. tmux adds `TMUX`, `TMUX_PANE` and `TERM`.
   - The CLIs read their own subscription logins from their homes, as headless calls do. No key is

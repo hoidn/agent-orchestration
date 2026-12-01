@@ -21,7 +21,7 @@ SIGHUP; a real TUI exits then too).
 
 Modes (the first turn unless stated): `ok`; `block` (waits for `Kit.release` before answering); `dialog` (prints a
 question and writes neither file until a line is typed); `exit_unstarted` (exits 1 before writing any file);
-`interrupt` (an interrupt marker and no `turn_duration`); `bg_after_end` (`shell` for 5 s from the `turn_duration`,
+`interrupted` (an interrupt marker and no `turn_duration`); `bg_after_end` (`shell` for 5 s from the `turn_duration`,
 then a `<task-notification>` turn, `busy`, then `idle` and a second `turn_duration`); `bg_during_turn` (a report
 enqueued and removed inside the turn, `busy` throughout, one `turn_duration`); `bg_never` (`shell` from its
 `turn_duration` until it is ended); `no_registry` (no registry file); `unknown_status` (a status on no list from
@@ -127,7 +127,7 @@ def exit_early():
     raise SystemExit(3)
 
 
-def interrupt():
+def interrupted():
     answer()
     row("user", message={"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]})
     set_status("idle")
@@ -163,7 +163,7 @@ def bg_after_end():
     end()
 
 
-FIRST = {"block": block, "exit_early": exit_early, "interrupt": interrupt, "peer": peer,
+FIRST = {"block": block, "exit_early": exit_early, "interrupted": interrupted, "peer": peer,
          "bg_during_turn": bg_during_turn, "bg_after_end": bg_after_end,
          "bg_never": lambda: (answer(), end("shell")), "unknown_status": lambda: (answer(), end("stand-in-unknown")),
          "torn": lambda: (answer(), end(torn=True))}

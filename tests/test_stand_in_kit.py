@@ -477,8 +477,8 @@ def test_interactive_exit_unstarted_exits_1_before_any_file(tui):
 
 
 @needs_tmux
-def test_interactive_interrupt_ends_with_a_marker_and_no_turn_duration(tui):
-    client = tui("interrupt")
+def test_interactive_interrupted_ends_with_a_marker_and_no_turn_duration(tui):
+    client = tui("interrupted")
     last = client.watch(lambda sample: sample["rows"] and sample["rows"][-1]["type"] == "user"
                         and len(sample["rows"]) > 1 and sample["status"] == "idle")
     time.sleep(0.5)

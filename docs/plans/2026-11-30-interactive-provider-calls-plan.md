@@ -367,6 +367,9 @@ Each check needs a ledger row with the commit it runs on before its first call. 
     typed `/compact`, if the cap leaves room, shows the registry during a compaction.
   - During the contract launches: whether the headless `claude -p` process registers as a peer (a
     registry file for its pid under `sessions/`).
+  - At each hang-up: whether the real client exits on SIGHUP or on losing its terminal (how long
+    it takes within the 5 s grace), and that the cleanup leaves no process of the client's group
+    and no tmux server.
   - L2: both calls compare the contract launches' reported usage with the task turn's figures in
     `session.jsonl`.
 - *Cap:* 3 `claude-haiku-5-5` calls at effort `low` (2, plus 1 on an infrastructure failure), USD
