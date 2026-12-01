@@ -863,21 +863,24 @@ def test_launch_short_idle_between_two_turns_of_the_client_does_not_end_the_turn
 
 
 
+@pytest.mark.parametrize("mode, taken", [("block", True), ("dialog", False)], ids=["taken", "not_taken"])
 def test_signal_during_the_client_start_leaves_no_server_and_no_client(kits, homes, monkeypatch, capsys,
-                                                                       transport_root):
+                                                                       transport_root, mode, taken):
     """A run's signal that arrives while the adapter starts the client (its server and pane exist, nothing is
-    registered yet) still ends both."""
+    registered yet) still ends both. A client that had taken the task leaves the turn's records, as every ending
+    does; one that had not leaves none, since nothing ran."""
     from orchestrator.providers import interactive_terminal as terminal
     from orchestrator.providers.control import RunSignal
     original = terminal._TmuxInteractiveTerminalBackend.start_pane
 
     def start_pane(self, *args, **kwargs):
         target = original(self, *args, **kwargs)
-        _wait(lambda: any(homes.glob("projects/*/*.jsonl")))       # the client runs and has taken the task
+        if taken:
+            _wait(lambda: any(homes.glob("projects/*/*.jsonl")))       # the client runs and has taken the task
         raise RunSignal(signal.SIGINT)
 
     monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
-    kit = kits("block")
+    kit = kits(mode)
     assert _in_process(kit, monkeypatch, "--chat") == 130
     capsys.readouterr()
     (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
@@ -886,6 +889,9 @@ def test_signal_during_the_client_start_leaves_no_server_and_no_client(kits, hom
 
     _wait(lambda: _tui_alive(record["session_id"]) == [], timeout=10)
     assert subprocess.run(["tmux", "-S", str(socket), "list-sessions"], capture_output=True).returncode != 0
+    turn = path.parent / "interactive-turn.json"
+    assert ((path.parent / "session.jsonl").exists(), turn.exists() and json.loads(turn.read_text())["ended"]) \
+        == ((True, "signal") if taken else (False, False))
 
 
 def _watch_of(socket: Path):

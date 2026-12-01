@@ -548,7 +548,7 @@ the old attempt's messages, and `invalidate` runs the step again without them. A
 take the task and its task launch then opened its input) and has three files of its own:
 `interactive.json` (`{"schema_version": "interactive_task_turn.v1", "cli", "reservation", "session_id"}`,
 created exclusively before the client starts: the tmux reservation, as `phased-attempt.json` holds one, and
-the pinned session id); and, once the client has ended, however its turn ended, `session.jsonl` (mode `0600`,
+the pinned session id); and, once the client has ended, however its turn ended (a start cut short by a run's signal included, once the client has written its transcript; before that nothing ran, and neither file is written), `session.jsonl` (mode `0600`,
 created exclusively: a byte copy of the session's transcript as it stood at hang-up, unmasked provider
 content, labelled so where it is linked) and `interactive-turn.json`
 (`{"schema_version": "interactive_turn.v1", "session_id", "ended", "typed", "peer", "models", "registry"}`:

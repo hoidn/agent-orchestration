@@ -212,8 +212,8 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
     try:
         outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
-    except BaseException:       # a run's signal mid-start: nothing is registered yet, so end what the start made
-        _abandon_start(adapter, reservation)
+    except BaseException as error:  # a run's signal mid-start: nothing is registered yet, so end what the start made
+        _abandon_start(adapter, reservation, attempt_files, invocation.env, session_id, error)
         raise
     if outcome.status != "started":
         return _failed_start(outcome, reservation, attempt_files, invocation.env, session_id, note)
@@ -223,14 +223,21 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
 
 
-def _abandon_start(adapter, reservation) -> None:
+def _abandon_start(adapter, reservation, attempt_files, env, session_id: str, error: BaseException) -> None:
     """End the server and client of a start cut short (N11 P1), through the reservation's records as the adapter
-    ends a failed start; the error in flight stays the attempt's."""
+    ends a failed start; the error in flight stays the attempt's. Once they are gone, a client that had written its
+    transcript leaves the turn's records (N9), as every ending does; one that had not leaves none: nothing ran."""
     evidence = adapter.recover_failed(reservation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
     if not evidence.cleanup_complete:
         logger.warning("[interactive_cleanup_incomplete] a start cut short: %s", evidence)
         return
     _remove_reservation(reservation)
+    try:
+        taken = claude_transcript(env, session_id) is not None
+    except NativeStoreError:
+        taken = True        # `_record` logs the store's failure
+    if taken:
+        _record(attempt_files, env, session_id, _ending(error), (None, None), in_flight=True)
 
 
 def _remove_reservation(reservation) -> None:
