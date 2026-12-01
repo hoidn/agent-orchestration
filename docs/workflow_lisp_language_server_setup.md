@@ -398,8 +398,8 @@ characters is itself cut there and ends in `…`.
 | a variant or enum member where go-to-definition answers, or where it is declared | `**member** Outcome.DONE` and the member's line with its fields |
 | a binding name | its type, when all its uses have the same one, and its line |
 | the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]`; for a built-in form, then its text below |
-| the head of a built-in form (`defprompt`, `let*`, `provider-result`) | `**form** name`, its syntax line as a `lisp` block, one sentence of what it does, and one line per keyword it takes |
-| a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`) | `**keyword** :model · provider-result` and that keyword's line |
+| the head of a built-in form (`defprompt`, `let*`, `provider-result`), the file's root `workflow-lisp` and the `defmodule`, `import` and `export` heads | `**form** name`, its syntax line as a `lisp` block, one sentence of what it does, and one line per keyword it takes |
+| a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`), a header keyword (`:language`, `:target-dsl`), `import`'s `:as` and `:only` | `**keyword** :model · provider-result` and that keyword's line |
 | a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type it names (`List[T]` and `String`) |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
@@ -426,10 +426,8 @@ arguments or expansion or a `defmacro` (a library form called as a macro,
 `review-revise-loop` or `sp.review-revise-loop` under its import's alias,
 answers on its head only), on the forms inside a `defun` body (the compiler
 inlines it at each call, so no form keeps the body's span), on the keywords
-of `record`, `record-update`, `variant` and `call` (field and input names),
-and on the module header and directives (`workflow-lisp`, `:language`,
-`:target-dsl`, the `defmodule`, `import` and `export` heads, `:as`, `:only`),
-which the compile keeps no original syntax for. A type is not shown where the
+of `record`, `record-update`, `variant` and `call` (field and input names).
+A type is not shown where the
 compiler typed the text twice with two results, where two procedures typing
 the same text disagree, or where the type has a compiler-generated name (a
 `loop/recur` `:state` record); a generic body shows its type parameters

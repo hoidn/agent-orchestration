@@ -1,0 +1,47 @@
+"""Hover where none showed before, through a real stdio server (plan 2026-11-30, fifth round).
+
+Positions are 0-based LSP (line, UTF-16 character). An expected answer is the hover range and the first line of
+the Markdown (its heading), or `None` for a `null` answer; the registry prose below the heading is not asserted.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_workflow_lisp_lsp_definition_coverage import COVERAGE_ROOT, GD_ENTRY
+from tests.test_workflow_lisp_lsp_hover import _answer, _HoverWorkspace
+
+
+# (document, cursor line, cursor character) -> ((start line, start, end line, end), first line) or None
+HEADER_CASES = {
+    "root-head": ((GD_ENTRY, 0, 3), ((0, 1, 0, 14), "**form** `workflow-lisp`")),
+    "language-keyword": ((GD_ENTRY, 1, 4), ((1, 3, 1, 12), "**keyword** `:language` · `workflow-lisp`")),
+    "target-dsl-keyword": ((GD_ENTRY, 2, 5), ((2, 3, 2, 14), "**keyword** `:target-dsl` · `workflow-lisp`")),
+    "defmodule-head": ((GD_ENTRY, 3, 4), ((3, 3, 3, 12), "**form** `defmodule`")),
+    "import-head": ((GD_ENTRY, 4, 4), ((4, 3, 4, 9), "**form** `import`")),
+    "import-as": ((GD_ENTRY, 4, 24), ((4, 23, 4, 26), "**keyword** `:as` · `import`")),
+    "import-only": ((GD_ENTRY, 4, 34), ((4, 33, 4, 38), "**keyword** `:only` · `import`")),
+    "export-head": ((GD_ENTRY, 5, 4), ((5, 3, 5, 9), "**form** `export`")),
+    # a header value is a literal: nothing
+    "header-value-string": ((GD_ENTRY, 1, 15), None),
+}
+
+
+def _heading(result: dict[str, object] | None) -> tuple[tuple[int, int, int, int], str] | None:
+    answer = _answer(result)
+    return None if answer is None else (answer[0], answer[1].split("\n", 1)[0])
+
+
+@pytest.fixture(scope="module")
+def coverage_server(tmp_path_factory: pytest.TempPathFactory):
+    workspace = _HoverWorkspace(
+        COVERAGE_ROOT, tmp_path_factory.mktemp("hover"), {"provider_externs_path": "providers.json"}
+    )
+    yield workspace
+    workspace.close()
+
+
+@pytest.mark.parametrize("case", HEADER_CASES)
+def test_hover_on_the_file_header_and_directives(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = HEADER_CASES[case]
+    assert _heading(coverage_server.hover(*cursor)) == expected

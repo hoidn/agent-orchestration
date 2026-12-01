@@ -1081,7 +1081,8 @@ original syntax; the answer's `range` is that token.
 | the head of a built-in form | after the form's type, when it has one: the form's syntax line, one sentence of what it does and one line per keyword it takes, from `FORM_TEXT` in the form registry | H4 |
 | a built-in form's keyword (`:max`), a slot's kind (`:text` inside `:fills`) | the keyword's line and the form it belongs to | H4 |
 | a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type name it holds, from `BUILTIN_TYPE_TEXT` | H4 |
-| a macro head, anything inside a `defmacro` or a macro call's arguments (a library form called as a macro answers on its head only), the module header and directives (`workflow-lisp`, `:language`, `defmodule`, `import`, `export`: no original syntax is kept for them), a name inside `List[A B]`, a literal | nothing | not built |
+| the module header and directives: the root `workflow-lisp`, `:language`, `:target-dsl`, the `defmodule`, `import` and `export` heads, `:as`, `:only` | the form's or keyword's text, as above; the reader keeps their spans as the syntax module's tooling-only `header_tokens` | utility plan, fifth round |
+| a macro head, anything inside a `defmacro` or a macro call's arguments (a library form called as a macro answers on its head only), a name inside `List[A B]`, a literal | nothing | not built |
 
 In H1 the target of a definition link decides the answer: a `defprompt`
 declaration, a procedure or workflow definition, a module, or any other span

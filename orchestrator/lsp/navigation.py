@@ -847,7 +847,8 @@ def _builtin_hovers(
     first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
     name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
     called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
-    token that is a definition's own name or a link's reference keeps that answer.
+    token that is a definition's own name or a link's reference keeps that answer. The file header and the
+    directives answer from the reader's `header_tokens` (`_header_rows`).
     """
 
     elaborated = _elaborated_spans(compile_result)
@@ -859,6 +860,7 @@ def _builtin_hovers(
         walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated)
         for form in source.syntax_module.forms:
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
+        rows.update(_header_rows(source.syntax_module))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
     taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
     return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
@@ -952,7 +954,7 @@ def _item_rows(
     for item in datum.items:
         owner = _keyword_owner(item.value, chain) if type(item) is SyntaxKeyword and not names else None
         if owner is not None:
-            yield item.span, f"**keyword** {_code_span(item.value)} · {_code_span(owner[0])}\n\n{owner[1]}"
+            yield item.span, _keyword_markdown(item.value, *owner)
         yield from _form_rows(item, chain, walk, type(previous) is SyntaxKeyword and previous.value in author_lists)
         previous = item
 
@@ -999,6 +1001,24 @@ def _keyword_owner(keyword: str, chain: tuple[tuple[SyntaxList, str | None], ...
         line = FORM_TEXT[named[1]].nested_keywords.get(keyword)
         return None if line is None else (named[1], line)
     return None
+
+
+def _header_rows(syntax_module: WorkflowLispSyntaxModule) -> Iterator[tuple[SourceSpan, str]]:
+    """The registry text of the root head, the header keywords and each directive's head and `import` keyword,
+    from the reader's `header_tokens` (the compile keeps no original syntax for them)."""
+
+    for form, token, span in syntax_module.header_tokens:
+        line = FORM_TEXT[form].keywords.get(token) if token.startswith(":") else None
+        if token == form:
+            yield span, _form_markdown(form, FORM_TEXT[form])
+        elif line is not None:
+            yield span, _keyword_markdown(token, form, line)
+
+
+def _keyword_markdown(keyword: str, form: str, line: str) -> str:
+    """`**keyword** :name · form`, then the keyword's line."""
+
+    return f"**keyword** {_code_span(keyword)} · {_code_span(form)}\n\n{line}"
 
 
 def _form_markdown(name: str, text: object) -> str:

@@ -220,6 +220,11 @@ class WorkflowLispSyntaxModule:
     forms: tuple[SyntaxNode, ...]
     span: SourceSpan
     module_path: str
+    # The root head, each header keyword, and each directive's head and `import` option keyword, as
+    # `(form, token, span)`, for the language server's hover only.
+    header_tokens: tuple[tuple[str, str, SourceSpan], ...] = field(
+        default=(), compare=False, repr=False, metadata=_TOOLING_ONLY
+    )
 
     @property
     def module_name(self) -> str | None:
@@ -257,9 +262,11 @@ def build_syntax_module(parse_tree: ListExpr) -> WorkflowLispSyntaxModule:
     import_directives: list[ImportDirective] = []
     export_directive: ExportDirective | None = None
     seen_non_directive = False
+    header_tokens: list[tuple[str, str, SourceSpan]] = [("workflow-lisp", "workflow-lisp", head.span)]
     for item in root.items[1:]:
         if isinstance(item, ListExpr) and item.items and isinstance(item.items[0], KeywordAtom):
             keyword = item.items[0]
+            header_tokens.append(("workflow-lisp", keyword.value, keyword.span))
             if keyword.value not in {":language", ":target-dsl"}:
                 _raise_error(f"unknown header keyword `{keyword.value}`", span=keyword.span)
             value = _parse_header_value(item)
@@ -296,6 +303,7 @@ def build_syntax_module(parse_tree: ListExpr) -> WorkflowLispSyntaxModule:
                     code="frontend_parse_error",
                 )
             module_directive = _parse_module_directive(syntax_node, datum)
+            header_tokens.extend(_directive_tokens(head_name, datum))
             continue
         if head_name == "import":
             if seen_non_directive or export_directive is not None:
@@ -305,6 +313,7 @@ def build_syntax_module(parse_tree: ListExpr) -> WorkflowLispSyntaxModule:
                     code="frontend_parse_error",
                 )
             import_directives.append(_parse_import_directive(syntax_node, datum))
+            header_tokens.extend(_directive_tokens(head_name, datum))
             continue
         if head_name == "export":
             if seen_non_directive:
@@ -320,6 +329,7 @@ def build_syntax_module(parse_tree: ListExpr) -> WorkflowLispSyntaxModule:
                     code="frontend_parse_error",
                 )
             export_directive = _parse_export_directive(syntax_node, datum)
+            header_tokens.extend(_directive_tokens(head_name, datum))
             continue
         seen_non_directive = True
         forms.append(syntax_node)
@@ -351,7 +361,16 @@ def build_syntax_module(parse_tree: ListExpr) -> WorkflowLispSyntaxModule:
         forms=tuple(forms),
         span=root.span,
         module_path=module_path,
+        header_tokens=tuple(header_tokens),
     )
+
+
+def _directive_tokens(form: str, datum: SyntaxList) -> list[tuple[str, str, SourceSpan]]:
+    """A parsed directive's head and, for `import`, each option keyword, as `(form, token, span)`."""
+
+    keywords = datum.items[2::2] if form == "import" else ()
+    return [(form, form, datum.items[0].span),
+            *((form, item.value, item.span) for item in keywords if isinstance(item, SyntaxKeyword))]
 
 
 def ensure_syntax_datum(
