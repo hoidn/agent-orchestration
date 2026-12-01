@@ -1699,7 +1699,7 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   of the broken-resume path only the refusal on resume is in place; the minor version increment,
   the tag of the last release that resumes such runs and the compatibility-table row are not done.
   The same holds for the correction of a loop state or `match` arm binder that hides a bound
-  argument, above, and for the five below that move digests. All seven are owed at the next
+  argument, above, and for the six below that move digests. All eight are owed at the next
   release, `0.4.0`, which creates the compatibility table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
 - **A `let-proc` local called by name reads each capture where the local is written.** A local
   called by name (or through a `let*` name bound to it and called) passed each capture the
@@ -1806,12 +1806,25 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   let-proc-string-capture-in-provider-procedure; a local or a role called by name, twice, through
   a `let*` or in an `if`, in such a procedure or in a local with no effect, also through a second
   procedure, a generic one or a macro). A bound value with a binder is now named by that binder,
-  and such a program builds and runs. A `bind-proc` whose bound value is computed (`(+ v 1)`) has
-  no binder and keeps the crash. A `bind-proc` or a local whose bound value reads a parameter of the expanded procedure,
-  passed to a `ProcRef` parameter, stays refused with `proc_ref_binding_parameter_unsupported`
-  (`E8`). No program that built before changes its closed program, digest or identities (over
-  3,647 programs, generated ones, the defect record's rows and the let-proc capture corpus, and
-  the experiments inventory).
+  and those rows build and run; a local whose result is passed to a role as its model stays a
+  `compiler_defect`, another one (row let-proc-local-result-as-role-model). A `bind-proc` whose
+  bound value is computed (`(+ v 1)`) has no binder and keeps the crash. A `bind-proc` or a local
+  whose bound value reads a parameter of the expanded procedure, passed to a `ProcRef` parameter,
+  stays refused with `proc_ref_binding_parameter_unsupported` (`E8`). Keying by binder also
+  separates two `bind-proc`s of one procedure with no effect over the same spelling of a name bound
+  again between them (a workflow input bound again by `let*`, a nested `let*`, a loop state), both
+  passed to a `ProcRef` parameter, in a workflow or a procedure: keyed by spelling they shared one
+  specialization, and the second read the first binding, against [specification 7.8](../docs/design/workflow_lisp_frontend_specification.md#78-procedure-references)
+  (a later binding of a name a bound value reads does not change the value). For example
+  `(let* ((k 3) (r1 (bind-proc (proc-ref add) :n k))) (let* ((k 100) (r2 (bind-proc (proc-ref add)
+  :n k))) (+ (ap r1 1) (* 1000 (ap r2 1)))))` ran to 4004 and now runs to 101004, and the model
+  passed through two such references launched `hainet` where `sonnet` was bound (rows
+  bind-proc-rebound-name-passed, -models). Such a run was wrong before; the program compiles
+  under a new digest, so `resume` of a run of it recorded before this change refuses with
+  `resume_program_changed`: start a new run. With an effect in the procedure or in the one taking
+  the references the program crashed before and now runs right. No other program that built
+  before changes its closed program, digest or identities (the experiments inventory, the defect
+  record's rows, the let-proc capture corpus and the generated programs compared).
 
 ### Run-time corrections without a new target
 
