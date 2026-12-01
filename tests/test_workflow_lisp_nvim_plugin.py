@@ -16,7 +16,8 @@ COVERAGE_ROOT = REPO_ROOT / "tests/fixtures/workflow_lisp/modules/valid/lsp_defi
 EXAMPLES = REPO_ROOT / "workflows/examples"
 
 # Opens each file in turn, waits for its compile (semantic tokens or a diagnostic), records what the buffer got;
-# then, when asked, runs go-to-definition at the first `pattern` on `line` of the last file.
+# then, when asked, runs go-to-definition at the first `pattern` on `line` of the last file, or inserts `text`
+# as a new line after line `after` of the last file without saving and records the completion labels at its end.
 _SCRIPT = r"""
 local spec = vim.json.decode(table.concat(vim.fn.readfile(vim.env.ORC_NVIM_SPEC), "\n"))
 vim.g.workflow_lisp_cmd = { vim.env.ORC_NVIM_PYTHON, "-m", "orchestrator.lsp" }
@@ -68,6 +69,17 @@ local ok, failure = xpcall(function()
       line = vim.api.nvim_get_current_line(),
     }
   end
+  if spec.completion then
+    local bufnr = vim.api.nvim_get_current_buf()
+    local after, text = spec.completion.after, spec.completion.text
+    vim.api.nvim_buf_set_lines(bufnr, after, after, true, { text })
+    local responses = vim.lsp.buf_request_sync(bufnr, "textDocument/completion", {
+      textDocument = { uri = vim.uri_from_bufnr(bufnr) }, position = { line = after, character = #text } }, 30000) or {}
+    result.completion = {}
+    for _, response in pairs(responses) do
+      for _, item in ipairs((response.result or {}).items or {}) do table.insert(result.completion, item.label) end
+    end
+  end
   for _, client in ipairs(vim.lsp.get_clients()) do client:stop() end
   vim.wait(30000, function() return #vim.lsp.get_clients() == 0 end, 20)
 end, debug.traceback)
@@ -77,12 +89,16 @@ vim.cmd(ok and "qa!" or "cquit 1")
 """
 
 
-def open_in_neovim(tmp_path: Path, files: list[Path], definition: dict | None = None, cwd: Path | None = None) -> dict:
+def open_in_neovim(
+    tmp_path: Path, files: list[Path], definition: dict | None = None, cwd: Path | None = None,
+    completion: dict | None = None,
+) -> dict:
     """Run `_SCRIPT` in `nvim --clean` with the plugin on the path; return its result (raises on a script error)."""
     nvim = shutil.which("nvim")
     assert nvim is not None, "the plugin tests require installed nvim"
     spec_path, result_path, script_path = tmp_path / "spec.json", tmp_path / "result.json", tmp_path / "plugin.lua"
-    spec = {"files": [str(f) for f in files], **({"definition": definition} if definition else {})}
+    spec = {"files": [str(f) for f in files], **({"definition": definition} if definition else {}),
+            **({"completion": completion} if completion else {})}
     spec_path.write_text(json.dumps(spec), encoding="utf-8")
     script_path.write_text(_SCRIPT, encoding="utf-8")
     # No PYTHONPATH from the test: the plugin sets it to the checkout that holds it.
@@ -164,3 +180,15 @@ def test_the_inputs_stem_directory_supplies_a_missing_sibling_manifest(tmp_path:
     [entry] = open_in_neovim(tmp_path, [workspace / "ask_roles.orc"])["files"]
 
     assert entry["diagnostics"] == []
+
+
+def test_completion_in_an_unsaved_line_offers_the_fields_of_the_binder_first(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "inputs" / "ask_roles").mkdir(parents=True)
+    shutil.copy(EXAMPLES / "ask_roles.orc", workspace / "ask_roles.orc")
+    shutil.copy(EXAMPLES / "inputs/ask_roles/providers.json", workspace / "inputs/ask_roles/providers.json")
+
+    result = open_in_neovim(tmp_path, [workspace / "ask_roles.orc"],
+                            completion={"after": 34, "text": "      (reviewer (judge :task task :steps plan."})
+
+    assert (result["files"][0]["diagnostics"], result["completion"][:1]) == ([], ["steps"])
