@@ -1618,7 +1618,8 @@ differs. No call keyword or binding selects it.
   template's `env_unset` names and without the exact names a surrounding Claude Code session sets (`SESSION_UNSET`
   but the locator). `activity.txt` gets the watch and type commands.
 - **The end rule.** Every 0.5 seconds the runtime reads the session's transcript
-  (`<config home>/projects/<dir>/<ID>.jsonl`, the home from the client's own `CLAUDE_CONFIG_DIR` or `HOME`) and
+  (`<config home>/projects/<dir>/<ID>.jsonl`, the home from the client's own `CLAUDE_CONFIG_DIR`, else `.claude` of
+  its `HOME`; the first branch is covered by stand-ins only) and
   Claude's process registry (`<config home>/sessions/<pid>.json` of a pid in the client's process group). The task
   turn has ended when an end marker (`system`/`turn_duration` or an interrupt marker) follows the task's prompt row,
   the registry names the pinned session and has read `idle` for 3 seconds in a row, and no read-write tmux client is
@@ -1647,5 +1648,6 @@ differs. No call keyword or binding selects it.
   `attempt_unmetered`). Live (L1), the contract launch's reported totals were at least the transcript's sum for both
   turns; no exact reconciliation is made.
 - **Verified** against the real `claude` 2.1.333 on 2026-11-30 (design *Live*: L0, the registry probe and L1's two
-  runs). Covered by stand-ins only: the fallbacks other than a direct start, a timeout, a signal, `resume` beside a
-  surviving client, the switched session, a peer message and the record's counts.
+  runs, on commit `ea8b87226`). The end path's later changes (the live-call registration, the turn's records, where the hang-up and the console line sit, the reservation's removal) have run against stand-ins only. Covered by stand-ins only: the fallbacks other than a direct start, a timeout, a signal,
+  `resume` beside a surviving client, the switched session, a peer message, the record's counts, and a config home
+  taken from `CLAUDE_CONFIG_DIR` (L1 used `HOME`'s `.claude`).

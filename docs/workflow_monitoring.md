@@ -225,6 +225,12 @@ contract would meet the same.
 
 Before you rely on it:
 
+- Any of your Claude Code sessions on this machine can send this agent a
+  message, as it can any Claude session of yours, and the agent runs with
+  permission checks bypassed: such a message can make it do anything a line
+  typed here can. `interactive-turn.json` counts those that reached the task
+  turn (`peer`).
+
 - A call started in a git repository Claude has never opened shows its
   folder-trust question first. Unless someone attaches and answers it within
   60 seconds, the call falls back to its headless task launch, and the console

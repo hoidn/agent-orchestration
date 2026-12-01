@@ -552,7 +552,10 @@ the pinned session id); and, once the client has ended, however its turn ended, 
 created exclusively: a byte copy of the session's transcript as it stood at hang-up, unmasked provider
 content, labelled so where it is linked) and `interactive-turn.json`
 (`{"schema_version": "interactive_turn.v1", "session_id", "ended", "typed", "peer", "models", "registry"}`:
-how the turn ended, `idle`, `timeout`, `signal`, `client_exited`, `not_taken` or `session_switched`; the
+how the turn ended: `idle` (the end rule held), `not_taken` (no transcript within the start grace, or the
+client exited before writing one), `client_exited`, `timeout`, `signal` (a run's signal, in the main thread or as a
+map item's latched cancellation), `session_switched`, `interactive_store_unreadable` (the failure's own code) or
+`error` (any other exception while the turn ran); the
 lines a person submitted after the task and the messages from other Claude sessions; the models the
 assistant rows name; the last `sessionId` and `status` the runtime read from Claude's process registry).
 Its `activity.txt` starts with the runtime's own lines (the attach commands, a line when a hold starts and

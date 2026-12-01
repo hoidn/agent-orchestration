@@ -320,8 +320,9 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
 
 - Interactive task turns (`run --chat`; [providers](providers.md#interactive-task-turns-run---chat))
   - Each such attempt starts its own tmux server, ended with the attempt, on the socket
-    `/tmp/orc-peer-<token>/tmux.sock`: the directory is created with mode `0700` and the socket has mode
-    `0600`, both owned by the run's user. The attach commands (on the console, in `activity.txt`, on the Chat tab
+    `/tmp/orc-peer-<token>/tmux.sock`. Its protection is the directory, created with mode `0700` and owned by
+    the run's user; the socket itself reads `0600` with no client attached and `0700` while one is (tmux changes it),
+    so its mode is no boundary. The directory is removed once the attempt's cleanup has proved the server gone. The attach commands (on the console, in `activity.txt`, on the Chat tab
     and in `report`) are not secret; whoever can open that socket, the same user or root, gets a terminal into an
     agent that runs with permission checks bypassed, which can run any command as the owner. The runtime never
     types into the client.

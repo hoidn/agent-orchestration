@@ -24,10 +24,11 @@ owns the built behavior.
   other call runs as before: a two-turn `agy` call opens its task launch's input, other two-turn
   calls run headless, each with its console line and reason.
 - Verified against the real `claude` 2.1.333 (*Live*: L0, the registry probe, and L1's two runs
-  on 2026-11-30): the end rule with a background agent and a background shell command, the
-  read-write hold, typing during and after a turn, the hang-up and its cleanup, and the headless
-  resume of the TUI-made session keeping its context. The rest is covered by the stand-in TUI in
-  real tmux ([Not Established](#not-established)).
+  on 2026-11-30, on commit `ea8b87226`): the end rule with a background agent and a background
+  shell command, the read-write hold, typing during and after a turn, the hang-up and its cleanup,
+  and the headless resume of the TUI-made session keeping its context. The end path's later changes (the live-call registration, the turn's records, where the hang-up and the console line sit, the reservation's removal) have run against stand-ins only. A config home
+  taken from `CLAUDE_CONFIG_DIR` is covered by stand-ins only (L1 used `HOME`'s `.claude`). The rest
+  is covered by the stand-in TUI in real tmux ([Not Established](#not-established)).
 
 **What it owns and what it consumes.** It owns the contracts N1 to N12 below. It consumes the
 following without changing what they promise:
@@ -615,8 +616,8 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
     `cancellation_requested`.
   - The first SIGINT, SIGTERM or SIGHUP hangs up the client (N7) and ends its server. In the main
     thread the signal's exception does it as it passes; a map item's poll reads the latched
-    cancellation and fails its attempt as a cancelled headless call does
-    (`provider_exit_nonzero`).
+    cancellation and ends the turn. Its attempt stays pending, with no `failed` row, as every
+    headless item of an interrupted map does, and `resume` reruns it (`specs/cli.md`).
   - The third SIGKILLs the client's group and the tmux server whose pid `server.json` records
     (the server leads its own process group), both registered as live calls through the
     hang-up, so no server with the result locator in its environment survives the run.
