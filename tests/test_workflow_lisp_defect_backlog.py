@@ -383,6 +383,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-effect-capture-cond-called": ("exit", 2),
     "let-proc-effect-capture-and-called": ("exit", 2),
     "let-proc-effect-capture-if-called-bound": ("exit", 2),
+    "let-proc-effect-capture-let-called": ("exit", 2),
     "let-proc-effect-capture-if-called-in-procedure": ("exit", 2),
     # Entered with the effect-capture fix, which moved both from their signature on `main`, ("crash", "TypeError",
     # "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value") for each. Frozen here at the branch's: a frozen
@@ -629,6 +630,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-effect-capture-cond-called": ("value", 3, "e", "w"),
     "let-proc-effect-capture-and-called": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called-bound": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-let-called": ("value", 4, "e", "w"),
     "let-proc-effect-capture-if-called-in-procedure": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called-twice": ("value", 6, "e", "w", "w"),
     "let-proc-role-result-capture-passed-loop-in-procedure": ("ran", 0, 1, 0),
@@ -1371,7 +1373,8 @@ ROWS: dict[str, Row] = {
     "let-proc-effect-capture-if-called-twice": row(value(6, "e", "w", "w"), replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(+ (f 1) (f 2))"), inputs=("k=1",)),
     # Fixed with the two rows above (2026-12-01), each the same stop on `main`: the captured value a `match`, a
-    # `cond` or an `if` on `and` with the effect in its condition; the local's call bound by `let*`; in a procedure.
+    # `cond` or an `if` on `and` with the effect in its condition, a `let*` with one reading `k`; the local's call
+    # bound by `let*`; in a procedure.
     "let-proc-effect-capture-match-called": row(value(3, "e", "w"), replace_exact(replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(match (variant U A :n k) ((A a) {E('e', 1, 'Int')}) ((B b) 2))"),
         U, inputs=("k=1",)),
@@ -1380,6 +1383,8 @@ ROWS: dict[str, Row] = {
     "let-proc-effect-capture-and-called": row(value(3, "e", "w"), replace_exact(replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(if (and (> k 0) (> {E('e', 1, 'Int')} 0)) 1 2)"),
         inputs=("k=1",)),
+    "let-proc-effect-capture-let-called": row(value(4, "e", "w"), replace_exact(replace_exact(
+        IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(let* ((z {E('e', 1, 'Int')})) (+ z k))"), inputs=("k=1",)),
     "let-proc-effect-capture-if-called-bound": row(value(3, "e", "w"), replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(let* ((r (f 1))) r)"), inputs=("k=1",)),
     "let-proc-effect-capture-if-called-in-procedure": row(value(3, "e", "w"), "((k Int)) -> Int (p k)",
