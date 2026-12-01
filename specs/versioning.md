@@ -1671,6 +1671,36 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   [defect backlog plan](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md)) now
   computes the right value under a new digest, and one that crashed builds. It is a correction of
   a silent wrong value; every other program keeps its closed program, digest and identities.
+- **A role with a provider extern bound is called inside a `let-proc` local.** A local that calls a
+  reference of the enclosing scope copies it into its own body; a provider extern's name the
+  reference binds is now read there as the extern instead of becoming a capture of the local. A
+  call through a role (P3) with an extern's name bound, made in a local, builds (before:
+  `prompt_value_escape`, or `type_mismatch` with no prompt argument; row let-proc-role-capture); the
+  same call through a reference over a procedure that is not generic is `prompt_value_escape`, as
+  outside a local (before: `compiler_defect`; row let-proc-provider-capture). A role whose provider
+  is a `Provider` parameter, or one the local keeps as a capture because the extern's name is bound
+  again before the local, keeps that refusal. In a procedure specialized for a provider, a role
+  bound from its `Provider` parameter and called where an inner binder gives that parameter's name
+  another type is `prompt_value_escape` (before: `compiler_defect`; row
+  role-provider-parameter-shadowed); the procedure, not called, builds as before. A local passed a
+  `Provider` it captured (a parameter of its procedure) is `prompt_value_escape` at the local's call
+  (before: `compiler_defect`; row let-proc-provider-parameter-capture). A local that captures a
+  role's pre-bound operand now reads it by its compiler name, which holds where the `bind-proc` is
+  written (and each macro expansion it came from), not by the expression it was bound to: a name
+  that expression reads, bound again between the local and the local's call, or a second role bound
+  under the same name, no longer changes the call. A program that binds `:model m` without `:who`,
+  calls the role in a local, and binds `m` again before the local's call now launches the model
+  bound at the role, where it launched the rebound one before. Such a program, and any program
+  whose local calls a role with an operand bound from a name or an expression, compiles under a new
+  digest, so `resume` of a run of it recorded before this change refuses with
+  `resume_program_changed`, with or without `--accept-changes`: start a new run. Every other
+  program that compiled before keeps its closed program, digest and identities. This leaves rule 3
+  of [Targets and identity](#targets-and-identity) unmet: the moved digest has no resume proof, and
+  of the broken-resume path only the refusal on resume is in place; the minor version increment,
+  the tag of the last release that resumes such runs and the compatibility-table row are not done.
+  The same holds for the correction of a loop state or `match` arm binder that hides a bound
+  argument, above. Both are owed at the next release, `0.4.0`, which creates the compatibility
+  table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
 
 ### Run-time corrections without a new target
 

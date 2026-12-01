@@ -361,5 +361,15 @@ def test_an_overage_reply_serves_with_the_overage_headers(tmp_path):
             headers["anthropic-ratelimit-unified-overage-status"]) == (200, "rejected", "allowed")
 
 
+def test_an_ordinary_reply_carries_the_weekly_utilisation_header_the_live_probe_recorded(tmp_path):
+    proc, port, _ = _start(tmp_path, "normal", "--host", "127.0.0.1", "--port", "0")
+    try:
+        status, _, headers = _post(int(port), _request())
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+    assert (status, headers["anthropic-ratelimit-unified-7d-utilization"]) == (200, "0.1")
+
+
 def test_a_first_request_refusal_refuses_the_session_s_first_request():
     assert _reply("pt_token_first")[:3] == (403, "permission_error", "lh-passthrough: unknown token")

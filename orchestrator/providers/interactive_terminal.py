@@ -65,6 +65,7 @@ _INTERACTIVE_TERMINAL_ERROR_CODES = frozenset(
         "server_teardown_incomplete",
         "start_timeout",
         "tmux_unavailable",
+        "turn_queue_not_declared",
     }
 )
 
@@ -142,7 +143,12 @@ def _parse_tmux_pane_process_status(
 
 @dataclass(frozen=True)
 class InteractiveMemberInvocation:
-    """One fully resolved immutable launch request for an exact attempt."""
+    """One fully resolved immutable launch request for an exact attempt.
+
+    `support` is the declared turn queue that `offer` and `offer_close` use (phased delivery). It is None for a
+    client that is only ever ended by `hang_up` or `abort` (an interactive task turn, design
+    provider_interactive_calls N7); its command is then taken as its caller resolved it.
+    """
 
     invocation_id: str
     member_id: str
@@ -151,7 +157,7 @@ class InteractiveMemberInvocation:
     resolved_command: tuple[str, ...]
     cwd: Path | None
     env: Mapping[str, str]
-    support: InteractiveSessionSupport
+    support: InteractiveSessionSupport | None
     pre_prompt_command: tuple[str, ...] | None = None
     prepared_provider_policy: PreparedProviderPolicy | None = None
 
@@ -165,16 +171,6 @@ class InteractiveMemberInvocation:
         ):
             raise ValueError("attempt_ordinal must be a non-negative integer")
 
-        if not isinstance(self.support, InteractiveSessionSupport):
-            raise ValueError("support must be an InteractiveSessionSupport")
-        support_errors = validate_interactive_session_support_capability(
-            self.support
-        )
-        if support_errors:
-            raise ValueError(
-                "invalid interactive session support: "
-                + "; ".join(support_errors)
-            )
         if (
             self.prepared_provider_policy is not None
             and type(self.prepared_provider_policy)
@@ -199,16 +195,7 @@ class InteractiveMemberInvocation:
             raise ValueError(
                 "resolved_command must be a non-empty tuple of non-empty strings"
             )
-        prompt_token_index = next(
-            index
-            for index, token in enumerate(self.support.command)
-            if "PROMPT" in extract_provider_command_placeholders(token)
-        )
-        if any(
-            "${" in token and index != prompt_token_index
-            for index, token in enumerate(command)
-        ):
-            raise ValueError("resolved_command must not contain placeholders")
+        self._validate_turn_queue(command)
 
         pre_prompt_command = self.pre_prompt_command
         if pre_prompt_command is not None:
@@ -259,6 +246,31 @@ class InteractiveMemberInvocation:
         ):
             raise ValueError("env must be a string mapping")
         object.__setattr__(self, "env", MappingProxyType(copied_env))
+
+    def _validate_turn_queue(self, command: tuple[str, ...]) -> None:
+        """A declared turn queue is valid, and the command has no placeholder outside its prompt token."""
+        if self.support is None:
+            return
+        if not isinstance(self.support, InteractiveSessionSupport):
+            raise ValueError("support must be an InteractiveSessionSupport")
+        support_errors = validate_interactive_session_support_capability(
+            self.support
+        )
+        if support_errors:
+            raise ValueError(
+                "invalid interactive session support: "
+                + "; ".join(support_errors)
+            )
+        prompt_token_index = next(
+            index
+            for index, token in enumerate(self.support.command)
+            if "PROMPT" in extract_provider_command_placeholders(token)
+        )
+        if any(
+            "${" in token and index != prompt_token_index
+            for index, token in enumerate(command)
+        ):
+            raise ValueError("resolved_command must not contain placeholders")
 
 
 @dataclass(frozen=True)
@@ -602,6 +614,9 @@ class _TmuxInteractiveTerminalBackend:
         self._exit_status_paths: dict[tuple[Path, str], Path] = {}
         self._reservation: InteractiveTerminalReservation | None = None
         self._deadline: float | None = None
+        # tmux 3.4 gives a new window the PATH of the client that creates it and every other variable from the
+        # server, so the pane is created with the environment the server was started with.
+        self._server_env: dict[str, str] | None = None
 
     def bind_recoverable(self, reservation, deadline):
         self._reservation = reservation
@@ -811,6 +826,7 @@ class _TmuxInteractiveTerminalBackend:
         timeout_sec: float,
     ) -> None:
         deadline = min(self._deadline, time.monotonic() + timeout_sec)
+        self._server_env = dict(env)
         created = self._create("start_server", socket_path, [
             "new-session", "-d", "-s", session_name, "-n", "anchor",
             "/bin/sleep", "2147483647",
@@ -879,7 +895,7 @@ class _TmuxInteractiveTerminalBackend:
                 raise InteractiveTerminalError("server_start_failed")
         guarded_command = lifecycle.helper_argv(self._reservation, "pane", self._deadline) + list(wrapped_command)
         args.extend(guarded_command)
-        completed = self._create("start_pane", socket_path, args, deadline=deadline)
+        completed = self._create("start_pane", socket_path, args, self._server_env, deadline=deadline)
         target = completed.stdout.decode("utf-8", errors="replace").strip()
         if completed.returncode != 0 or not target:
             raise InteractiveTerminalError("pane_start_failed")
@@ -1338,6 +1354,7 @@ class InteractiveTerminalTurnQueueAdapter:
         self._validate_deadline(deadline)
         with self._lock:
             self._require_handle(handle)
+            self._require_turn_queue()
             if self._state != "live":
                 raise InteractiveTerminalError("handle_terminal")
             try:
@@ -1393,6 +1410,7 @@ class InteractiveTerminalTurnQueueAdapter:
         self._validate_deadline(deadline)
         with self._lock:
             self._require_handle(handle)
+            self._require_turn_queue()
             if self._state != "live":
                 raise InteractiveTerminalError("handle_terminal")
             try:
@@ -1702,6 +1720,60 @@ class InteractiveTerminalTurnQueueAdapter:
             self._cleanup_proof = proof
             self._state = "terminal"
             return proof
+
+    def hang_up(
+        self,
+        handle: InteractiveMemberHandle,
+        grace: float,
+        deadline: float,
+    ) -> FailedCleanupProof:
+        """End the client as closing its terminal window would (design provider_interactive_calls N7).
+
+        `kill-pane` closes the pane's terminal: the `sh -c` wrapper ends, and the CLI it runs loses its terminal
+        (on Linux 7.0 it is not reliably sent SIGHUP as well). The client's process group then has `grace` seconds
+        to empty before `abort`'s cleanup (SIGTERM, SIGKILL,
+        `kill-server`, proof of absence) runs; the cleanup runs also when the hang-up itself fails, whose error
+        is then raised after it. No exit-status file is read: the wrapper writes none after a hang-up.
+        """
+        self._validate_deadline(deadline)
+        with self._lock:
+            self._require_handle(handle)
+            try:
+                if self._cleanup_proof is None and self._natural_proof is None:
+                    self._backend.close_pane(
+                        self._socket_path,
+                        handle.target,
+                        timeout_sec=self._remaining(deadline, timeout_code="cleanup_timeout"),
+                    )
+                    self._wait_for_group_exit(min(deadline, self._monotonic() + grace))
+            finally:
+                proof = self.abort(handle, deadline)
+            return proof
+
+    def client_process_group(self) -> int | None:
+        """The process group of the started client, as its pane recorded it in `client.json`; None before."""
+        client = self._client_record()
+        return None if client is None else client["pgid"]
+
+    def server_pid(self) -> int | None:
+        """The tmux server's pid, as `server.json` recorded it; None before."""
+        with lifecycle.opened(self._ensure_reservation()) as files:
+            server = lifecycle.record(self._reservation, files, "server.json")
+        return None if server is None else server["server_pid"]
+
+    def _client_record(self) -> dict | None:
+        with lifecycle.opened(self._ensure_reservation()) as files:
+            return lifecycle.record(self._reservation, files, "client.json")
+
+    def _wait_for_group_exit(self, until: float) -> None:
+        """Poll the client's process group, recorded in `client.json`, until it is empty or `until`."""
+        client = self._client_record()
+        while client is not None and not lifecycle.group_empty(client) and self._monotonic() < until:
+            self._wait(min(self._poll_interval_sec, max(0.0, until - self._monotonic())))
+
+    def _require_turn_queue(self) -> None:
+        if self._support is None:
+            raise InteractiveTerminalError("turn_queue_not_declared")
 
     def _require_handle(self, handle: InteractiveMemberHandle) -> None:
         if not isinstance(handle, InteractiveMemberHandle):

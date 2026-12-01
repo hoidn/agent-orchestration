@@ -265,6 +265,59 @@ def test_markdown_file_preview_renders_safe_markdown_html(tmp_path: Path):
     assert "Download raw" in body
 
 
+def test_markdown_file_preview_renders_tables_nested_and_numbered_lists(tmp_path: Path):
+    note = tmp_path / "docs" / "spec.md"
+    note.parent.mkdir()
+    note.write_text(
+        "| Slot | Decision |\n|---|---|\n| `tab:a` | **Keep** <b>x</b> |\n\n"
+        "- outer\n  - inner\n\n1. one\n2. two\n\n---\n\n```\na < b && `c`\n```\n",
+        encoding="utf-8",
+    )
+    run_root = _pure_run(tmp_path)
+
+    body = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}/files/workspace/docs/spec.md").body.decode("utf-8")
+
+    assert "<th>Slot</th>" in body
+    assert "<td><code>tab:a</code></td>" in body
+    assert "<td><strong>Keep</strong> &lt;b&gt;x&lt;/b&gt;</td>" in body
+    assert "<li>outer\n<ul>\n<li>inner</li>" in body
+    assert "<ol>\n<li>one</li>" in body
+    assert "<hr />" in body
+    assert "a &lt; b &amp;&amp; `c`" in body
+
+
+def test_markdown_file_preview_renders_dollar_math_as_mathml(tmp_path: Path):
+    note = tmp_path / "docs" / "math.md"
+    note.parent.mkdir()
+    note.write_text(
+        "Rows $n = 9$ and $t(n^*)$ with *stress*; costs $5 and $6; bad $\\frac{a}{$ here.\n\n"
+        "| Size |\n|---|\n| $10 \\times 7$ |\n\n$$\\mathcal{D} < 1$$\n",
+        encoding="utf-8",
+    )
+    run_root = _pure_run(tmp_path)
+
+    body = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}/files/workspace/docs/math.md").body.decode("utf-8")
+
+    assert '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi>' in body
+    assert "<msup><mi>n</mi>" in body and "<em>stress</em>" in body
+    assert "costs $5 and $6;" in body
+    assert "<code>$\\frac{a}{$</code>" in body
+    assert "<td><math" in body and "&#x000D7;" in body
+    assert 'display="block"' in body and "&#x0003C;" in body
+
+
+def test_markdown_file_preview_draws_a_formula_in_a_code_span_and_keeps_quoted_latex_as_code(tmp_path: Path):
+    from orchestrator.dashboard.file_pages import render_markdown_preview
+
+    formulas = [r"\hat o", r"\mathrm{Conv}_{\rm in}", r"\mathcal T_{\kappa_{\max}}", r"R_\ell(\kappa)", r"17 \times 2",
+                r"\mathrm{ConvT}_{4,s2,p1}", r"\sigma"]
+    code = [r"\method{}", r"\pending{57.4}", r"6.2--12.3\times", r"Protein (0.64 \mu m)", r"\textbf{\method{}}",
+            r"\label{sec:results-speed}", r"\ConvTT/\ConvOO", r"$^\S$", r"\d+\s*", r"C:\foo\bar", "d_s", "X"]
+
+    assert [text for text in formulas if "<math" not in render_markdown_preview(f"`{text}`")] == []
+    assert [text for text in code if "<math" in render_markdown_preview(f"`{text}`")] == []
+
+
 def test_file_raw_route_forces_attachment_text_plain(tmp_path: Path):
     artifact = tmp_path / "artifacts" / "payload.svg"
     artifact.parent.mkdir()

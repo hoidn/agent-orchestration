@@ -257,7 +257,10 @@ What stays outside the file, and limits to know:
 - The provider binding. `providers.json` beside the source maps each
   `providers.<name>` to a provider template
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
-  without a flag ([CLI](../specs/cli.md)).
+  without a flag ([CLI](../specs/cli.md)). A call bound to
+  `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
+  two-turn call) can be messaged while it runs when the run is started with
+  `--chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
   source: write a paragraph break as `\n`. Only `\\`, `\"`, `\n` and `\t` are
   valid escapes; any other backslash (such as LaTeX `\kappa` or regex `\d`)
@@ -1794,8 +1797,9 @@ stand-ins; its live check against the real CLI is pending (the
   crashed can leave a fork that no record names: find it with
   `agy conversations list`. Remove forks with `agy conversations clean <id>…`. The newest fork becomes the source workspace's
   most recent conversation, so `agy -c` there resumes it.
-- `:delivery :two-turn` works with an agy fork (every launch resumes the fork);
-  with a Claude or Codex fork it is refused before the step starts.
+- `:delivery :two-turn` works with an agy fork (every launch resumes the fork;
+  under `run --chat` its task launch stays headless, its input closed); with a
+  Claude or Codex fork it is refused before the step starts.
 
 `:continue-session conversation` with `agy` appends
 your prompt and the reply to that conversation, so the step never repeats in a
@@ -2261,8 +2265,9 @@ It has been run with stand-in providers only.
   it or choose one with `if`: those are refused. Calling it through a second
   name bound to it is refused when the role binds a name or an expression, as
   one bound from inputs does; with only literals and extern names bound the
-  call builds. A role used inside a `let-proc` local is bound inside the
-  local. A workflow called with `call` binds its own roles.
+  call builds. A role bound with a provider extern can be called inside a
+  `let-proc` local; one bound from a `Provider` parameter cannot. A workflow
+  called with `call` binds its own roles.
 - **Your own wrapper** when `ask`'s four options do not fit, for example to
   keep the provider template's default model: a generic `defproc` with a
   `Provider` and a `Prompt[T]` parameter, bound the same way.
@@ -2461,6 +2466,15 @@ To write the keyword once per role, carry it in your own role procedure and bind
     ((who Provider) (model String) (effort String) (timeout Int) (prompt Prompt[T])) -> T
   (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
 ```
+
+Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace` runs its task turn in
+Claude Code's own terminal, which a person can attach to and type into
+([providers](../specs/providers.md#interactive-task-turns-run---chat),
+[monitoring guide](workflow_monitoring.md#type-into-a-live-call)). Nothing in the source changes. Give
+such a call a `:timeout-sec`: a person attached to type, or background work the agent started, holds
+the turn open, and the timeout is what ends it. A call started in a git repository Claude has never
+opened shows a folder-trust question and falls back to the headless task launch unless someone
+answers it within 60 seconds.
 
 A run interrupted between the launches runs the whole call again on `resume`, task included, over
 files the task may already have edited. A capped parallel map can overshoot its cap by every item

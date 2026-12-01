@@ -75,6 +75,20 @@ class InteractiveTerminalReservation:
         return 'orc-peer-' + self.adapter_token
 
 
+def trusted_reservation(root, record):
+    """The reservation `record` (read from a file the agent can write) names, only when `from_dict` accepts it and its
+    namespace directory is this user's private directory with the recorded device and inode; else None."""
+    try:
+        reservation = InteractiveTerminalReservation.from_dict(root, record)
+        directory = os.lstat(reservation.path)
+        _private(directory, 0o700, stat.S_ISDIR)
+    except (TypeError, ValueError, KeyError, OSError, OwnershipError):
+        return None
+    if (directory.st_dev, directory.st_ino) != (reservation.namespace_dev, reservation.namespace_ino):
+        return None
+    return reservation
+
+
 def reserve(root):
     root = Path(os.path.abspath(root))
     token = uuid.uuid4().hex

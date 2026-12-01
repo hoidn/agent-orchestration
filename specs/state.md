@@ -545,7 +545,25 @@ that cannot be opened (for one, its mode was changed) reads as one with no messa
 are evidence beside the attempt, like `usage.json`: they are not part of the step's input digest
 and the memo has no record of them, so `resume` reuses a committed step that was steered like any
 commit, an attempt killed before its commit is run again in a new attempt that receives none of
-the old attempt's messages, and `invalidate` runs the step again without them. A file's existence never means the attempt
+the old attempt's messages, and `invalidate` runs the step again without them. A two-turn attempt whose task turn runs in its CLI's own terminal
+([providers](providers.md#interactive-task-turns-run---chat)) has no `messages/` (unless its client did not
+take the task and its task launch then opened its input) and has three files of its own:
+`interactive.json` (`{"schema_version": "interactive_task_turn.v1", "cli", "reservation", "session_id"}`,
+created exclusively before the client starts: the tmux reservation, as `phased-attempt.json` holds one, and
+the pinned session id); and, once the client has ended, however its turn ended (a start cut short by a run's signal included, once the client has written its transcript; before that nothing ran, and neither file is written), `session.jsonl` (mode `0600`,
+created exclusively: a byte copy of the session's transcript as it stood at hang-up, unmasked provider
+content, labelled so where it is linked) and `interactive-turn.json`
+(`{"schema_version": "interactive_turn.v1", "session_id", "ended", "typed", "peer", "models", "registry"}`:
+how the turn ended: `idle` (the end rule held), `not_taken` (no transcript within the start grace, or the
+client exited before writing one), `client_exited`, `timeout`, `signal` (a run's signal, in the main thread or as a
+map item's latched cancellation), `session_switched`, `interactive_store_unreadable` (the failure's own code) or
+`error` (any other exception while the turn ran); the
+lines a person submitted after the task and the messages from other Claude sessions; the models the
+assistant rows name; the last `sessionId` and `status` the runtime read from Claude's process registry).
+Its `activity.txt` starts with the runtime's own lines (the attach commands, a line when a hold starts and
+when it ends, one when the turn ends) before the contract launch's readable stream. They are evidence like
+`messages/`: the agent can write them, readers treat them as untrusted, and no digest or memo record
+holds them. A file's existence never means the attempt
 ended: the memo's `committed` or `failed` row is the only completion
 authority, and an attempt killed mid-call keeps its partial files (the next
 attempt gets a new directory). Phased providers and confined run-reference

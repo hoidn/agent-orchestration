@@ -50,8 +50,9 @@ def attempt_file_refs(payload, resolver, warnings: list[str]) -> dict:
 
 
 def _label(name: str, effect_class: str) -> str:
-    """A provider call's readable stream is labelled as unmasked provider output (design V3)."""
-    readable = name == _READABLE or (name == "stdout.txt" and effect_class in PROVIDER_CLASSES)
+    """A provider call's readable stream, and an interactive task turn's copy of its transcript, are labelled as
+    unmasked provider output (design V3; provider_interactive_calls N9)."""
+    readable = name in (_READABLE, "session.jsonl") or (name == "stdout.txt" and effect_class in PROVIDER_CLASSES)
     return _UNMASKED if readable else name
 
 

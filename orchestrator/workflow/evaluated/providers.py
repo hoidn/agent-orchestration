@@ -14,7 +14,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, Mapping, Sequence
 
 from orchestrator.deps.content_snapshot import (
@@ -44,7 +44,7 @@ from orchestrator.contracts.output_contract import (
     validate_prompt_output_position_destinations,
 )
 
-from . import operator_messages
+from . import interactive_turns, operator_messages
 from .attempts import map_item
 from .commands import CommandPerformerError, validate_effect_result
 from .declaration import declaration_digest
@@ -408,6 +408,7 @@ class _AttemptOutput:
         self.consoles = _labelled_consoles(identity) if stream_output else ()
         self.activity: ActivityStream | None = None
         self.launches: list[list] = []
+        self.incomplete: str | None = None      # the reason `usage.json` is incomplete whatever the launches report
 
     def live_output(self, invocation) -> LiveOutput:
         if self.activity is None:
@@ -427,7 +428,15 @@ class _AttemptOutput:
             for stream, final in zip(self.streams, (stdout, stderr, b"")):
                 closing.callback(stream.close, final)
         record_usage(self.attempt_files, [(invocation, out) for invocation, out, _err in self.launches],
-                     continued=self.continued, baseline=self.baseline)
+                     continued=self.continued, baseline=self.baseline, incomplete=self.incomplete)
+
+    def note(self, metadata_mode: str | None, text: str) -> None:
+        """A line of the runtime's own in `activity.txt`, opened for `metadata_mode` before the first launch."""
+        if self.activity is None:
+            self.activity = _activity_stream(SimpleNamespace(metadata_mode=metadata_mode), self.attempt_files,
+                                             self.streams)
+        if self.activity is not None:
+            self.activity.notice((terminal_safe_line(text) + "\n").encode("utf-8"))
 
 
 def _launch_options(identity, logical_workspace_root=None, observation_handle=None, control=None) -> dict:
@@ -536,7 +545,7 @@ def two_turn_capable(template) -> bool:
 
 def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, attempt_files: WorkspaceFiles,
                     workspace_files: WorkspaceFiles, result_path: str, stream_output: bool = False, launch_cwd=None,
-                    logical_workspace_root=None, chat=False):
+                    logical_workspace_root=None, chat=False, capped=False):
     """One two-turn attempt (design D3, D4): the task slice by the fresh session command, then the contract slice
     by the resume command of the session it printed, then, when the result does not validate, one correction (the
     validator's diagnostic and the contract again) in the same session. At most three launches, one deadline taken
@@ -544,8 +553,10 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
     that fails, or a result still invalid after the correction, raises and makes no later launch. Under `chat`
     (`run --chat`) the task launch of a template that `opens_input` keeps its input open as a plain call's does
     (design dashboard_chat I1, O2): `messages/` is created before it and `closed` when it ends, so the contract
-    and correction launches take no message. An agy fork (fork design D9) runs its fork step before the deadline is
-    taken, and all three launches resume the fork."""
+    and correction launches take no message. Under `chat`, a call that qualifies runs its task turn in its CLI's
+    own TUI instead (`_task_session`, design provider_interactive_calls N1); `capped` is whether the run has a
+    spend cap. An agy fork (fork design D9) runs its fork step before the deadline is taken, and all three launches
+    resume the fork."""
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     cwd = launch_cwd or workspace_files.workspace
     output = _AttemptOutput(attempt_files, identity, stream_output, continued=_has_history(resolved.policy, None))
@@ -557,15 +568,14 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         fork = _session_source(executor, node, resolved, attempt_files, identity, cwd=cwd,
                                logical_workspace_root=logical_workspace_root)
         timeout = resolved.policy.get("timeout_sec")
-        launch = partial(_timed_launch, node, resolved, output,
-                         None if timeout is None else time.monotonic() + timeout, executor=executor, cwd=cwd,
+        deadline = None if timeout is None else time.monotonic() + timeout
+        launch = partial(_timed_launch, node, resolved, output, deadline, executor=executor, cwd=cwd,
                          stream_output=stream_output, options=_launch_options(identity, logical_workspace_root))
-        messages = _chat_messages(executor, node, resolved, attempt_files, None) if chat else None
-        first = _task_launch(launch, task, messages, _open_input(executor, node, messages,
-                                                                 partial(_show_operator, output, stream_output)),
-                             fork or ProviderSessionRequest(mode=ProviderSessionMode.FRESH))
-        session = fork or ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
-                                                 session_id=first.provider_session["session_id"])
+        task_session = _task_session(
+            node, resolved, task, launch, output, executor=executor, chat=chat, capped=capped, deadline=deadline,
+            cwd=cwd, identity=identity, logical_workspace_root=logical_workspace_root, stream_output=stream_output,
+            fork=fork)
+        session = fork or ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id=task_session)
         launch(contract, session)
         try:
             return validate()
@@ -574,6 +584,65 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         return validate()
     finally:
         output.close()
+
+
+def _task_session(node, resolved, task: str, launch, output: _AttemptOutput, *, executor, chat: bool, capped: bool,
+                  deadline, cwd, identity: str, logical_workspace_root, stream_output: bool,
+                  fork: ProviderSessionRequest | None = None) -> str:
+    """The session a two-turn attempt's contract launches resume. Under `chat`: the task turn in the CLI's TUI
+    when the call qualifies (design provider_interactive_calls N1), else the task launch with its input open when
+    the template opens it, else the plain task launch, with one console line saying which and why. A `fork` (an
+    agy fork's resume) never runs interactive: only an agy fork reaches two-turn delivery, and agy has no
+    interactive client; its input stays closed, as every fork's."""
+    say = partial(_say, output, stream_output)
+    turn = interactive_turns.TaskTurn(None, "")
+    if chat and fork is not None:
+        turn = interactive_turns.TaskTurn(None, "interactive_unsupported_template")
+    elif chat:
+        turn = _interactive_task_turn(node, resolved, task, output, executor=executor, capped=capped,
+                                      deadline=deadline, cwd=cwd, identity=identity,
+                                      logical_workspace_root=logical_workspace_root, say=say)
+    if turn.session_id is not None:
+        return turn.session_id
+    output.incomplete = None        # a refusal, or a client that did not take the task: nothing ran unmetered
+    messages = _chat_messages(executor, node, resolved, output.attempt_files, None) if chat else None
+    if chat:
+        say(interactive_turns.console_line("open input" if messages is not None else "headless", turn.code))
+    first = _task_launch(launch, task, messages, _open_input(executor, node, messages,
+                                                             partial(_show_operator, output, stream_output)),
+                         fork or ProviderSessionRequest(mode=ProviderSessionMode.FRESH))
+    return first.provider_session["session_id"]
+
+
+def _interactive_task_turn(node, resolved, task, output, *, executor, capped, deadline, cwd, identity,
+                           logical_workspace_root, say):
+    """`interactive_turns.task_turn` with the headless launch's environment additions; its failures as the
+    attempt's."""
+    env = {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(output.attempt_files.workspace / "result.json"),
+           **_launch_options(identity)["execution_env_overlay"]}
+    output.incomplete = "interactive_task_turn"     # marked before the turn, so a turn that fails is not read as zero
+    try:
+        return interactive_turns.task_turn(
+            node, resolved, task, executor=executor, attempt_files=output.attempt_files, cwd=cwd, env=env,
+            logical_workspace_root=logical_workspace_root, identity=identity, deadline=deadline, capped=capped,
+            say=say, note=partial(output.note, provider_transport(executor, node)))
+    except interactive_turns.InteractiveTurnError as error:
+        if error.code == "provider_preparation_failed":     # nothing was dispatched
+            output.incomplete = None
+        raise ProviderPerformerError(error.code, str(error)) from error
+
+
+def _say(output: _AttemptOutput, stream_output: bool, line: str) -> None:
+    """One console line of the runtime's own for the call (labelled inside a parallel map), unless quiet."""
+    if not stream_output:
+        return
+    console = output.consoles[1] if output.consoles else sys.stderr
+    try:
+        stream = getattr(console, "buffer", console)
+        stream.write((terminal_safe_line(line) + "\n").encode("utf-8"))
+        stream.flush()
+    except (OSError, ValueError) as exc:     # a console that went away: the line is not the call's outcome
+        logger.warning("[provider_console_line_not_shown] %s", exc)
 
 
 def _task_launch(launch, task: str, messages: WorkspaceFiles | None, open_input: OpenInput | None,
@@ -670,23 +739,29 @@ NOT_DISPATCHED_USAGE = {"status": "reported", "source": "not_dispatched", "repor
 NO_TRANSPORT_USAGE = {"status": "unknown", "reason": "no_transport"}
 
 
-def record_usage(attempt_files, launches, *, continued=False, baseline=None):
+def record_usage(attempt_files, launches, *, continued=False, baseline=None, incomplete=None):
     """Write `usage.json`: what the attempt's transport stdout reports (`unknown` without one), each launch's own
     stdout read on its own and merged by its codec's rule (`usage.MERGE_RULES`), or zero when preparation failed
     and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty); with the call's policy model
     as `requested_model` when it has one (design M2), beside the model ids the rows name. `continued` (the session
     has history from before the attempt) and `baseline` go to the reader for every launch; an attempt with history
     has one launch, except a two-turn agy fork, whose launches all resume the fork and are each read with
-    `continued` (agy's reader takes each launch's own steps, merged by `sum`)."""
+    `continued` (agy's reader takes each launch's own steps, merged by `sum`). `incomplete` marks reported usage
+    `complete: false` with that `reason` (an interactive task turn ran without a stream, design
+    provider_interactive_calls N12); with no launch it makes the usage `unknown` for that reason, since the turn
+    may have spent tokens."""
     model = getattr(launches[-1][0].prepared_provider_policy, "model", None) if launches else None
     try:
-        usage = NOT_DISPATCHED_USAGE if not launches else merged_usage(
+        usage = (NOT_DISPATCHED_USAGE if incomplete is None else {"status": "unknown", "reason": incomplete}) \
+            if not launches else merged_usage(
             [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=model, continued=continued,
                                baseline=baseline) for invocation, raw_stdout in launches],
             MERGE_RULES.get(launches[-1][0].metadata_mode, "sum"))
     except Exception as exc:  # the reader never raises; this keeps a reader bug from deciding an outcome
         usage = {"status": "unknown", "reason": "malformed"}
         logger.warning("[provider_usage_malformed] %s: %s", attempt_files.workspace, exc)
+    if incomplete is not None and usage.get("status") == "reported":
+        usage = {**usage, "complete": False, "reason": incomplete}
     write_usage(attempt_files, usage if model is None else {**usage, "requested_model": model})
 
 

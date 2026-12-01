@@ -131,6 +131,20 @@ INTERACTIVE_CONTINUE = {
     "codex": (_TRANSPORTS["codex"][2], _UUID, ("codex", "fork", "${SESSION_ID}")),
     "agy": (_TRANSPORTS["agy"][2], r"[A-Za-z0-9][A-Za-z0-9_-]*", ("agy", "--conversation", "${SESSION_ID}")),
 }
+# The interactive client that runs a built-in's two-turn task turn under `run --chat` (design
+# provider_interactive_calls N3), keyed by the built-in name; `ProviderRegistry.interactive_call` reads it. Not
+# `interactive_session_support`, which admits a template to phased delivery.
+INTERACTIVE_LAUNCH = {
+    "claude_unrestricted_workspace": ("claude", "--model", "${model}", "--effort", "${effort}", "--permission-mode",
+                                      "bypassPermissions", "--session-id", "${SESSION_ID}", "${PROMPT}"),
+}
+# The variables a surrounding Claude Code session sets (design dashboard_chat X9). The browser terminal unsets them
+# with the result locator (`dashboard/terminal.py` SESSION_UNSET); an interactive client's environment drops them
+# (design provider_interactive_calls N11). Exact names only: headless launches strip no prefix.
+CLAUDE_SESSION_EXACT = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT")
+CLAUDE_SESSION_NAMES = (*CLAUDE_SESSION_EXACT, "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
+                        "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET",
+                        "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID")
 # Key and cloud-credential variables the `agy` binary reads; a built-in `agy` call never hands the parent's to it.
 AGY_ENV_UNSET = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE",
                  "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION")
@@ -561,6 +575,11 @@ class ProviderRegistry:
             return self._providers[name]
         opened = self._open_input.get(name) if open_input else None
         return opened or self._builtin_providers.get(f"{name}_metered") or self._builtin_providers.get(name)
+
+    def interactive_call(self, name: str) -> Optional[tuple]:
+        """The interactive launch row of the built-in `name` (`INTERACTIVE_LAUNCH`); None for any other name and
+        for a template a workflow registers under a built-in's name, as `plain_call` treats it."""
+        return None if name in self._providers else INTERACTIVE_LAUNCH.get(name)
 
     def opens_input(self, name: str) -> bool:
         """Whether a call of `name` launches with its input kept open under `run --chat` (`plain_call`)."""

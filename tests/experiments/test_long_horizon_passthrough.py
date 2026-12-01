@@ -905,6 +905,24 @@ def test_the_log_holds_the_rate_limit_headers_and_never_the_authorization_header
          "retry-after": "3"}, False, False, False)
 
 
+def test_a_header_repeated_in_one_answer_is_logged_joined_and_the_utilisation_guard_closes_on_it(
+        short, canned, inproc):
+    """Coordinator ruling (2026-11-30): 0.98 then 0.1 in one 200 answer must not read as 0.1."""
+    util = "anthropic-ratelimit-unified-7d-utilization"
+    headers = [("content-type", "application/json"), (util, "0.98"), (util, "0.1")]
+    upstream = canned(_http(200, headers, json.dumps(_message(USAGE)).encode()))
+    sock, state = inproc(upstream.server_address, _slots(short / "slots.json", {"a": _slot("lh-fake-a")}))
+    _post(sock, "lh-fake-a", _request(stream=False))
+    root = short / "root"
+    (root / "passthrough").mkdir(parents=True)
+    shutil.copy(state / "requests.jsonl", root / "passthrough" / "requests.jsonl")
+    ladder = _load("ladder")
+    why, _ = ladder._utilisation_refusal(root, json.loads((KIT / "ladder.json").read_text()), {"f_week": 30},
+                                         time.time())
+    assert (_rows(state)[0]["headers"][util], why is not None and why.startswith(ladder.UTILISATION)) == (
+        "0.98, 0.1", True)
+
+
 def test_the_log_row_keeps_the_requests_beta_flags_cache_marks_and_tools_and_the_answers_header_names(
         short, canned, inproc):
     headers = [("content-type", "application/json"), ("anthropic-ratelimit-unified-status", "allowed"),

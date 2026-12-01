@@ -284,7 +284,7 @@ def invalidate_suffix(path: Path, identity: str, site_classes: Mapping[str, str]
     from .resume_prefix import refuse_live_attempts
     run_id = path.parent.name           # design P2: the pending attempts the range retires, before any write
     refuse_live_attempts(run_id, snapshot, exempt=frozenset({"agent_turn"}), since=chosen.offset,
-                         then=("invalidate", run_id, identity))
+                         then=("invalidate", run_id, identity), run_root=path.parent)
     if snapshot.tail:
         repair_torn_tail(path, snapshot, run_files=run_files)
     row = {"record": "invalidated", "from_commit": chosen.offset, "time": time.time()}

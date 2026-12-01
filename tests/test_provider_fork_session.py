@@ -1110,6 +1110,23 @@ def test_two_turn_agy_fork_resumes_the_fork_in_every_launch(tmp_path):
             usage["rows"], usage["complete"], memo(root)[-1]["value"]) == (3, 1, True, [own] * 3, True, {"ok": True})
 
 
+def test_two_turn_agy_fork_under_chat_runs_headless_with_its_input_closed(tmp_path):
+    """6. Under `run --chat` a two-turn agy fork is not an interactive call: the fork step, then a headless task launch
+    and the contract launch, both resuming the fork, with no open input (no `messages/`, no stream input) and one
+    console line naming why the task turn is not interactive."""
+    root = agy_workspace(tmp_path / "w", TWO_TURN_FORK)
+    seed_agy(root)
+    done = run(root, AGY_ID, "--chat")
+    launches = headless_launches(root)
+    (attempt,) = attempts(root)
+    lines = [line for line in done.stderr.splitlines() if "two-turn task turn:" in line]
+    assert (done.returncode, len(launches), {conversation(argv) for argv in launches} - {AGY_ID} != set(),
+            AGY_ID in {conversation(argv) for argv in launches}, any("--input-format" in argv for argv in launches),
+            (attempt / "messages").exists(), [tui["keys"] for tui in tuis(root)], len(lines),
+            "headless [interactive_unsupported_template]" in "".join(lines)) == (
+        0, 2, True, False, False, False, [KEYS], 1, True), done.stderr
+
+
 def test_parallel_map_of_agy_forks_forks_once_per_item(tmp_path):
     """7. Two items fork the one source: two new forks, both committed, the source unchanged."""
     root = agy_workspace(tmp_path / "w", PARALLEL_FORK)

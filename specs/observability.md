@@ -165,7 +165,11 @@ derives solely from the validated `.orc` executable and `state.json`.
     suspended, in start order, each with its number in `## Steps`, label,
     elapsed time so far, attempt and the path of its readable stream
     (after the word `stream`, in backticks: its `activity.txt`, else its
-    `stdout.txt`); `## Steps` has one count line per
+    `stdout.txt`), and, for a call whose task turn runs in a terminal
+    ([providers](providers.md#interactive-task-turns-run---chat)) and has no
+    `interactive-turn.json` yet, the command that attaches to type into it,
+    built from its `interactive.json` (after the word `terminal`, in backticks;
+    the snapshot's `terminal`); `report` reads no other attempt file for it; `## Steps` has one count line per
     parallel map (`map <name> over <binder>: <n> items — <count> <status>,
     ...`), then one table row per effect (number, label, status, duration or
     elapsed time, produced files), then each effect's details, which carry
@@ -274,7 +278,12 @@ derives solely from the validated `.orc` executable and `state.json`.
     files, and a run without any, carries neither key and prints no line, so
     the report of a run recorded before operator messages is unchanged. The
     counts are a view of the attempt files, not memo authority: a run copied
-    without its attempt directories loses them.
+    without its attempt directories loses them. Likewise a provider-class step
+    with an interactive task turn's `interactive-turn.json`
+    ([state](state.md#attempt-directories)) carries `typed_in_terminal`,
+    `[{"attempt", "typed"}]`, the lines a person submitted in the terminal, and
+    markdown prints ``- typed in the terminal: `N (attempt K)` `` for each
+    count above 0; a run without such a file carries no key and prints no line.
   - The executor-session accounting fields (`run.active_runtime_ms` and its
     siblings) and the v2.10 `provider_attempt_interrupted_rerun` and
     `output.provider_session` projections came from the retired-run report;

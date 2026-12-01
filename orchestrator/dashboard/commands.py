@@ -14,8 +14,8 @@ from typing import Mapping, Optional
 
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
-from orchestrator.providers._interactive_terminal_lifecycle import (InteractiveTerminalReservation, OwnershipError,
-                                                                    _private)
+from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
+from orchestrator.workflow.evaluated.interactive_turns import RECORD_LIMIT, Terminal, recorded_terminal, terminal_state
 from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
@@ -106,11 +106,20 @@ CHAT_REASONS = {
     "agent_turn": "An agent turn cannot be messaged, and is not continued from here: a conversation continued outside "
                   "the run would block the agent's next turn.",
     "phased": "A phased call cannot be messaged; watch its terminal read-only with the command below.",
+    "interactive": "This call's task turn runs in its CLI's own terminal: watch it with the first command below, or "
+                   "type into it with the second; while you are attached to type, the call waits for you.",
     "no_open_input": "This call cannot be messaged: its provider has no input that stays open.",
     "not_a_provider_call": "This step is not a provider call; there is nothing to message.",
     "input_closed": "This call's input has closed; it accepts no more messages.",
     "call_ended": "This call has ended; continue its conversation in your own terminal with the command below.",
     "no_session_id": "This call has ended and recorded no session id, so its conversation cannot be continued.",
+}
+# The interactive row's states that show no command (design provider_interactive_calls N10).
+INTERACTIVE_SENTENCES = {
+    "ended": "This call's task turn in its CLI's terminal has ended and the terminal is closed; the call goes on "
+             "headless in the same session, and cannot be messaged.",
+    "untrusted": "This call's task turn runs in its CLI's terminal, but its record does not name a terminal this "
+                 "dashboard can check, so no command is shown.",
 }
 _CHAT_CLASSES = ("provider", "provider_phased", "agent_turn")
 
@@ -120,8 +129,9 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     """The Chat tab's reason code and commands for one view row (`effect_class`, `result_path`, `call`, `status`).
 
     One reason, the first that applies: `not_a_provider_call`; `agent_turn`; for an ended row `call_ended` with its
-    continue command, else `no_session_id`; for a live row `phased`, then the reason of its template; None for a live
-    call that accepts messages, which has the `orchestrator message` line last. A live row whose readable stream
+    continue command, else `no_session_id`; for a live row `phased`, then `interactive` (its watch and type lines
+    while its terminal runs), then the reason of its template; None for a live call that accepts messages, which has
+    the `orchestrator message` line last. A live row whose readable stream
     exists has the follow command first (A3).
     """
     commands = _follow(run_root, payload) if live else []
@@ -136,8 +146,37 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
     attempt = Path(payload["result_path"]).parent
     if kind == "provider_phased":
         return "phased", commands + _attach(workspace_root, run_root, attempt)
+    if _interactive_attempt(run_root, attempt):
+        terminal = interactive_terminal(workspace_root, run_root, payload)
+        live = terminal is not None and interactive_state(workspace_root, run_root, payload) != "ended"
+        return "interactive", commands + ([_tmux_command(terminal.watch), _tmux_command(terminal.type)] if live else [])
     reason = _live_reason(payload.get("call", {}), Path(run_root) / attempt)
     return reason, commands + ([_message(workspace_root, run_root, payload)] if reason is None else [])
+
+
+def _interactive_attempt(run_root: Path, attempt: Path) -> bool:
+    """An attempt whose task turn runs (or ran) in its CLI's terminal: an `interactive.json` and no `messages/`
+    (a client that did not take the task falls back to open input, design provider_interactive_calls N1)."""
+    directory = Path(run_root) / attempt
+    return os.path.lexists(directory / "interactive.json") and not os.path.lexists(directory / "messages")
+
+
+def interactive_terminal(workspace_root: Path, run_root: Path, payload: Mapping) -> Optional[Terminal]:
+    """N10: the terminal of a live row's interactive attempt, read through `_head` from its `interactive.json`."""
+    attempt = Path(payload["result_path"]).parent
+    return recorded_terminal(_head(workspace_root, run_root, attempt / "interactive.json", RECORD_LIMIT))
+
+
+def interactive_state(workspace_root: Path, run_root: Path, payload: Mapping) -> str:
+    """N10: running, held or ended, from the attempt's `interactive-turn.json` and `activity.txt` (`terminal_state`)."""
+    attempt = Path(payload["result_path"]).parent
+    return terminal_state(_head(workspace_root, run_root, attempt / "interactive-turn.json", RECORD_LIMIT),
+                          _head(workspace_root, run_root, attempt / "activity.txt", RECORD_LIMIT))
+
+
+def _tmux_command(text: str) -> CommandModel:
+    argv = shlex.split(text)
+    return CommandModel(cwd=Path(argv[2]).parent, argv=argv, shell_text=text)
 
 
 def _message(workspace_root: Path, run_root: Path, payload: Mapping) -> CommandModel:
@@ -264,12 +303,10 @@ def _attach(workspace_root: Path, run_root: Path, attempt: Path) -> list[Command
     whose namespace directory is this user's private directory with the recorded device and inode."""
     head = _head(workspace_root, run_root, attempt / "phased-attempt.json", 1024 * 1024)
     try:
-        reservation = InteractiveTerminalReservation.from_dict(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
-        directory = os.lstat(reservation.path)
-        _private(directory, 0o700, stat.S_ISDIR)
-        if (directory.st_dev, directory.st_ino) != (reservation.namespace_dev, reservation.namespace_ino):
-            return []
-    except (TypeError, ValueError, KeyError, RecursionError, OSError, OwnershipError):
+        reservation = trusted_reservation(_PHASED_TRANSPORT_ROOT, json.loads(head)["transport"])
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return []
+    if reservation is None:
         return []
     argv = ["tmux", "-S", str(reservation.path / "tmux.sock"), "attach", "-r",
             "-t", f"{reservation.session}:provider-interactive"]

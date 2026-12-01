@@ -17,7 +17,8 @@ from orchestrator.providers.pricing import load_price_table
 from orchestrator.providers.usage import run_usage
 from orchestrator.run_lock import ReservedRunRootError, run_writer_active
 from orchestrator.workflow.evaluated.attempts import map_group, map_item
-from orchestrator.workflow.evaluated.operator_messages import counts, row_messages
+from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal, recorded_turn, turn_ended
+from orchestrator.workflow.evaluated.operator_messages import attempt_directory, counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthorityError,
     load_run_authority_from_bytes, _require_retained_root,
@@ -402,6 +403,18 @@ def readable_stream(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
     return {"stream": str(attempt / ("activity.txt" if (attempt / "activity.txt").exists() else "stdout.txt"))}
 
 
+def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
+    """`{"terminal": command}` for a row in flight whose attempt's task turn runs in a terminal that is still up: the
+    command that attaches to type into it (design provider_interactive_calls N10); `{}` for any other row."""
+    if row["status"] not in IN_FLIGHT or not row.get("result_path"):
+        return {}
+    attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
+    if os.path.lexists(attempt / "messages"):
+        return {}
+    terminal = attempt_terminal(attempt)
+    return {} if terminal is None or turn_ended(attempt) else {"terminal": terminal.type}
+
+
 def in_flight(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """R3: every row running, settling or suspended, in start order."""
     return sorted((row for row in rows if row["status"] in IN_FLIGHT),
@@ -432,7 +445,8 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
 
     Provider-class steps gain `usage` and, when there is one, the run `run.usage`, read from the attempts' `usage.json`
     (`run_usage`) and priced with `table` (default: the packaged price table); a step in flight gains `stream`, the
-    absolute path of its readable stream (`readable_stream`); a provider-class step with operator message files gains
+    absolute path of its readable stream (`readable_stream`) and, when its task turn runs in a terminal, the command
+    that attaches to it (`live_terminal`); a provider-class step with operator message files gains
     their counts (`_operator_message_counts`); the view stays memo-only.
     """
     table = load_price_table() if table is None else table
@@ -440,7 +454,8 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     run["run_root"] = str(run_root)
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
-                         "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row)}
+                         "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row),
+              **live_terminal(run_root, row)}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]
     per_step, total = run_usage(run_root, metered, table)
@@ -449,10 +464,27 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     if metered:     # a run without provider-class steps has no `run.usage`
         run["usage"] = {**total, "price_table": {"source": table["source"], "date": table["date"]}}
     _operator_message_counts(run, metered, run_root)
+    _typed_in_terminal(metered, run_root)
     progress = {status: sum(row["status"] == status for row in steps)
                 for status in ("completed", "running", "failed", "pending", "skipped", "settling", "suspended", "invalidated")}
     progress["total"] = len(steps)
     return {"run": run, "progress": progress, "steps": steps}
+
+
+def _typed_in_terminal(steps: list[dict[str, Any]], run_root: Path) -> None:
+    """`typed_in_terminal`, `[{"attempt", "typed"}]` for each attempt of a provider-class step whose interactive task
+    turn left an `interactive-turn.json` with a count (design provider_interactive_calls N9); no key without one."""
+    for step in steps:
+        if not step.get("result_path") or not isinstance(step.get("attempt"), int):
+            continue
+        found = []
+        for attempt in range(1, step["attempt"] + 1):
+            record = recorded_turn(Path(run_root) / attempt_directory(step["result_path"], attempt))
+            typed = None if record is None else record.get("typed")
+            if type(typed) is int and typed >= 0:
+                found.append({"attempt": attempt, "typed": typed})
+        if found:
+            step["typed_in_terminal"] = found
 
 
 def _operator_message_counts(run: dict[str, Any], steps: list[dict[str, Any]], run_root: Path) -> None:

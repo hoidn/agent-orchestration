@@ -318,6 +318,30 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
   - The run page's Source tab reads a workflow source file only when its resolved path, symbolic links included, lies inside the workspace root or the packaged standard library; any other path is named and not read, whatever the run's program names. The text is escaped and nothing is compiled ([readers](cli.md#evaluated-readers)).
   - These rules and the content policy hold with and without `dashboard --terminal`. The browser terminal ([design](../docs/design/dashboard_chat.md#level-3-a-terminal-in-the-browser) X1 to X10) is another program, `ttyd`, on another port, and has its own rules. It listens on loopback only, and the dashboard refuses `--terminal` on a bound address that is not loopback. A password for the user `orc` (256 random bits) and a base path (128 random bits), both new at every launch, guard it: without the password every address answers 401, with it every address outside the path answers 404, and its websocket requires an `Origin` that matches the request's host and port (`-O`). The password is printed once on the dashboard's standard output and written nowhere else; the path appears only in the Chat tab's links. Both are arguments of `ttyd` and so readable by every account on the machine in the process list: `--terminal` is for a machine only its owner uses, or one whose `/proc` hides other accounts' processes, and the dashboard prints that warning. A request carries three values, each checked against `[A-Za-z0-9._-]{1,128}` by a wrapper that parses no options; no request chooses a command, a flag, a directory, an environment variable or a session id: the wrapper takes the command the Chat tab displays from the run's records, with the session id only in its CLI's shape and no permission-bypass flag, and enters exactly the launch directory the Chat tab displays, the one the run's journal records for the call (it may lie outside the workspace root, where the program's `:workspace` put it), only when that path is absolute, is a directory, does not end in `;` and resolves to itself with no symlink component; the tab offers no link for a directory that fails this check, and the session's pane enters the directory itself and starts nothing unless it is still that directory, which closes a swap after the wrapper's checks. Before it starts a session it discards input typed ahead and asks; only `y` and Enter start it. No terminal process carries `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, so none counts as a run's live attempt. No session carries the variables of a Claude Code session the dashboard was started from (`CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, `CLAUDE_CODE_*`: a session id, a messaging socket and its token): `ttyd` is started without them, and the session's command unsets the known names again, which also covers a tmux server started earlier with them. Limit: the `orc-chat` server keeps the environment of the client that started it, so a variable not on that list which the server already holds reaches every later session until `tmux -L orc-chat kill-server`. The wrapper runs with `PYTHONPATH` set to the parent directory of the dashboard's `orchestrator` package, which precedes the standard library, and loads the package's files fresh at each connection: a module planted in that directory, or a change to the checkout, runs in the next terminal connection; a writer of that checkout already controls the dashboard's next start. A person at the terminal can run code as the owner; the rules bound what a request can start, not what that person can do.
 
+- Interactive task turns (`run --chat`; [providers](providers.md#interactive-task-turns-run---chat))
+  - Each such attempt starts its own tmux server, ended with the attempt, on the socket
+    `/tmp/orc-peer-<token>/tmux.sock`. Its protection is the directory, created with mode `0700` and owned by
+    the run's user; the socket itself reads `0600` with no client attached and `0700` while one is (tmux changes it),
+    so its mode is no boundary. The directory is removed once the attempt's cleanup has proved the server gone. The attach commands (on the console, in `activity.txt`, on the Chat tab
+    and in `report`) are not secret; whoever can open that socket, the same user or root, gets a terminal into an
+    agent that runs with permission checks bypassed, which can run any command as the owner. The runtime never
+    types into the client.
+  - The client gets the environment its headless launch would get, the result locator included, without the
+    template's `env_unset` names and without the exact names a surrounding Claude Code session sets
+    (`SESSION_UNSET` but the locator); tmux adds `TMUX`, `TMUX_PANE` and `TERM`. No server outlives its attempt,
+    except after a SIGKILL of the run, when `resume` and `invalidate` refuse until it is stopped.
+  - The task (`T1`) is an argument of the client, so it is in the process list, readable by every account on the
+    machine whose `/proc` is not hidden.
+  - `session.jsonl` is a copy of the session's transcript, unmasked provider content (tool arguments and results
+    included), mode `0600`, labelled so where the dashboard links it.
+  - Any Claude Code session of the owner on the machine can send the call's agent a message: the TUI registers
+    in Claude's process registry as a peer (*Live*), and so does a headless `claude -p` launch while it runs, so
+    this holds for headless Claude calls too. Such a message can make the agent do anything a typed line can.
+    `interactive-turn.json` counts the ones that reach the task turn (`peer`). No flag of the CLI turns it off.
+  - Readers (the dashboard, `report`, `resume`'s message) build the tmux commands only from an `interactive.json`
+    whose reservation `InteractiveTerminalReservation.from_dict` accepts and whose namespace directory is this
+    user's private directory with the recorded device and inode, and run no tmux themselves.
+
 ## Durable Host Input And Python Authoring (Target 2.40)
 
 Local run-writer access authorizes `orchestrator.host_input.answer`/`cancel`.
