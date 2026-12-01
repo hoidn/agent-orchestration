@@ -29,7 +29,9 @@ from orchestrator.workflow.evaluated.provider_io import WorkflowIOReader
 from orchestrator.contracts.closed_program.sites import _effect_value_children
 from orchestrator.workflow.run_ref.contracts import canonical_sha256
 from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
+from orchestrator.providers.agy_fork import AgyForkFailed
 from orchestrator.providers.executor import ProviderExecutor
+from orchestrator.providers.registry import forks_in_tui
 from orchestrator.providers.observation import ActivityStream, LabelledLines, terminal_safe_line
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.session_transport_agy import frame_input_line
@@ -50,7 +52,10 @@ from .prompts import assemble_provider_prompt_with_cut, is_two_turn, provider_ex
 
 
 logger = logging.getLogger(__name__)
-DELIVERY_SELECTORS = {"legacy": "legacy", "file/1": "file", "file/2": "file/2"}
+# `file/2-absolute` is the `file/2` text with the result file's absolute path on its `- path:` line: an agy fork call's
+# rendering (fork design D9), since the fork's model takes the source's workspace as its place.
+AGY_FORK_DELIVERY_NAME = "file/2-absolute"
+DELIVERY_SELECTORS = {"legacy": "legacy", "file/1": "file", "file/2": "file/2", AGY_FORK_DELIVERY_NAME: "file/2"}
 FILE_DELIVERY_NAME = "file/2"  # the current file rendering for new ordinary provider rows
 PHASED_DELIVERY_NAME = "file/1"  # the phased protocol retains its separator-inclusive contract cut
 DELIVERY_NAMES_BY_DIGEST = {canonical_sha256(name): name for name in DELIVERY_SELECTORS}
@@ -328,10 +333,9 @@ def launch_provider(
         output = _AttemptOutput(attempt_files, identity, stream_output,
                                 continued=_has_history(resolved.policy, session_request), baseline=usage_baseline)
         try:
-            if resolved.policy.get("fork_session") is not None:     # evidence of what was forked, read at launch (D4)
-                source = executor.session_source(node["provider"], resolved.policy["fork_session"])
-                attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(),
-                                     exclusive=True)
+            session_request = _session_source(executor, node, resolved, attempt_files, identity,
+                                              cwd=launch_cwd or workspace_files.workspace,
+                                              logical_workspace_root=logical_workspace_root) or session_request
             execution = _launch_once(node, resolved, output, session_request, executor=executor,
                                      cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
                                      options=_launch_options(identity, logical_workspace_root, observation_handle,
@@ -353,6 +357,32 @@ def launch_provider(
             )
         attempt_files.create("result.json", execution.normalized_stdout, exclusive=True)
     return execution
+
+
+def _session_source(executor, node, resolved, attempt_files: WorkspaceFiles, identity, *, cwd,
+                    logical_workspace_root=None) -> ProviderSessionRequest | None:
+    """A fork's `session_source.json`, created before the call's first launch (design D4): for an agy fork, after the
+    fork step (D9), naming the fork, and the RESUME request on the fork that every launch of the call uses; for a
+    Claude or Codex fork, the source's size and SHA-256 read now, and None. None for any other call."""
+    fork_session = resolved.policy.get("fork_session")
+    if fork_session is None:
+        return None
+    request = None
+    if forks_in_tui(executor.registry.get(node["provider"])):
+        try:
+            source = executor.fork_agy(
+                node["provider"], fork_session, cwd=cwd,
+                env={"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(attempt_files.workspace / "result.json")},
+                overlay=_launch_options(identity)["execution_env_overlay"],
+                logical_workspace_root=logical_workspace_root)
+        except AgyForkFailed as exc:
+            raise ProviderPerformerError("provider_preparation_failed", str(exc), exit_info={
+                "error": {"type": "agy_fork_failed", "reason": exc.reason}}) from exc
+        request = ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id=source["fork_id"])
+    else:
+        source = executor.session_source(node["provider"], fork_session)
+    attempt_files.create("session_source.json", (json.dumps(source, sort_keys=True) + "\n").encode(), exclusive=True)
+    return request
 
 
 def _has_history(policy, session_request) -> bool:
@@ -514,24 +544,28 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
     that fails, or a result still invalid after the correction, raises and makes no later launch. Under `chat`
     (`run --chat`) the task launch of a template that `opens_input` keeps its input open as a plain call's does
     (design dashboard_chat I1, O2): `messages/` is created before it and `closed` when it ends, so the contract
-    and correction launches take no message."""
+    and correction launches take no message. An agy fork (fork design D9) runs its fork step before the deadline is
+    taken, and all three launches resume the fork."""
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
-    output = _AttemptOutput(attempt_files, identity, stream_output)
-    timeout = resolved.policy.get("timeout_sec")
-    launch = partial(_timed_launch, node, resolved, output,
-                     None if timeout is None else time.monotonic() + timeout, executor=executor,
-                     cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
-                     options=_launch_options(identity, logical_workspace_root))
+    cwd = launch_cwd or workspace_files.workspace
+    output = _AttemptOutput(attempt_files, identity, stream_output, continued=_has_history(resolved.policy, None))
     validate = partial(provider_result, node, resolved, attempt_files, workspace_files, result_path,
                        transport=provider_transport(executor, node))
     task, contract = (part.decode("utf-8") for part in (resolved.canonical_cut.task_slice,
                                                          resolved.canonical_cut.materialization_slice))
     try:
+        fork = _session_source(executor, node, resolved, attempt_files, identity, cwd=cwd,
+                               logical_workspace_root=logical_workspace_root)
+        timeout = resolved.policy.get("timeout_sec")
+        launch = partial(_timed_launch, node, resolved, output,
+                         None if timeout is None else time.monotonic() + timeout, executor=executor, cwd=cwd,
+                         stream_output=stream_output, options=_launch_options(identity, logical_workspace_root))
         messages = _chat_messages(executor, node, resolved, attempt_files, None) if chat else None
         first = _task_launch(launch, task, messages, _open_input(executor, node, messages,
-                                                                 partial(_show_operator, output, stream_output)))
-        session = ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
-                                         session_id=first.provider_session["session_id"])
+                                                                 partial(_show_operator, output, stream_output)),
+                             fork or ProviderSessionRequest(mode=ProviderSessionMode.FRESH))
+        session = fork or ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
+                                                 session_id=first.provider_session["session_id"])
         launch(contract, session)
         try:
             return validate()
@@ -542,11 +576,13 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         output.close()
 
 
-def _task_launch(launch, task: str, messages: WorkspaceFiles | None, open_input: OpenInput | None):
-    """A two-turn attempt's task launch by the fresh session command, its input open when `messages` is set;
-    `closed` is created when it ends, before any later launch or terminal record (O2)."""
+def _task_launch(launch, task: str, messages: WorkspaceFiles | None, open_input: OpenInput | None,
+                 session_request: ProviderSessionRequest):
+    """A two-turn attempt's task launch by `session_request` (the fresh session command, or an agy fork's resume),
+    its input open when `messages` is set; `closed` is created when it ends, before any later launch or terminal
+    record (O2)."""
     try:
-        execution = launch(task, ProviderSessionRequest(mode=ProviderSessionMode.FRESH), open_input=open_input)
+        execution = launch(task, session_request, open_input=open_input)
     except BaseException:
         _close_messages(messages, in_flight=True)
         raise
@@ -623,7 +659,9 @@ def _prepare_provider_invocation(node, resolved, result_path, executor, *, sessi
         provider_session_dir=None,
         provider_session_identity=None,
         open_input=open_input,
-        **{key: resolved.policy[key] for key in ("fork_session",) if key in resolved.policy},
+        # a Claude or Codex fork is its argv; an agy fork's launches resume the fork by `session_request` (D9)
+        **({"fork_session": resolved.policy["fork_session"]}
+           if "fork_session" in resolved.policy and session_request is None else {}),
     )
 
 
@@ -638,7 +676,8 @@ def record_usage(attempt_files, launches, *, continued=False, baseline=None):
     and nothing was dispatched (`launches`, `(invocation, raw_stdout)` pairs, is empty); with the call's policy model
     as `requested_model` when it has one (design M2), beside the model ids the rows name. `continued` (the session
     has history from before the attempt) and `baseline` go to the reader for every launch; an attempt with history
-    has one launch, since a two-turn call can neither fork nor append."""
+    has one launch, except a two-turn agy fork, whose launches all resume the fork and are each read with
+    `continued` (agy's reader takes each launch's own steps, merged by `sum`)."""
     model = getattr(launches[-1][0].prepared_provider_policy, "model", None) if launches else None
     try:
         usage = NOT_DISPATCHED_USAGE if not launches else merged_usage(

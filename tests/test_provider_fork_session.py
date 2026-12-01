@@ -759,7 +759,8 @@ def headless():
     if paths:
         result = Path(rows[0]["workspace"]) / paths[-1]
         result.parent.mkdir(parents=True, exist_ok=True)
-        result.write_text('{"ok": "no"}' if step.get("result") == "invalid" else '{"ok": true}', encoding="utf-8")
+        value = {"ok": "no"} if step.get("result") == "invalid" else plan.get("value", {"ok": True})
+        result.write_text(json.dumps(value), encoding="utf-8")
 
 def tui():
     import tty
@@ -1374,3 +1375,23 @@ def test_only_an_agy_fork_renders_the_absolute_result_path(tmp_path, homes, sour
     assert done.returncode == 0, done.stderr
     (committed,) = [row for row in memo(root) if row["record"] == "committed"]
     assert committed["input_parts"]["delivery"] == canonical_sha256(rendering)
+
+
+def test_live_check_program_forks_once_in_each_directory(tmp_path):
+    """A5. The live check's program (`experiments/provider_session_probe/fork_parallel.orc`), bound to agy, run with
+    the stand-ins: its two items fork in the two directories, each launch runs where its item's TUI ran, and both
+    commit."""
+    probe = ROOT / "experiments" / "provider_session_probe"
+    root = agy_workspace(tmp_path / "w", PLAIN, value={"word": "HERON-7Q"})
+    dirs = [root / "A", root / "B"]
+    for directory in dirs:
+        directory.mkdir()
+    seed_agy(dirs[0])
+    done = cli(root, "run", str(probe / "fork_parallel.orc"), "--source-root", str(probe), "--provider-externs-file",
+               str(probe / "agy.json"), "--input", f"source_session={AGY_ID}", "--input", f"dir_a={dirs[0]}",
+               "--input", f"dir_b={dirs[1]}")
+    assert done.returncode == 0, done.stderr
+    launches = _kit_rows(root, "headless.jsonl")
+    assert (sorted(tui["cwd"] for tui in tuis(root)), sorted({row["cwd"] for row in launches}), len(launches),
+            len({conversation(row["argv"]) for row in launches}), memo(root)[-1]["value"]) == (
+        [str(directory) for directory in dirs], [str(directory) for directory in dirs], 4, 2, [{"word": "HERON-7Q"}] * 2)
