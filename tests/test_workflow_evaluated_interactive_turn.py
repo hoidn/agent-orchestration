@@ -577,6 +577,7 @@ def test_switch_by_clear_fails_interactive_session_switched_once_the_terminal_de
             process.communicate(timeout=30)
 
     assert (process.returncode, _failed(kit)) == (1, ["interactive_session_switched"]), stderr
+    assert _usage(kit) == UNKNOWN
     assert len(_argvs(kit, "item0")) == 1           # no contract launch resumes the old session
     _nothing_left(kit, record)
 
@@ -645,3 +646,39 @@ def test_record_names_a_model_switched_in_the_terminal_and_counts_the_typed_line
 
     assert process.returncode == 0, stderr
     assert (_turn_record(kit)["models"], _turn_record(kit)["typed"]) == (["stand-in", "stand-in-other"], 1)
+
+
+# --- cap: a failed or interrupted interactive attempt spent tokens nobody metered (design N12) --------------------
+
+UNKNOWN = {"status": "unknown", "reason": "interactive_task_turn"}
+
+
+def _usage(kit) -> dict:
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    return json.loads((path.parent / "usage.json").read_text())
+
+
+@pytest.mark.parametrize("mode, timeout, code", [("block", 3, "provider_timeout"),
+                                                 ("exit_early", None, "interactive_client_exited"),
+                                                 ("garbled", None, "interactive_store_unreadable")])
+def test_cap_usage_of_a_failed_interactive_attempt_is_unknown(kits, mode, timeout, code):
+    kit = kits(mode, timeout=timeout)
+    _run(kit, *RUN, "--chat")
+    _code, report, _err = _run(kit, "report", "--run-id", _run_dir(kit).name)
+    step = report.split("### 1.", 1)[1].split("### 2.", 1)[0]
+
+    assert (_failed(kit), _usage(kit)) == ([code], UNKNOWN)
+    assert "- usage: `unknown; attempts 1, 1 unknown`" in step
+
+
+def test_cap_usage_of_an_interrupted_interactive_attempt_is_unknown_and_a_capped_resume_refuses(kits, homes):
+    kit = kits("block", model="claude-haiku-5-5")
+    process = start_cli(kit, *RUN, "--chat")
+    _turn_running(kit, homes)
+    process.send_signal(signal.SIGINT)
+    _stdout, stderr = process.communicate(timeout=60)
+
+    code, _stdout, refused = _run(kit, *resume_args(stderr), "--max-cost-usd", "5")
+
+    assert _usage(kit) == UNKNOWN
+    assert code != 0 and "spend_cap_unmetered" in refused and "attempt_unmetered" in refused

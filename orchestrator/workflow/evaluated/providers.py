@@ -561,8 +561,8 @@ def _task_session(node, resolved, task: str, launch, output: _AttemptOutput, *, 
         node, resolved, task, output, executor=executor, capped=capped, deadline=deadline, cwd=cwd,
         identity=identity, logical_workspace_root=logical_workspace_root, say=say)
     if turn.session_id is not None:
-        output.incomplete = "interactive_task_turn"
         return turn.session_id
+    output.incomplete = None        # a refusal, or a client that did not take the task: nothing ran unmetered
     messages = _chat_messages(executor, node, resolved, output.attempt_files, None) if chat else None
     if chat:
         say(interactive_turns.console_line("open input" if messages is not None else "headless", turn.code))
@@ -577,6 +577,7 @@ def _interactive_task_turn(node, resolved, task, output, *, executor, capped, de
     attempt's."""
     env = {"ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(output.attempt_files.workspace / "result.json"),
            **_launch_options(identity)["execution_env_overlay"]}
+    output.incomplete = "interactive_task_turn"     # marked before the turn, so a turn that fails is not read as zero
     try:
         return interactive_turns.task_turn(
             node, resolved, task, executor=executor, attempt_files=output.attempt_files, cwd=cwd, env=env,
@@ -697,10 +698,12 @@ def record_usage(attempt_files, launches, *, continued=False, baseline=None, inc
     has history from before the attempt) and `baseline` go to the reader for every launch; an attempt with history
     has one launch, since a two-turn call can neither fork nor append. `incomplete` marks reported usage
     `complete: false` with that `reason` (an interactive task turn ran without a stream, design
-    provider_interactive_calls N12)."""
+    provider_interactive_calls N12); with no launch it makes the usage `unknown` for that reason, since the turn
+    may have spent tokens."""
     model = getattr(launches[-1][0].prepared_provider_policy, "model", None) if launches else None
     try:
-        usage = NOT_DISPATCHED_USAGE if not launches else merged_usage(
+        usage = (NOT_DISPATCHED_USAGE if incomplete is None else {"status": "unknown", "reason": incomplete}) \
+            if not launches else merged_usage(
             [usage_from_stdout(invocation.metadata_mode, raw_stdout, model=model, continued=continued,
                                baseline=baseline) for invocation, raw_stdout in launches],
             MERGE_RULES.get(launches[-1][0].metadata_mode, "sum"))

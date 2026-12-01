@@ -28,7 +28,8 @@ enqueued and removed inside the turn, `busy` throughout, one `turn_duration`); `
 `turn_duration` until it is ended); `no_registry` (no registry file); `unknown_status` (a status on no list from
 its `turn_duration`); `peer` (a `turnOrigin` `peer` row mid-turn); `switch` (a typed `/clear` moves it to a new
 session id, in its registry file and a new transcript); `exit_early` (exits 3 before any `turn_duration`);
-`ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its `turn_duration` line in two parts, a second apart).
+`ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its `turn_duration` line in two parts, a second apart);
+`garbled` (writes a line that is not JSON into its transcript before it answers).
 """
 import json
 import os
@@ -63,7 +64,7 @@ def set_status(status):
 
 def write(line, torn=False):
     project.mkdir(parents=True, exist_ok=True)
-    data = (json.dumps(line) + "\n").encode()
+    data = line if isinstance(line, bytes) else (json.dumps(line) + "\n").encode()
     with open(project / f"{state['sid']}.jsonl", "ab") as transcript:
         if torn:
             transcript.write(data[: len(data) // 2])
@@ -167,7 +168,7 @@ def bg_after_end():
 FIRST = {"block": block, "exit_early": exit_early, "interrupted": interrupted, "peer": peer,
          "bg_during_turn": bg_during_turn, "bg_after_end": bg_after_end,
          "bg_never": lambda: (answer(), end("shell")), "unknown_status": lambda: (answer(), end("stand-in-unknown")),
-         "torn": lambda: (answer(), end(torn=True))}
+         "torn": lambda: (answer(), end(torn=True)), "garbled": lambda: (write(b"{not json\n"), answer(), end())}
 
 
 def turn(text, first=False):
