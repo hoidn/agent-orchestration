@@ -22,6 +22,7 @@ from orchestrator.providers import (
 )
 from orchestrator.providers.registry import AGY_ENV_UNSET, metered_templates
 from orchestrator.providers.session_transport import create_session_transport_accumulator
+from orchestrator.providers.session_transport_agy import frame_input_line
 from orchestrator.providers.types import ProviderSessionMetadataMode, ProviderTemplate
 from tests.agent_session_shims import closed_path
 
@@ -50,6 +51,64 @@ def _line(event: str, payload: dict, **top) -> bytes:
 
 
 # Codec
+
+STREAM_INPUT = Path(__file__).parent / "fixtures/providers/agy_stream_input"
+
+
+@pytest.mark.parametrize("call", [1, 2])
+def test_stream_input_each_result_of_the_g2_capture_is_one_acknowledgment(call):
+    """Each input line runs its own turn (G2): each `result` acknowledges the lines whose `user_input` step began."""
+    acknowledged = []
+    accumulator = create_session_transport_accumulator(AGY, acknowledgment_callback=acknowledged.append)
+    accumulator.feed((STREAM_INPUT / f"call{call}.stdout.jsonl").read_bytes())
+    sent = (STREAM_INPUT / f"call{call}.stdin.jsonl").read_text().splitlines()
+
+    assert acknowledged == [tuple(str(n) for n in range(1, k + 1)) for k in range(1, len(sent) + 1)]
+    assert accumulator.finalize(expected_session_id=None, require_terminal=True)[1] is None
+
+
+def test_stream_input_a_result_without_a_user_input_step_acknowledges_no_further_line():
+    """A turn the CLI starts by itself: its `result` reports the same count of `user_input` steps as the last."""
+    acknowledged = []
+    accumulator = create_session_transport_accumulator(AGY, acknowledgment_callback=acknowledged.append)
+    accumulator.feed(_line("init", {}, conversation_id="c")
+                     + _line("step_update", {"step_index": 0, "step_type": "user_input", "state": "DONE"})
+                     + _line("result", {"status": "SUCCESS"})
+                     + _line("step_update", {"step_index": 1, "step_type": "agent_response", "state": "DONE"})
+                     + _line("result", {"status": "SUCCESS"}))
+
+    assert acknowledged == [("1",), ("1",)]
+
+
+def test_stream_input_an_unreadable_stream_is_reported_once():
+    acknowledged = []
+    accumulator = create_session_transport_accumulator(AGY, acknowledgment_callback=acknowledged.append)
+    accumulator.feed(_line("init", {}, conversation_id="c") + b"not json\n" + _line("result", {"status": "SUCCESS"}))
+    accumulator.finalize(expected_session_id=None, require_terminal=False)
+
+    assert acknowledged == [None]
+
+
+def test_stream_input_frame_is_the_captured_line_shape_with_any_text_as_data():
+    text = 'first line\nsecond "quoted" \x07 \u00e9 end'
+    line = frame_input_line(text, "ignored")
+    captured = json.loads((STREAM_INPUT / "call1.stdin.jsonl").read_text().splitlines()[0])
+
+    assert (line.endswith(b"\n"), line.count(b"\n")) == (True, 1)
+    assert json.loads(line) == {**captured, "message": {**captured["message"], "content": text}}
+
+
+def test_stream_input_usage_of_a_two_turn_launch_equals_its_last_result():
+    """D: the step sums of a launch that ran two turns equal the last `result`'s usage, which covers the launch."""
+    from orchestrator.providers.usage import usage_from_stdout
+
+    for call in (1, 2):
+        raw = (STREAM_INPUT / f"call{call}.stdout.jsonl").read_bytes()
+        last = [json.loads(line) for line in raw.splitlines()][-1]["result"]["usage"]
+        usage = usage_from_stdout(AGY, raw, model=None)
+        assert (usage["complete"], usage["rows"][0]["tokens"]) == (True, {
+            "input": last["input_tokens"], "output": last["output_tokens"], "cache_read": last["cache_read_tokens"],
+            "cache_write": 0})
 
 def test_codec_binds_the_conversation_and_joins_the_reply_across_chunks():
     metadata, error, text, _ = _decode(_fixture("tools"), chunk=7)

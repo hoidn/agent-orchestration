@@ -46,9 +46,27 @@ Every surface below is a read-only view; the run's memo is the only authority
   labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
   status), and a run page: a summary bar, the steps (a parallel map folded
   into one card), the `report` and `resume` commands, and the selected
-  step's panel with five tabs: Activity (the last 60 lines of its readable
+  step's panel with six tabs: Activity (the last 60 lines of its readable
   stream), Prompt, Result, Errors (its error and the last 60 lines of its
-  `stderr.txt`) and Chat. The pages of a running run reload every 5 seconds.
+  `stderr.txt`), Chat and Source. The pages of a running run reload every 5 seconds.
+  The Source tab shows the `.orc` file that holds the step's form, coloured,
+  scrolled to that form and marked in blue (its line numbers with a bar).
+  On a wide window the page then fits the screen: the summary and tabs stay
+  put, and the step list and the code scroll on their own. Previous and Next
+  above the code walk the steps in the list's order without leaving the
+  tab. A wrapped line's extra rows are indented and ticked in the gutter.
+  The other forms that start a step are marked too: grey when their latest
+  step completed, light red when it failed, light blue while it runs, and
+  dotted underlined when no step has reached them yet. Click a form's head to
+  select its latest step; click steps in the list to walk through the code;
+  hover a step or a form to see the other. In a run resumed with accepted
+  changes, each step is shown in the program that ran it. A line above the
+  code says when the entry file changed after the run (the code is then
+  shown unmarked), when a file is shown as it is now because the run
+  recorded no checksum for it (an imported file, or any file for a step of
+  an accepted change), or why a file is not shown (missing, too large, or
+  outside the workspace and the standard library). The step's files, inputs
+  and outputs are on the other tabs.
   The Chat tab sends nothing itself. It shows one line that says why the
   call cannot be messaged, when it cannot; the messages its attempts
   received, each with its state; and the commands that apply to the step, as
@@ -63,8 +81,10 @@ Every surface below is a read-only view; the run's memo is the only authority
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
 - **Send a message to a running call.** A plain call of
-  `claude_unrestricted_workspace` in a run started with `run --chat` (or
-  continued with `resume --chat`) keeps its input open while it works. From
+  `claude_unrestricted_workspace` or `agy` in a run started with `run --chat`
+  (or continued with `resume --chat`) keeps its input open while it works; so
+  does a `:delivery :two-turn` call of either in its task turn, until its
+  contract turn starts. From
   a second terminal, in the workspace:
 
   ```sh
@@ -77,9 +97,10 @@ Every surface below is a read-only view; the run's memo is the only authority
   it to the call's input; `offered` says nothing about whether the model read
   it. It exits 0 only for `offered`. The message shows in the call's readable
   stream as `Operator (<your login>): stop after the first file` (`--by NAME`
-  sets the name), followed by the reply. A message that arrives while a turn
-  runs joins that turn; the call still ends when its turn ends and must still
-  write its result. `report` adds `operator messages: 1 offered, 0
+  sets the name), followed by the reply. A message that arrives while a
+  Claude turn runs joins that turn; one sent to `agy` runs as a turn of its
+  own after the running one, which can rewrite the result. The call still ends
+  when its last turn ends and must still write its result. `report` adds `operator messages: 1 offered, 0
   offer_failed (attempt 1)` to the step's details. A message to a call that
   has stopped is refused (`call_not_running`, `input_closed`); a killed run's
   unanswered message reads `offer_failed (call_ended)`, and `resume` runs the

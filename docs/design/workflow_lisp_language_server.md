@@ -917,9 +917,15 @@ categories:
 | semantic tokens (full) | the name of each unexpanded `defprompt` catalog entry; the head of each unexpanded `PromptApplicationExpr` held by a `provider-result`, a `request-input` question or a value position in any typed owner, specializations included; at each call of a prompt specialization, the head of the argument list holding the call's fill operands (calls with one prompt share one specialization, which retains one call's spans); an extern prompt `NameExpr` in `:prompt`; a `Prompt[T]` parameter of an unspecialized authored `defproc` and its free uses. Each joined by exact span to an original syntax list or identifier; a fact that does not join is skipped, not raised ([plan](../plans/2026-11-29-lsp-prompt-highlighting-plan.md)) | `macro` / `parameter` tokens with the custom `prompt` modifier, `declaration`+`definition` at a declaring name; `ContentModified` without a current snapshot, and `workspace/semanticTokens/refresh` (when the client supports it) after each compile that makes a document current. The other names: [Highlighting](#highlighting) |
 | go-to-definition | the head of a prompt application wherever a prompt semantic token is produced (passed to a role or a `Prompt[T]` parameter, a `request-input` question, any spelling), its target from the `PromptApplicationExpr` or, at a call of a prompt specialization, from the bound prompts with the head resolved by the caller's `PromptCatalog` ([coverage plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md)) | defining `defprompt` span |
 | go-to-definition | a compiler-kept `(type_name, span)` (parameters, results, prompt slots, record and union fields, `record`/`variant`/`:returns` in typed bodies) joined to its identifier, resolved by `linked_module_type_environment` to a type holding exactly one record, union, enum or path definition | that definition's span |
-| go-to-definition | a free `NameExpr` (or the root of a dotted access) in the scope of an authored parameter (a `let-proc` local's own included) or of a `let*`, `list/map`, `list/map-effect`, `loop/recur` (body and `:on-exhausted`, specification §13; the `:state` form's binder is its `(fn (name) …)`) or `match` binder, the scope taken from `expression_traversal.map_expr` and the binder joined by the form's span to its original binding name; a `let-proc` capture is not covered | the binding name |
+| go-to-definition | a free `NameExpr` (of a dotted access, its root part only, the columns split from the identifier's text) in the scope of an authored parameter (a `let-proc` local's own included) or of a `let*`, `list/map`, `list/map-effect`, `loop/recur` (body and `:on-exhausted`, specification §13; the `:state` form's binder is its `(fn (name) …)`) or `match` binder, the scope taken from `expression_traversal.map_expr` and the binder joined by the form's span to its original binding name; a `let-proc` capture is not covered | the binding name |
 | go-to-definition | the module name and each `:only` name of an `import`, by `ImportDirective.module_name_span`/`only_spans` and the export surface | the module form; the exported procedure, workflow, prompt or type definition |
-| any other node, identifier, definition kind, field, variant name, extern, macro head, erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
+| go-to-definition | each name of a module's `export`, by `ExportDirective.name_spans` (tooling-only, like the import spans) and the module's own export surface ([utility plan](../plans/2026-11-30-lsp-nvim-utility-plan.md), C1) | the exported procedure, workflow, prompt or type definition |
+| go-to-definition | a field: each part after a dot of an original identifier whose `FieldAccessExpr` row exists, its columns split from the identifier's own text and span, the record read from the row of the base (`TypedExpr.expression_types`) and then from each `RecordTypeRef.field_types`; a keyword of a `RecordExpr` that has a row, joined by its value's exact span to the keyword written just before it. The root part has the local-name link; a later part without a field link has none (C3) | the field's `(name Type)` list in an authored `defrecord` |
+| go-to-definition | a prompt fill keyword, joined by the fill value's exact span: of each `PromptApplicationExpr` fill, and at a call of a prompt specialization of the trailing fill operands, paired with the bound prompts' fills in order (C4) | the slot's `(name :kind …)` list in the `defprompt` |
+| go-to-definition | a `BindProcBinding.keyword_span` of a `bind-proc` over a `proc-ref`; a keyword of a workflow `CallExpr` binding, joined by its value's span (C4) | the parameter's binding name in the callee's definition |
+| go-to-definition | a `match` arm's variant name, with the union from the row of the subject; the variant name of a `UnionVariantExpr` with a row; the member part of an `EnumMemberExpr` with a row, its enum found through the type environment's own entry under the row type's name (canonical for an imported enum), whose declaring module and name give the `defenum` (C5) | the variant's list in an authored `defunion`; the value in its `defenum` |
+| find-references | the link under the cursor (the innermost), or a definition whose own name is under the cursor: `NavigationIndex.own_names` maps each definition span to its name (an authored symbol's selection, a `defprompt` or module name, a field, slot or variant list's first identifier, an enum value, a binder itself) (slice B) | the definition is read from the requesting document's index; the answer is every link with that definition span in the index of each open document with a current snapshot (each through the same `_current_navigation` gate, one cached index per open document), without duplicates, in path and source order, the definition's name first when `includeDeclaration` is true; an open document without a current snapshot adds nothing; null without a current snapshot of the requesting document. A use in a file that is not open is not listed |
+| any other node, identifier, definition kind, extern, macro head, built-in form keyword, erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
 an authored restriction/absence from the compiler-derived inferred summary,
@@ -1016,7 +1022,7 @@ The LSP neither parses the head nor approximates it with the whole-form span.
 
 ### Hover
 
-**Status: designed 2026-11-29; H1 and H2 built 2026-11-29, H3 not selected** (owner request "implement hover";
+**Status: designed 2026-11-29; H1 and H2 built 2026-11-29; H3 (keywords) built with C2 to C5 of the [utility plan](../plans/2026-11-30-lsp-nvim-utility-plan.md)** (owner request "implement hover";
 Neovim's `K` sends `textDocument/hover`). Slices, tasks and measurements are
 in the [plan](../plans/2026-11-29-lsp-hover-plan.md); the
 [capability matrix](../capability_status_matrix.md) says what is served. This
@@ -1035,7 +1041,7 @@ original syntax; the answer's `range` is that token.
 | Under the cursor | Hover shows | Slice |
 | --- | --- | --- |
 | a prompt reference (every head that gets a prompt token) | the `defprompt` header as written (the accepted text from the declaration's start to its template), the first lines of the decoded template text, file and line | H1 |
-| a procedure or workflow call head, `(proc-ref name)`, and the name in its own `defproc` or `defworkflow` | the compiler-rendered parameters, result and effects: the text completion shows, from the same renderer. At a call of a specialization (a role, a wrapper): the procedure it was made from, then this call's result type and inferred effects, read from the specialization the call names. A generated name is never shown | H1 |
+| a procedure or workflow call head, `(proc-ref name)`, and the name in its own `defproc` or `defworkflow` (any definition's own name: what a reference to it shows) | the compiler-rendered parameters, result and effects: the text completion shows, from the same renderer. At a call of a specialization (a role, a wrapper): the procedure it was made from, then this call's result type and inferred effects, read from the specialization the call names. A generated name is never shown | H1 |
 | a type name where go-to-definition answers | the definition form as written | H1 |
 | a use of a parameter or local name | the line that binds it; with H2 also `name: Type` | H1, H2 |
 | an `:only` name; a module path in `import` | what the exported definition shows above; `module M` and its file | H1 |
@@ -1043,8 +1049,11 @@ original syntax; the answer's `range` is that token.
 | the head of a form or call | the type of the whole form | H2 |
 | a binding name (`let*`, parameter, `list/map`, `loop/recur`, `match`) | its type, when all its uses have one type | H2 |
 | a provider or prompt extern name | the provider template or the prompt file it is bound to | H2 |
-| a fill keyword (`:task`), an argument keyword (`:who`) | the slot's kind and type; the parameter's type | H3, not selected |
-| a record field's declaration, a variant name in a pattern, the meaning of a built-in form or of its operand keywords (`:max`), a macro head, a name inside `List[A B]`, a literal | nothing: the compiler keeps no such fact, and has no documentation table for built-in forms | not built |
+| a fill keyword (`:task`), a slot's own name | the slot's name, kind and type as declared (`task :text`), and its line | H3 (C4) |
+| a `bind-proc` or `call` keyword (`:who`) | the parameter's type lines (those of its binding name, when every use has one type) and its binding line | H3 (C4) |
+| a field after a dot, a `record` keyword, a field's declaration | `Plan.steps: Type` as the `defrecord` writes it, and the field's line | C3 |
+| a variant or enum member and its declaration | `Union.MEMBER` and the member's line | C5 |
+| the meaning of a built-in form or of its operand keywords (`:max`), a slot's kind (`:text`), a macro head, a name inside `List[A B]`, a literal | nothing: the compiler keeps no such fact, and has no documentation table for built-in forms | not built |
 
 In H1 the target of a definition link decides the answer: a `defprompt`
 declaration, a procedure or workflow definition, a module, or any other span
@@ -1982,7 +1991,10 @@ compiler or navigation facts:
   [Hover](#hover), 2026-11-29; kept below as the record of the accepted
   design);
 - **L6b:** `textDocument/references` as the exact reverse of the existing L5
-  five-field definition-link rows; and
+  five-field definition-link rows (replaced by the find-references row of the
+  [navigation index](#navigation-index), 2026-11-30: every link of the index,
+  anchored also at a definition's own name; kept below as the record of the
+  accepted design); and
 - **L6c:** one standalone repository TextMate JSON grammar for `.orc` files.
 
 The units do not depend on one another. Dropping or deferring L6c changes
@@ -2390,7 +2402,9 @@ Python regular-expression substitute.
 - **Definition-anchored or workspace-wide references:** rejected because L6b
   is the exact reverse of one current L5 occurrence index. Cross-entry
   aggregation and a complete definition-token index need explicit ownership,
-  freshness, collision, and deduplication contracts.
+  freshness, collision, and deduplication contracts. (The find-references row
+  that replaced L6b is definition-anchored through `own_names` within one
+  entry's index; workspace-wide aggregation stays rejected.)
 - **Server-side parsing, token search, or name resolution:** rejected by the
   standing pure-consumer contract and frontend specification §76.1.
 - **Tree-sitter or an editor extension for L6c:** rejected as disproportionate

@@ -31,6 +31,7 @@ from orchestrator.workflow.workspace_files import AttemptStream, WorkspaceFiles
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.observation import ActivityStream, LabelledLines, terminal_safe_line
 from orchestrator.providers.session_transport import create_session_transport_accumulator
+from orchestrator.providers.session_transport_agy import frame_input_line
 from orchestrator.providers.session_transport_claude import frame_user_line
 from orchestrator.providers.usage import MERGE_RULES, merged_usage, usage_from_stdout
 from orchestrator.providers.types import (LiveOutput, OpenInput, ProviderParams, ProviderSessionMetadataMode,
@@ -334,7 +335,7 @@ def launch_provider(
                                      cwd=launch_cwd or workspace_files.workspace, stream_output=stream_output,
                                      options=_launch_options(identity, logical_workspace_root, observation_handle,
                                                              control),
-                                     open_input=_open_input(messages,
+                                     open_input=_open_input(executor, node, messages,
                                                             partial(_show_operator, output, stream_output)))
         finally:
             output.close()
@@ -409,8 +410,9 @@ def _launch_options(identity, logical_workspace_root=None, observation_handle=No
 
 
 def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, session_request) -> WorkspaceFiles | None:
-    """The attempt's new `messages/` (mode 0700) when the call opens its input under `--chat`: a plain call (no
-    session, fork or continuation) of a template that `opens_input`; None for every other call."""
+    """The attempt's new `messages/` (mode 0700) when the call opens its input under `--chat`: a call of a template
+    that `opens_input` launched without a session request, fork or continuation (a plain call, or a two-turn call,
+    whose task launch is passed no request here); None for every other call."""
     policy = resolved.policy
     if (session_request is not None or policy.get("fork_session") is not None
             or policy.get("continue_session") is not None or not executor.registry.opens_input(node["provider"])):
@@ -424,10 +426,16 @@ def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, sess
     return messages
 
 
-def _open_input(messages: WorkspaceFiles | None, show) -> OpenInput | None:
-    """The call's open input, whose further messages are the operator's message files (design O3)."""
-    return None if messages is None else OpenInput(frame=frame_user_line,
-                                                   messages=operator_messages.message_source(messages, show))
+# The input line of each CLI that opens its input, and whether its `result` events acknowledge lines by count.
+_INPUT_LINES = {"claude": (frame_user_line, False), "agy": (frame_input_line, True)}
+
+
+def _open_input(executor, node, messages: WorkspaceFiles | None, show) -> OpenInput | None:
+    """The call's open input, framed for its CLI, whose further messages are the operator's message files (O3)."""
+    if messages is None:
+        return None
+    frame, by_count = _INPUT_LINES[executor.registry.plain_call(node["provider"], open_input=True).command[0]]
+    return OpenInput(frame=frame, by_count=by_count, messages=operator_messages.message_source(messages, show))
 
 
 def _show_operator(output: "_AttemptOutput", stream_output: bool, by: str, text: str) -> None:
@@ -497,12 +505,15 @@ def two_turn_capable(template) -> bool:
 
 def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, attempt_files: WorkspaceFiles,
                     workspace_files: WorkspaceFiles, result_path: str, stream_output: bool = False, launch_cwd=None,
-                    logical_workspace_root=None):
+                    logical_workspace_root=None, chat=False):
     """One two-turn attempt (design D3, D4): the task slice by the fresh session command, then the contract slice
     by the resume command of the session it printed, then, when the result does not validate, one correction (the
     validator's diagnostic and the contract again) in the same session. At most three launches, one deadline taken
     before the first, one set of streams and one merged `usage.json`. Returns after the first valid result; a launch
-    that fails, or a result still invalid after the correction, raises and makes no later launch."""
+    that fails, or a result still invalid after the correction, raises and makes no later launch. Under `chat`
+    (`run --chat`) the task launch of a template that `opens_input` keeps its input open as a plain call's does
+    (design dashboard_chat I1, O2): `messages/` is created before it and `closed` when it ends, so the contract
+    and correction launches take no message."""
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     output = _AttemptOutput(attempt_files, identity, stream_output)
     timeout = resolved.policy.get("timeout_sec")
@@ -515,7 +526,9 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
     task, contract = (part.decode("utf-8") for part in (resolved.canonical_cut.task_slice,
                                                          resolved.canonical_cut.materialization_slice))
     try:
-        first = launch(task, ProviderSessionRequest(mode=ProviderSessionMode.FRESH))
+        messages = _chat_messages(executor, node, resolved, attempt_files, None) if chat else None
+        first = _task_launch(launch, task, messages, _open_input(executor, node, messages,
+                                                                 partial(_show_operator, output, stream_output)))
         session = ProviderSessionRequest(mode=ProviderSessionMode.RESUME,
                                          session_id=first.provider_session["session_id"])
         launch(contract, session)
@@ -526,6 +539,18 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         return validate()
     finally:
         output.close()
+
+
+def _task_launch(launch, task: str, messages: WorkspaceFiles | None, open_input: OpenInput | None):
+    """A two-turn attempt's task launch by the fresh session command, its input open when `messages` is set;
+    `closed` is created when it ends, before any later launch or terminal record (O2)."""
+    try:
+        execution = launch(task, ProviderSessionRequest(mode=ProviderSessionMode.FRESH), open_input=open_input)
+    except BaseException:
+        _close_messages(messages, in_flight=True)
+        raise
+    _close_messages(messages)
+    return execution
 
 
 def _timed_launch(node, resolved, output, deadline, prompt, session_request, **launch):
