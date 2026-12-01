@@ -1237,21 +1237,22 @@ def _gate(open_, most, kind=None, why=None):
 UNANSWERED = "unanswered"  # the single start after a limit's reopening ended with no answer: a pause (Task 8 M1)
 
 
-def _reopened(root, until, since):
-    """After a limit's reopening: one start; the others once a session started since the reopening has a request
-    answered (D4). A single start that ended with no answer is UNANSWERED: the loop pauses the tranche for a person,
-    whose plain resume allows one more (Task 8 M1)."""
+def _reopened(root, until, since, after="a usage limit's reset"):
+    """After a limit's reopening (or `after` another, such as a person's resume of the utilisation guard): one
+    start; the others once a session started since the reopening has a request answered (D4). A single start that
+    ended with no answer is UNANSWERED: the loop pauses the tranche for a person, whose plain resume allows one more
+    (Task 8 M1)."""
     every = attempts(root)
-    after = {a["id"] for a in every if a["opened"] >= until}
+    since_ids = {a["id"] for a in every if a["opened"] >= until}
     rows = _jsonl(root / "passthrough" / "requests.jsonl")
-    if any(r.get("slot") in after and r.get("status") == 200 and r["time"] >= until for r in rows):
+    if any(r.get("slot") in since_ids and r.get("status") == 200 and r["time"] >= until for r in rows):
         return _gate(True, None)
     single = [a for a in every if a["opened"] >= since]
     if not single:
-        return _gate(True, 1, None, "reopened after a usage limit: one start")
+        return _gate(True, 1, None, f"reopened after {after}: one start")
     if all(a["settled"] for a in single):
-        return _gate(False, 0, UNANSWERED, "the single start after a usage limit's reset ended with no answer")
-    return _gate(False, 0, "limit", "waiting for the first answer after a usage limit's reset")
+        return _gate(False, 0, UNANSWERED, f"the single start after {after} ended with no answer")
+    return _gate(False, 0, "limit", f"waiting for the first answer after {after}")
 
 
 def starts_gate(root, now):
@@ -1498,36 +1499,81 @@ def _budget_refusal(root, ladder, state, reading, need, now):
     return None
 
 
-def _utilisation_refusal(root, ladder, inputs):
-    """If the live probe names a header that reports the account's utilisation, its latest value at or above
-    100 - F closes starts. Open ruling: which F, the header naming no window; the larger F is read (cautious)."""
-    header = ladder["allowance_guard"]["utilisation_header"]
-    if header in (None, "none"):
+UTILISATION = "the weekly utilisation guard"  # every refusal of _utilisation_refusal begins so: a pause when idle
+RESUME_HINT = ("; a person's `ladder.py resume` lets one start through (all starts, once the closing answers have "
+               "expired)")
+
+
+def _number(text):
+    """A finite number of at least zero from a header value, or None."""
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
         return None
-    values = [r["headers"][header] for r in _jsonl(root / "passthrough" / "requests.jsonl")
-              if header in (r.get("headers") or {})]
-    if values and float(values[-1]) >= 100 - max(inputs["f_week"], inputs["f_five"]):
-        return f"the account's utilisation {values[-1]} is at or above the owner's share"
-    return None
+    return value if 0 <= value < float("inf") else None
+
+
+def _utilisation_closings(root, check, limit, now):
+    """(time, points or None) of each live ordinary (200) answer that closes starts: its utilisation (a fraction,
+    in points) at or above `limit`, or none readable. An answer whose reset header is at or before now has expired;
+    one with no usable reset never expires by time (D4, ruling 1 of 2026-11-30)."""
+    out = []
+    for row in _jsonl(root / "passthrough" / "requests.jsonl"):
+        if row.get("status") != 200 or "headers" not in row:
+            continue
+        ends = _number(row["headers"].get(check["reset_header"]))
+        if ends is not None and ends <= now:
+            continue
+        value = _number(row["headers"].get(check["header"]))
+        points = None if value is None else round(value * 100, 6)
+        if points is None or points >= limit:
+            out.append((row["time"], points))
+    return out
+
+
+def _utilisation_refusal(root, ladder, inputs, now):
+    """(why not, at most this many in flight or None) by the weekly utilisation of the live ordinary answers (D4,
+    rulings 1 and 2 of 2026-11-30): the largest at or above 100 - F-week, or one unreadable, closes starts. A person's
+    resume newer than every closing answer lets one start through, as after a usage limit; its answer then
+    governs. The header names the seven-day window, so F-five has no part."""
+    guard_ = ladder["allowance_guard"]
+    if guard_["utilisation_header"] in (None, "none"):
+        return None, None
+    check = {"header": guard_["utilisation_header"], "reset_header": guard_["utilisation_check"]["reset_header"]}
+    closing = _utilisation_closings(root, check, 100 - inputs["f_week"], now)
+    if not closing:
+        return None, None
+    resumed = max((e["time"] for e in _jsonl(root / "passthrough" / "tranche.jsonl") if e.get("event") == "resume"),
+                  default=None)
+    if resumed is not None and resumed > max(t for t, _ in closing):
+        gate = _reopened(root, resumed, resumed, after="a person's resume")
+        return (None, gate["most"]) if gate["open"] else (f"{UTILISATION}: {gate['why']}{RESUME_HINT}", None)
+    points = [p for _, p in closing]
+    if None in points:
+        return f"{UTILISATION}: a live ordinary answer has no readable {check['header']}{RESUME_HINT}", None
+    return f"{UTILISATION}: {max(points):g} points, at or above 100 - F-week {inputs['f_week']:g}{RESUME_HINT}", None
 
 
 def guard(root, ladder, entry, now):
     """(start allowed, why not, at most this many in flight or None), by the owner's inputs and readings (D4).
-    Before the pilot's figures only the smoke and the pilot may start, by the reading and the hours alone."""
+    The utilisation check covers every start; before the pilot's figures only the smoke and the pilot may start."""
     state = allowance_state(root)
     if state["inputs"] is None:
         return False, "no allowance inputs", None
     why, reading = _hours_refusal(state, now)
     if why:
         return False, why, None
+    why, one = _utilisation_refusal(root, ladder, state["inputs"], now)
+    if why:
+        return False, why, None
     if state["figures"] is None:
         ok = entry["kind"] in ("smoke", "pilot")
-        return ok, None if ok else "the pilot's figures are not entered", None
+        return ok, None if ok else "the pilot's figures are not entered", one
     open_ = [a for a in attempts(root) if a["settled"] is None]
     need = sum(guard_reservation(ladder, t, state["figures"]) for t in [a["task"] for a in open_] + [entry["task"]])
-    why = _budget_refusal(root, ladder, state, reading, need, now) or _utilisation_refusal(root, ladder, state["inputs"])
+    why = _budget_refusal(root, ladder, state, reading, need, now)
     most = 2 if state["figures"].get("five_usd_per_point") is None else None
-    return why is None, why, most
+    return why is None, why, min((n for n in (most, one) if n is not None), default=None)
 
 
 def _when(text):
@@ -2420,10 +2466,11 @@ class Tranche:
     def room(self, head, gate, now):
         """Whether the allowance guard (D4) and the concurrency limits allow one more start. A guard refusal is a
         logged wait, once per reason (a skipped window is reported so); "no meter reading" with nothing in flight
-        is D7.7's pause for the owner's reading (Task 8 part A m10)."""
+        is D7.7's pause for the owner's reading (Task 8 part A m10), and so is a closing by the weekly utilisation
+        guard (ruling 4 of 2026-11-30)."""
         ok, why, most = guard(self.root, self.ladder, head, now)
         if not ok:
-            if why == NO_READING and not self.workers:
+            if (why == NO_READING or why.startswith(UTILISATION)) and not self.workers:
                 tranche_event(self.root, "pause", reason=f"the allowance guard: {why}")
             elif why != self.guard_why:
                 tranche_event(self.root, "wait", reason=f"the allowance guard: {why}")
@@ -2704,7 +2751,10 @@ def status(ctx, path=None):
     ladder = criterion(ctx)
     ensure_state(ctx.root)
     starts, committed, open_ = tally(ctx.root, ladder, prior_usd(ctx))
-    gate = starts_gate(ctx.root, time.time())
+    now, inputs = time.time(), allowance_state(ctx.root)["inputs"]
+    gate = starts_gate(ctx.root, now)
+    why = _utilisation_refusal(ctx.root, ladder, inputs, now)[0] if gate["open"] and inputs else None
+    gate = _gate(False, 0, "allowance", why) if why else gate  # ruling 4 of 2026-11-30: the guard's reason, not "open"
     print(f"state {ctx.root}\nstarts {starts}, committed USD {committed:.2f}, in flight {len(open_)}")
     print(f"starts: {'open' if gate['open'] else 'closed'} {gate['kind'] or ''} {gate['why'] or ''}".rstrip())
     stops = gate_state(_jsonl(ctx.root / "passthrough" / "tranche.jsonl")).get("stops", [])
