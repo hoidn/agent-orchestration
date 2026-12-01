@@ -243,14 +243,53 @@ source text, so a name can be offered that the next save refuses (a
 diagnostic then says so). Locals are offered outside their scope until scope
 ranges come from the compiler's traversal.
 
+## Fourth round: fields the compiler typed, and externs
+
+Selected 2026-12-01 under the owner's goal "improve lsp and go to definition /
+reference coverage in nvim", from a probe of definition, references and hover
+at every token (and at each part after a dot) of the 53 real `.orc` files
+(`workflows/`, `std`, `experiments/`, the owner's `ptycho-2026`), with the
+Neovim plugin's options. 36 compile; 17 do not (legacy targets 2.14 and 2.15,
+and two library files whose plugin options find no provider manifest) and are
+out of scope. Over the 6,700 positions of the 36, the largest groups that
+answer neither definition nor references and have a source to go to:
+
+- **F1, `loop-state` fields** (about 150 positions): `s.round` after a
+  `(loop-state (round Int 1) …)` seed, `:round` in `(continue (loop-state
+  :like s :round …))`, and the declaration `(round Int 1)` itself. The state
+  binder's type is a generated record whose definition span is the seed form;
+  each authored seed field keeps its own span.
+- **F2, union variant fields** (about 60): the declaration `(reasons
+  List[String])` inside a `defunion` variant, `:reasons` in `(variant Verdict
+  NOT_MET :reasons …)`, and `gap.reasons` after `((NOT_MET gap) …)`, whose
+  binder the typechecker types as the variant case with its fields.
+- **F3, externs** (about 70): `providers.claude` to its key in the provider
+  manifest, a prompt extern to its prompt file, and the command of
+  `(command-result dev-check …)` to its key in the command manifest; and
+  references from any of them to every use. Not selected while F1 and F2 are
+  built, because it adds an index field in the same module.
+
+F1 and F2 resolve the part after a dot and the constructor keyword through
+the compiler's types, as the record rows do; no compiler change. What this
+makes harder: field resolution now has three type shapes (authored record,
+loop-state carrier, variant case), and a new record-like type needs a branch
+there too.
+
+Still answering nothing after this round, by design or for want of a
+compiler fact: built-in form heads, keywords and types (hover only, no
+source), `Path.state-root` and other built-in path roots, the `relpath` kind,
+`:forall` type parameters, names inside `defmacro` templates, and a `record`
+written as another constructor's field value.
+
 ## Not selected
 
 - Answers in an unsaved buffer (definition, hover, completion of callables
   from the last good compile). The coverage plan's owner question 4 stands:
   default no. This is the largest remaining limit on use while typing, and
   signature help depends on it.
-- A provider or prompt extern to its entry in the manifest file.
 - `textDocument/documentHighlight`, rename, workspace symbols.
+- Find-references in files that are not open: the uses come from the
+  compiles of the open files only.
 
 ## Verification
 
@@ -285,3 +324,4 @@ options; the ledger records both tables.
 | 2026-11-30 | Independent accuracy review of D1 and H4: merge after fixes. It checked 73 of the 82 form entries and all 18 type entries by compile probe. Revision: fifteen entries of `FORM_TEXT` and `BUILTIN_TYPE_TEXT` corrected to what the compiler accepts (`Symbol` has no literal; `run-ref`'s result is a record of `value`, `workspace_delta` and `accounting`, or with `:workflow` a `COMPLETED`/`FAILED` union, and `:returns` types its `value`; `provider-result`'s agent-turn refusals, `:phased` needing `:timeout-sec`, `:context`; `command-result :argv`; `request-input`'s question and import; `list/map-effect :workspace`; `with-live-providers`; `let-proc`; `WorkflowRef`, `PathRel`, `RunId`, `Contextual`). A list is a form only where the compiler elaborated that form at its span (a typed expression node, a definition, a prompt, a `let-proc` local's span); four forms leave no node at their own span and join by rule: `fn` under its `loop/recur`, `cond` at its first clause's `if`, `let-proc` through its locals, and a `proc-ref` argument of a call that specialization erased through that call's callee name (`authored_direct_calls`; found by the probe after `main` was merged, on `improve_experiment_proposal.orc`'s two `proc-ref` heads, which the probe after the fix answers again: definition and hover rates by atom class equal H4's). So an author's name spelled like a form (a `loop-state` field, a `command-result :inputs` item, a parameter, a slot) shows no form text, and the keywords inside it reach the form around it. The values of `run-ref :inputs` and `:setup … :env` are the only keyword-headed lists of author names among the forms with keyword text (`record`, `record-update`, `variant` and `call` have none). An alias-qualified library macro (`sp.review-revise-loop`) shows its form through the import scope's macro binding. Forms inside a `defun` body answer nothing (inlined at each call). The parser keeps its type constructor heads in code, so the type-table test checks the written sample and that a name outside it parses as an application. Two compiler defects the review met reproduced and are listed in the defect backlog as D30 and D31, not fixed. |
 | 2026-11-30 | Independent review of C1 to C3: merge after fixes. The ruling's boundary held (every strict request answers as before in an unsaved and a failing buffer), nothing on the completion path raised under the reviewer's inputs, the UTF-16 conversion is right. Revision: a keyword heading a closed child list counts as written (`(:language …)` inside `workflow-lisp`, `(:fills …)` in a `defprompt`) (F1); fields after `name.` also come from the declared type of each parameter, used or not (R1; a binder whose type is only inferred and which is never used still offers nothing); one index per snapshot: when completion built the current snapshot's index, the strict requests take it, and a strict request still takes an index only for the current snapshot (R2); nothing is built when the selector answers `empty` (R3); a failed build is remembered for its snapshot and not retried or logged again (R4); an atom ends at a newline whatever its bracket depth (a stray `]` no longer lowers it below zero) and a string at its line's end even after a backslash. Tests: the review's inputs through the real server, the trigger characters, a completion while a saved edit compiles (a gated build in the controlled server), a non-BMP character, a CRLF document, an escaped quote; build counts in process; literal kind expectations restored in `test_server_navigation_never_serves_a_non_current_snapshot` and the form row's shape in the stdio test. Not accepted (F2): a binder spelled like a prompt (`(let* ((judge `) is offered the prompt's slots; stated in the guide's limits, as is that imported names keep every spelling, as procedures already had. |
 | 2026-11-30 | Second and third rounds on `main` (`29dc08985`), with a consistency pass over the maintained pages that restate these features (setup guide restructured around a Neovim section and a task table; design, drafting guide, index, matrix, README, monitoring guide and specs reconciled). Independent reviews: the built-in text (73 of 82 form entries and all 18 type lines checked by compile probe) and completion (the ruling's boundary held on every strict request), both "merge after fixes"; fixes are the rows above. Whole suite on the branch: 26,546 passed, 8 failed, none from this work: the four `nanoBragg` harness tests that fail in any worktree, and four `SIGHUP` cases (`test_provider_call_processes.py` three, `test_dashboard_terminal.py` one) that failed because the coordinator launched the suite under `nohup`, which makes child processes ignore that signal; the four pass when run without it. After merging `main`: 1,225 language-server and dashboard tests passed. Checked in the owner's Neovim configuration on `main`: the outline lists the three prompts of `ask_roles.orc`; hover on `defprompt`, `let*`, `:max`, `:text` and `String`; in an unsaved buffer `plan.` offers `steps` first, `(do-step ` offers `:step` and `:task`, names of the last good compile are offered, and definition and hover stay strict. Left open: the Neovim files send no `entry_workflows`, so a file exporting more than one workflow gets `entry_workflow_required` (stated in the guide as a limit); signature help; scope-aware locals in completion. |
+| 2026-12-01 | Fourth round selected by the coordinator under the owner's goal "improve lsp and go to definition / reference coverage in nvim": F1 and F2 (section "Fourth round"), then F3. Probe: 53 real files, 36 compile, 6,700 positions; definition / references / hover answer rates before: head (1,960) 8.0% / 46.5% / 86.3%; keyword (1,680) 27.4% / 27.4% / 88.1%; name (740) 61.6% / 86.1% / 85.5%; capitalised (1,001) 52.9% / 63.7% / 92.5%; dotted (490) 72.7% / 72.7% / 96.9%; part after a dot (508) 36.2% / 36.2% / 85.8%. Branch `lsp-gd-coverage`. |
