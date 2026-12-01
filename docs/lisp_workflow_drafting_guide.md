@@ -2429,6 +2429,15 @@ To write the keyword once per role, carry it in your own role procedure and bind
   (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
 ```
 
+Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace` runs its task turn in
+Claude Code's own terminal, which a person can attach to and type into
+([providers](../specs/providers.md#interactive-task-turns-run---chat),
+[monitoring guide](workflow_monitoring.md#type-into-a-live-call)). Nothing in the source changes. Give
+such a call a `:timeout-sec`: a person attached to type, or background work the agent started, holds
+the turn open, and the timeout is what ends it. A call started in a git repository Claude has never
+opened shows a folder-trust question and falls back to the headless task launch unless someone
+answers it within 60 seconds.
+
 A run interrupted between the launches runs the whole call again on `resume`, task included, over
 files the task may already have edited. A capped parallel map can overshoot its cap by every item
 running at once, each making up to three launches. A task whose work depends on the result's shape

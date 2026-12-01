@@ -65,8 +65,10 @@ Every surface below is a read-only view; the run's memo is the only authority
 - **Send a message to a running call.** A plain call of
   `claude_unrestricted_workspace` or `agy` in a run started with `run --chat`
   (or continued with `resume --chat`) keeps its input open while it works; so
-  does a `:delivery :two-turn` call of either in its task turn, until its
-  contract turn starts. From
+  does a `:delivery :two-turn` call of `agy` in its task turn, until its
+  contract turn starts. A two-turn Claude call runs its task turn in Claude's
+  own terminal instead: type into it there
+  ([Type into a live call](#type-into-a-live-call)). From
   a second terminal, in the workspace:
 
   ```sh
@@ -154,6 +156,65 @@ implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
 [report markdown](../specs/observability.md#report-markdown),
 [attempt directories](../specs/state.md#attempt-directories) and the
 [display contract](../specs/observability.md).
+
+## Type Into A Live Call
+
+In a run started with `run --chat` (or continued with `resume --chat`), a
+`:delivery :two-turn` call bound to `claude_unrestricted_workspace` runs its
+task in Claude Code's own terminal, in a tmux server of its own. As it starts,
+the console prints one line for it, with the command that attaches to type:
+
+```text
+r[0] | two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-peer-<token>/tmux.sock attach -t orc-peer-<token>:provider-interactive
+```
+
+Every other two-turn call prints the same kind of line with `open input` or
+`headless` and a reason code (`interactive_capped_run` under
+`--max-cost-usd`, `interactive_task_too_long`, ...). The Chat tab and
+`report`'s `## In Flight` show the commands too, the read-only one first:
+
+- **Watch** with `tmux -S <socket> attach -r -t <session>:provider-interactive`.
+  Nothing you press reaches the agent.
+- **Type** with the same command without `-r`. A line you submit while the
+  agent works joins its running turn; one submitted after the turn has ended
+  starts a further turn. While you are attached this way the call waits for
+  you, even when the agent has stopped: the terminal shows a notice and
+  `activity.txt` a line, and the Chat tab's state reads `held`.
+- **Leave** with Ctrl-b d (or close the terminal). Once nobody is attached to
+  type and the agent has stopped, with no background work of its own still
+  running, the call closes the terminal a few seconds later and sends the
+  output contract in a headless turn of the same session.
+
+What typing does to the result: the call still commits only the typed result
+the contract asks for, validated as always, so a steered result commits like
+any other. Text left in the input box when the terminal closes is lost, and
+nobody can type into the contract turn. Quitting Claude (`/exit`, Ctrl-C
+twice) before the turn has ended fails the attempt
+(`interactive_client_exited`); `/clear` or `/resume` moves it to another
+session and fails it once you detach (`interactive_session_switched`). The
+runtime itself never types into the terminal: your own settings decide what
+keys do there. In the first live check, the owner's vi-mode keys took a typed
+line as editor commands, so nothing was submitted; a runtime typing the
+contract would meet the same.
+
+Before you rely on it:
+
+- A call started in a git repository Claude has never opened shows its
+  folder-trust question first. Unless someone attaches and answers it within
+  60 seconds, the call falls back to its headless task launch, and the console
+  prints a second line, `open input [interactive_task_not_taken]`. A new
+  directory outside git, or a new subdirectory of a trusted repository, shows
+  none.
+- The attempt's usage is incomplete (the terminal turn has no stream):
+  `report` prints its tokens with `≥` and its cost as unknown, and the run can
+  no longer be resumed with `--max-cost-usd`.
+- Ctrl-C of the run closes the terminal and its server. After `kill -9` of the
+  run they keep running, and `resume` refuses with the command that attaches
+  and `tmux -S <socket> kill-server`; run that, then `resume`.
+- Afterwards the attempt keeps `session.jsonl`, a copy of the conversation
+  (unmasked provider output), and `interactive-turn.json`, which says how the
+  turn ended and how many lines were typed; `report` prints
+  `typed in the terminal: N (attempt K)` when N is above 0.
 
 ## Monitoring And Recovery Tools
 
