@@ -265,6 +265,27 @@ def test_markdown_file_preview_renders_safe_markdown_html(tmp_path: Path):
     assert "Download raw" in body
 
 
+def test_markdown_file_preview_renders_tables_nested_and_numbered_lists(tmp_path: Path):
+    note = tmp_path / "docs" / "spec.md"
+    note.parent.mkdir()
+    note.write_text(
+        "| Slot | Decision |\n|---|---|\n| `tab:a` | **Keep** <b>x</b> |\n\n"
+        "- outer\n  - inner\n\n1. one\n2. two\n\n---\n\n```\na < b && `c`\n```\n",
+        encoding="utf-8",
+    )
+    run_root = _pure_run(tmp_path)
+
+    body = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}/files/workspace/docs/spec.md").body.decode("utf-8")
+
+    assert "<th>Slot</th>" in body
+    assert "<td><code>tab:a</code></td>" in body
+    assert "<td><strong>Keep</strong> &lt;b&gt;x&lt;/b&gt;</td>" in body
+    assert "<li>outer\n<ul>\n<li>inner</li>" in body
+    assert "<ol>\n<li>one</li>" in body
+    assert "<hr />" in body
+    assert "a &lt; b &amp;&amp; `c`" in body
+
+
 def test_file_raw_route_forces_attachment_text_plain(tmp_path: Path):
     artifact = tmp_path / "artifacts" / "payload.svg"
     artifact.parent.mkdir()

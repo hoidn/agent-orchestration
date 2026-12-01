@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import html
 import json
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from markdown_it import MarkdownIt
 from typing import Mapping
 from urllib.parse import quote
 
@@ -122,8 +123,14 @@ mark.not-run{text-decoration:underline dotted #8A90A0;text-underline-offset:3px}
 mark.selected{background:#D7E3FA}
 mark.form a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 #form{scroll-margin-top:6em}
-.markdown-preview{max-width:56rem}.markdown-preview code{background:#EDF0F5;padding:.08rem .2rem;border-radius:3px}
+.markdown-preview>:not(table){max-width:56rem}.markdown-preview code{background:#EDF0F5;padding:.08rem .2rem;border-radius:3px}
 .markdown-preview pre code{background:transparent;padding:0}
+.markdown-preview h1,.markdown-preview h2,.markdown-preview h3,.markdown-preview h4{margin:1.4em 0 .5em}
+.markdown-preview h2{font-size:18px}.markdown-preview h3{font-size:15px}.markdown-preview li{margin:.2em 0}
+.markdown-preview table{display:block;overflow-x:auto;border-collapse:collapse;margin:1em 0;font-size:13px}
+.markdown-preview th,.markdown-preview td{border:1px solid #DFE2E8;padding:6px 10px;vertical-align:top;text-align:left}
+.markdown-preview th{background:#F6F7F9}.markdown-preview hr{border:0;border-top:1px solid #DFE2E8;margin:1.6em 0}
+.markdown-preview blockquote{margin:1em 0;padding-left:14px;border-left:3px solid #C9CEDA;color:#4A5060}
 @media (min-width:721px){
 body:has(.code){height:100vh;display:flex;flex-direction:column;overflow:hidden}
 body:has(.code) main{flex:1 1 0;min-height:0;width:100%;padding-top:20px;padding-bottom:20px;gap:16px}
@@ -288,72 +295,10 @@ def _file_preview_page(detail, scope, file_ref, preview) -> DashboardResponse:
     )
 
 
+_MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable("table")
+
+
 def render_markdown_preview(escaped_text: str) -> str:
-    """Headings, lists, fenced code and inline emphasis over text `PreviewRenderer` already escaped."""
-    rendered: list[str] = []
-    paragraph: list[str] = []
-    in_list = False
-    in_code = False
-    code_lines: list[str] = []
-
-    def close_paragraph() -> None:
-        if paragraph:
-            rendered.append(f"<p>{' '.join(paragraph)}</p>")
-            paragraph.clear()
-
-    def close_list() -> None:
-        nonlocal in_list
-        if in_list:
-            rendered.append("</ul>")
-            in_list = False
-
-    def close_code() -> None:
-        if code_lines:
-            rendered.append(f"<pre><code>{chr(10).join(code_lines)}</code></pre>")
-            code_lines.clear()
-
-    for line in escaped_text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("```"):
-            close_paragraph()
-            close_list()
-            if in_code:
-                close_code()
-                in_code = False
-            else:
-                in_code = True
-            continue
-        if in_code:
-            code_lines.append(line)
-            continue
-        if not stripped:
-            close_paragraph()
-            close_list()
-            continue
-        heading_match = re.match(r"^(#{1,6})\s+(.+)$", stripped)
-        if heading_match:
-            close_paragraph()
-            close_list()
-            level = len(heading_match.group(1))
-            rendered.append(f"<h{level}>{markdown_inline(heading_match.group(2))}</h{level}>")
-            continue
-        if stripped.startswith("- ") or stripped.startswith("* "):
-            close_paragraph()
-            if not in_list:
-                rendered.append("<ul>")
-                in_list = True
-            rendered.append(f"<li>{markdown_inline(stripped[2:].strip())}</li>")
-            continue
-        paragraph.append(markdown_inline(stripped))
-
-    close_paragraph()
-    close_list()
-    if in_code:
-        close_code()
-    return "\n".join(rendered)
-
-
-def markdown_inline(escaped_text: str) -> str:
-    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped_text)
-    text = re.sub(r"\*\*([^*\n]+)\*\*", r"<strong>\1</strong>", text)
-    return re.sub(r"\*([^*\n]+)\*", r"<em>\1</em>", text)
+    """CommonMark with tables, from text `PreviewRenderer` already escaped. Raw HTML in the file is shown as text,
+    never as markup (`html` is off), and the page's policy runs no script, so `$...$` math stays as written."""
+    return _MARKDOWN.render(html.unescape(escaped_text))
