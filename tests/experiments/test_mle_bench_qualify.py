@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -299,3 +300,69 @@ def test_qualify_creates_the_recordings_directory_mode_700_before_its_later_refu
     recordings = tmp_path / "home" / "mle-cache" / "recordings"
     assert (done.returncode, "harness environment" in done.stderr) == (2, True)
     assert (recordings.is_dir(), recordings.is_symlink(), recordings.stat().st_mode & 0o777) == (True, False, 0o700)
+
+
+# --- real prepared data: fetch.sh's clean mark and the searched build contexts (M10, ruling R-j) -------------------
+
+def _real_data(tmp_path, mark=True, searched=True):
+    """A stand-in for ~/mle-cache/prepared (the directory fetch.sh writes) with the fixture's competition id, its clean
+    mark, and SEARCHED; returns the extra environment."""
+    data = tmp_path / "home" / "mle-cache" / "prepared"
+    data.mkdir(parents=True)
+    if mark:
+        (data / ".clean-tiny-tabular").touch()
+    env = {"PY": sys.executable}
+    if searched:
+        for ctx in ("agent-context", "verifier-context"):
+            (tmp_path / "searched" / ctx).mkdir(parents=True)
+        env["SEARCHED"] = str(tmp_path / "searched")
+    return data, env
+
+
+def test_qualify_refuses_real_prepared_data_without_fetch_s_clean_mark(tmp_path):
+    data, env = _real_data(tmp_path, mark=False)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "clean mark" in done.stderr) == (2, True)
+
+
+def test_qualify_refuses_real_prepared_data_without_the_searched_contexts(tmp_path):
+    data, env = _real_data(tmp_path, searched=False)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "SEARCHED" in done.stderr) == (2, True)
+
+
+def test_qualify_takes_real_prepared_data_with_the_mark_and_the_searched_contexts_to_its_next_check(tmp_path):
+    data, env = _real_data(tmp_path)
+    done = run_sh(tmp_path, "tinytab", str(TINY / "competition"), str(data), **env)
+    assert (done.returncode, "harness environment" in done.stderr) == (2, True)
+
+
+def _two_contexts(root):
+    for ctx in ("agent-context", "verifier-context"):
+        (root / ctx / "data").mkdir(parents=True)
+        (root / ctx / "data" / "train.csv").write_text("id,y\n1,2\n")
+        (root / ctx / "Dockerfile").write_text(f"FROM {root.name}\n")
+
+
+def test_same_contexts_holds_for_the_same_files_under_other_dockerfiles(tmp_path):
+    _two_contexts(tmp_path / "searched")
+    _two_contexts(tmp_path / "made")
+    assert qualify.same_contexts(tmp_path / "searched", tmp_path / "made") is None
+
+
+@pytest.mark.parametrize("change", ["content", "extra", "missing", "link"])
+def test_same_contexts_refuses_a_context_that_differs_from_the_searched_one(tmp_path, change):
+    _two_contexts(tmp_path / "searched")
+    _two_contexts(tmp_path / "made")
+    train = tmp_path / "made" / "verifier-context" / "data" / "train.csv"
+    if change == "content":
+        train.write_text("id,y\n1,3\n")
+    elif change == "extra":
+        (train.parent / "more.csv").write_text("x\n")
+    elif change == "missing":
+        train.unlink()
+    else:
+        train.unlink()
+        train.symlink_to(tmp_path / "searched" / "verifier-context" / "data" / "train.csv")
+    with pytest.raises(qualify.Refused):
+        qualify.same_contexts(tmp_path / "searched", tmp_path / "made")

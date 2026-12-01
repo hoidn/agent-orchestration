@@ -13,11 +13,15 @@ runs it; it runs no container itself.
   python3 -I qualify.py overlay <package dir> <copy dir> <ladder.json>
       Copies a package with the agent phase's two network keys, by the reviewed launcher's own overlay() and
       allowlist() over the tranche's criterion (ladder.py, loaded by its path); prints the keys' digest.
+  python3 -I qualify.py same-contexts <searched dir> <out dir>
+      Refused (exit 2) unless <out dir>'s agent-context and verifier-context equal, Dockerfiles aside, those under
+      <searched dir>, the contexts fetch.sh --search read (same_contexts).
 
 A refusal prints "qualify.py: refused: <reason>" and exits 2.
 """
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -227,9 +231,40 @@ def overlay(package, copy, criterion):
     return lad.overlay(Path(package), Path(copy), lad.allowlist(json.loads(Path(criterion).read_text())))
 
 
+def _context_files(root):
+    """{path below root: SHA-256, or "link" for a symbolic link} for every file under root but root's Dockerfile."""
+    if not root.is_dir() or root.is_symlink():
+        raise Refused(f"{root}: not a directory")
+    out = {}
+    for base, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(base, name)
+            rel = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                out[rel] = "link"
+            elif path.is_file() and rel != "Dockerfile":
+                out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def same_contexts(searched, made):
+    """Refused unless the two build contexts made under `made` hold, path by path and byte for byte, what those under
+    `searched` (the ones fetch.sh --search read) hold. Each context's Dockerfile is left out: it names the base images
+    and holds no data, and the verifier's base is rebuilt, under another digest, on every run of qualify.sh. The
+    refusal gives counts only, never a path (a path not searched may hold the account name)."""
+    for ctx in ("agent-context", "verifier-context"):
+        a, b = _context_files(Path(searched) / ctx), _context_files(Path(made) / ctx)
+        if a != b:
+            differ = len(a.keys() ^ b.keys()) + sum(a[k] != b[k] for k in a.keys() & b.keys())
+            raise Refused(f"{ctx}: {differ} paths differ from the searched context")
+
+
 def main(argv):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="step", required=True)
+    q = sub.add_parser("same-contexts")
+    q.add_argument("searched")
+    q.add_argument("made")
     sub.add_parser("controls").add_argument("work", type=Path)
     q = sub.add_parser("record")
     for name in ("label", "jobs", "outcomes"):
@@ -250,6 +285,8 @@ def main(argv):
             record(a.label, a.jobs, a.outcomes)
         elif a.step == "overlay":
             print(overlay(a.package, a.copy, a.criterion))
+        elif a.step == "same-contexts":
+            same_contexts(a.searched, a.made)
         else:
             shown = lines(json.loads(a.outcomes.read_text()), json.loads(a.controls.read_text()), a.floor)
             print("\n".join(shown))
