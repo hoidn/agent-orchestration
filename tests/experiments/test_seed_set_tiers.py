@@ -386,10 +386,10 @@ def audited_package(pkg):
             "statement_sha256": repos.sha256_file(pkg / "intent.txt"), "kept": True}
 
 
-def verified_kit(out, scoring_path, edit=None):
+def verified_kit(out, scoring_path, edit=None, leak=None):
     """A kit directory of one T3 task (both forms) whose packages hash as listed, the check-withheld one audited
     (`edit(package, fitness row)` changes either first), with stable anchors measured under `scoring_path` (see
-    `stable_anchors`)."""
+    `stable_anchors`) and a leak audit holding `leak` (default: a clean entry for the drawn package)."""
     rows = manifest_rows({"T3": 1}, smoke=False)
     for row in rows:
         for pid, key in ((row["id"], "package_sha256"), (row["withheld_id"], "withheld_sha256")):
@@ -402,7 +402,18 @@ def verified_kit(out, scoring_path, edit=None):
             row[key] = b.package_hash(out / "tasks" / pid)
     (out / "tasks.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     stable_anchors(out / "tasks.jsonl", scoring_path=scoring_path)
+    clean = {"packages": {"T3w-00": {"failed": []}}}
+    (out / "leak_audit.json").write_text(json.dumps(clean if leak is None else leak))
     return out
+
+
+@pytest.mark.parametrize("leak, why", [
+    ({"packages": {}}, "T3w-00 (no entry)"),
+    ({"packages": {"T3w-00": {"failed": [["lines", "seed file holds a line the change adds"]]}}}, "T3w-00 (lines)")])
+def test_verify_refuses_a_drawn_package_without_a_clean_leak_audit_entry(tmp_path, leak, why):
+    """Review ruling 8."""
+    with pytest.raises(SystemExit, match=re.escape(why)):
+        tiers.verify(verified_kit(tmp_path, "current", leak=leak))
 
 
 @pytest.mark.parametrize("edit, why", [

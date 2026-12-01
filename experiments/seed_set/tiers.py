@@ -607,7 +607,21 @@ def verify(out=b.HERE):
     if lost := anchors.unstable(lines, json.loads(stability.read_text()) if stability.is_file() else {}, out / "tasks"):
         raise SystemExit(f"{len(lost)} usable packages lack stable anchors under study conditions ({lost[:5]}): run "
                          "`python -m experiments.seed_set.anchors --work W` and reject what fails")
-    print(f"{len(listed)} packages of {len(lines)} tasks verified; anchors stable under study conditions")
+    if leaked := leak_problems(lines, out):
+        raise SystemExit(f"{len(leaked)} packages of the draw lack a clean leak audit ({leaked[:5]}): run "
+                         "`python experiments/seed_set/leak_audit.py --work W` and reject what fails")
+    print(f"{len(listed)} packages of {len(lines)} tasks verified; anchors stable under study conditions; "
+          "leak audit clean")
+
+
+def leak_problems(lines, out=b.HERE):
+    """["<package> (<why>)"] for every package the draw names (`anchors.packages`) whose `leak_audit.json` entry is
+    missing or failed (review ruling 8). The audit file holds no package hash, so an entry stays in force after its
+    package changes; run the audit again after any package edit."""
+    path = out / "leak_audit.json"
+    audited = json.loads(path.read_text())["packages"] if path.is_file() else {}
+    return [f"{pid} ({', '.join(check for check, _ in audited[pid]['failed']) if pid in audited else 'no entry'})"
+            for pid in anchors.packages(lines) if pid not in audited or audited[pid]["failed"]]
 
 
 if __name__ == "__main__":

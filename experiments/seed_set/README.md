@@ -54,7 +54,9 @@ both studies share, in the first study's words where they name its tranches.
   (calibration only) on 20 check-withheld T3 and T4 tasks, and `smoke` on the smoke row, whose check-withheld
   package the smoke runs; `python -m experiments.seed_set.tiers draw` writes it by the plan's frozen rule
   (`tiers.draw`). The anchors' record, `tiers verify` and the freeze cover the packages the draw names
-  (`anchors.packages`).
+  (`anchors.packages`); `tiers verify` also requires a clean `leak_audit.json` entry for each of them
+  (`tiers.leak_problems`). The audit file holds no package hash, so its entry stays in force after a package edit:
+  run the audit again after any.
 - `rehearsal.py ROOT --path pass|miss|floor|ceiling` is the study-2 rehearsal on stand-ins (the plan's Task 13, item
   2), each path on its own ledger; see its docstring.
 - The study's candidate and judge units deny the web tools (`layout.DENY_WEB`, the harness's `deny_web` opt-in).
