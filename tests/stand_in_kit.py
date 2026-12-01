@@ -38,9 +38,10 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   prompt (`agy`'s `-p` value, else stdin) in the session it resumes (`--resume`, `--conversation`), and writes
   `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
-`claude` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
-that module's docstring) with the call's name and mode. With `-p` and `--resume ID`, a launch prints a `system/init`
-line naming ID before its mode's behavior, as a resumed headless launch's stream does.
+`claude --session-id ID` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
+that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or in `ok` with
+`--resume ID`, runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
+`kit/argvs-<name>.jsonl`.
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
@@ -206,21 +207,24 @@ name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
+with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
+    argvs.write(json.dumps(sys.argv[1:]) + "\n")
+TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
+             "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn"}
+if "-p" in sys.argv[1:] and (mode in TUI_MODES or (mode == "ok" and "--resume" in sys.argv)):
+    mode = "converse"       # a headless launch of a TUI call, or a resumed one: an answered stream
 release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
 def wait_release(limit, path=release):
     deadline = time.monotonic() + limit
     while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
 ''' + CONVERSE + r'''
-if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):
-    converse()
-if Path(sys.argv[0]).name == "claude" and "-p" not in sys.argv[1:]:     # Claude's TUI
+if Path(sys.argv[0]).name == "claude" and "--session-id" in sys.argv and "-p" not in sys.argv:  # the TUI, any mode
     os.environ.update(STAND_IN_NAME=name, STAND_IN_MODE=mode)
     os.execv(sys.executable, [sys.executable, TUI, *sys.argv[1:]])
+if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):
+    converse()
 sys.stdin.read()
-if "--resume" in sys.argv:      # a resumed launch's stream names the session it resumed
-    print(json.dumps({"type": "system", "subtype": "init", "session_id": sys.argv[sys.argv.index("--resume") + 1]}),
-          flush=True)
 if mode == "stubborn":      # the leader and its descendant (which inherits the disposition) ignore SIGTERM
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = None

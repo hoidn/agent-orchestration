@@ -341,11 +341,14 @@ SOURCE_ID = "11111111-1111-4111-8111-111111111111"
 
 
 def _live_reason(tmp_path, name: str, *, item: str = CLAUDE_ITEM, operand: str = "", bind=None, mode: str = "block",
-                 **kit_options) -> list[str]:
+                 task: str | None = None, **kit_options) -> list[str]:
     """The Chat tab's reasons for the live call `name` of a `--chat` run of the kit, the call `item` given
     `operand` and the externs rebound by `bind`; `name` waits in `mode` (`converse_block` for a call that opens its
-    input)."""
+    input). `task` replaces the input every call's prompt carries."""
     kit = build_kit(tmp_path, **kit_options)
+    if task is not None:
+        inputs = json.loads((kit.ws / "inputs.json").read_text())
+        (kit.ws / "inputs.json").write_text(json.dumps({**inputs, "task": task}))
     source = (kit.ws / "main.orc").read_text()
     (kit.ws / "main.orc").write_text(source.replace(item, f"{item} {operand}"))
     providers = json.loads((kit.ws / "providers.json").read_text())
@@ -372,10 +375,12 @@ def test_reason_of_an_explicit_metered_or_plain_agy_name_is_prompt_in_argv(tmp_p
     assert _live_reason(tmp_path, "item2", **{binding: True}) == ["prompt_in_argv"]
 
 
-@pytest.mark.parametrize(("name", "item"), [("item0", CLAUDE_ITEM), ("item2", AGY_ITEM)])
-def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tmp_path, name, item):
-    """Ruling F: the task turn of a two-turn call accepts messages."""
-    assert _live_reason(tmp_path, name, item=item, operand=":delivery :two-turn", mode="converse_block") == []
+@pytest.mark.parametrize(("name", "item", "task"), [("item0", CLAUDE_ITEM, "x" * 17_000), ("item2", AGY_ITEM, None)])
+def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tmp_path, name, item, task):
+    """Ruling F: the task turn of a two-turn call accepts messages. A Claude call runs that task turn interactive
+    when it can (interactive provider calls design N1); with a task too long for tmux it falls back to open input."""
+    assert _live_reason(tmp_path, name, item=item, operand=":delivery :two-turn", mode="converse_block",
+                        task=task) == []
 
 
 def test_reason_of_a_two_turn_codex_call_is_no_open_input(tmp_path):

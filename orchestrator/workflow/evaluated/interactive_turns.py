@@ -1,0 +1,253 @@
+"""The task turn of a two-turn call in the CLI's own TUI under `run --chat` (design provider_interactive_calls N1 to
+N8, plan T1.5).
+
+`task_turn` decides whether the call's task turn runs interactive (N1) and, when it does, runs it: it pins a fresh
+session id, writes `interactive.json`, starts the built-in's interactive launch row (N3) with the task as its first
+prompt (N4) in a private tmux server through the adapter, and polls the session's transcript and Claude's process
+registry every half second until the end rule holds (N5): an end marker after the task's prompt row, the registry
+naming the pinned session and reading `idle` for the quiet window, and no read-write tmux client attached. It then
+hangs the client up (N7) and returns the pinned id, which two-turn's contract and correction launches resume. A call
+that cannot run interactive gets a reason code and runs its task launch as before; so does a client that did not
+take the task (no transcript within the start grace, or an exit before one), which is ended first. The deadline is
+the call's (N8): it bounds the whole turn, a hold included.
+
+Not here yet: the run's cancellation (T1.6), the switched-session check (T1.7) and the turn's records (T1.8).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+import json
+import logging
+from pathlib import Path
+import shutil
+import subprocess
+import time
+from typing import Callable, Mapping
+import uuid
+
+from orchestrator.providers.interactive_terminal import InteractiveTerminalError, InteractiveTerminalTurnQueueAdapter
+from orchestrator.providers.native_store import (NativeStoreError, claude_transcript, claude_turn_facts,
+                                                 read_claude_registry, read_complete_lines)
+
+logger = logging.getLogger(__name__)
+
+# Constants, not options (design N4, N5, N7); a test may set shorter ones on the module.
+QUIET_SEC = 3.0             # the registry reads `idle` this long, in a row, before the turn has ended
+START_GRACE_SEC = 60.0      # a client with no transcript after this long did not take the task
+POLL_SEC = 0.5
+HANG_UP_GRACE_SEC = 5.0     # for the client's process group to empty after `kill-pane`
+ADAPTER_BOUND_SEC = 20.0    # the adapter's own start and cleanup operations
+TMUX_COMMAND_LIMIT = 16_000     # bytes of the pane command tmux is sent
+PANE_WORDS_ALLOWANCE = 1_536    # the adapter's helper and wrapper words beside the CLI's argv (design N4: about 1 KB)
+TRANSPORT_ROOT = Path("/tmp")   # the private socket directories, as phased delivery's
+WINDOW = "provider-interactive"
+
+REASONS = {
+    "interactive": "the task turn runs in the CLI's own terminal",
+    "interactive_unsupported_template": "the template has no interactive client",
+    "interactive_capped_run": "the run has a spend cap",
+    "interactive_task_leading_dash": "the task begins with '-', which the CLI could read as an option",
+    "interactive_tmux_unavailable": "tmux is not installed",
+    "interactive_task_too_long": f"the tmux command would be {TMUX_COMMAND_LIMIT} bytes or more",
+    "interactive_task_not_taken": "the client did not take the task (a dialog, or it exited first)",
+}
+
+
+class InteractiveTurnError(RuntimeError):
+    """The interactive task turn failed after the client took the task; `code` is the attempt's failure code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class TaskTurn:
+    """`session_id`: the pinned session the contract launches resume, or None when the task launch runs instead;
+    `code`: `interactive`, or the reason the call is not."""
+
+    session_id: str | None
+    code: str
+
+
+def console_line(how: str, code: str, detail: str = "") -> str:
+    """N1's one line per call: how its task turn runs, its reason code, and a sentence (or the attach line)."""
+    return f"two-turn task turn: {how} [{code}] {detail or REASONS[code]}"
+
+
+def attach_lines(socket: Path, session: str) -> tuple[str, str]:
+    """N10's watch and type commands."""
+    target = f"{session}:{WINDOW}"
+    return f"tmux -S {socket} attach -r -t {target}", f"tmux -S {socket} attach -t {target}"
+
+
+def _refusal(executor, node, task: str, capped: bool) -> str | None:
+    """The reason the call cannot run interactive, found before anything is prepared (N1)."""
+    if executor.registry.interactive_call(node["provider"]) is None:
+        return "interactive_unsupported_template"
+    if capped:
+        return "interactive_capped_run"
+    if task.startswith("-"):
+        return "interactive_task_leading_dash"
+    if shutil.which("tmux") is None:
+        return "interactive_tmux_unavailable"
+    return None
+
+
+def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, env: Mapping[str, str],
+              logical_workspace_root: Path | None, identity: str, deadline: float | None, capped: bool,
+              say: Callable[[str], None], note: Callable[[str], None]) -> TaskTurn:
+    """The call's task turn in its CLI's TUI, or the reason it runs its task launch instead. `env` is what the
+    headless launch adds to the environment (the result locator, the site key); `say` prints the console line and
+    `note` appends a line to `activity.txt`. Raises `InteractiveTurnError` once the client has taken the task."""
+    code = _refusal(executor, node, task, capped)
+    if code is not None:
+        return TaskTurn(None, code)
+    session_id = str(uuid.uuid4())
+    invocation = _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id)
+    if sum(len(word.encode("utf-8")) + 1 for word in invocation.resolved_command) + PANE_WORDS_ALLOWANCE \
+            >= TMUX_COMMAND_LIMIT:
+        return TaskTurn(None, "interactive_task_too_long")
+    reservation = InteractiveTerminalTurnQueueAdapter.reserve_recoverable(TRANSPORT_ROOT)
+    attempt_files.create("interactive.json", (json.dumps(
+        {"schema_version": "interactive_task_turn.v1", "cli": invocation.resolved_command[0],
+         "reservation": reservation.to_dict(), "session_id": session_id}, sort_keys=True) + "\n").encode(),
+        exclusive=True)
+    adapter = InteractiveTerminalTurnQueueAdapter(attempt_files.workspace, socket_root=TRANSPORT_ROOT,
+                                                  reservation=reservation)
+    outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
+    if outcome.status != "started":
+        if not outcome.provider_zero_survivor_proven:
+            raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
+                                       f"({outcome.error_code}) and its cleanup is incomplete")
+        return TaskTurn(None, "interactive_task_not_taken")
+    watch_line, type_line = attach_lines(outcome.handle.socket_path, reservation.session)
+    say(console_line("interactive", "interactive", f"attach: {type_line}"))
+    note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
+    watch = _Watch(adapter, outcome.handle, invocation.env, session_id, deadline, reservation.session, note)
+    try:
+        ended = watch.run()
+    except BaseException:
+        _hang_up(adapter, outcome.handle, in_flight=True)
+        raise
+    _hang_up(adapter, outcome.handle)
+    if ended == "not_taken" and claude_transcript(invocation.env, session_id) is not None:
+        raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
+    note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
+    return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
+
+
+def _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id):
+    """The interactive launch row resolved for the call (N3) with the headless launch's environment (N11)."""
+    invocation, error = executor.prepare_interactive_invocation(
+        provider_name=node["provider"], params={}, context={}, prompt_content=task, invocation_id=identity,
+        member_id="task", attempt_scope_key=identity, attempt_ordinal=0, cwd=cwd, env=dict(env), secrets=None,
+        timeout_sec=resolved.policy.get("timeout_sec"),
+        provider_call_policy={key: resolved.policy[key] for key in ("model", "effort") if key in resolved.policy},
+        session_id=session_id)
+    if error is not None or invocation is None:
+        raise InteractiveTurnError("provider_preparation_failed", str(error or "interactive invocation missing"))
+    child = {name: value for name, value in invocation.env.items() if name != "ORCHESTRATOR_WORKSPACE_ROOT"}
+    if logical_workspace_root is not None:      # as the headless launch's environment sets it
+        child["ORCHESTRATOR_WORKSPACE_ROOT"] = str(logical_workspace_root)
+    return replace(invocation, env=child)
+
+
+def _hang_up(adapter, handle, *, in_flight: bool = False) -> None:
+    """N7; a cleanup that cannot prove the client and its server gone fails the attempt (P1), unless an error is
+    already in flight, which stays the attempt's."""
+    proof = adapter.hang_up(handle, HANG_UP_GRACE_SEC, time.monotonic() + ADAPTER_BOUND_SEC)
+    if proof.cleanup_complete:
+        return
+    if in_flight:
+        logger.warning("[interactive_cleanup_incomplete] %s", proof)
+        return
+    raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's cleanup is incomplete: {proof}")
+
+
+class _Watch:
+    """The end rule's poll (N5): the transcript and the registry, never the pane's text."""
+
+    def __init__(self, adapter, handle, env, session_id, deadline, session, note) -> None:
+        self.adapter, self.handle, self.env, self.session_id = adapter, handle, env, session_id
+        self.deadline, self.session, self.note = deadline, session, note
+        self.group = adapter.client_process_group()
+        self.started = time.monotonic()
+        self.path: Path | None = None
+        self.rows: list[dict] = []
+        self.cursor = 0
+        self.idle_since: float | None = None
+        self.last_registry: tuple[str | None, object] = (None, None)
+        self.held = False
+
+    def run(self) -> str:
+        """`idle` once the turn has ended, `not_taken` when the client did not take the task."""
+        while (ended := self.poll()) is None:
+            time.sleep(POLL_SEC)
+        return ended
+
+    def poll(self) -> str | None:
+        now = time.monotonic()
+        if self.deadline is not None and now >= self.deadline:
+            raise InteractiveTurnError("provider_timeout", "evaluated provider failed: the interactive task turn "
+                                       "reached the call's timeout")
+        self._read_transcript()
+        if not self._client_alive():
+            return self._exited()
+        if self.path is None:
+            return "not_taken" if now - self.started >= START_GRACE_SEC else None
+        self._read_registry(now)
+        held = self._held()
+        ended = claude_turn_facts(self.rows).ended and self.idle_since is not None \
+            and now - self.idle_since >= QUIET_SEC
+        return "idle" if ended and not held else None
+
+    def _read_transcript(self) -> None:
+        try:
+            self.path = self.path or claude_transcript(self.env, self.session_id)
+            if self.path is not None:
+                rows, self.cursor = read_complete_lines(self.path, self.cursor)
+                self.rows += rows
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+
+    def _client_alive(self) -> bool:
+        try:
+            status = self.adapter.probe_process_status(self.handle, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
+        except InteractiveTerminalError:
+            return False
+        return status.state == "running"
+
+    def _exited(self) -> str:
+        """The client ended by itself: not taken without a transcript, on to the contract once the turn had ended
+        by the rule's last reads, else `interactive_client_exited` (N5)."""
+        if self.path is None:
+            return "not_taken"
+        if claude_turn_facts(self.rows).ended and self.last_registry == (self.session_id, "idle"):
+            return "idle"
+        raise InteractiveTurnError("interactive_client_exited", "the client ended before its task turn did")
+
+    def _read_registry(self, now: float) -> None:
+        """Read only while the client lives: the CLI removes the file when it ends (N6)."""
+        registry = read_claude_registry(self.env, self.group)
+        if registry.state == "present":
+            self.last_registry = (registry.session_id, registry.status)
+        if self.last_registry == (self.session_id, "idle") and registry.state == "present":
+            self.idle_since = self.idle_since if self.idle_since is not None else now
+        else:
+            self.idle_since = None
+
+    def _held(self) -> bool:
+        """Whether a read-write tmux client is attached (tmux state, not pane text); the notice when a hold starts."""
+        listed = subprocess.run(["tmux", "-S", str(self.handle.socket_path), "list-clients", "-t", self.session,
+                                 "-F", "#{client_readonly} #{client_name}"], capture_output=True, text=True,
+                                timeout=ADAPTER_BOUND_SEC)
+        writers = [line.split(" ", 1)[1] for line in listed.stdout.splitlines() if line.startswith("0 ")]
+        if writers and not self.held:
+            for client in writers:
+                subprocess.run(["tmux", "-S", str(self.handle.socket_path), "display-message", "-c", client,
+                                "orc: the call goes on once you detach (C-b d)"], capture_output=True,
+                               timeout=ADAPTER_BOUND_SEC)
+            self.note("Interactive task turn: held by an attached terminal until it detaches")
+        self.held = bool(writers)
+        return self.held
