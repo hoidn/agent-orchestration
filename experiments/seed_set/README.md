@@ -71,8 +71,8 @@ both studies share, in the first study's words where they name its tranches.
   verdict and is counted as it scores. Fetches spelled through variables, mirrors, other hosts or list-form
   subprocess calls are not detected; both readouts say so.
 
-**Not done yet** (the plan's Task 13): the independent review, the guarded real-CLI check, the runtime and the
-freeze. No freeze is recorded on the second study's ledger.
+**Frozen** (the plan's Task 13): the review, the guarded real-CLI check, the runtime at `/home/ollie/seedset2-rt`
+and the freeze are recorded in the plan's ledger. No tranche has a spend row yet.
 
 ## Before a tranche's first start
 
