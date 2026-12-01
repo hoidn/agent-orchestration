@@ -99,8 +99,8 @@ class CommandBuilder:
 
 # The Chat tab's state line (design A2): a row that cannot be messaged shows one reason, as one sentence.
 CHAT_REASONS = {
-    "run_without_chat": "This call cannot be messaged: its run was not started with --chat. Stop the run and continue "
-                        "it with `resume RUN_ID --chat`.",
+    "run_without_chat": "This call cannot be messaged: it was launched with its input closed (--no-chat). Stop the "
+                        "run and continue it with `resume RUN_ID`; the calls still to run open their input.",
     "prompt_in_argv": "This call cannot be messaged: its CLI takes the prompt as an argument.",
     "cli_reads_prompt_once": "This call cannot be messaged: its CLI reads the prompt once.",
     "agent_turn": "An agent turn cannot be messaged, and is not continued from here: a conversation continued outside "

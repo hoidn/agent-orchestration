@@ -184,7 +184,7 @@ def test_a_failure_the_stream_reports_reaches_the_console_and_the_activity_file(
     kit.stream("item0", stream)
     kit.plan({"item0": "replay"})
     kit.release("item0")
-    console = start_cli(kit, *RUN).communicate(timeout=120)[0]
+    console = start_cli(kit, *RUN, "--no-chat").communicate(timeout=120)[0]
     activity = (kit.attempt_dir("item0") / "activity.txt").read_text(encoding="utf-8")
     shown = message[:60]
 

@@ -49,10 +49,11 @@ def _names(run_root: Path) -> dict[str, str]:
 
 @pytest.fixture
 def live(tmp_path):
-    """The kit with its three map items (`claude`, `codex`, `agy` on their plain templates) blocked in flight."""
+    """The kit with its three map items (`claude`, `codex`, `agy` on their plain templates) blocked in flight, launched
+    under `--no-chat`."""
     kit = build_kit(tmp_path)
     kit.plan({"item0": "block", "item1": "block", "item2": "block"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     try:
         kit.wait_started("item0", "item1", "item2", process=process)
         (run_root,) = kit.ws.glob(".orchestrate/runs/*")

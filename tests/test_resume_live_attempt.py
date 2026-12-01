@@ -43,7 +43,7 @@ def killed_run(tmp_path: Path, cleanup, modes: dict[str, str]):
     kit = build_kit(tmp_path)
     cleanup(kit)
     kit.plan(modes)
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     names = tuple(dict.fromkeys((*ITEMS, *modes)))
     kit.wait_started(*names, process=process)
     process.send_signal(signal.SIGKILL)

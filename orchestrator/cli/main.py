@@ -45,9 +45,11 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
 def _add_chat(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--chat',
-        action='store_true',
-        help='Launch each plain call of claude_unrestricted_workspace with its input kept open for messages '
-             '(the call ends when its turn ends, as without the flag)'
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help='Launch each plain call of claude_unrestricted_workspace or agy with its input kept open for messages '
+             '(the default; the call ends when its turn ends either way). --no-chat launches every call with its '
+             'input closed, as an experiment launcher does'
     )
 
 
@@ -643,7 +645,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     message_parser = subparsers.add_parser(
         'message',
-        help='Send a message to a live call of a run started with --chat',
+        help='Send a message to a live call launched with its input open (not under --no-chat)',
     )
     message_parser.add_argument('run_id', metavar='RUN_ID')
     message_parser.add_argument('text', metavar='TEXT')

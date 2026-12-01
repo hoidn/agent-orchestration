@@ -387,7 +387,7 @@ def test_command_two_in_flight_calls_without_step_are_refused_and_named(tmp_path
 def test_command_a_run_without_chat_has_no_call_that_accepts_messages(tmp_path, monkeypatch, capsys):
     kit = build_kit(tmp_path, ("claude",))
     kit.plan({"item0": "block"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     try:
         kit.wait_started("item0", process=process)
         code, _out, err = _message(kit, monkeypatch, capsys, "hello")

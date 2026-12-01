@@ -85,7 +85,7 @@ def test_a_failed_call_s_stderr_holds_what_it_printed(tmp_path: Path, cleanup) -
     kit = build_kit(tmp_path, ("agy",))
     cleanup(kit)
     kit.plan({"item0": "fail"})
-    finish(start_cli(kit, *RUN))
+    finish(start_cli(kit, *RUN, "--no-chat"))
 
     assert (kit.attempt_dir("item0") / "stderr.txt").read_bytes() == b"item0: stand-in failure\n"
 
@@ -94,7 +94,7 @@ def test_a_killed_attempt_keeps_its_partial_files_and_resume_commits_attempt_two
     kit = build_kit(tmp_path, ("agy",))
     cleanup(kit)
     kit.plan({"item0": "lines"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started("item0", process=process)
     first = kit.attempt_dir("item0")
     wait_for(first / "stdout.txt", LINES, process)

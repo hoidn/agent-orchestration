@@ -164,7 +164,7 @@ def evaluate(genotype: tuple, runs: Path) -> dict:
     if compiled.returncode != 0:
         return {**record, "compile": "rejected", "compile_error": compiled.stderr[-800:], "fitness": None,
                 "success": None, "calls": None, "cost": None}
-    ran = orchestrator(workspace, "run", "--input", f"task={TASK}", "--state-dir", "state")
+    ran = orchestrator(workspace, "run", "--no-chat", "--input", f"task={TASK}", "--state-dir", "state")
     memos = sorted((workspace / "state").glob("*/memo.jsonl"))
     if len(memos) != 1:
         return {**record, "compile": "accepted", "run_exit": ran.returncode, "run_error": ran.stderr[-800:],

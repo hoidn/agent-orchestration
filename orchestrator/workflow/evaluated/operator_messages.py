@@ -292,7 +292,8 @@ def addressed_row(view: Mapping[str, Any], run_root: Path, step: str | None) -> 
         if row["status"] != "running":
             raise MessageRefused("call_not_running", f"step {step} is {row['status']}, not in flight")
         if not _accepts(run_root, row, closed_too=True):
-            raise MessageRefused("no_open_input", f"step {step} was not launched with its input open (run --chat)")
+            raise MessageRefused("no_open_input", f"step {step} was not launched with its input open (its template "
+                                                  "keeps it closed, or the call ran under --no-chat)")
         return row
     accepting = [row for row in rows.values() if row["status"] == "running" and row.get("result_path")
                  and _accepts(run_root, row)]

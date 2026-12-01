@@ -1,6 +1,7 @@
-"""`run --chat` and `resume --chat` (design dashboard_chat I1, I2, I4, O2): through the public command line, over the
-stand-in kit with its `converse` stand-in as `claude` and `agy`. A plain call of `claude_unrestricted_workspace` or
-`agy` keeps its input open; every other call, and every call of an invocation without the flag, launches as before."""
+"""Open input, the default of `run` and `resume` (design dashboard_chat I1, I2, I4, O2): through the public command
+line, over the stand-in kit with its `converse` stand-in as `claude` and `agy`. A plain call of
+`claude_unrestricted_workspace` or `agy` keeps its input open; every other call, and every call of an invocation with
+`--no-chat`, launches with its input closed."""
 from __future__ import annotations
 
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from orchestrator.cli.main import create_parser
 from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, resume_args, start_cli
 
@@ -67,6 +69,12 @@ def _messages(kit, name: str) -> Path:
     return kit.attempt_dir(name) / "messages"
 
 
+@pytest.mark.parametrize("command", [["run", "w.orc"], ["py", "run", "w.py"], ["resume", "RUN"]])
+@pytest.mark.parametrize(("flags", "chat"), [([], True), (["--chat"], True), (["--no-chat"], False)])
+def test_open_input_is_the_default_of_run_py_run_and_resume(command, flags, chat):
+    assert create_parser().parse_args([*command, *flags]).chat is chat
+
+
 def test_chat_launches_claude_calls_with_input_flags_and_the_prompt_as_the_first_input_line(kit):
     kit.plan({name: "converse" for name in CLAUDE_CALLS})
     _run(kit, *RUN, "--chat")
@@ -79,11 +87,12 @@ def test_chat_launches_claude_calls_with_input_flags_and_the_prompt_as_the_first
         assert stat.S_IMODE(_messages(kit, name).stat().st_mode) == 0o700
 
 
-def test_chat_changes_no_argv_digest_value_attempt_file_or_prompt_of_a_run(kit):
-    _run(kit, *RUN)
+def test_the_default_changes_no_argv_digest_value_attempt_file_or_prompt_of_a_no_chat_run(kit):
+    _run(kit, *RUN, "--no-chat")
     plain = {name: _argv(kit, name) for name in ("item0", "item1", "item2", "serial")}
+    assert not any(_messages(kit, name).exists() for name in ("item0", "item1", "item2"))
     kit.plan({name: "converse" for name in CLAUDE_CALLS})
-    _run(kit, *RUN, "--chat")
+    _run(kit, *RUN)
     chat = {name: _argv(kit, name) for name in ("item0", "item1", "item2", "serial")}
 
     assert chat == {**plain, **{name: plain[name] + INPUT_FLAGS for name in CLAUDE_CALLS},
@@ -120,24 +129,24 @@ def test_chat_launches_an_explicit_agy_metered_name_as_before(tmp_path):
         kill_call_processes(kit)
 
 
-def test_a_run_started_without_chat_resumes_with_it(kit):
+def test_a_run_started_with_no_chat_resumes_with_open_input_by_default(kit):
     kit.plan({"item0": "fail"})
-    stderr = _run(kit, *RUN, code=1)
+    stderr = _run(kit, *RUN, "--no-chat", code=1)
     assert not _messages(kit, "item0").exists()
     kit.plan({name: "converse" for name in CLAUDE_CALLS})
 
-    _run(kit, *resume_args(stderr), "--chat")
+    _run(kit, *resume_args(stderr))
 
     assert (_messages(kit, "item0").is_dir(), _argv(kit, "item0")[-3:]) == (True, INPUT_FLAGS)
 
 
-def test_a_run_started_with_chat_resumes_without_it(kit):
+def test_a_run_started_with_chat_resumes_under_no_chat(kit):
     kit.plan({"item0": "converse_exit_early", "serial": "converse"})
     stderr = _run(kit, *RUN, "--chat", code=1)
     assert _messages(kit, "item0").is_dir()
     kit.plan({})
 
-    _run(kit, *resume_args(stderr))
+    _run(kit, *resume_args(stderr), "--no-chat")
 
     assert (_messages(kit, "item0").exists(), INPUT_FLAGS[0] in _argv(kit, "item0")) == (False, False)
 
@@ -217,10 +226,10 @@ def test_chat_opens_the_task_launch_of_a_two_turn_call_and_the_contract_launch_r
 
 
 @pytest.mark.parametrize("cli", ["claude", "agy"])
-def test_a_two_turn_call_without_chat_opens_no_input(tmp_path, cli):
+def test_a_two_turn_call_under_no_chat_opens_no_input(tmp_path, cli):
     kit = _two_turn_kit(tmp_path, cli)
     try:
-        _run(kit, *RUN)
+        _run(kit, *RUN, "--no-chat")
         assert (_messages(kit, "item0").exists(), (kit.control / "received-item0.jsonl").exists()) == (False, False)
     finally:
         kill_call_processes(kit)

@@ -75,7 +75,7 @@ def test_ctrl_c_exits_130_with_one_resume_line_and_no_traceback(tmp_path: Path, 
     kit = build_kit(tmp_path)
     cleanup(kit)
     kit.plan({blocked: "block"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started(blocked, process=process)
 
     process.send_signal(signal.SIGINT)
@@ -90,7 +90,7 @@ def test_a_terminating_signal_exits_128_plus_its_number_and_ends_the_serial_call
     kit = build_kit(tmp_path)
     cleanup(kit)
     kit.plan({"serial": "descendant"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started("serial", process=process)
 
     process.send_signal(signum)
@@ -106,7 +106,7 @@ def test_a_second_ctrl_c_still_ends_the_run_with_130_and_no_survivor(tmp_path: P
     cleanup(kit)
     names = ALL_ITEMS if where == "map" else ("serial",)
     kit.plan({name: "descendant" if where == "map" else "stubborn" for name in names})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started(*names, process=process)
 
     process.send_signal(signal.SIGINT)
@@ -125,7 +125,7 @@ def test_a_third_ctrl_c_kills_every_call_before_the_process_exits(tmp_path: Path
     cleanup(kit)
     names = ALL_ITEMS if where == "map" else ("serial",)
     kit.plan({name: "stubborn" for name in names})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started(*names, process=process)
 
     for _ in range(3):
@@ -184,7 +184,7 @@ def test_an_in_process_main_restores_the_signals_and_the_next_run_is_not_cancell
     kit.plan({"serial": "ok" if ending == "completed" else "interrupt"})
     before = _dispositions()
 
-    first = main(list(RUN))
+    first = main([*RUN, "--no-chat"])
     after = _dispositions()
     kit.plan({})
     second = main(list(RUN))
@@ -229,7 +229,7 @@ def test_a_call_stores_what_it_printed_with_or_without_quiet(tmp_path: Path, cle
     cleanup(kit)
     kit.plan({"item0": "lines"})
     kit.release("item0")
-    finish(start_cli(kit, *RUN, *flags))
+    finish(start_cli(kit, *RUN, "--no-chat", *flags))
 
     (stored,) = [path.read_bytes() for path in kit.ws.glob(".orchestrate/runs/*/effects/*/attempt-1/stdout.txt")
                  if b"item0" in path.read_bytes()]

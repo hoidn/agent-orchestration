@@ -41,7 +41,7 @@ def test_a_failed_item_fails_the_run_and_resume_completes_it(tmp_path: Path) -> 
 def test_a_blocked_call_is_found_by_its_result_locator(tmp_path: Path) -> None:
     kit = build_kit(tmp_path)
     kit.plan({"item0": "block"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started("item0", process=process)
     try:
         assert int((kit.control / "started-item0").read_text()) in call_processes(kit)

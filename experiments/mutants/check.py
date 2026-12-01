@@ -309,7 +309,7 @@ def _build_world(world: Path, seed_dir: Path, program: str, standin: Mapping) ->
 
 def _run_argv(world: Path, program: str) -> list[str]:
     src = world / "src"
-    argv = [sys.executable, "-m", "orchestrator", "run", str(src / f"{program}.orc"), "--entry-workflow",
+    argv = [sys.executable, "-m", "orchestrator", "run", "--no-chat", str(src / f"{program}.orc"), "--entry-workflow",
             f"{program}::run", "--source-root", str(src), "--input-file", str(world / "inputs.json")]
     for flag, name in (("--provider-externs-file", "providers.json"), ("--command-boundaries-file", "commands.json")):
         if (src / name).exists():

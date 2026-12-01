@@ -16,7 +16,7 @@ from tests.stand_in_kit import RUN, build_kit, start_cli
 def _failed_missing_target_run(tmp_path: Path):
     kit = build_kit(tmp_path, ("claude",))
     kit.plan({"item0": "missing"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     _, stderr = process.communicate(timeout=120)
     assert process.returncode == 1, stderr
     return kit, stderr
@@ -111,7 +111,7 @@ def test_a_completed_run_ends_with_its_outcome_and_run_root(tmp_path: Path) -> N
 def test_a_failed_run_ends_with_its_outcome_after_the_resume_line(tmp_path: Path) -> None:
     kit = build_kit(tmp_path, ("claude",))
     kit.plan({"item0": "fail"})
-    _, stderr = start_cli(kit, *RUN).communicate(timeout=120)
+    _, stderr = start_cli(kit, *RUN, "--no-chat").communicate(timeout=120)
 
     assert _summary(stderr) == ("ended", "failed", True), stderr
 
@@ -119,7 +119,7 @@ def test_a_failed_run_ends_with_its_outcome_after_the_resume_line(tmp_path: Path
 def test_an_interrupted_run_ends_with_its_outcome(tmp_path: Path) -> None:
     kit = build_kit(tmp_path, ("claude",))
     kit.plan({"item0": "block"})
-    process = start_cli(kit, *RUN)
+    process = start_cli(kit, *RUN, "--no-chat")
     kit.wait_started("item0", process=process)
     process.send_signal(signal.SIGINT)
     _, stderr = process.communicate(timeout=120)
