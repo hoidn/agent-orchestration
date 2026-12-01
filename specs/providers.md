@@ -1532,8 +1532,10 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
     `:timeout-sec`: its bounds and cleanup can add about four minutes. A headless turn on a fork took
     about two minutes of wall time in both probes; allow for it in `:timeout-sec`.
   - Forks are kept: each attempt leaves a fork the size of the source in the store, named in its
-    `session_source.json` (a crash inside the step can leave one no record names; `agy conversations
-    list` shows it). Remove them with `agy conversations clean <id>…`.
+    `session_source.json`. A step that ends after its Enter on `/fork` without naming the fork (a
+    refusal `fork_not_confirmed`, `exit_not_seen` or `no_fork_id`, a run-ending signal, or a crash) can
+    leave a fork that no record names; `agy conversations list` shows it. Remove forks with
+    `agy conversations clean <id>…`.
   - A fork becomes the most recent conversation of the source's workspace, so `agy -c` there resumes
     the fork. A fork references the source's artifact folder; whether its model can write there is not
     established.

@@ -632,8 +632,9 @@ an id that existed before its listing, so each item gets its own fork. A source 
   screen text is recorded anywhere. The launch's `stdout.txt` names `F` too.
 - *Each attempt forks anew.* A failed attempt's fork stays in the store, named in that attempt's
   `session_source.json` or its failure message. It is never reused: a launch that crashed may have
-  left a partial turn in it. A crash inside the step can leave a fork that no record names;
-  `agy conversations list` shows it.
+  left a partial turn in it. A step that ends after its Enter on `/fork` without naming the fork
+  (a refusal `fork_not_confirmed`, `exit_not_seen` or `no_fork_id`, a run-ending signal, or a
+  crash) can leave a fork that no record names; `agy conversations list` shows it.
 - *Forks are kept.* Each fork is the size of the source (the owner's is about 50 MB), and an
   operator may continue a call's conversation. The spec and the guide give the vendor's removal
   command, `agy conversations clean <id>…`, with the ids from `session_source.json`; `report` needs

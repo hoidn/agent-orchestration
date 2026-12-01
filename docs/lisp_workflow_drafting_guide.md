@@ -1789,8 +1789,10 @@ stand-ins; its live check against the real CLI is pending (the
   and a turn on a fork took about two minutes in the probes: allow for it in
   `:timeout-sec`.
 - Each attempt leaves a fork the size of the source in the store, named in the
-  attempt's `session_source.json`; remove forks with
-  `agy conversations clean <id>…`. The newest fork becomes the source workspace's
+  attempt's `session_source.json`. A step refused after it pressed Enter on
+  `/fork` (`fork_not_confirmed`, `exit_not_seen`, `no_fork_id`), interrupted, or
+  crashed can leave a fork that no record names: find it with
+  `agy conversations list`. Remove forks with `agy conversations clean <id>…`. The newest fork becomes the source workspace's
   most recent conversation, so `agy -c` there resumes it.
 - `:delivery :two-turn` works with an agy fork (every launch resumes the fork);
   with a Claude or Codex fork it is refused before the step starts.
