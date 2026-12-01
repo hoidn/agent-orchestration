@@ -93,8 +93,9 @@ let-proc-provider-parameter-capture-passed and -uncalled, and its differential f
 let-proc-string-capture-in-provider-procedure; its review, the open row let-proc-extern-role-uncalled. Row
 let-proc-effect-capture-procedure-called (a local's capture bound to a procedure's result) was owed by the review of
 the if-called fix, which had fixed it. Rows bind-proc-rebound-name-passed and bind-proc-rebound-name-passed-models (a
-name bound again between two `bind-proc`s of one procedure, both passed on) and the open row
-let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01).
+name bound again between two `bind-proc`s of one procedure, both passed on) and the row
+let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01); its fix
+(Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -211,7 +212,6 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
     "let-proc-role-result-capture-passed-loop-in-procedure": BINDER_OUT_OF_SCOPE,
-    "let-proc-local-result-as-role-model": crash("ValueError", "workflow_lisp/closed/build.py:Builder._abstract_preparation_value"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -650,6 +650,15 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "bind-proc-rebound-name-passed": ("value", 101004),
     "bind-proc-rebound-name-passed-models": ("models", "haiku", "sonnet"),
     "let-proc-local-result-as-role-model": ("ran", 0, 1, 0),
+    "role-model-if-let": ("models", "haiku"),
+    "role-model-local-input": ("models", "sonnet"),
+    "role-model-local-task": ("ran", 0, 1, 0),
+    "role-model-plain-procedure": ("models", "haiku"),
+    "role-model-local-string": ("models", "haiku"),
+    "role-model-two-calls-if-match": ("models", "haiku", "fable"),
+    "role-model-two-calls-match-if": ("models", "opus", "sonnet"),
+    "role-model-provider-direct": ("models", "haiku"),
+    "role-model-let-condition": ("models", "haiku"),
     "let-proc-provider-parameter-capture-passed": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture-uncalled": ("refused", "prompt_value_escape"),
     "let-proc-extern-role-uncalled": ("ran", 0, 0, 0),
@@ -1605,6 +1614,17 @@ REBOUND_MODELS = ROLE_HEAD + '''  (defproc cat ((a String) (b String)) -> String
 LOCAL_RESULT_MODEL = ROLE_HEAD + '''  (defproc pick ((m String) (s String)) -> String
     (let-proc ((g ((t String)) -> Bool (= t m))) (if (g s) "haiku" "sonnet")))
   (defworkflow run ((message String)) -> Result (let* ((m3 (pick "x" "x"))) (role providers.review m3 60 (work :task "t")))))'''
+# The role's model an `if` the build cannot decide, bound by name: no local, no procedure.
+ROLE_MODEL_IF_LET = ROLE_HEAD + '''  (defworkflow run ((message String)) -> Result
+    (let* ((m3 (let* ((c (= "x" "x"))) (if c "haiku" "sonnet")))) (role providers.review m3 60 (work :task "t")))))'''
+# Two role calls whose models are both undecided, so both calls share one preparation: an `if`, and a `match`.
+ROLE_MODELS_IF_MATCH = ROLE_HEAD + '''  (defunion Choice (Fast (n Int)) (Slow (why String)))
+  (defworkflow run ((message String)) -> Result
+    (let* ((m1 (let* ((c (= message "x"))) (if c "haiku" "sonnet")))
+           (m2 (match (if (= message "x") (variant Choice Fast :n 1) (variant Choice Slow :why "w"))
+                 ((Fast f) "fable") ((Slow w) "opus")))
+           (a (role providers.review FIRST 60 (work :task "one"))))
+      (role providers.review SECOND 60 (work :task "two")))))'''
 CAPTURED_PROVIDER_RESULT = '(provider-result w :prompt prompts.base :inputs (message) :model "m" :returns Result)'
 CAPTURED_ROLE_CALL = '(role w "m" 60 (work :task message))'
 
@@ -1796,8 +1816,33 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # pure procedure, `message` bound again between them: `main` launched `hainet` second.
     "bind-proc-rebound-name-passed-models": ProviderRow(("models", "haiku", "sonnet"), REBOUND_MODELS,
                                                         inputs=("--input", "message=hai")),
-    # Open: a procedure's result computed with a local, passed to `role` as its model.
+    # A procedure's result computed with a local, passed to `role` as its model. The local is incidental: every
+    # `role-model-*` row but the controls crashed the same way on `main` (Part D of the let-proc capture design,
+    # 2026-12-01): the build's call preparation met an `if` it could not decide and had no key for it.
     "let-proc-local-result-as-role-model": ProviderRow(COMMITTED, LOCAL_RESULT_MODEL),
+    "role-model-if-let": ProviderRow(("models", "haiku"), ROLE_MODEL_IF_LET),
+    "role-model-local-input": ProviderRow(("models", "sonnet"),
+        replace_exact(LOCAL_RESULT_MODEL, '(pick "x" "x")', '(pick message "x")')),
+    "role-model-local-task": ProviderRow(COMMITTED, replace_exact(
+        LOCAL_RESULT_MODEL, '(role providers.review m3 60 (work :task "t"))', '(role providers.review "m" 60 (work :task m3))')),
+    "role-model-plain-procedure": ProviderRow(("models", "haiku"), replace_exact(replace_exact(
+        LOCAL_RESULT_MODEL, '(role providers.review m3 60 (work :task "t"))', '(ask m3 "t")'), "  (defworkflow run",
+        '  (defproc ask ((model String) (task String)) -> Result (role providers.review model 60 (work :task task)))\n'
+        "  (defworkflow run")),
+    "role-model-local-string": ProviderRow(("models", "haiku"), replace_exact(LOCAL_RESULT_MODEL,
+        '(let-proc ((g ((t String)) -> Bool (= t m))) (if (g s) "haiku" "sonnet"))',
+        '(let-proc ((g ((t String)) -> String (if (= t m) "haiku" "sonnet"))) (g s))')),
+    "role-model-two-calls-if-match": ProviderRow(("models", "haiku", "fable"),
+        ROLE_MODELS_IF_MATCH.replace("FIRST", "m1").replace("SECOND", "m2"), inputs=("--input", "message=x")),
+    "role-model-two-calls-match-if": ProviderRow(("models", "opus", "sonnet"),
+        ROLE_MODELS_IF_MATCH.replace("FIRST", "m2").replace("SECOND", "m1"), inputs=("--input", "message=y")),
+    # Controls, right on `main`: the procedure's result passed to `provider-result`, and the `if` bound to the name
+    # directly.
+    "role-model-provider-direct": ProviderRow(("models", "haiku"), replace_exact(LOCAL_RESULT_MODEL,
+        '(role providers.review m3 60 (work :task "t"))',
+        '(provider-result providers.review :model m3 :timeout-sec 60 :prompt (work :task "t"))')),
+    "role-model-let-condition": ProviderRow(("models", "haiku"), replace_exact(ROLE_MODEL_IF_LET,
+        '(let* ((c (= "x" "x"))) (if c "haiku" "sonnet"))', '(if (= "x" "x") "haiku" "sonnet")')),
     "let-proc-role-result-capture-passed-loop-in-procedure": ProviderRow(COMMITTED, captured_result_map(
         CAPTURED_ROLE_CALL, in_procedure=True, use="(spin (proc-ref f))")),
 }

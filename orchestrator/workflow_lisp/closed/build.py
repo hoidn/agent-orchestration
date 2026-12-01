@@ -2849,6 +2849,7 @@ class Builder:
         from orchestrator.workflow_lisp.procedure_specialization import (
             RUNTIME_REFERENCE,
             RetainedExpressionFact,
+            _retained_inline_child,
         )
         from orchestrator.workflow_lisp.closed.command_templates import is_direct_reference
 
@@ -2856,14 +2857,19 @@ class Builder:
             return ["runtime"]
         if isinstance(value, LiteralExpr):
             return ["literal", value.literal_kind, type(value.value).__name__, value.value]
-        if isinstance(value, RetainedExpressionFact):
-            return Builder._retained_preparation_value(value, type_ref, procedure, type_env)
         if isinstance(value, Mapping):
             return ["fields", Builder._preparation_value_fields(value, type_ref, procedure, type_env)]
         if isinstance(value, (tuple, list)):
             return ["sequence", [Builder._abstract_preparation_value(child) for child in value]]
         if value is None:
             return ["unknown"]
+        # An expression the inline resolver left unresolved is opaque here, as `_retained_inline_child` makes it
+        # inside a constructor: an `if` whose condition is known only at run time, and by the same rule a `let*`
+        # whose bindings do not resolve or a `provider-bundle-path` (only the `if` was reached from source). Such a
+        # value reached the `raise` below before, so no build that succeeded changes.
+        value = _retained_inline_child(value)
+        if isinstance(value, RetainedExpressionFact):
+            return Builder._retained_preparation_value(value, type_ref, procedure, type_env)
         raise ValueError("preparation abstract value has no normalized owner fact")
 
     @staticmethod
