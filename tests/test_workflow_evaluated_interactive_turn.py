@@ -49,7 +49,7 @@ def kits(tmp_path, homes):
              serial_two_turn=False):
         kit = build_kit(tmp_path / f"kit{len(made)}", clis, timeout_sec=timeout)
         source = (kit.ws / "main.orc").read_text()
-        for cli in clis:
+        for cli in dict.fromkeys(clis):
             source = source.replace(CALL.format(cli=cli), CALL.format(cli=cli) + " :delivery :two-turn")
         if serial_two_turn:
             source = source.replace(SERIAL, SERIAL + " :delivery :two-turn")
@@ -682,3 +682,24 @@ def test_cap_usage_of_an_interrupted_interactive_attempt_is_unknown_and_a_capped
 
     assert _usage(kit) == UNKNOWN
     assert code != 0 and "spend_cap_unmetered" in refused and "attempt_unmetered" in refused
+
+
+def test_kill_refusal_prints_the_lines_of_the_live_attempt_not_of_a_dead_one_beside_it(kits, homes):
+    kit = kits("block", clis=("claude", "claude"))
+    process = start_cli(kit, *RUN, "--chat")
+    _wait(lambda: len([record for path in kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+                       if any(homes.glob(f"projects/*/{(record := json.loads(path.read_text()))['session_id']}.jsonl"))])
+          == 2)
+    process.send_signal(signal.SIGKILL)
+    process.communicate(timeout=30)
+    rows = [json.loads(line) for line in (_run_dir(kit) / "memo.jsonl").read_text().splitlines()]
+    first, second = [json.loads((_run_dir(kit) / Path(row["result_path"]).parent / "interactive.json").read_text())
+                     for row in rows if row["record"] == "started" and row.get("result_path")][:2]
+    subprocess.run(["tmux", "-S", str(_socket(first)), "kill-server"], capture_output=True, timeout=10)
+    _wait(lambda: not _server_alive(first))
+    time.sleep(1)                                   # the first attempt's client goes with its terminal
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert code == 2, stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", str(_socket(second)), "kill-server"]]

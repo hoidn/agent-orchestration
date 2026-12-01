@@ -83,8 +83,9 @@ def refuse_live_attempts(run_id: str, snapshot, *, exempt: frozenset[str], since
                and snapshot.lineage.class_at(start.offset, start.data["identity"]) not in exempt]
     directories = [Path(start.data["result_path"]).parent.as_posix() for start in pending]
     found = attempt_processes(run_id, directories) if pending else {}
+    live = [(start, directory) for start, directory in zip(pending, directories) if found is None or found[directory]]
     attempts = [(start.data["identity"], start.data["attempt"], None if found is None else found[directory])
-                for start, directory in zip(pending, directories) if found is None or found[directory]]
+                for start, directory in live]
     if not attempts:
         return
     named = "; ".join(f"{identity} attempt {attempt}" + ("" if pids is None else f" (pids {' '.join(map(str, pids))})")
@@ -95,7 +96,7 @@ def refuse_live_attempts(run_id: str, snapshot, *, exempt: frozenset[str], since
                                               f"{reason}; its next attempt is not started beside it: {named}")
     refusal.attempts, refusal.then = attempts, then
     refusal.terminals = [] if run_root is None else [
-        (identity, attempt, terminal) for (identity, attempt, _pids), directory in zip(attempts, directories)
+        (identity, attempt, terminal) for (identity, attempt, _pids), (_start, directory) in zip(attempts, live)
         if (terminal := attempt_terminal(Path(run_root) / directory)) is not None]
     raise refusal
 
