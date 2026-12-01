@@ -893,7 +893,7 @@ def test_launch_idle_before_the_prompt_row_with_a_transcript_does_not_end_the_tu
     """An end marker is required: the transcript exists and the registry reads `idle` for 5 s before the prompt is
     submitted, with no marker yet, and the client is hung up only after the turn. That the marker must follow the
     task's prompt row is pinned by
-    `tests/test_provider_native_store.py::test_interactive_end_marker_counts_only_after_the_task_prompt_row`."""
+    `tests/test_provider_native_store_interactive.py::test_interactive_end_marker_counts_only_after_the_task_prompt_row`."""
     kit = kits("pre_row")
     code, _stdout, stderr = _run(kit, *RUN, "--chat")
 
