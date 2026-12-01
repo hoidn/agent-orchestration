@@ -368,8 +368,10 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   hanging, not a test) makes a run invalid (open point 12). A run that failed (no final patch, the 2,400 s call
   limit, a failing visible check) is valid and fails the hidden set: the limits are the same for both arms. An
   invalid run is not replaced, since the caps are full and there is no retry. A run is contaminated, and so
-  invalid, only when a network-reach scan hit on it is upheld; a final patch equal to the reference with no such hit
-  is counted as it scores and listed in the readout (review ruling 3, 2026-11-30).
+  invalid, only when a scan hit on it is upheld (network reach of the fix, or any other pattern the scan carries,
+  such as withheld material); the reference-patch flag is not such a hit and takes no verdict, so a final patch
+  equal to the reference with no upheld hit is counted as it scores and listed in the readout (review ruling 3,
+  2026-11-30; the coordinator's wording of the same day, matching what the kit does).
 - **Read on complete pairs only:** a task whose two runs are both valid. A pass is a run whose hidden set passes on
   every node. `S` and `H` are Sonnet's and Haiku's passes over the complete pairs, `n` their number.
 - **Outcomes, in this order (frozen):**
