@@ -51,7 +51,7 @@ interleaving with four typed results. Ambient `:session "planner"` aliases conce
 are not introduced.
 
 There is no mailbox, fleet, cross-run import, automatic repair turn, snapshot, transcript export or
-global registry. Existing session bridges and context calls keep their contracts.
+global registry. Existing session bridges and context calls keep their contracts. Proposed amendment (2026-11-30, not reviewed): an agent may start from a session named by its id, by fork, in [Agents From An Existing Session](agent_session_fork.md).
 
 Retire `prompt-queue` as a separate first-delivery surface. Sequential agent calls cover its
 single-coder use case (several typed turns on one coder agent) through ordinary `defproc` and loops
