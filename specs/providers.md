@@ -1464,15 +1464,25 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
      contents of this project?") is refused on sight (`trust_dialog`) and never answered.
   4. The keys `/fork`, typed (`send-keys -l`); then, once the screen shows the vendor's completion row (a
      line beginning `> /fork  Create a branch of the current conversation`) and its hint
-     (`↑/↓ Navigate · enter Select · tab Complete`) within 5 s, a separate Enter. Any other row, or no
-     hint, refuses before Enter (`unexpected_screen`).
-  5. Within 120 s, below the last line that is exactly `> /fork`, `Forked conversation.` and
-     `To go back, use: /resume S` (`fork_not_confirmed` otherwise, or when the TUI exits first). The
-     `> /fork` line counts only while no such line has gone from the screen since the menu showed this
-     step's input line, so a confirmation from the transcript never counts.
-  6. The keys `/exit`, a second's pause, Enter; the TUI must exit 0 within 30 s (`exit_not_seen`).
-  7. The last exit pair, `Resume with -c (or command below):` then exactly `agy --conversation=F`,
-     counted only when the exit added one to the pairs on the screen before `/exit` (`no_fork_id`). `F`
+     (`↑/↓ Navigate · enter Select · tab Complete`) within 5 s, a separate Enter. The row must be
+     directly below the input line (the last line that is exactly `> /fork`), the hint after it, and no
+     other `>`-led row below the input line, so a menu quoted in the transcript never counts. Any other
+     row, or no hint, refuses before Enter (`unexpected_screen`). The trust dialog is refused wherever
+     it appears, in this and every later condition.
+  5. Within 120 s, the two rows directly below the last line that is exactly `> /fork` are
+     `Forked conversation.` and `To go back, use: /resume S` (a leading `⎿` and indentation allowed),
+     and the first `>`-led row after them is the emptied input line `>` (`fork_not_confirmed`
+     otherwise, or when the TUI exits first). A confirmation block from the transcript that a later
+     turn follows does not count. One that ends the source's last screen does: with a fork that
+     silently did nothing it is read as confirmed, only `/exit` follows, and step 7's checks refuse the
+     launch.
+  6. The keys `/exit`; then, before Enter, within 5 s, a screen that holds still across two reads with
+     the input line (the last line that is exactly `> /exit`) and either no `>`-led row below it or one
+     directly below it that is a completion row for `/exit` itself (`> /exit`, alone or followed by a
+     space). Any other screen refuses before Enter (`unexpected_screen`). The TUI must then exit 0
+     within 30 s (`exit_not_seen`).
+  7. The exit pair: the last two rows of the exited pane (tmux's dead-pane notice removed) are exactly
+     `Resume with -c (or command below):` and `agy --conversation=F` (`no_fork_id` otherwise). `F`
      must be a canonical UUID (`no_fork_id`), not `S` (`fork_is_source`), and a `<F>.db` that was not
      among the names of step 1 (`fork_not_new`). The store is read by file name only.
   8. On every path, the cleanup: SIGTERM to the TUI's process group, SIGKILL after a short grace, the

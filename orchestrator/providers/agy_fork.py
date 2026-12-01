@@ -18,7 +18,6 @@ bounds are `Bounds` fields; the screens are those of `agy` `AGY_FORK_VERIFIED`. 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import partial
 import logging
 import os
 from pathlib import Path
@@ -147,25 +146,18 @@ def _dialogue(tui: "_Tui", session_id: str, version: str | None, cwd: Path) -> s
     screen = _Screen(session_id, version, cwd)
     tui.wait(screen.ready, tui.bounds.ready, screen.refuse("unexpected_screen", "the TUI was not ready"))
     tui.type_literal("/fork")
-    forks = tui.wait(screen.menu, tui.bounds.menu,
-                     screen.refuse("unexpected_screen", "no completion row and hint for the vendor's /fork"))
+    tui.wait(screen.menu, tui.bounds.menu,
+             screen.refuse("unexpected_screen", "no completion row and hint for the vendor's /fork"))
     tui.press_enter()
-    tui.wait(partial(screen.confirmed, forks=forks), tui.bounds.confirm,
+    tui.wait(screen.confirmed, tui.bounds.confirm,
              screen.refuse("fork_not_confirmed", "the TUI did not confirm the fork"))
-    pairs = len(_pairs(tui.look().rows))
     tui.type_literal("/exit")
     tui.wait(screen.exit_typed, tui.bounds.menu,
              screen.refuse("unexpected_screen", "the screen after /exit is not one that Enter may exit"))
     tui.press_enter()
     tui.wait(screen.exited, tui.bounds.exit, screen.refuse("exit_not_seen", "the TUI did not exit"))
-    return tui.wait(partial(screen.pair, before=pairs), tui.bounds.pair,
-                    screen.refuse("no_fork_id", "the TUI printed no new exit line naming a conversation"))
-
-
-def _pairs(rows: list[str]) -> list[str]:
-    """The ids of the exit pairs on the screen, top to bottom: `EXIT_LINE` followed by `agy --conversation=<id>`."""
-    return [match.group(1) for first, second in zip(rows, rows[1:])
-            if first == EXIT_LINE and (match := _EXIT_ID.fullmatch(second)) is not None]
+    return tui.wait(screen.pair, tui.bounds.pair,
+                    screen.refuse("no_fork_id", "the TUI's last lines are not an exit line naming a conversation"))
 
 
 def _below_last(rows: list[str], line: str) -> list[str] | None:
@@ -210,34 +202,35 @@ class _Screen:
         if look.state != "running":
             raise self.refuse(reason, what)
 
-    def ready(self, look: _Look) -> int | None:
-        """Step 3: within the last rows, an empty input line and the status line. Returns the number of `/fork`
-        lines already on the screen."""
+    def ready(self, look: _Look) -> bool | None:
+        """Step 3: within the last rows, an empty input line and the status line."""
         self.guard(look, "unexpected_screen", "the TUI ended before it was ready")
         tail = look.rows[-READY_ROWS:]
-        return 0 if ">" in tail and any(row.startswith("? for shortcuts") for row in tail) else None
+        return True if ">" in tail and any(row.startswith("? for shortcuts") for row in tail) else None
 
-    def menu(self, look: _Look) -> int | None:
+    def menu(self, look: _Look) -> bool | None:
         """Step 4: directly below the input line (the last row that is exactly `> /fork`), the vendor's completion
         row, selected, and its hint after it; no other selected row (`>`-led, the empty input line included) below
-        the input line, so a menu quoted in the transcript never counts. Returns how many lines are exactly
-        `> /fork`, the input line included."""
+        the input line, so a menu quoted in the transcript never counts."""
         self.guard(look, "unexpected_screen", "the TUI ended while /fork was typed")
         below = _below_last(look.rows, FORK_LINE)
         if below is None or [row for row in below if row.startswith(">")] != below[:1]:
             return None
-        shown = below[0].startswith(MENU_ROW) and MENU_HINT in below[1:]
-        return look.rows.count(FORK_LINE) if shown else None
+        return True if below[0].startswith(MENU_ROW) and MENU_HINT in below[1:] else None
 
-    def confirmed(self, look: _Look, forks: int) -> bool | None:
-        """Step 5: below the last line that is exactly `> /fork`, the confirmation naming the source. That line is
-        this step's only while no `> /fork` line has gone since the menu showed this step's input line."""
+    def confirmed(self, look: _Look) -> bool | None:
+        """Step 5: the two rows directly below the last line that is exactly `> /fork` are the confirmation naming
+        the source, and the first `>`-led row after them is the emptied input line `>`. A block from the transcript
+        that a later turn follows never counts; one that ends the source's last screen does (see `specs/providers.md`,
+        agy fork step 5)."""
         self.guard(look, "fork_not_confirmed", "the TUI ended before it confirmed the fork")
-        lines = [index for index, row in enumerate(look.rows) if row == FORK_LINE]
-        if len(lines) < forks or not lines:
+        below = _below_last(look.rows, FORK_LINE)
+        if below is None:
             return None
-        below = [row.removeprefix("⎿").strip() for row in look.rows[lines[-1] + 1:]]
-        return True if CONFIRMED in below and f"To go back, use: /resume {self.session_id}" in below else None
+        block = [row.removeprefix("⎿").strip() for row in below[:2]]
+        later = [row for row in below[2:] if row.startswith(">")]
+        return True if block == [CONFIRMED, f"To go back, use: /resume {self.session_id}"] and later[:1] == [">"] \
+            else None
 
     def exit_typed(self, look: _Look) -> bool | None:
         """Before the Enter of step 6: the input line (the last row exactly `> /exit`) with either no selected row
@@ -264,12 +257,13 @@ class _Screen:
             raise self.refuse("exit_not_seen", "the pane is gone")
         return None
 
-    def pair(self, look: _Look, before: int) -> str | None:
-        """Step 7: the last exit pair, counted only when the exit added one to those on the screen before it."""
+    def pair(self, look: _Look) -> str | None:
+        """Step 7: the dead pane's last two rows (tmux's notice removed) are exactly the exit line and
+        `agy --conversation=<id>`; returns the id."""
         if any(TRUST in row for row in look.rows):
             self.guard(look, "no_fork_id", "")
-        ids = _pairs(look.rows)
-        return ids[-1] if len(ids) > before else None
+        match = _EXIT_ID.fullmatch(look.rows[-1]) if look.rows[-2:-1] == [EXIT_LINE] else None
+        return None if match is None else match.group(1)
 
 
 def _verify(fork_id: str, session_id: str, names: frozenset[str], store: Path, version: str | None) -> None:

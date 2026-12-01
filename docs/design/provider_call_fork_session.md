@@ -20,10 +20,13 @@ offered (D5). The `agy` fork (D9) is built by its [plan](../plans/2026-11-30-agy
 and tested with stand-ins in real tmux; it has not run against the real CLI by the built code, and
 the plan's gated live check (L1) is pending. Points settled while building D9: tmux gives a pane
 started from a detached client that client's `PATH`, so the step sets the launch's own `PATH` before
-`agy` is looked up; a confirmation counts only while no `> /fork` line has gone from the screen since
-the menu showed the step's input line, and an exit pair only when the exit added one to the screen;
-tmux's dead-pane notice is ignored wherever it lands; and the namespace is removed after a proven
-cleanup. Not copy-safe guidance.
+`agy` is looked up; the screen is read by position: the `/fork` row directly below the input line,
+the confirmation directly below the last `> /fork` line with the emptied input line as the next
+`>`-led row, the exit pair as the dead pane's last two rows; tmux's dead-pane notice is ignored
+wherever it lands; and the namespace is removed after a proven cleanup. One case remains: a source
+whose last screen ends with a confirmation block naming itself, together with a fork that silently
+did nothing, is read as confirmed; then only the vendor's `/exit` is typed and the id check refuses
+the launch (`fork_is_source` or `no_fork_id`). Not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
 operands, their per-CLI launch, their preflight diagnostics and their records. It consumes
@@ -469,17 +472,17 @@ to be tuned after the first fork of a large conversation.
 | --- | --- | --- |
 | 1 | Run `agy --version` (no model request) and keep its output. List the file names in `$HOME/.gemini/antigravity-cli/conversations/`. Take the size and mtime of the source's `.db` and `-wal` | |
 | 2 | Reserve a private tmux namespace under `/tmp` and start its server with the launch's environment, from the executor's existing builder: the template's `env_unset` applied (no Google key or cloud variable reaches the TUI), the result locator and the site key set. Start one pane, 160 by 45, running exactly `agy --conversation S` in the call's launch directory: no `--model`, no `--effort`, no other flag, no prompt | tmux or the pane cannot start (`tmux_failed`) |
-| 3 | Read the screen until it is *ready*: within its last 5 rows, an empty input line (`>` alone) and the status line beginning `? for shortcuts`. Anything above may be anything: the transcript's tail (on a real conversation the header has scrolled off), the notice "⚠ Conversation already open …", the promotional box "Introducing Gemini 4 Neon … esc to dismiss" | the trust dialog ("Do you trust the contents of this project?"), on sight (`trust_dialog`); not ready within 60 s: a first-run or update screen, an error, an exited TUI (`unexpected_screen`). Nothing has been typed |
-| 4 | Type `/fork` as literal keys (`send-keys -l`). Read the screen until it shows the vendor's completion row, a line beginning `> /fork  Create a branch of the current conversation`, and its hint, the line `↑/↓ Navigate · enter Select · tab Complete`. Then press Enter, a separate key | not within 5 s, or another row, such as a user command named `fork` with another description (`unexpected_screen`). Enter is never pressed, so the text is never submitted |
-| 5 | Read the screen until, below the last line that is exactly `> /fork` (the one this step submitted), it shows `Forked conversation.` and `To go back, use: /resume S` | not within 120 s, or the TUI exits first (`fork_not_confirmed`) |
-| 6 | Type `/exit` as literal keys, wait 1 s, press Enter; wait for the TUI to exit 0 | not within 30 s, or another status (`exit_not_seen`) |
-| 7 | Once the TUI has exited, read the last pair on the screen: a line `Resume with -c (or command below):` followed by a line that is exactly `agy --conversation=<F>`. Verify `F` (below). Take the size and mtime of the source's `.db` and `-wal` again | `no_fork_id`, `fork_is_source`, `fork_not_new` |
+| 3 | Read the screen until it is *ready*: within its last 5 rows, an empty input line (`>` alone) and the status line beginning `? for shortcuts`. Anything above may be anything: the transcript's tail (on a real conversation the header has scrolled off), the notice "⚠ Conversation already open …", the promotional box "Introducing Gemini 4 Neon … esc to dismiss" | the trust dialog ("Do you trust the contents of this project?"), on sight, here or at any later step (`trust_dialog`); not ready within 60 s: a first-run or update screen, an error, an exited TUI (`unexpected_screen`). Nothing has been typed |
+| 4 | Type `/fork` as literal keys (`send-keys -l`). Read the screen until it shows, directly below the input line (the last line that is exactly `> /fork`), the vendor's completion row, a line beginning `> /fork  Create a branch of the current conversation`, then its hint, the line `↑/↓ Navigate · enter Select · tab Complete`, and no other `>`-led row below the input line. Then press Enter, a separate key | not within 5 s, or another row, such as a user command named `fork` with another description (`unexpected_screen`). Enter is never pressed, so the text is never submitted |
+| 5 | Read the screen until the two rows directly below the last line that is exactly `> /fork` are `Forked conversation.` and `To go back, use: /resume S`, and the first `>`-led row after them is the emptied input line `>` | not within 120 s, or the TUI exits first (`fork_not_confirmed`) |
+| 6 | Type `/exit` as literal keys. Read the screen until it holds still across two reads with the input line (the last line that is exactly `> /exit`) and either no `>`-led row below it or one directly below it that is a completion row for `/exit` itself (the probes did not capture whether the vendor shows one). Press Enter; wait for the TUI to exit 0 | another screen within 5 s (`unexpected_screen`; Enter is never pressed); no exit within 30 s, or another status (`exit_not_seen`) |
+| 7 | Once the TUI has exited, read its last two rows (tmux's dead-pane notice removed): exactly `Resume with -c (or command below):`, then `agy --conversation=<F>`. Verify `F` (below). Take the size and mtime of the source's `.db` and `-wal` again | `no_fork_id`, `fork_is_source`, `fork_not_new` |
 | 8 | On every path, the cleanup, by the calls the adapter's `recover_failed` makes: SIGTERM to the TUI's process group, SIGKILL after a short grace, then the guarded kill of the tmux server and the proof that the group and the server are gone | a cleanup that cannot prove absence is logged; the step's own outcome stands |
 
 **What may be typed.** Only these keys, and only at these points:
 - the keys `/fork`, once the screen is ready;
 - Enter, once the vendor's completion row for `/fork` and its hint are shown;
-- the keys `/exit` and Enter, once the fork is confirmed.
+- the keys `/exit`, once the fork is confirmed, and Enter once the `/exit` screen of step 6 holds.
 
 Nothing else is ever typed. Every other path goes straight to the cleanup, whose signals end the TUI
 and discard any text it did not submit. So a TUI that did not fork, and is still on `S`, has received
@@ -504,9 +507,10 @@ check again.
   `S`.
 - *Disagreement:* any failed check refuses the call (the reasons in the table); nothing is
   launched, and the message names `F` when the screen gave one.
-- *Stale text is never taken.* The confirmation counts only below the `> /fork` line this step
-  submitted. The exit pair is the last one on the screen, read after the TUI has exited. So a
-  confirmation or exit line from the source's own history does not count.
+- *Stale text is read by position.* The confirmation counts only as the two rows directly below the
+  last `> /fork` line, with the emptied input line as the next `>`-led row; the exit pair only as the
+  last two rows of the exited pane. A block from the source's history that a later turn follows does
+  not count; one that ends the source's last screen does, and then the id checks refuse the launch.
 - *The store is read by file name only.* No vendor SQLite file is opened, not even `F`'s.
   `parent_references` would add an undocumented protobuf layout as a dependency, and the
   confirmation naming `S` and the newness check already make the check it would make.

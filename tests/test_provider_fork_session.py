@@ -777,13 +777,21 @@ def tui():
     transcript = [f"Antigravity CLI {version}", "Gemini 4 Hydrogen (Low)", os.getcwd(), "> Remember the code word.",
                   "SOURCE-TRANSCRIPT-MARK"]
     transcript += [f"  transcript line {i}" for i in range(240 if mode == "long_transcript" else 0)]
+    block = ["> /fork", "  ⎿  Forked conversation.", f"     To go back, use: /resume {source}"]
     if mode == "stale_confirm":
-        transcript += ["> /fork", "  ⎿  Forked conversation.", f"     To go back, use: /resume {source}"]
+        transcript += block
+    # Sized for the 45-row pane: an older block that scrolls off when this step's block is added, and an older block,
+    # followed by a later turn, that a redraw (the promotional box gone) brings back into view.
+    if mode == "old_fork_scrolls":
+        transcript += [f"  older line {i}" for i in range(200)] + block + [f"  later line {i}" for i in range(33)]
+    if mode == "redraw_reveals":
+        transcript += [f"  older line {i}" for i in range(200)] + block + ["> A later question", "  A later answer"]
+        transcript += [f"  later line {i}" for i in range(34)]
     if mode in ("stale_exit", "stale_exit_only"):
         transcript += ["Resume with -c (or command below):", f"agy --conversation={plan['stale']}"]
     if mode == "quoted_menu":       # a reply quoting the vendor's menu, as this repository's conversations do
         transcript += ["  The completion menu reads:", ROW, HINT.strip()]
-    state = {"typed": "", "fork": None}
+    state = {"typed": "", "fork": None, "promo": mode != "no_promo"}
 
     def screen():
         if mode == "trust" or (mode == "late_trust" and state["typed"]):
@@ -792,7 +800,7 @@ def tui():
         if mode == "open_notice":
             rows += ["⚠ Conversation already open", "  ⎿  When you opened this conversation it was already "
                      "open in another CLI instance on this machine."]
-        if mode != "no_promo":
+        if state["promo"]:
             rows += [" ┃ Introducing Gemini 4 Neon", " ┃ Our best balance of intelligence, cost, and latency.",
                      " ┃ esc to dismiss"]
         rows += [BORDER, "> " + state["typed"]]
@@ -818,6 +826,9 @@ def tui():
         if typed == "/fork" and mode in ("user_fork", "quoted_menu"):
             transcript.extend(["> /fork", "  Running the user command fork"])
             return
+        if typed == "/fork" and mode == "redraw_reveals":
+            state["promo"] = False
+            return
         if typed == "/fork" and mode not in ("no_confirm_wait", "stale_confirm"):
             state["fork"] = str(uuid.uuid4())
             (store / f"{state['fork']}.db").write_text(
@@ -829,9 +840,10 @@ def tui():
         if typed == "/exit":
             if mode == "bad_exit":
                 finish(1)
-            named = {"exit_source": source, "exit_old": plan.get("old")}.get(mode, state["fork"])
-            pair = ([] if mode in ("no_exit_line", "stale_exit_only")
-                    else ["Resume with -c (or command below):", f"agy --conversation={named}"])
+            if mode in ("no_exit_line", "stale_exit_only"):     # exits leaving its last screen as it was
+                finish(0)
+            named = {"exit_source": source, "stale_confirm": source, "exit_old": plan.get("old")}
+            pair = ["Resume with -c (or command below):", f"agy --conversation={named.get(mode, state['fork'])}"]
             draw(transcript + pair + [""])
             finish(0)
 
@@ -1123,6 +1135,9 @@ NEVER = {
     "exit_dialog": ("unexpected_screen", "/fork\n/exit"),
     "no_confirm": ("fork_not_confirmed", "/fork\n"),
     "exit_source": ("fork_is_source", KEYS),
+    # The residual case: the source's own last screen holds a confirmation block for it, and the fork did nothing.
+    # The block is read as this step's; only the vendor's `/exit` follows, and the id check refuses the launch.
+    "stale_confirm": ("fork_is_source", KEYS),
     "exit_old": ("fork_not_new", KEYS),
     "no_exit_line": ("no_fork_id", KEYS),
     "stale_exit_only": ("no_fork_id", KEYS),
@@ -1163,6 +1178,16 @@ def test_agy_fork_ignores_a_stale_exit_pair(tmp_path):
     (launch,) = headless_launches(root)
     assert (conversation(launch) not in (OLD_ID, AGY_ID), (agy_store() / f"{conversation(launch)}.db").exists()) == (
         True, True)
+
+
+def test_agy_fork_confirms_while_an_older_block_scrolls_off(tmp_path):
+    """8. An older `> /fork` block on the screen scrolls off as this step's confirmation is added: the fork is
+    confirmed by its own block at the bottom."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="old_fork_scrolls")
+    seed_agy(root)
+    done = run(root, AGY_ID)
+    (tui,) = tuis(root)
+    assert (done.returncode, tui["keys"], len(headless_launches(root))) == (0, KEYS, 1), done.stderr
 
 
 def test_agy_fork_presses_enter_on_the_vendor_exit_row(tmp_path):
@@ -1222,11 +1247,11 @@ def fork_step(tmp_path: Path, transport: Path, mode: str, **bounds):
 @pytest.mark.parametrize(("mode", "bound", "reason", "keys"), [
     ("slow_start", "ready", "unexpected_screen", ""),
     ("no_confirm_wait", "confirm", "fork_not_confirmed", "/fork\n"),
-    ("stale_confirm", "confirm", "fork_not_confirmed", "/fork\n"),
+    ("redraw_reveals", "confirm", "fork_not_confirmed", "/fork\n"),
 ])
 def test_step_refuses_after_its_bound_and_cleans_up(tmp_path, transport_root, mode, bound, reason, keys):
-    """10 and 8. A TUI never ready, a fork never confirmed, and a confirmation already in the transcript: refused after
-    the bound; the TUI ended and the namespace removed. The TUI ran with the step's own `PATH`, not this process's
+    """10 and 8. A TUI never ready, a fork never confirmed, and an older confirmation block, followed by a later turn,
+    that a redraw brings back into view: refused after the bound; the TUI ended and the namespace removed. The TUI ran with the step's own `PATH`, not this process's
     (which leads to the suite's blocking stubs): tmux would give the pane its creating client's."""
     outcome, elapsed, root = fork_step(tmp_path, transport_root, mode, **{bound: 2.0})
     (tui,) = tuis(root)
