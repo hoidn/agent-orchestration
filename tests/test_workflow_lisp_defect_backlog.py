@@ -73,7 +73,8 @@ that plan's Task P3. Row role-provider-parameter-shadowed (a role bound from a `
 inner `let*` binds again before the call) was found by the review of that plan's documents task, and row
 let-proc-provider-parameter-capture (a local that captures a `Provider` parameter and binds a role from it) by the
 fix of these three rows, and row let-proc-alias-capture-rebound (a local with an effect capturing an alias whose
-source is bound again before the call) by its revision.
+source is bound again before the call) by its revision, and row let-proc-provider-parameter-capture-forwarded (the
+provider forwarded through one more procedure) by the re-check of that revision.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -196,6 +197,7 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
     "let-proc-alias-capture-rebound": value(100, "x"),
+    "let-proc-provider-parameter-capture-forwarded": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -332,6 +334,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-provider-parameter-capture": ("crash", "ValueError",
                                             "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
     "let-proc-alias-capture-rebound": ("value", 100, "x"),
+    "let-proc-provider-parameter-capture-forwarded": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -516,6 +519,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "role-provider-parameter-shadowed": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture": None,
     "let-proc-alias-capture-rebound": ("value", 1, "x"),
+    "let-proc-provider-parameter-capture-forwarded": ("refused", "prompt_value_escape"),
     "E8": ("value", 3),
     "E9": ("value", 1),
     "E9-local": ("value", 5),
@@ -1352,6 +1356,19 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     (let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who w :model "m"))) (r (work :task t)))))
       (g m)))
   (defworkflow run ((message String)) -> Result (f2 providers.review message)))'''),
+    # Found by the re-check of the let-proc revision (2026-11-30), the same on `main`: the row above with the provider
+    # forwarded through one more procedure (`f3` passes its `Provider` parameter to `f2`); a local passing it to `take`
+    # through `f3` crashes the same way. The crash is in typecheck's strict pass, not where the row above is refused.
+    "let-proc-provider-parameter-capture-forwarded": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
+    (provider-result who :model model :prompt prompt))
+  (defproc f2 ((w Provider) (m String)) -> Result
+    (let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who w :model "m"))) (r (work :task t)))))
+      (g m)))
+  (defproc f3 ((w Provider) (m String)) -> Result (f2 w m))
+  (defworkflow run ((message String)) -> Result (f3 providers.review message)))'''),
 }
 
 # E27 (tenth batch): `resume` of a run whose committed step has other inputs prints two commands "to run this

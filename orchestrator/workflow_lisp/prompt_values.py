@@ -167,13 +167,14 @@ def refuse_provider_value(expr: NameExpr) -> None:
 
 def refuse_captured_provider(expr: Any, type_ref: object) -> None:
     """Called by the closed build where a `let-proc` local's capture has no binder to read: a `Provider` the local
-    captured (a parameter of its procedure) is not a value a local receives, so the call of the local is refused
-    there, where the capture is lowered (row let-proc-provider-parameter-capture). Any other type returns, and the
-    build fails as before. A procedure no call reaches is never lowered and builds."""
+    captured (a parameter of its procedure) is not a value a local receives, so it is refused where the capture is
+    lowered: the local's call, or the call of the procedure holding it when that procedure is inlined (row
+    let-proc-provider-parameter-capture). Any other type returns, and the build fails as before. A procedure no
+    call reaches is never lowered and builds."""
 
     if compile_time_kind(type_ref) == "provider":
-        _refuse("this call of a `let-proc` local passes it a `Provider` that the local captured, which a local does "
-                "not receive: call the provider outside the local, where it is in scope",
+        _refuse("a `Provider` reaches a `let-proc` local as a captured value in or under this call, which a local "
+                "does not receive: call the provider outside the local, where it is in scope",
                 span=expr.span, form_path=expr.form_path,
                 expansion_stack=getattr(expr, "expansion_stack", ()))
 
