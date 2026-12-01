@@ -5,22 +5,45 @@
 `:fork-session` on the built-in `agy` and `agy_metered` templates forks the conversation through the
 TUI's `/fork` in a private tmux server, with no model request, and then runs the call as a resume of
 the fork. It owns the order of work, the tests, the documents that change, the gated live check and
-its ledger. The design owns the behavior. Status: nothing built. The coordinator's rulings are
-written in. The live check is approved and runs only after the build passes review. The probe that
-this rests on is recorded in the
+its ledger. The design owns the behavior. Status: nothing built. The coordinator's rulings, on its
+questions (C1 to C6) and on the design review (R1 to R16), are written in. The live check is
+approved and runs only after the build passes review. The probes this rests on are recorded in the
 [provider-session-context plan's ledger](2026-11-29-provider-session-context-plan.md#ledger)
-(P3b). Not copy-safe guidance.
+(P3b, P3c). Not copy-safe guidance.
 
 ## Coordinator's Rulings
 
-| # | Question | Ruling (2026-11-30) |
+On the plan's questions (2026-11-30):
+
+| # | Question | Ruling |
 | --- | --- | --- |
 | C1 | Two-turn with `:fork-session`: the compiler does not know which CLI a provider extern is bound to | The compile-time refusal (and the checker's) narrows to `:continue-session`. A `:fork-session` with `:delivery :two-turn` is decided at preflight by the bound template: allowed for `agy` and `agy_metered` (every launch resumes `F`); refused `provider_session_fork_unsupported` before `started` for Claude and Codex, the message naming two-turn. One refusal moves from compile time to preflight; no Claude or Codex program that compiled before changes behaviour |
-| C2 | The live check's caps | [L1](#l1) as written: at most 10 `agy` launches, 6 model turns, 150,000 tokens, `gemini-4-hydrogen` effort `low`, a scratch seed, an idle TUI on the source standing in for a live session. Approved by the coordinator under the budget delegation and the owner's "you decide" (2026-11-30). It runs only after the build passes review, and the ledger row with the caps is written before its first launch. No smaller variant |
-| C3 | How the probe typed, and the exit line | Literal keys: `send-keys -l "/fork"`, then a separate Enter a second later, after the TUI showed a one-row completion menu for `/fork`; `/exit` the same way. The exit lines were exactly `Resume with -c (or command below):` and `agy --conversation=<F>`, with exit status 0. The record is `.tmp/agy-fork-probe-2026-11-30/07b-tui-keys-and-exit.txt` (untracked). The design's screen conditions follow it: the header's version string is the pin, and the promotional box is neither required nor refused |
+| C2 | The live check's caps | [L1](#l1): at most 10 `agy` launches, 6 model turns, `gemini-4-hydrogen` effort `low`, a scratch seed, an idle TUI on the source standing in for a live session; tokens as R14 sets them. Approved by the coordinator under the budget delegation and the owner's "you decide" (2026-11-30). It runs only after the build passes review, and the ledger row with the caps is written before its first launch. No smaller variant |
+| C3 | How the probe typed, and the exit line | Literal keys: `send-keys -l "/fork"`, then a separate Enter a second later, after the TUI showed a one-row completion menu for `/fork`; `/exit` the same way. The exit lines were exactly `Resume with -c (or command below):` and `agy --conversation=<F>`, with exit status 0 (`.tmp/agy-fork-probe-2026-11-30/07b-tui-keys-and-exit.txt`, untracked) |
 | C4 | The trust dialog | Refuse; no `--settings trustedWorkspaces`. The message tells the operator to open `agy` once in that directory |
 | C5 | The store check | File names only |
 | C6 | The result path | Rendered absolute for `agy` `:fork-session` calls only, by a rendering name of their own (`file/2-absolute`) recorded in the step's `delivery` input part. `:continue-session` keeps its rendering and its workspace rule, and no other step's digest moves. Authors write absolute paths in the prompt; running from the source's workspace is advice. Feasible per call: the rendering is already chosen per call and recorded (`_provider_delivery_name`, `DELIVERY_SELECTORS`). The choice for a fresh attempt needs the bound template, which `runtime.prepare_effect` holds. Cost: such a step's input digest holds the workspace's absolute location, so a run moved or copied whole sees a committed agy fork step's input as changed |
+
+On the design review, after probe P3c (2026-11-30); the design states each:
+
+| # | Ruling |
+| --- | --- |
+| R1 | Ready means, within the last rows of the visible pane, an empty `>` input line and the `? for shortcuts` status line; no header. The "Conversation already open" notice and the promotional box may be present or absent |
+| R2 | The guarantee is scoped. It is verified for an idle source and for a source mid-turn on a background shell task in another TUI, and not established for an active `/goal`, a crashed owner or a queued-message file. There is no gate on the source's files changing. The sizes and mtimes of its `.db` and `-wal`, before and after, are recorded as evidence. The residual risk goes into the spec's limits |
+| R3 | The TUI's argv is exactly `agy --conversation S` |
+| R4 | The vendor's completion row and its hint line are both required; otherwise `unexpected_screen`, and Enter is never pressed |
+| R5 | The confirmation counts only below this step's `> /fork` line; the exit pair is the last one on the screen, read after the exit |
+| R6 | The control is bound to the pane's process-group leader before it is registered; never registered unbound |
+| R7 | No per-source lock |
+| R8 | The cleanup's real signals are described: SIGTERM, SIGKILL, then the server |
+| R9 | No version pin. `agy --version` is recorded. A screen refusal names the version seen and `1.5.20` and says to run the live check again. The trust dialog has its own reason, `trust_dialog`, refused on sight |
+| R10 | Forks are kept. The spec and the guide give `agy conversations clean <id>…`. The `agy -c` and artifact-folder side effects are documented |
+| R11 | The consequence of C1 for `compile`, `--dry-run` and the language server is stated, with the preflight's order; the capability matrix's two-turn row and `agent_session_fork.md` join the Spec Impact |
+| R12 | The step's bounds are beyond `:timeout-sec`, and the step runs before `launch_two_turn` fixes its deadline. The two-minute turn on a fork is a stated limit |
+| R13 | The executor's environment builder is called, not rebuilt. All screen reading stays in the new module. The step is a sequence of awaited predicates, so no function passes complexity 12 |
+| R14 | L1's leftover check uses the existing scan for the run's result locator. The token cap is 200,000, with a stop at the first correction launch. The ledger records the hand launch's `trustedWorkspaces` entry. L1 keeps an idle TUI on the source |
+| R15 | The "no tmux" test has its own `PATH` |
+| R16 | D3 notes the changelog's unknown-id message (not verified by a run) |
 
 ## Approach
 
@@ -28,14 +51,16 @@ The fork step is one function in one new module, called by the executor before t
 launch; the launch is then the template's existing resume of the fork, so stdout parsing, the
 session-identity check, usage, two-turn's loop and parallel maps run unchanged. The only rendering
 change is the absolute result path of an agy fork. What this makes harder later is in the design's
-[section of that name](../design/provider_call_fork_session.md#what-this-makes-harder-later): one
-release's screen conditions, tmux, serialization within one process only, and a location-bound
-digest for agy fork steps.
+[section of that name](../design/provider_call_fork_session.md#what-this-makes-harder-later):
+- the screens of the release last verified;
+- tmux;
+- a fork per attempt left in the owner's store;
+- a location-bound digest for agy fork steps.
 
 ## Footprint
 
-About 240 production lines: one new module and nine existing files. About 430 test lines in two
-existing test files, and about 130 documentation lines. Traced from the sibling Claude and Codex
+About 225 production lines: one new module and eight existing files. About 480 test lines in two
+existing test files, and about 170 documentation lines. Traced from the sibling Claude and Codex
 fork: `registry.py` (`_FORKS`, `fork_store`, `fork_argv`), `executor.py` (`session_preflight`,
 `_ForkSource`, `session_source`), `workflow/evaluated/providers.py` (`launch_provider`,
 `launch_two_turn`, `_prepare_provider_invocation`), `runtime._check_session_source`, and, for the
@@ -43,21 +68,23 @@ result path, `effect_inputs._provider_delivery_name` and `_resolve_provider_effe
 
 | File | Change | Lines |
 | --- | --- | --- |
-| `orchestrator/providers/agy_fork.py` (new) | The step: the per-source lock (in-process, keyed by id), the store listing, the reservation, the server and pane start through the tmux backend, the screen conditions of design D9's table, the typed keys, the verification of `F`, and the cleanup by the calls `recover_failed` makes; the pane's group registered with `control.live_invocation`; bounds as module constants and keyword arguments | 110 |
-| `orchestrator/providers/interactive_terminal.py` | Backend: `capture_screen` (`capture-pane -p -J -t`), `type_literal` (`send-keys -l -t`), the pane's size (160 by 45, as probed) | 25 |
-| `orchestrator/providers/registry.py` | `forks_in_tui(template)` (`agy` with a `resume_command`); the pinned `AGY_FORK_VERSION = "1.5.20"`; the TUI argv `agy --model ${model} --effort ${effort} --conversation ${SESSION_ID}`; `fork_store`'s message; the comment on `INTERACTIVE_CONTINUE` | 12 |
-| `orchestrator/providers/executor.py` | `session_preflight`: the agy fork branch (template, `tmux` on the `PATH`, agy id form, `<S>.db` located as a `_ForkSource` so `session_source` hashes it unchanged), and the two-turn refusal for an argv fork, naming two-turn; `fork_agy(provider_name, source, *, cwd, overlay)`: the environment built as `_build_process_environment` builds it for a launch (`env_unset` applied), model and effort as `prepare_invocation` prepares them, then the step | 40 |
-| `orchestrator/workflow/evaluated/providers.py` | `launch_provider` and `launch_two_turn`: for a template that `forks_in_tui`, the step, then `session_source.json` with `fork_id`, then a RESUME request on `F` (two-turn's launch 1 included); `_prepare_provider_invocation` passes `fork_session` only without a request; `continued` set for a two-turn fork; the `record_usage` docstring; `file/2-absolute` in `DELIVERY_SELECTORS` (the `file/2` text) | 31 |
-| `orchestrator/workflow/evaluated/effect_inputs.py` | `_resolve_effect_input` takes the rendering a fresh attempt uses; `_provider_delivery_name` returns it when given, the recorded one on replay as today; `_resolve_provider_effect_input` puts the result file's absolute path on the `- path:` line for `file/2-absolute`, and keeps the workspace-relative path for `check_output_slots` | 10 |
-| `orchestrator/workflow/evaluated/runtime.py` | `_check_session_source` passes `is_two_turn(node)` to the preflight; `prepare_effect` selects `file/2-absolute` for a fresh attempt of a `:fork-session` call whose bound template `forks_in_tui` | 8 |
+| `orchestrator/providers/agy_fork.py` (new) | The step, as a sequence of awaited predicates given to one wait helper with their bounds (no function above complexity 12):<br>- `agy --version`, the store listing and the source's `.db` and `-wal` stats;<br>- the reservation, then the server and pane start through the tmux backend;<br>- `capture-pane -p -J`, `send-keys -l` and the pane's size, run on the reservation's socket from this module, which holds all screen reading;<br>- the screen conditions of design D9 (ready, `trust_dialog`, the vendor's completion row and hint, the confirmation below this step's `/fork`, the last exit pair after the exit);<br>- the verification of `F`;<br>- the control bound to the pane's leader, then registered with `control.live_invocation`;<br>- the cleanup by the calls `recover_failed` makes. The bounds are module constants and keyword arguments; the verified version is a constant | 130 |
+| `orchestrator/providers/registry.py` | `forks_in_tui(template)` (`agy` with a `resume_command`); the TUI argv `agy --conversation ${SESSION_ID}`; `AGY_FORK_VERIFIED = "1.5.20"`; `fork_store`'s message; the comment on `INTERACTIVE_CONTINUE` | 10 |
+| `orchestrator/providers/executor.py` | `session_preflight`: the agy fork branch (template, `tmux` on the `PATH`, agy id form, `<S>.db` located and opened as a `_ForkSource`), and the two-turn refusal for an argv fork, naming two-turn. `fork_agy(provider_name, source, *, cwd, overlay)`: the environment from the existing `_build_process_environment`, unchanged (`env_unset` applied), then the step | 30 |
+| `orchestrator/workflow/evaluated/providers.py` | `launch_provider` and `launch_two_turn`: for a template that `forks_in_tui`, the step (in `launch_two_turn`, before its deadline is fixed), then `session_source.json`, then a RESUME request on `F` (two-turn's launch 1 included). `_prepare_provider_invocation` passes `fork_session` only without a request; `continued` is set for a two-turn fork; the `record_usage` docstring; `file/2-absolute` in `DELIVERY_SELECTORS` (the `file/2` text) | 31 |
+| `orchestrator/workflow/evaluated/effect_inputs.py` | `_resolve_effect_input` takes the rendering a fresh attempt uses; `_provider_delivery_name` returns it when given, and the recorded one on replay as today; `_resolve_provider_effect_input` puts the result file's absolute path on the `- path:` line for `file/2-absolute`, and keeps the workspace-relative path for `check_output_slots` | 10 |
+| `orchestrator/workflow/evaluated/runtime.py` | `_check_session_source` passes `is_two_turn(node)` to the preflight (after `_check_two_turn` and the spend cap, as today); `prepare_effect` selects `file/2-absolute` for a fresh attempt of a `:fork-session` call whose bound template `forks_in_tui` | 8 |
 | `orchestrator/workflow_lisp/typecheck_effects.py` | The two-turn refusal on `:continue-session` only | 2 |
 | `orchestrator/contracts/closed_program/check.py` | The same in the independent checker | 1 |
 | `orchestrator/dashboard/commands.py` | `_APPENDS`: "type `/fork` first to leave it as it was" instead of "agy cannot fork" | 1 |
 
-Deliberately not changed: `native_store.py` (no agy adapter: the step reads file names only), the
-usage reader (its agy rule already sums each launch's own steps), the turn-queue adapter's `start`,
-`offer` and `offer_close` (design D9, "What is reused and what is new"), phased delivery, the
-spend cap, and every other call's rendering.
+Deliberately not changed:
+- `interactive_terminal.py`: the backend still never reads pane text;
+- `native_store.py`: there is no agy adapter, since the step reads file names only;
+- the usage reader: its agy rule already sums each launch's own steps;
+- the turn-queue adapter's `start`, `offer` and `offer_close` (design D9, "What is reused and what is
+  new");
+- phased delivery, the spend cap, and every other call's rendering.
 
 ## Tasks
 
@@ -66,43 +93,64 @@ pass. Stand-ins on `closed_path(...)` from `tests/agent_session_shims.py` (impor
 real `tmux` (it is on `closed_path`'s `/usr/bin`; it is a terminal, not a provider). No test reaches a
 real CLI, and no test asserts prompt text.
 
-### A1. Tests (6.5 h)
+### A1. Tests (7 h)
 
-**The stand-in.** The `agy` stand-in of `tests/test_provider_fork_session.py` gains a TUI mode, used
-when its argv has no `-p`. It reads `$HOME/.gemini/antigravity-cli/conversations/<S>.db`, a
-JSON-lines file the test seeds: the conversation's workspace, two steps with usage. It draws the
-screen of the probe's record (`07b`): the header `Antigravity CLI 1.5.20`, a line
-`SOURCE-TRANSCRIPT-MARK` standing for the source's turns, the promotional box, and the empty input
-prompt `>`. It reads its terminal in cbreak mode, a character at a time, so it can react to typed
-text before Enter.
-- After the characters `/fork` it draws the one-row completion menu,
-  `> /fork  Create a branch of the current conversation …`.
-- On Enter it writes `<F>.db` (a new UUID; the source's lines plus a parent line) and prints
-  `⎿  Forked conversation.` and `To go back, use: /resume <S>`.
+**The stand-in.** The `agy` stand-in of `tests/test_provider_fork_session.py` gains two modes.
+
+`agy --version` prints `1.5.20` by default.
+
+**TUI mode**, used when its argv has no `-p`. It logs its argv and reads
+`$HOME/.gemini/antigravity-cli/conversations/<S>.db`, a JSON-lines file the test seeds: the
+conversation's workspace, two steps with usage. It draws the screen of the probes' records (`07b`,
+`09` to `11`):
+- a line `SOURCE-TRANSCRIPT-MARK` standing for the source's turns;
+- the promotional box;
+- the empty input line `>`;
+- the status line `? for shortcuts`.
+
+It reads its terminal in cbreak mode, a character at a time, so it can react to typed text before
+Enter:
+- After the characters `/fork` it draws the completion row,
+  `> /fork  Create a branch of the current conversation …`, and the hint
+  `↑/↓ Navigate · enter Select · tab Complete`.
+- On Enter it writes `<F>.db` (a new UUID; the source's lines plus a parent line) and prints, below
+  a `> /fork` line, `⎿  Forked conversation.` and `To go back, use: /resume <S>`.
 - On `/exit` and Enter it prints `Resume with -c (or command below):` and `agy --conversation=<F>`,
   then exits 0.
 
 It logs every character it received, its start and end times and its environment to the kit. Modes,
 read from the plan file at start:
-- `no_promo`: no promotional box (ready all the same);
-- `trust`: draws the trust dialog (`> Yes, I trust this folder`, `No, exit`) and waits;
-- `version`: another version in the header;
-- `menu_other`: after `/fork` its menu selects another row (`> /fork-notes  …`);
+- `long_transcript`: more than 200 transcript lines before the prompt, so its first lines scroll off;
+- `open_notice`: the "⚠ Conversation already open" notice above the prompt;
+- `no_promo`: no promotional box;
+- `trust`: draws the trust dialog ("Do you trust the contents of this project?",
+  `> Yes, I trust this folder`, `No, exit`) and waits;
+- `user_fork`: after `/fork` its row describes a user command named `fork` with another description;
+- `no_hint`: the vendor's row without the hint line;
+- `stale_confirm`: the transcript already holds `Forked conversation.` and `To go back, use: /resume
+  <S>`; on Enter it prints nothing new;
+- `stale_exit`: the transcript already holds an earlier `Resume with -c …` pair naming another id;
+  its own exit prints the real pair;
+- `stale_exit_only`: as `stale_exit`, but its own exit prints no pair;
 - `no_confirm`: on Enter after `/fork` prints nothing and exits 1;
 - `no_confirm_wait`: the same, but waits;
-- `exit_source`: its exit line names `S`;
-- `exit_old`: its exit line names a conversation seeded before the run;
-- `no_exit_line`: exits 0 without the lines;
+- `exit_source`: its exit pair names `S`;
+- `exit_old`: its exit pair names a conversation seeded before the run;
+- `no_exit_line`: exits 0 without the pair;
 - `bad_exit`: exits 1 after `/exit`;
-- `slow_start`: waits for a release before drawing.
+- `slow_start`: waits for a release before drawing;
+- `new_version`: `--version` prints `1.6.0`, and the screens are unchanged;
+- `new_version_screen`: `--version` prints `1.6.0`, and there is no `? for shortcuts` line.
 
-Its headless mode (`--conversation X -p ...`) exits 1 when `<X>.db` does not exist. Otherwise it
-appends its turn to `<X>.db` and prints a stream naming `X`: an `init` line, steps with their own
+**Headless mode** (`--conversation X -p ...`). It exits 1 when `<X>.db` does not exist. Otherwise
+it appends its turn to `<X>.db` and prints a stream naming `X`: an `init` line, steps with their own
 usage, and a `result` whose usage is cumulative over the file, the seeded source's included. It
 writes the result bundle to the prompt's `- path:` line resolved against the workspace recorded in
 `<X>.db`, as P3 and P3b showed the real CLI do. An absolute path therefore lands where it says, and
-a relative one lands in the source's workspace. An autouse fixture sets `HOME` to a temporary
-directory for every test of the file, beside the existing `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+a relative one lands in the source's workspace.
+
+An autouse fixture sets `HOME` to a temporary directory for every test of the file, beside the
+existing `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
 
 **The tests**, each named for the rule it pins:
 
@@ -111,62 +159,73 @@ directory for every test of the file, beside the existing `CLAUDE_CONFIG_DIR` an
    - an `agy_metered` fork whose `<S>.db` is absent: `provider_session_not_found`, naming the home and
      not the file;
    - a malformed id: `provider_session_id_invalid`;
-   - a run whose `PATH` holds no `tmux` (the stand-in's directory and Python's only):
-     `provider_session_fork_unsupported`;
+   - a run whose `PATH` holds no `tmux`: `provider_session_fork_unsupported`. The test builds its
+     own `PATH` from the stand-in's directory and Python's, never `closed_path`, which always holds
+     `/usr/bin`;
    - `gemini` with `:fork-session`: `provider_session_fork_unsupported` (unchanged);
    - `claude_unrestricted_workspace` and `codex_unrestricted_workspace` with `:fork-session` and
      `:delivery :two-turn`: `provider_session_fork_unsupported`, the message naming two-turn, and
-     the stand-in is not called.
+     the stand-in is not called;
+   - plain `claude` with both: `provider_two_turn_unsupported`, the preflight's first check.
 2. *Compile and checker.* `:fork-session` with `:delivery :two-turn` compiles to one `provider` node
    holding both. `:continue-session` with two-turn is refused at compile time and by the checker on
    a hand-edited closed program.
-3. *One fork* (`agy_metered`, one call):
-   - the TUI received exactly the characters `/fork`, Enter, `/exit`, Enter;
+3. *One fork* (`agy_metered`, one call), in the default mode and again in `long_transcript`,
+   `open_notice` and `no_promo`:
+   - the TUI's argv is exactly `agy --conversation S`;
+   - it received exactly the characters `/fork`, Enter, `/exit`, Enter;
    - the one headless launch's argv names `--conversation F`, `F` is not `S`, and no headless argv
      names `S`;
    - `<S>.db` is byte-identical;
-   - `session_source.json` has exactly `cli`, `session_id`, `home`, `size`, `sha256` and `fork_id`,
-     and no path;
+   - `session_source.json` has exactly `cli`, `session_id`, `home`, `agy_version` (`1.5.20`),
+     `source_before`, `source_after` and `fork_id`, and no path;
    - the result is committed;
    - `usage.json` rows equal the launch's own steps, `complete`, the seeded source's usage excluded;
-   - afterwards no process carries the attempt's result locator, and the reservation's socket is
-     gone.
-   The same holds in `no_promo` mode.
+   - afterwards the existing scan finds no process carrying the attempt's result locator, and the
+     reservation's socket is gone.
 4. *Environment.* The TUI's recorded environment holds the result locator and none of `AGY_ENV_UNSET`,
    which the test sets in the parent environment.
 5. *No screen in records.* No file under the run root contains `SOURCE-TRANSCRIPT-MARK`.
 6. *Two-turn fork.* Every launch names `--conversation F`: the task, the contract, and a correction
    after an invalid first result. No launch lacks `--conversation`. `usage.json` merges by `sum`.
-7. *Parallel map of two.* `F1` differs from `F2`, both new, both committed. The two TUI sessions'
-   recorded times do not overlap. `<S>.db` is unchanged.
+7. *Parallel map of two.* `F1` differs from `F2`, both new, both committed, and `<S>.db` is
+   unchanged.
 8. *Never the source.* Each case fails as `provider_preparation_failed` with
    `exit_info.error.reason`. There is no headless launch, `<S>.db` is unchanged and the cleanup ran.
-   - `trust` and `version` (`unexpected_screen`): the TUI received nothing; the `trust` message
-     names opening `agy` in the directory.
-   - `menu_other` (`unexpected_screen`): it received `/fork` and no Enter.
-   - `no_confirm` (`fork_not_confirmed`): it received `/fork` and one Enter.
-   - `exit_source` (`fork_is_source`), `exit_old` (`fork_not_new`), `no_exit_line` (`no_fork_id`)
-     and `bad_exit` (`exit_not_seen`).
-9. *Bounds*, in process, calling `agy_fork`'s step function directly with one-second bounds in real
-   tmux. `slow_start` never released: `unexpected_screen` after the bound. `no_confirm_wait`:
-   `fork_not_confirmed` after the bound. Cleanup proved both times.
-10. *Signals.*
-    - SIGINT during `slow_start`: exit 130, no process with the locator, the socket gone. `resume`
-      forks anew and commits.
-    - SIGKILL of the run during `slow_start`: `resume` refused `resume_attempt_process_alive`,
-      naming pids. After `kill_processes_under`, `resume` forks anew and commits.
-11. *Retry.* The first headless launch exits 1, then `resume`. Attempt 2 forks again (`F2` differs
+   - `trust` (`trust_dialog`): refused on sight, well within the ready bound; the TUI received
+     nothing; the message names opening `agy` in the directory.
+   - `user_fork` and `no_hint` (`unexpected_screen`): the TUI received `/fork` and no Enter.
+   - `no_confirm` and `stale_confirm` (`fork_not_confirmed`): the TUI received `/fork` and one Enter.
+   - `exit_source` (`fork_is_source`), `exit_old` (`fork_not_new`), `no_exit_line` and
+     `stale_exit_only` (`no_fork_id`), and `bad_exit` (`exit_not_seen`).
+   - `stale_exit` succeeds, and its fork is the real pair's `F`, not the stale id.
+9. *Version.*
+   - `new_version`: the fork succeeds, and `session_source.json` records `1.6.0`.
+   - `new_version_screen`: refused `unexpected_screen`, the message naming `1.6.0`, `1.5.20` and the
+     live check.
+10. *Bounds*, in process, calling `agy_fork`'s step function directly with one-second bounds in real
+    tmux. `slow_start` never released: `unexpected_screen` after the bound. `no_confirm_wait`:
+    `fork_not_confirmed` after the bound. Cleanup proved both times.
+11. *Signals.*
+    - SIGINT during `slow_start`, on the main thread: exit 130, no process with the locator, the
+      socket gone. `resume` forks anew and commits.
+    - SIGINT while one item of a parallel map of two is in `slow_start` (a worker thread): the same.
+    - Three SIGINTs during `slow_start`: the TUI's group is killed and the run exits at once.
+      `resume` is refused `resume_attempt_process_alive`, naming the tmux server's pids. After
+      `kill_processes_under`, `resume` forks anew and commits.
+    - SIGKILL of the run during `slow_start`: the same refusal, then the same recovery.
+12. *Retry.* The first headless launch exits 1, then `resume`. Attempt 2 forks again (`F2` differs
     from `F1`), attempt 1's `session_source.json` names `F1`, and no launch of attempt 2 names `F1`.
-12. *Committed fork reused.* Delete `<S>.db` after the commit: `resume` launches nothing and reports
+13. *Committed fork reused.* Delete `<S>.db` after the commit: `resume` launches nothing and reports
     no changed input.
-13. *Result path (C6).*
+14. *Result path (C6).*
     - An agy fork launched from a directory other than the source's recorded workspace commits its
       result.
     - An agy append launched from such a directory still fails `provider_result_missing` (D3
       unchanged).
     - The `delivery` input part of the agy fork's step is the digest of `file/2-absolute`; that of
       a Claude fork, an agy append and a plain agy call is `file/2`.
-14. *Existing tests changed by the design:*
+15. *Existing tests changed by the design:*
     - item 4 of `tests/test_provider_fork_session.py` drops `agy` from the cases that cannot fork;
     - the `fork-session` case of `tests/test_provider_two_turn.py`'s compile refusals becomes a
       compile success, with test 1's preflight refusal.
@@ -178,11 +237,11 @@ Run `pytest --collect-only tests/test_provider_fork_session.py tests/test_provid
 `typecheck_effects.py` and `closed_program/check.py`. Passes A1 item 2. `scripts/invariants/inv.sh`
 on the base and on the tip: no compile outcome or digest of the corpus moves.
 
-### A3. The step and the tmux backend (4 h, parallel with A2 and A4)
+### A3. The step (4 h, parallel with A2 and A4)
 
-`agy_fork.py` and `interactive_terminal.py`. Passes A1 items 8 and 9 and the step's part of 3 to 5.
-If the interactive-calls plan's start without a turn queue has landed by then, the step uses it in
-place of the backend's start calls.
+`agy_fork.py`. Passes A1 items 8 to 11 and the step's part of 3 to 5. If the interactive-calls
+plan's start without a turn queue has landed by then, the step uses it in place of the backend's
+start calls. Check each function's complexity before review.
 
 ### A4. Registry and preflight (1.5 h, parallel with A2 and A3)
 
@@ -191,34 +250,47 @@ Passes A1 item 1.
 
 ### A5. Launch and the result path (3 h, after A2 to A4)
 
-`workflow/evaluated/providers.py`, `effect_inputs.py`, the rendering choice in `runtime.py`,
-`dashboard/commands.py`. Passes A1 items 3 to 7 and 10 to 13. Also the live check's probe program,
-`experiments/provider_session_probe/fork_parallel.orc`. It is compiled with `agy` bound, run with
-stand-ins to show that its two items launch in the two directories, and not run live.
+`workflow/evaluated/providers.py`, `effect_inputs.py`, the rendering choice in `runtime.py`, and
+`dashboard/commands.py`. Passes A1 items 3 to 7 and 12 to 14. In `launch_two_turn` the step runs
+before the deadline is taken.
 
-### A6. Documents (2.5 h, after A5)
+Also the live check's probe program, `experiments/provider_session_probe/fork_parallel.orc`. It is
+compiled with `agy` bound, run with stand-ins to show that its two items launch in the two
+directories, and not run live.
+
+### A6. Documents (3 h, after A5)
 
 In the same change as the code, the list of the design's
-[Spec Impact](../design/provider_call_fork_session.md#spec-impact) for D9: Providers (the fork
-step, its screen conditions, the absolute result path and the author rule, the launches-with-history
-table, the quick reference, the two-turn sentence), State (`file/2-absolute`), CLI
-(`provider_preparation_failed`), the two-turn design and frontend specification §22.4, the
-capability matrix row (stand-ins only until L1), the drafting guide, the dashboard chat design's
-A4, versioning; the design's status line and its README and index rows. Run
-`python scripts/check_doc_links.py` on every changed `.md`.
+[Spec Impact](../design/provider_call_fork_session.md#spec-impact) for D9:
+- Providers: the fork step, its screen conditions and version handling, the absolute result path and
+  the author rule, the preflight's order, and the limits (opening the source, timing, kept forks and
+  their removal, `agy -c`, the artifact folder). Also the launches-with-history table, the quick
+  reference and the two-turn sentence.
+- State (`file/2-absolute`) and CLI (`provider_preparation_failed` and its reasons).
+- The two-turn design and frontend specification §22.4.
+- The capability matrix's rows for this design and for two-turn (stand-ins only until L1).
+- `agent_session_fork.md`, the drafting guide (with the removal command), the dashboard chat
+  design's A4, and versioning.
+- The design's status line and its README and index rows.
+
+Run `python scripts/check_doc_links.py` on every changed `.md`.
 
 ### A7. Verification and review (2 h)
 
-The new and changed tests; then `tests/test_provider_agy.py`, `tests/test_provider_two_turn.py`,
-`tests/test_provider_open_input.py`, the prompt-rendering and replay tests (`effect_inputs.py`
-changed), the phased and interactive-terminal tests (`interactive_terminal.py` changed), the
-run-visibility process tests, and the spend-cap tests. Then
-`pytest -q -n 16 --dist=worksteal --sample 10`, and the whole suite before merging to `main`. One
-independent review of the diff. End to end: A1 items 3, 6, 7, 10, 11 and 13 run the public
+Narrow selectors first:
+- the new and changed tests;
+- `tests/test_provider_agy.py`, `tests/test_provider_two_turn.py` and
+  `tests/test_provider_open_input.py`;
+- the prompt-rendering and replay tests (`effect_inputs.py` changed);
+- the run-visibility process tests;
+- the spend-cap tests.
+
+Then `pytest -q -n 16 --dist=worksteal --sample 10`, and the whole suite before merging to `main`.
+One independent review of the diff. End to end: A1 items 3, 6, 7, 11, 12 and 14 run the public
 `orchestrator run` and `resume` with stand-ins in real tmux; L1 runs the same against the real CLI.
 
-Total: about 20 hours (A1 6.5, A2 0.5, A3 4, A4 1.5, A5 3, A6 2.5, A7 2), plus L1 (about 1 hour of
-the coordinator's time).
+Total: about 21 hours (A1 7, A2 0.5, A3 4, A4 1.5, A5 3, A6 3, A7 2), plus L1 (about 1 hour of the
+coordinator's time).
 
 ## Order And Collisions
 
@@ -228,7 +300,7 @@ capability matrix says "stand-ins only".
 
 - The [interactive provider calls plan](2026-11-30-interactive-provider-calls-plan.md), not built,
   changes `interactive_terminal.py` (a start without a turn queue, `hang_up`) and the executor's
-  interactive environment. Different functions; whichever lands second rebases.
+  interactive environment. This plan changes neither.
 - The [agent session fork plan](2026-11-30-agent-session-fork-plan.md), not built, works on the
   Claude and Codex forks of agents. It does not change the provider-call fork table; if it moves
   `session_preflight`, A4 follows it.
@@ -238,15 +310,15 @@ capability matrix says "stand-ins only".
 ### L1
 
 **Approval.** Approved by the coordinator under the budget delegation and the owner's "you decide"
-(2026-11-30, ruling C2). It runs only after the build passes review, and a ledger row stating the
-caps and the runtime commit is written before its first launch.
+(2026-11-30, rulings C2 and R14). It runs only after the build passes review, and a ledger row
+stating the caps and the runtime commit is written before its first launch.
 
 **Credentials.** The owner's Google subscription login, no API key. The run's own launches drop the
 key variables by the template's `env_unset`. The hand launches run under
 `env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_GENAI_USE_VERTEXAI -u GOOGLE_GENAI_USE_ENTERPRISE -u GOOGLE_APPLICATION_CREDENTIALS -u GOOGLE_CLOUD_PROJECT -u GOOGLE_CLOUD_LOCATION`.
 
 **Rules.**
-- Model `gemini-4-hydrogen`, effort `low`.
+- Model `gemini-4-hydrogen`, effort `low`, for the run's launches.
 - No retry. Stop at the first failed check. A refusal by the step is an answer: it is recorded, and
   the check stops.
 - Measure-free figures only, no quality claim. Evidence stays untracked under `.tmp/`.
@@ -267,36 +339,40 @@ and item 2 the directory `B`. It is bound to `agy`.
 
 | # | Launch | Must show | Model turns |
 | --- | --- | --- | --- |
-| 1 | By hand in a private tmux server in `B`, pane 160 by 45: `agy --model gemini-4-hydrogen --effort low --conversation S`. Answer `B`'s trust dialog by hand, which trusts `B` for launch 3. Then the keys as the step types them: `/fork`, Enter once the menu row shows, then `/exit` and Enter. Save the screens under `.tmp/` | The TUI opens `S` from a directory other than its workspace. The ready screen, the completion row, the confirmation naming `S` and the exit lines match design D9's conditions. If they differ, stop: the conditions and the stand-in change, and the check needs a new approval. Leaves one scratch fork | 0 |
-| 2 | By hand in a second tmux server in `A`: `agy --model gemini-4-hydrogen --effort low --conversation S`, left idle at its prompt. It stands in for a live session; a session mid-turn is not covered | It reaches its prompt | 0 |
-| 3 | `python -m orchestrator run fork_parallel.orc` in `A`, with the source id and the two directories as inputs: two fork steps, then at most three headless launches per item. Afterwards launch 2 is ended by `/exit` | See below | at most 6 (4 without a correction) |
+| 1 | By hand in a private tmux server in `B`, in a pane about 10 rows high: `agy --conversation S`. Answer `B`'s trust dialog by hand, which adds `B` to the owner's `trustedWorkspaces` (the ledger row records it) and so trusts `B` for launch 3. Then the keys as the step types them: `/fork`, Enter once the vendor's row and hint show, then `/exit` and Enter. Save the screens under `.tmp/` | The TUI opens `S` from a directory other than its workspace. With the header scrolled off, the ready screen, the completion row and hint, the confirmation naming `S` and the exit pair match design D9's conditions. If they differ, stop: the conditions and the stand-in change, and the check needs a new approval. Leaves one scratch fork | 0 |
+| 2 | By hand in a second tmux server in `A`: `agy --conversation S`, left idle at its prompt. It stands in for a live session; the mid-turn case is P3c's, run by hand, and L1 does not repeat it | It reaches its prompt | 0 |
+| 3 | `python -m orchestrator run fork_parallel.orc` in `A`, with the source id and the two directories as inputs: two fork steps, then two headless launches per item. If a correction launch starts, the coordinator interrupts the run and the check stops there. Afterwards launch 2 is ended by `/exit` | See below | at most 5 (4, plus one correction cut off) |
 
 Launch 3 must show:
 - both items commit the seed's code word: item 2, launched in `B`, through the absolute result path;
 - each step's `delivery` part names `file/2-absolute`;
 - `F1` differs from `F2`, and both are new `.db` names;
-- each `session_source.json` names `S` and its fork;
+- each `session_source.json` names `S`, `agy_version` and its fork;
 - each `usage.json` is `complete`, with rows equal to its launches' step sums;
-- the two fork steps did not overlap, by the times of their reservations' `client.json` and
-  `provider.exit-status`;
-- no tmux server of the run is left (`/tmp/orc-peer-*`), and no `agy` process but launch 2's;
-- the `.db` digest of `S`, taken after launch 2 started and after launch 3, is recorded. A change is
-  reported as a finding and fails nothing: design D9 makes the digest evidence, not a gate.
+- the existing scan of processes carrying the run's result locator
+  (`orchestrator/workflow/evaluated/attempt_processes.py`) finds none, and no `agy` process but
+  launch 2's is left;
+- `session_source.json`'s sizes and mtimes of the source, before and after, are recorded as a
+  finding. They fail nothing: design D9 makes them evidence, not a gate.
 
-Caps: at most 10 `agy` launches (launches 1 and 2, two fork steps, at most six headless launches), at
-most 6 model turns, at most 150,000 tokens. The run cannot be stopped between its launches. If a
-correction launch would take the total past the cap, that is reported, not prevented. Expected:
-about 4 model turns of 20,000 to 25,000 tokens each.
+Caps: at most 10 `agy` launches (launches 1 and 2, two fork steps, four headless launches, and at
+most one correction launch that is interrupted), at most 6 model turns, at most 200,000 tokens.
+Expected: about 4 model turns of 20,000 to 25,000 tokens each, and about two minutes of wall time
+per headless turn (P3b, P3c).
 
 ## Risks
 
-- A future `agy` release that took `/fork` as text would append it to the source. Only the version
-  pin of step 3 guards against it, and it is why that pin is not a warning.
+- A future `agy` release that took `/fork` as text would not offer the vendor's completion row, so
+  the step would not press Enter. That row is the guard, and why it is required exactly.
 - The owner's source is large: the TUI's start and the fork may exceed the bounds. The step then
   refuses at no model cost, and the constants are raised after a measured fork.
-- A source mid-turn in another session is not verified; L1's other TUI is idle.
+- Opening the source in a second TUI is verified for an idle source and for a source mid-turn on a
+  background shell task. It is not verified for an active `/goal`, a crashed owner or a
+  queued-message file.
 - A crash inside the step leaves an unnamed fork and, after a SIGKILL, a tmux server that `resume`
   refuses beside.
+- Every attempt adds a fork the size of the source to the owner's store, and the owner's `agy -c` in
+  the source's workspace then resumes the fork.
 - A run moved or copied whole changes the input of its committed agy fork steps (`file/2-absolute`).
 - Hidden input: an uncommitted step forks the source as it is then (design D4).
 
@@ -306,3 +382,4 @@ about 4 model turns of 20,000 to 25,000 tokens each.
 | --- | --- |
 | 2026-11-30 | Plan written with the design's D9 by a design subagent on `claude-opus-5-5`, from the coordinator's brief and the evidence of probe P3b (`.tmp/agy-fork-probe-2026-11-30/`, untracked). Code read at `54a1251e`. The scratch conversations `S` (`6072ceee-…`) and `F` (`33608698-…`) were opened read-only (`mode=ro&immutable=1`) to read their schema; no other file under `~/.gemini` was read, and nothing was written there. No `agy`, `claude` or `codex` launch, no spend. Correction to the brief's fact 6: the fork turn's `result.usage` (24,988 tokens) is cumulative over the conversation, the seed's 11,156 included, not the launch's own (its steps sum to 13,832). The existing reader takes the steps, so its rule holds. |
 | 2026-11-30 | **Coordinator's rulings C1 to C6** (table above), written into the design and this plan by the same subagent (revision). C1: the two-turn refusal narrows to `:continue-session`, and a Claude or Codex two-turn fork is refused at preflight, naming two-turn. C2: **L1 approved** by the coordinator under the budget delegation and the owner's "you decide": at most 10 `agy` launches, 6 model turns, 150,000 tokens (input, cache read and output), `gemini-4-hydrogen` effort `low`, a scratch seed, an idle TUI on the source. It runs only after the build passes review, with a ledger row stating the caps and the runtime commit before its first launch; no smaller variant. C3: typed keys, the completion row, the exit lines and exit 0, from the coordinator's record `07b-tui-keys-and-exit.txt`; the screen conditions follow it. C4: refuse the trust dialog, the message naming the remedy. C5: file names only. C6: the absolute result path for agy fork calls, found feasible per call by a recorded rendering name (`file/2-absolute`), with the cost that such a step's digest holds the workspace's location; L1's item 2 runs from `B` to verify it. A source mid-turn stays not verified. Spend to date: 0 |
+| 2026-11-30 | **Rulings R1 to R16** on the independent design review, after probe P3c (its result row is in the provider-session-context plan's ledger), written into the design and this plan by the same subagent (revision). Changes: ready by the last rows (an empty `>` line and `? for shortcuts`), with no header; the TUI argv `agy --conversation S`; the vendor's completion row and hint required; stale confirmations and exit pairs never taken; the control bound before registration; no per-source lock; no version pin, with `agy --version` recorded and named in a screen refusal; `trust_dialog` on sight; the source's `.db` and `-wal` sizes and mtimes recorded before and after, as evidence only, with no digest; forks kept, removal by `agy conversations clean`, and the `agy -c` and artifact-folder side effects; the consequence of C1 for `compile`, `--dry-run` and the language server, with the preflight's order; the step's bounds beyond `:timeout-sec` and the two-minute turn on a fork; screen reading only in the new module, so `interactive_terminal.py` is unchanged; L1's token cap raised to 200,000 with a stop at the first correction launch, its leftover check by the existing locator scan, and its hand launch in a pane about 10 rows high, recorded as adding `B` to the owner's `trustedWorkspaces`; the "no tmux" test on its own `PATH`; D3 notes the changelog's unknown-id message. Footprint: about 225 production lines in one new and eight existing files. Spend to date: 0 |
