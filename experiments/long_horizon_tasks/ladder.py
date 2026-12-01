@@ -1243,9 +1243,9 @@ def _reopened(root, until, since, after="a usage limit's reset"):
     ended with no answer is UNANSWERED: the loop pauses the tranche for a person, whose plain resume allows one more
     (Task 8 M1)."""
     every = attempts(root)
-    after = {a["id"] for a in every if a["opened"] >= until}
+    since_ids = {a["id"] for a in every if a["opened"] >= until}
     rows = _jsonl(root / "passthrough" / "requests.jsonl")
-    if any(r.get("slot") in after and r.get("status") == 200 and r["time"] >= until for r in rows):
+    if any(r.get("slot") in since_ids and r.get("status") == 200 and r["time"] >= until for r in rows):
         return _gate(True, None)
     single = [a for a in every if a["opened"] >= since]
     if not single:
@@ -1500,6 +1500,8 @@ def _budget_refusal(root, ladder, state, reading, need, now):
 
 
 UTILISATION = "the weekly utilisation guard"  # every refusal of _utilisation_refusal begins so: a pause when idle
+RESUME_HINT = ("; a person's `ladder.py resume` lets one start through (all starts, once the closing answers have "
+               "expired)")
 
 
 def _number(text):
@@ -1545,11 +1547,11 @@ def _utilisation_refusal(root, ladder, inputs, now):
                   default=None)
     if resumed is not None and resumed > max(t for t, _ in closing):
         gate = _reopened(root, resumed, resumed, after="a person's resume")
-        return (None, gate["most"]) if gate["open"] else (f"{UTILISATION}: {gate['why']}", None)
+        return (None, gate["most"]) if gate["open"] else (f"{UTILISATION}: {gate['why']}{RESUME_HINT}", None)
     points = [p for _, p in closing]
     if None in points:
-        return f"{UTILISATION}: a live ordinary answer has no readable {check['header']}", None
-    return f"{UTILISATION}: {max(points):g} points, at or above 100 - F-week {inputs['f_week']:g}", None
+        return f"{UTILISATION}: a live ordinary answer has no readable {check['header']}{RESUME_HINT}", None
+    return f"{UTILISATION}: {max(points):g} points, at or above 100 - F-week {inputs['f_week']:g}{RESUME_HINT}", None
 
 
 def guard(root, ladder, entry, now):

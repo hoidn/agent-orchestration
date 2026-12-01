@@ -2146,6 +2146,18 @@ def test_an_early_stream_finishing_after_a_newer_answer_does_not_lower_the_figur
     assert _utilisation_guard(short, (200, {UTILISATION: "0.75"}, 2.0), (200, {UTILISATION: "0.5"}, 1.0))[0] is False
 
 
+@pytest.mark.parametrize("after", [None, "a person's resume"])
+def test_the_reopening_s_messages_name_their_label_and_print_no_set(short, after):
+    """Operator output: the usage-limit caller (the default label) and the utilisation guard's (a person's resume)."""
+    root, kw = _state(short), ({"after": after} if after else {})
+    one = ladder._reopened(root, 0.0, 0.0, **kw)["why"]
+    attempt = ladder.reserve(root, _entry(), CRITERION, 0.0)
+    ladder._write_json(root / "slots" / attempt["id"] / "slot.json", {**attempt, "opened": 10.0})
+    waiting = ladder._reopened(root, 5.0, 5.0, **kw)["why"]
+    label = after or "a usage limit's reset"
+    assert [(label in m, "set(" in m or "{" in m) for m in (one, waiting)] == [(True, False), (True, False)]
+
+
 def test_a_later_lower_figure_does_not_reopen_starts_a_higher_live_one_closed(short):
     """Ruling 1: a duplicated header (0.98, then 0.1 on a later answer) still closes."""
     assert _utilisation_guard(short, (200, {UTILISATION: "0.98"}), (200, {UTILISATION: "0.1"}))[0] is False
@@ -2170,7 +2182,8 @@ def test_an_idle_closing_without_a_header_pauses_shows_in_status_and_a_resume_le
     closed = tranche.room(head, {"most": None}, _local(WED_10))
     paused = [e["reason"] for e in _jsonl_events(ctx) if e["event"] == "pause"]
     ladder.tranche_event(ctx.root, "resume", by="a person")
-    assert (closed, [ladder.UTILISATION in s for s in shown], [ladder.UTILISATION in r for r in paused],
+    assert (closed, [ladder.UTILISATION in s for s in shown],
+            [ladder.UTILISATION in r and "ladder.py resume" in r for r in paused],
             _guard(ctx.root, WED_10)) == (False, [True], [True], (True, None, 1))
 
 
