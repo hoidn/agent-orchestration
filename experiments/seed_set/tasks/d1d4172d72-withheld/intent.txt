@@ -12,6 +12,8 @@ as a checker backstop. The checker requires an untraced agent_turn operand
 select result is a fresh descriptor. Agent-turn results count as provider
 origins for provider-bundle-path. bind-proc refuses a fixed Agent argument.
 
-wc -l: check_agents.py 154 (+docstring), closed/agent_effects.py 97,
-typecheck_agents.py 212, check.py 5063, closed/build.py 4695,
-procedure_refs.py 565, contracts.py 1990
+What the change must do, as tests kept out of the repository check it:
+The provider-bundle-path of an agent turn's result is admitted: a workflow that binds an agent turn's result and takes its provider bundle path builds into a closed program holding that one turn.
+The closed-program checker refuses with agent_origin_mismatch an untraced agent_turn whose origins list fewer than every allocation provider, whether the turn is in a helper or in a branch of the workflow.
+The checker refuses with parallel_agent_boundary a parallel worker that reaches an agent allocation through a call to a child workflow.
+The existing tests must keep passing.

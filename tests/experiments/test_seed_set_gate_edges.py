@@ -130,23 +130,104 @@ def test_v3_mean_difference_of_exactly_three_quarters_passes(shifted, passed):
     assert (out["mean_abs"], out["passed"]) == (Fraction(shifted, 56), passed)
 
 
-def v4_records(failing_ties):
-    """20 hidden-passing candidates scoring 6; 20 failing, `failing_ties` of them scoring 6 and the rest 4."""
-    def rec(k, score, hidden):
-        return {"task": f"t{k // 5:02d}", "pool": "first", "role": "candidate", "arm": "direct", "model": H,
-                "run": f"r{k}", "patch": f"p{k}", "hidden": hidden, "scores": {H: score}, "status": "rated",
-                "reason": None}
-    return [rec(k, 6, 1.0) for k in range(20)] + [rec(20 + k, 6 if k < failing_ties else 4, 0.5) for k in range(20)]
+def v4_records(tasks, passing=2, failing=3, score=lambda task, k, passes: 6 if passes else 4):
+    """Rated first-pool candidates of `tasks` tasks, each with `passing` hidden-passing and `failing` hidden-failing
+    candidates scored by `score(task index, candidate index, passes)`."""
+    def rec(t, k, passes):
+        return {"task": f"t{t:02d}", "pool": "first", "role": "candidate", "arm": "direct", "model": H,
+                "run": f"t{t:02d}/{k}", "patch": f"p{t}-{k}", "hidden": 1.0 if passes else 0.5,
+                "scores": {H: score(t, k, passes)}, "status": "rated", "reason": None}
+    return [rec(t, k, k < passing) for t in range(tasks) for k in range(passing + failing)]
 
 
-@pytest.mark.parametrize("ties, passed", [(10, True), (11, False)])  # P = 3/4 exactly, then 0.725
+def v4(records, tasks=20):
+    return gates.v4_agreement(records, H, [f"t{t:02d}" for t in range(tasks)])
+
+
+@pytest.mark.parametrize("ties, passed", [(15, True), (16, False)])  # of 60 within-task pairs: exactly 3/4
 def test_v4_probability_of_exactly_three_quarters_passes(ties, passed):
-    out = gates.v4_agreement(v4_records(ties), H, [f"t{t:02d}" for t in range(8)])
-    assert (out["passed"], out["probability"] == Fraction(3, 4)) == (passed, passed)
+    tied = sorted((t, k) for t in range(10) for k in (2, 3, 4))[:ties]  # failing candidates scoring like a pass
+    records = v4_records(10, score=lambda t, k, passes: 6 if passes or (t, k) in tied else 4)
+    out = v4(records, 10)
+    assert (out["pairs"], out["passed"], out["probability"] == Fraction(3, 4)) == (60, passed, passed)
 
 
-@pytest.mark.parametrize("per_class, assessed", [(15, True), (14, False)])
-def test_v4_needs_fifteen_in_each_class(per_class, assessed):
-    records = v4_records(10)
-    keep = records[:per_class] + records[20:20 + per_class]
-    assert gates.v4_agreement(keep, H, [f"t{t:02d}" for t in range(8)])["assessed"] is assessed
+PASSING = [1, 1, 3, 3, 5, 7, 4, 8, 8, 8]  # one per task; task t06's passing candidate scores under its failing one
+FAILING = [0, 0, 2, 2, 4, 6, 6, 7, 7, 7]
+
+
+def test_v4_pairs_candidates_within_tasks_and_reports_the_cross_task_figure_as_a_diagnostic():
+    """Within tasks the passing candidate outscores the failing one on nine of ten (0.9, passing); paired across
+    tasks, the easy tasks' failures outscore the hard tasks' passes (0.6, reported only)."""
+    records = v4_records(10, passing=1, failing=1, score=lambda t, k, passes: (PASSING if passes else FAILING)[t])
+    records += v4_records(10, passing=1, failing=1, score=lambda t, k, passes: (PASSING if passes else FAILING)[t])
+    for k, r in enumerate(records):  # two copies of each task's pair: 40 within-task pairs from 10 tasks
+        r["run"] = f"{r['run']}-{k}"
+    out = v4(records, 10)
+    assert (out["probability"], out["passed"], out["cross_task"]) == (Fraction(9, 10), True, Fraction(3, 5))
+
+
+@pytest.mark.parametrize("tasks, passing, failing, assessed", [
+    (6, 1, 5, True),    # 30 pairs from 6 tasks
+    (6, 1, 4, False),   # 24 pairs from 6 tasks
+    (5, 2, 3, False),   # 30 pairs from 5 tasks
+])
+def test_v4_needs_thirty_within_task_pairs_from_six_tasks(tasks, passing, failing, assessed):
+    out = v4(v4_records(tasks, passing, failing), tasks)
+    assert out["assessed"] is assessed
+
+
+def test_v4_with_twenty_nine_pairs_is_not_assessed_and_does_not_block():
+    records = v4_records(6, 1, 5)[:-1]  # 29 pairs
+    out = v4(records, 6)
+    assert (out["pairs"], out["assessed"], out["passed"]) == (29, False, None)
+
+
+def test_v4_lists_the_largest_within_task_disagreements():
+    records = v4_records(3, passing=1, failing=1, score=lambda t, k, passes: 2 if passes else 2 + 2 * t)
+    out = v4(records, 3)
+    assert [(d["task"], d["passing_score"], d["failing_score"]) for d in out["disagreements"]] == [
+        ("t02", 2, 6), ("t01", 2, 4), ("t00", 2, 2)]
+
+
+# --- V2 with tasks left out by a judging fault (study-2 plan, Task 4) ------------------------------------------
+
+def v2(met, left, faults=None):
+    """V2 over 20 tasks: the reference ranks on the first `met` tasks kept and not on the others; the last `left`
+    tasks' first pools were lost to a judging fault after one rebuild (no records)."""
+    records, pools, tasks = build(lambda t: [6] * 4, ref=lambda t: 8)
+    kept = tasks[:20 - left]
+    lost = set(tasks[20 - left:])
+    for r in records:
+        if r["task"] in lost:
+            r["pool"] = "gone"
+        elif r["role"] == "reference" and kept.index(r["task"]) >= met:
+            r["scores"] = {H: 2, S: 2}
+    pools = [p for p in pools if p["task"] not in lost] + [
+        {"task": task, "pool": "first", "incident": "judge run failed", "excluded_judges": {},
+         "judging_fault": True} for task in sorted(lost)]
+    return gates.v2_reference_rank(records, H, tasks, pools)
+
+
+@pytest.mark.parametrize("met, passed", [(15, True), (14, False)])
+def test_v2_with_two_tasks_left_out_needs_fifteen_of_eighteen(met, passed):
+    out = v2(met, left=2)
+    assert (out["of"], out["need"], out["passed"]) == (18, 15, passed)
+
+
+def test_v2_with_one_task_left_out_needs_sixteen_of_nineteen():
+    assert (v2(16, left=1)["need"], v2(16, left=1)["passed"]) == (16, True)
+
+
+def test_a_third_judging_fault_fails_v2():
+    out = v2(17, left=3)
+    assert (out["left_out"], out["passed"]) == (["t17", "t18", "t19"], False)
+
+
+def test_a_task_with_no_usable_run_still_counts_as_failing_v2():
+    records, pools, tasks = build(lambda t: [6] * 4, ref=lambda t: 8)
+    records = [r for r in records if not (r["task"] in ("t00", "t01", "t02", "t03") and r["role"] == "candidate")]
+    out = gates.v2_reference_rank(records, H, tasks, pools)
+    assert (out["of"], out["met"], out["missing"], out["passed"]) == (20, 16, ["t00", "t01", "t02", "t03"], False)
+
+

@@ -7,7 +7,7 @@
     "-p",
     "no:cacheprovider",
     "--tb=short",
-    "tests/test_workflow_evaluated_agent_observation.py::test_failed_agent_views_open_no_fallback_panes"
+    "tests/test_workflow_evaluated_agent_observation.py::test_two_managers_on_one_run_root_allocate_distinct_display_files"
   ],
   "timeout_sec": 600,
   "withheld": true

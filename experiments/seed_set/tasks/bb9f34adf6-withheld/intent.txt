@@ -1,6 +1,6 @@
 fix: prevent provider attempt rollback on repair
 
-Review-Tree: 5da58189921a09b6c8d6089761d2617563d855dd
-Review-Patch-SHA256: b4d97238c6b58ace40a5dd5d25f6ae812e52d52d4d12edac821eed5ce7920a12
-Spec-Review: PASS ALLOCATOR-REPAIR-SPEC-PASS-20260718-5DA58189-01
-Quality-Review: APPROVED ALLOCATOR-REPAIR-QUALITY-APPROVED-20260718-5DA58189-01
+What the change must do, as tests kept out of the repository check it:
+When a run's primary state file is corrupt and a step backup holds provider attempt allocations, the state manager's backup repair refuses: it reports failure and leaves the corrupt primary and the backup byte for byte unchanged.
+When the run root holds the legacy aggregate lock of prompt dependency evidence (workflow_lisp/prompt_dependencies/.aggregate.lock under the run root), backup repair of a corrupt primary likewise refuses and changes neither file, even though the backup holds no allocations.
+The existing tests must keep passing.

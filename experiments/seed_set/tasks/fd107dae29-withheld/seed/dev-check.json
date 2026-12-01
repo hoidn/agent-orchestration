@@ -7,7 +7,7 @@
     "-p",
     "no:cacheprovider",
     "--tb=short",
-    "tests/test_workflow_dry_run_replay_index.py::test_dry_run_rejects_a_called_workflow_as_the_run_does"
+    "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does"
   ],
   "timeout_sec": 600,
   "withheld": true

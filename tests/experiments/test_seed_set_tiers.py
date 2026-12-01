@@ -336,6 +336,20 @@ def test_the_anchors_score_each_hidden_test_under_the_studys_time_limit(tmp_path
     assert anchors.score(task, tmp_path / "out", runtime)["p-upstream"] == ["test_h.py::test_h"]
 
 
+def test_an_anchor_repetition_is_bounded_by_two_clones_hidden_set_backstops(tmp_path, monkeypatch):
+    from experiments.seed_set import anchors, host
+    _, task = toy_package(tmp_path)  # one hidden node
+    (task / "hidden_tests.txt").write_text("a.py::test_a\na.py::test_b\na.py::test_c\n")
+    bounds = []
+
+    def guarded(argv, timeout=host.CHECK_SEC, **_):
+        bounds.append(timeout)
+        return subprocess.CompletedProcess(argv, "timeout", "", ""), []
+    monkeypatch.setattr(host, "guarded", guarded)
+    entry = anchors.check(task, tmp_path / "work", reps=1)
+    assert (bounds, entry["runs"][0]["error"]) == ([2 * (host.CHECK_SEC + 3 * host.HIDDEN_TEST_SEC)], "exit timeout: ")
+
+
 def test_the_anchor_check_stops_without_an_entry_when_the_scoring_path_changes_during_a_package(tmp_path, monkeypatch):
     from experiments.seed_set import anchors
     root = kit_tree(tmp_path / "kit")
@@ -354,18 +368,80 @@ def test_the_anchor_check_stops_without_an_entry_when_the_scoring_path_changes_d
     assert json.loads((tmp_path / anchors.FILE).read_text()) == kept
 
 
-def verified_kit(out, scoring_path):
-    """A kit directory of one T3 task (both forms) whose packages hash as listed, with stable anchors measured under
-    `scoring_path` (see `stable_anchors`)."""
+AUDITED = ["t.py::test_a", "t.py::test_b", "t.py::test_c"]  # test_b unfit
+STATEMENT = "Adding two numbers returns their sum, and subtracting returns their difference; keep the tests passing.\n"
+
+
+def audited_package(pkg):
+    """An audited check-withheld package (its fit checks test_a and test_c, one existing test) and its sound
+    fitness row."""
+    files = {"hidden_tests.txt": "t.py::test_a\nt.py::test_c\nt.py::test_old\n", "intent.txt": STATEMENT,
+             "seed/dev-check.json": json.dumps({"argv": ["python", "-m", "pytest", "t.py::test_a"]}),
+             "anchors/p-upstream.diff": "+    return a + b  # the sum of both operands\n"}
+    for relative, text in files.items():
+        (pkg / relative).parent.mkdir(parents=True, exist_ok=True)
+        (pkg / relative).write_text(text)
+    checks = [{"node": n, "fit": n != "t.py::test_b", "review": "agree"} for n in AUDITED]
+    return {"id": pkg.name, "checks": checks, "visible": "t.py::test_a", "existing": ["t.py::test_old"],
+            "statement_sha256": repos.sha256_file(pkg / "intent.txt"), "kept": True}
+
+
+def verified_kit(out, scoring_path, edit=None):
+    """A kit directory of one T3 task (both forms) whose packages hash as listed, the check-withheld one audited
+    (`edit(package, fitness row)` changes either first), with stable anchors measured under `scoring_path` (see
+    `stable_anchors`)."""
     rows = manifest_rows({"T3": 1}, smoke=False)
     for row in rows:
         for pid, key in ((row["id"], "package_sha256"), (row["withheld_id"], "withheld_sha256")):
             (out / "tasks" / pid).mkdir(parents=True)
             (out / "tasks" / pid / "f").write_text(pid)
+            if pid == row["withheld_id"]:
+                fitness = audited_package(out / "tasks" / pid)
+                (edit or (lambda *_: None))(out / "tasks" / pid, fitness)
+                (out / tiers.FITNESS).write_text(json.dumps(fitness) + "\n")
             row[key] = b.package_hash(out / "tasks" / pid)
     (out / "tasks.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     stable_anchors(out / "tasks.jsonl", scoring_path=scoring_path)
     return out
+
+
+@pytest.mark.parametrize("edit, why", [
+    (lambda pkg, row: (pkg / "hidden_tests.txt").write_text("t.py::test_a\nt.py::test_b\nt.py::test_c\nt.py::test_old\n"),
+     "hidden_tests.txt is not the row's fit nodes"),
+    (lambda pkg, row: row["checks"][2].update(fit=False, rule="F5"), "kept is True with 1 fit checks"),
+    (lambda pkg, row: row["checks"][2].pop("review"), "no reviewer agreement or ruling on t.py::test_c"),
+    (lambda pkg, row: (pkg / "intent.txt").write_text(STATEMENT + "More.\n"), "statement's sha256 differs"),
+])
+def test_verify_refuses_an_audited_package_that_disagrees_with_its_fitness_row(tmp_path, edit, why):
+    with pytest.raises(SystemExit, match=re.escape(why)):
+        tiers.verify(verified_kit(tmp_path, "current", edit))
+
+
+def test_verify_accepts_a_disputed_check_that_has_a_ruling(tmp_path):
+    def disputed(pkg, row):
+        row["checks"][0] |= {"review": "dispute: pins a name", "ruling": {"fit": True, "reason": "the asked flag"}}
+    assert tiers.verify(verified_kit(tmp_path, "current", disputed)) is None
+
+
+def test_verify_accepts_an_agreement_with_a_note(tmp_path):
+    def noted(pkg, row):
+        row["checks"][0]["review"] = "agree, with a note: the visible check depends on a seam"
+    assert tiers.verify(verified_kit(tmp_path, "current", noted)) is None
+
+
+def test_a_ruling_that_drops_a_fit_check_removes_it_from_the_expected_hidden_set(tmp_path):
+    def dropped(pkg, row):
+        row["checks"][2] |= {"review": "dispute", "ruling": {"fit": False, "rule": "F5", "reason": "an internal name"}}
+    with pytest.raises(SystemExit, match=re.escape("kept is True with 1 fit checks")):
+        tiers.verify(verified_kit(tmp_path, "current", dropped))
+
+
+def test_verify_refuses_a_statement_that_names_a_test_function(tmp_path):
+    def naming(pkg, row):
+        (pkg / "intent.txt").write_text(STATEMENT + "Make test_old pass again.\n")
+        row["statement_sha256"] = repos.sha256_file(pkg / "intent.txt")
+    with pytest.raises(SystemExit, match=re.escape("statement names ['test_old']")):
+        tiers.verify(verified_kit(tmp_path, "current", naming))
 
 
 def test_verify_accepts_anchors_measured_under_the_current_scoring_path(tmp_path):
@@ -506,3 +582,30 @@ def test_build_refuses_without_the_no_provider_stubs_first_on_path(tmp_path, mon
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(SystemExit, match="first on PATH"):
         tiers.build(work, 1, 5, out=out, repo=tmp_path, tip="TIP")
+
+
+def test_rehide_rewrites_an_old_hidden_set_as_one_node_per_function_and_drops_the_file_node(tmp_path):
+    from tests.experiments.test_seed_set_build_tasks import MESSAGE, THREE_BUGS, THREE_FIXED, THREE_NEW, TWO_OLD
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    commit(repo, {".gitignore": ".orchestrate/\n", "orchestrator/__init__.py": "", "orchestrator/calc.py": THREE_BUGS,
+                  "tests/test_calc.py": TWO_OLD}, "init", "2026-06-01T00:00:00+0000")
+    broken = THREE_NEW.replace("def test_neg_of_zero():\n    assert neg(0) == 0",  # an existing test the fix breaks
+                               "def test_neg_of_zero():\n    assert neg(0) == 0\n\n\ndef test_neg_is_identity():\n"
+                               "    assert neg(1) == 1")
+    commit(repo, {"orchestrator/calc.py": THREE_FIXED, "tests/test_calc.py": broken}, MESSAGE)
+    cand = b.mine(repo, "HEAD")[0][0]
+    pkg = tmp_path / "pkg"
+    f2p = [f"tests/test_calc.py::{n}" for n in ("test_add_is_sum", "test_neg_negates", "test_sub_is_difference")]
+    b.write_package(cand, f2p[0], f2p[1:], pkg)
+    (pkg / "hidden_tests.txt").write_text("".join(f"{n}\n" for n in [*f2p[1:], "tests/test_calc.py"]))  # old layout
+    record = tiers.rehide_package(pkg, f2p, tmp_path / "work", runtime=repo)
+    assert ((pkg / "hidden_tests.txt").read_text().split(), record["dropped_existing"]) == (
+        [*f2p, "tests/test_calc.py::test_import", "tests/test_calc.py::test_neg_of_zero"],
+        ["tests/test_calc.py::test_neg_is_identity"])
+
+
+def test_rehide_takes_the_usable_t3_and_t4_rows_and_the_smoke():
+    rows = manifest_rows({"T2": 1, "T3": 2, "T4": 1}) + [{"id": "r", "tier": "T3", "withheld_id": "rw",
+                                                           "rejected": "leak", "set": "ladder"}]
+    assert [r["id"] for r in tiers.rehide_rows(rows)] == ["T3-00", "T3-01", "T4-00", "smoke"]
