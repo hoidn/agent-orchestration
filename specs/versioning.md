@@ -1781,7 +1781,7 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   `if`, `match` or `cond` with one in a branch or its condition, a `let*` with one), the program
   built and its run stopped with `checked command has no argv transport` (rows
   let-proc-effect-capture-if-called, -twice and their neighbours); now it runs, the effect once.
-  With a pure value (`(+ k 1)`, a record, a pure `if` or `match`) the second computation was dead
+  With a pure value (`(+ k 1)`, a record, a field read such as `a.n`, a pure `if` or `match`) the second computation was dead
   and the run was right. Both kinds compile under a new digest, so `resume` of a run of one
   recorded before this change refuses with `resume_program_changed`: start a new run. A local with
   no effect, a capture bound to a literal, a name or an effect itself, and a local passed with
