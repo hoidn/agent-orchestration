@@ -1191,7 +1191,8 @@ Planned acceptance:
    run root recorded before the change by the build that preceded it and never
    regenerated at test time, or it breaks them: resume refuses through the
    digest check, the package minor version increments, the last release that
-   resumes them is tagged, and the change gets a row in the compatibility table.
+   resumes them is tagged, and the change gets a row in the
+   [compatibility table](#compatibility-table).
 4. A removed target stays a **read-only label**: `report`, the dashboard and the
    monitor read a run recorded at it; nothing continues or rewrites it.
    `resume` (with or without `--accept-changes`), `invalidate`, `input answer`
@@ -1207,6 +1208,28 @@ Planned acceptance:
 The checker's readable labels (`READABLE_PROGRAM_TARGET_DSL_VERSIONS`) and the
 source admission set (`SUPPORTED_TARGET_DSL_VERSIONS`) are both in
 `orchestrator/contracts/closed_program/targets.py`.
+
+### Compatibility table
+
+One row for each change that moved a program digest and broke resume of recorded runs (rule 3).
+Each names its entry in the [change list](#source-admitted-without-a-new-target-surface-coherence),
+which states the programs whose digest moved. A run of such a program recorded by the release in
+the third column, or an earlier one at target 2.40, is refused by `resume` of a later release with
+`resume_program_changed`, also with a bare `--accept-changes`, and no recorded file of the run
+changes. The refusal prints a plan; accepting it with `resume RUN_ID --accept-changes=TOKEN`
+continues the run under the corrected program, as for an edit of the source ([CLI](cli.md)). The
+release in the third column continues the run with the behaviour it was recorded with.
+
+| Change-list entry | What moved | Last release that resumes a recorded run of it | What the author does |
+| --- | --- | --- | --- |
+| A loop state or `match` arm binder hides a bound argument of its name | The digest of a specialization for a `bind-proc` bound value or a `ProcRef` argument whose loop state or arm binder reuses that parameter's name; it read the bound value where its own is right | `v0.3.0` | Start a new run |
+| A role with a provider extern bound is called inside a `let-proc` local | The digest of a program whose local calls a role with an operand bound from a name or an expression; with the name bound again before the local's call it launched the rebound model | `v0.3.0` | Start a new run |
+| A `let-proc` local called by name reads each capture where the local is written | The digest of a program whose local with an effect, called by name, captures a `let*` name bound to something other than a literal, or a name with no `let*` value bound again before the call | `v0.3.0` | Start a new run |
+| A captured effect's result is read, not run again, when its local is passed | The digest of a program whose local, passed with `proc-ref`, captures an effect's result; the effect ran again at the call | `v0.3.0` | Start a new run |
+| A loop written as an operand or a map body runs its body's effects inside the loop | The digest of a program with a `loop/recur` as an operand or as a `list/map-effect` body; the command its body ends with ran outside the loop | `v0.3.0` | Start a new run |
+| A loop in an operand evaluates its head in the order the specification gives | The digest of a program with a `loop/recur` operand whose `:state` and `:max` both hold effects; `:max` ran first | `v0.3.0` | Start a new run |
+| A `let-proc` local called by name reads a computed capture from its binder only | The digest of a program whose local with an effect, called by name, captures a `let*` name computed from another name; the value was prepared again at the call | `v0.3.0` | Start a new run |
+| A specialization is named by the binder its bound value reads | The digest of a program with two `bind-proc`s, in a procedure with no effect or a workflow, over one spelling of a name bound again between them and passed to a `ProcRef` parameter; the second read the first binding | `v0.3.0` | Start a new run |
 
 ## Version Gating Summary
 
@@ -1693,14 +1716,12 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   bound at the role, where it launched the rebound one before. Such a program, and any program
   whose local calls a role with an operand bound from a name or an expression, compiles under a new
   digest, so `resume` of a run of it recorded before this change refuses with
-  `resume_program_changed`, with or without `--accept-changes`: start a new run. Every other
-  program that compiled before keeps its closed program, digest and identities. This leaves rule 3
-  of [Targets and identity](#targets-and-identity) unmet: the moved digest has no resume proof, and
-  of the broken-resume path only the refusal on resume is in place; the minor version increment,
-  the tag of the last release that resumes such runs and the compatibility-table row are not done.
-  The same holds for the correction of a loop state or `match` arm binder that hides a bound
-  argument, above, and for the six below that move digests. All eight are owed at the next
-  release, `0.4.0`, which creates the compatibility table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
+  `resume_program_changed`: start a new run. Every other program that compiled before keeps its
+  closed program, digest and identities. This correction, the correction of a loop state or
+  `match` arm binder that hides a bound argument, above, and the six below that move digests break
+  resume of recorded runs under rule 3 of [Targets and identity](#targets-and-identity), with no
+  resume proof: package `0.4.0` is the minor version that breaks them, `v0.3.0` is the last release
+  that resumes them, and each has a row in the [compatibility table](#compatibility-table).
 - **A `let-proc` local called by name reads each capture where the local is written.** A local
   called by name (or through a `let*` name bound to it and called) passed each capture the
   expression its name was bound to, read where the local was called: a name that expression read,
