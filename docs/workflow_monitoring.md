@@ -391,7 +391,14 @@ total marked `≥` is a lower bound: some attempt reported nothing (a
 `<name>_plain` template, an attempt killed before it finished, or an attempt
 recorded without metering), only part of its
 usage, or used a model the price table has no rates for (its tokens are
-shown, its cost is left out of the total). `--price-table PATH` prices the
+shown, its cost is left out of the total). A figure marked `≤` is an upper
+bound: a call that starts from session history (a `:fork-session` or
+`:continue-session` call, an agent turn after the first) whose stream gives no
+figure of its own records the session's total, earlier history included, so
+the call used at most that; the spend cap counts it as spent. `~` marks a
+total that is both, part lower bound and part upper bound. Both come with a
+note ([launches with history](../specs/providers.md#launches-with-history)).
+`--price-table PATH` prices the
 same usage with another table. The cost is a list-price equivalent at the
 table's ordinary rates, not billed spend: it understates requests large
 enough for a long-context tier, while `--max-cost-usd` prices conservatively,

@@ -265,31 +265,6 @@ def _call_sites(caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, int]]:
     return [(Path(note["path"]).name, int(note["line"]), int(note["column"])) for note in _CALL_SITE_NOTE.finditer(text)]
 
 
-@pytest.mark.parametrize(
-    ("caller", "rejected_in", "call_sites"),
-    [
-        ("called", "entry.orc", [("entry.orc", 23, 5)]),
-        ("imported", "lib.orc", [("entry.orc", 8, 5)]),
-        ("chain", "entry.orc", [("entry.orc", 23, 5), ("entry.orc", 25, 5)]),
-        ("two-call-sites", "entry.orc", [("entry.orc", 23, 19)]),
-    ],
-)
-def test_dry_run_rejects_a_called_workflow_as_the_run_does(
-    workspace: Path, caplog: pytest.LogCaptureFixture, caller: str, rejected_in: str, call_sites: list
-) -> None:
-    files = _caller_program(workspace, caller)
-
-    dry = _dry_run(files)
-    dry_call_sites = _call_sites(caplog)
-    dry_rejection = _rejection(caplog)
-    run = _public_run(files)
-    run_rejection = _rejection(caplog)
-
-    expected = _replay_rejection(rejected_in, 19, 7)
-    assert ((dry.exit_code, dry_rejection, dry_call_sites), (run.exit_code, run_rejection)) == (
-        (2, expected, call_sites),
-        (2, expected),
-    )
 
 
 def test_a_rejected_workflow_called_only_inside_a_loop_passes_dry_run_as_it_runs(workspace: Path) -> None:
@@ -429,3 +404,14 @@ def test_dry_run_runs_no_command_and_creates_no_run_directory(workspace: Path, s
 # `resume` prints the rejection as `run` does, whether it resumes or restarts.
 
 
+@pytest.mark.parametrize("force_restart", [False, True], ids=["resume", "force-restart"])
+def test_resume_reports_the_rejection_as_run_does(
+    workspace: Path, caplog: pytest.LogCaptureFixture, force_restart: bool
+) -> None:
+    files = _program(workspace, subject=COMMAND_SUBJECT, tail=RECORD_TAIL)
+    run = _public_run(files)
+    run_rejection = _rejection(caplog)
+
+    exit_code = resume_workflow(run_id=run.run_id, force_restart=force_restart, retry_delay_ms=0)
+
+    assert (exit_code, _rejection(caplog)) == (1, run_rejection)

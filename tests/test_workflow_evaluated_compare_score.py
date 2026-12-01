@@ -127,6 +127,30 @@ def test_out_of_range_score_fails_the_effect(tmp_path, monkeypatch, program):
         ("invalid_transportable_value", f"$/1/{score_field}")]
 
 
+def _scored_reason(tmp_path, monkeypatch, reason):
+    """One functional rating whose reason is `reason`, run to its end: (exit status, terminal record, the attempt's
+    repair records)."""
+    inputs = _inputs(tmp_path, SCORE_FUNCTIONAL, ("k7q2",))
+    answer = [{"clone": inputs["batches"][0]["clones"][0], "quality": "S4", "reason": reason}]
+    install_shims(tmp_path / "bin", monkeypatch, _plan(inputs, answer))
+    root = tmp_path / "workspace"
+    ran = _cli(root, "run", *install(root, SCORE_FUNCTIONAL, inputs), "--input-file", "inputs.json")
+    authority, snapshot = checked_run(root)
+    repairs = [json.loads(path.read_text()) for path in authority.run_root.glob("effects/*/attempt-*/result-repair.json")]
+    return ran.returncode, snapshot.terminal.data, repairs
+
+
+def test_a_lone_surrogate_in_a_provider_result_is_replaced_and_counted(tmp_path, monkeypatch):
+    status, terminal, repairs = _scored_reason(tmp_path, monkeypatch, "bad \ud800 key")
+    assert (status, terminal["outcome"], terminal["value"][0][0]["reason"], repairs) == (
+        0, "completed", "bad � key", [{"lone_surrogates_replaced": 1}])
+
+
+def test_a_surrogate_pair_in_a_provider_result_is_kept_and_nothing_is_counted(tmp_path, monkeypatch):
+    status, terminal, repairs = _scored_reason(tmp_path, monkeypatch, "fine \U0001F600 emoji")
+    assert (status, terminal["value"][0][0]["reason"], repairs) == (0, "fine \U0001F600 emoji", [])
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 

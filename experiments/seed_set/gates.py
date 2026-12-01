@@ -31,6 +31,7 @@ SURVIVORS_MIN, SURVIVORS_MAX = 12, 16
 V1_SHARE, V2_SHARE = Fraction(9, 10), Fraction(17, 20)  # 18 and 17 of 20 tasks
 V1_REFERENCE, V1_BASE, CONTROL_GAP = 6, 1, 4
 V3_MEAN, V3_LARGE, V4_PROBABILITY = Fraction(3, 4), Fraction(1, 10), Fraction(3, 4)
+V2_LEFT_MAX, V4_PAIRS, V4_TASKS = 2, 30, 6  # study-2 plan, Task 4
 G2_RANGE, G3_GAP, G4_RATED, G4_EXCLUSIONS = (Fraction(5, 2), Fraction(13, 2)), Fraction(1, 2), Fraction(9, 10), 2
 RATE_RANGE, RATE_GAP = (20, 80), 10  # hidden pass rate, percent: the tests-primary fallback and G3's switch
 
@@ -118,18 +119,29 @@ def v1_controls(records, judge, tasks):
                   and out["mean_base"] <= V1_BASE}
 
 
-def v2_reference_rank(records, judge, tasks):
-    """The reference scores at least the mean of its batch's rated candidates on 85% of tasks."""
+def judging_faults(pools, tasks):
+    """The tasks whose first pool, rebuilt once, was lost again to a judging fault (or whose rebuild the spare judge
+    calls could not cover): its summary's incident says `judging_fault` (study-2 plan, Task 4)."""
+    return sorted({p["task"] for p in pools if p["task"] in tasks and p["pool"] == "first" and p.get("judging_fault")})
+
+
+def v2_reference_rank(records, judge, tasks, pools=()):
+    """The reference scores at least the mean of its batch's rated candidates on 85% of the tasks kept: a task lost
+    to a judging fault (`judging_faults`) leaves the numerator and the denominator, at most `V2_LEFT_MAX` of them
+    (a third fails V2); a task missing for any other reason counts as failing."""
+    left = judging_faults(pools, tasks)
     met, missing = 0, []
-    for task in tasks:
+    for task in [t for t in tasks if t not in left]:
         _, ref = anchors(records, task, judge)
         rated = [r["scores"].get(judge) for r in _first(records, task, "candidate") if r["status"] == "rated"]
         if ref is None or not rated or None in rated:
             missing.append(task)
         else:
             met += ref >= mean(rated)
-    need = required(V2_SHARE, len(tasks))
-    return {"met": met, "of": len(tasks), "need": need, "missing": missing, "passed": met >= need}
+    of = len(tasks) - len(left)
+    need = required(V2_SHARE, of)
+    return {"met": met, "of": of, "need": need, "missing": missing, "left_out": left,
+            "passed": len(left) <= V2_LEFT_MAX and met >= need}
 
 
 def v3_retest(records, judge, retest_tasks):
@@ -164,26 +176,45 @@ def v3_retest(records, judge, retest_tasks):
     return out | {"passed": bool(diffs) and out["mean_abs"] <= V3_MEAN and out["large_fraction"] <= V3_LARGE}
 
 
-def v4_agreement(records, judge, tasks, minimum=15):
-    """P(a hidden-passing candidate outscores a hidden-failing one), ties half, >= 0.75; not assessed (and not
-    blocking) with fewer than `minimum` in either class. The ten largest disagreements are listed for reading."""
+def v4_agreement(records, judge, tasks):
+    """Within tasks (study-2 plan, Task 4): over every pair of a rated hidden-passing and a rated hidden-failing
+    candidate of the same task's first pool, P(the passing one scores higher), ties half, >= 0.75; assessed only
+    with at least `V4_PAIRS` pairs from at least `V4_TASKS` tasks, else not assessed (and not blocking). The first
+    study's figure over all pairs across tasks is `cross_task`, a diagnostic that decides nothing; the ten largest
+    within-task disagreements (a failing candidate scoring at least the passing one) are listed for reading."""
     rated = [r for r in records if r["pool"] == "first" and r["task"] in tasks and r["role"] == "candidate"
              and r["status"] == "rated" and r["hidden"] is not None and r["scores"].get(judge) is not None]
-    passing = [r["scores"][judge] for r in rated if r["hidden"] == 1]
-    failing = [r["scores"][judge] for r in rated if r["hidden"] < 1]
-    worst = sorted(rated, key=lambda r: -abs(r["scores"][judge] / 8 - r["hidden"]))[:10]
-    out = {"passing": len(passing), "failing": len(failing),
-           "disagreements": [{"task": r["task"], "run": r["run"], "score": r["scores"][judge], "hidden": r["hidden"]}
-                             for r in worst]}
-    if len(passing) < minimum or len(failing) < minimum:
+    passing, failing = [r for r in rated if r["hidden"] == 1], [r for r in rated if r["hidden"] < 1]
+    pairs = [(p, f) for p in passing for f in failing if p["task"] == f["task"]]
+    out = {"passing": len(passing), "failing": len(failing), "pairs": len(pairs),
+           "tasks": len({p["task"] for p, _ in pairs}),
+           "cross_task": agreement([(p, f) for p in passing for f in failing], judge),
+           "disagreements": disagreements(pairs, judge)}
+    if out["pairs"] < V4_PAIRS or out["tasks"] < V4_TASKS:
         return out | {"assessed": False, "probability": None, "passed": None}
-    half_wins = sum(2 if p > f else 1 if p == f else 0 for p in passing for f in failing)  # a tie counts half
-    probability = Fraction(half_wins, 2 * len(passing) * len(failing))
+    probability = agreement(pairs, judge)
     return out | {"assessed": True, "probability": probability, "passed": probability >= V4_PROBABILITY}
 
 
-def judge_gate(records, judge, tasks, retest_tasks):
-    checks = {"V1": v1_controls(records, judge, tasks), "V2": v2_reference_rank(records, judge, tasks),
+def agreement(pairs, judge):
+    """P(the passing record of a pair outscores the failing one), a tie counting half; None without a pair."""
+    if not pairs:
+        return None
+    half_wins = sum(2 if p["scores"][judge] > f["scores"][judge] else p["scores"][judge] == f["scores"][judge]
+                    for p, f in pairs)
+    return Fraction(half_wins, 2 * len(pairs))
+
+
+def disagreements(pairs, judge):
+    """The ten within-task pairs whose failing candidate most outscores (or ties) the passing one."""
+    worse = sorted(((f["scores"][judge] - p["scores"][judge], p, f) for p, f in pairs
+                    if f["scores"][judge] >= p["scores"][judge]), key=lambda x: -x[0])[:10]
+    return [{"task": p["task"], "passing_run": p["run"], "passing_score": p["scores"][judge], "failing_run": f["run"],
+             "failing_score": f["scores"][judge], "failing_hidden": f["hidden"]} for _, p, f in worse]
+
+
+def judge_gate(records, judge, tasks, retest_tasks, pools=()):
+    checks = {"V1": v1_controls(records, judge, tasks), "V2": v2_reference_rank(records, judge, tasks, pools),
               "V3": v3_retest(records, judge, retest_tasks), "V4": v4_agreement(records, judge, tasks)}
     return checks | {"passed": all(checks[k]["passed"] for k in ("V1", "V2", "V3")) and checks["V4"]["passed"] is not False}
 
@@ -261,7 +292,7 @@ def tests_primary(table):
 
 def calibration(records, pools, tasks, retest_tasks):
     """The judge gate for both judges, the selected judge, its task gates and the decision."""
-    judges = {judge: judge_gate(records, judge, tasks, retest_tasks) for judge in JUDGES}
+    judges = {judge: judge_gate(records, judge, tasks, retest_tasks, pools) for judge in JUDGES}
     passing = [judge for judge in JUDGES if judges[judge]["passed"]]
     if not passing:
         table = task_table(records, HAIKU, tasks)  # scores unused: only hidden-test figures are read

@@ -1,6 +1,6 @@
 """Summarize criterion-selected blind ratings into canonical comparison results.
 
-Verifies judge scans, criterion and model bindings, provider-call pairing, and ordered clone joins.
+Verifies judge scans, criterion and model bindings, provider-call pairing, and clone joins by clone id.
 Task-difficulty results retain complete declared run, clone, and judge denominators.
 Optional hidden-test acceptance runs only for non-calibration criteria with both package inputs present.
 Writes P/records/results.json and results.md using the standard library and local harness modules.
@@ -81,7 +81,10 @@ def scoring_run(pool, judge, info, sha):
 
 
 def join(run, batches, value, members, criteria=CRITERIA, references=()):
-    """clone id -> rating with integer scores, joined by position; refuse any batch that does not line up."""
+    """clone id -> rating with integer scores. Batches are matched by position; within a batch each rating is matched
+    to a listed clone by the clone id it copies back (its path or its name), in whatever order the judge listed them.
+    A batch is refused when a listed clone has no rating, a rating names a clone the batch does not list, a clone is
+    rated twice, or a score is invalid."""
     scores = QUALITY_SCORES if criteria == ("quality",) else SCORES
     if len(batches) != len(members) or len(value) != len(members):
         raise SystemExit(f"{run}: {len(batches)} batches bound, {len(value)} rated, {len(members)} pooled")
@@ -89,23 +92,32 @@ def join(run, batches, value, members, criteria=CRITERIA, references=()):
     for index, (batch, ratings, ids) in enumerate(zip(batches, value, members)):
         if references and batch.get("reference") != references[index]:
             raise SystemExit(f"{run}: batch {index} binds another reference than the pool")
-        listed = batch["clones"]
-        if sorted(Path(c).name for c in listed) != sorted(ids):
+        listed = {Path(c).name: c for c in batch["clones"]}
+        if sorted(listed) != sorted(ids):
             raise SystemExit(f"{run}: batch {index} lists other clones than the pool's batch {index}")
-        if len(ratings) != len(listed):
-            raise SystemExit(f"{run}: batch {index} has {len(ratings)} ratings for {len(listed)} clones")
-        for position, (path, rating) in enumerate(zip(listed, ratings)):
-            if rating["clone"] not in (path, Path(path).name):
-                raise SystemExit(f"{run}: batch {index} position {position} copies back {rating['clone']!r} "
-                                 f"but lists {path}")
-            decoded = {}
-            for c in criteria:
-                token = rating.get(c)
-                if not isinstance(token, str) or token not in scores:
-                    raise SystemExit(f"{run}: batch {index} position {position} has invalid {c} score {token!r}")
-                decoded[c] = scores[token]
-            joined[Path(path).name] = decoded | {"reason": rating["reason"]}
+        rated = {}
+        for rating in ratings:
+            cid = Path(str(rating.get("clone"))).name
+            if cid not in listed or rating["clone"] not in (listed[cid], cid):
+                raise SystemExit(f"{run}: batch {index} rates {rating.get('clone')!r}, which it does not list")
+            if cid in rated:
+                raise SystemExit(f"{run}: batch {index} has {cid} rated twice")
+            rated[cid] = decode(run, index, cid, rating, criteria, scores)
+        if missing := sorted(set(listed) - set(rated)):
+            raise SystemExit(f"{run}: batch {index} has no rating for {missing}")
+        joined |= rated
     return joined
+
+
+def decode(run, index, cid, rating, criteria, scores):
+    """A rating's integer scores and its reason; refuses an invalid score."""
+    decoded = {}
+    for c in criteria:
+        token = rating.get(c)
+        if not isinstance(token, str) or token not in scores:
+            raise SystemExit(f"{run}: batch {index} clone {cid} has invalid {c} score {token!r}")
+        decoded[c] = scores[token]
+    return decoded | {"reason": rating["reason"]}
 
 
 def passes(work, node, python, timeout=NODE_TIMEOUT_SEC):

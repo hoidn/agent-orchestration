@@ -11,9 +11,10 @@ binding field (run_id, agent, turn, attempt, input_digest, predecessor) or a
 backward completion transition. update_receipt (monotone merge) lives beside
 it; read_receipt refuses a malformed receipt as memo_inconsistent.
 
-wc -l:
-  184 orchestrator/workflow/evaluated/agent_sessions.py
-
-complexity check: agent_sessions.py ok
+What the change must do, as tests kept out of the repository check it:
+write_receipt refuses, and read_receipt refuses a stored receipt.json holding, each of these malformed fields with MemoError memo_inconsistent: a mode other than fresh or resume (such as replay), an unknown completion (such as done), an attempt of 0 or a boolean attempt, a pgid given as a string, a position that is not a valid native position record, and a null run_id.
+After a receipt with completion launching is written, writing the same receipt with completion intent is refused with memo_inconsistent, and the stored receipt keeps launching.
+After a receipt is written, a write that changes any one binding field (run_id, agent, turn, attempt, input_digest or predecessor), even with a forward completion move to launching, is refused with memo_inconsistent, and the stored receipt is unchanged.
+The existing tests must keep passing.
 
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

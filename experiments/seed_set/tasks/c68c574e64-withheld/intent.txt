@@ -8,3 +8,10 @@ now removes any file at the bundle path before each command and provider call,
 including provider retry attempts; a call that writes nothing fails with
 missing_bundle_file. Supervision, peer-group and phased-delivery calls keep
 their own absence rule.
+
+What the change must do, as tests kept out of the repository check it:
+A command or provider call inside a loop that writes its result file only in the first iteration fails in the second iteration with missing_bundle_file after two calls, at target 2.26 as at 2.33.
+A second run of the same workflow, whose call now writes nothing, fails with missing_bundle_file instead of reading the result file the first run left at the same path.
+A call interrupted after it wrote its result file, complete or partial, fails with missing_bundle_file when resume runs it again and it writes nothing.
+A provider call whose first attempt writes a complete result file and exits 1 (a retryable failure), and whose one retry writes nothing, fails with missing_bundle_file after two calls.
+The existing tests must keep passing.

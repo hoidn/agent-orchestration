@@ -9,4 +9,11 @@ effect runs again. An attempt with no recorded completion, and failed
 workflow-call, run-ref, trial and certified-adapter boundaries, still fail
 closed.
 
+What the change must do, as tests kept out of the repository check it:
+A workflow whose command step exited with a failure resumes to completion once the cause is repaired, at target 2.14 as at 2.33: resume exits 0, the failed command runs again, and the later steps run.
+The same holds when the failed command is in the selected arm of a match: resume runs that command again and the run completes.
+A provider call that exited with a failure runs again on resume and the run completes; since a failed visit is not an interrupted one, no provider_attempt_interrupted_rerun diagnostic is logged.
+When resume itself is interrupted while it runs the repaired command again, so that this attempt started but its completion is not recorded, a further resume fails closed with lexical_restore_pending_effect_unsafe among its diagnostics and does not run the command again.
+The existing tests must keep passing.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

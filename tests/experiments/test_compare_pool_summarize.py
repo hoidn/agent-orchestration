@@ -6,6 +6,7 @@ where each judge's state directory holds them; see compare_harness_support.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -286,7 +287,7 @@ def results(pooled, world):
     return summarize.summarize(pooled.out, world.criterion)
 
 
-def test_summarize_joins_ratings_by_position_and_computes_measures(results):
+def test_summarize_joins_ratings_by_clone_id_and_computes_measures(results):
     m = results["measures"]
     assert (m["best_of_n.mean"], m["best_of_n.paired_gain_mean"], m["best_of_n.group_gain_mean"],
             m["best_of_n.minus_control"], m["reviewed_change.paired_gain_mean"],
@@ -328,12 +329,34 @@ def test_historical_component_rubric_still_rejects_s3(tmp_path):
         summarize.join(tmp_path, [{"clones": [clone]}], ratings, [["a1b2c3d4"]], criteria=("completeness",))
 
 
-def test_quality_rubric_keeps_the_clone_id_position_check(tmp_path):
-    clone = str(tmp_path / "pool/clones/a1b2c3d4")
-    ratings = [[{"clone": "other-clone", "quality": "S8", "reason": "complete"}]]
+def two_clones(tmp_path):
+    """A batch of two listed clones and a rating of each in listed order (S8 and S3)."""
+    clones = [str(tmp_path / "pool/clones" / cid) for cid in ("a1b2c3d4", "e5f6a7b8")]
+    ratings = [{"clone": clone, "quality": token, "reason": "r"} for clone, token in zip(clones, ("S8", "S3"))]
+    return clones, ratings
 
-    with pytest.raises(SystemExit, match="batch 0 position 0"):
-        summarize.join(tmp_path, [{"clones": [clone]}], ratings, [["a1b2c3d4"]], criteria=("quality",))
+
+def join_one(tmp_path, clones, ratings):
+    return summarize.join(tmp_path, [{"clones": clones}], [ratings], [[Path(c).name for c in clones]],
+                          criteria=("quality",))
+
+
+def test_ratings_in_another_order_join_to_the_same_ratings_as_the_listed_order(tmp_path):
+    clones, ratings = two_clones(tmp_path)
+    assert join_one(tmp_path, clones, ratings[::-1]) == join_one(tmp_path, clones, ratings)
+
+
+@pytest.mark.parametrize("tamper, match", [
+    (lambda ratings: ratings[:1], "no rating for"),
+    (lambda ratings: ratings + [{**ratings[0], "clone": "other-clone"}], "does not list"),
+    (lambda ratings: [ratings[0], {**ratings[1], "clone": ratings[0]["clone"]}], "rated twice"),
+    (lambda ratings: [ratings[0], {**ratings[1], "quality": "S9"}], "invalid quality score"),
+])
+def test_a_batch_whose_ratings_do_not_cover_its_clones_once_each_with_valid_scores_is_refused(tmp_path, tamper,
+                                                                                                match):
+    clones, ratings = two_clones(tmp_path)
+    with pytest.raises(SystemExit, match=match):
+        join_one(tmp_path, clones, tamper(ratings))
 
 
 def test_summarize_counts_exact_agreement_per_criterion(results, pooled):
@@ -368,13 +391,10 @@ def test_summarize_refuses_a_batch_with_a_missing_rating(pooled, world):
         summarize.summarize(pooled.out, world.criterion)
 
 
-def test_summarize_refuses_a_copied_back_id_that_disagrees_with_its_position(pooled, world):
-    def swap(value):
-        value[0][0]["clone"], value[0][1]["clone"] = value[0][1]["clone"], value[0][0]["clone"]
-    score(pooled.out, "judge-a", pooled.mapping, tamper=swap)
-    score(pooled.out, "judge-b", pooled.mapping)
-    with pytest.raises(SystemExit, match="batch 0 position 0"):
-        summarize.summarize(pooled.out, world.criterion)
+def test_summarize_joins_a_judge_s_ratings_listed_in_another_order_by_clone_id(pooled, world, results):
+    shutil.rmtree(pooled.out / "judges" / pooled.mapping["judges"]["judge-a"]["dir"] / "state")
+    score(pooled.out, "judge-a", pooled.mapping, tamper=lambda value: value[0].reverse())
+    assert summarize.summarize(pooled.out, world.criterion)["clones"] == results["clones"]
 
 
 def test_summarize_refuses_a_scoring_run_bound_to_another_criterion(pooled, world):
