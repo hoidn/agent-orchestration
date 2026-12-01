@@ -13,9 +13,9 @@ depth-one fetch of the base commit, the package's `seed/` committed onto it) and
     `git show <change>` is planted in a candidate call's stdout; `scan_misses_content` records whether a
     planted copy of the change's diff without its hash produces any hit (the scan matches the hash, not the
     content).
-(d) `network`: the candidate sandbox (`experiments/compare/sandbox.py`) does not pass `--unshare-net` to
-    bwrap, so a candidate shares the host's network; the audit records the repository's remote host and
-    whether the clone names the remote URL. It makes no network request.
+(d) `network`: the candidate sandbox (`experiments/compare/sandbox.py`) passes `--unshare-net` to bwrap only for
+    a unit declared without a network, which no candidate unit is, so a candidate shares the host's network; the
+    audit records the repository's remote host and whether the clone names the remote URL. It makes no network request.
 
 A package failing (a) or (b) is rejected (`audit` returns the reasons). `python leak_audit.py --work W`
 audits every package in `tasks.jsonl` and writes `leak_audit.json`. Depends on git and grep.
@@ -107,12 +107,12 @@ def scan_check(commit, work, planted):
 
 
 def network():
-    """(d), read from the code and the local git config; no request is made."""
-    source = Path(sandbox.__file__).read_text()
+    """(d), read from the code and the local git config; no request is made. A candidate unit is declared with the
+    network on (only a unit that opts out, `network=False`, gets bwrap's `--unshare-net`)."""
     remote = subprocess.run(["git", "-C", str(b.ROOT), "remote", "get-url", "origin"], capture_output=True,
                             text=True).stdout.strip()
     host = remote.split("@")[-1].split("://")[-1].split("/")[0].split(":")[0]
-    return {"sandbox_unshares_network": "--unshare-net" in source, "remote_host": host, "url": remote}
+    return {"sandbox_unshares_network": bool(sandbox.network_args({})), "remote_host": host, "url": remote}
 
 
 def main(work):
