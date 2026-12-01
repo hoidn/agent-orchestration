@@ -1768,7 +1768,9 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   the procedure holding it. Codes change: such a local passed with `proc-ref` from a procedure
   called with an extern was `proc_ref_binding_parameter_unsupported`; one in a procedure called
   with an extern that captures another parameter too, or is called in a `list/map-effect` body, or
-  captures a `let*` name bound to an extern, was `compiler_defect`. A program that built before and
+  captures a `let*` name bound to an extern, was `compiler_defect`. Because the check runs where the
+  local is typed, a program with two errors may now report `prompt_value_escape` first where it
+  reported another code (`name_unknown`, for example). A program that built before and
   is refused now holds such a local that is never called, or sits in a procedure no call reaches:
   it could not be called without the refusal (rows let-proc-provider-parameter-capture-uncalled,
   -unreached). No program that is still built changes its closed program, digest or identities.

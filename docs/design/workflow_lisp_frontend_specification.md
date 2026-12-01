@@ -1404,7 +1404,10 @@ reference that is not called is not rewritten. Limits:
   bound to a provider, an extern's name included) is `prompt_value_escape` at
   the local's binding, whether it is called or not, also in a procedure no call
   reaches. A reference bound outside the local with such a binder bound, called
-  inside it, is one such local: the local captures the binder. A reference
+  inside it, is one such local: the local captures the binder. With the
+  extern's name bound again between the reference and the local, the local
+  would receive the provider as a capture, which the build does not lower, and
+  the call is `prompt_value_escape`. A reference
   whose provider is an extern's name written as an argument of the call builds,
   inside a local as outside. The local reads the
   reference's operands by compiler names that hold where each `bind-proc` is
@@ -1605,6 +1608,7 @@ that has no row yet; the ledger gives the smallest program of each finding.
 | `let-proc-generic-capture` | A local that captures a `let*` name bound to a call of a generic procedure | `procedure_call_unknown`, naming the procedure the compiler generated for the call; in a serial map's body the same | a local that calls the generic procedure itself; a captured name bound to another value |
 | `let-proc-alias-capture-rebound-pure-parameter` | In a `defproc`, a local whose body has no effect captures a parameter of the procedure that is bound again before the local's call | `compiler_defect` | a local with an effect; rename the inner binder |
 | `let-proc-effect-capture-if-called`, `-twice` | A local with an effect that captures a name bound to an `if` with an effect in a branch, called by name | builds; the run stops (`checked command has no argv transport`) | pass the local with `proc-ref` |
+| `let-proc-extern-role-uncalled` | A role bound outside a local with a provider extern's name, the local never called | `prompt_value_escape` (wanted: builds; called, it runs) | - |
 | `let-proc-string-capture-in-provider-procedure` | In a procedure with a `Provider` parameter, called with a provider extern, a local that captures only another parameter, called | `compiler_defect` | - |
 | `let-proc-role-result-capture-passed-loop-in-procedure` | In a procedure with a `Provider` parameter, a local that captures a role call's result, passed with `proc-ref` to a procedure that calls it in a loop's condition | `compiler_defect` | pass it to a procedure that calls it in a `list/map-effect` |
 | `T9.15` | A local whose body is pure, called in the body of a pure `list/map` | `list_map_body_effect_forbidden` | a `defproc` with the same body |
