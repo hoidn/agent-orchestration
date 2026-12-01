@@ -13,6 +13,7 @@ from lsprotocol import types
 
 from orchestrator.lsp import compile_driver as lsp_compile_driver
 from orchestrator.lsp import coordinates as lsp_coordinates
+from orchestrator.lsp import navigation as navigation_module
 from orchestrator.lsp import server as server_module
 from orchestrator.lsp import state as lsp_state
 from orchestrator.lsp.navigation import (
@@ -607,6 +608,27 @@ def test_each_request_builds_the_line_table_of_a_text_at_most_once(
         counts[name] = builds.count
     # the parser view and the disk text of the entry, and of the file a definition or hover names
     assert all(count <= 4 for count in counts.values()), counts
+
+
+def test_a_cursor_request_translates_no_candidate_span(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hover, definition and references find the cursor by offset; translating every link's span to an LSP
+    range per request made each of them cost tens of milliseconds on a long file."""
+
+    server, entry = _in_process_server(tmp_path)
+    document = types.TextDocumentIdentifier(uri=entry.as_uri())
+    server.semantic_tokens(types.SemanticTokensParams(text_document=document))  # the index, built once
+    calls = SimpleNamespace(count=0)
+    translate = navigation_module.source_span_to_lsp_range
+
+    def counting(*args: object) -> object:
+        calls.count += 1
+        return translate(*args)
+
+    monkeypatch.setattr(navigation_module, "source_span_to_lsp_range", counting)
+    position = types.Position(line=14, character=46)
+    assert server.hover(types.HoverParams(text_document=document, position=position)) is not None
+    assert server.definition(types.DefinitionParams(text_document=document, position=position)) is not None
+    assert calls.count == 0
 
 
 def test_a_let_proc_local_call_has_the_effects_of_the_local(index: object) -> None:

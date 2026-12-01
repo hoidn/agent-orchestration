@@ -79,7 +79,7 @@ from orchestrator.workflow_lisp.workflows import (
     WorkflowSignature,
 )
 
-from .coordinates import CoordinateTranslationError, source_span_to_lsp_range
+from .coordinates import CoordinateTranslationError, lsp_position_to_offset, source_span_to_lsp_range
 from .vim_syntax import head_group
 
 
@@ -743,15 +743,23 @@ _HoverSubject = tuple["HoverTarget | None", "str | None", SourceSpan, SourceSpan
 def _cursor(
     path: Path, line: int, character: int, accepted_text_by_path: Mapping[Path, str]
 ) -> Callable[[SourceSpan], bool] | None:
-    """Whether a span of the accepted text of `path` holds the cursor; `None` without that text."""
+    """Whether a span of the accepted text of `path` holds the cursor; `None` without that text.
+
+    The cursor is turned into an offset once and each span's path resolved once, so a request costs one
+    comparison per candidate span, not one LSP range.
+    """
 
     text = accepted_text_by_path.get(path)
-    if not isinstance(text, str):
+    offset = lsp_position_to_offset(text, line, character) if isinstance(text, str) else None
+    if offset is None:
         return None
+    same_path: dict[str, bool] = {}
 
     def at(span: SourceSpan) -> bool:
-        return Path(span.start.path).resolve(strict=False) == path and lsp_position_in_source_span(
-            span, line=line, character=character, accepted_text=text)
+        found = same_path.get(span.start.path)
+        if found is None:
+            found = same_path[span.start.path] = Path(span.start.path).resolve(strict=False) == path
+        return found and span.start.offset <= offset < span.end.offset
 
     return at
 
