@@ -12,4 +12,11 @@ imported hook lists that hook's effects. Targets up to 2.32 are unchanged.
 The wrapper in the std/improve test that relied on the defect now declares
 its effect.
 
+What the change must do, as tests kept out of the repository check it:
+At target 2.33, a local procedure that wraps a procedure imported from another module, and declares the command effect the imported procedure uses, compiles, and its compiled transitive effect summary holds exactly that command effect.
+The same wrapper declaring no effects is rejected at compile time with the existing procedure effect mismatch diagnostic (code procedure_effect_mismatch), located at the line of the wrapper's defproc in its source file, and its message names the missing uses-command effect.
+A std/improve helper specialized with hooks passed by proc-ref, one of them defined in a third module, lists the command effects of those hooks (here a review and a revise command) in its specialized transitive effect summary.
+When the workflow runs, the wrapper's result used as the subject of a match, or bound by let*, returns the imported command's value (exit 0), and the command runs once.
+The fix makes one existing test fail as it stands: tests/test_workflow_lisp_improve_stdlib.py uses a target 2.33 wrapper, defined in tests/workflow_lisp_improve_stdlib_sources.py, that calls an imported effectful procedure while declaring no effects. The change is expected to update that sources file so the wrapper declares the effect it uses; every other existing test must keep passing unchanged.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

@@ -142,3 +142,47 @@ def messages(body: str) -> list[dict]:
             found.append({"attempt": int(attempt), "number": int(number), "state": state, "reason": why or None,
                           "by": text(by), "text": text(shown)})
     return found
+
+
+_LINE = re.compile(r'<div class="line" id="L(\d+)" data-n="\d+"[^>]*>(.*?)</div>')
+_MARK = re.compile(r'<mark class="([^"]*)" title="[^"]*"( id="form")?>(.*?)</mark>')
+
+
+def source(body: str) -> dict:
+    """The Source tab of the selected-step panel: its notes, its lines (number to text), its forms by site class (`s3`)
+    and the site classes its hover rules name. A form has its classes, the (line, column) where it starts, its text
+    (its fragments joined by line ends, the indentation of a continued line left out), its head's link (None when it
+    has none) and whether it carries the fragment id."""
+    section = _section(body, "Selected step")
+    lines, forms = {}, {}
+    for number, inner in _LINE.findall(section):
+        lines[int(number)] = text(inner)
+        for match in _MARK.finditer(inner):
+            classes = set(match[1].split())
+            site = next(name for name in classes if re.fullmatch(r"s\d+", name))
+            form = forms.setdefault(site, {"classes": classes, "start": (int(number), len(text(inner[:match.start()])) + 1),
+                                           "fragments": [], "href": None, "anchor": False})
+            form["fragments"].append(text(match[3]))
+            link = re.search(r'<a href="([^"]*)"', match[3])
+            form["href"] = html.unescape(link[1]) if link else form["href"]
+            form["anchor"] = form["anchor"] or bool(match[2])
+    for form in forms.values():
+        form["text"] = "\n".join(form.pop("fragments"))
+    return {"notes": [text(note) for note in re.findall(r'<p class="note">(.*?)</p>', section, re.S)],
+            "lines": lines, "forms": forms,
+            "hover": re.findall(r"\.columns:has\(\.step\.(s\d+):hover\)", section)}
+
+
+def step_sites(body: str) -> dict[str, str]:
+    """Each step row's identity to the site class its row carries on the Source tab."""
+    rows = re.findall(r'<div class="([^"]*\bstep\b[^"]*)">.*?title="([^"]*)"', _section(body, "Steps"))
+    return {html.unescape(identity): next((name for name in classes.split() if re.fullmatch(r"s\d+", name)), "")
+            for classes, identity in rows}
+
+
+def walk(body: str) -> dict:
+    """The Source tab's walk through the steps: the previous and next links (None at an end) and the text between."""
+    nav = _section(body, "Selected step").split('aria-label="Walk the steps">', 1)[1].split("</nav>", 1)[0]
+    links = dict((rel, html.unescape(href)) for href, rel in re.findall(r'<a href="([^"]*)" rel="(prev|next)"', nav))
+    return {"previous": links.get("prev"), "next": links.get("next"),
+            "position": text(re.search(r'<span class="where">(.*?)</span>', nav)[1])}

@@ -1,6 +1,6 @@
 # `gpt-6-luna` as a third experiment model tier
 
-**Status: T1 to T8 built and reviewed, on `main`; T9 waits for the search launcher; no spend.** A Luna unit and the Luna smoke run offline with a stand-in `codex`. The kit's runtime is frozen on older code until the seed-set calibration ends, so no Luna call can start before the next freeze, its rehearsal and the smoke's spend row. The owner's directive is recorded as an experiment rule
+**Status: T1 to T8 built and reviewed, on `main`; T9 waits for the search launcher; no spend.** A Luna unit and the Luna smoke run offline with a stand-in `codex`. The kit's runtime is frozen on older code until the seed-set calibration ends, so no Luna call can start before the next freeze, its rehearsal and the smoke's spend row. That calibration ended in a stop on 2026-11-26, and the kit on `main` now serves the [second seed-set study](2026-11-30-seed-set-study-2-plan.md), whose tranches do not include the Luna smoke: the kit refuses it, so the smoke needs a decision of its own. The owner's directive is recorded as an experiment rule
 ([`AGENTS.md`](../../AGENTS.md), "Third model tier"). This page plans what makes the tier runnable in the seed-set
 kit ([`experiments/seed_set/README.md`](../../experiments/seed_set/README.md)) and records its decisions and spend
 in the [ledger](#ledger) below. The seed-set study's own plan and ledger

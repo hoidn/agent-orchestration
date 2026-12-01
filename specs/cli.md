@@ -794,13 +794,13 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   A commands block holds the `report` and `resume` lines (with their `cd`)
   as selectable text; the content-security policy forbids scripts, so there
   is no copy button. Beside the steps, the selected row's panel
-  (`?step=<identity>&tab=activity|prompt|result|errors|chat`; by default the
+  (`?step=<identity>&tab=activity|prompt|result|errors|chat|source`; by default the
   first row in flight, else the last failed row, else the last row) shows
-  its label, identity and a link to its effect page, and five tabs:
+  its label, identity and a link to its effect page, and six tabs:
   Activity, the last 60 lines of its readable stream (its linked
   `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
   Result, its committed value and produced-file links; Errors, its error and
-  the last 60 lines of its `stderr.txt`; Chat, described next. The panel is labelled unmasked
+  the last 60 lines of its `stderr.txt`; Chat and Source, described next. The panel is labelled unmasked
   provider output and lists the row's attempt files (each by its file name, with its label
   after it when that differs and its `run:` locator as the link's title).
   The Chat tab ([design](../docs/design/dashboard_chat.md#level-1-the-command) A1 to A5) shows one
@@ -870,13 +870,58 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   line that the terminal is unavailable for that reason
   (`data-terminal="unavailable"`), no link, and the command text unchanged.
   Every other row, every other page, and every page of a
-  dashboard started without `--terminal`, is unchanged, headers included. The run page reads the
+  dashboard started without `--terminal`, is unchanged, headers included.
+  The Source tab starts with links to the previous and the next row in the
+  step list's order, each keeping the tab and the fragment below, with the
+  position (`3 of 8`) and the row's label between them; at an end the link is
+  plain text. It shows the `.orc` file that holds the form which ran the
+  selected row: coloured (comments, strings and their escapes, numbers,
+  keywords, and form heads by the form registry's kind, as the Vim syntax
+  file groups them), each line numbered and addressable as `#L<n>`, a wrapped
+  line's continuation rows indented and ticked in the gutter. The row's
+  identity is joined to its effect site in the program that ran it (the
+  row's `program` in a run with several, read from
+  `closed_program.<digest>.json` and checked against that digest; else
+  `closed_program.json`) by the runtime's rule (`site_nodes`, a `[*]` site
+  matching the identity's indices), and the site's node to its `@` span
+  (`file:line:column`, the file joined to the workspace root when it is
+  relative; a span holding a NUL counts as none); the form runs from there
+  to its matching parenthesis, or to the end of the file when it has
+  none. That form is marked as selected and carries the id `form`,
+  the fragment of the tab's links, of the step list's links while the tab is
+  shown and of the site links, so the page opens scrolled to it. Every other
+  effect site's form in the file is marked by the status of its latest row
+  (completed, failed, running) or as not run; the head of a site that has
+  run links to its latest row with the Source tab kept. Hovering a step row
+  marks its form, and hovering a form marks its rows, by CSS `:has()` rules.
+  A row whose node in that program has no source position shows the entry
+  file and a line that says so. A source file is read only when its resolved path, symbolic
+  links included, lies inside the workspace root or the packaged standard
+  library; any other path, whatever `closed_program.json` names, is named
+  and not read. For a row of the run's first program, when the entry
+  file's SHA-256 differs from the run's `workflow_checksum`, a line says the
+  file changed after the run and the code is shown without marks. A later
+  program records no checksum, nor does any file but the entry file: such a
+  file is shown with its marks and a line that its text is the current
+  file's. A NUL in the text is shown as U+FFFD. A missing or unreadable
+  file, or one above the 64 KiB preview limit (with a link to it), shows a
+  line instead of the code. On a viewport wider than 720 pixels the page
+  with the Source tab is one screen tall: the header bar and the summary
+  stay, the steps and the panel fill the rest and scroll each on its own,
+  and the code takes the panel's remaining height, so following the
+  fragment moves only the code. That layout leaves out the panel's file
+  list, the Inputs, Outputs and Run Error sections, the programs list and
+  the state link (the other tabs show them), and the tab bar has no
+  unmasked-output label. A narrower viewport keeps the page's flow with the
+  code in a box at most 70% of the viewport tall. The tab compiles nothing
+  and runs no script. The run page reads the
   attempt files it shows and the `usage.json` files `report` reads and, for
   the Chat tab of the selected row, the first 64 KiB of an ended provider
   row's `stdout.txt` (for its session id only), a live phased row's
   `phased-attempt.json`, whether a live row's attempt has `messages/`
   and `messages/closed`, and the message and outcome files of the row's
-  attempts' `messages/`; nothing else under `effects/`. A run list with a run running or settling, and the
+  attempts' `messages/`; nothing else under `effects/`. For the Source tab it
+  also reads the program that ran the selected row and the one source file shown. A run list with a run running or settling, and the
   page of a running or settling run, carry `<meta http-equiv="refresh"
   content="5">`, which reloads the same URL and so keeps the selection; a
   page whose run has ended carries none. The effect page prints the label,

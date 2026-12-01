@@ -39,12 +39,15 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
+from experiments.compare import sandbox
 from experiments.compare.repos import dump, load
 from experiments.seed_set import ladder, layout, probing, reaper, rules, spend, study, units
 from tests.agent_session_shims import closed_path
@@ -350,6 +353,91 @@ def withheld_run(root, s):
         "incident": facts.get("incident")}
 
 
+# The real-CLI check of the study-2 tool allowlist (plan Task 5; review ruling 12): one session of the pinned CLI in
+# a study-2 unit whose sandbox has no network (`network=False`: bwrap's `--unshare-net`), killed at its first
+# `system/init` event. A guarded step: it runs only with `--approval`, the plan's ledger row in which the coordinator
+# approved it, and only once a probe in such a namespace can neither connect nor resolve.
+INIT_ARGV = ["-p", "--output-format", "stream-json", "--verbose", "--model", H, "--effort", "medium",
+             "--permission-mode", "bypassPermissions"]
+SHIM = CHECKOUT / "experiments" / "compare" / "shim" / "claude"
+NETLESS = """import socket, sys
+for attempt in (lambda: socket.create_connection(("1.1.1.1", 443), 3), lambda: socket.getaddrinfo("example.com", 443)):
+    try:
+        attempt()
+    except OSError:
+        continue
+    sys.exit("the network is reachable in an unshared namespace")
+"""
+INIT_WAIT_SEC = 120
+
+
+def require_no_network():
+    """Refuse unless a probe in bwrap's `--unshare-net` namespace, the one the unit's sandbox gets, can neither
+    connect nor resolve."""
+    probe = subprocess.run(["bwrap", "--dev-bind", "/", "/", "--unshare-net", "--", sys.executable, "-I", "-c",
+                            NETLESS], capture_output=True, text=True)
+    if probe.returncode:
+        raise SystemExit(f"init check: no session starts: {probe.stderr.strip()[-500:]}")
+
+
+def cli_init_check(root, approval, cli, environment=None):
+    """The guarded real-CLI step: refused without `approval` (the ledger row naming it), while the network probe
+    reaches anything (`require_no_network`) or when the sandbox would run another CLI than `cli` (the pin). In ROOT
+    (new, outside /tmp, which the sandbox replaces) it prepares one study-2 unit (`deny_web`) without a network with
+    the CLI the environment's PATH names, runs the harness's `claude` shim, kills the session at its first
+    `system/init` event (`first_init`), removes the unit's credential copy and writes ROOT/cli-init-check.json.
+    Refused unless the init event lists nothing foreign (`units.foreign` against the study-2 allowlist) and neither
+    web tool."""
+    if not (approval or "").strip():
+        raise SystemExit("the CLI init check runs only with --approval: the plan's ledger row that approves it")
+    require_no_network()
+    environment = dict(os.environ if environment is None else environment)
+    root = Path(root)
+    tree, records = root / "tree", root / "records"
+    (tree / "tmp").mkdir(parents=True)
+    records.mkdir()
+    native = sandbox.prepare_unit(tree, records, homes=root / "homes", environment=environment, claude_model=H,
+                                  deny_web=True, network=False)
+    try:
+        if load(native["declaration"])["claude"] != str(Path(cli).resolve()):
+            raise SystemExit(f"the sandbox would run {load(native['declaration'])['claude']}, not the pin {cli}")
+        init = first_init(tree, records, native["declaration"], environment)
+    finally:
+        units.forget_credentials(root / "homes")
+    tools = init.get("tools") or []
+    out = {"approval": approval, "cli": str(Path(cli).resolve()), "init": init, "tools": tools,
+           "foreign": units.foreign(init, sandbox.allowed_tools({"deny_web": True})),
+           "web_tools_listed": [tool for tool in sandbox.WEB_TOOLS if tool in tools]}
+    dump(root / "cli-init-check.json", out)
+    if out["foreign"] or out["web_tools_listed"]:
+        raise SystemExit(f"the init event lists {out['foreign']}: the allowlist does not hold")
+    return out
+
+
+def first_init(tree, records, declaration, environment):
+    """The first `system/init` event the shim's session prints; the session's process group is killed at that
+    event, or after `INIT_WAIT_SEC` (refused)."""
+    env = {**environment, "COMPARE_ROOT": str(records), "COMPARE_TREE": str(tree), "COMPARE_BASE": "0" * 40,
+           "COMPARE_SANDBOX": str(declaration), "COMPARE_CLAUDE_MODELS": H, "COMPARE_MAX_CALLS": "1"}
+    session = subprocess.Popen([str(SHIM), *INIT_ARGV], cwd=tree, env=env, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, start_new_session=True)
+    timer = threading.Timer(INIT_WAIT_SEC, os.killpg, (session.pid, signal.SIGKILL))
+    timer.start()
+    try:
+        session.stdin.write(b"Reply with one word.\n")
+        session.stdin.close()
+        for line in session.stdout:
+            event = json.loads(line) if line.strip().startswith(b"{") else {}
+            if (event.get("type"), event.get("subtype")) == ("system", "init"):
+                return event
+    finally:
+        timer.cancel()
+        if session.poll() is None:
+            os.killpg(session.pid, signal.SIGKILL)
+        session.wait()
+    raise SystemExit(f"no init event (exit {session.returncode}); see {records / 'calls'}")
+
+
 def main(argv=None):
     top = argparse.ArgumentParser()
     top.add_argument("root")
@@ -357,8 +445,14 @@ def main(argv=None):
     top.add_argument("--in-runtime", action="store_true", help=argparse.SUPPRESS)
     top.add_argument("--withheld-only", action="store_true", help="only the check-withheld launch")
     top.add_argument("--cut-in", choices=("probe", "smoke"), default="probe", help="where the usage limit cuts")
+    top.add_argument("--cli-init-check", metavar="CLI", help="only the guarded real-CLI check of the allowlist, with "
+                     "the pinned CLI's path (the coordinator's approval first: --approval)")
+    top.add_argument("--approval", help="the plan's ledger row that approves --cli-init-check")
     a = top.parse_args(argv)
     root = Path(a.root).resolve()
+    if a.cli_init_check:
+        print(json.dumps(cli_init_check(root, a.approval, a.cli_init_check), indent=1))
+        return
     if not a.in_runtime:  # set up, then run the stages from the runtime's own modules
         s = setup(root)
         try:

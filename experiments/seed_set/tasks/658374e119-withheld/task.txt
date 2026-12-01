@@ -14,4 +14,9 @@ same failure builder as missing_bundle_file.
 A strict xfail pins the open defect that two concurrent runs share the result
 path of a loop body promoted to a call.
 
+What the change must do, as tests kept out of the repository check it:
+If a parent directory of the result path passes validation and is then replaced by a link to a directory outside the workspace before the stale file is removed, the removal does not follow the link: a file of the same name outside keeps its content, and the step fails before its command is called.
+When the result path cannot be cleared, as when a directory stands where an interrupted call's result file was and resume runs the call again, the step fails before launch with the output-contract violation stale_bundle_removal_failed, whose source origins name the workflow source file at a positive line, and the call is not made again; this holds for command and provider calls.
+The existing tests must keep passing.
+
 A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

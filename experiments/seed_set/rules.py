@@ -1,8 +1,9 @@
 """Order and stop rules of the seed-set study, the physical audit of its ledger, and the smoke check (plan Step 2,
 Stop rules, Ledger).
 
-Order: no start before a `freeze` event whose identity still matches (`frozen_identity`); no probe
-(the redraw cap) or calibration start before a passing `smoke` event; no calibration start before a `probe_readout`
+Order: no start before a `freeze` event whose identity still matches (`frozen_identity`); the second study's arm
+probe needs only that; no smoke start before an `arm_probe` event whose verdict is `pass` (study-2 plan, Task 1); no
+probe (the first study's redraw cap) or calibration start before a passing `smoke` event; no calibration start before a `probe_readout`
 event whose chosen list still matches `results/calibration-tasks.json`; no calibration judge outside the early judge
 look's three first pools before a passed `early_look` event, and none after a failed one. Stops (a `stop` event, after which `spend.reserve` refuses
 everything): a forbidden-model answer in a run or a judge, three tasks with a contaminated run or judgment, more
@@ -232,22 +233,38 @@ def require_supersede(entries, programs, supersede):
 
 
 def require_order(study, tranche):
+    """Refuse a start of `tranche` without the freeze of the present criterion and runtime, or before what it waits
+    for: the smoke a passing arm probe (study-2 plan, Task 1; review ruling 11: always), the redraw and the
+    calibration a passed smoke, the calibration its chosen tasks under the hash the ledger names."""
     entries = spend.rows(study.ledger)
+    require_freeze(study, entries)
+    if tranche == "smoke" and (spend.latest(entries, layout.ARM_PROBE) or {}).get("verdict") != "pass":
+        raise SystemExit("no passing arm probe in the ledger: the smoke starts only after `arm-probe-readout` "
+                         "recorded a pass (study-2 plan, Task 1)")
+    smoke = spend.latest(entries, "smoke")
+    if tranche in ("redraw", "calibration") and not (smoke and smoke["passed"]):
+        raise SystemExit("no passed smoke in the ledger: run the smoke and smoke-check first")
+    if tranche == "calibration":
+        require_chosen(study, spend.latest(entries, "probe_readout"))
+
+
+def require_freeze(study, entries):
+    """Refuse without a freeze in the ledger, or when the criterion or runtime changed since the latest."""
     freeze = spend.latest(entries, "freeze")
     if freeze is None:
         raise SystemExit("no freeze in the ledger: record-freeze after the criterion is frozen (plan Step 1f)")
     current = frozen_identity(study)
     if any(freeze[key] != value for key, value in current.items()):
         raise SystemExit(f"the criterion or runtime changed since the freeze: {current} against {freeze}")
-    smoke, readout = spend.latest(entries, "smoke"), spend.latest(entries, "probe_readout")
-    if tranche in ("redraw", "calibration") and not (smoke and smoke["passed"]):
-        raise SystemExit("no passed smoke in the ledger: run the smoke and smoke-check first")
-    if tranche == "calibration":
-        path = study.results / CHOSEN
-        if not (readout and readout.get("chosen_sha256")) or not path.is_file() or sha256_file(path) != readout[
-                "chosen_sha256"]:
-            raise SystemExit(f"no chosen calibration tasks: probe-readout writes {path} and its hash in the ledger "
-                             "(plan, Ladder probe)")
+
+
+def require_chosen(study, readout):
+    """Refuse unless the chosen calibration tasks exist under the sha256 that the `probe_readout` event names."""
+    path = study.results / CHOSEN
+    if not (readout and readout.get("chosen_sha256")) or not path.is_file() or sha256_file(path) != readout[
+            "chosen_sha256"]:
+        raise SystemExit(f"no chosen calibration tasks: probe-readout writes {path} and its hash in the ledger "
+                         "(plan, Ladder probe)")
 
 
 def audit_ledger(study):
@@ -335,6 +352,23 @@ def stop_reasons(study):
         if incidents * 10 > planned_runs(study, tranche):  # over 10%, exactly
             reasons.append(f"{incidents} incidents in the {tranche} tranche, over 10% of its planned runs")
     return reasons
+
+
+def stage_count(study):
+    """The calibration's stage rule (study-2 plan, section 4, "Stages"), for the operator's script to call before
+    each later candidate stage: the counted calibration runs settled so far (`layout.counted_runs` of the
+    calibration tranche: no probe or smoke run) and those that cannot be rated (an incident, a usage-limit cut, no
+    final patch, or a scan adjudicated contaminated); `held` when those are 10% or more of the runs."""
+    runs = [(path.parent, facts) for path in layout.counted_runs(study)
+            if (facts := load(path))["tranche"] == "calibration" and "calls" in facts]
+    unrated = sum("incident" in facts or "cut" in facts or not facts.get("final_patch") or contaminated(records)
+                  for records, facts in runs)
+    return {"runs": len(runs), "unrated": unrated, "held": bool(runs) and unrated * 10 >= len(runs)}
+
+
+def contaminated(records):
+    """A run whose scan was adjudicated `contaminated`."""
+    return ((scan_record(records) or {}).get("verdict") or {}).get("verdict") == "contaminated"
 
 
 def written_filesystems(study, path):

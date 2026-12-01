@@ -84,6 +84,12 @@ def test_agent_views_open_one_handle_per_agent_with_turn_and_idle_boundaries(tmp
 
 
 
+def test_two_managers_on_one_run_root_allocate_distinct_display_files(tmp_path) -> None:
+    """A resumed process opens views under the same run root: stems must not collide with the earlier process."""
+    first, second = (ProviderObservationManager(tmp_path, backend=_FakeObservationBackend()) for _ in range(2))
+    a, b = (m.open_observation(invocation_id="agent-x", member_id="agent", turn_id="all") for m in (first, second))
+    assert a.display_path != b.display_path and a.display_path.exists() and b.display_path.exists()
+    first.close(); second.close()
 
 
 def test_each_agent_has_one_view_across_its_turns_and_ordinary_calls_keep_one_pane(tmp_path, monkeypatch) -> None:
@@ -141,15 +147,6 @@ def test_observation_failure_never_changes_execution(tmp_path, monkeypatch) -> N
     assert set(turns(memo, classes)) == {"a1", "b1", "a2", "b2"} and len(shim_requests(tmp_path)) == 4
 
 
-def test_failed_agent_views_open_no_fallback_panes(tmp_path, monkeypatch) -> None:
-    """D6: an agent whose view cannot open gets no ordinary per-turn pane; the ordinary call still gets its own."""
-    _install(tmp_path, monkeypatch, {"claude": PLAN["claude"], "codex": [*PLAN["codex"], {"mode": "success", "result": {"notes": ["plain"]}}]})
-    run = _observed(tmp_path, "first_two_opens_fail", "run", *fixture(tmp_path, MIXED))
-    assert run.returncode == 0, run.stderr
-    run_root, *_ = memo_of(tmp_path)
-    views = _views(run_root)
-    assert len(views) == 3 and sum(1 for v in views.values() if v) == 1   # two refused agent views + the `plain` pane
-    assert len(shim_requests(tmp_path)) == 5 and "agent view unavailable" in run.stderr
 
 
 def test_views_never_enter_memo_state_or_report(tmp_path, monkeypatch) -> None:

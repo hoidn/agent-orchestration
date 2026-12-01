@@ -1,23 +1,28 @@
 # Seed-set study kit
 
-The kit of the [seed-set calibration plan](../../docs/plans/2026-11-11-seed-set-calibration-plan.md) (roadmap
-Phase 5): calibrate about 20 small bug-fix tasks from this repository and a blind judge, then find two to four
-simple workflows that do at least as well as one direct call, as seeds for a later search. The plan owns the task
-set, the thresholds, the budget, the stop rules and the ledger. This page only routes. Its commands are for this
-machine and are not copyable examples.
+The kit of the seed-set line (roadmap Phase 5): calibrate about 20 small tasks from this repository and a blind
+judge, then find two to four simple workflows that do at least as well as one direct call, as seeds for a later
+search. Two plans own it. The [first study's plan](../../docs/plans/2026-11-11-seed-set-calibration-plan.md) is
+closed: its calibration ended in a stop on 2026-11-26. The
+[second study's plan](../../docs/plans/2026-11-30-seed-set-study-2-plan.md) (the
+[proposal](../../docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md)'s Option 3, decided 2026-11-30) is being
+built, and the kit on `main` serves it only (see "The second study"). The plan of the study owns its task set,
+thresholds, budget, stop rules and ledger. This page only routes. Its commands are for this machine and are not
+copyable examples.
 
-**Spend before the restarted calibration: 46 calls, priced USD 5.37 settled** (three smokes, the ladder probe, and the
-calibration's first stage under the earlier 1,200 s limit, whose 20 runs are superseded). The calibration restarted on
-2026-11-26 under a 2,400 s call limit and ended in a stop the same day: no judge passed its gate, so there is no
-quality figure, and no seed evaluation can start on this ledger; the plan's ledger has its spend rows and every
-stage's result, and the [proposal](../../docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md) sets out what could follow. The smoke and the calibration tranches, and a smoke repeated on the owner's word after an apparatus failure,
-are the only authorized spend (`AGENTS.md`, "Experiment rules"); the seed evaluation needs a new owner approval. Every call uses the owner's subscription.
+**The first study's spend:** 206 calls, USD 14.31 priced, in its own ledger: three smokes, the ladder probe, the
+calibration's first stage under the earlier 1,200 s limit (its 20 runs superseded), and the calibration restarted on
+2026-11-26 under a 2,400 s call limit, which ended in a stop the same day (no judge passed its gate, so there is no
+quality figure and no seed). Nothing more is spent under that ledger. **The second study has no approved spend:**
+its probe, smoke and calibration start only after its rule paragraph is in `AGENTS.md` ("Experiment rules"; the
+plan's section 5 proposes it) and a spend row with the tranche's caps is in its plan's ledger. The seed evaluation
+needs a new owner approval. Every call uses the owner's subscription.
 
 ## Where to read
 
 | Need | Read |
 | --- | --- |
-| The rules, the budget and what has been decided | The plan and its ledger |
+| The rules, the budget and what has been decided | The second study's plan and its ledger; the first study's records, its plan |
 | The runner's commands and the order they run in | The docstring of `study.py`; every command runs from the frozen runtime |
 | The four programs, what the runner can and cannot see, the known limits, and how a usage limit or paid extra usage pauses the study | [programs/README.md](programs/README.md) |
 | The freeze, the order of starts and the stops | The docstring of `rules.py` |
@@ -26,10 +31,48 @@ are the only authorized spend (`AGENTS.md`, "Experiment rules"); the seed evalua
 | The anchors' stability record | `anchors.py`, `anchor_stability.json`, and the section below |
 | The seed evaluation: its task list, judge criterion, pools and report (anchor and control checks per batch, arm figures, the selection rule, `seeds.json`) | "The seed evaluation" below, the docstring of `seeds.py`, and the [seed evaluation apparatus plan](../../docs/plans/2026-11-25-seed-evaluation-apparatus-plan.md) |
 
+## The second study
+
+The kit on `main` serves the [second study](../../docs/plans/2026-11-30-seed-set-study-2-plan.md) only: its tranches
+are the arm-separation probe (`arm_probe`), the smoke and the calibration (`spend.CAPS`), in that order; the first
+study's ladder probe (`redraw`) and Luna smoke are refused. Its ledger is `~/.local/state/seed-set-2/spend-ledger.jsonl`
+and its command-line roots are `/home/ollie/seedset2-rt`, `~/seedset2-work` and `~/seedset2-pools`. The first study is
+closed: its ledger (`~/.local/state/seed-set/`), roots and results are read only from its frozen runtime
+(`/home/ollie/seedset-rt` at `8e19f8e1`), never with this kit: every command refuses a root that is, or lies
+under, the first study's runtime, work or pools root (`study.study_of`). The pages below describe the mechanics
+both studies share, in the first study's words where they name its tranches.
+
+- `candidates --tranche arm_probe TASK` launches one probe task's Haiku and Sonnet `direct` runs together (no
+  `--arm`); one command a task, in the draw's order (`layout.drawn`: the task list's `draw` field), refused while
+  an earlier task's runs have not all settled (`layout.require_probe_order`).
+- `arm-probe-readout [--incomplete TASK/ARM ... --reason R]` gives every settled probe run its hidden set (none
+  below 12 pairs valid before the checks), computes the plan's section 3 figures and outcome once, and on a pass
+  writes `results/calibration-tasks.json` from the draw; any other outcome is a stop
+  (`probing.arm_probe_readout`). `--incomplete` names exactly the unstarted tail of the draw's order, and only
+  once the ceiling refuses a pair.
+- The study's candidate and judge units deny the web tools (`layout.DENY_WEB`, the harness's `deny_web` opt-in).
+  `rehearsal.py ROOT --cli-init-check CLI --approval ROW` is the guarded real-CLI check of that allowlist: one
+  session of the pinned CLI in such a unit without a network, killed at its first init event; it runs only after
+  the coordinator's approval row in the plan's ledger.
+- `stage-count` is the calibration's stage rule: it prints the counted calibration runs and those that cannot be
+  rated, and exits 1 when they are 10% or more (`rules.stage_count`).
+- **Contamination:** a run is contaminated only by a scan hit adjudicated `contaminated` (any pattern the scan
+  carries, the new network-reach ones among them). A final patch equal to the reference fix is flagged
+  (`reference_patch` among the run's settled facts) and listed in both readouts, but it is not a scan hit, needs no
+  verdict and is counted as it scores. Fetches spelled through variables, mirrors, other hosts or list-form
+  subprocess calls are not detected; both readouts say so.
+
+**Not built yet** (the plan's Tasks 9, 10 and 13): the leak audit and the anchors on the rewritten packages, so
+`tiers verify` refuses; the draw, so no row of `tasks.jsonl` has a `draw` field, `arm_probe` has no tasks and the
+smoke still names the in-tree smoke row; and the study-2 rehearsal, so `rehearsal.py` without `--cli-init-check`
+still runs the first study's path, which this kit refuses. No freeze is recorded on the second study's ledger.
+
 ## Before a tranche's first start
 
-Each tranche (the smoke, the ladder probe, the calibration) starts only after these, in the ledger's order. The
-same steps repeat after any change to the kit's code, with `record-freeze --reason` once a start exists:
+Each tranche (the probe, the smoke, the calibration) starts only after these, in the ledger's order, on the second
+study's roots (`/home/ollie/seedset2-rt`, `~/seedset2-work`, `~/seedset2-pools`) and ledger; the first study is read
+only from its frozen runtime. The same steps repeat after any change to the kit's code, with `record-freeze --reason`
+once a start exists:
 
 1. **The freeze recorded again on the merged commit:** the runtime worktree, the anchors' stability run on that
    code, `judge-calibration.json`, the price table read again, `criterion.json` with its `spend` and `sha256`
@@ -68,7 +111,7 @@ Each candidate run records the 1-minute load average just before it is prepared 
 A `stop` in the spend ledger is final and a failed `smoke` row stays: no command lifts either, and the caps count
 the calls already made. A tranche the owner approves again (ruling R14) starts from a new freeze with a fresh
 ledger: the old ledger moves beside it under a dated name, read-only, with its SHA-256 in the plan's ledger, and
-the old work root (`~/seedset-work`) and pools root (`~/seedset-pools`) move aside the same way. The plan's
+the old work and pools roots (the second study's `~/seedset2-work` and `~/seedset2-pools`) move aside the same way. The plan's
 ledger, not the guard, then carries the earlier spend.
 
 ## Scan hits need a verdict before the pool
@@ -83,7 +126,8 @@ python experiments/compare/prepare.py scan --run <records>/<arm>/run-<n> --verdi
 python experiments/compare/prepare.py scan --pool <pools>/<task>/<kind> --judge <model> --verdict cleared --reason "<why>"
 ```
 
-A cleared hit passes the smoke's scan check (ruling R15); a contaminated run is left out of its pool. What the
+A cleared hit passes the smoke's scan check (ruling R15); a contaminated run is left out of its pool (and is
+invalid in the second study's probe). The second study's reference-patch flag is not a hit and takes no verdict. What the
 scan counts, and what it deliberately does not, is in the harness's [README](../compare/README.md) ("Scan, then
 adjudicate"). An operator script must stop at the first non-zero exit and must not go on to the next step.
 
@@ -113,7 +157,7 @@ decoded and not verified. It refuses an API key, a login that is not ChatGPT's, 
 and one that does not outlive the unit by the same bound. `study.py login-expiry --provider codex` prints that
 expiry. A unit takes the guard of its arm's CLI (`spend.CLI`: `gpt-6-luna` runs on Codex, the two Claude models on
 Claude), and its copy of the Codex login carries an empty refresh token (`sandbox.codex_login`). `spend.CAPS`
-refuses Luna in the smoke, the calibration and the redraw; only the Luna smoke (below) holds Luna calls.
+gives Luna no call in any of the second study's tranches; only the first study's Luna smoke (below), which never ran, had Luna calls.
 
 The long-horizon kit's route,
 where one host process holds the token and no copy enters a unit
@@ -121,9 +165,10 @@ where one host process holds the token and no copy enters a unit
 
 ## The Luna smoke
 
-The tranche `luna_smoke` (ruling L-R8 of the [Luna plan](../../docs/plans/2026-11-23-gpt-6-luna-third-tier-plan.md))
+**A tranche of the first study's kit that never ran:** the kit on `main` refuses it, since it is not among the
+second study's tranches, and it needs a decision of its own; the section below describes it as built then. The tranche `luna_smoke` (ruling L-R8 of the [Luna plan](../../docs/plans/2026-11-23-gpt-6-luna-third-tier-plan.md))
 runs on the smoke task: `direct_luna` and `retry_until_check_luna` once each, then one pool of those two runs and
-both anchors, scored by one `claude-haiku-5-5` judge call. Its caps are in `spend.CAPS` (4 Luna candidate calls, 1
+both anchors, scored by one `claude-haiku-5-5` judge call. Its caps were in the first study's `spend.CAPS` (4 Luna candidate calls, 1
 Haiku judge call). Its priced ceiling (`ceiling_usd.luna_smoke`) and Luna's per-call worst case and largest call
 (`per_call_usd` and `largest_call_usd` for `gpt-6-luna`) are criterion terms set at the freeze, with the Codex pin
 in `spend.cli`. A criterion without the ceiling still freezes for the three other tranches, and a Luna smoke start
