@@ -76,8 +76,9 @@ fix of these three rows, and row let-proc-alias-capture-rebound (a local with an
 source is bound again before the call) by its revision, and row let-proc-provider-parameter-capture-forwarded (the
 provider forwarded through one more procedure) by the re-check of that revision. Their fix (2026-12-01) added the
 rows let-proc-alias-capture-rebound-* and let-proc-provider-parameter-capture-* (neighbours, fixed with them but for
-the open let-proc-alias-capture-rebound-pure-parameter and the undecided let-proc-provider-parameter-capture-unreached)
-and found row let-proc-effect-capture-passed.
+the open let-proc-alias-capture-rebound-pure-parameter) and found row let-proc-effect-capture-passed; its review
+added the let-proc-provider-parameter-capture-chain-* and -passed-forwarded rows and the open rows
+let-proc-provider-parameter-capture-second-capture, -map-body, -map-body-forwarded, -extern-let and -extern-rebound.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -199,7 +200,11 @@ KNOWN: dict[str, tuple] = {
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
     "let-proc-effect-capture-passed": value(3, "e", "e", "w"),
-    "let-proc-provider-parameter-capture-unreached": refused("prompt_value_escape"),
+    "let-proc-provider-parameter-capture-second-capture": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-map-body": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "let-proc-provider-parameter-capture-map-body-forwarded": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "let-proc-provider-parameter-capture-extern-let": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-extern-rebound": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -352,7 +357,15 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-provider-parameter-capture-forwarded-let": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-provider-parameter-capture-forwarded-twice": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-provider-parameter-capture-take": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
-    "let-proc-provider-parameter-capture-unreached": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-unreached": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-chain-let": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-chain-nested": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-second-capture": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-map-body": ("crash", "ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "let-proc-provider-parameter-capture-map-body-forwarded": ("crash", "ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "let-proc-provider-parameter-capture-extern-let": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-extern-rebound": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "e", "w"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
@@ -552,7 +565,15 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-provider-parameter-capture-forwarded-let": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture-forwarded-twice": ("refused", "prompt_value_escape"),
     "let-proc-provider-parameter-capture-take": ("refused", "prompt_value_escape"),
-    "let-proc-provider-parameter-capture-unreached": None,
+    "let-proc-provider-parameter-capture-unreached": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-chain-let": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-chain-nested": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-second-capture": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-map-body": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-map-body-forwarded": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-extern-let": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-extern-rebound": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "prompt_value_escape"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "w"),
     "E8": ("value", 3),
     "E9": ("value", 1),
@@ -1353,6 +1374,23 @@ PROVIDER_FORWARDED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defproc f3 ((w Provider) (m String)) -> Result (f2 w m))
   (defworkflow run ((message String)) -> Result (f3 providers.review message)))'''
 
+ROLE_LOCAL_MAP = '(let* ((xs (list/map-effect ((t (list "a"))) :max 1 (g t)))) (record Result :ok true))'
+
+
+def role_local(f2_body: str, who: str, *, call: str = '(g "x")', forwarded: bool = False) -> str:
+    """`f2`'s body, LOCAL standing for its local `g` (which calls `role` with `who` and `f2`'s `m`), with `run`
+    calling `f2` with an extern, or forwarded, through `f3` passing its own `Provider` parameter on."""
+    local = f"(let-proc ((g ((t String)) -> Result (role {who} m 60 (work :task t)))) {call})"
+    f3 = "  (defproc f3 ((w Provider) (m String)) -> Result (f2 w m))\n" if forwarded else ""
+    return f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {{task}}.")
+  (defproc role :forall (T) ((who Provider) (model String) (timeout Int) (prompt Prompt[T])) -> T
+    (provider-result who :model model :timeout-sec timeout :prompt prompt))
+  (defproc f2 ((w Provider) (m String)) -> Result {replace_exact(f2_body, "LOCAL", local)})
+{f3}  (defworkflow run ((message String)) -> Result ({"f3" if forwarded else "f2"} providers.review message)))'''
+
+
 PROVIDER_ROWS: dict[str, ProviderRow] = {
     # A computed `String` bound to a provider's `:effort` through `bind-proc` (bound-value review): no refusal.
     "D27": ProviderRow(refused("provider_result_policy_operand_not_inline_lowerable"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -1444,8 +1482,8 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # where the procedure holding the local is expanded into its caller
     # (`functions._refuse_provider_captured_by_an_expanded_local`): the local capturing a `let*` name bound to the
     # parameter; forwarded through two procedures; a local passing it to a procedure that is not generic. The last
-    # row is the procedure of the row above called by no one: `main` crashes, it is refused now; whether an uncalled
-    # procedure should build instead, as one that is not expanded does, is left to a decision (no wanted outcome).
+    # row is the procedure of the row above called by no one: `main` crashes, it is refused (the wanted outcome, by
+    # the coordinator's ruling of 2026-12-01: section 7.8 is a rule about the program's text).
     "let-proc-provider-parameter-capture-forwarded-let": ProviderRow(refused("prompt_value_escape"), replace_exact(
         replace_exact(PROVIDER_FORWARDED, "(let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who w",
                       "(let* ((p w)) (let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who p"),
@@ -1460,8 +1498,33 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
   (defproc f2 ((w Provider) (n Int)) -> Int (let-proc ((g ((k Int)) -> Int (take w k))) (g n)))
   (defproc f3 ((w Provider) (n Int)) -> Int (f2 w n))
   (defworkflow run ((message String)) -> Int (f3 providers.review 1)))'''),
-    "let-proc-provider-parameter-capture-unreached": ProviderRow(None, replace_exact(
+    "let-proc-provider-parameter-capture-unreached": ProviderRow(refused("prompt_value_escape"), replace_exact(
         PROVIDER_FORWARDED, "(f3 providers.review message)", "(record Result :ok true)")),
+    # Found by the review of that fix (2026-12-01), each the same on `main`. Refused with it: the parameter reaches
+    # the local's capture through two `let*` names, in one `let*` or two. Open: a local that captures the parameter
+    # and the `String` parameter beside it, called with an extern (not forwarded); the local called in a
+    # `list/map-effect` body, forwarded or not; a local in a called procedure capturing a `let*` name bound to an
+    # extern, or `w` bound again to one. Wanted, by section 7.8: the refusal of a provider a local receives.
+    "let-proc-provider-parameter-capture-chain-let": ProviderRow(refused("prompt_value_escape"),
+        role_local("(let* ((p w) (q p)) LOCAL)", "q", forwarded=True)),
+    "let-proc-provider-parameter-capture-chain-nested": ProviderRow(refused("prompt_value_escape"),
+        role_local("(let* ((p w)) (let* ((q p)) LOCAL))", "q", forwarded=True)),
+    "let-proc-provider-parameter-capture-second-capture": ProviderRow(refused("prompt_value_escape"),
+        role_local("LOCAL", "w")),
+    "let-proc-provider-parameter-capture-map-body": ProviderRow(refused("prompt_value_escape"),
+        role_local("LOCAL", "w", call=ROLE_LOCAL_MAP)),
+    "let-proc-provider-parameter-capture-map-body-forwarded": ProviderRow(refused("prompt_value_escape"),
+        role_local("LOCAL", "w", call=ROLE_LOCAL_MAP, forwarded=True)),
+    "let-proc-provider-parameter-capture-extern-let": ProviderRow(refused("prompt_value_escape"),
+        role_local("(let* ((p providers.review)) LOCAL)", "p")),
+    "let-proc-provider-parameter-capture-extern-rebound": ProviderRow(refused("prompt_value_escape"),
+        role_local("(let* ((w providers.review)) LOCAL)", "w")),
+    # Found by the same review: the local passed with `proc-ref` to a procedure, `f2` reached through `f3`. `main`
+    # refused it with `proc_ref_binding_parameter_unsupported`; the expansion's refusal of the captured provider now
+    # speaks first. `f2` called with an extern keeps `main`'s code.
+    "let-proc-provider-parameter-capture-passed-forwarded": ProviderRow(refused("prompt_value_escape"), replace_exact(
+        role_local("LOCAL", "w", call="(apply (proc-ref g))", forwarded=True), "  (defproc f2",
+        '  (defproc apply ((f ProcRef[String -> Result])) -> Result (f "x"))\n  (defproc f2')),
 }
 
 # E27 (tenth batch): `resume` of a run whose committed step has other inputs prints two commands "to run this
