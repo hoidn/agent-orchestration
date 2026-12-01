@@ -78,8 +78,9 @@ COVERAGE_CASES = {
     "field-after-a-dot": ((GD_ENTRY, 12, 23), (GD_ENTRY, 7, 18)),
     "field-after-a-dot-in-other-module": ((GD_TYPES, 13, 9), (GD_TYPES, 6, 18)),
     "record-keyword": ((GD_ENTRY, 45, 17), (GD_TYPES, 6, 18)),
-    # a `record` written as a field value of another constructor has no typechecker row: not covered
-    "record-keyword-in-a-field-value": ((GD_ENTRY, 23, 45), None),
+    # a `record` written as a field value of another constructor has no typechecker row: its type is resolved
+    # from the name written
+    "record-keyword-in-a-field-value": ((GD_ENTRY, 23, 45), (GD_TYPES, 6, 18)),
     "field-after-a-dot-in-a-field-value": ((GD_ENTRY, 23, 56), (GD_TYPES, 6, 18)),
     "field-declaration": ((GD_ENTRY, 7, 19), None),
     # a part after a dot of a `match` binder goes to its variant's field, of a `loop/recur` `:state` to the
@@ -135,6 +136,10 @@ COVERAGE_CASES = {
     "authored-type-of-a-loop-state-field": ((GD_FIELDS, 44, 49), (GD_FIELDS, 34, 2)),
     "builtin-type-of-a-loop-state-field": ((GD_FIELDS, 44, 93), None),
     "loop-state-field-of-an-authored-type-after-a-dot": ((GD_FIELDS, 44, 118), (GD_FIELDS, 44, 42)),
+    # a `record` or `variant` written as `:on-exhausted`: its type resolved from the name written
+    "on-exhausted-variant-name": ((GD_FIELDS, 49, 85), (GD_FIELDS, 7, 41)),
+    "on-exhausted-variant-keyword": ((GD_FIELDS, 49, 93), (GD_FIELDS, 7, 50)),
+    "on-exhausted-record-keyword": ((GD_FIELDS, 53, 81), (GD_FIELDS, 34, 18)),
     # a variant known only from a `:where` constraint has no `defunion`: its field answers nothing
     "field-of-a-constraint-variant": ((GD_GENERIC, 16, 22), None),
     "root-of-a-constraint-variant-field": ((GD_GENERIC, 16, 20), (GD_GENERIC, 16, 17)),

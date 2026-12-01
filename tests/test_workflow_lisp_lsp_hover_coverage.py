@@ -1,7 +1,7 @@
 """Hover where none showed before, through a real stdio server (plan 2026-11-30, fifth round).
 
 Positions are 0-based LSP (line, UTF-16 character). An expected answer is the hover range and the first line of
-the Markdown (its heading, before any ` — `), or `None` for a `null` answer; the registry prose below the heading is not asserted.
+the Markdown's heading (its first `**kind**` line, before any ` — `), or `None` for a `null` answer; the registry prose below the heading is not asserted.
 """
 
 from __future__ import annotations
@@ -41,9 +41,21 @@ SEED_TYPE_CASES = {
 }
 
 
+# a `record` or `variant` written as `:on-exhausted` has no typechecker row: its type is resolved from the name
+ON_EXHAUSTED_CASES = {
+    "variant-name": ((GD_FIELDS, 49, 85), ((49, 84, 49, 91), "**member** `Verdict.NOT_MET` · `lsp_gd/fields.orc:8`")),
+    "variant-keyword": (
+        (GD_FIELDS, 49, 93), ((49, 92, 49, 100), "**field** `Verdict.NOT_MET.reasons` · `lsp_gd/fields.orc:8`")),
+    "record-keyword": ((GD_FIELDS, 53, 81), ((53, 80, 53, 85), "**field** `Pair.left` · `lsp_gd/fields.orc:35`")),
+}
+
+
 def _heading(result: dict[str, object] | None) -> tuple[tuple[int, int, int, int], str] | None:
     answer = _answer(result)
-    return None if answer is None else (answer[0], answer[1].split("\n", 1)[0].split(" — ", 1)[0])
+    if answer is None:
+        return None
+    lines = answer[1].split("\n")
+    return answer[0], next((line for line in lines if line.startswith("**")), lines[0]).split(" — ", 1)[0]
 
 
 @pytest.fixture(scope="module")
@@ -70,4 +82,10 @@ def test_hover_on_a_symbol_written_as_a_keyword_value(coverage_server: _HoverWor
 @pytest.mark.parametrize("case", SEED_TYPE_CASES)
 def test_hover_on_a_type_written_in_a_loop_state_seed(coverage_server: _HoverWorkspace, case: str) -> None:
     cursor, expected = SEED_TYPE_CASES[case]
+    assert _heading(coverage_server.hover(*cursor)) == expected
+
+
+@pytest.mark.parametrize("case", ON_EXHAUSTED_CASES)
+def test_hover_on_a_constructor_written_as_on_exhausted(coverage_server: _HoverWorkspace, case: str) -> None:
+    cursor, expected = ON_EXHAUSTED_CASES[case]
     assert _heading(coverage_server.hover(*cursor)) == expected

@@ -1851,6 +1851,7 @@ def _coverage_links(
     candidates.extend(_field_links(compile_result, syntax, keywords))
     candidates.extend(_keyword_links(compile_result, syntax, keywords))
     candidates.extend(_member_links(compile_result, syntax))
+    candidates.extend(_constructor_links_without_rows(compile_result, syntax, keywords))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
         targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
@@ -1890,6 +1891,59 @@ def _field_links(
                 elif type(node) is UnionVariantExpr:
                     yield from _keyword_field_links(node.fields, _variant_owner(type_ref, node.variant_name),
                                                     keywords, syntax)
+
+
+_CONSTRUCTORS = (RecordExpr, UnionVariantExpr)
+
+
+def _constructor_links_without_rows(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
+) -> Iterator[DefinitionLink]:
+    """The variant name and field keywords of a `record` or `variant` the typechecker kept no row for (one
+    written as `:on-exhausted`, or as another constructor's field value), as for a row-typed one.
+
+    The type is resolved from the name written, by the module's own type environment with the owner's type
+    parameters in scope; a name the environment does not resolve is skipped.
+    """
+
+    seeds = _loop_state_seeds(compile_result)
+    for module_name, compiled in compile_result.compiled_results_by_name.items():
+        environment = linked_module_type_environment(compile_result, module_name)
+        for owner in _authored_owners(compiled):
+            rowed = {node.span for node, _, _ in owner.typed_body.expression_types if type(node) in _CONSTRUCTORS}
+            params = frozenset(param.name for param in getattr(owner.definition, "type_params", ()))
+            for node in walk_expr(owner.typed_body.expr):
+                if type(node) in _CONSTRUCTORS and node.span not in rowed and not node.expansion_stack:
+                    type_ref = _resolved_type_name(environment, node.type_name, node.span, params)
+                    yield from _constructor_links(node, type_ref, syntax, keywords, seeds)
+
+
+def _resolved_type_name(environment: object, type_name: str, span: SourceSpan, params: frozenset[str]) -> object:
+    """The type a module's environment resolves a written name to, or None where it refuses it."""
+
+    try:
+        return environment.resolve_type(type_name, span=span, form_path=(), local_type_params=params,
+                                        prompt_parameter=True)
+    except LispFrontendCompileError:
+        return None
+
+
+def _constructor_links(
+    node: RecordExpr | UnionVariantExpr,
+    type_ref: object,
+    syntax: Mapping[SourceSpan, object],
+    keywords: Mapping[SourceSpan, SyntaxKeyword],
+    seeds: Mapping[SourceSpan, tuple[LoopStateField, ...]],
+) -> Iterator[DefinitionLink]:
+    """A constructor's field keywords to their declarations and, for a `variant`, its variant name."""
+
+    if type(node) is RecordExpr:
+        yield from _keyword_field_links(node.fields, _field_owner(type_ref, syntax, seeds), keywords, syntax)
+        return
+    yield from _keyword_field_links(node.fields, _variant_owner(type_ref, node.variant_name), keywords, syntax)
+    yield from _variant_link(_identifier_at(syntax.get(node.span), 2, node.variant_name), type_ref, syntax)
 
 
 # The canonical prefix of a type's fields and each field's declaration span by name.

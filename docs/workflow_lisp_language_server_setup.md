@@ -330,13 +330,13 @@ arguments or a macro's expansion, a name at its own binding or definition, the
 command name in a `(uses-command …)` effect declaration (the compiler keeps no
 span for it), and anything the compiler generated. A part after a dot answers `null` too when the
 compiler typed the part before it as no record or variant with authored
-fields; its root still goes to the binder. A keyword of a `record` written as
-another constructor's field value (`:text` in `(variant U DONE :note (record
-Note :text …))`) answers `null`: the compiler types that record without
-keeping a type for it. So do the keywords of a `record` or `variant` written
-as `:on-exhausted` (`:reason` in `:on-exhausted (variant Outcome BLOCKED
-:reason "…")`), for the same reason; a dotted name inside it (`state.notes`)
-still goes to its field.
+fields; its root still goes to the binder. A `record` or `variant` the
+compiler keeps no type for (written as another constructor's field value, as
+`:text` in `(variant U DONE :note (record Note :text …))`, or as
+`:on-exhausted`, as `(variant Outcome BLOCKED :reason "…")`) is typed from
+the name written, by the module's own type resolution: its variant name and
+keywords go where they go in any other `record` or `variant`, and a name the
+module does not resolve answers `null`.
 
 The procedure, workflow, `proc-ref` and in-place prompt rows are exact: a
 failed or conflicting original-syntax/compiler-catalog join fails the whole

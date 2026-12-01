@@ -44,4 +44,13 @@
   (defproc pair-loop ((limit Int)) -> String
     (loop/recur :max 2 :state (loop-state (pair Pair (record Pair :left "a" :right "b")) (n Int 0)) :on-exhausted s.pair.left
       (fn (s) (if (> s.n limit) (done s.pair.right) (continue (loop-state :like s :n (+ s.n 1)))))))
+
+  ;; constructors written as `:on-exhausted`: the typechecker keeps no row for them
+  (defproc give-up ((limit Int) (why List[String])) -> Verdict
+    (loop/recur :max 2 :state (loop-state (n Int 0)) :on-exhausted (variant Verdict NOT_MET :reasons why)
+      (fn (s) (if (> s.n limit) (done (variant Verdict MET :notes "met")) (continue (loop-state :like s :n (+ s.n 1)))))))
+
+  (defproc pair-or ((limit Int)) -> Pair
+    (loop/recur :max 2 :state (loop-state (n Int 0)) :on-exhausted (record Pair :left "l" :right "r")
+      (fn (s) (if (> s.n limit) (done (record Pair :left "a" :right "b")) (continue (loop-state :like s :n (+ s.n 1)))))))
 )
