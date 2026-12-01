@@ -257,9 +257,9 @@ class _Screen:
 
     def exit_typed(self, look: _Look) -> bool | None:
         """Before the Enter of step 6: the input line (the last row exactly `> /exit`) with either no selected row
-        below it, or one selected row directly below it that is a completion row for `/exit` itself. The vendor's
-        `/exit` menu was not captured by the probes, so both are accepted. The screen must hold still across two
-        looks, so a menu still being drawn is not pressed."""
+        below it, or one selected row directly below it that is a completion row for `/exit` itself (the vendor
+        shows `> /exit  Exit the CLI`). The screen must hold still across two looks, so a menu still being drawn is
+        not pressed."""
         self.guard(look, "unexpected_screen", "the TUI ended while /exit was typed")
         below = _below_last(look.rows, EXIT_INPUT)
         settled, self.previous = look.rows == self.previous, look.rows
