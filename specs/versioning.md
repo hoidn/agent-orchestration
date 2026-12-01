@@ -1685,7 +1685,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   whose local calls a role with an operand bound from a name or an expression, compiles under a new
   digest, so `resume` of a run of it recorded before this change refuses with
   `resume_program_changed`, with or without `--accept-changes`: start a new run. Every other
-  program that compiled before keeps its closed program, digest and identities.
+  program that compiled before keeps its closed program, digest and identities. This leaves rule 3
+  of [Targets and identity](#targets-and-identity) unmet: the moved digest has no resume proof, and
+  of the broken-resume path only the refusal on resume is in place; the minor version increment,
+  the tag of the last release that resumes such runs and the compatibility-table row are not done.
+  The same holds for the correction of a loop state or `match` arm binder that hides a bound
+  argument, above. Both are owed at the next release, `0.4.0`, which creates the compatibility
+  table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
 
 ### Run-time corrections without a new target
 
