@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from orchestrator.workflow_lisp.form_registry import FORM_TEXT
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INVALID_SOURCE = (
@@ -589,6 +591,13 @@ local ok, failure = xpcall(function()
   vim.wait(30000, function() return vim.api.nvim_win_get_cursor(0)[1] ~= 31 end, 20)
   result.cursor = vim.api.nvim_win_get_cursor(0)
   result.line = vim.api.nvim_get_current_line()
+  -- `K` on the keyword `:max` of `list/map-effect`: the line the form registry's hover text gives it.
+  local map_line = vim.api.nvim_buf_get_lines(bufnr, 31, 32, true)[1]
+  vim.api.nvim_win_set_cursor(0, { 32, assert(map_line:find(":max", 1, true)) - 1 })
+  vim.cmd("normal K")
+  if not vim.wait(30000, function() return float() ~= nil end, 20) then error("timed out waiting for the hover") end
+  result.keyword_hover = table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(float()), 0, -1, true), "\n")
+  vim.api.nvim_win_close(float(), true)
 
   vim.lsp.stop_client(client_id)
   vim.wait(30000, function() return vim.lsp.get_client_by_id(client_id) == nil end, 20)
@@ -634,6 +643,7 @@ def test_neovim_hovers_and_goes_to_the_definition_of_a_prompt_given_to_a_role(tm
     assert (result["cursor"], result["line"].lstrip()[:22]) == ([20, 2], "(defprompt plan-steps ")
     assert result["hover"][0] == "**prompt** `ask_roles::plan-steps` · `ask_roles.orc:20`"
     assert "(defprompt plan-steps (:fills (task :text)) -> Plan" in result["hover"]
+    assert FORM_TEXT["list/map-effect"].keywords[":max"] in result["keyword_hover"]
 
 
 # Whole-language highlighting (plan 2026-11-30): the repository's syntax file and the server's name tokens.
