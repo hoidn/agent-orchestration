@@ -5,6 +5,8 @@ Modes (per plan step): success, interrupted, nonzero, nonzero-before-append, tim
 `<bin>/.<tool>.orphan`, completes the turn, writes `<bin>/.<tool>.done`, then waits for its parent to die so a test
 driver can kill the orchestrator mid-call), overlap, lose-locator, invalid-result, missing-result (completes the native
 turn and writes no result file). A call beyond the plan exits 97 with `shim plan exhausted: <tool> call #N` on stderr.
+Launched with input flags (open input, the default of `run`), a fake reads its prompt from the first stream-input line
+and never waits for the end of its input.
 """
 from __future__ import annotations
 
@@ -15,7 +17,11 @@ from pathlib import Path
 
 COMMON = r'''import fcntl, hashlib, json, os, sys, time, uuid
 from pathlib import Path
-prompt = sys.stdin.buffer.read().decode("utf-8")
+if "--input-format" in sys.argv:     # an open-input launch: the prompt is the first stream-input line
+    first = sys.stdin.buffer.readline()
+    prompt = json.loads(first)["message"]["content"] if first.strip() else ""
+else:
+    prompt = sys.stdin.buffer.read().decode("utf-8")
 tool = Path(sys.argv[0]).name
 argv = sys.argv[1:]
 log = Path("requests.jsonl")

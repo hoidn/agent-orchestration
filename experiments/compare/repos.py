@@ -6,6 +6,7 @@ has the same seeded commit. Patches are taken after `git add -A -N .` so new fil
 Standard library only; needs git on PATH.
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -188,13 +189,17 @@ def shim_prefix(cwd, runtime, env):
             + f' PATH={shlex.quote(str(Path(runtime) / "experiments/compare/shim"))}:"$PATH" ')
 
 
+@functools.lru_cache(maxsize=None)
 def closed_input_args(runtime):
     """`["--no-chat"]` when the frozen runtime's `run` takes it, else nothing. A runtime that takes the flag opens a
     plain Claude call's input unless told not to, and the recording shim reads its prompt to the end of its input;
-    an earlier runtime never opens it and refuses the flag as unknown. Asked of the runtime's own `--help`."""
-    helped = subprocess.run([sys.executable, "-P", "-m", "orchestrator", "run", "--help"], check=True, text=True,
-                            capture_output=True, env={**os.environ, "PYTHONPATH": str(runtime)}).stdout
-    return ["--no-chat"] if "--no-chat" in helped else []
+    an earlier runtime never opens it and refuses the flag as unknown. Asked of the runtime's own `--help`, once per
+    runtime path; a `--help` that fails raises with its standard error."""
+    helped = subprocess.run([sys.executable, "-P", "-m", "orchestrator", "run", "--help"], text=True,
+                            capture_output=True, env={**os.environ, "PYTHONPATH": str(runtime)})
+    if helped.returncode != 0:
+        raise RuntimeError(f"{runtime}: `orchestrator run --help` exited {helped.returncode}: {helped.stderr.strip()}")
+    return ["--no-chat"] if "--no-chat" in helped.stdout else []
 
 
 def shim_commands(cwd, runtime, env, run_args, state_dir=None, command_boundaries=None):

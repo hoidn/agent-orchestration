@@ -235,3 +235,52 @@ def test_a_call_stores_what_it_printed_with_or_without_quiet(tmp_path: Path, cle
                  if b"item0" in path.read_bytes()]
 
     assert stored == b"item0: line one\nitem0: line two\n"
+
+
+# The same process rules on the default, where the calls of `claude` and `agy` keep their input open.
+
+@pytest.mark.parametrize(("name", "signum"), [("item0", signal.SIGTERM), ("item2", signal.SIGINT),
+                                              ("serial", signal.SIGINT)], ids=["map-claude", "map-agy", "serial"])
+def test_a_signal_ends_an_open_input_call_and_a_default_resume_commits_attempt_two(tmp_path: Path, cleanup, name,
+                                                                                  signum) -> None:
+    kit = build_kit(tmp_path)
+    cleanup(kit)
+    kit.plan({name: "converse_block"})
+    process = start_cli(kit, *RUN)
+    kit.wait_started(name, process=process)
+    opened = (kit.attempt_dir(name) / "messages").is_dir()
+
+    process.send_signal(signum)
+    stderr = finish(process)
+    survivors = wait_no_call_processes(kit, timeout=5)
+    kit.plan({})
+    kit.forget_starts()
+    resumed = start_cli(kit, *resume_args(stderr))
+    resumed_stderr = finish(resumed, timeout=120)
+
+    assert (opened, process.returncode, "Traceback" in stderr, len(resume_lines(stderr)), survivors) == (
+        True, 128 + signum, False, 1, []), stderr
+    assert (resumed.returncode, "attempt 2" in resumed_stderr) == (0, True), resumed_stderr
+
+
+@pytest.mark.parametrize("name", ["item0", "serial"], ids=["map", "serial"])
+def test_a_default_run_killed_by_sigkill_resumes_attempt_two(tmp_path: Path, cleanup, name) -> None:
+    """A crash: nothing of the run's cleanup runs; once the calls it left are ended, a default `resume` reruns the
+    call with its input open again."""
+    kit = build_kit(tmp_path)
+    cleanup(kit)
+    kit.plan({name: "converse_block"})
+    process = start_cli(kit, *RUN)
+    kit.wait_started(name, process=process)
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    process.send_signal(signal.SIGKILL)
+    finish(process)
+    kill_call_processes(kit)
+    kit.plan({})
+    kit.forget_starts()
+
+    resumed = start_cli(kit, "resume", run_root.name)
+    resumed_stderr = finish(resumed, timeout=120)
+
+    assert (resumed.returncode, "attempt 2" in resumed_stderr, (kit.attempt_dir(name) / "messages").is_dir()) == (
+        0, True, True), resumed_stderr

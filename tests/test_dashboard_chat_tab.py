@@ -511,6 +511,22 @@ def test_message_a_live_open_input_row_shows_the_message_line_and_no_reason(chat
         "<your message>"])
 
 
+def test_message_a_live_claude_row_of_a_default_run_shows_the_message_line_and_no_reason(tmp_path):
+    kit = build_kit(tmp_path, ("claude",))
+    kit.plan({"item0": "converse_block", "serial": "converse"})
+    process = start_cli(kit, *RUN)
+    try:
+        kit.wait_started("item0", process=process)
+        (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+        facts = chat(_tab(kit.ws, run_root, _names(run_root)["item0"]))
+    finally:
+        for name in ("item0", "serial"):
+            kit.release(name)
+        process.communicate(timeout=120)
+        kill_call_processes(kit)
+    assert (facts["reasons"], facts["commands"][-1][3:5]) == ([], ["orchestrator", "message"])
+
+
 def test_message_the_same_row_after_its_input_closed_shows_input_closed_and_no_message_line(chat_live):
     kit, run_root, _process = chat_live
     identity = _names(run_root)["item0"]

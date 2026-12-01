@@ -5,6 +5,7 @@ line, over the stand-in kit with its `converse` stand-in as `claude` and `agy`. 
 from __future__ import annotations
 
 import json
+import signal
 import stat
 from pathlib import Path
 
@@ -250,6 +251,38 @@ def test_a_default_run_opens_a_two_turn_claude_task_launch_headless(tmp_path):
                 (attempt / "messages" / "closed").is_file(), (attempt / "interactive.json").exists(),
                 (attempt / "interactive-turn.json").exists(), _codes(stderr)) == (1, True, False, False, [])
     finally:
+        kill_call_processes(kit)
+
+
+def test_a_default_run_opens_the_task_launch_of_a_two_turn_agy_call(tmp_path):
+    kit = _two_turn_kit(tmp_path, "agy")
+    try:
+        _run(kit, *RUN)
+        contract = json.loads((kit.control / "argv-item0.json").read_text())
+        flag, printed = TWO_TURN_IDS["agy"]
+        assert (len((kit.control / "received-item0.jsonl").read_text().splitlines()),
+                (_messages(kit, "item0") / "closed").is_file(), contract[contract.index(flag) + 1],
+                "--input-format" in contract) == (1, True, printed, False)
+    finally:
+        kill_call_processes(kit)
+
+
+def test_a_default_two_turn_claude_run_interrupted_in_its_open_task_launch_resumes_attempt_two(tmp_path):
+    kit = _two_turn_kit(tmp_path, "claude")
+    kit.plan({"item0": "converse_block", "serial": "converse"})
+    try:
+        process = start_cli(kit, *RUN)
+        kit.wait_started("item0", process=process)
+        opened = _messages(kit, "item0").is_dir()
+        process.send_signal(signal.SIGINT)
+        _, stderr = process.communicate(timeout=60)
+        kit.plan({"item0": "converse", "serial": "converse"})
+        kit.forget_starts()
+        resumed = _run(kit, *resume_args(stderr))
+        assert (opened, process.returncode, "attempt 2" in resumed,
+                (_messages(kit, "item0") / "closed").is_file()) == (True, 130, True, True), stderr
+    finally:
+        kit.release("item0")
         kill_call_processes(kit)
 
 

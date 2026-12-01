@@ -12,11 +12,6 @@ from orchestrator.cli.commands.run import _state_root_symlink_error
 logger = logging.getLogger(__name__)
 
 
-def _chat_kwargs(flag) -> dict:
-    from orchestrator.cli.commands.evaluated import chat_flags
-    chat, interactive = chat_flags(flag)
-    return {"chat": chat, "interactive": interactive}
-
 def _evaluated_resume_route(run_root: Path, workspace: Path, *, force_restart: bool, run_ref_root: str | None, run_files=None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False) -> int | None:
     """Select immutable authority under the writer locks, before legacy state."""
     from orchestrator.workflow.evaluated.authority import PROFILE, SCHEMA_VERSION, RunAuthorityError, _read_header_json
@@ -103,7 +98,9 @@ def resume_workflow(
             run_fd = writer_locks.enter_context(run_writer_lock(run_root))
             run_files = WorkspaceFiles(run_root, root_fd=run_fd)
             writer_locks.callback(run_files.close)
-            evaluated_exit = _evaluated_resume_route(run_root, workspace_dir, force_restart=force_restart, run_ref_root=run_ref_root, run_files=run_files, stream_output=not kwargs.get("quiet", False), quiet=kwargs.get("quiet", False), state_dir=state_dir, terminal_lines=kwargs.get("terminal_lines", False), max_cost_usd=kwargs.get("max_cost_usd"), accept_changes=kwargs.get("accept_changes", False), **_chat_kwargs(kwargs.get("chat", False)))
+            from orchestrator.cli.commands.evaluated import chat_flags
+            chat, interactive = chat_flags(kwargs.get("chat", False))
+            evaluated_exit = _evaluated_resume_route(run_root, workspace_dir, force_restart=force_restart, run_ref_root=run_ref_root, run_files=run_files, stream_output=not kwargs.get("quiet", False), quiet=kwargs.get("quiet", False), state_dir=state_dir, terminal_lines=kwargs.get("terminal_lines", False), max_cost_usd=kwargs.get("max_cost_usd"), accept_changes=kwargs.get("accept_changes", False), chat=chat, interactive=interactive)
             if evaluated_exit is not None:
                 return evaluated_exit
             from orchestrator.workflow.evaluated.authority import RunAuthorityError
