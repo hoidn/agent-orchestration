@@ -1795,8 +1795,9 @@ stand-ins; its live check against the real CLI is pending (the
   attempt's `session_source.json`. A step refused after it pressed Enter on
   `/fork` (`fork_not_confirmed`, `exit_not_seen`, `no_fork_id`), interrupted, or
   crashed can leave a fork that no record names: find it with
-  `agy conversations list`. Remove forks with `agy conversations clean <id>…`. The newest fork becomes the source workspace's
-  most recent conversation, so `agy -c` there resumes it.
+  `agy conversations list`. Remove forks with `agy conversations clean <id>…`.
+  The newest fork becomes the source workspace's most recent conversation, so
+  `agy -c` there resumes it.
 - `:delivery :two-turn` works with an agy fork (every launch resumes the fork;
   under `run --chat` its task launch stays headless, its input closed); with a
   Claude or Codex fork it is refused before the step starts.
