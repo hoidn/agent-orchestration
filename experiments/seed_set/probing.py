@@ -432,18 +432,27 @@ def complete_pairs(rows):
     return [task for task, row in rows.items() if all(slot["valid"] for slot in row.values())]
 
 
+def passes(rows, tasks, arm):
+    """How many of `tasks`' runs by `arm` passed their hidden set."""
+    return sum(rows[task][arm]["passed"] for task in tasks)
+
+
+def without_passes(rows):
+    """The rows without any run's pass, for an incomplete probe."""
+    return {task: {arm: {k: v for k, v in slot.items() if k != "passed"} for arm, slot in row.items()}
+            for task, row in rows.items()}
+
+
 def arm_probe_result(rows):
     """The outcome over the complete pairs, in section 3's frozen order: incomplete (valid-run counts only, no pass
     counts), too hard for both arms (Sonnet passes at most `FLOOR` of its valid runs), pass (`S - H >= MARGIN`), miss."""
     pairs = complete_pairs(rows)
     valid = {arm: sum(row[arm]["valid"] for row in rows.values()) for arm in PLANNED[ARM_PROBE]}
     if len(pairs) < MIN_PAIRS:
-        shown = {task: {arm: {k: v for k, v in slot.items() if k != "passed"} for arm, slot in row.items()}
-                 for task, row in rows.items()}
-        return {"verdict": "incomplete", "pairs": len(pairs), "valid_runs": valid, "tasks": shown}
-    sonnet, haiku = (sum(rows[task][arm]["passed"] for task in pairs) for arm in ("direct_sonnet", "direct"))
-    floor = sum(row["direct_sonnet"]["passed"] for row in rows.values() if row["direct_sonnet"]["valid"]) <= FLOOR
-    verdict = "too_hard" if floor else "pass" if sonnet - haiku >= MARGIN else "miss"
+        return {"verdict": "incomplete", "pairs": len(pairs), "valid_runs": valid, "tasks": without_passes(rows)}
+    sonnet, haiku = (passes(rows, pairs, arm) for arm in ("direct_sonnet", "direct"))
+    floor = passes(rows, [task for task, row in rows.items() if row["direct_sonnet"]["valid"]], "direct_sonnet")
+    verdict = "too_hard" if floor <= FLOOR else "pass" if sonnet - haiku >= MARGIN else "miss"
     return {"verdict": verdict, "pairs": len(pairs), "valid_runs": valid, "sonnet_passes": sonnet,
             "haiku_passes": haiku, "tasks": rows}
 
