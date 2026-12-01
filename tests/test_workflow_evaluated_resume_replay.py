@@ -524,3 +524,22 @@ def test_recorded_235_run_is_read_by_the_monitor_and_the_dashboard_without_a_res
     text = page.body.decode()
     assert f"report --run-id {run_id}" in text and "run_target_retired" in text and " resume " not in text
     assert tree(root) == before
+
+
+_RECORDED_030 = Path(__file__).parent / "fixtures" / "bound_argument_v0_3_0"
+
+
+@pytest.mark.parametrize("flags", [(), ("--accept-changes",)])
+def test_run_recorded_by_v030_whose_digest_a_correction_moved_is_refused_by_the_digest_check(tmp_path, flags):
+    """Rule 3 of `specs/versioning.md`, "Targets and identity": a run of row bound-argument-loop-state recorded by
+    the build `v0.3.0` names, never regenerated, is refused by `resume` with `resume_program_changed` here, with no
+    plan token given, and no recorded byte changes (the locks it takes aside)."""
+    root = tmp_path / "workspace"
+    shutil.copytree(_RECORDED_030, root, ignore=shutil.ignore_patterns("README.md", "runs"))
+    shutil.copytree(_RECORDED_030 / "runs", root / ".orchestrate" / "runs")
+    (run_id,) = [path.name for path in (root / ".orchestrate" / "runs").iterdir()]
+    (root / "ok").write_text("", encoding="utf-8")  # the recorded gate would now pass
+    before = _snapshot(root / ".orchestrate")
+    refused = _env_cli(root, ["resume", run_id, *flags], _env(root, provider=True))
+    assert (refused.returncode, "[resume_program_changed]" in refused.stderr) == (2, True), refused.stderr
+    assert _snapshot(root / ".orchestrate") == before
