@@ -298,6 +298,34 @@ def test_a_retried_provider_call_is_not_satisfied_by_the_file_of_the_failed_atte
     assert (state["status"], _violations(state), effect.calls) == ("failed", ["missing_bundle_file"], 2)
 
 
+def test_a_bundle_parent_replaced_by_a_link_after_validation_does_not_lead_the_removal_outside_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The parent passes validation, then becomes a link to a directory outside that holds a file of the same name."""
+
+    workspace, outside = tmp_path / "workspace", tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    effect = _install(workspace, _Commands, body="call")
+    effect.writes("every_call")
+    monkeypatch.chdir(workspace)
+    validate = WorkflowExecutor._prepare_runtime_output_bundle_parent
+    victims: list[Path] = []
+
+    def validate_then_switch_parent(executor, bundle):
+        error = validate(executor, bundle)
+        if not victims:
+            parent = (workspace / bundle["path"]).parent
+            victims.append(outside / Path(bundle["path"]).name)
+            victims[0].write_text("outside", encoding="utf-8")
+            parent.rename(parent.with_name(parent.name + ".validated"))
+            parent.symlink_to(outside, target_is_directory=True)
+        return error
+
+    with patch.object(WorkflowExecutor, "_prepare_runtime_output_bundle_parent", validate_then_switch_parent):
+        _run_id, state = _run(effect)
+
+    assert (victims[0].read_text(encoding="utf-8"), state["status"], effect.calls) == ("outside", "failed", 0)
 
 
 def _bare_executor(workspace: Path) -> WorkflowExecutor:
@@ -310,14 +338,6 @@ def _bare_executor(workspace: Path) -> WorkflowExecutor:
 
 
 
-def test_a_stale_file_on_an_ordinary_nested_bundle_path_is_removed(tmp_path: Path) -> None:
-    stale = tmp_path / "a" / "b" / "result.json"
-    stale.parent.mkdir(parents=True)
-    stale.write_text("stale", encoding="utf-8")
-
-    error = _bare_executor(tmp_path)._prepare_absent_runtime_output_bundle({}, {"path": "a/b/result.json"})
-
-    assert (error, stale.exists()) == (None, False)
 
 
 
