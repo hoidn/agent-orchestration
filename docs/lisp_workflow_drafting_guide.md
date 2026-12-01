@@ -257,7 +257,10 @@ What stays outside the file, and limits to know:
 - The provider binding. `providers.json` beside the source maps each
   `providers.<name>` to a provider template
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
-  without a flag ([CLI](../specs/cli.md)).
+  without a flag ([CLI](../specs/cli.md)). A call bound to
+  `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
+  two-turn call) can be messaged while it runs when the run is started with
+  `--chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
   source: write a paragraph break as `\n`.
 - A prompt fill is a name or a field (`round`, `r.dir`), not an expression.
@@ -1737,6 +1740,11 @@ starts; a missing, malformed or unsupported one refuses before `started`, and
 `resume` continues once it is fixed. A committed fork is reused even after the
 session moved on; to fork its newer state, start a new run or `invalidate` the
 step.
+
+This works on a provider call only. An agent cannot start from a session yet:
+`(agent ... :fork-session ...)` is designed and not built
+([design](design/agent_session_fork.md)), and `:fork-session` on an agent turn is
+refused.
 
 A role made by `bind-proc` over `std/ask`'s `ask` cannot fork: `ask` has no
 session parameter. Write your own wrapper, `ask` plus a `session` parameter;

@@ -11,8 +11,9 @@ and continue it, see the lifecycle guide's
 
 ## Watch A Running Run
 
-Every surface below is a read-only view; the run's memo is the only authority
-([CLI readers](../specs/cli.md#evaluated-readers)).
+Every view below is read-only; the run's memo is the only authority
+([CLI readers](../specs/cli.md#evaluated-readers)). Two items act on a call:
+`orchestrator message` and the browser terminal.
 
 - **The console.** `run` and `resume` stream each provider call's output to
   the terminal by default (`--quiet` turns it off; `--stream-output` is
@@ -276,13 +277,14 @@ No pane is monitor, result, checkpoint, or resume authority.
 Pane bytes and transcripts do not replace provider transport or validated
 output bundles, and live tmux targets do not enter persisted workflow state.
 Use `orchestrator report` and the run's derived `state.json` view for workflow
-state. Do not use raw tmux `send-keys` to steer provider panes.
+state. Do not use raw tmux `send-keys` to steer provider panes; message a
+call started under `--chat` with `orchestrator message`
+([above](#watch-a-running-run)).
 
 Claude, Codex and `agy` session panes show assistant text plus short
-tool-activity notices when tools start and finish or report an error, the
-same lines as the console and the call's `activity.txt`
-([above](#watch-a-running-run)). A notice names the tool, a one-line summary
-of what it works on and its status; full command bodies, results and
+tool-activity notices, the same lines as the console and the call's
+`activity.txt` ([above](#watch-a-running-run)): `→ <tool> <summary>` when a
+tool starts, nothing when it succeeds, `✗ <tool> failed` when it fails; full command bodies, results and
 thinking/reasoning content are not displayed. Tool-only work can therefore be
 visible without an assistant narration. Other event types can still be
 silent, so a quiet pane alone does not establish a stalled run. These notices
