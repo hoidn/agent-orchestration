@@ -8,7 +8,8 @@ session](provider_call_fork_session.md), is built. It amends one decision of
 [Agent Sessions](workflow_lisp_agent_sessions.md) ("There is no mailbox, fleet, cross-run import,
 ...") and is that amendment, to be reviewed as such (slice 1, D6).
 
-**Status.** `Designed` on 2026-11-30, not reviewed, nothing built. Implemented by the
+**Status.** `Designed` on 2026-11-30; revised the same day after an independent review ("accept
+after fixes", every finding accepted by the coordinator); nothing built. Implemented by the
 [plan](../plans/2026-11-30-agent-session-fork-plan.md), which also holds the live probe for the
 coordinator to approve. Not copy-safe guidance.
 
@@ -72,8 +73,9 @@ today).
   resumes the fork. `:fork-session` on an agent turn stays refused `agent_turn_option_unsupported`
   (slice 1), so the source is named once, where the conversation is made.
 - **`:continue-session` on `agent`** is refused at compile time with the existing
-  `agent_keyword_invalid`: append to Claude or Codex was not chosen by the owner, and `agy` has no
-  agent turns (D2).
+  `agent_keyword_invalid`, whose message for this keyword says that agents fork only and offers
+  `:fork-session`: append to Claude or Codex was not chosen by the owner, and `agy` has no agent
+  turns (D2).
 - **Reads beside slice 1.** `(provider-result p :fork-session s ...)` is one forked call;
   `(agent p :fork-session s)` is a conversation forked once and continued. Same keyword, same value,
   same preflight codes.
@@ -99,8 +101,11 @@ Values](workflow_lisp_provider_context_values.md)) and gets no help from this on
 
 The first turn carries `ProviderSessionRequest(FRESH)` plus `fork_session`: a FRESH request selects
 `fresh_command` and makes no session-identity check, which a fork would fail by design (its stdout names
-a new id). `registry.fork_store` gains the command to judge, so an agent's preflight judges the
-`fresh_command` it will fork with, not the template's plain `command`.
+a new id). `prepare_invocation` refuses `fork_session` beside a RESUME request
+(`provider_session_fork_unsupported`), so no later turn can fork by mistake. `registry.fork_store`
+gains the command to judge, so an agent's preflight judges the `fresh_command` it will fork with, not
+the template's plain `command`; the launch-time check that writes `session_source.json` passes the
+same command (`launch_provider` knows the launch carries a FRESH request).
 
 Rejected: a `ProviderSessionMode.FORK` (FRESH already selects the right command and skips the identity
 check; a new mode would touch every transport switch for one argv change); appending agent turns to
@@ -124,25 +129,54 @@ append (never-repeat per turn, D3 of slice 1, across every turn of the agent).
   turn. It becomes the receipt's and the proof's `locator`; the source id stays only in the descriptor
   and in the first turn's `session_source.json`. The author names the source, never the agent's
   locator, which stays runtime-owned (Agent Sessions, "Native locator").
-- **The source must not be the locator.** If the first turn's stdout names the source id (the CLI
-  ignored `--fork-session` and appended to the owner's session), the turn fails
-  `agent_fork_appended_source`, kept pending like `agent_turn_unresolved`. `resume` refuses it again
-  and never bootstraps, because a second launch could append again. The operator's recovery lines
-  say that the source session received the run's prompt and that a new run is the way on. This is
-  the one new code.
+- **Never the source.** No adapter call that takes a locator is ever made with the source id. The
+  check (`locator == descriptor.policy["fork_session"]`) runs before each such call:
+  - `perform_turn` → `_head_or_refuse`, before `locate`/`head` on the predecessor proof's locator
+    (later turns);
+  - `perform_turn` → `_verify_completion`, before `locate`/`completed_turn` on the session id the
+    first turn's stdout names;
+  - `_unresolved_or_failed` → `_head_unchanged` and recovery's `_native_facts`, before
+    `locate`/`head`/`completed_turn` on the receipt's locator.
+
+  A hit fails the turn `agent_fork_appended_source` (the CLI ignored `--fork-session` and appended to
+  the owner's session), kept pending like `agent_turn_unresolved`; `resume` refuses it again and never
+  bootstraps, because a second launch could append again. The memo reducer also refuses a committed
+  proof whose `locator` equals the allocation descriptor's `fork_session` (journal-only,
+  `memo_inconsistent`), so no later turn can inherit the source as its locator. The operator's
+  recovery lines say that the source session may have received the run's prompt and that a new run
+  is the way on. This is the one new code.
+- **A first turn without a locator** (stdout lost before it named a session) is a bootstrap
+  candidate today. For a forked agent, bootstrap first reads `session_source.json`, which
+  `launch_provider` writes into the attempt directory at launch, after the intent receipt and before
+  the CLI starts: `cli`, `session_id`, `home`, the source file's `size` and `sha256` at that moment,
+  never its path. It then locates the source and scans the bytes past the recorded `size` for the
+  attempt's marker, bytewise and undecoded as the copied history is (D7). A hit is
+  `agent_fork_appended_source`, with no bootstrap. A receipt past `intent` whose
+  `session_source.json` is missing or unreadable is `memo_inconsistent` (missing required evidence,
+  never permission to retry). A source that is gone, unreadable or shorter than the recorded size
+  cannot be scanned: the turn stays `agent_turn_unresolved`, with no bootstrap.
 - **Predecessor.** The first turn has none (`proof.predecessor` null, receipt `position_before`
   null). Before launch the source is not head-checked: the preflight only locates it and checks that
   it opens (slice 1), and the fork takes the source as it is at launch, open turn or not, which is
   the CLI's business. After launch the fork file is bound by its origin (D4) with `after=None`.
-- **Receipt mode.** `"fork"`, a third value beside `"fresh"` and `"resume"`. Recovery treats it as
-  fresh: only `provider_preparation_failed` before `launching` proves non-dispatch, since a fork has no
-  earlier head to compare.
+- **Receipt mode.** `"fresh"`, unchanged: whether a first turn forked is read from the descriptor
+  (`policy.fork_session`), which every receipt already binds through the agent identity. Recovery
+  treats it as any fresh first turn: only `provider_preparation_failed` before `launching` proves
+  non-dispatch, since a fork has no earlier head to compare.
 - **Usage.** The first turn is a launch with history: `continued=True` (already, through
   `_has_history`) with no baseline. Claude records the launch's own `result.usage` (or the session
   total as an upper bound when a subagent ran); Codex records the thread total as an upper bound
   (`reason: "includes_session_history"`), counted by the spend cap and marked by `report`. The second
   turn's baseline is the first turn's `stdout.txt`, as for any agent, so a Codex second turn gets its
   own figure if the thread total continues across a fork exactly (to be measured, plan probe).
+- **What the spend cap does on a long source.** Claude: the cap counts the first turn's own usage;
+  the inherited context is paid as cache reads or writes inside it, so a long source costs more per
+  turn but is not counted twice. Codex: if the forked thread's total includes the source's lifetime
+  usage (slice 1 saw each fork's figures exceed its seed's; the probe compares them), the first turn's
+  upper bound counts that lifetime against the cap. A capped run that forks a long Codex session can
+  then be refused at its next call (`spend_cap_reached`) although little
+  was spent. The author leaves headroom of at least the source's lifetime cost, or forks a short
+  session.
 
 Rejected: using the source's head as the first turn's predecessor position (it means decoding the
 owner's transcript, and owner sessions hold rows the adapter does not bind, so one unsupported turn
@@ -155,21 +189,63 @@ changed between attempts (`session_source.json` per attempt).
 ### D4. The fork's origin: bind only the run's own turns
 
 A fork file holds a copy of the source history, then the run's turns. The adapters read it from an
-**origin**, the first line of the run's first turn, and never decode a line before it.
+**origin**, the first line of the run's first turn, and never decode a line of the copied history.
+Lines before the origin that this run wrote are recognised by the attempt's marker, which only this
+run can have written.
 
-- `fork_origin(path, prompt_marker) -> int | None` (both adapters). Claude: the first line whose raw
-  bytes contain the attempt's marker (its result path, which the prompt renders), compared in its
-  JSON-string encoding. Codex: the nearest
-  `task_started` event at or before that line, found by decoding backwards from it; every line it
-  decodes belongs to the run's own turn. None when no line holds the marker.
+- **The marker** is the attempt's result path relative to the workspace, which the prompt renders.
+  It is matched bytewise only when it is printable ASCII without `"` or `\`. Its bytes are then the
+  same in every JSON encoding (`ensure_ascii` on or off; neither Python nor Node escapes `/`), so the
+  match does not depend on how the CLI serialises. The path is built by the runtime from the run id,
+  the effect digest and the attempt number. It can hold other characters only if the run root is
+  outside the workspace under such a path. A forked first turn with such a marker is refused before
+  `started` with `provider_session_fork_unsupported`, naming the run root.
+- **Claude `fork_origin(path, marker) -> int | None`.** Candidates are the lines whose raw bytes
+  contain the marker, in file order. Each candidate is decoded; lines without the marker are not. The
+  origin is the first candidate that decodes as a submitted user row (`type: user`, not a tool
+  result) of the locator's session carrying the marker in its text. Every earlier candidate was
+  written by this run, so decoding it reads no copied history. Each must be one of these non-turn
+  row types, or the turn fails closed:
+  - `queue-operation`: Claude Code's queue record of a prompt taken from standard input, named in
+    [Interactive Provider Calls](provider_interactive_calls.md);
+  - `attachment` without `promptId`: the session-start chain `_claude_follows` already admits.
+
+  Any other row type with the marker before the origin, including a copied history that happens to
+  hold the marker, leaves the turn unbound. Probe P4 records the row types at the origin and on the
+  lines just before it, so the allowlist is checked against a real fork.
+- **Codex `fork_origin`.** Its first marker line is found the same way and decoded. From there it
+  decodes backwards, one line at a time, to the turn's `task_started` event. It fails closed at:
+  - the first decoded line that is a `session_meta` or a `task_complete`;
+  - a line naming a `thread_id` other than the locator;
+  - a line naming a `turn_id` other than the first one the walk saw;
+  - a walk past 16 lines without a `task_started`.
+
+  The 16-line bound is generous for the few context and message lines a turn writes before its
+  prompt; the probe records the real distance. Every line the walk decodes belongs to the run's
+  turn, unless it fails, and then it stops at that line.
 - `head(path, origin=None)` and `completed_turn(path, *, after, prompt_marker, origin=None)` decode
   only lines at or after `origin` (Codex also its line 1, the fork's own `session_meta`, whose `id`
   must be the locator). Line numbers stay absolute, so a `NativePosition` means what it means today.
   With `origin=None` both behave exactly as today.
-- Claude: the row at `origin` must be a submitted user row of the locator's session carrying the
-  marker. Its parent lies before the origin and is treated as the root (the fork point, or the
-  CLI's session-start attachments); every other lineage, final and marker-uniqueness rule applies
-  inside the region unchanged, including the in-progress notification and clean-up rules.
+- **Claude, the outside parent as root.** This is specified against the Claude walk as the
+  in-progress work leaves it. `_claude_turns` gains `origin`:
+  - The records and `by_id` hold only lines at or after it; the origin row is the first submitted
+    row (`_claude_users`). The origin row's `parentUuid` must not be in `by_id`, or the turn fails
+    closed.
+  - `prior_final_id` is seeded with that parent instead of None.
+  - `_claude_follows` accepts the seeded parent without a `by_id` lookup: its final
+    `by_id[current]` is guarded (`current == seed and current not in by_id`), so no `KeyError`
+    can be raised.
+  - The rewrite's other lookups never treat the seed as an in-region row. `_claude_turns` reads
+    `by_id.get(prior_final_id, (0, {}))` when it tests a clean-up chain, and finds no line for the
+    seed. `_claude_resume_cleanup` compares `parentUuid` with `prior_final_id` by value only. The
+    task-notification group (`group`, `root`, `_claude_task_launch`) starts empty at the origin, so
+    a notification can join only a launch made after the origin.
+  - Every lineage, final, notification, clean-up and marker-uniqueness rule then applies inside the
+    region unchanged.
+
+  If that work lands with other lookups by id, T3 guards each the same way: an id outside the
+  region is never looked up.
 - Codex: the region's events must carry the fork's own `thread_id`; copied events, which name the
   source thread, and any copied `session_meta` stay outside it.
 - **Where the origin is kept.** The first turn finds it with `fork_origin` after launch (and again on
@@ -179,10 +255,15 @@ A fork file holds a copy of the source history, then the run's turns. The adapte
   only when, the allocation's descriptor has `fork_session`, and requires it equal to the
   predecessor's (journal-only, `memo_reducer_agents.py`). `Receipt` gains `origin` with default None,
   serialized only when set, so the receipts of other agents are byte-identical.
-- **Failure is closed.** No marker line, a marker line that is not the session's submitted row (for
-  example the marker also occurs in the copied history), an unsupported row after the origin, or a
-  Codex layout without the fork's own `session_meta` at line 1: the turn is unbound, and the existing
-  first-turn rules apply (`agent_turn_unresolved`, bootstrap on explicit `resume`).
+- **Failure is closed.** Any of these leaves the turn unbound:
+  - no marker line, or a marker line before the origin of a type the allowlist does not name;
+  - a Claude origin row whose parent is inside the region;
+  - a Codex walk that stops by its rule;
+  - an unsupported row after the origin;
+  - a Codex layout without the fork's own `session_meta` at line 1.
+
+  The existing first-turn rules then apply (`agent_turn_unresolved`; bootstrap on explicit `resume`,
+  after D3's source scan).
 - **Divergence** after the first turn is checked exactly as today, inside the region: a turn appended
   to the fork from the owner's shell moves the head, and the next turn refuses
   `agent_session_diverged`.
@@ -223,7 +304,8 @@ A forked first turn is a first agent turn; Agent Sessions' failure table applies
 | Boundary | Behaviour |
 | --- | --- |
 | Receipt `intent`, or the launch failed before `launching` | Not dispatched: the next attempt forks again (the source as it is then; slice 1 D4) |
-| `launching`/`unknown`, process quiesced | Reconcile from the receipt's locator, or the stdout's: `fork_origin`, then `completed_turn(origin)`. A bound turn with an intact result commits without redispatch; otherwise bootstrap |
+| `launching`/`unknown`, process quiesced, a locator known | The source check (D3), then reconcile from the receipt's locator, or the stdout's: `fork_origin`, then `completed_turn(origin)`. A bound turn with an intact result commits without redispatch; otherwise bootstrap |
+| `launching`/`unknown`, process quiesced, no locator | The source scan past the size in `session_source.json` (D3): a marker hit is `agent_fork_appended_source`; a source that cannot be scanned stays `agent_turn_unresolved`; otherwise bootstrap |
 | Locator equals the source id | `agent_fork_appended_source`; never bootstraps |
 | Completed native turn, invalid typed result | Bootstrap on explicit `resume`: the candidate fork is marked abandoned, the next attempt forks again, `agent_bootstrap_restarted` |
 | Committed first turn | Reused on replay without the source or the fork; later turns resume the fork |
@@ -251,16 +333,18 @@ The repository's rule: the run never reads the owner's sessions under `~/.claude
 | What | Read how | Kept |
 | --- | --- | --- |
 | Source, at allocation and first-turn preflight | Claude: a filename glob. Codex: a filename glob, then its first line decoded for the header `id` (the plan narrows `_Codex._may_hold` from the whole file to line 1, which also corrects slice 1) | Nothing |
-| Source, at launch (`session_source.json`) | Its bytes hashed (slice 1) | `cli`, `session_id`, `home`, `size`, `sha256`; never the path |
+| Source, at launch (`session_source.json`, written after the intent receipt, before the CLI starts) | Its bytes hashed (slice 1) | `cli`, `session_id`, `home`, `size`, `sha256`; never the path |
+| Source, before bootstrapping a first turn with no locator (D3) | The bytes past the recorded `size` compared bytewise with the attempt's marker; never decoded, logged, stored or hashed | Nothing |
 | Source, by the CLI | Whatever the CLI reads to fork | Not the run's |
 | Fork file, before the origin (the copied history) | Bytes read and split at newlines; on the first turn and its recovery, compared bytewise with the attempt's marker; never decoded, logged, stored or hashed | Nothing |
+| Fork file, lines before the origin that hold the marker (Claude) or lie between the turn's `task_started` and its first marker line (Codex) | Decoded: written by this run (D4); a Claude one must be an allowlisted non-turn row, a Codex walk stops at the first line that is not the fork's own or after 16 lines | Nothing |
 | Fork file, Codex line 1 (the fork's `session_meta`) | Decoded; only `payload.id` is used. The payload may carry instruction text copied from the source; it is not kept | Nothing |
 | Fork file, from the origin on (the run's own turns) | Decoded and walked, as any agent session today | Positions (turn id, line), origin line, locator |
 | Attempt directory | `prompt.txt` holds the run's prompt only; `stdout.txt` the CLI's stream (P1b and P2b showed no source row repeated on stdout; the plan's probe checks a forked agent's second turn too) | As today |
 | `agy` store, credential files, any session the author did not name | Never touched | — |
 
-The Codex line-1 decode and the byte comparison are the only contact with copied content, and
-neither is the source file. The context reaches the model through the CLI, as in slice 1, together
+The Codex line-1 decode, the byte comparisons, and a decoded line that holds the marker but turns
+out to be copied (the turn then fails closed) are the only contact with copied or owner content. The context reaches the model through the CLI, as in slice 1, together
 with, on Claude, the source's recorded system prompt (slice 1 D2: kept, documented).
 
 Under a template that bypasses permission prompts (`claude_unrestricted_workspace`, every built-in
