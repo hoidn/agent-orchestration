@@ -36,7 +36,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from experiments.compare.repos import dump, load, sha256_file
-from experiments.seed_set import host, ladder, rules, seeds, spend, units
+from experiments.seed_set import host, ladder, layout, rules, seeds, spend, units
 from experiments.seed_set import study as runner
 from experiments.seed_set.layout import (
     ARM_PROBE, CHOSEN, PLANNED, load_arms, study_runs, task_dir, task_rows, tranche_tasks,
@@ -332,18 +332,53 @@ def arm_runs(study):
 
 
 def require_slots(study, tasks, runs, incomplete, reason):
-    """Refuse while a planned slot is neither settled nor named by `incomplete` ("<task>/<arm>", with a `reason`), and
-    a named slot that started (a start the ledger holds: `settle` it instead)."""
-    started = {(row.get("task"), row.get("arm")) for row in spend.starts(spend.rows(study.ledger))
-               if row["tranche"] == ARM_PROBE}
-    if incomplete and not (reason or "").strip():
+    """Refuse while a started slot (a start in the ledger, or a settled run) has not settled, and unless
+    `incomplete` ("<task>/<arm>") names no slot or exactly every slot not started (study-2 plan, section 3): with a
+    `reason`, only when those slots are the tail of the frozen order and only when the ceiling refuses a pair
+    (`require_ceiling_reached`)."""
+    entries = spend.rows(study.ledger)
+    planned = [(task, arm) for task in tasks for arm in PLANNED[ARM_PROBE]]
+    unstarted = slots_not_started(entries, planned, runs)
+    named = sorted(tuple(slot.split("/", 1)) for slot in incomplete)
+    if named != sorted(unstarted):
+        raise SystemExit(f"planned arm-probe slots are neither settled nor named by --incomplete, which names every "
+                         f"slot not started and only those: {[f'{t}/{a}' for t, a in unstarted][:5]} "
+                         f"({len(unstarted)}), not {incomplete}")
+    if not named:
+        return
+    if not (reason or "").strip():
         raise SystemExit("--incomplete needs --reason: why those slots will never start")
-    named = {tuple(slot.split("/", 1)) for slot in incomplete}
-    if wrong := sorted(f"{t}/{a}" for t, a in named & started):
-        raise SystemExit(f"slots named incomplete were started: {wrong}; settle them instead")
-    if left := [f"{t}/{a}" for t in tasks for a in PLANNED[ARM_PROBE] if (t, a) not in runs and (t, a) not in named]:
-        raise SystemExit(f"planned arm-probe slots are neither settled nor named by --incomplete: {left[:5]} "
-                         f"({len(left)})")
+    require_tail(tasks, planned, unstarted)
+    require_ceiling_reached(study, entries)
+
+
+def require_tail(tasks, planned, unstarted):
+    """Refuse slots not started that are no tail of the frozen order: a slot of a later task started after them."""
+    first = min(tasks.index(task) for task, _ in unstarted)
+    if later := [f"{t}/{a}" for t, a in planned if tasks.index(t) > first and (t, a) not in unstarted]:
+        raise SystemExit(f"the slots not started are no tail of the frozen order: {later[:5]} started after them")
+
+
+def slots_not_started(entries, planned, runs):
+    """The `planned` slots with neither a start in the ledger nor a settled run; refused while a started slot has not
+    settled."""
+    started = {(row.get("task"), row.get("arm")) for row in spend.starts(entries) if row["tranche"] == ARM_PROBE}
+    if waiting := [f"{t}/{a}" for t, a in planned if (t, a) in started and (t, a) not in runs]:
+        raise SystemExit(f"started arm-probe slots are not settled: {waiting[:5]} ({len(waiting)}); settle them first")
+    return [slot for slot in planned if slot not in started and slot not in runs]
+
+
+def require_ceiling_reached(study, entries):
+    """Refuse unless the probe's committed priced total plus one pair's worst case (each arm's calls at its model's
+    per-call worst case: USD 1.50 under the frozen terms) passes the probe's ceiling."""
+    arms = load_arms(study)
+    pair = sum(arms[arm]["max_calls"] * layout.spend_terms(study, ARM_PROBE, arms[arm]["model"])[1]
+               for arm in PLANNED[ARM_PROBE])
+    ceiling, committed = layout.spend_terms(study, ARM_PROBE, arms["direct"]["model"])[0], spend.committed_usd(
+        entries, ARM_PROBE)
+    if round(committed + pair, 6) <= ceiling:
+        raise SystemExit(f"--incomplete only once the ceiling refuses a pair: USD {committed:g} committed and a pair's "
+                         f"USD {pair:g} stay within the ceiling of USD {ceiling:g}")
 
 
 def give_hidden(study, records, facts):

@@ -333,7 +333,8 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   of each per task, paired by task. Hidden tests only, no judge, no pool, no visible-check selection. The probe's
   runs are not calibration runs and are never reused by it.
 - **Pairs.** Tasks run one at a time in D4's order; a task's Sonnet and Haiku runs are launched together and are the
-  only two runs in flight; the next task starts when both have settled.
+  only two runs in flight; the next task starts when both have settled. The kit refuses a task's pair while any
+  earlier task's runs have not all started and settled (review ruling 1, 2026-11-30).
 - **Caps:** 16 Haiku and 16 Sonnet candidate calls; priced ceiling USD 6; per-call worst case USD 0.50 for Haiku
   (the first study's ruling R11) and USD 1.00 for Sonnet; no retry, no top-up.
 - **What the ceiling allows** (`spend.reserve`: a start is refused when the tranche's committed total, settled units
@@ -391,7 +392,9 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
   failures, durations, metered tokens and priced cost, cut runs' placeholder cost apart. No quality claim.
 - **Stops:** the kit's (a forbidden model, three contaminated tasks, incidents above 10% of the 32 planned runs,
   that is four, under 20 GB free), and the first study's rule R18 (no candidate command with under 50 GB free on
-  `/home`). A ceiling refusal is not a stop; the slots it leaves are named by `--incomplete`.
+  `/home`). A ceiling refusal is not a stop; the slots it leaves are named by `--incomplete`, which names exactly
+  the remaining tail of unstarted slots in D4's order and is accepted only when the committed spend plus one pair's
+  worst case (USD 1.50) passes the ceiling; any other use refuses the readout (review ruling 1, 2026-11-30).
 - **Usage limits:** a limit answer cuts its unit and closes every start (the kit's pause). The cut run is invalid,
   voids its pair and is not run again. After the vendor's named reset, `resume-after-limit` with the owner's meter
   reading reopens starts and the pairs not yet started run; a limit is not a stop. The login guard (a token that

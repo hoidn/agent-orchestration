@@ -146,6 +146,25 @@ def test_a_probe_command_takes_one_task_and_both_arms(recorded, arm, tasks):
         study.candidates(s2, PROBE, arm, tasks)
 
 
+def test_a_probe_task_waits_for_every_earlier_task_to_settle(recorded):
+    s2, _ = recorded
+    spend.reserve(s2.ledger, PROBE, "candidate", H, 1, "/w/direct/t0", env(PROBE), price=P, task="t0-withheld",
+                  arm="direct")
+    spend.record(s2.ledger, "settle", unit="/w/direct/t0", usd=0.1)  # t0's Sonnet run not settled
+    with pytest.raises(SystemExit, match="waits for the earlier tasks"):
+        study.candidates(s2, PROBE, None, ["t1-withheld"])
+
+
+def test_a_probe_task_starts_once_every_earlier_task_settled(recorded):
+    s2, together = recorded
+    for arm, model in (("direct", H), ("direct_sonnet", S)):
+        spend.reserve(s2.ledger, PROBE, "candidate", model, 1, f"/w/{arm}/t0", env(PROBE), price=P, task="t0-withheld",
+                      arm=arm)
+        spend.record(s2.ledger, "settle", unit=f"/w/{arm}/t0", usd=0.1)
+    study.candidates(s2, PROBE, None, ["t1-withheld"])
+    assert max(together, key=len) == ["direct", "direct_sonnet"]
+
+
 def test_the_probe_runs_its_sixteen_tasks_in_rank_order_from_the_draw(s2):
     assert layout.tranche_tasks(s2, PROBE) == ["t0-withheld", "t1-withheld"]
 
@@ -350,12 +369,31 @@ def settled(s, task, arm, passed=True, **facts):
     return records
 
 
-def probe_world(s, sonnet, haiku, pairs=16):
-    """Every probe slot settled: Sonnet passes on the first `sonnet` tasks and Haiku on the first `haiku`; the
-    tasks from `pairs` on have an incident in their Haiku run (no complete pair)."""
-    for t in range(16):
+def probe_world(s, sonnet, haiku, pairs=16, upto=16):
+    """The probe slots of the first `upto` tasks settled: Sonnet passes on the first `sonnet` tasks and Haiku on the
+    first `haiku`; the tasks from `pairs` on have an incident in their Haiku run (no complete pair)."""
+    for t in range(upto):
         settled(s, t, "direct_sonnet", t < sonnet)
         settled(s, t, "direct", t < haiku, **({"incident": "provider: x"} if t >= pairs else {}))
+
+
+def ledgered(s, records, usd):
+    """The settled run `records`' start in the ledger and its settle event at `usd`."""
+    facts = json.loads((records / "study.json").read_text())
+    spend.reserve(s.ledger, PROBE, "candidate", facts["model"], 1, str(records), env(PROBE), price=P,
+                  task=facts["task"], arm=facts["arm"])
+    spend.record(s.ledger, "settle", unit=str(records), usd=usd)
+
+
+def ceiling_world(s, usd):
+    """Tasks t0 to t13 settled, every run's start and settle in the ledger at `usd`; t14 and t15 never started. The
+    fixture's ceiling is USD 40 and a pair's worst case USD 1.25 (Sonnet 1.00, Haiku 0.25)."""
+    probe_world(s, sonnet=8, haiku=2, upto=14)
+    for records in sorted(s.work.glob("records/*/run-*")):
+        ledgered(s, records, usd)
+
+
+TAIL = [f"t{t}-withheld/{arm}" for t in (14, 15) for arm in ("direct", "direct_sonnet")]
 
 
 def readout(s):
@@ -430,17 +468,56 @@ def test_an_unadjudicated_scan_hit_refuses_the_readout(p16):
     assert spend.latest(spend.rows(p16.ledger), PROBE) is None
 
 
-def test_a_slot_neither_settled_nor_named_incomplete_refuses_the_readout(p16):
-    from experiments.seed_set import probing
-    probe_world(p16, sonnet=6, haiku=0)
-    run = p16.work / "records" / "direct" / "run-1"  # t0's Haiku run
+def without_first_haiku_run(s):
+    run = s.work / "records" / "direct" / "run-1"  # t0's Haiku run
     for path in [run / "study.json", run / "record.json"]:
         path.unlink()
     run.rmdir()
+
+
+def test_a_slot_neither_settled_nor_named_incomplete_refuses_the_readout(p16):
+    probe_world(p16, sonnet=6, haiku=0)
+    without_first_haiku_run(p16)
     with pytest.raises(SystemExit, match="neither settled nor named"):
-        probing.arm_probe_readout(p16)
-    out = probing.arm_probe_readout(p16, incomplete=["t0-withheld/direct"], reason="the ceiling refused it")
-    assert (out["pairs"], out["incomplete_slots"]) == (15, ["t0-withheld/direct"])
+        readout(p16)
+
+
+def test_an_unstarted_slot_before_a_started_one_is_no_tail_and_cannot_be_named_incomplete(p16):
+    from experiments.seed_set import probing
+    probe_world(p16, sonnet=6, haiku=0)
+    without_first_haiku_run(p16)
+    with pytest.raises(SystemExit, match="no tail"):
+        probing.arm_probe_readout(p16, incomplete=["t0-withheld/direct"], reason="the ceiling refused it")
+
+
+def test_a_started_slot_not_settled_refuses_the_readout(p16):
+    probe_world(p16, sonnet=6, haiku=0, upto=15)
+    spend.reserve(p16.ledger, PROBE, "candidate", H, 1, "/w/t15", env(PROBE), price=P, task="t15-withheld",
+                  arm="direct")
+    with pytest.raises(SystemExit, match="not settled"):
+        readout(p16)
+
+
+def test_the_unstarted_tail_is_named_incomplete_once_the_ceiling_refuses_a_pair(p16):
+    from experiments.seed_set import probing
+    ceiling_world(p16, usd=1.4)  # 28 runs: USD 39.20 committed, plus a pair's 1.25 past 40
+    out = probing.arm_probe_readout(p16, incomplete=TAIL, reason="the ceiling refused the next pair")
+    assert (out["verdict"], out["pairs"], out["incomplete_slots"]) == ("pass", 14, TAIL)
+
+
+def test_the_tail_named_incomplete_within_the_ceiling_refuses_the_readout(p16):
+    from experiments.seed_set import probing
+    ceiling_world(p16, usd=0.1)
+    with pytest.raises(SystemExit, match="within the ceiling"):
+        probing.arm_probe_readout(p16, incomplete=TAIL, reason="the ceiling refused the next pair")
+
+
+@pytest.mark.parametrize("named", [TAIL[2:], TAIL + ["t0-withheld/direct"]], ids=["part", "more"])
+def test_incomplete_names_exactly_the_slots_not_started(p16, named):
+    from experiments.seed_set import probing
+    ceiling_world(p16, usd=1.4)
+    with pytest.raises(SystemExit, match="every slot not started"):
+        probing.arm_probe_readout(p16, incomplete=named, reason="the ceiling refused the next pair")
 
 
 def test_a_second_readout_after_an_outcome_refuses(p16):

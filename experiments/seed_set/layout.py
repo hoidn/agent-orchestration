@@ -151,7 +151,24 @@ def require_tasks(study, tranche, tasks, kind="first", arm=None):
         allowed = allowed[:RETESTS[tranche]]
     if not tasks or set(tasks) - set(allowed):
         raise SystemExit(f"{tranche} {kind} takes tasks among {allowed}, not {sorted(set(tasks) - set(allowed))}")
+    if tranche == ARM_PROBE:
+        require_probe_order(study, tasks)
     return ladder.fix_commits(task_rows(study))
+
+
+def require_probe_order(study, tasks):
+    """The arm probe runs its tasks one at a time in the frozen order (study-2 plan, section 3): a task's pair starts
+    only when every earlier task's planned runs have started and settled in the ledger."""
+    entries = spend.rows(study.ledger)
+    done = spend.settled(entries)
+    settled = {(row.get("task"), row.get("arm")) for row in spend.starts(entries)
+               if row["tranche"] == ARM_PROBE and row["unit"] in done}
+    order = tranche_tasks(study, ARM_PROBE)
+    for task in tasks:
+        if waiting := [f"{t}/{a}" for t in order[:order.index(task)] for a in PLANNED[ARM_PROBE]
+                       if (t, a) not in settled]:
+            raise SystemExit(f"{ARM_PROBE} {task} waits for the earlier tasks' runs to settle, in the frozen order: "
+                             f"{waiting[:4]} ({len(waiting)})")
 
 
 def require_pool_kind(tranche, kind):

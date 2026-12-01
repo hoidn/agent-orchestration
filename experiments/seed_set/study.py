@@ -237,8 +237,8 @@ def candidates(study, tranche, arm, tasks):
     if tranche == "redraw":
         raise SystemExit("the redraw cap serves the ladder probe only: use `probe`")
     tasks = list(dict.fromkeys(tasks))
-    fixes = require_tasks(study, tranche, tasks, arm=arm)
     arms = command_arms(tranche, arm, tasks)
+    fixes = require_tasks(study, tranche, tasks, arm=arm)
     rules.enforce(study, tranche)
     units.require_quiet()  # once per command, before any slot is computed or reserved (ruling R19)
     specs, entries, jobs = load_arms(study), spend.starts(spend.rows(study.ledger)), []
