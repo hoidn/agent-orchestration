@@ -321,14 +321,14 @@ renamed definition) and the old answer would then be wrong.
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
 | a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
+| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it; the step name of `(command-result dev-check …)` | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request; with no such manifest, or no such top-level key spelled as written, the answer is `null` |
 
-Everything else answers `null`: a provider or prompt extern
-(`providers.claude`, `prompts.review`: bound in the extern files, no source),
-a standard operator (`list/take`), a form head, a macro head, a built-in
+Everything else answers `null`: a standard operator (`list/take`), a form head, a macro head, a built-in
 form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
 kind (`:text`), the enum name of `Enum.MEMBER`, a name inside a macro's
-arguments or a macro's expansion, a name at its own binding or definition, and
-anything the compiler generated. A part after a dot answers `null` too when the
+arguments or a macro's expansion, a name at its own binding or definition, the
+command name in a `(uses-command …)` effect declaration (the compiler keeps no
+span for it), and anything the compiler generated. A part after a dot answers `null` too when the
 compiler typed the part before it as no record or variant with authored
 fields; its root still goes to the binder. A keyword of a `record` written as
 another constructor's field value (`:text` in `(variant U DONE :note (record
@@ -340,7 +340,8 @@ failed or conflicting original-syntax/compiler-catalog join fails the whole
 navigation index. The other rows are lenient: a compiler fact that does not
 join by span to the authored identifier is skipped, and a token that would get
 two different targets gets none. No row reads source text or resolves names
-in the server.
+in the server; the extern row reads only its manifest, to find where the key
+is written.
 
 ### Find references
 
@@ -350,11 +351,13 @@ go-to-definition and is `null` without one. The cursor is on a name the table
 above links, or on a definition's own name: a `defproc`, `defworkflow`,
 `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath` or `defmodule`
 name, a field (a variant's or a `loop-state` seed's included), slot, variant
-or enum value where it is declared, or a binder.
+or enum value where it is declared, a binder, or an extern or command name.
 The answer is every name the table links to that same definition, in file and
 source order, with the definition's own name first when the request includes
 the declaration (Neovim's does); a use under a dotted name is its root's
-range (`plan` of `plan.steps`). Names are matched by the definition the
+range (`plan` of `plan.steps`). An extern or command name lists every token
+naming that extern or command, its manifest key first as the declaration when
+the manifest has it. Names are matched by the definition the
 compiler gave them, never by spelling: a shadowed local lists only its own
 uses, and a name the table does not link (inside a macro's arguments, a
 `let-proc` capture) is not listed. The uses come from the compiles of the
@@ -396,6 +399,7 @@ characters is itself cut there and ends in `…`.
 | a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`) | `**keyword** :model · provider-result` and that keyword's line |
 | a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type it names (`List[T]` and `String`) |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
+| the step name of `(command-result dev-check …)` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
 
 The text of built-in forms and types is kept in the form registry

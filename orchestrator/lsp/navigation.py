@@ -24,6 +24,7 @@ from orchestrator.workflow_lisp.form_registry import BUILTIN_TYPE_TEXT, FORM_TEX
 from orchestrator.workflow_lisp.expressions import (
     BindProcExpr,
     CallExpr,
+    CommandResultExpr,
     EnumMemberExpr,
     LetStarExpr,
     ListMapEffectExpr,
@@ -167,8 +168,9 @@ class HoverTarget:
     """What hover says about one definition span (language-server design, "Hover").
 
     `kind` is `procedure`, `workflow`, `prompt`, `module`, `record`, `union`, `enum`, `path`, `binding`,
-    `provider` or `prompt file`; `text` is a callable's compiler-rendered signature and effects, a prompt's
-    decoded template (whose span `template_span` ends the prompt's header) or what an extern is bound to.
+    `provider`, `prompt file` or `command`; `text` is a callable's compiler-rendered signature and effects, a
+    prompt's decoded template (whose span `template_span` ends the prompt's header) or what an extern or a
+    command is bound to.
     """
 
     kind: str
@@ -191,7 +193,9 @@ class NavigationIndex:
     Markdown from the form registry's text, where no link or own name starts. `completion_contexts_by_path`
     holds, per file, the rows completion offers in one context: `dot NAME` (a binder's record fields, an
     enum's values), `prompt NAME` (its slot keywords), `call NAME` (a workflow's inputs) and `bind-proc NAME`
-    (a procedure's parameters).
+    (a procedure's parameters). `extern_names` holds each provider or prompt extern token and each
+    `command-result` step name with its kind (`provider`, `prompt`, `command`) and name: the manifest key it
+    names, which the server finds in the manifest file at request time.
     """
 
     definition_links: tuple[DefinitionLink, ...]
@@ -210,6 +214,7 @@ class NavigationIndex:
     completion_contexts_by_path: tuple[
         tuple[Path, tuple[tuple[str, tuple[NavigationCompletion, ...]], ...]], ...
     ] = ()
+    extern_names: tuple[tuple[SourceSpan, str, str], ...] = ()
 
 
 def project_form_completion_rows(
@@ -491,6 +496,7 @@ def build_navigation_index(
         builtin_hovers=_builtin_hovers(compile_result, syntax, own_names, tuple(definition_links.values())),
         completion_contexts_by_path=tuple(
             (path, tuple(sorted(rows.items()))) for path, rows in sorted(contexts.items(), key=lambda item: item[0].as_posix())),
+        extern_names=_extern_names(compile_result, syntax),
         **hover_views,
     )
 
@@ -557,6 +563,8 @@ def _typed_hover_views(
         for owner in _authored_owners(compiled):
             tables.append(owner.typed_body.expression_types)
             externs.extend(_extern_targets(owner.typed_body.expression_types, bindings, syntax))
+        externs.extend((span, HoverTarget("command", name, _command_line(binding)))
+                       for span, name, binding in _command_names(compiled, syntax))
     found: dict[SourceSpan, set[HoverTarget]] = {}
     for span, target in (*_callable_targets(definition_spans, completions), *_declared_targets(compile_result), *externs,
                          *_loop_state_targets(compile_result)):
@@ -667,6 +675,44 @@ def _extern_targets(
             yield node.span, HoverTarget("provider", node.name, binding.provider_id)
         elif isinstance(binding, PromptExtern):
             yield node.span, HoverTarget("prompt file", node.name, f"{binding.source_kind}: {binding.path}")
+
+
+def _command_names(compiled: object, syntax: Mapping[SourceSpan, object]) -> Iterator[tuple[SourceSpan, str, object]]:
+    """The step name of each `command-result` of an authored body (the identifier after the head), with
+    the command boundary it names."""
+
+    commands = compiled.command_boundary_environment.bindings_by_name
+    for owner in _authored_owners(compiled):
+        for node in walk_expr(owner.typed_body.expr):
+            name = _identifier_at(syntax.get(node.span), 1, node.step_name) if type(node) is CommandResultExpr else None
+            if name is not None and node.step_name in commands:
+                yield name.span, node.step_name, commands[node.step_name]
+
+
+def _command_line(binding: object) -> str:
+    """What a command boundary runs: `stable_command: python check.py`, or its kind for an adapter."""
+
+    command = getattr(binding, "stable_command", None)
+    return type(binding).__name__ if command is None else f"stable_command: {' '.join(command)}"
+
+
+def _extern_names(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> tuple[tuple[SourceSpan, str, str], ...]:
+    """Each provider or prompt extern token and `command-result` step name of the compile, with its kind and name."""
+
+    kinds = {ProviderExtern: "provider", PromptExtern: "prompt"}
+    found: dict[SourceSpan, tuple[str, str]] = {}
+    for compiled in compile_result.compiled_results_by_name.values():
+        bindings = compiled.extern_environment.bindings_by_name
+        for owner in _authored_owners(compiled):
+            for node, _, _ in owner.typed_body.expression_types:
+                kind = kinds.get(type(bindings.get(node.name))) if type(node) is NameExpr else None
+                if kind is not None and type(syntax.get(node.span)) is SyntaxIdentifier:
+                    found[node.span] = (kind, node.name)
+        found.update((span, ("command", name)) for span, name, _ in _command_names(compiled, syntax))
+    return tuple((span, kind, name) for span, (kind, name) in found.items())
 
 
 def _callable_targets(
@@ -949,7 +995,8 @@ def hover_at_lsp_position(
     if at is None:
         return None
     types = dict(index.expression_types)
-    subject = _link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
+    subject = (_link_subject(index, types, at) or _own_name_subject(index, at) or _typed_subject(index, types, at)
+               or _command_subject(index, at))
     builtin = next(((text, span) for span, text in index.builtin_hovers if at(span)), None)
     if subject is None:
         return builtin
@@ -1039,6 +1086,13 @@ def _own_name_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) 
     return None if found is None else (targets[found[0]], None, found[1], found[0], found[1])
 
 
+def _command_subject(index: NavigationIndex, at: Callable[[SourceSpan], bool]) -> _HoverSubject | None:
+    """A `command-result` step name under the cursor: its command's target, keyed by the name itself."""
+
+    span = next((span for span, target in index.hover_targets if target.kind == "command" and at(span)), None)
+    return None if span is None else (dict(index.hover_targets)[span], None, span, span, None)
+
+
 def _typed_subject(
     index: NavigationIndex,
     types: Mapping[SourceSpan, tuple[str, ...]],
@@ -1064,7 +1118,7 @@ _SUMMARY_KINDS = frozenset({"field", "slot"})  # `text` is one line naming the t
 def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None, source: str, roots: tuple[Path, ...]) -> str:
     """`**kind** name · file:line`, then what is there: authored text as `lisp`, compiler text as `text`."""
 
-    if target.kind in _EXTERN_KINDS:  # bound in the extern files: no source span
+    if target.kind in (*_EXTERN_KINDS, "command"):  # bound in the manifest files: no source span
         return f"**{target.kind}** {_code_span(target.name)}\n\n{_fence('text', target.text)}"
     parts = [_fence("text", target.text)] if target.kind in _SUMMARY_KINDS else []
     parts += [f"**{target.kind}** {_code_span(target.name)} · "
@@ -2369,6 +2423,26 @@ def definition_under_cursor(
     link = _link_at(index, at)
     return link.definition_span if link is not None else next(
         (definition for definition, name in index.own_names if at(name)), None)
+
+
+def extern_at_lsp_position(
+    index: NavigationIndex,
+    *,
+    source_path: str | Path,
+    line: int,
+    character: int,
+    accepted_text_by_path: Mapping[Path, str],
+) -> tuple[str, str] | None:
+    """The kind and name of the extern or command name under the cursor (`extern_names`), if any."""
+
+    at = _cursor(Path(source_path).resolve(strict=False), line, character, accepted_text_by_path)
+    return None if at is None else next(((kind, name) for span, kind, name in index.extern_names if at(span)), None)
+
+
+def extern_uses(index: NavigationIndex, kind: str, name: str) -> tuple[SourceSpan, ...]:
+    """The span of every token of an index naming one extern or command."""
+
+    return tuple(span for span, found_kind, found_name in index.extern_names if (found_kind, found_name) == (kind, name))
 
 
 def references_to(index: NavigationIndex, definition: SourceSpan) -> tuple[SourceSpan, ...]:

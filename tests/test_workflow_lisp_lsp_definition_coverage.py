@@ -136,7 +136,7 @@ PROMPT_CASES = {
     "prompt-without-fills-again": ((PROMPT_ENTRY, 42, 43), (PROMPT_ENTRY, 46, 2)),
     "in-place-unchanged": ((PROMPT_ENTRY, 23, 64), (PROMPT_ENTRY, 9, 2)),
     "alias-qualified-unchanged": ((PROMPT_ENTRY, 24, 63), (PROMPT_LIB, 8, 2)),
-    "extern-prompt": ((PROMPT_ENTRY, 34, 63), None),
+    "extern-prompt": ((PROMPT_ENTRY, 34, 63), ("prompts.json", 1, 2)),  # its key in the prompt manifest
     "prompt-parameter-use": ((PROMPT_LIB, 12, 33), (PROMPT_LIB, 11, 46)),
     "prompt-parameter-passed-on": ((PROMPT_LIB, 15, 15), (PROMPT_LIB, 14, 49)),
     "import-only-prompt": ((PROMPT_ENTRY, 4, 52), (PROMPT_LIB, 8, 2)),

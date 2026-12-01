@@ -1,0 +1,3 @@
+{
+  "dev-check": {"stable_command": ["python", "check.py"], "closure": ["check.py"]}
+}
