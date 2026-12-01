@@ -1350,6 +1350,24 @@ def test_sigint_during_the_step_cleans_up_and_resume_forks_anew(tmp_path, source
         resumed.stderr
 
 
+def test_sigint_during_the_confirmation_wait_leaves_nothing(tmp_path):
+    """11. SIGINT after `/fork` and its Enter, while the step waits for the confirmation: exit 130; the tmux server,
+    the namespace, the TUI and every process carrying the attempt's result locator are gone."""
+    root = agy_workspace(tmp_path / "w", FORK, mode="no_confirm_wait")
+    seed_agy(root)
+    process = start_run(root)
+    wait_tuis(root, 1)
+    deadline = time.monotonic() + 60
+    while tuis(root)[0]["keys"] != "/fork\n" and time.monotonic() < deadline:
+        time.sleep(0.1)
+    (tui,) = tuis(root)
+    server = json.loads((namespace(tui) / "server.json").read_text())["server_pid"]
+    process.send_signal(signal.SIGINT)
+    stderr = finished(process)
+    assert (process.returncode, tui["keys"], alive(server), no_leftovers(root)) == (130, "/fork\n", False, CLEAN), \
+        stderr
+
+
 def _recover_after_kill(root: Path) -> subprocess.CompletedProcess[str]:
     """`resume` beside the left tmux server is refused naming its pid; after `kill_processes_under` (and the
     namespace removed, which only the cleanup removes) `resume` forks anew and commits."""
