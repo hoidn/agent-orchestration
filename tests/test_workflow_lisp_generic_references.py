@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_workflow_evaluated_provider_usage import _orchestrator, _workspace
+from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
 from tests.test_workflow_lisp_prompt_values import ASK, build, outcome, specializations
 from tests.workflow_lisp_cli_run_helpers import COMMAND, command_log, run_workflow
 
@@ -60,10 +61,13 @@ RUN_HEAD = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
     BODY))'''
 
 
-def _run(tmp_path: Path, body: str) -> Path:
-    """`orchestrator run` of `body` beside the stand-in `claude` and the stand-in command `c LABEL VALUE`."""
+def _run(tmp_path: Path, body: str, *definitions: str) -> Path:
+    """`orchestrator run` of `body` (after `definitions`) beside the stand-in `claude` and the stand-in command
+    `c LABEL VALUE`."""
     root = _workspace(tmp_path / "w", "claude")
-    (root / "main.orc").write_text(RUN_HEAD.replace("BODY", body), encoding="utf-8")
+    source = RUN_HEAD.replace("BODY", body).replace("  (defworkflow run", "".join(
+        f"  {definition}\n" for definition in definitions) + "  (defworkflow run")
+    (root / "main.orc").write_text(source, encoding="utf-8")
     (root / "c.py").write_text(COMMAND, encoding="utf-8")
     (root / "commands.json").write_text(json.dumps({"c": {"stable_command": ["python", "c.py"], "closure": ["c.py"]}}))
     done = _orchestrator(root, "run", "main.orc", "--source-root", ".", "--provider-externs-file", "providers.json",
@@ -165,36 +169,117 @@ def test_call_through_an_alias_of_a_pre_bound_reference_stays_refused(tmp_path, 
     assert outcome(tmp_path, ALIAS[shape], G) == ("refused", "type_mismatch")
 
 
-# Finding 2 (the coordinator's ruling): inside a `let-proc` local, a call through a captured reference over a
-# generic procedure with a provider bound keeps the base's refusal; the closed build cannot lower that capture.
+# Finding 2 (the coordinator's ruling): inside a `let-proc` local, a call through a reference of the enclosing scope
+# over a generic procedure keeps the base's refusal where its provider reaches the local as a capture parameter, which
+# the closed build cannot lower: a `Provider` parameter bound, or a reference the local keeps as a capture because a
+# name it reads is bound again before the local. One with a provider extern's name bound is copied into the local and
+# reads the extern there (row let-proc-role-capture, fixed 2026-11-30).
 GP = "(defproc gp :forall (T) ((w Provider) (y T)) -> T y)"
 LOCAL = '(let-proc ((h ((t String)) -> Pair (r (ask :q t)))) (h "x"))'
 IN_A_LOCAL_REFUSED = {
-    "an extern bound": (f"(let* ((r {BIND_ROLE})) {LOCAL})", (), "prompt_value_escape"),
-    "inside a procedure": ("(stage model)", ("(defproc stage ((m String)) -> Pair\n"
-                           f"    (let* ((r (bind-proc (proc-ref role) :who providers.a :model m))) {LOCAL}))",),
-                           "prompt_value_escape"),
     "a Provider parameter bound": ("(stage providers.b model)", (
         "(defproc stage ((w Provider) (m String)) -> Pair\n"
         f"    (let* ((r (bind-proc (proc-ref role) :who w :model m))) {LOCAL}))",), "prompt_value_escape"),
+    "an extern bound and rebound before the local": (
+        f"(let* ((r {BIND_ROLE}) (providers.a 5)) {LOCAL})", (), "prompt_value_escape"),
+}
+IN_A_LOCAL_BUILDS = {
+    "an extern bound": (f"(let* ((r {BIND_ROLE})) {LOCAL})", ()),
+    "inside a procedure": ("(stage model)", ("(defproc stage ((m String)) -> Pair\n"
+                           f"    (let* ((r (bind-proc (proc-ref role) :who providers.a :model m))) {LOCAL}))",)),
     "a generic procedure without a prompt": (
         "(let* ((r (bind-proc (proc-ref gp) :w providers.a))) (let-proc ((h ((q Int)) -> Int (r q))) (h 1)))",
-        (GP,), "type_mismatch"),
+        (GP,)),
     "the local called in a map body": (
         f'(let* ((r {BIND_ROLE})) (let-proc ((h ((t String)) -> Pair (r (ask :q t))))'
-        ' (list/map-effect ((x (list "a" "b"))) :max 2 (h x))))', (), "prompt_value_escape"),
+        ' (list/map-effect ((x (list "a" "b"))) :max 2 (h x))))', ()),
 }
 LOCAL_RESULT = {"a generic procedure without a prompt": "Int", "the local called in a map body": "List[Pair]"}
 
 
 @pytest.mark.parametrize("shape", sorted(IN_A_LOCAL_REFUSED))
-def test_role_with_a_provider_bound_called_in_a_local_keeps_the_base_refusal(tmp_path, shape):
+def test_role_with_a_captured_provider_called_in_a_local_keeps_the_base_refusal(tmp_path, shape):
     body, definitions, code = IN_A_LOCAL_REFUSED[shape]
 
-    assert outcome(tmp_path, body, ROLE, *definitions, result=LOCAL_RESULT.get(shape, "Pair")) == ("refused", code)
+    assert outcome(tmp_path, body, ROLE, *definitions) == ("refused", code)
 
 
-EACH = '(list/map-effect ((x (list "a" "b"))) :max 2 MODE CALL)'
+@pytest.mark.parametrize("shape", sorted(IN_A_LOCAL_BUILDS))
+def test_role_with_an_extern_bound_called_in_a_local_builds(tmp_path, shape):
+    body, definitions = IN_A_LOCAL_BUILDS[shape]
+
+    assert outcome(tmp_path, body, ROLE, *definitions, result=LOCAL_RESULT.get(shape, "Pair"))[0] == "builds"
+
+
+ROLE_IN_A_LOCAL = ('(let* ((m "claude-haiku-5-5") (r (bind-proc (proc-ref role) :who providers.review :model MODEL'
+                   ' :timeout 60))) (let-proc ((g ((t String)) -> Result (r (work :task t)))) CALL))')
+
+
+@pytest.mark.parametrize("model", ['"claude-haiku-5-5"', "m"], ids=["a literal model", "a model from a name"])
+def test_role_bound_outside_a_local_is_called_inside_it(tmp_path, model):
+    """Row let-proc-role-capture, run on the stand-in: one launch, from the local, with the role's model."""
+    body = ROLE_IN_A_LOCAL.replace("MODEL", model).replace("CALL", '(g "x")')
+
+    assert _launched_models(_run(tmp_path, body)) == ["claude-haiku-5-5"]
+
+
+@pytest.mark.parametrize("bound, call", [
+    (":who providers.review", "(r (work :task t))"),
+    ("", "(r providers.review (work :task t))"),
+], ids=["a provider bound", "the provider an argument"])
+def test_role_called_in_a_local_reads_its_operand_where_it_was_bound(tmp_path, bound, call):
+    """A name the role binds, bound again between the local and the local's call, does not change the launched
+    model: the local reads the role's pre-bound operand, not the name (with the provider an argument, `main` at
+    `a0dc22fe` launched the rebound model)."""
+    body = (f'(let* ((m "claude-haiku-5-5") (r (bind-proc (proc-ref role) {bound} :model m :timeout 60)))'
+            f' (let-proc ((g ((t String)) -> Result {call})) (let* ((m "claude-sonnet-5-5")) (g "x"))))')
+
+    assert _launched_models(_run(tmp_path, body)) == ["claude-haiku-5-5"]
+
+
+# Review of the let-proc fix (2026-11-30), finding 1: a second role of the same name, bound between the local and its
+# call, pre-binds its operand under a name of its own; the local reads the first role's. The inner `z` launches first.
+def _role(model: str, who: str = "") -> str:
+    return f"(bind-proc (proc-ref role) {who}:model {model} :timeout 60)"
+
+
+def _two_roles(*, who: str = "", inner: str, then: str) -> str:
+    call = (lambda task: f"(r (work :task {task}))") if who else (lambda task: f"(r providers.review (work :task {task}))")
+    local = f"(let-proc ((g ((t String)) -> Result {call('t')}))"
+    return (f'(let* ((m "claude-haiku-5-5") (r {_role("m", who)})) {local} '
+             + then.replace("INNER", inner).replace("Z", call('"y"')) + "))")
+
+
+SECOND_ROLE = {
+    "after the inner role's call": _two_roles(inner=_role("m2"), then='(let* ((m2 "claude-sonnet-5-5") (r INNER) (z Z)) (g "x"))'),
+    "with a provider bound": _two_roles(who=":who providers.review ", inner=_role("m2", ":who providers.review "),
+                                        then='(let* ((m2 "claude-sonnet-5-5") (r INNER) (z Z)) (g "x"))'),
+    "before the inner role's call": _two_roles(inner=_role("m2"),
+                                               then='(let* ((m2 "claude-sonnet-5-5") (r INNER) (a (g "x"))) Z)'),
+    "the inner role binding the same name": _two_roles(inner=_role("m"),
+                                                       then='(let* ((m "claude-sonnet-5-5") (r INNER) (z Z)) (g "x"))'),
+}
+SECOND_ROLE_ORDER = {"before the inner role's call": ["claude-haiku-5-5", "claude-sonnet-5-5"]}
+AS_ROLE = "(defmacro as-role (name model body) (let* ((name (bind-proc (proc-ref role) :model model :timeout 60))) body))"
+
+
+@pytest.mark.parametrize("shape", sorted(SECOND_ROLE))
+def test_a_second_role_of_the_same_name_does_not_change_the_locals_model(tmp_path, shape):
+    launched = _launched_models(_run(tmp_path, SECOND_ROLE[shape]))
+
+    assert launched == SECOND_ROLE_ORDER.get(shape, ["claude-sonnet-5-5", "claude-haiku-5-5"])
+
+
+def test_two_expansions_of_one_role_template_keep_their_models(tmp_path):
+    """Both bindings of `r` come from one template position; each expansion pre-binds its operand on its own."""
+    body = ('(let* ((m "claude-haiku-5-5")) (as-role r m (let-proc ((g ((t String)) -> Result'
+            ' (r providers.review (work :task t)))) (let* ((m2 "claude-sonnet-5-5")) (as-role r m2'
+            ' (let* ((z (r providers.review (work :task "y")))) (g "x")))))))')
+
+    assert _launched_models(_run(tmp_path, body, AS_ROLE)) == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+
+
+EACH ='(list/map-effect ((x (list "a" "b"))) :max 2 MODE CALL)'
 BUILDS_BESIDE_THE_GUARD = {
     "a local with a literal bound": (
         '(let* ((r (bind-proc (proc-ref role) :model "m"))) (let-proc ((h ((t String)) -> Pair'
@@ -216,6 +301,33 @@ BUILDS_BESIDE_THE_GUARD = {
                                  ("no extern bound", "(bind-proc (proc-ref role) :model model)",
                                   f"(r providers.a {ASK})"))},
 }
+
+
+def _refused_at(root: Path, body: str, *definitions: str, result: str = "Pair") -> tuple[str, str]:
+    """The code of the one diagnostic a refused build gives, and the source text from its span on (10 characters)."""
+    with pytest.raises(LispFrontendCompileError) as stopped:
+        build(root, body, *definitions, result=result)
+    (diagnostic,) = stopped.value.diagnostics
+    text = (root / "m.orc").read_text(encoding="utf-8")
+    return diagnostic.code, text[diagnostic.span.start.offset:][:10]
+
+
+def test_role_from_a_rebound_provider_parameter_is_refused_at_its_operand(tmp_path):
+    """Row role-provider-parameter-shadowed: refused where the procedure is reached, at the role's operand `w`."""
+    f2 = ("(defproc f2 ((w Provider)) -> Pair\n"
+          f"    (let* ((r (bind-proc (proc-ref role) :who w :model \"m\"))) (let* ((w 5)) (r {ASK}))))")
+
+    assert _refused_at(tmp_path, "(f2 providers.a)", ROLE, f2) == ("prompt_value_escape", 'w :model "')
+
+
+def test_local_passed_a_captured_provider_is_refused_where_it_is_called(tmp_path):
+    """Review of the let-proc fix, finding 2: a called procedure whose local captures a reference over a procedure
+    that is not generic with an extern bound (an uncalled one builds) is refused at the local's call."""
+    take = "(defproc take ((w Provider) (k Int)) -> Int k)"
+    use = ("(defproc use ((n Int)) -> Int (let* ((f (bind-proc (proc-ref take) :w providers.a)))"
+           " (let-proc ((g ((q Int)) -> Int (f q))) (g n))))")
+
+    assert _refused_at(tmp_path, "(use n)", take, use, result="Int") == ("prompt_value_escape", "(g n))))\n ")
 
 
 @pytest.mark.parametrize("shape", sorted(BUILDS_BESIDE_THE_GUARD))
