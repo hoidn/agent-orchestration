@@ -1699,8 +1699,8 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   of the broken-resume path only the refusal on resume is in place; the minor version increment,
   the tag of the last release that resumes such runs and the compatibility-table row are not done.
   The same holds for the correction of a loop state or `match` arm binder that hides a bound
-  argument, above, and for the next four. All six are owed at the next release, `0.4.0`, which
-  creates the compatibility table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
+  argument, above, and for the five below that move digests. All seven are owed at the next
+  release, `0.4.0`, which creates the compatibility table with a row for each ([open item](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)).
 - **A `let-proc` local called by name reads each capture where the local is written.** A local
   called by name (or through a `let*` name bound to it and called) passed each capture the
   expression its name was bound to, read where the local was called: a name that expression read,
@@ -1774,6 +1774,27 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   is refused now holds such a local that is never called, or sits in a procedure no call reaches:
   it could not be called without the refusal (rows let-proc-provider-parameter-capture-uncalled,
   -unreached). No program that is still built changes its closed program, digest or identities.
+- **A `let-proc` local called by name reads a computed capture from its binder only.** A local
+  with an effect, called by name (directly, twice in an operand, through a `let*` or in an `if`
+  branch), that captures a `let*` name bound to a value computed from another name also prepared
+  that value again from its expression where the local was called. With an effect in the value (an
+  `if`, `match` or `cond` with one in a branch or its condition, a `let*` with one), the program
+  built and its run stopped with `checked command has no argv transport` (rows
+  let-proc-effect-capture-if-called, -twice and their neighbours); now it runs, the effect once.
+  With a pure value (`(+ k 1)`, a record, a pure `if` or `match`) the second computation was dead
+  and the run was right. Both kinds compile under a new digest, so `resume` of a run of one
+  recorded before this change refuses with `resume_program_changed`: start a new run. A local with
+  no effect, a capture bound to a literal, a name or an effect itself, and a local passed with
+  `proc-ref` keep their digests: over 504 generated programs the digest moved for 120 (the 72 that
+  stopped and 48 pure ones), and the experiments inventory and the corpora are unchanged.
+- **A `let-proc` local that is never referenced copies a role it captures.** A local over a role
+  bound outside it with a provider extern's name (`(bind-proc (proc-ref role) :who providers.review
+  …)`), never called, kept the role as a capture parameter and was refused `prompt_value_escape`
+  at its call of the role; the same local called ran (row let-proc-extern-role-uncalled, also a
+  group member never called, the role's name bound again after the local, in a procedure). Every
+  local now copies the role into its body, as a called one did, and such a program builds. No
+  program that built before changes its closed program, digest or identities (over 363 generated
+  programs, and the experiments inventory).
 
 ### Run-time corrections without a new target
 
