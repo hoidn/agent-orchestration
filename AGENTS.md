@@ -80,8 +80,10 @@ For Codex, escalate code implementation or revision from Luna to Sol 6.1 high wh
 If you are Claude, use the following models for the respective subagent roles:
 - Implementation: Opus 5.5 high
 - Review: Opus 5.5 high
-- Design: Fable 5.1 xhigh
-- planning: Fable 5.1 high
+- Design: Opus 5.5 xhigh
+- planning: Opus 5.5 high
+
+Owner, 2026-11-30: "use more opus subagents from now on", then, shown that the session had launched 64 Opus and 12 Fable subagents, every Fable one for design or planning: "increase the ratio of opus to fable subagents that you use". The coordinator's reading, stated to the owner and not contradicted: every subagent of a Claude coordinator runs on Opus, design and planning included (the list above); a Fable subagent runs only when the owner asks for Fable by name; and the coordinator hands more of its own hands-on work (documentation passes, merge preparation, conflict resolution, scripted checks, ledger edits) to Opus subagents, keeping rulings, spend approvals, the final read of a diff, the fast-forward of `main` and the report to the owner.
 
 Revision applies accepted findings; corrections to specs, designs, or plans that require new architectural decisions return to Design. Return code corrections to the existing implementer when possible. Use a reviewer distinct from the author.
 
