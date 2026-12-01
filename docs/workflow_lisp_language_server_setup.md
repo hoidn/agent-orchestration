@@ -400,7 +400,7 @@ characters is itself cut there and ends in `…`.
 | the head of a form (`list/map-effect`, `list/take`, a call) | the type of the whole form, `(list/take …): List[String]`; for a built-in form, then its text below |
 | the head of a built-in form (`defprompt`, `let*`, `provider-result`), the file's root `workflow-lisp` and the `defmodule`, `import` and `export` heads | `**form** name`, its syntax line as a `lisp` block, one sentence of what it does, and one line per keyword it takes |
 | a built-in form's keyword (`:model` of `provider-result`, `:fills`), a slot's kind (`:text` in `:fills`), a header keyword (`:language`, `:target-dsl`), `import`'s `:as` and `:only` | `**keyword** :model · provider-result` and that keyword's line |
-| a symbol written as a built-in keyword's value that no type, link or definition answers for (`relpath` after `:kind` in `defpath`) | that keyword's text, as at the keyword |
+| a built-in symbol written as a keyword's value: `relpath` after `:kind` in `defpath` (an author's name after a keyword, such as a schema after `:include` or a type after `:returns`, shows no keyword text) | that keyword's text, as at the keyword |
 | a built-in type written as a type (`String`, `List[String]`, `Prompt[T]`) | one line per built-in type it names (`List[T]` and `String`) |
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |

@@ -6,6 +6,9 @@ the Markdown's heading (its first `**kind**` line, before any ` — `), or `None
 
 from __future__ import annotations
 
+from pathlib import Path
+import shutil
+
 import pytest
 
 from tests.test_workflow_lisp_lsp_definition_coverage import COVERAGE_ROOT, GD_ENTRY, GD_FIELDS, GD_TWINS
@@ -31,6 +34,8 @@ HEADER_CASES = {
 KEYWORD_VALUE_CASES = {
     "defpath-kind": ((GD_TWINS, 11, 24), ((11, 23, 11, 30), "**keyword** `:kind` · `defpath`")),
     "binder-after-on-exhausted": ((GD_FIELDS, 18, 95), ((18, 94, 18, 99), "**binding** `state` · `lsp_gd/fields.orc:20`")),
+    # the dot of that dotted binder: no link starts there, and no keyword text either
+    "dot-of-a-binder-after-on-exhausted": ((GD_FIELDS, 18, 99), None),
 }
 
 
@@ -89,3 +94,41 @@ def test_hover_on_a_type_written_in_a_loop_state_seed(coverage_server: _HoverWor
 def test_hover_on_a_constructor_written_as_on_exhausted(coverage_server: _HoverWorkspace, case: str) -> None:
     cursor, expected = ON_EXHAUSTED_CASES[case]
     assert _heading(coverage_server.hover(*cursor)) == expected
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCHEMA_ROOT = REPO_ROOT / "tests" / "fixtures" / "workflow_lisp" / "modules" / "valid" / "schema_import"
+PROPOSAL = REPO_ROOT / "workflows" / "examples" / "improve_experiment_proposal.orc"
+PROPOSAL_INPUTS = REPO_ROOT / "workflows" / "examples" / "inputs" / "improve_experiment_proposal"
+
+
+def _proposal_root(tmp_path: Path) -> Path:
+    """The proposal workflow with its manifests and the prompt files they name, at their workspace paths."""
+
+    root = tmp_path / "proposal"
+    root.mkdir()
+    shutil.copy(PROPOSAL, root / PROPOSAL.name)
+    for manifest in PROPOSAL_INPUTS.glob("*.json"):
+        shutil.copy(manifest, root / manifest.name)
+    prompts = Path("prompts/workflows/improve_experiment_proposal")
+    shutil.copytree(PROPOSAL.parent / prompts, root / prompts)
+    return root
+
+
+# an author's name after a built-in keyword whose value is no built-in symbol keeps no keyword text
+def test_a_schema_name_after_include_shows_no_keyword_text(tmp_path: Path) -> None:
+    workspace = _HoverWorkspace(SCHEMA_ROOT, tmp_path, {})
+    try:
+        assert workspace.hover("neurips/entry.orc", 7, 15) is None
+    finally:
+        workspace.close()
+
+
+def test_a_type_after_returns_shows_no_keyword_text(tmp_path: Path) -> None:
+    options = {"provider_externs_path": "providers.json", "prompt_externs_path": "prompts.json",
+               "command_boundaries_path": "commands.json"}
+    workspace = _HoverWorkspace(_proposal_root(tmp_path), tmp_path, options)
+    try:
+        assert workspace.hover(PROPOSAL.name, 56, 30) is None
+    finally:
+        workspace.close()

@@ -493,8 +493,7 @@ def build_navigation_index(
             compile_result, syntax, prompt_tokens, normalized_symbols,
             tuple(definition_links.values()), hover_views["hover_targets"], own_names),
         own_names=own_names,
-        builtin_hovers=_builtin_hovers(compile_result, syntax, own_names, tuple(definition_links.values()),
-                                       frozenset(span for span, _ in hover_views["expression_types"])),
+        builtin_hovers=_builtin_hovers(compile_result, syntax, own_names, tuple(definition_links.values())),
         completion_contexts_by_path=tuple(
             (path, tuple(sorted(rows.items()))) for path, rows in sorted(contexts.items(), key=lambda item: item[0].as_posix())),
         extern_names=_extern_names(compile_result, syntax),
@@ -841,7 +840,6 @@ def _builtin_hovers(
     syntax: Mapping[SourceSpan, object],
     own_names: tuple[tuple[SourceSpan, SourceSpan], ...],
     links: tuple[DefinitionLink, ...],
-    typed: frozenset[SourceSpan],
 ) -> tuple[tuple[SourceSpan, str], ...]:
     """The registry text of each built-in head, keyword and type name in the original syntax of the compile.
 
@@ -849,11 +847,9 @@ def _builtin_hovers(
     first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
     name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
     called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
-    token where a definition's own name or a link's reference starts (the root of `state.notes`) keeps that
-    answer. The file header and the
-    directives answer from the reader's `header_tokens` (`_header_rows`). An identifier written as a built-in
-    keyword's value (`relpath` after `:kind`) shows that keyword's text, unless a type line is kept for it
-    (`typed`: an author's name, such as a parameter after `:max`).
+    token that is a definition's own name or a link's reference keeps that answer. The file header and the
+    directives answer from the reader's `header_tokens` (`_header_rows`). A built-in symbol written as a
+    keyword's value (`relpath` after `:kind`, `_SYMBOL_VALUE_KEYWORDS`) shows that keyword's text.
     """
 
     elaborated = _elaborated_spans(compile_result)
@@ -862,23 +858,22 @@ def _builtin_hovers(
         compiled = compile_result.compiled_results_by_name.get(module_name)
         if compiled is None:
             continue
-        walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated, typed)
+        walk = _FormWalk(_macro_forms(compile_result, source, compiled), elaborated)
         for form in source.syntax_module.forms:
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_header_rows(source.syntax_module))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
-    taken = {_start_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
-    return tuple((span, text) for span, text in rows.items() if _start_key(span) not in taken)
+    taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
+    return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
 
 
 @dataclass(frozen=True, slots=True)
 class _FormWalk:
     """What the walk of one module's original syntax needs: its macros (name to the library form each one
-    is, if any), the spans where the compiler elaborated a form, and the identifiers with type lines."""
+    is, if any) and the spans where the compiler elaborated a form."""
 
     macros: Mapping[str, str | None]
     elaborated: frozenset[SourceSpan]
-    typed: frozenset[SourceSpan]
 
 
 def _elaborated_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
@@ -913,6 +908,10 @@ def _macro_forms(compile_result: LinkedStage3CompileResult, source: object, comp
             spec.owner_module == f"stdlib_modules/{binding.module_name}.orc")
         forms.setdefault(name, binding.member_name if library else None)
     return forms
+
+
+# Keywords whose value is a built-in symbol, not an author's name: there the symbol shows the keyword's text.
+_SYMBOL_VALUE_KEYWORDS = frozenset({("defpath", ":kind")})
 
 
 # Keywords of a form whose value is a keyword-headed list of the author's names (a child run's inputs,
@@ -953,8 +952,8 @@ def _item_rows(
     walk: _FormWalk,
     names: bool,
 ) -> Iterator[tuple[SourceSpan, str]]:
-    """The keyword rows of one list's items, the row of an untyped identifier written as a keyword's value
-    (the keyword's text), and the rows of the lists among them."""
+    """The keyword rows of one list's items, the row of a built-in symbol written as a keyword's value (the
+    keyword's text), and the rows of the lists among them."""
 
     author_lists = _AUTHOR_KEYWORD_LISTS.get(next((found for _, found in chain if found), None), frozenset())
     previous, previous_owner = None, None
@@ -962,7 +961,8 @@ def _item_rows(
         owner = _keyword_owner(item.value, chain) if type(item) is SyntaxKeyword and not names else None
         if owner is not None:
             yield item.span, _keyword_markdown(item.value, *owner)
-        elif previous_owner is not None and type(item) is SyntaxIdentifier and item.span not in walk.typed:
+        elif previous_owner is not None and type(item) is SyntaxIdentifier \
+                and (previous_owner[0], previous.value) in _SYMBOL_VALUE_KEYWORDS:
             yield item.span, _keyword_markdown(previous.value, *previous_owner)
         yield from _form_rows(item, chain, walk, type(previous) is SyntaxKeyword and previous.value in author_lists)
         previous, previous_owner = item, owner
@@ -2261,11 +2261,8 @@ def _type_name_links(
             identifier = _type_identifier(syntax, span, type_name)
             if identifier is None or Path(span.start.path).resolve(strict=False) != path:
                 continue
-            try:
-                type_ref = environment.resolve_type(
-                    type_name, span=span, form_path=(), local_type_params=type_params, prompt_parameter=True
-                )
-            except LispFrontendCompileError:
+            type_ref = _resolved_type_name(environment, type_name, span, type_params)
+            if type_ref is None:
                 continue
             spans = _nominal_definition_spans(type_ref, environment, compile_result)
             if len(spans) == 1:
