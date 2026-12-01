@@ -31,7 +31,9 @@ session id, in its registry file and a new transcript); `exit_early` (exits 3 be
 `ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its `turn_duration` line in two parts, a second apart);
 `garbled` (writes a line that is not JSON into its transcript before it answers); `slow_busy` (a typed line turns the
 registry `busy` 1.5 s after it is read, not at once, as a person's line may reach the real client a moment late).
-When it exits it writes `kit/tui-exit-<name>.json`: the number of `turn_duration` rows it wrote by then (`ends`) and
+`exit_after_prompt` (exits 3 right after writing the task's prompt row, before answering); `pre_row` (writes a
+meta row into its transcript and reads `idle` for 5 s before the task's prompt row); `short_idle` (after its first
+`turn_duration` it reads `idle` for 1 s, then starts a turn of its own with its own `turn_duration`). When it exits it writes `kit/tui-exit-<name>.json`: the number of `turn_duration` rows it wrote by then (`ends`) and
 its exit time (`at`, Unix seconds).
 """
 import json
@@ -175,12 +177,27 @@ FIRST = {"block": block, "exit_early": exit_early, "interrupted": interrupted, "
          "torn": lambda: (answer(), end(torn=True)), "garbled": lambda: (write(b"{not json\n"), answer(), end())}
 
 
+def short_idle():
+    answer()
+    end()
+    time.sleep(1.0)
+    set_status("busy")
+    user("<task-notification><status>completed</status></task-notification>", origin="task_notification")
+    answer()
+    end()
+
+
+FIRST["short_idle"] = short_idle
+
+
 def turn(text, first=False):
     if mode == "slow_busy" and not first:
         time.sleep(1.5)
     set_status("busy")
     user(text)
     time.sleep(STEP)
+    if first and mode == "exit_after_prompt":
+        raise SystemExit(3)
     special = FIRST.get(mode) if first else None
     if special is not None:
         special()
@@ -225,6 +242,9 @@ def main():
     print("stand-in claude ready", flush=True)
     set_status("idle")
     time.sleep(0.5)
+    if mode == "pre_row":
+        row("system", subtype="informational", isMeta=True)
+        time.sleep(5)
     turn(prompt, first=True)
     while True:
         line = read_line()
@@ -239,6 +259,8 @@ def main():
 try:
     main()
 finally:
+    for ending in (signal.SIGHUP, signal.SIGTERM):      # a late hang-up must not cut the exit's writes short
+        signal.signal(ending, signal.SIG_IGN)
     registry.unlink(missing_ok=True)
     (Path(os.environ["STAND_IN_KIT"]) / f"tui-exit-{os.environ['STAND_IN_NAME']}.json").write_text(
         json.dumps({"ends": state["ends"], "at": time.time()}))

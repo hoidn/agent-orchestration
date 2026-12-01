@@ -738,3 +738,93 @@ def test_hold_released_restarts_the_quiet_window(kits, homes):
 
     assert process.returncode == 0, stderr
     assert _tui_exit(kit)["ends"] == 2              # hung up after the typed turn, not in it
+
+
+
+def test_headless_never_after_a_client_that_took_the_task_and_exited(kits):
+    """The client exits right after its transcript has the task's prompt row, before or after the adapter's start
+    has checked the pane: the task was taken, so the call fails and does not run its task again headless."""
+    kit = kits("exit_after_prompt")
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert (code, _failed(kit)) == (1, ["interactive_client_exited"]), stderr
+    assert _codes(stdout + stderr) == [("interactive", "interactive")]
+    assert len(_argvs(kit, "item0")) == 1
+
+
+
+@pytest.fixture
+def failing_start(monkeypatch, homes):
+    """The adapter's start sees the pane exited (as when the client exits before the start has checked it), once
+    the client's transcript exists when `taken` is set: the start-failure branch, deterministically."""
+    from orchestrator.providers import interactive_terminal as terminal
+    started, original = terminal.InteractiveTerminalTurnQueueAdapter.start, terminal.PaneProcessStatus
+    state = {"in_start": False, "taken": False}
+
+    def start(self, *args, **kwargs):
+        state["in_start"] = True
+        try:
+            return started(self, *args, **kwargs)
+        finally:
+            state["in_start"] = False
+
+    def status(self, *args, **kwargs):
+        if state["in_start"]:
+            if state["taken"]:
+                _wait(lambda: any(homes.glob("projects/*/*.jsonl")))
+            return original(state="exited", return_code=1)
+        return real(self, *args, **kwargs)
+
+    real = terminal._TmuxInteractiveTerminalBackend.pane_process_status
+    monkeypatch.setattr(terminal.InteractiveTerminalTurnQueueAdapter, "start", start)
+    monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "pane_process_status", status)
+    return state
+
+
+def _in_process(kit, monkeypatch, *arguments) -> int:
+    from orchestrator.cli.main import main
+    monkeypatch.chdir(kit.ws)
+    monkeypatch.setenv("PATH", closed_path(kit.bin))
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    return main([*RUN, *arguments])
+
+
+def test_headless_after_a_failed_start_still_prints_the_interactive_line_first(kits, monkeypatch, capsys,
+                                                                                failing_start):
+    kit = kits("exit_unstarted")
+    assert _in_process(kit, monkeypatch, "--chat") == 0
+    out, err = capsys.readouterr()
+
+    assert _codes(out + err) == [("interactive", "interactive"), ("open input", "interactive_task_not_taken")]
+
+
+def test_headless_never_after_a_failed_start_whose_client_took_the_task(kits, monkeypatch, capsys, failing_start):
+    failing_start["taken"] = True
+    kit = kits("exit_after_prompt")
+    assert _in_process(kit, monkeypatch, "--chat") == 1
+    capsys.readouterr()
+
+    assert (_failed(kit), len(_argvs(kit, "item0"))) == (["interactive_client_exited"], 1)
+
+
+
+# --- launch: the three rules of the end, pinned by when the client is hung up (design N5) --------------------------
+
+
+def test_launch_idle_before_the_prompt_row_with_a_transcript_does_not_end_the_turn(kits):
+    """The end marker must follow the task's prompt row: the transcript exists and the registry reads `idle` for
+    5 s before the prompt is submitted, and the client is hung up only after the turn."""
+    kit = kits("pre_row")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _tui_exit(kit)["ends"] == 1
+
+
+def test_launch_short_idle_between_two_turns_of_the_client_does_not_end_the_turn(kits):
+    """The quiet window: a 1-second `idle` between the client's own turns is not the end."""
+    kit = kits("short_idle")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _tui_exit(kit)["ends"] == 2

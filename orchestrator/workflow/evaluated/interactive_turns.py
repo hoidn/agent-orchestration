@@ -205,20 +205,33 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         exclusive=True)
     adapter = InteractiveTerminalTurnQueueAdapter(attempt_files.workspace, socket_root=TRANSPORT_ROOT,
                                                   reservation=reservation)
+    watch_line, type_line = attach_lines(reservation.path / "tmux.sock", reservation.session)
+    say(console_line("interactive", "interactive", f"attach: {type_line}"))
+    note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
     outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
     if outcome.status != "started":
-        if not outcome.provider_zero_survivor_proven:
-            raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
-                                       f"({outcome.error_code}) and its cleanup is incomplete")
-        _record(attempt_files, invocation.env, session_id, "not_taken", (None, None))
-        return TaskTurn(None, "interactive_task_not_taken")
+        return _failed_start(outcome, attempt_files, invocation.env, session_id, note)
     ended = _started_turn(adapter, outcome.handle, attempt_files, invocation.env, session_id, reservation.session,
-                          deadline, say, note)
+                          deadline, note)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
 
 
-def _started_turn(adapter, handle, attempt_files, env, session_id: str, session: str, deadline, say, note) -> str:
+def _failed_start(outcome, attempt_files, env, session_id: str, note) -> TaskTurn:
+    """A start that did not reach a running client: not taken unless the client wrote the task's transcript before
+    it ended (then the task was taken, and the call fails as after any exit, N5)."""
+    if not outcome.provider_zero_survivor_proven:
+        raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
+                                   f"({outcome.error_code}) and its cleanup is incomplete")
+    if claude_transcript(env, session_id) is not None:
+        _record(attempt_files, env, session_id, "client_exited", (None, None))
+        raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
+    _record(attempt_files, env, session_id, "not_taken", (None, None))
+    note("Interactive task turn: the client did not take it")
+    return TaskTurn(None, "interactive_task_not_taken")
+
+
+def _started_turn(adapter, handle, attempt_files, env, session_id: str, session: str, deadline, note) -> str:
     """From a started client to its hang-up and the turn's record (N9), with its process group and tmux server in the
     run's live calls through the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal
     included, hangs the client up and writes the record first."""
@@ -229,9 +242,6 @@ def _started_turn(adapter, handle, attempt_files, env, session_id: str, session:
                           if pgid is not None]
             for registration in registered:
                 live.enter_context(live_invocation(registration))
-            watch_line, type_line = attach_lines(handle.socket_path, session)
-            say(console_line("interactive", "interactive", f"attach: {type_line}"))
-            note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
             watch = _Watch(adapter, handle, env, session_id, deadline, session, note,
                            cancelled=lambda: any(registration.cancellation_requested for registration in registered))
             ended = watch.run()
