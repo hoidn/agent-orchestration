@@ -604,10 +604,12 @@ def test_extern_prompt_is_distinct_from_unapplied_prompt_declaration():
 
 
 @pytest.mark.parametrize("pending", [False, True])
-def test_lexical_provider_prompt_aliases_and_residual_shadow_remain_capturable(tmp_path, pending):
+def test_lexical_prompt_alias_and_residual_shadow_remain_capturable(tmp_path, pending):
+    """A `Provider` binder is not capturable (frontend specification §7.8; rows let-proc-provider-parameter-capture-*
+    of the defect record): beside the procedure's `Provider` parameter, a local captures its `Prompt` alias."""
     signature = "(reviewer)" if pending else "((reviewer Int)) -> Int"
     body = f'''(let-proc ((hook {signature}
-      (let* ((provider-alias provider-param) (prompt-alias prompt-param)) reviewer)))
+      (let* ((prompt-alias prompt-param)) reviewer)))
       (apply-int (proc-ref hook) n))'''
     declarations = DECLARATIONS + f'''(defproc wrapper
       ((provider-param Provider) (prompt-param Prompt) (n Int)) -> Int
@@ -618,9 +620,9 @@ def test_lexical_provider_prompt_aliases_and_residual_shadow_remain_capturable(t
                                   provider_externs={"reviewer": "codex"})
     locals_ = _local_bases(typed)
     assert locals_
-    assert all(local.definition.generated_local_procedure.capture_names == ("prompt-param", "provider-param")
+    assert all(local.definition.generated_local_procedure.capture_names == ("prompt-param",)
                for local in locals_)
-    assert all(tuple(typ.name for _, typ in local.signature.params) == ("Prompt", "Provider", "Int")
+    assert all(tuple(typ.name for _, typ in local.signature.params) == ("Prompt", "Int")
                for local in locals_)
     assert all(local.typed_body.type_ref.name == "Int" for local in locals_)
 

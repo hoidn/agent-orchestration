@@ -67,6 +67,7 @@ from .prompt_values import (
     bind_compile_time_arguments,
     compile_time_arguments,
     compile_time_kind,
+    refuse_captured_provider,
     references_captured_with_a_provider,
     is_bound_operand,
     compile_time_specialization_name,
@@ -1380,6 +1381,7 @@ def _typecheck_let_proc_expr_impl(
         from .typecheck_agents import require_no_agent
         require_no_agent(capture_type, where=f"`let-proc` capture `{capture_name}`", span=expr.binding.span,
                          form_path=expr.binding.form_path, code="let_proc_capture_agent_forbidden")
+        refuse_captured_provider(expr.binding, capture_type, capture_name)
         capture_params.append(
             ProcedureParam(
                 name=capture_name,

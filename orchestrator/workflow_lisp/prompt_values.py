@@ -165,20 +165,20 @@ def refuse_provider_value(expr: NameExpr) -> None:
                 span=expr.authored_span or expr.span, form_path=expr.form_path, expansion_stack=expr.expansion_stack)
 
 
-def refuse_captured_provider(expr: Any, type_ref: object) -> None:
-    """Called where a `let-proc` local's captured `Provider` is lowered: a `Provider` the local captured (a parameter
-    of its procedure) is not a value a local receives. The closed build calls it where the capture has no binder to
-    read, at the local's call or at the call of the procedure holding it when that procedure is inlined (row
-    let-proc-provider-parameter-capture); a procedure no call reaches is not lowered there and builds. The
-    expansion of a procedure into its caller calls it too (`functions._refuse_provider_captured_by_an_expanded_local`,
-    row let-proc-provider-parameter-capture-forwarded), for every caller, one no call reaches included. Any other
-    type returns, and the caller goes on as before."""
+def refuse_captured_provider(at: Any, type_ref: object, capture: str | None = None) -> None:
+    """A `Provider` is not a value a `let-proc` local receives. Called with `capture` where a local's captures are
+    typed, `at` the local's binding: a capture of type `Provider` is a binder (a `Provider` parameter or a `let*`
+    name; a provider extern's own name is read by name, never captured), refused called or not. Called without it
+    by the closed build where a capture has no binder to read, `at` the call: the provider extern bound by a
+    reference over a procedure that is not generic, which the local captures (generic-references test
+    `test_local_passed_a_captured_provider_is_refused_where_it_is_called`). Any other type returns."""
 
-    if compile_time_kind(type_ref) == "provider":
-        _refuse("a `Provider` reaches a `let-proc` local as a captured value in or under this call, which a local "
-                "does not receive: call the provider outside the local, where it is in scope",
-                span=expr.span, form_path=expr.form_path,
-                expansion_stack=getattr(expr, "expansion_stack", ()))
+    if compile_time_kind(type_ref) != "provider":
+        return
+    what = ("a `Provider` reaches a `let-proc` local as a captured value in or under this call" if capture is None
+            else f"`let-proc` local `{at.local_name}` captures `{capture}`, a `Provider`")
+    _refuse(f"{what}, which a local does not receive: call the provider outside the local, where it is in scope",
+            span=at.span, form_path=at.form_path, expansion_stack=getattr(at, "expansion_stack", ()))
 
 
 # ---------------------------------------------------------------------------------------------
