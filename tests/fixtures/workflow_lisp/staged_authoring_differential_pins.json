@@ -1052,6 +1052,10 @@
   "builds",
   "sha256:f90ec7a83db8c240266a6017d471ac01b4447cdd334821d56521c74a7f7b0a44"
  ],
+ "d3-r-c5-plain-capture-effect-body": [
+  "builds",
+  "sha256:504df290abff5cc2c1aef28ebf1297464418921f111e03b3b7e923c0f6e04c20"
+ ],
  "d3-r-d3-enclosing-request": [
   "builds",
   "sha256:f99cd55e132457eee4250cda5325d80fc1938fb962a28dc9b8500d7409558e90"
@@ -1087,6 +1091,10 @@
  "d3-r-d3-two-types": [
   "builds",
   "sha256:33c3d5eeacac6a711148363b56b985dfdff524c247de501c147255bed8982145"
+ ],
+ "d3-r-v5-plain-let-capture-generic-call-serial": [
+  "builds",
+  "sha256:da9a540aefffc1680f8f3e6a998604dcb2d415eec145b883566b6a3bb05f7110"
  ],
  "d3-serial-direct": [
   "builds",

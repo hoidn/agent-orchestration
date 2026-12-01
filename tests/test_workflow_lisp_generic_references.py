@@ -237,6 +237,27 @@ def test_role_called_in_a_local_reads_its_operand_where_it_was_bound(tmp_path, b
     assert _launched_models(_run(tmp_path, body)) == ["claude-haiku-5-5"]
 
 
+ALIAS_CALLS = {"provider-result": "(provider-result providers.review :model mm :timeout-sec 60 :prompt (work :task t))",
+               "role": "(role providers.review mm 60 (work :task t))"}
+ALIAS_USES = {"m bound again": '(let* ((m "claude-sonnet-5-5")) (g "x"))',
+              "mm bound again": '(let* ((mm "claude-sonnet-5-5")) (g "x"))',
+              "m bound again, the local passed on": '(let* ((m "claude-sonnet-5-5")) (apply (proc-ref g)))',
+              "nothing bound again": '(g "x")'}
+
+
+@pytest.mark.parametrize("use", sorted(ALIAS_USES))
+@pytest.mark.parametrize("call", sorted(ALIAS_CALLS))
+def test_local_reads_a_captured_model_name_where_it_is_written(tmp_path, call, use):
+    """Row let-proc-alias-capture-rebound with a model: the local captures `mm`, bound to `m`. Called directly where
+    `m` is bound again, `main` at `2599073f` launched `claude-sonnet-5-5` (the first use, with either call); every
+    other use launched `claude-haiku-5-5` there and here."""
+    body = (f'(let* ((m "claude-haiku-5-5") (mm m)) (let-proc ((g ((t String)) -> Result {ALIAS_CALLS[call]}))'
+            f' {ALIAS_USES[use]}))')
+    apply = '(defproc apply ((f ProcRef[String -> Result])) -> Result (f "x"))'
+
+    assert _launched_models(_run(tmp_path, body, apply)) == ["claude-haiku-5-5"]
+
+
 # Review of the let-proc fix (2026-11-30), finding 1: a second role of the same name, bound between the local and its
 # call, pre-binds its operand under a name of its own; the local reads the first role's. The inner `z` launches first.
 def _role(model: str, who: str = "") -> str:

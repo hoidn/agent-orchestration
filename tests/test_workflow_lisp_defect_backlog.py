@@ -74,7 +74,10 @@ inner `let*` binds again before the call) was found by the review of that plan's
 let-proc-provider-parameter-capture (a local that captures a `Provider` parameter and binds a role from it) by the
 fix of these three rows, and row let-proc-alias-capture-rebound (a local with an effect capturing an alias whose
 source is bound again before the call) by its revision, and row let-proc-provider-parameter-capture-forwarded (the
-provider forwarded through one more procedure) by the re-check of that revision.
+provider forwarded through one more procedure) by the re-check of that revision. Their fix (2026-12-01) added the
+rows let-proc-alias-capture-rebound-* and let-proc-provider-parameter-capture-* (neighbours, fixed with them but for
+the open let-proc-alias-capture-rebound-pure-parameter and the undecided let-proc-provider-parameter-capture-unreached)
+and found row let-proc-effect-capture-passed.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -153,7 +156,6 @@ KNOWN: dict[str, tuple] = {
     "D12-literal": NO_ELABORATION,
     "D12-name": BINDER_OUT_OF_SCOPE,
     "D13": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._value"),
-    "D24": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "D25": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "match-arm-binder": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._require_type"),
     "D20-subject-tag": BINDER_OUT_OF_SCOPE, "D20-let-proc-branch": OPERAND,
@@ -195,9 +197,9 @@ KNOWN: dict[str, tuple] = {
     "E6": refused("name_unknown"),
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
-    "let-proc-effect-capture": crash("ValueError", "workflow_lisp/closed/build.py:Builder.call"),
-    "let-proc-alias-capture-rebound": value(100, "x"),
-    "let-proc-provider-parameter-capture-forwarded": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
+    "let-proc-effect-capture-passed": value(3, "e", "e", "w"),
+    "let-proc-provider-parameter-capture-unreached": refused("prompt_value_escape"),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -335,6 +337,23 @@ KNOWN_AT_T0: dict[str, tuple] = {
                                             "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
     "let-proc-alias-capture-rebound": ("value", 100, "x"),
     "let-proc-provider-parameter-capture-forwarded": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-alias-capture-rebound-parameter": ("value", 100, "x"),
+    "let-proc-alias-capture-rebound-before-local": ("value", 5, "x"),
+    "let-proc-alias-capture-rebound-chain": ("value", 200, "x"),
+    "let-proc-alias-capture-rebound-expression": ("value", 100, "x"),
+    "let-proc-alias-capture-rebound-field": ("value", 100, "x"),
+    "let-proc-alias-capture-rebound-match-arm": ("crash", "CheckedFormError",
+                                                 "contracts/closed_program/check.py:_Checker._require_type"),
+    "let-proc-alias-capture-rebound-macro-binder": ("value", 100, "x"),
+    "let-proc-alias-capture-rebound-group": ("value", 100, "x"),
+    "let-proc-alias-capture-rebound-called-twice": ("value", 101, "x", "x"),
+    "let-proc-alias-capture-rebound-pure-parameter": ("crash", "ValueError",
+                                                      "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "let-proc-provider-parameter-capture-forwarded-let": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-forwarded-twice": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-take": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "let-proc-provider-parameter-capture-unreached": ("refused", "prompt_value_escape"),
+    "let-proc-effect-capture-passed": ("value", 3, "e", "e", "w"),
     "E8": ("refused", "procedure_lowering_unresolved"),
     "E9": ("refused", "procedure_call_unknown"),
     "E9-local": ("refused", "procedure_call_unknown"),
@@ -520,6 +539,21 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-provider-parameter-capture": None,
     "let-proc-alias-capture-rebound": ("value", 1, "x"),
     "let-proc-provider-parameter-capture-forwarded": ("refused", "prompt_value_escape"),
+    "let-proc-alias-capture-rebound-parameter": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-before-local": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-chain": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-expression": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-field": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-match-arm": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-macro-binder": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-group": ("value", 1, "x"),
+    "let-proc-alias-capture-rebound-called-twice": ("value", 2, "x", "x"),
+    "let-proc-alias-capture-rebound-pure-parameter": ("value", 1),
+    "let-proc-provider-parameter-capture-forwarded-let": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-forwarded-twice": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-take": ("refused", "prompt_value_escape"),
+    "let-proc-provider-parameter-capture-unreached": None,
+    "let-proc-effect-capture-passed": ("value", 3, "e", "w"),
     "E8": ("value", 3),
     "E9": ("value", 1),
     "E9-local": ("value", 5),
@@ -695,6 +729,8 @@ D11_VIA = ("(defproc via ((f ProcRef[Int -> Int]) (xs List[Int])) -> Int\n"
            "    (list/length (list/map-effect ((x xs)) :max 2 (f x))))")
 ROLE = "(let* ((role (bind-proc (proc-ref add) :n 1))) BODY)"
 ROLE_STEP = replace_exact(ROLE, "BODY", "(let-proc ((step ((x Int)) -> Int (role x))) BODY)")
+# A local with an effect that captures `m`, called where REBIND is bound again (rows let-proc-alias-capture-rebound-*).
+ALIAS_LOCAL = f"(let-proc ((g ((q Int)) -> Int (+ m {E('x', 0, 'Int')}))) (let* ((REBIND 100)) (g 0)))"
 MAP_12 = "(list/length (list/map-effect ((x (list 1 2))) :max 2 CALL))"
 D12 = ("(defrecord Box (n Int))", "(defworkflow helper ((b Box)) -> Box b)",
        "(defworkflow invoke ((runner WorkflowRef[Box -> Box])) -> Box (record Box :n 1))")
@@ -1004,7 +1040,7 @@ ROWS: dict[str, Row] = {
     # Eleventh batch: an inlined pure procedure gave every node of its body the site of its call, so two calls in
     # that body to different lifted locals shared one site and one target, chosen in hash-seed order.
     # Found by the call-site review; not collisions: they crash in a single use too.
-    "D24": row(None, "((n Int)) -> Int (let* ((x n) (r (record R :k 1))) "
+    "D24": row(value(4), "((n Int)) -> Int (let* ((x n) (r (record R :k 1))) "
                + replace_exact(LOOP_LOCAL_ADDING, "ADDEND", "r.k") + ")", "(defrecord R (k Int))", inputs=("n=3",)),
     "D25": row(None, "((n Int)) -> Int (both n 1)", "(defproc both ((x Int) (k Int)) -> Int (let* ((kk (+ k 0))) "
                + replace_exact(LOOP_LOCAL_ADDING, "ADDEND", "kk") + "))", inputs=("n=3",)),
@@ -1147,6 +1183,38 @@ ROWS: dict[str, Row] = {
     # `m`, bound to the name `a`; `a` is bound again between the local and its call, and the call reads that `a`.
     "let-proc-alias-capture-rebound": row(value(1, "x"), "() -> Int (let* ((a 1) (m a)) (let-proc ((g ((q Int)) -> "
                                           f"Int (+ m {E('x', 0, 'Int')}))) (let* ((a 100)) (g 0))))"),
+    # Neighbours of the row above, wrong or crashing on `main` the same way and fixed with it (2026-12-01): a local
+    # called directly read the expression its capture was bound to where it was called; it reads the binder. A
+    # captured parameter bound again; the alias's source bound again before the local; an alias of an alias; a
+    # computed binding; a field read; the rebinding by a `match` arm, by a macro's binder, in a group of locals; a
+    # call before the rebinding and one after. The last, a pure local, is in the class of D25-plain and stays open.
+    "let-proc-alias-capture-rebound-parameter": row(value(1, "x"), "() -> Int (f 1)",
+        "(defproc f ((m Int)) -> Int " + replace_exact(ALIAS_LOCAL, "REBIND", "m") + ")"),
+    "let-proc-alias-capture-rebound-before-local": row(value(1, "x"), "() -> Int (let* ((a 1) (m a)) (let* ((a 5)) "
+        + replace_exact(ALIAS_LOCAL, "(let* ((REBIND 100)) (g 0))", "(g 0)") + "))"),
+    "let-proc-alias-capture-rebound-chain": row(value(1, "x"), "() -> Int (let* ((a 1) (b a) (m b)) "
+        + replace_exact(ALIAS_LOCAL, "(REBIND 100)", "(a 100) (b 200)") + ")"),
+    "let-proc-alias-capture-rebound-expression": row(value(1, "x"), "() -> Int (let* ((a 1) (m (+ a 0))) "
+        + replace_exact(ALIAS_LOCAL, "REBIND", "a") + ")"),
+    "let-proc-alias-capture-rebound-field": row(value(1, "x"), "() -> Int (let* ((r (record R :k 1)) (m r.k)) "
+        + replace_exact(ALIAS_LOCAL, "(REBIND 100)", "(r (record R :k 100))") + ")",
+        "(defrecord R (k Int))"),
+    "let-proc-alias-capture-rebound-match-arm": row(value(1, "x"), "() -> Int (let* ((a 1) (m a)) " + replace_exact(
+        ALIAS_LOCAL, "(let* ((REBIND 100)) (g 0))", "(match (variant U A :n 100) ((A a) (g 0)) ((B b) 0))") + ")", U),
+    "let-proc-alias-capture-rebound-macro-binder": row(value(1, "x"), "() -> Int (let* ((a 1) (m a)) "
+        + replace_exact(ALIAS_LOCAL, "(let* ((REBIND 100)) (g 0))", "(bind-as a (g 0))") + ")",
+        "(defmacro bind-as (nm body) (let* ((nm 100)) body))"),
+    "let-proc-alias-capture-rebound-group": row(value(1, "x"), "() -> Int (let* ((a 1) (m a)) " + replace_exact(
+        replace_exact(ALIAS_LOCAL, "(g ((q Int))", "(h ((q Int)) -> Int q) (g ((q Int))"), "REBIND", "a") + ")"),
+    "let-proc-alias-capture-rebound-called-twice": row(value(2, "x", "x"), "() -> Int (let* ((a 1) (m a)) " + replace_exact(
+        ALIAS_LOCAL, "(let* ((REBIND 100)) (g 0))", "(let* ((u (g 0)) (a 100) (w (g 0))) (+ u w))") + ")"),
+    "let-proc-alias-capture-rebound-pure-parameter": row(value(1), "() -> Int (f 1)",
+        "(defproc f ((m Int)) -> Int (let-proc ((g ((q Int)) -> Int (+ m q))) (let* ((m 100)) (g 0))))"),
+    # Found by the same fix (2026-12-01), the same on `main`: a local with an effect that captures an effect's
+    # result, passed with `proc-ref` to a procedure, runs the captured effect again (`e` twice); called by name it
+    # runs once (row let-proc-effect-capture).
+    "let-proc-effect-capture-passed": row(value(3, "e", "w"), f"() -> Int (let* ((v {E('e', 1, 'Int')})) (let-proc ((f "
+        f"((x Int)) -> Int (+ v {E('w', 2, 'Int')}))) (apply1 (proc-ref f) 1)))", AP),
     "E8": row(value(3), "() -> Int (outer 2)", AP, ADD,
               "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1))"),
     "E9": row(value(1), E9_RUN, AP, E9_H, inputs=("n=1",)),
@@ -1273,6 +1341,18 @@ def refused_before_launch(code: str) -> tuple:
 SLOT_NAMES_A_FIELD = refused_before_launch("duplicate_artifact_name")
 SLOTS_SHARE_A_PATH = refused_before_launch("prompt_output_position_destination_collision")
 ASSET_LEAVES_SOURCE_TREE = refused_before_launch("asset_file_read_failed")
+# Row let-proc-provider-parameter-capture-forwarded and its neighbours.
+PROVIDER_FORWARDED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run) (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
+  (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
+    (provider-result who :model model :prompt prompt))
+  (defproc f2 ((w Provider) (m String)) -> Result
+    (let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who w :model "m"))) (r (work :task t)))))
+      (g m)))
+  (defproc f3 ((w Provider) (m String)) -> Result (f2 w m))
+  (defworkflow run ((message String)) -> Result (f3 providers.review message)))'''
+
 PROVIDER_ROWS: dict[str, ProviderRow] = {
     # A computed `String` bound to a provider's `:effort` through `bind-proc` (bound-value review): no refusal.
     "D27": ProviderRow(refused("provider_result_policy_operand_not_inline_lowerable"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -1359,16 +1439,29 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
     # Found by the re-check of the let-proc revision (2026-11-30), the same on `main`: the row above with the provider
     # forwarded through one more procedure (`f3` passes its `Provider` parameter to `f2`); a local passing it to `take`
     # through `f3` crashes the same way. The crash is in typecheck's strict pass, not where the row above is refused.
-    "let-proc-provider-parameter-capture-forwarded": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
-  (defmodule main) (export run) (defrecord Result (ok Bool))
-  (defprompt work (:fills (task :text)) -> Result "Do {task}.")
-  (defproc role :forall (T) ((who Provider) (model String) (prompt Prompt[T])) -> T
-    (provider-result who :model model :prompt prompt))
-  (defproc f2 ((w Provider) (m String)) -> Result
-    (let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who w :model "m"))) (r (work :task t)))))
-      (g m)))
-  (defproc f3 ((w Provider) (m String)) -> Result (f2 w m))
-  (defworkflow run ((message String)) -> Result (f3 providers.review message)))'''),
+    "let-proc-provider-parameter-capture-forwarded": ProviderRow(refused("prompt_value_escape"), PROVIDER_FORWARDED),
+    # Neighbours of the row above, each a `compiler_defect` on `main` the same way, refused with it (2026-12-01)
+    # where the procedure holding the local is expanded into its caller
+    # (`functions._refuse_provider_captured_by_an_expanded_local`): the local capturing a `let*` name bound to the
+    # parameter; forwarded through two procedures; a local passing it to a procedure that is not generic. The last
+    # row is the procedure of the row above called by no one: `main` crashes, it is refused now; whether an uncalled
+    # procedure should build instead, as one that is not expanded does, is left to a decision (no wanted outcome).
+    "let-proc-provider-parameter-capture-forwarded-let": ProviderRow(refused("prompt_value_escape"), replace_exact(
+        replace_exact(PROVIDER_FORWARDED, "(let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who w",
+                      "(let* ((p w)) (let-proc ((g ((t String)) -> Result (let* ((r (bind-proc (proc-ref role) :who p"),
+        "(g m)))", "(g m))))")),
+    "let-proc-provider-parameter-capture-forwarded-twice": ProviderRow(refused("prompt_value_escape"), replace_exact(
+        PROVIDER_FORWARDED, "(defworkflow run ((message String)) -> Result (f3 providers.review message))",
+        "(defproc f4 ((w Provider) (m String)) -> Result (f3 w m))\n"
+        "  (defworkflow run ((message String)) -> Result (f4 providers.review message))")),
+    "let-proc-provider-parameter-capture-take": ProviderRow(refused("prompt_value_escape"), '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defproc take ((w Provider) (k Int)) -> Int k)
+  (defproc f2 ((w Provider) (n Int)) -> Int (let-proc ((g ((k Int)) -> Int (take w k))) (g n)))
+  (defproc f3 ((w Provider) (n Int)) -> Int (f2 w n))
+  (defworkflow run ((message String)) -> Int (f3 providers.review 1)))'''),
+    "let-proc-provider-parameter-capture-unreached": ProviderRow(None, replace_exact(
+        PROVIDER_FORWARDED, "(f3 providers.review message)", "(record Result :ok true)")),
 }
 
 # E27 (tenth batch): `resume` of a run whose committed step has other inputs prints two commands "to run this

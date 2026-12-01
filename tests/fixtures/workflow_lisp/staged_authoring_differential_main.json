@@ -4151,6 +4151,10 @@
   "ValueError",
   "workflow_lisp/closed/build.py:Builder.call"
  ],
+ "d3-r-c5-plain-capture-effect-body~bound": [
+  "builds",
+  "sha256:76376594ccde28b4cb9b3c7b287912b66568b156ec25f830e7be02b1a1af1124"
+ ],
  "d3-r-c6-plain-capture-pure-body": [
   "builds",
   "sha256:327c60c03cec968c1e2af920700bb16b41571f53c20af16f07bc9a72c8c24bfa"
@@ -4279,6 +4283,10 @@
   "crash",
   "ValueError",
   "workflow_lisp/closed/build.py:Builder.call"
+ ],
+ "d3-r-v5-plain-let-capture-generic-call-serial~bound": [
+  "builds",
+  "sha256:35045fd5db27fc5020003b29253d27a39da7eefe739e3fc113d5019c5e1ca4c5"
  ],
  "d3-r-v6-generic-let-capture-plain-call-serial": [
   "refused",
