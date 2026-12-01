@@ -306,6 +306,18 @@ def test_markdown_file_preview_renders_dollar_math_as_mathml(tmp_path: Path):
     assert 'display="block"' in body and "&#x0003C;" in body
 
 
+def test_markdown_file_preview_draws_a_formula_in_a_code_span_and_keeps_quoted_latex_as_code(tmp_path: Path):
+    from orchestrator.dashboard.file_pages import render_markdown_preview
+
+    formulas = [r"\hat o", r"\mathrm{Conv}_{\rm in}", r"\mathcal T_{\kappa_{\max}}", r"R_\ell(\kappa)", r"17 \times 2",
+                r"\mathrm{ConvT}_{4,s2,p1}", r"\sigma"]
+    code = [r"\method{}", r"\pending{57.4}", r"6.2--12.3\times", r"Protein (0.64 \mu m)", r"\textbf{\method{}}",
+            r"\label{sec:results-speed}", r"\ConvTT/\ConvOO", r"$^\S$", r"\d+\s*", r"C:\foo\bar", "d_s", "X"]
+
+    assert [text for text in formulas if "<math" not in render_markdown_preview(f"`{text}`")] == []
+    assert [text for text in code if "<math" in render_markdown_preview(f"`{text}`")] == []
+
+
 def test_file_raw_route_forces_attachment_text_plain(tmp_path: Path):
     artifact = tmp_path / "artifacts" / "payload.svg"
     artifact.parent.mkdir()

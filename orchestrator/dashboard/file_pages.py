@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from latex2mathml import commands as latex_commands
 from latex2mathml.converter import convert as latex_to_mathml
+from latex2mathml.symbols_parser import convert_symbol
 from markdown_it import MarkdownIt
 from typing import Mapping
 from urllib.parse import quote
@@ -321,21 +324,55 @@ def _math_rule(state, silent: bool) -> bool:
     return True
 
 
-def _render_math(self, tokens, idx, options, env) -> str:
-    """MathML for the token's LaTeX (browsers draw it without script); the escaped source when it does not parse."""
-    token = tokens[idx]
+def _mathml(source: str, display: str, fallback: str) -> str:
+    """MathML for LaTeX `source` (browsers draw it without script), or `fallback` when it does not parse."""
     try:
-        return latex_to_mathml(token.content, display="block" if token.markup == "$$" else "inline")
+        return latex_to_mathml(source, display=display)
     except Exception:  # latex2mathml raises several unrelated types on malformed input; the page shows the source
-        return f"<code>{html.escape(token.markup + token.content + token.markup)}</code>"
+        return fallback
+
+
+def _render_math(self, tokens, idx, options, env) -> str:
+    token = tokens[idx]
+    return _mathml(token.content, "block" if token.markup == "$$" else "inline",
+                   f"<code>{html.escape(token.markup + token.content + token.markup)}</code>")
+
+
+_MATH_COMMANDS = frozenset((*latex_commands.FUNCTIONS, *latex_commands.LIMIT, *latex_commands.LOCAL_FONTS,
+                            *latex_commands.OLD_STYLE_FONTS, *latex_commands.COMMANDS_WITH_ONE_PARAMETER,
+                            *latex_commands.COMMANDS_WITH_TWO_PARAMETERS, "\\sqrt", "\\left", "\\right"))
+_COMMAND = re.compile(r"\\[A-Za-z]+")
+_FONT_ARGUMENT = re.compile(r"\\(?:math[a-z]+|boldsymbol|bm)\s*\{[^{}]*\}|\{\\(?:rm|bf|it|sf|tt)\b[^{}]*\}")
+
+
+def _is_formula(text: str) -> bool:
+    """Whether a code span is a formula written without dollars, such as `\\hat o` or `17 \\times 2`.
+
+    ponytail: a guess from the span's text, kept narrow so quoted LaTeX source stays code: every command is a math
+    symbol, function, accent or font (so `\\method{}`, `\\label{..}`, `\\textbf{..}` are not formulas), one command
+    has two letters or more, and outside a font command's argument there is no word, `$` or `--`. A wrong guess
+    either way is fixed in the file: dollars make a formula, a word or an unknown command keeps a span code."""
+    commands = _COMMAND.findall(text)
+    if "$" in text or "--" in text or not any(len(command) > 2 for command in commands):
+        return False
+    if not all(command in _MATH_COMMANDS or convert_symbol(command) for command in commands):
+        return False
+    return not re.search(r"[A-Za-z]{2}", _COMMAND.sub(" ", _FONT_ARGUMENT.sub(" ", text)))
+
+
+def _render_code(self, tokens, idx, options, env) -> str:
+    content = tokens[idx].content
+    code = self.code_inline(tokens, idx, options, env)
+    return _mathml(content, "inline", code) if _is_formula(content) else code
 
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable("table")
 _MARKDOWN.inline.ruler.before("escape", "math", _math_rule)
 _MARKDOWN.add_render_rule("math", _render_math)
+_MARKDOWN.add_render_rule("code_inline", _render_code)
 
 
 def render_markdown_preview(escaped_text: str) -> str:
-    """CommonMark with tables and `$...$` math, from text `PreviewRenderer` already escaped. Raw HTML in the file is
+    """CommonMark with tables, `$...$` math and formulas in code spans, from text `PreviewRenderer` already escaped. Raw HTML in the file is
     shown as text, never as markup (`html` is off); math is converted here to MathML, since the page runs no script."""
     return _MARKDOWN.render(html.unescape(escaped_text))
