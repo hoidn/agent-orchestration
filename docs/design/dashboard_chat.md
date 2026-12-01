@@ -295,7 +295,10 @@ kept open. The explicit `<name>_metered` and `<name>_plain` names and a workflow
 registered under either name do not open their input. The task launch of a `:delivery :two-turn`
 call of either built-in opens its input by the same rules, from its fresh-session command with the
 same flags; its contract and correction launches do not. Every other call, and every call of an
-invocation with `--no-chat`, launches with its input closed. `--chat` is accepted and is the default.
+invocation with `--no-chat`, launches with its input closed. A run with neither flag keeps every
+call headless; `--chat` given explicitly keeps open input and also runs the task turn of a
+two-turn Claude call in its CLI's TUI when it can
+([Interactive Provider Calls](provider_interactive_calls.md) N1).
 
 - **M1 is a prerequisite.** Open input is one argument of M1's `ProviderRegistry.plain_call`,
   which already resolves a plain call to its metered command at the three places that read it.
@@ -1186,6 +1189,11 @@ end of its input.
   (2026-11-30, after the Chat tab told the owner that a call could not be messaged because its run
   was not started with `--chat`: "this should be the default"). Experiment launchers pass
   `--no-chat` (I1).
+- **The default keeps calls headless; the interactive task turn needs `--chat` given explicitly**
+  (2026-11-30, asked whether a run with no flag should also run every two-turn Claude call's task
+  turn in Claude Code's TUI, the owner chose "Messages only"): with neither flag every supported
+  call keeps its input open and stays headless; `--chat` adds the TUI for two-turn Claude calls;
+  `--no-chat` closes input (I1).
 
 **Open.**
 
