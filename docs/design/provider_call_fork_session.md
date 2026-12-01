@@ -1,10 +1,11 @@
 # Provider Calls From An Existing Session
 
 **What this page is.** The design for starting one provider call from the conversation of an
-existing session named by its id. A Claude Code or Codex call forks the session: it sees that
-session's context, answers the run's prompt with a typed result, and leaves the source as it was.
-An Antigravity (`agy`) call, which cannot fork, appends to the conversation, and only when the
-author asks for it in so many words.
+existing session named by its id. A Claude Code or Codex call forks the session by a launch flag:
+it sees that session's context, answers the run's prompt with a typed result, and leaves the source
+as it was. An Antigravity (`agy`) call forks through the CLI's interactive `/fork` command and then
+runs as an ordinary resume of the fork (D9), or appends to the conversation when the author asks for
+that in so many words (D3).
 
 **Status.** `Designed` on 2026-11-29 from the owner's request of that day ("i want to be able to
 start an agent / provider call with the llm context of a particular claude, codex or agy session
@@ -15,7 +16,10 @@ the real CLIs on 2026-11-29 (the plan's two probe tranches; results under "What 
 Only agy's unknown-id behaviour is still unverified. The current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
 Two points were settled while implementing: no run-reference child can reach a provider call, so
 D3 adds no refusal of its own there; and a Codex sandbox or profile passed by `-c` is refused, not
-offered (D5). Not copy-safe guidance.
+offered (D5). The `agy` fork (D9) is designed and not built; its
+[plan](../plans/2026-11-30-agy-fork-session-plan.md) holds the tasks and a gated live check. Until
+it is built, `:fork-session` on an `agy` template is refused `provider_session_fork_unsupported`.
+Not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
 operands, their per-CLI launch, their preflight diagnostics and their records. It consumes
@@ -48,7 +52,7 @@ not settle is listed for the [plan's probes](../plans/2026-11-29-provider-sessio
 | --- | --- | --- | --- |
 | Claude Code `2.1.332` | `-r, --resume [value]  Resume a conversation by session ID or name, or pick from a list`; `--fork-session  When resuming, create a new session ID instead of reusing the original (use with --resume or --continue)`; `--no-session-persistence  Don't save sessions to disk; they can't be resumed (only works with --print)`; `--system-prompt-snapshot <on\|off>`: "the prompt is rendered on the conversation's first request ... and recorded; every later request and resume sends the record as-is, even when a later launch passes different text, until the conversation is compacted. off: never record; the prompt is rendered fresh every request" | A non-interactive fork exists (`-p --resume ID --fork-session`) and gets a new session id | Source file byte-identical; cross-directory resume (`-c` says "in the current directory", `--resume` says nothing); replay of earlier turns on stdout; whether the fork reuses the source's recorded system prompt and whether `--system-prompt-snapshot off` restores the run's own |
 | Codex `codex-cli 0.172.0` | `codex exec fork`: `Fork a previous session by id into a new session`, `Usage: codex exec fork [OPTIONS] <SESSION_ID> [PROMPT]`, `[PROMPT] Optional prompt to send after forking. If '-' is used, read from stdin`; its options are a subset of `codex exec`'s: it lacks `-s/--sandbox`, `-C/--cd`, `--add-dir`, `-p/--profile`, `--color`, `--oss`, `--local-provider`, `--approve-for-me`. `codex exec resume`: `[SESSION_ID] Conversation/session id (UUID) or thread name. UUIDs take precedence`, `--all  Show all sessions (disables cwd filtering)` | A non-interactive fork into a new session exists; `-` reads the prompt from stdin; `exec resume` appends | Source rollout unchanged; cwd filtering for an explicit id; replay on stdout |
-| Antigravity `agy 1.5.20` | `--conversation  Resume a previous conversation by ID` (aliases `-r`, `--resume`); `-c, --continue  Continue the most recent conversation`; `agy conversations` has `list`, `clean`, `compact`, no fork | No fork: a call by id appends | What an unknown id does (exit status, stream); that an append's stream names the same `conversation_id`; workspace or project binding |
+| Antigravity `agy 1.5.20` | `--conversation  Resume a previous conversation by ID` (aliases `-r`, `--resume`); `-c, --continue  Continue the most recent conversation`; `agy conversations` has `list`, `clean`, `compact`, no fork; `--disable-slash-commands  Disable slash command and skill expansion in print mode`. The vendor's [conversation guide](https://antigravity.google/docs/cli/conversations/) documents the interactive `/fork` (alias `/branch`): it "clones your entire conversation history up to the current turn into a new, independent session", "The CLI allocates a new unique session ID", "while keeping the existing workspace"; `/fork <project_id>` forks into another configured project | No headless fork: a call by id appends. A fork exists in the TUI only (D9) | What an unknown id does (exit status, stream); that an append's stream names the same `conversation_id`; workspace or project binding |
 
 Probed on 2026-11-29 (the plan's ledger has every call):
 - **Claude.** Probe P1b ran under `claude_unrestricted_workspace_metered`. A fork:
@@ -67,6 +71,30 @@ Probed on 2026-11-29 (the plan's ledger has every call):
 - **agy.** Probe P3 ran under `agy_metered`. An append names the same `conversation_id`. It works
   from the conversation's own workspace; from another directory, see D3. An unknown id was not
   probed.
+- **agy fork** (probe P3b, `agy 1.5.20`, `gemini-4-hydrogen` effort `low`, a scratch seed
+  conversation `S`; the plan's ledger has every launch):
+  - Headless `/fork` is refused, with zero tokens: `-p "/fork"` on `--conversation S` exits 2 with a
+    `result` of status `ERROR`, "/fork is not available in print mode (a one-shot run has no
+    conversation worth forking); pass --disable-slash-commands to send /fork to the model as literal
+    text"; the same as a `--input-format stream-json` line.
+  - `agy acp` offers `resume`, `close`, `load`, `list` and `additionalDirectories` as session
+    capabilities; `session/fork` answers "Method not found", and the session's commands hold no
+    `fork`.
+  - The TUI forks. `agy --model M --effort E --conversation S` in a private tmux server, in a folder
+    its TUI had never opened, first showed a trust dialog ("Do you trust the contents of this
+    project?", default "Yes, I trust this folder"), answered by hand. Typing `/fork` and Enter printed
+    "Forked conversation." and "To go back, use: /resume S", with no model request. `/exit` printed a
+    line naming the fork's new id `F`, a canonical UUID (`agy --conversation=F`; reported by the
+    coordinator, not in the captured screen), and the process exited 0.
+  - The store (`~/.gemini/antigravity-cli/conversations/<id>.db`, SQLite) gained exactly one new
+    file, `<F>.db`, holding the source's steps; its `parent_references` row names `S`. The source's
+    `.db` digest was unchanged after the fork and after a later turn on the fork.
+  - A headless turn on the fork, `--conversation F` from a second directory, recalled a code word only
+    the seed was given. Its stream names `F` throughout and continues the source's step index, so no
+    source step is replayed.
+  - That turn's `init.cwd` was the second directory, but asked to write "in your current working
+    directory" the model wrote into the seed's directory: a fork keeps the source's workspace, as
+    an append does (D3). Absolute paths in the prompt were honoured.
 
 Account and home: each CLI reads sessions from the home it is given (`~/.claude`, `~/.codex`,
 `~/.gemini/antigravity-cli`, or `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) under that home's login, so a
@@ -87,8 +115,9 @@ session of another account or another home is not found.
 Run with `providers.json` `{"providers.review": "claude_unrestricted_workspace"}` (or `codex`;
 the template must be able to write the result file in the run's workspace; a built-in name
 launches its metered twin and records usage) and
-`orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`. For agy the call
-names `:continue-session conversation` with `agy` instead.
+`orchestrator run main.orc ... --input source_session=<uuid> --input task="..."`. Bound to `agy`
+(launched as `agy_metered`) the same call forks the conversation (D9); `:continue-session
+conversation` appends to it instead (D3).
 
 Both operands take a `String` from the inline-lowerable subset of `:model` (a literal, a name or a
 field, no effect), so either may be a workflow input. They travel every place that enumerates
@@ -134,6 +163,7 @@ to name the source id) does not apply.
 | --- | --- | --- |
 | `claude` (every `claude*` built-in, its `_metered` and `_plain` twins, a workflow template whose command starts with `claude`) | append `--resume ${SESSION_ID} --fork-session` | Claude |
 | `codex` with `command[1] == "exec"` | insert `fork ${SESSION_ID}` after `exec`; append `-` as the last token (fork's help promises stdin only for `-`) | Codex |
+| `agy` with a `resume_command` (`agy`, `agy_metered`) | none: a fork step before the first launch, then the template's `resume_command` on the fork's id (D9) | agy, by file name only |
 | anything else | `:fork-session` refused before launch, `provider_session_fork_unsupported` | none |
 
 `${SESSION_ID}` is filled by the executor's existing substitution. A Codex template carrying an
@@ -186,7 +216,8 @@ it ourselves (that copies a transcript, and the CLIs' formats are not ours).
 
 ### D3. agy: append, by explicit opt-in
 
-`:continue-session C` on a template whose `command[0]` is `agy` and which has a `resume_command`
+An agy call that must leave the conversation as it was forks it instead (D9). `:continue-session C`
+on a template whose `command[0]` is `agy` and which has a `resume_command`
 (`agy`, `agy_metered`) sends `ProviderSessionRequest(mode=RESUME, session_id=C)` through the
 template's existing `resume_command` (`--conversation ${SESSION_ID}` with stream-json output). The
 executor's existing check then requires the stream to name conversation `C`; a stream naming
@@ -264,7 +295,8 @@ nothing was appended).
 - **Evidence.** At launch (the preflight only locates the source and checks it opens), for Claude and Codex, the runtime records the source file's size and
   SHA-256 in the attempt directory (`session_source.json`: CLI, id, size, digest) as evidence of
   what was forked, not as an input part. It names the home searched, never the located file's path.
-  For agy only the id is known.
+  For an agy append only the id is known; an agy fork records the source's `.db` size and digest
+  and the fork's id (D9).
 - **Records.** The id appears where every operand value appears: in the closed program if it is a
   literal, in the run's inputs if it is a workflow input. The attempt directory keeps what every
   provider attempt keeps (`prompt.txt` with the run's prompt only, `stdout.txt`, `stderr.txt`,
@@ -290,9 +322,9 @@ built-in name its `<name>_metered` twin (`ProviderRegistry.plain_call`,
 | Condition | Diagnostic |
 | --- | --- |
 | Claude or Codex id not a canonical UUID (`8-4-4-4-12` hex); agy id not `[A-Za-z0-9][A-Za-z0-9_-]*`. A UUID cannot be read as a flag, keeps the Codex lookup from globbing and parsing many rollouts, and stops a session *name* from being accepted | `provider_session_id_invalid` |
-| `:fork-session` on a CLI that cannot fork, or a Codex template with an option fork does not accept | `provider_session_fork_unsupported` |
+| `:fork-session` on a CLI that cannot fork, or a Codex template with an option fork does not accept; an agy fork when `tmux` is not on the `PATH` (D9); a Claude or Codex fork with `:delivery :two-turn` (D9) | `provider_session_fork_unsupported` |
 | `:continue-session` on a template that is not agy with a `resume_command` | `provider_session_continue_unsupported` |
-| Claude or Codex store has no session with that id: unknown id, a session of the other provider, another account, another `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, a run with a private home | `provider_session_not_found`, naming the CLI and the home searched |
+| Claude or Codex store has no session with that id: unknown id, a session of the other provider, another account, another `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, a run with a private home. For an agy fork: no readable `<id>.db` in `$HOME/.gemini/antigravity-cli/conversations/` | `provider_session_not_found`, naming the CLI and the home searched |
 | More than one file matches. Defensive: an id is unique within one home, so this needs a copied session file (for example one moved between Claude project directories); tested with a seeded duplicate | `provider_session_ambiguous` |
 | (Claude, only if probe P1 shows `--resume` cannot cross directories; P1b showed that it can, so this row does not apply) the session's project directory is not the launch directory's | `provider_session_cwd_mismatch` |
 
@@ -303,15 +335,17 @@ digest above.
 - **Homes.** Ordinary runs launch providers with the default homes (Agent Sessions D7), so an
   owner's session is visible to the call as it is to the owner. A run, kit or test with a private
   home cannot see it and gets `provider_session_not_found`; nothing is copied or linked into a
-  private home, and no credential file is touched.
+  private home, and no credential file is touched. An agy conversation is found in the home `agy`
+  itself uses, `$HOME/.gemini/antigravity-cli`, by file name only (D9).
 - **What the call can do.** The call runs with the template's own flags (permissions, sandbox,
   model, effort), with the run's workspace as its working directory. But the transcript, and
   probably the recorded prompt's environment block, give the model the source session's working
   directory and absolute paths into the owner's checkout. Under a template that bypasses permission
   prompts, a fork can therefore read and edit files outside the run's workspace. Those templates are
   `claude_unrestricted_workspace` (`bypassPermissions`) and every built-in Codex template
-  (`--dangerously-bypass-approvals-and-sandbox`). That is a limit the author accepts by using the
-  operand with such a template.
+  (`--dangerously-bypass-approvals-and-sandbox`), and the `agy` templates
+  (`--dangerously-skip-permissions`), whose fork also keeps the source's workspace as its own (D9).
+  That is a limit the author accepts by using the operand with such a template.
 
   When it is not wanted, use `claude` (launched as `claude_metered`). It passes no bypass flag, so its permission rules
   come from the owner's Claude settings, and print mode denies an edit that needs approval. That
@@ -352,7 +386,8 @@ whole context, on every call. As designed, the usage reader was unchanged too; s
 backlog's change of 2026-11-30 a fork or an append records only its own usage, and where its stream
 gives none (a Codex fork, which has no baseline; a Claude fork that ran a subagent) the session's
 total as an upper bound, which the cap counts and `report` marks `≤`
-([launches with history](../../specs/providers.md#launches-with-history)). A `<name>_plain` binding
+([launches with history](../../specs/providers.md#launches-with-history)). An agy fork's launches
+are read by the unchanged agy rule, which sums each launch's own steps (D9). A `<name>_plain` binding
 records `unknown` (a built-in name records usage by default), so under `--max-cost-usd` the call
 is refused as unmetered (existing rule); agy's Gemini
 models have no price row, so a capped run refuses them as unpriced (existing rule).
@@ -386,6 +421,190 @@ it would cancel holds an active commit of a `repeat: never` node other than `STE
 Rejected: a flag that lets `invalidate` cancel never-repeat commits anyway (no use has asked for
 it; a fresh run does the same openly).
 
+### D9. agy: fork through the TUI's `/fork`, then resume the fork
+
+`agy 1.5.20` forks only in its TUI: `/fork` is refused in print mode and as a stream-json input
+line, and `agy acp` has no `session/fork` (probe P3b). So `:fork-session S` on a template whose
+`command[0]` is `agy` and which has a `resume_command` (the built-in `agy` and `agy_metered`, or a
+workflow template of that shape) runs a **fork step** inside the attempt, before its first launch.
+The step makes no model request. It opens the TUI on `S` in a private tmux server, types `/fork`,
+waits for the TUI to confirm, types `/exit`, and reads the fork's id `F` from the line the TUI prints
+as it ends. The call then launches as an `agy` call that resumes a conversation it owns:
+`ProviderSessionRequest(RESUME, F)` through the template's `resume_command`, so the argv names
+`--conversation F`, and the executor's existing check fails a stream that names another
+conversation. Stdout parsing, usage, result delivery and failure handling are those of that resume.
+
+**The step.** Fixed bounds, outside `:timeout-sec`, which bounds the launches as for any call; the
+bounds are constants, to be tuned after the first fork of a large conversation.
+
+| # | What it does | Fails when |
+| --- | --- | --- |
+| 1 | Take the lock for `S` (Concurrency, below). List the file names in `$HOME/.gemini/antigravity-cli/conversations/` | |
+| 2 | Reserve a private tmux namespace under `/tmp` and start its server with the launch's environment: the template's `env_unset` applied (no Google key or cloud variable reaches the TUI), the result locator and the site key set. Start one pane running `agy --model M --effort E --conversation S` (the probed argv: no `-p`, no `-i`, no prompt) in the call's launch directory, with the call's model and effort | tmux or the pane cannot start (`tmux_failed`) |
+| 3 | Read the screen until it shows the pinned version's input prompt: the header `Antigravity CLI 1.5.20` and the input footer | anything else within 60 s: a trust dialog, a first-run or update screen, another version, an error, an exited TUI (`unexpected_screen`); nothing has been typed |
+| 4 | Type `/fork`, then Enter, as keys | |
+| 5 | Read the screen until it shows `Forked conversation.` and `/resume S` | not within 120 s, or the TUI exits first (`fork_not_confirmed`); the pane is hung up |
+| 6 | Type `/exit`, then Enter; wait for the TUI to exit 0 | not within 30 s, or another status (`exit_not_seen`); the pane is hung up |
+| 7 | Read `agy --conversation=<F>` from the final screen and verify `F` (below) | `no_fork_id`, `fork_is_source`, `fork_not_new` |
+| 8 | On every path, the adapter's cleanup: stop the pane's process group, the guarded kill of the server, proof of absence. Release the lock | a cleanup that cannot prove absence is logged; the step's own outcome stands |
+
+**What may be typed.** `/fork` and Enter once the screen shows the input prompt, and `/exit` and
+Enter once the fork is confirmed; nothing else, ever. Every other path hangs up the pane (its process
+receives SIGHUP, as when a terminal window closes). So a TUI that did not fork, and is still on `S`,
+has received `/fork` and nothing more, and no prompt reaches `S`. The argv never carries
+`--disable-slash-commands`, and the version pin of step 3 keeps a release that might take `/fork`
+as text from receiving it. Keys are typed (`send-keys -l`), not pasted: a slash command is matched
+as it is typed.
+
+**How `F` is established.**
+
+- *Authority:* the exit line `agy --conversation=<F>`. It is the TUI's own statement of the
+  conversation it ended on, specific to this process when another fork of `S` appears at the same
+  moment.
+- *Cross-checks*, all required before any launch: `F` is a canonical UUID; `F` is not `S`;
+  `<F>.db` exists and was not among the names listed in step 1; the confirmation of step 5 named
+  `S`.
+- *Disagreement:* any failed check refuses the call (the reasons in the table); nothing is
+  launched, and the message names `F` when the screen gave one.
+- *The store is read by file name only.* No vendor SQLite file is opened, not even `F`'s.
+  `parent_references` would add an undocumented protobuf layout as a dependency, and the version
+  pin, the confirmation naming `S` and the newness check already make the check it would make.
+- *The source's digest is evidence, not a gate.* Its size and SHA-256, taken before the step, go
+  to `session_source.json` (D4). The owner's live conversation changes legitimately, and in
+  SQLite's WAL mode a write can sit in `-wal` while the `.db` digest stays the same, so an unchanged
+  digest proves less here than for Claude and Codex.
+
+**Never the source.** D2's guarantee holds for agy by four guards: (1) nothing but `/fork` reaches
+the TUI before the fork is confirmed; (2) `F` differs from `S` and is new, checked before the
+launch; (3) every launch's argv names `F`, and a stream naming another conversation fails the call;
+(4) the TUI argv carries no prompt. No launch of the call names `S`. The vendor's TUI opens `S` to
+fork it; what the vendor writes beside `S` while doing so (its `-shm`) is the vendor's, as Claude's
+and Codex's own fork mechanics are.
+
+**Working directory and trust.** The step runs in the call's launch directory, the one every launch
+of the attempt uses (two-turn D3). The fork keeps the source's workspace whatever that directory
+is (vendor guide; probe P3b), so the directory decides only the TUI's trust state. In a folder its
+TUI has never trusted, `agy` first shows a trust dialog. The step refuses there
+(`unexpected_screen`) and does not answer it: answering would save trust in the owner's `agy`
+settings, and nothing but `/fork` and `/exit` is typed. The remedy is printed: open `agy` once in
+that directory and trust it. In the supported configuration (below) the directory is the source's
+own workspace, which the owner's session already uses.
+
+**Workspace: the rule for authors.** Run a `:fork-session` agy call from the source conversation's
+own workspace, as for an append (D3). The runtime tells a call where its result goes two ways: the
+prompt's `- path:` line, relative to the run's workspace, and `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`,
+absolute. P3's append from another directory resolved the relative line against the conversation's
+first workspace, and P3b's fork resolved "your current working directory" the same way. From another
+directory the call therefore fails `provider_result_missing` and may write outside the run's
+workspace; nothing is refused before launch. Absolute paths in the author's own prompt are honoured
+(P3b). `/fork <project_id>`, which forks into another configured project, might rebind the
+workspace and is not used.
+
+**Failures.** Refusals before `started` (no memo row, the run stays resumable) use D5's codes:
+
+| Condition | Code |
+| --- | --- |
+| `tmux` not on the `PATH` | `provider_session_fork_unsupported`, naming tmux |
+| `S` not of agy's id form (D5) | `provider_session_id_invalid` |
+| no readable `<S>.db` in the home | `provider_session_not_found`, naming the home |
+| a Claude or Codex fork with `:delivery :two-turn` | `provider_session_fork_unsupported` |
+
+A step that fails after `started` fails the attempt as `provider_preparation_failed` (the launch
+could not be prepared), with `exit_info.error` `{"type": "agy_fork_failed", "reason": <the table's
+reason>}`. Its message names the reason and never quotes the screen, which shows the source's
+transcript. `resume` retries the attempt with a new step, as for any failed provider attempt.
+
+**Cleanup and signals.** Every path ends in the step's cleanup, the same calls the adapter's
+`recover_failed` makes for phased delivery. The pane's process group (from the helper's
+`client.json`) is registered as a live invocation (`control.live_invocation`), so the run's signal
+rules apply. The first signal ends the step: on the main thread `RunSignal` passes through the wait,
+and on a worker thread the wait polls the registration's `cancellation_requested`. Cleanup runs
+either way. The third signal SIGKILLs the TUI's group and exits without cleanup, which leaves the
+tmux server. The server and the TUI carry the attempt's result locator, so after a SIGKILL of the
+run, `resume` and `invalidate` refuse `resume_attempt_process_alive`, naming their pids, until the
+operator ends them ([run operator visibility](run_operator_visibility.md#processes-and-interruption),
+P2). No new recovery path is added.
+
+**Concurrency.** Within one run, fork steps of one source run one at a time: each holds a lock keyed
+by `S`, in the process, from its listing to its cleanup, a few seconds. A parallel map's launches
+then run concurrently, each on its own fork. Two runs forking one source at the same moment are not
+serialized and not established; the exit line and the newness check still keep each run on its own
+fork. A source open in another `agy` process is the owner's usual case: the vendor shows an
+advisory banner and recommends `/fork`, and the step proceeds when the screen still shows the input
+prompt. What the fork copies from a source that is mid-turn is the vendor's and not established.
+
+**Records and resume.**
+
+- `session_source.json` (D4) for an agy fork is created after the step and before the first
+  launch: `cli` `agy`, `session_id` `S`, `home`, the `size` and `sha256` of `<S>.db` taken before
+  the step, and `fork_id` `F`. No screen text is recorded anywhere. The launch's `stdout.txt` names
+  `F` too.
+- Each attempt forks anew. A failed attempt's fork stays in the store, named in that attempt's
+  `session_source.json` or its failure message, and is never reused: a launch that crashed may
+  have left a partial turn in it. A crash inside the step can leave a fork that no record names;
+  `agy conversations list` shows it. Orphaned forks are a stated cost, like D4's extra Claude and
+  Codex forks.
+- The node stays `repeat: rerun`: the source is never written, so a retry is safe. A committed step
+  is reused without a fork step (D4).
+
+**Metering.** The step writes no usage: it makes no model request. The reader is unchanged. Each
+launch records the sum of its own `step_update` usages. A fork's stream continues the source's step
+index without replaying it, and its `result.usage` is cumulative over the conversation, the
+source's copied turns included: in P3b it was 24,988 tokens, the seed's 11,156 plus the launch's own
+13,832. The reader never takes `result.usage` as the source, and `num_turns` above 1 skips the
+fresh-conversation comparison, so the launch's usage is `complete`. A two-turn call merges its
+launches by `sum`.
+
+**Two-turn, parallel maps and open input.**
+
+- *Two-turn.* Launch 1 resumes `F` with the task slice instead of starting a fresh conversation, and
+  launches 2 and 3 resume `F` (two-turn D3, otherwise unchanged). The refusal
+  `provider_result_session_two_turn_unsupported` (compile time and the independent checker) then
+  covers `:continue-session` only. A Claude or Codex fork with two-turn stays refused, before
+  `started` instead of at compile time, because the compiler does not know which CLI a provider
+  extern is bound to. Their fork is the first launch's argv, and their resumed launches report
+  session totals that would count the source's history; the two-turn design leaves that for later.
+- *Parallel maps* admit `:fork-session` already. Each item has its own attempt, step and fork.
+- *Open input* (`run --chat`) stays closed for every fork call, as the
+  [providers contract](../../specs/providers.md#open-input-calls-run---chat) says.
+
+**What is reused and what is new.**
+
+- *Reused:* the private tmux namespace and its ownership records (`_interactive_terminal_lifecycle.reserve`),
+  the tmux backend's server and pane start, its process status and its Enter key, and the cleanup
+  `recover_failed` performs. Also the executor's environment build, the template's resume command
+  and session-identity check, the live-invocation registry, `_ForkSource` evidence, and two-turn's
+  launch loop.
+- *Not reused:* the turn-queue adapter's `start`, `offer` and `offer_close`. They take a typed
+  interactive capability whose command carries the prompt, and they paste text.
+- *New:* reading the screen (`capture-pane -p -J`) and typing literal keys (`send-keys -l`) in the
+  backend; the step itself, in one new module; an agy branch in the preflight. The interactive-calls
+  design rejects the screen as an authority for a turn's end. Here the screen only gates typing (a
+  screen that is not recognized refuses, at no cost) and names `F`, which the store must confirm.
+
+**Rejected.**
+
+- Headless `/fork` (refused by the CLI).
+- `--disable-slash-commands` (it sends `/fork` to the model as a turn of `S`).
+- ACP (no `session/fork`).
+- Copying the store files (D2).
+- Answering the trust dialog, or `--settings '{"trustedWorkspaces": [...]}'` (not verified on
+  `1.5.20`; how it merges with the owner's settings is not established).
+- Reading `parent_references`.
+- Taking `F` from the store alone (a fork the owner makes at the same moment makes it ambiguous).
+- Typing `/exit` on a path without a confirmed fork.
+
+**Not established** (the plan's live check settles the first four):
+
+- the screen markers and the exit line's exact text, as stand-in fixtures;
+- whether typed keys and a paste behave alike;
+- a fork of a source open in another idle TUI;
+- two forks of one source in turn, within one run;
+- the fork time of a large conversation (the owner's is a 50 MB `.db` with a 16 MB WAL);
+- a source mid-turn;
+- a step run from a directory other than the source's workspace;
+- what `/fork <project_id>` does to the workspace.
+
 ## What This Makes Harder Later
 
 - A session is a raw `String`. A typed session value (for example returning the fork's id so a
@@ -401,14 +620,25 @@ it; a fresh run does the same openly).
   fails closed (`provider_session_not_found`).
 - A provider node may now be `repeat: never`; any later recovery feature for provider calls must
   honour it, as commands already do.
+- The agy fork depends on one release's screen: its header, input footer, confirmation and exit
+  line, pinned to `agy 1.5.20`. Any other release refuses before typing, at no cost, until the
+  markers are checked again. It also depends on tmux, and on the store's file naming
+  (`conversations/<id>.db`).
+- The agy fork serializes per source within one process only. A cross-run lock would be a file
+  lock in a private per-user directory.
+- An agy fork call costs a few seconds before its first launch, and a parallel map of forks of one
+  source pays them in turn.
 
 ## Out Of Scope
 
-Appending on Claude or Codex; forking agy; agents from a session (D6); exporting a context from
+Appending on Claude or Codex; agents from a session (D6); exporting a context from
 one provider into another; summarizing or editing a session; OMP (served by `prompt resume`); the
 typed Python frontend (its emitter writes only the provider keywords it supports); copying sessions
 into private homes; showing the source id in `report` or the dashboard; interactive sessions; an
-author switch for Claude's system-prompt snapshot.
+author switch for Claude's system-prompt snapshot. For agy: `/fork <project_id>`; a result path
+rendered absolute for agy calls with history (it would lift the workspace rule for the result file,
+for appends too, and would move the prompt digest of existing `:continue-session` steps); open input
+on an agy fork's task launch; reading the content of agy's store; a two-turn Claude or Codex fork.
 
 ## Spec Impact
 
@@ -422,3 +652,26 @@ the [drafting guide](../lisp_workflow_drafting_guide.md#8-structured-provider-re
 [capability matrix](../capability_status_matrix.md) row with the probed CLI versions, and a
 [versioning](../../specs/versioning.md) entry under "Source admitted without a new target" (source
 refused before; no closed program, digest or effect identity of compiling source moves).
+
+In the change that lands D9:
+
+- [Providers](../../specs/providers.md#provider-calls-from-an-existing-session): the agy fork step,
+  its pinned version, the evidence rules, the workspace rule, its preflight rows and the reasons of
+  `provider_preparation_failed`; the "Fork" column of the
+  [launches with history](../../specs/providers.md#launches-with-history) table for agy; the
+  quick-reference row (agy forks too); the
+  [two-turn](../../specs/providers.md#two-turn-contract-delivery) refusal sentence.
+- [CLI](../../specs/cli.md): the dispatched-attempt row names the agy fork step under
+  `provider_preparation_failed`, with its `exit_info`.
+- [Two-turn design](provider_two_turn_contract_delivery.md) and
+  [frontend specification §22.4](workflow_lisp_frontend_specification.md#224-call-local-provider-policy):
+  the refusal covers `:continue-session` only; a Claude or Codex fork is refused at preflight.
+- [Capability matrix](../capability_status_matrix.md): the row gains the agy fork, with what ran
+  live.
+- [Drafting guide](../lisp_workflow_drafting_guide.md#provider-calls-from-an-existing-session): the
+  sentence "`agy` cannot fork" becomes the agy fork with its workspace rule and the trust remedy.
+- [Dashboard chat](dashboard_chat.md) A4: the `agy` row's "`agy` cannot fork" becomes "type `/fork`
+  first to leave it as it was", and so does the tab's text (`_APPENDS` in
+  `orchestrator/dashboard/commands.py`); the comment on `INTERACTIVE_CONTINUE` in `registry.py`.
+- [Versioning](../../specs/versioning.md): `:fork-session` with `:delivery :two-turn` admitted at
+  compile time (refused before; no digest moves).
