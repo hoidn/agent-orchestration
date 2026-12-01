@@ -106,6 +106,8 @@ class Terminal:
 
 HELD_NOTE = "Interactive task turn: held by an attached terminal until it detaches"
 RELEASED_NOTE = "Interactive task turn: the attached terminal detached"
+HOLD_UNKNOWN_NOTE = ("[interactive_hold_unknown] Interactive task turn: tmux did not list the attached terminals, so "
+                     "the turn is held until it does, the client exits or the call's timeout")
 
 
 def terminal_state(turn_record: bytes | None, activity: bytes | None) -> str:
@@ -266,7 +268,7 @@ def _started_turn(adapter, handle, reservation, attempt_files, env, session_id: 
                           if pgid is not None]
             for registration in registered:
                 live.enter_context(live_invocation(registration))
-            watch = _Watch(adapter, handle, env, session_id, deadline, reservation.session, note,
+            watch = _Watch(adapter, handle, env, session_id, deadline, note,
                            cancelled=lambda: any(registration.cancellation_requested for registration in registered))
             ended = watch.run()
         except BaseException as error:
@@ -366,9 +368,9 @@ def _hang_up(adapter, handle, reservation, *, in_flight: bool = False) -> None:
 class _Watch:
     """The end rule's poll (N5): the transcript and the registry, never the pane's text."""
 
-    def __init__(self, adapter, handle, env, session_id, deadline, session, note, cancelled) -> None:
+    def __init__(self, adapter, handle, env, session_id, deadline, note, cancelled) -> None:
         self.adapter, self.handle, self.env, self.session_id = adapter, handle, env, session_id
-        self.deadline, self.session, self.note, self.cancelled = deadline, session, note, cancelled
+        self.deadline, self.note, self.cancelled = deadline, note, cancelled
         self.group = adapter.client_process_group()
         self.started = time.monotonic()
         self.path: Path | None = None
@@ -377,6 +379,7 @@ class _Watch:
         self.idle_since: float | None = None
         self.last_registry: tuple[str | None, object] = (None, None)
         self.held = False
+        self.hold_unknown = False
 
     def run(self) -> str:
         """`idle` once the turn has ended, `not_taken` when the client did not take the task."""
@@ -444,24 +447,30 @@ class _Watch:
             self.idle_since = None
 
     def _held(self) -> bool:
-        """Whether a read-write tmux client is attached (tmux state, not pane text); a notice when a hold starts and
-        when it ends. A listing that fails or times out reads as held."""
-        try:
-            listed = subprocess.run(["tmux", "-S", str(self.handle.socket_path), "list-clients", "-t", self.session,
-                                     "-F", "#{client_readonly} #{client_name}"], capture_output=True, text=True,
-                                    timeout=ADAPTER_BOUND_SEC)
-        except (subprocess.TimeoutExpired, OSError):
-            listed = None
+        """Whether a read-write tmux client is attached to the private server (tmux state, not pane text; the server
+        has one session, so a person who renames it still holds the turn); a notice when a hold starts and when it
+        ends. A listing that fails or times out reads as held, noted once a turn."""
+        listed = self._tmux("list-clients", "-F", "#{client_readonly} #{client_name}")
         if listed is None or listed.returncode != 0:    # unknown: held, never "nobody holds it"; the client's
-            return True                                 # exit and the deadline still end the turn
+            if not self.hold_unknown:                   # exit and the deadline still end the turn
+                self.hold_unknown = True
+                logger.warning("[interactive_hold_unknown] %s", None if listed is None else listed.stderr.strip())
+                self.note(HOLD_UNKNOWN_NOTE)
+            return True
         writers = [line.split(" ", 1)[1] for line in listed.stdout.splitlines() if line.startswith("0 ")]
         if writers and not self.held:
-            for client in writers:
-                subprocess.run(["tmux", "-S", str(self.handle.socket_path), "display-message", "-c", client,
-                                "orc: the call goes on once you detach (C-b d)"], capture_output=True,
-                               timeout=ADAPTER_BOUND_SEC)
+            for client in writers:      # a courtesy: whether it shows is not the turn's outcome
+                self._tmux("display-message", "-c", client, "orc: the call goes on once you detach (C-b d)")
             self.note(HELD_NOTE)
         elif self.held and not writers:
             self.note(RELEASED_NOTE)
         self.held = bool(writers)
         return self.held
+
+    def _tmux(self, *args: str) -> subprocess.CompletedProcess | None:
+        """A tmux command on the private server; None when it times out or cannot run."""
+        try:
+            return subprocess.run(["tmux", "-S", str(self.handle.socket_path), *args], capture_output=True,
+                                  text=True, timeout=ADAPTER_BOUND_SEC)
+        except (subprocess.TimeoutExpired, OSError):
+            return None

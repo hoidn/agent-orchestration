@@ -378,10 +378,10 @@ def test_timeout_is_not_the_failure_of_a_client_that_exits_early(kits):
 # --- hold: a read-write client attached to the pane holds the turn -----------------------------------------------
 
 
-def _attach(record: dict, read_only: bool):
+def _attach(record: dict, read_only: bool, session: str | None = None):
     primary, secondary = pty.openpty()
     argv = ["tmux", "-S", str(_socket(record)), "attach", *(["-r"] if read_only else []),
-            "-t", f"{record['reservation']['namespace']}:{interactive_turns.WINDOW}"]
+            "-t", f"{session or record['reservation']['namespace']}:{interactive_turns.WINDOW}"]
     client = subprocess.Popen(argv, stdin=secondary, stdout=secondary, stderr=secondary,
                               env={**os.environ, "TERM": "xterm"}, start_new_session=True)
     os.close(secondary)
@@ -872,7 +872,7 @@ def test_signal_during_the_client_start_leaves_no_server_and_no_client(kits, hom
 
 def _watch_of(socket: Path):
     watch = object.__new__(interactive_turns._Watch)
-    watch.handle, watch.session, watch.held, watch.notes = SimpleNamespace(socket_path=socket), "orc-peer-x", False, []
+    watch.handle, watch.held, watch.hold_unknown, watch.notes = SimpleNamespace(socket_path=socket), False, False, []
     watch.note = watch.notes.append
     return watch
 
@@ -888,6 +888,65 @@ def test_hold_is_on_when_listing_the_clients_times_out(tmp_path, monkeypatch):
 
     monkeypatch.setattr(interactive_turns.subprocess, "run", slow)
     assert _watch_of(tmp_path / "tmux.sock")._held() is True
+
+
+def test_hold_unknown_is_noted_once_a_turn_when_tmux_cannot_list_the_clients(tmp_path):
+    watch = _watch_of(tmp_path / "no-such.sock")
+    held = [watch._held() for _poll in range(3)]
+
+    assert (held, [note.split("]")[0] for note in watch.notes]) == ([True] * 3, ["[interactive_hold_unknown"])
+
+
+def test_hold_starts_when_telling_the_attached_terminal_fails(tmp_path, monkeypatch):
+    """The notice shown in the attached terminal is a courtesy: its failure neither ends the turn nor drops the hold."""
+    def run(argv, **kwargs):
+        if "display-message" in argv:
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(argv, 0, stdout="0 /dev/pts/9\n", stderr="")
+
+    monkeypatch.setattr(interactive_turns.subprocess, "run", run)
+    watch = _watch_of(tmp_path / "tmux.sock")
+
+    assert (watch._held(), watch.notes) == (True, [interactive_turns.HELD_NOTE])
+
+
+def _activity_lines(kit) -> list[str]:
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    activity = path.parent / "activity.txt"
+    return activity.read_text().splitlines() if activity.exists() else []
+
+
+def test_hold_by_a_read_write_client_of_a_renamed_session_until_it_detaches(kits, homes):
+    """The private server has one session: a person who renames it still holds the turn, and detaching releases
+    it. The name is restored after the release, for the adapter's cleanup, which checks the reserved name."""
+    kit = kits("block")
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        record = _turn_running(kit, homes)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        session = record["reservation"]["namespace"]
+        _tmux(record, "rename-session", "-t", session, "renamed")
+        client, primary = _attach(record, read_only=False, session="renamed")
+        _wait(lambda: interactive_turns.HELD_NOTE in _activity_lines(kit))
+        kit.release("item0")
+        _wait(lambda: _ends(_transcript(homes, record["session_id"])) == 1)
+        time.sleep(interactive_turns.QUIET_SEC + 1)
+        held = len(_argvs(kit, "item0")) == 1
+        client.terminate()
+        _wait(lambda: _activity_lines(kit)[-1:] == [interactive_turns.RELEASED_NOTE])
+        _tmux(record, "rename-session", "-t", "renamed", session)
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (held, process.returncode) == (True, 0), stderr
 
 
 @pytest.mark.parametrize("mode", ["ok", "exit_unstarted"])

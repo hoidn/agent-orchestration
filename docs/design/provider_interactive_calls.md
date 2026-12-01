@@ -415,8 +415,11 @@ because it does not know `turn_aborted`.
   with nothing outstanding; the unattended call was hung up 3.5 s after it (*Live*).
 - *The hold.* While a read-write tmux client is attached to the pane, the turn is not ended,
   whatever the store shows. The runtime asks tmux, which is tmux state and not pane text:
-  `tmux -S <socket> list-clients -t <session> -F '#{client_readonly}'` holds when any line is
-  `0`. A read-only client never holds. Detaching releases the hold. While a hold is on, the quiet
+  `tmux -S <socket> list-clients -F '#{client_readonly}'` holds when any line is `0` (the private
+  server has one session, so a person who renames it still holds the turn). A read-only client
+  never holds. Detaching releases the hold. A listing that fails or times out reads as held, and
+  `activity.txt` gets one `[interactive_hold_unknown]` line for the turn; a failing notice to the
+  attached client is ignored. While a hold is on, the quiet
   window's clock does not run, so after a detach the registry must read `idle` for the whole window
   again: a line typed just before the detach may reach the session a moment after it.
   `:timeout-sec` still bounds the call.
