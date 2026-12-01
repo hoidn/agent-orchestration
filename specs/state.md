@@ -474,7 +474,9 @@ accepted on replay or recovery only when it equals the earlier,
 position-bearing digest of the same node), `values`, `policy`,
 `params`, `prompt`, `dependency_rows`, `delivery` (the canonical digest of
 the name of the output-contract rendering the attempt used, `legacy`,
-`file/1` or `file/2`; new ordinary file-transport attempts select `file/2`,
+`file/1`, `file/2` or `file/2-absolute`; new ordinary file-transport attempts select `file/2`, a new
+attempt of an agy `:fork-session` call selects `file/2-absolute` (the `file/2` text with the result
+file's absolute path on its `- path:` line, [providers](providers.md#agy-fork)),
 and OMP selects `legacy`; absent in rows written before the part existed, which replay reads
 as `legacy`; replay recomputes a committed provider effect's parts with the
 rendering its `delivery` names, and an unknown digest is

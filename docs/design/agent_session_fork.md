@@ -96,7 +96,7 @@ Values](workflow_lisp_provider_context_values.md)) and gets no help from this on
 | --- | --- | --- | --- |
 | Claude, a template with session support (`claude_unrestricted_workspace`, or a workflow template whose `session_support` uses `claude_stream_json_stdout`) | the template's `fresh_command` with `--resume SRC --fork-session` appended (`fork_argv`); the argv probe P1b ran | `resume_command` on the fork's own id, as for any agent | a Claude `fresh_command` that already names a session (`provider_session_fork_unsupported`, slice 1's check) |
 | Codex, `codex exec` templates with session support (`codex`, `codex_gpt55`, the `*_unrestricted_workspace` pair) | `fresh_command` as `codex exec fork SRC <options> -`, prompt on stdin; the argv probe P2b ran | `codex exec resume FORK ...`, as for any agent | an option `codex exec fork` does not take, or a sandbox or profile by `-c` (slice 1's allowlist, now applied to `fresh_command`) |
-| `agy` | none | none | `:fork-session`: `provider_session_fork_unsupported` (`agy` cannot fork); `:continue-session`: compile time, `agent_keyword_invalid` |
+| `agy` | none | none | `:fork-session`: `provider_session_fork_unsupported` (`agy` forks provider calls only, through its TUI's `/fork`: [provider call fork design D9](provider_call_fork_session.md#d9-agy-fork-through-the-tuis-fork-then-resume-the-fork); `agent` refuses `:fork-session` on `agy`); `:continue-session`: compile time, `agent_keyword_invalid` |
 | A plain `claude*` template, `gemini`, OMP | none | none | `provider_session_fork_unsupported`, at allocation (D5) rather than `agent_session_unavailable` at the first turn |
 
 The first turn carries `ProviderSessionRequest(FRESH)` plus `fork_session`: a FRESH request selects

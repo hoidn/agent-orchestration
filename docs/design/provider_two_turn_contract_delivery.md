@@ -100,17 +100,21 @@ Read in the code at `1e17aa68` and in the help of the installed CLIs (Claude Cod
   `std/ask` is unchanged: its `ask` stays composed, and no second library procedure is added until
   a use asks for one.
 - **Refused at compile time.** On an agent turn (`agent_turn_option_unsupported`, the existing
-  code); with `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`,
-  beside the fork branch's phased refusal); with `:materialization-attempts`, which stays a phased
-  keyword (the existing refusal). The number of contract turns is fixed (D3).
+  code); with `:continue-session` (`provider_result_session_two_turn_unsupported`, beside the fork
+  branch's phased refusal); with `:materialization-attempts`, which stays a phased keyword (the
+  existing refusal). The number of contract turns is fixed (D3).
 - **Which of those refusals is required.** `:continue-session` must be refused: the contract and
   correction launches would append to the owner's conversation again, against that operand's
-  never-twice rule. `:fork-session` is refused by choice for this slice: a fork followed by resumes
-  of the fork's own new session is sound, and can be admitted once the fork launch hands its new
-  session id to the loop.
+  never-twice rule. `:fork-session` compiles and is decided at preflight by the bound template, since
+  the compiler does not know which CLI a provider extern is bound to
+  ([fork design D9](provider_call_fork_session.md#d9-agy-fork-through-the-tuis-fork-then-resume-the-fork)):
+  an `agy` fork runs its fork step first and every launch, the task's included, resumes the fork; a
+  Claude or Codex fork, whose fork is the first launch's argv, is refused
+  `provider_session_fork_unsupported` before `started`, the message naming two-turn. So `compile`,
+  `--dry-run` and the language server do not flag a Claude or Codex two-turn fork.
 - **Closed program.** Class `provider`, policy `delivery: "two-turn"` as a literal. The independent
   checker admits `composed` or `two-turn` on a `provider` node and refuses `two-turn` beside
-  `fork_session` or `continue_session` and on `provider_phased`. A program without the keyword
+  `continue_session` and on `provider_phased`. A program without the keyword
   builds the same closed program and digests as before.
 - **Identity.** The `policy` part of the input digest already hashes `delivery`, so a two-turn call
   and its composed twin are different effects, and no new input part is needed. Adding the keyword
@@ -333,7 +337,7 @@ The attempt directory keeps what every provider attempt keeps, and no new file:
 ## Out Of Scope
 
 Re-sending the contract after a crash; agent turns delivered in two turns; combining with
-`:fork-session` or `:continue-session`; a workflow-wide default; a change to `std/ask`; a per-call
+`:continue-session`, or with a Claude or Codex fork; a workflow-wide default; a change to `std/ask`; a per-call
 number of contract turns; the launches shown separately in `report` or the dashboard; a spend-cap
 check between launches; OMP templates and plain templates without session support; the typed
 Python frontend; interactive transports; any claim about result quality.

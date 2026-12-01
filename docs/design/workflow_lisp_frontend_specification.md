@@ -3668,8 +3668,10 @@ operand is decided before launch ([providers](../../specs/providers.md#provider-
 composed call is: any prompt form, a `Prompt[T]` parameter, any timeout form or none, a parallel-map
 item. It lowers to the `provider` node's policy as the literal `delivery: "two-turn"`, so it enters
 the policy part of the input digest. It is refused on an agent turn (`agent_turn_option_unsupported`),
-beside `:fork-session` or `:continue-session` (`provider_result_session_two_turn_unsupported`) and with
-`:materialization-attempts` (`provider_phased_delivery_policy_invalid`). Whether the bound template can
+beside `:continue-session` (`provider_result_session_two_turn_unsupported`) and with
+`:materialization-attempts` (`provider_phased_delivery_policy_invalid`). Beside `:fork-session` it
+compiles: the bound template decides at preflight (an `agy` fork delivers in two turns, a Claude or
+Codex fork is refused `provider_session_fork_unsupported`). Whether the bound template can
 deliver in two turns is decided before launch
 ([providers](../../specs/providers.md#two-turn-contract-delivery)).
 

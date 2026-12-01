@@ -507,7 +507,7 @@ interactive column of the fork design's per-CLI table (its D2), which this desig
 | --- | --- | --- |
 | Claude | `claude --resume <id> --fork-session` | Untouched: the fork gets a new session id |
 | Codex | `codex fork <id>` | Untouched: the fork is a new session |
-| `agy` | `agy --conversation <id>` | Appended to: `agy` cannot fork. The tab says so. A later step that names this conversation with `:continue-session` (fork design, D3) sees what the operator added |
+| `agy` | `agy --conversation <id>` | Appended to, unless the operator types `/fork` first to leave it as it was (`agy` forks only in its TUI; fork design, D9). The tab says so. A later step that names this conversation with `:continue-session` (fork design, D3) sees what the operator added |
 
 - **The id must have its CLI's own shape**, by the fork design's rule (its D5): a canonical UUID
   for Claude and Codex, `[A-Za-z0-9][A-Za-z0-9_-]*` for `agy`. The id is read by the transport's

@@ -16,10 +16,14 @@ the real CLIs on 2026-11-29 (the plan's two probe tranches; results under "What 
 Only agy's unknown-id behaviour is still unverified. The current contract is [Providers](../../specs/providers.md#provider-calls-from-an-existing-session).
 Two points were settled while implementing: no run-reference child can reach a provider call, so
 D3 adds no refusal of its own there; and a Codex sandbox or profile passed by `-c` is refused, not
-offered (D5). The `agy` fork (D9) is designed and not built; its
-[plan](../plans/2026-11-30-agy-fork-session-plan.md) holds the tasks and a gated live check. Until
-it is built, `:fork-session` on an `agy` template is refused `provider_session_fork_unsupported`.
-Not copy-safe guidance.
+offered (D5). The `agy` fork (D9) is built by its [plan](../plans/2026-11-30-agy-fork-session-plan.md)
+and tested with stand-ins in real tmux; it has not run against the real CLI by the built code, and
+the plan's gated live check (L1) is pending. Points settled while building D9: tmux gives a pane
+started from a detached client that client's `PATH`, so the step sets the launch's own `PATH` before
+`agy` is looked up; a confirmation counts only while no `> /fork` line has gone from the screen since
+the menu showed the step's input line, and an exit pair only when the exit added one to the screen;
+tmux's dead-pane notice is ignored wherever it lands; and the namespace is removed after a proven
+cleanup. Not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the `:fork-session` and `:continue-session`
 operands, their per-CLI launch, their preflight diagnostics and their records. It consumes

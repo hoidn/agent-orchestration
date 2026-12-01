@@ -1476,6 +1476,15 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   agent turn and beside `:fork-session` or `:continue-session`. A program without it builds the same
   closed program, digest and effect identities, and a composed call's prompt bytes are unchanged.
 
+- **agy fork, and two-turn forks.** `:fork-session` with `:delivery :two-turn` compiles (before:
+  `provider_result_session_two_turn_unsupported`, which now covers `:continue-session` only, also in the
+  independent checker); bound to Claude or Codex, such a call is refused at preflight
+  (`provider_session_fork_unsupported`) before any launch or memo row, so no program that compiled
+  before changes behaviour. `:fork-session` on `agy` and `agy_metered` runs the TUI fork step instead of
+  being refused `provider_session_fork_unsupported` ([providers](providers.md#agy-fork)). Its steps
+  record the new rendering `file/2-absolute`, which no step selected before; every other call keeps its
+  rendering, and no closed program, digest or effect identity of compiling source moves.
+
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
   may hold an effect when every part of the value is simple, and a `continue` value and a `match`
