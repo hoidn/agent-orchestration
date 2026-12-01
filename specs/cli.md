@@ -752,10 +752,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   reads nothing under `effects/`, and `report` additionally reads only
   `attempt-<n>/usage.json` of provider-class steps, or of the attempts a row's
   `metered_attempts` lists, whether the attempt of a row in flight has an
-  `activity.txt`, an attempt's `interactive-turn.json`, and, for a row in
-  flight, its `interactive.json` and the first 64 KiB of its `activity.txt`
-  (the state of an interactive task turn), never a recipe, prompt, stdout or
-  result file. Each row in
+  `activity.txt`, and, beyond those, only an attempt's `interactive-turn.json`
+  (the typed count of an interactive task turn, and whether that turn has
+  ended) and, for a row in flight, its `interactive.json` (the terminal line),
+  never a recipe, prompt, stdout, result or `activity.txt` content. The
+  held or running state of an interactive row is the dashboard's only. Each row in
   flight names its readable stream as the snapshot's `stream`: the absolute
   path of its attempt's `activity.txt` when there is one, else of its
   `stdout.txt` (a plain-text call or a command), to follow with `tail -f`.

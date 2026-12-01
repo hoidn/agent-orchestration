@@ -165,10 +165,11 @@ derives solely from the validated `.orc` executable and `state.json`.
     suspended, in start order, each with its number in `## Steps`, label,
     elapsed time so far, attempt and the path of its readable stream
     (after the word `stream`, in backticks: its `activity.txt`, else its
-    `stdout.txt`), and, for a call whose task turn runs in a terminal that has
-    not ended ([providers](providers.md#interactive-task-turns-run---chat)),
-    the command that attaches to type into it (after the word `terminal`, in
-    backticks; the snapshot's `terminal`); `## Steps` has one count line per
+    `stdout.txt`), and, for a call whose task turn runs in a terminal
+    ([providers](providers.md#interactive-task-turns-run---chat)) and has no
+    `interactive-turn.json` yet, the command that attaches to type into it,
+    built from its `interactive.json` (after the word `terminal`, in backticks;
+    the snapshot's `terminal`); `report` reads no other attempt file for it; `## Steps` has one count line per
     parallel map (`map <name> over <binder>: <n> items — <count> <status>,
     ...`), then one table row per effect (number, label, status, duration or
     elapsed time, produced files), then each effect's details, which carry

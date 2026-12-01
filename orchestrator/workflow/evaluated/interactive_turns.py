@@ -119,9 +119,9 @@ def terminal_state(turn_record: bytes | None, activity: bytes | None) -> str:
     return "held" if notices and notices[-1] == HELD_NOTE else "running"
 
 
-def attempt_state(attempt: Path) -> str:
-    """`terminal_state` of an attempt directory."""
-    return terminal_state(_read_record(attempt / "interactive-turn.json"), _read_record(attempt / "activity.txt"))
+def turn_ended(attempt: Path) -> bool:
+    """Whether the attempt directory's interactive task turn has its record (`interactive-turn.json`) yet."""
+    return _read_record(attempt / "interactive-turn.json") is not None
 
 
 def recorded_terminal(raw: bytes | None) -> Terminal | None:
