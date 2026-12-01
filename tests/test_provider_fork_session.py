@@ -1299,6 +1299,28 @@ def test_step_turns_a_tmux_error_into_tmux_failed_and_cleans_up(tmp_path, transp
             list(transport_root.iterdir())) == ("tmux_failed", [], [])
 
 
+def test_a_cleanup_cut_short_by_a_signal_runs_again_while_registered(tmp_path, transport_root, monkeypatch):
+    """8 and 11. A run-ending signal that cuts the cleanup short: the cleanup runs once more before the step's control
+    is unregistered (so a third signal still reaches the TUI's group), the signal passes through, and nothing is
+    left."""
+    from orchestrator.providers import agy_fork, control
+
+    adapter = agy_fork.InteractiveTerminalTurnQueueAdapter
+    registered = []
+    original = adapter.recover_failed
+
+    def recover(self, *args, **kwargs):
+        registered.append(bool(control._live_invocations))
+        if len(registered) == 1:
+            raise control.RunSignal(signal.SIGINT)
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(adapter, "recover_failed", recover)
+    with pytest.raises(control.RunSignal):
+        fork_step(tmp_path, transport_root, "default")
+    (tui,) = tuis(tmp_path / "w")
+    assert (registered, alive(tui["pid"]), list(transport_root.iterdir())) == ([True, True], False, [])
+
+
 def test_step_refuses_a_new_screen_naming_both_versions(tmp_path, transport_root):
     """9. `--version` prints `1.6.0` and there is no status line: `unexpected_screen`, the message naming the version
     seen, the version last verified and the live check; nothing was typed."""

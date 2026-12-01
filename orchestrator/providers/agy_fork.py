@@ -114,19 +114,32 @@ def fork(session_id: str, *, home: Path, cwd: Path, env: Mapping[str, str], tran
     before = source_stats(store, session_id)
     tui = _Tui(transport_root, env, bounds)
     try:
-        tui.start(session_id, cwd)
+        try:
+            tui.start(session_id, cwd)
+        except BaseException:
+            tui.close()         # nothing is registered yet: the control is bound only once the pane has started
+            raise
         with live_invocation(tui.control):
             try:
                 fork_id = _dialogue(tui, session_id, version, cwd)
             finally:
-                tui.close()     # still registered: a third run-ending signal here ends the TUI's group at once
+                _close_registered(tui)
     except (InteractiveTerminalError, subprocess.TimeoutExpired) as exc:
         raise AgyForkFailed("tmux_failed", f"a tmux command failed or timed out ({type(exc).__name__})") from exc
-    finally:
-        tui.close()             # a start that failed before the control was registered
     _verify(fork_id, session_id, names, store, version)
     return {"cli": "agy", "session_id": session_id, "home": str(home), "agy_version": version,
             "source_before": before, "source_after": source_stats(store, session_id), "fork_id": fork_id}
+
+
+def _close_registered(tui: "_Tui") -> None:
+    """The cleanup while the step's control is registered, so a third run-ending signal during it still ends the
+    TUI's group at once. A first signal that cuts it short leaves the reservation, and it runs once more; the second
+    signal raises nothing, so that run is not cut short."""
+    try:
+        tui.close()
+    finally:
+        if tui.reservation is not None:
+            tui.close()
 
 
 def _version(env: Mapping[str, str], cwd: Path, bound: float) -> str | None:

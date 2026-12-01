@@ -1508,7 +1508,8 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   `agy` there once and answer the dialog, then resume.
 - **agy fork signals.** The step registers its control, bound to the TUI's process-group leader, as a
   live invocation through its cleanup. The first run-ending signal ends the step (on the main thread
-  `RunSignal` passes through it; a parallel item's step polls its cancellation) and the cleanup runs.
+  `RunSignal` passes through it; a parallel item's step polls its cancellation) and the cleanup runs; a
+  cleanup that the first signal cuts short runs once more, still registered.
   The third SIGKILLs the TUI's group and exits without cleanup, which leaves the tmux server; the
   server carries the attempt's result locator, so `resume` and `invalidate` refuse
   `resume_attempt_process_alive`, naming its pid, until the operator ends it.
