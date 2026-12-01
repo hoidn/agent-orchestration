@@ -198,6 +198,17 @@ def test_a_pair_starts_when_both_worst_cases_fit_the_ceiling(recorded):
     assert max(together, key=len) == ["direct", "direct_sonnet"]
 
 
+@pytest.mark.parametrize("verdict", ["pass", "miss", "incomplete"])
+def test_no_probe_start_after_the_probe_readout(recorded, verdict):
+    """Review ruling 4: once an `arm_probe` event is recorded, whatever its verdict, every further probe start
+    refuses."""
+    s2, together = recorded
+    spend.record(s2.ledger, PROBE, verdict=verdict)
+    with pytest.raises(SystemExit, match="readout is recorded"):
+        study.candidates(s2, PROBE, None, ["t0-withheld"])
+    assert together == []
+
+
 def test_the_probe_runs_its_sixteen_tasks_in_rank_order_from_the_draw(s2):
     assert layout.tranche_tasks(s2, PROBE) == ["t0-withheld", "t1-withheld"]
 
