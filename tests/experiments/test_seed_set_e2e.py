@@ -769,10 +769,26 @@ def test_offline_judge_cut_by_a_usage_limit_rebuilds_the_pool_once_from_the_same
         study.build_pools(s, "calibration", "first", [task])
 
 
-def fault_haiku_judge(pool):
-    """The Haiku judge of `pool` ended with a provider error that is no usage limit (its facts name an incident)."""
-    path = pool / "records" / f"study-{H}.json"
-    path.write_text(json.dumps(json.loads(path.read_text()) | {"incident": "provider: provider_result_invalid"}))
+def bad_haiku_judge(world):
+    """The stand-in Haiku judge answers a score token outside the rubric: its scoring run ends failed with the
+    runtime's `provider_result_invalid`, a judging fault."""
+    plan = json.loads(Path(world.plan).read_text())
+    Path(world.plan).write_text(json.dumps(plan | {"bad_rating": H}))
+
+
+def first_pool_lost_to_a_judging_fault(world, monkeypatch, task):
+    """The calibration's runs of `task`, its first pool judged with the bad Haiku judge and summarized: the pool's
+    judging fault is recorded and `pool` may rebuild it."""
+    s = world.study
+    monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    choose(s, [task])
+    spend.record(s.ledger, "smoke", passed=True)
+    study.candidates(s, "calibration", "direct", [task])
+    study.candidates(s, "calibration", "direct_sonnet", [task])
+    study.build_pools(s, "calibration", "first", [task])
+    bad_haiku_judge(world)
+    study.judge(s, "calibration", "first", [task])
+    study.summarize_pools(s, "first", [task])
 
 
 def test_offline_a_first_pool_lost_to_a_judging_fault_is_rebuilt_once_and_lost_again_leaves_v2(world, monkeypatch):
@@ -780,20 +796,11 @@ def test_offline_a_first_pool_lost_to_a_judging_fault_is_rebuilt_once_and_lost_a
     `pool` rebuild it once (`first.2`) from the same run records, judged by both judges; the rebuild lost again is
     an incident marked `judging_fault`, which the readout counts as a task left out of V2; a third build refuses."""
     s, task = world.study, "a0a0a0a0a0"
-    monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
-    choose(s, [task])
-    spend.record(s.ledger, "smoke", passed=True)
-    study.candidates(s, "calibration", "direct", [task])
-    study.candidates(s, "calibration", "direct_sonnet", [task])
-    study.build_pools(s, "calibration", "first", [task])
-    study.judge(s, "calibration", "first", [task])
-    fault_haiku_judge(s.pools / task / "first")
-    study.summarize_pools(s, "first", [task])
+    first_pool_lost_to_a_judging_fault(world, monkeypatch, task)
     assert ((s.results / "pools" / f"{task}-first").exists(), (s.pools / task / "first" / "clones").exists(),
             (s.pools / task / "first" / "records" / layout.FAULT).is_file()) == (False, False, True)
     study.build_pools(s, "calibration", "first", [task])
     study.judge(s, "calibration", "first", [task])
-    fault_haiku_judge(s.pools / task / "first.2")
     study.summarize_pools(s, "first", [task])
     judges = sorted((r["model"], Path(r["unit"].partition("#")[0]).name) for r in spend.starts(spend.rows(s.ledger))
                     if r["kind"] == "judge")
@@ -803,6 +810,57 @@ def test_offline_a_first_pool_lost_to_a_judging_fault_is_rebuilt_once_and_lost_a
         [(H, "first"), (H, "first.2"), (S, "first"), (S, "first.2")], True, [task])
     with pytest.raises(SystemExit, match="built once"):
         study.build_pools(s, "calibration", "first", [task])
+
+
+def test_offline_a_rebuild_the_spare_judge_calls_cannot_cover_leaves_v2(world, monkeypatch):
+    """Study-2 plan, Task 4 (review ruling 5): a task whose rebuilt pool no judge may start, for want of spare judge
+    calls, leaves V2 like a rebuild lost again."""
+    s, task = world.study, "a0a0a0a0a0"
+    first_pool_lost_to_a_judging_fault(world, monkeypatch, task)
+    study.build_pools(s, "calibration", "first", [task])
+    left = spend.remaining(spend.rows(s.ledger), "calibration", "judge", H)
+    spend.reserve(s.ledger, "calibration", "judge", H, left, "/elsewhere#judges", price=(1000.0, 0.0001))
+    with pytest.raises(SystemExit, match="no room"):
+        study.judge(s, "calibration", "first", [task])
+    study.summarize_pools(s, "first", [task])
+    _, pools = study.load_records(s, {"direct": H, "direct_sonnet": S}, [task])
+    assert gates.judging_faults(pools, [task]) == [task]
+
+
+def test_offline_an_unjudged_rebuild_with_spare_judge_calls_is_no_judging_fault(world, monkeypatch):
+    s, task = world.study, "a0a0a0a0a0"
+    first_pool_lost_to_a_judging_fault(world, monkeypatch, task)
+    study.build_pools(s, "calibration", "first", [task])
+    study.summarize_pools(s, "first", [task])  # nobody ran its judges
+    _, pools = study.load_records(s, {"direct": H, "direct_sonnet": S}, [task])
+    assert gates.judging_faults(pools, [task]) == []
+
+
+def test_offline_a_judge_lost_to_a_session_audit_is_an_incident_not_a_judging_fault(world, monkeypatch):
+    s, task = world.study, "a0a0a0a0a0"
+    monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    choose(s, [task])
+    spend.record(s.ledger, "smoke", passed=True)
+    study.candidates(s, "calibration", "direct", [task])
+    study.candidates(s, "calibration", "direct_sonnet", [task])
+    study.build_pools(s, "calibration", "first", [task])
+    study.judge(s, "calibration", "first", [task])
+    facts = s.pools / task / "first" / "records" / f"study-{H}.json"
+    facts.write_text(json.dumps(json.loads(facts.read_text()) | {"incident": "session audit: a foreign tool"}))
+    study.summarize_pools(s, "first", [task])
+    assert ((s.results / "pools" / f"{task}-first" / "incident.json").is_file(),
+            (s.pools / task / "first" / "records" / layout.FAULT).exists()) == (True, False)
+
+
+@pytest.mark.parametrize("message, fault", [
+    ("summarize refused /p: /r: batch 0 has no rating for ['c1']", True),
+    ("summarize refused /p: /r: batch 0 has c1 rated twice", True),
+    ("summarize refused /p: /r: batch 0 clone c1 has invalid quality score 'S9'", True),
+    ("summarize refused /p: the criterion rubric differs from the pool rubric", False),
+    ("summarize refused /p: judge x has 2 scan hits and no verdict", False),
+])
+def test_only_named_summarize_refusals_are_judging_faults(tmp_path, message, fault):
+    assert study.judged_wrong(None, tmp_path, "first", {}, SystemExit(message)) is fault
 
 
 def test_offline_pool_refuses_scan_hits_without_a_verdict_before_building_and_builds_after_adjudication(

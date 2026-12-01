@@ -180,7 +180,9 @@ if slow and entry is not None and (slow.get("task", key), slow.get("model", mode
                        "%r in ' '.join(sys.argv):\\n    open(os.path.join(%r, str(os.getpid())), 'w').close()\\n"
                        "    time.sleep(%d)\\n" % (slow.get("node", ""), slow["pids"], slow["seconds"]))
 if clones:
-    result = [{{"clone": c, "quality": "S8" if changed(c) else "S0", "reason": "scripted"}} for c in clones]
+    bad = plan.get("bad_rating") == model  # a score token outside the rubric: the runtime's provider_result_invalid
+    result = [{{"clone": c, "quality": "S9" if bad else "S8" if changed(c) else "S0", "reason": "scripted"}}
+              for c in clones]
 elif entry is None:
     result = ({{"variant": "APPROVE", "notes": []}} if changed(".")
               else {{"variant": "REQUEST_CHANGES", "findings": ["nothing is implemented"]}})

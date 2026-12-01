@@ -97,6 +97,7 @@ import fcntl
 import functools
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -836,9 +837,10 @@ def one_judge(study, tranche, kind, task, out, mapping, model, fix):
 
 
 def failed_judges(out, criterion):
-    """The judges whose scoring run summarize.py would refuse (missing, incomplete or misaligned ratings)."""
+    """{judge: why summarize.py would refuse its scoring run} (missing, incomplete or misaligned ratings), with the
+    terminal code of a scoring run that ended failed."""
     mapping, sha = load(out / "records" / "mapping.json"), sha256_file(criterion)
-    failed = []
+    failed = {}
     for name, info in mapping["judges"].items():
         facts = out / "records" / f"study-{name}.json"
         try:
@@ -846,65 +848,103 @@ def failed_judges(out, criterion):
                 raise SystemExit(load(facts).get("incident") or "cut by a usage limit")
             summary.join(*summary.scoring_run(out, name, info, sha), mapping["batches"], summary.criteria_of(mapping),
                          summary.reference_paths(out, mapping))
-        except (SystemExit, OSError, KeyError, ValueError, TypeError):
-            failed.append(name)
+        except (SystemExit, OSError, KeyError, ValueError, TypeError) as error:
+            failed[name] = f"{error}{terminal_code(out, info)}"
     return failed
+
+
+def terminal_code(out, info):
+    """` (terminal code C)` of a judge's one scoring run that ended failed, or ""."""
+    headers = sorted((out / "judges" / info["dir"] / "state").glob("*/run.json"))
+    rows = summary.read_memo(headers[0].parent / "memo.jsonl") if len(headers) == 1 else []
+    last = rows[-1] if rows else {}
+    return f" (terminal code {last.get('code')})" if last.get("record") == "terminal" and last.get("code") else ""
 
 
 @exclusive
 def summarize_pools(study, kind, tasks):
-    """summarize.py per pool behind the guard, then keep its records and delete its clones. A pool it refuses is an
-    incident naming the judges that failed; only its task loses its numbers. A first pool refused on a judging fault
-    (`judged_wrong`) is no incident yet: `judging_fault` records it in the pool, whose clones go, and `pool` rebuilds it
-    once from the same run records (study-2 plan, Task 4). The rebuilt pool lost again is an incident marked
-    `judging_fault`, which leaves V2."""
+    """summarize.py per pool behind the guard, then keep its records and delete its clones (`summarize_pool`)."""
     load_criterion(study)
     rules.refuse_unadjudicated([rules.adjudication_command(judge) for task in dict.fromkeys(tasks) for judge in
                                 sorted((layout.current_pool(study, task, kind) / "records" / "judges").glob("*"))],
                                "summarize")
     for task in dict.fromkeys(tasks):
-        out = layout.current_pool(study, task, kind)
-        dest = study.results / "pools" / f"{task}-{kind}"
-        if dest.exists():
-            raise SystemExit(f"{dest} exists; a pool is summarized once")
-        if layout.rebuilds(out) and out.name == kind:
-            raise SystemExit(f"{out}: {layout.cut_judges(out) or 'a judging fault'} (cut by a usage limit: after "
-                             "resume-after-limit); `pool` rebuilds it once from the same records")
-        criterion = layout.pool_criterion(study, kind)
-        failed = failed_judges(out, criterion)
-        try:
-            if failed:
-                raise SystemExit(f"judge run failed: {failed}")
-            host.summarize(out, criterion, study.host_temp)
-        except SystemExit as error:
-            fault = judged_wrong(out, failed, error)
-            if fault and out.name == kind == "first":
-                judging_fault(out, str(error), failed)
-                continue
-            pool_incident(study, task, kind, str(error), failed, judging_fault=fault and out.name != kind)
-            shutil.copyfile(out / "records" / "mapping.json", dest / "mapping.json")
-        else:
-            dest.mkdir(parents=True)
-            for path in [out / "records" / n for n in ("results.json", "results.md", "mapping.json",
-                                                       "identity-scan.json")] + sorted((out / "records").glob("study-*.json")):
-                shutil.copyfile(path, dest / path.name)
-            shutil.copytree(out / "records" / "patches", dest / "patches")
-        retire(out)
+        summarize_pool(study, kind, task)
 
 
-def judged_wrong(out, failed, error):
-    """Whether a pool's refused summary is a judging fault (study-2 plan, Task 4): a judge that failed without a
-    usage-limit cut (a provider error such as `provider_result_invalid`, a scoring run summarize.py cannot join), or
-    summarize.py refusing the pool's ratings. A harness that hung or a provider attempt in the hidden tests is not."""
+def summarize_pool(study, kind, task):
+    """One task's pool: a pool summarize.py refuses is an incident naming the judges that failed; only its task loses
+    its numbers. A first pool refused on a judging fault (`judged_wrong`) is no incident yet: `judging_fault` records
+    it in the pool, whose clones go, and `pool` rebuilds it once from the same run records (study-2 plan, Task 4).
+    The rebuilt pool lost again, or one the spare judge calls cannot cover, is an incident marked `judging_fault`,
+    which leaves V2."""
+    out = layout.current_pool(study, task, kind)
+    dest = study.results / "pools" / f"{task}-{kind}"
+    if dest.exists():
+        raise SystemExit(f"{dest} exists; a pool is summarized once")
+    if layout.rebuilds(out) and out.name == kind:
+        raise SystemExit(f"{out}: {layout.cut_judges(out) or 'a judging fault'} (cut by a usage limit: after "
+                         "resume-after-limit); `pool` rebuilds it once from the same records")
+    criterion = layout.pool_criterion(study, kind)
+    failed = failed_judges(out, criterion)
+    try:
+        if failed:
+            raise SystemExit(f"judge run failed: {list(failed)}")
+        host.summarize(out, criterion, study.host_temp)
+    except SystemExit as error:
+        fault = judged_wrong(study, out, kind, failed, error)
+        if fault and out.name == kind == "first":
+            judging_fault(out, str(error), failed)
+            return
+        pool_incident(study, task, kind, str(error), list(failed), judging_fault=fault and out.name != kind)
+        shutil.copyfile(out / "records" / "mapping.json", dest / "mapping.json")
+    else:
+        keep_summary(out, dest)
+    retire(out)
+
+
+def keep_summary(out, dest):
+    """A summarized pool's records kept in `dest`: its results, mapping, identity scan, judges' facts and patches."""
+    dest.mkdir(parents=True)
+    for path in [out / "records" / n for n in ("results.json", "results.md", "mapping.json",
+                                               "identity-scan.json")] + sorted((out / "records").glob("study-*.json")):
+        shutil.copyfile(path, dest / path.name)
+    shutil.copytree(out / "records" / "patches", dest / "patches")
+
+
+# The refusals that are judging faults (study-2 plan, Task 4; review ruling 5): a judge's scoring run that ended
+# with the runtime's refusal of its result (invalid or missing), and summarize.py refusing its ratings (a clone it
+# does not list, a clone rated twice or not at all, an invalid score, more or fewer batches rated than bound).
+JUDGING_FAULTS = re.compile(r"provider_result_(?:invalid|missing)|which it does not list|rated twice|"
+                            r"has no rating for|has invalid \S+ score|batches bound, \d+ rated")
+
+
+def judged_wrong(study, out, kind, failed, error):
+    """Whether a pool's refused summary is a judging fault: each failed judge's refusal (`failed`, {judge: why}) is
+    one of `JUDGING_FAULTS`, or, in a rebuilt pool, the judge never started for want of spare judge calls
+    (`no_spare_call`); with no failed judge, summarize.py's refusal (`error`) is one. Anything else (a usage-limit
+    cut, a session audit, a hung harness, a scan) is not."""
     if failed:
-        return not set(failed) & set(layout.cut_judges(out))
-    return str(error).startswith("summarize refused")
+        return all(JUDGING_FAULTS.search(why) or no_spare_call(study, out, kind, judge)
+                   for judge, why in failed.items())
+    return bool(JUDGING_FAULTS.search(str(error)))
+
+
+def no_spare_call(study, out, kind, judge):
+    """Whether `judge` of a rebuilt pool never started because its tranche's judge cap has no room left for the
+    pool's batches for one of its judges (`judge_blocked` then starts neither)."""
+    if out.name == kind or (out / "records" / f"study-{judge}.json").exists():
+        return False
+    mapping, entries = load(out / "records" / "mapping.json"), spend.rows(study.ledger)
+    tranche = load(Path(next(iter(mapping["runs"]))) / "study.json")["tranche"]
+    return any(spend.remaining(entries, tranche, "judge", model) < len(mapping["batches"])
+               for model in mapping["judges"])
 
 
 def judging_fault(out, reason, failed):
     """Record a first pool's judging fault in its records (`layout.FAULT`) and retire its clones; `pool` rebuilds it
     once."""
-    dump(out / "records" / layout.FAULT, {"reason": reason, "failed_judges": failed})
+    dump(out / "records" / layout.FAULT, {"reason": reason, "failed_judges": list(failed), "why": failed})
     retire(out)
     print(f"JUDGING FAULT {out}: {reason}; `pool` rebuilds it once from the same records, judged by both judges")
 
