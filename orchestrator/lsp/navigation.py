@@ -2236,7 +2236,7 @@ def completion_for_document(
     *,
     source_path: str | Path,
 ) -> tuple[NavigationCompletion, ...]:
-    """Return the exact visibility-plus-registry completion set."""
+    """The document's completion rows: visible procedures, workflows, prompts, types, local names and form heads."""
 
     path = Path(source_path).resolve(strict=False)
     return dict(index.completions_by_path).get(path, ())

@@ -498,10 +498,11 @@ slots are offered under each of its spellings.
 
 **From the last good compile.** While the document has unsaved edits, is
 compiling or fails to compile, completion answers from its last successful
-compile, with `isIncomplete=true` (owner's ruling, 2026-11-30, in the
-[utility plan](plans/2026-11-30-lsp-nvim-utility-plan.md)'s ledger: a stale
-name offered there is harmless, because a wrong one gets a diagnostic at the
-next save). The server keeps that compile per open document until the
+compile, with `isIncomplete=true`: a stale name offered there is harmless,
+because a wrong one gets a diagnostic at the next save (the rule and its
+authority are in the
+[design](design/workflow_lisp_language_server.md#completion-from-the-last-good-compile)).
+The server keeps that compile per open document until the
 document closes. A document with no successful compile since it was opened
 gets the registered form heads only. Configuration-stale, unavailable, closed,
 unassociated, malformed and index-failed entries get nothing; an index that

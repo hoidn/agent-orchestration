@@ -2043,21 +2043,25 @@ comment. The index holds, per file, the rows of each context
 
 | Typed before the cursor | Rows | From |
 | --- | --- | --- |
-| `name.` or `name.part` | the fields of each record type recorded for a `NameExpr` called `name` in the file's authored owners; after an enum's name, its values | `TypedExpr.expression_types`, `RecordTypeRef.field_types`; the enum definitions in scope |
+| `name.` or `name.part` | the fields of the record type a parameter called `name` declares, used or not, and of each record type recorded for a `NameExpr` called `name` in the file's authored owners; after an enum's name, its values | the parameters' written types; `TypedExpr.expression_types`, `RecordTypeRef.field_types`; the enum definitions in scope |
 | an open list headed by a prompt | its slots as keywords | `PromptCatalog` |
 | `(call WORKFLOW …` | the workflow's inputs as keywords | its `WorkflowSignature` |
 | `(bind-proc (proc-ref PROC) …` | the procedure's parameters as keywords | its `ProcedureSignature` |
 | an open list headed by a registered form | the form's keywords | `form_registry.FORM_TEXT` |
 
-Keywords already written in the list are left out. A procedure or role call
+Keywords already written in the list are left out, whether bare
+(`:task "t"`) or heading a closed child list (`(:fills …)`,
+`(:language …)`). A procedure or role call
 takes positional arguments (`keyword_argument_invalid`), so it gets no
 keyword rows. These rows come first (their `sortText` starts with a space),
 then the document's rows. `.`, `:` and `(` are trigger characters. A guess
 that does not fit offers a name that the next save refuses, nothing worse.
 
 **Limits.** Local names are per file, not per scope; the upgrade is scope
-ranges from the compiler's traversal. A field row comes from a typed use of
-the name, so a binder never used offers no fields.
+ranges from the compiler's traversal. A binder without a written type (a
+`let*`, map, loop or `match` binder) gets its field rows from a typed use of
+the name, so one that the last good compile never uses offers no fields; a
+parameter offers its declared type's fields whether used or not.
 
 ## Accepted L6 Utility Design Amendment
 
