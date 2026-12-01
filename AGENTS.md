@@ -15,8 +15,12 @@ Repo expectations:
   default: `pytest -q -n 16 --dist=worksteal --sample 10` (about two minutes). A run
   that fails keeps its seed, so the next `--sample` run repeats the same tests;
   a passing run draws a new seed for the next one. Run the
-  whole suite, the same command without `--sample` (about eight minutes), before
-  merging to `main` and at roadmap phase gates; keep long runs in tmux.
+  whole suite, the same command without `--sample` (15 to 30 minutes), once per
+  finished line of work (a plan or design whose tasks are all merged), before a
+  release or tag, and at roadmap phase gates; keep long runs in tmux. A single
+  batch merges to `main` on its narrow modules, a sampled run, and, for compiler
+  changes, a generated differential against `main` and an independent review
+  (owner, 2026-12-01: the whole suite before each merge was mostly confirmation).
 - When executing plans, use Subagent-Driven execution without asking for confirmation
 - When launching workflows for EasySpin, `/home/ollie/Documents/PtychoPINN`, or its paper repo `/home/ollie/Documents/ptychopinnpaper2`, run the workflow process in the `ptycho311` environment, including tmux-launched workflows.
 - For tmux-launched EasySpin, PtychoPINN, or paper workflows, prefer sourcing conda, activating `ptycho311`, and then invoking `python -m orchestrator` directly so tmux shows live output; if you use `conda run`, include `--no-capture-output`.
