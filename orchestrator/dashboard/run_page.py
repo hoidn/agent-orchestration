@@ -293,10 +293,11 @@ def _chat(detail, step, terminal=None) -> list[str]:
 
 def _interactive_state(row, payload) -> tuple[str, Optional[str]]:
     """N10: an interactive row's `data-state` attribute (running, held, ended), and the sentence of a state that
-    shows no command: `ended` (the contract launch runs headless) or a record the dashboard does not trust."""
-    if interactive_terminal(row.workspace_root, row.run_root, payload) is None:
-        return "", INTERACTIVE_SENTENCES["untrusted"]
+    shows no command: `ended` (the contract launch runs headless) or a record the dashboard does not trust. An
+    ended turn is told as ended first: its clean hang-up removed the reservation its record names."""
     state = interactive_state(row.workspace_root, row.run_root, payload)
+    if state != "ended" and interactive_terminal(row.workspace_root, row.run_root, payload) is None:
+        return "", INTERACTIVE_SENTENCES["untrusted"]
     return f' data-state="{e(state)}"', INTERACTIVE_SENTENCES.get(state)
 
 

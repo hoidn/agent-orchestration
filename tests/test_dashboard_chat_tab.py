@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -676,13 +677,21 @@ def _state_text(page: str) -> str:
     return re.search(r'<p class="state"[^>]*>(.*?)</p>', page, re.S)[1]
 
 
-def test_interactive_row_whose_turn_ended_says_so_without_promising_a_command(interactive_live):
-    kit, run_root, _record, _process = interactive_live
+@pytest.mark.parametrize("reservation", ["removed", "kept"])
+def test_interactive_row_whose_turn_ended_says_so_without_promising_a_command(interactive_live, reservation):
+    """`removed`: a clean hang-up removes the reservation's directory, so the record names none; `kept`: a cleanup
+    that could not prove the terminal gone leaves it."""
+    kit, run_root, record, _process = interactive_live
     identity = _names(run_root)["item0"]
     running = _state_text(_tab(kit.ws, run_root, identity))
     (path,) = run_root.glob("effects/**/interactive.json")
+    if reservation == "removed":
+        token = uuid.uuid4().hex
+        path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": token,
+                                                              "namespace": f"orc-peer-{token}"}}))
     (path.parent / "interactive-turn.json").write_text("{}")       # the reader's sign that the turn has ended
     page = _tab(kit.ws, run_root, identity)
+    path.write_text(json.dumps(record))         # the fixture ends the server its record names
 
     assert (_state(page), _state_text(page) != running) == (["ended"], True)
     assert not any(command[0] == "tmux" for command in chat(page)["commands"])
