@@ -1738,6 +1738,11 @@ starts; a missing, malformed or unsupported one refuses before `started`, and
 session moved on; to fork its newer state, start a new run or `invalidate` the
 step.
 
+This works on a provider call only. An agent cannot start from a session yet:
+`(agent ... :fork-session ...)` is designed and not built
+([design](design/agent_session_fork.md)), and `:fork-session` on an agent turn is
+refused.
+
 A role made by `bind-proc` over `std/ask`'s `ask` cannot fork: `ask` has no
 session parameter. Write your own wrapper, `ask` plus a `session` parameter;
 each call of a role bound from it is its own step with its own fork:

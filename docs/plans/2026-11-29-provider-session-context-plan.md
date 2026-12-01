@@ -346,7 +346,8 @@ established. That is why P3 unsets both key variables in the parent process.
 ## User-Input Conditions
 
 Q3 to Q5 if the owner wants other than the defaults; the coordinator's approval of the probe
-tranche; slice 2 after the Agent Sessions amendment.
+tranche; slice 2 after the Agent Sessions amendment (designed and planned on 2026-11-30, not built:
+[design](../design/agent_session_fork.md), [plan](2026-11-30-agent-session-fork-plan.md)).
 
 ## Ledger
 
