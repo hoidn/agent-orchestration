@@ -317,7 +317,7 @@ def launch_provider(
     `session_request` selects the template's session command variant; `observation_handle` (owned and finalized
     by the caller) and `control` are forwarded to the executor. `usage_baseline` is the transport stdout of the
     launch that last ended the session this one resumes (an agent turn's predecessor), for the usage reader.
-    `chat` (`run --chat`) launches a plain call whose template `opens_input` with its input kept open (design
+    `chat` (open input: the default of `run`, not under `--no-chat`) launches a plain call whose template `opens_input` with its input kept open (design
     dashboard_chat I1): `messages/` (mode 0700) is created before the launch, and `messages/closed` before the input
     closes and before the attempt's terminal record (O2).
     """
@@ -420,7 +420,7 @@ def _launch_options(identity, logical_workspace_root=None, observation_handle=No
 
 
 def _chat_messages(executor, node, resolved, attempt_files: WorkspaceFiles, session_request) -> WorkspaceFiles | None:
-    """The attempt's new `messages/` (mode 0700) when the call opens its input under `--chat`: a call of a template
+    """The attempt's new `messages/` (mode 0700) when the call opens its input under `chat`: a call of a template
     that `opens_input` launched without a session request, fork or continuation (a plain call, or a two-turn call,
     whose task launch is passed no request here); None for every other call."""
     policy = resolved.policy
@@ -515,17 +515,17 @@ def two_turn_capable(template) -> bool:
 
 def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, attempt_files: WorkspaceFiles,
                     workspace_files: WorkspaceFiles, result_path: str, stream_output: bool = False, launch_cwd=None,
-                    logical_workspace_root=None, chat=False, capped=False):
+                    logical_workspace_root=None, chat=False, capped=False, interactive=False):
     """One two-turn attempt (design D3, D4): the task slice by the fresh session command, then the contract slice
     by the resume command of the session it printed, then, when the result does not validate, one correction (the
     validator's diagnostic and the contract again) in the same session. At most three launches, one deadline taken
     before the first, one set of streams and one merged `usage.json`. Returns after the first valid result; a launch
     that fails, or a result still invalid after the correction, raises and makes no later launch. Under `chat`
-    (`run --chat`) the task launch of a template that `opens_input` keeps its input open as a plain call's does
+    (open input) the task launch of a template that `opens_input` keeps its input open as a plain call's does
     (design dashboard_chat I1, O2): `messages/` is created before it and `closed` when it ends, so the contract
-    and correction launches take no message. Under `chat`, a call that qualifies runs its task turn in its CLI's
-    own TUI instead (`_task_session`, design provider_interactive_calls N1); `capped` is whether the run has a
-    spend cap."""
+    and correction launches take no message. Under `interactive` (`--chat` given), a call that qualifies runs its
+    task turn in its CLI's own TUI instead (`_task_session`, design provider_interactive_calls N1); `capped` is
+    whether the run has a spend cap."""
     attempt_files.create("prompt.txt", resolved.prompt.encode("utf-8"), exclusive=True)
     output = _AttemptOutput(attempt_files, identity, stream_output)
     timeout = resolved.policy.get("timeout_sec")
@@ -539,7 +539,8 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
                                                          resolved.canonical_cut.materialization_slice))
     try:
         session = ProviderSessionRequest(mode=ProviderSessionMode.RESUME, session_id=_task_session(
-            node, resolved, task, launch, output, executor=executor, chat=chat, capped=capped, deadline=deadline,
+            node, resolved, task, launch, output, executor=executor, chat=chat, interactive=interactive,
+            capped=capped, deadline=deadline,
             cwd=cwd, identity=identity, logical_workspace_root=logical_workspace_root, stream_output=stream_output))
         launch(contract, session)
         try:
@@ -551,20 +552,22 @@ def launch_two_turn(node, resolved, identity, *, executor: ProviderExecutor, att
         output.close()
 
 
-def _task_session(node, resolved, task: str, launch, output: _AttemptOutput, *, executor, chat: bool, capped: bool,
-                  deadline, cwd, identity: str, logical_workspace_root, stream_output: bool) -> str:
-    """The session a two-turn attempt's contract launches resume. Under `chat`: the task turn in the CLI's TUI
-    when the call qualifies (design provider_interactive_calls N1), else the task launch with its input open when
-    the template opens it, else the plain task launch, with one console line saying which and why."""
+def _task_session(node, resolved, task: str, launch, output: _AttemptOutput, *, executor, chat: bool,
+                  interactive: bool, capped: bool, deadline, cwd, identity: str, logical_workspace_root,
+                  stream_output: bool) -> str:
+    """The session a two-turn attempt's contract launches resume. Under `interactive`: the task turn in the CLI's
+    TUI when the call qualifies (design provider_interactive_calls N1), else the task launch as below, with one
+    console line saying which and why. Otherwise the task launch with its input open under `chat` when the
+    template opens it, else the plain task launch, and no console line."""
     say = partial(_say, output, stream_output)
-    turn = interactive_turns.TaskTurn(None, "") if not chat else _interactive_task_turn(
+    turn = interactive_turns.TaskTurn(None, "") if not interactive else _interactive_task_turn(
         node, resolved, task, output, executor=executor, capped=capped, deadline=deadline, cwd=cwd,
         identity=identity, logical_workspace_root=logical_workspace_root, say=say)
     if turn.session_id is not None:
         return turn.session_id
     output.incomplete = None        # a refusal, or a client that did not take the task: nothing ran unmetered
     messages = _chat_messages(executor, node, resolved, output.attempt_files, None) if chat else None
-    if chat:
+    if interactive:
         say(interactive_turns.console_line("open input" if messages is not None else "headless", turn.code))
     first = _task_launch(launch, task, messages, _open_input(executor, node, messages,
                                                              partial(_show_operator, output, stream_output)))

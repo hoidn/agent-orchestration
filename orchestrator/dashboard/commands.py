@@ -209,8 +209,8 @@ def _template(name):
 
 
 def _live_reason(call: Mapping, attempt: Path) -> Optional[str]:
-    """A live plain or two-turn call's reason, by whether the registry opens its built-in template's input under
-    `--chat` (`ProviderRegistry.opens_input`), else by the template's CLI and input mode, then by its attempt's
+    """A live plain or two-turn call's reason, by whether the registry opens its built-in template's input with
+    open input (`ProviderRegistry.opens_input`), else by the template's CLI and input mode, then by its attempt's
     `messages/`. A call from a session (`:fork-session`, `:continue-session`) never opens its input, nor does a
     two-turn call of a template that does not (design dashboard_chat I1). A workflow template registered under a
     built-in's name is judged as the built-in: the row does not say which."""

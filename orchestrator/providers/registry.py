@@ -568,7 +568,7 @@ class ProviderRegistry:
         return None if name in self._providers else INTERACTIVE_LAUNCH.get(name)
 
     def opens_input(self, name: str) -> bool:
-        """Whether a call of `name` launches with its input kept open under `run --chat` (`plain_call`)."""
+        """Whether a call of `name` launches with its input kept open (open input, `plain_call`)."""
         return name not in self._providers and name in self._open_input
 
     def exists(self, name: str) -> bool:

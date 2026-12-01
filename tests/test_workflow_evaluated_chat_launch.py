@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from orchestrator.cli.commands.evaluated import chat_flags
 from orchestrator.cli.main import create_parser
 from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, resume_args, start_cli
@@ -70,9 +71,15 @@ def _messages(kit, name: str) -> Path:
 
 
 @pytest.mark.parametrize("command", [["run", "w.orc"], ["py", "run", "w.py"], ["resume", "RUN"]])
-@pytest.mark.parametrize(("flags", "chat"), [([], True), (["--chat"], True), (["--no-chat"], False)])
-def test_open_input_is_the_default_of_run_py_run_and_resume(command, flags, chat):
-    assert create_parser().parse_args([*command, *flags]).chat is chat
+@pytest.mark.parametrize(("flags", "wanted"), [([], (True, False)), (["--chat"], (True, True)),
+                                              (["--no-chat"], (False, False))])
+def test_open_input_is_the_default_and_interactive_turns_need_chat(command, flags, wanted):
+    """(open input, interactive task turns) for each of the three states of `run`, `py run` and `resume`."""
+    assert chat_flags(create_parser().parse_args([*command, *flags]).chat) == wanted
+
+
+def test_a_caller_that_sets_no_chat_value_gets_neither():
+    assert chat_flags(False) == (False, False)
 
 
 def test_chat_launches_claude_calls_with_input_flags_and_the_prompt_as_the_first_input_line(kit):
@@ -227,6 +234,21 @@ def test_chat_opens_the_task_launch_of_a_two_turn_call_and_the_contract_launch_r
         assert ((_messages(kit, "item0") / "closed").is_file(),
                 (kit.control / "closed-at-start-item0").read_text()) == (True, "yes")
         assert (contract[contract.index(flag) + 1], "--input-format" in contract) == (printed, False)
+    finally:
+        kill_call_processes(kit)
+
+
+def test_a_default_run_opens_a_two_turn_claude_task_launch_headless(tmp_path):
+    """Neither flag: the task launch keeps its input open and no interactive turn is attempted (no terminal record,
+    no console line); `--chat` given explicitly is what asks for one (design dashboard_chat I1)."""
+    from tests.test_workflow_evaluated_interactive_turn import _codes
+    kit = _two_turn_kit(tmp_path, "claude")
+    try:
+        stderr = _run(kit, *RUN)
+        attempt = kit.attempt_dir("item0")
+        assert (len((kit.control / "received-item0.jsonl").read_text().splitlines()),
+                (attempt / "messages" / "closed").is_file(), (attempt / "interactive.json").exists(),
+                (attempt / "interactive-turn.json").exists(), _codes(stderr)) == (1, True, False, False, [])
     finally:
         kill_call_processes(kit)
 

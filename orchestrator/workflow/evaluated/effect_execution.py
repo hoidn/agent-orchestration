@@ -43,6 +43,7 @@ class PreparedAttempt:
     recovered: bool = False
     phased_deadline: float | None = None
     chat: bool = False
+    interactive: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,8 @@ def perform_external(attempt: PreparedAttempt) -> ExternalOutcome:
 def _dispatch_provider(attempt, logical_root):
     """One provider attempt, in one launch or in two turns (`:delivery :two-turn`); its workspace-relative result."""
     path = workspace_relative_path(attempt.workspace, attempt.authority.run_root / attempt.result_path)
-    launch = (partial(launch_two_turn, capped=attempt.authority.spend_cap_usd is not None)
+    launch = (partial(launch_two_turn, capped=attempt.authority.spend_cap_usd is not None,
+                      interactive=attempt.interactive)
               if is_two_turn(attempt.node) else launch_provider)
     launch(attempt.node, attempt.resolved, attempt.identity,
         executor=attempt.provider_executor, attempt_files=attempt.attempt_files,
