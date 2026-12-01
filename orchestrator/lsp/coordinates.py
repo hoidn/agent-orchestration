@@ -162,7 +162,30 @@ def _translate_position(
     }
 
 
+def lsp_position_to_offset(accepted_text: str, line: int, character: int) -> int | None:
+    """The parser-view code-point offset of a 0-based UTF-16 LSP position; `None` outside the text.
+
+    A position past its line's end is its line's end; one inside a surrogate pair is the pair's code point.
+    Comparing this offset with half-open span offsets answers what comparing LSP ranges did.
+    """
+
+    if type(line) is not int or type(character) is not int or line < 0 or character < 0:
+        return None
+    _, parser_line_bounds, disk_line_bounds = _line_tables(accepted_text)
+    if line >= len(parser_line_bounds) or len(parser_line_bounds) != len(disk_line_bounds):
+        return None
+    disk_start, disk_end = disk_line_bounds[line]
+    units = index = 0
+    for code_point in accepted_text[disk_start:disk_end]:
+        units += 2 if ord(code_point) > 0xFFFF else 1
+        if units > character:
+            break
+        index += 1
+    return parser_line_bounds[line][0] + index
+
+
 __all__ = [
     "CoordinateTranslationError",
+    "lsp_position_to_offset",
     "source_span_to_lsp_range",
 ]
