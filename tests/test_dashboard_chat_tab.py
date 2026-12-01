@@ -669,3 +669,31 @@ def test_interactive_row_in_flight_in_report_prints_the_type_line(interactive_li
     flight = done.stdout.split("## In Flight", 1)[1].split("\n\n", 1)[0]
 
     assert f"tmux -S {socket} attach -t {record['reservation']['namespace']}:provider-interactive" in flight
+
+
+
+def _state_text(page: str) -> str:
+    return re.search(r'<p class="state"[^>]*>(.*?)</p>', page, re.S)[1]
+
+
+def test_interactive_row_whose_turn_ended_says_so_without_promising_a_command(interactive_live):
+    kit, run_root, _record, _process = interactive_live
+    identity = _names(run_root)["item0"]
+    running = _state_text(_tab(kit.ws, run_root, identity))
+    (path,) = run_root.glob("effects/**/interactive.json")
+    (path.parent / "interactive-turn.json").write_text("{}")       # the reader's sign that the turn has ended
+    page = _tab(kit.ws, run_root, identity)
+
+    assert (_state(page), _state_text(page) != running) == (["ended"], True)
+    assert not any(command[0] == "tmux" for command in chat(page)["commands"])
+
+
+def test_interactive_row_with_an_untrusted_record_says_so_without_promising_a_command(interactive_live):
+    kit, run_root, record, _process = interactive_live
+    identity = _names(run_root)["item0"]
+    running = _state_text(_tab(kit.ws, run_root, identity))
+    (path,) = run_root.glob("effects/**/interactive.json")
+    path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": "0" * 32}}))
+    page = _tab(kit.ws, run_root, identity)
+
+    assert (chat(page)["reasons"], _state(page), _state_text(page) != running) == (["interactive"], [], True)

@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Mapping, Optional
 from urllib.parse import quote
 
-from orchestrator.dashboard.commands import CHAT_REASONS, chat_state, interactive_state, interactive_terminal
+from orchestrator.dashboard.commands import (CHAT_REASONS, INTERACTIVE_SENTENCES, chat_state, interactive_state,
+                                             interactive_terminal)
 from orchestrator.dashboard.effect_html import select_href, step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
@@ -279,7 +280,9 @@ def _chat(detail, step, terminal=None) -> list[str]:
     reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
                                   live=step.status in IN_FLIGHT)
     linked, sentence = _terminal_lines(row, step, reason, commands, terminal)
-    held = _interactive_state(row, detail.state["steps"][step.ref]) if reason == "interactive" else ""
+    held, interactive = (_interactive_state(row, detail.state["steps"][step.ref]) if reason == "interactive"
+                         else ("", None))
+    sentence = sentence or interactive
     state = (f'<p class="state" data-reason="{e(reason)}"{held}>{e(sentence or CHAT_REASONS[reason])}</p>' if reason
              else '<p class="state">This call accepts messages.</p>')
     shown = [line for command in commands for line in
@@ -288,11 +291,13 @@ def _chat(detail, step, terminal=None) -> list[str]:
             '<div role="group" aria-label="Chat commands">', *linked, *shown, "</div>"]
 
 
-def _interactive_state(row, payload) -> str:
-    """N10: an interactive row's `data-state` attribute (running, held, ended); none when its record is untrusted."""
+def _interactive_state(row, payload) -> tuple[str, Optional[str]]:
+    """N10: an interactive row's `data-state` attribute (running, held, ended), and the sentence of a state that
+    shows no command: `ended` (the contract launch runs headless) or a record the dashboard does not trust."""
     if interactive_terminal(row.workspace_root, row.run_root, payload) is None:
-        return ""
-    return f' data-state="{e(interactive_state(row.workspace_root, row.run_root, payload))}"'
+        return "", INTERACTIVE_SENTENCES["untrusted"]
+    state = interactive_state(row.workspace_root, row.run_root, payload)
+    return f' data-state="{e(state)}"', INTERACTIVE_SENTENCES.get(state)
 
 
 def _messages(detail, step) -> list[str]:

@@ -114,6 +114,13 @@ CHAT_REASONS = {
     "call_ended": "This call has ended; continue its conversation in your own terminal with the command below.",
     "no_session_id": "This call has ended and recorded no session id, so its conversation cannot be continued.",
 }
+# The interactive row's states that show no command (design provider_interactive_calls N10).
+INTERACTIVE_SENTENCES = {
+    "ended": "This call's task turn in its CLI's terminal has ended and the terminal is closed; the call goes on "
+             "headless in the same session, and cannot be messaged.",
+    "untrusted": "This call's task turn runs in its CLI's terminal, but its record does not name a terminal this "
+                 "dashboard can check, so no command is shown.",
+}
 _CHAT_CLASSES = ("provider", "provider_phased", "agent_turn")
 
 
