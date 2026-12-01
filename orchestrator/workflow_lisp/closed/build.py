@@ -4263,6 +4263,19 @@ class Builder:
                     if nested is not None and isinstance(binding.value_expr, BindProcExpr):
                         visit_reference_owner(nested, binding.value_expr, rows, set(), (binding.name,))
 
+        def register_callee_values(call, specialization):
+            type_rows = getattr(specialization, "bound_param_types", {}) or {}
+            for owner, rows in _capture_owner_groups(call.specialization_captures, owner_kind="callee"):
+                for binding in owner.bindings:
+                    # A binding with a binder (`source_binding_identity`) is read from that binder
+                    # (`_local_capture_origin`); its expression is history, and preparing it again would run
+                    # its effects again (rows let-proc-effect-capture-if-called).
+                    if (isinstance(type_rows.get(binding.name), ProcRefTypeRef)
+                            or binding.source_binding_identity is not None):
+                        continue
+                    register_request(id(owner), (binding.name,), binding.value_expr,
+                        type_rows.get(binding.name), aliases_for(rows, binding.value_expr))
+
         def consider(call: WccCall) -> None:
             retain_call_identities(call)
             selected = self._capture_scan_procedure(call.specialized_callee_name,
@@ -4271,22 +4284,7 @@ class Builder:
             if specialization is None:
                 return
             visit_callee_references(call, selected)
-
-            for owner, rows in _capture_owner_groups(
-                call.specialization_captures,
-                owner_kind="callee",
-            ):
-                type_rows = getattr(specialization, "bound_param_types", {}) or {}
-                for binding in owner.bindings:
-                    if isinstance(type_rows.get(binding.name), ProcRefTypeRef):
-                        continue
-                    register_request(
-                        id(owner),
-                        (binding.name,),
-                        binding.value_expr,
-                        type_rows.get(binding.name),
-                        aliases_for(rows, binding.value_expr),
-                    )
+            register_callee_values(call, specialization)
 
             base_name = getattr(specialization, "base_name", None)
             base = self._capture_scan_procedure(base_name, source_program,

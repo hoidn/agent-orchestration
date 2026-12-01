@@ -208,7 +208,6 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
-    "let-proc-effect-capture-if-called": ("exit", 2), "let-proc-effect-capture-if-called-twice": ("exit", 2),
     "let-proc-extern-role-uncalled": refused("prompt_value_escape"),
     "let-proc-string-capture-in-provider-procedure": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
     "let-proc-role-result-capture-passed-loop-in-procedure": BINDER_OUT_OF_SCOPE,
@@ -381,6 +380,11 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "e", "w"),
     "let-proc-effect-capture-if-called": ("exit", 2),
+    "let-proc-effect-capture-match-called": ("exit", 2),
+    "let-proc-effect-capture-cond-called": ("exit", 2),
+    "let-proc-effect-capture-and-called": ("exit", 2),
+    "let-proc-effect-capture-if-called-bound": ("exit", 2),
+    "let-proc-effect-capture-if-called-in-procedure": ("exit", 2),
     # Entered with the effect-capture fix, which moved both from their signature on `main`, ("crash", "TypeError",
     # "workflow_lisp/wcc/elaborate.py:_elaborate_expr_to_value") for each. Frozen here at the branch's: a frozen
     # crash keeps its class (`_same_defect`), so `main`'s could not be amended to these.
@@ -619,6 +623,11 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-provider-parameter-capture-passed-forwarded": ("refused", "prompt_value_escape"),
     "let-proc-effect-capture-passed": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-match-called": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-cond-called": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-and-called": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-if-called-bound": ("value", 3, "e", "w"),
+    "let-proc-effect-capture-if-called-in-procedure": ("value", 3, "e", "w"),
     "let-proc-effect-capture-if-called-twice": ("value", 6, "e", "w", "w"),
     "let-proc-role-result-capture-passed-loop-in-procedure": ("ran", 0, 1, 0),
     "let-proc-provider-parameter-capture-passed": ("refused", "prompt_value_escape"),
@@ -823,8 +832,9 @@ ROLE_STEP = replace_exact(ROLE, "BODY", "(let-proc ((step ((x Int)) -> Int (role
 ALIAS_LOCAL = f"(let-proc ((g ((q Int)) -> Int (+ m {E('x', 0, 'Int')}))) (let* ((REBIND 100)) (g 0)))"
 # A local with an effect capturing an effect's result, BODY its use (rows let-proc-effect-capture-passed-*).
 EFFECT_LOCAL = f"() -> Int (let* ((v {E('e', 1, 'Int')})) (let-proc ((f ((x Int)) -> Int (+ v {E('w', 2, 'Int')}))) BODY))"
+IF_CAPTURE = f"(if (> k 0) {E('e', 1, 'Int')} 2)"
 IF_EFFECT_LOCAL = replace_exact(EFFECT_LOCAL.replace("() -> Int", "((k Int)) -> Int"), f"(v {E('e', 1, 'Int')})",
-                                f"(v (if (> k 0) {E('e', 1, 'Int')} 2))")
+                                f"(v {IF_CAPTURE})")
 SPIN = ("(defproc spin ((f ProcRef[Int -> Int])) -> Int (loop/recur :max 3 :state 0 :on-exhausted 0 "
         "(fn (s) (if (< s 6) (continue (+ s (f 0))) (done s)))))")
 MAP_12 = "(list/length (list/map-effect ((x (list 1 2))) :max 2 CALL))"
@@ -1355,6 +1365,21 @@ ROWS: dict[str, Row] = {
         IF_EFFECT_LOCAL, "BODY", "(f 1)"), inputs=("k=1",)),
     "let-proc-effect-capture-if-called-twice": row(value(6, "e", "w", "w"), replace_exact(
         IF_EFFECT_LOCAL, "BODY", "(+ (f 1) (f 2))"), inputs=("k=1",)),
+    # Fixed with the two rows above (2026-12-01), each the same stop on `main`: the captured value a `match`, a
+    # `cond` or an `if` on `and` with the effect in its condition; the local's call bound by `let*`; in a procedure.
+    "let-proc-effect-capture-match-called": row(value(3, "e", "w"), replace_exact(replace_exact(
+        IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(match (variant U A :n k) ((A a) {E('e', 1, 'Int')}) ((B b) 2))"),
+        U, inputs=("k=1",)),
+    "let-proc-effect-capture-cond-called": row(value(3, "e", "w"), replace_exact(replace_exact(
+        IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(cond ((> k 5) 2) (else {E('e', 1, 'Int')}))"), inputs=("k=1",)),
+    "let-proc-effect-capture-and-called": row(value(3, "e", "w"), replace_exact(replace_exact(
+        IF_EFFECT_LOCAL, "BODY", "(f 1)"), IF_CAPTURE, f"(if (and (> k 0) (> {E('e', 1, 'Int')} 0)) 1 2)"),
+        inputs=("k=1",)),
+    "let-proc-effect-capture-if-called-bound": row(value(3, "e", "w"), replace_exact(
+        IF_EFFECT_LOCAL, "BODY", "(let* ((r (f 1))) r)"), inputs=("k=1",)),
+    "let-proc-effect-capture-if-called-in-procedure": row(value(3, "e", "w"), "((k Int)) -> Int (p k)",
+        "(defproc p ((k Int)) -> Int " + replace_exact(IF_EFFECT_LOCAL, "BODY", "(f 1)").removeprefix("((k Int)) -> Int ")
+        + ")", inputs=("k=1",)),
     "let-proc-effect-local-called-twice": row(value(6, "e", "w", "w"), replace_exact(EFFECT_LOCAL, "BODY", "(+ (f 1) (f 2))")),
     "E8": row(value(3), "() -> Int (outer 2)", AP, ADD,
               "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1))"),
