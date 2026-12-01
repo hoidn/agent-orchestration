@@ -31,6 +31,7 @@ ENTRY = "lsp_builtin_hover/entry.orc"
 NAMES = "lsp_builtin_hover/names.orc"
 KINDS = "lsp_builtin_hover/kinds.orc"
 JOINS = "lsp_builtin_hover/joins.orc"
+ERASED = "lsp_builtin_hover/erased.orc"
 
 
 class _BuiltinWorkspace(_Workspace):
@@ -181,6 +182,12 @@ def test_a_form_around_the_authors_names_keeps_its_text(server: _BuiltinWorkspac
 def test_forms_that_leave_no_node_at_their_span_still_answer(server: _BuiltinWorkspace, cursor: tuple, form: str) -> None:
     token, value = _answer(server.hover(JOINS, *cursor))
     assert (token[:2], value.endswith(_form(form))) == (cursor, True)
+
+
+@pytest.mark.parametrize("cursor", ((11, 23), (11, 54)))
+def test_a_proc_ref_argument_erased_by_specialization_still_answers(server: _BuiltinWorkspace, cursor: tuple) -> None:
+    token, value = _answer(server.hover(ERASED, *cursor))
+    assert (token[:2], value.endswith(_form("proc-ref"))) == (cursor, True)
 
 
 def test_a_form_in_a_helper_body_answers_nothing_since_the_body_is_inlined_at_each_call(server: _BuiltinWorkspace) -> None:

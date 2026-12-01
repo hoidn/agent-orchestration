@@ -749,7 +749,8 @@ class _FormWalk:
 
 
 def _elaborated_spans(compile_result: LinkedStage3CompileResult) -> frozenset[SourceSpan]:
-    """The spans of every typed expression node, definition, prompt and `let-proc` local the compile holds."""
+    """The spans of every typed expression node, definition, prompt and `let-proc` local the compile holds, and
+    the callee name of each direct call written by the author."""
 
     spans: set[SourceSpan] = set()
     for compiled in compile_result.compiled_results_by_name.values():
@@ -758,6 +759,7 @@ def _elaborated_spans(compile_result: LinkedStage3CompileResult) -> frozenset[So
             spans.update((owner.definition.span, *((local.origin_span,) if isinstance(local, GeneratedLocalProcedure) else ())))
             spans.update(node.span for node in walk_expr(owner.typed_body.expr))
         spans.update(definition.span for definition in (*compiled.module.definitions, *compiled.module.schemas))
+        spans.update(call.authored_callee_span for call in compiled.authored_direct_calls)
         catalog = compiled.prompt_catalog
         spans.update(prompt.declaration.span for prompt in (
             catalog.definitions_by_name.values() if isinstance(catalog, PromptCatalog) else ()))
@@ -837,9 +839,10 @@ def _is_form(
     elaborated: frozenset[SourceSpan],
 ) -> bool:
     """Whether a list headed by a registered name is that form: the compiler elaborated one at its span, or
-    it is a top-level form. Three forms leave no node at their own span: `fn` is the body of the `loop/recur`
+    it is a top-level form. Four forms leave no node at their own span: `fn` is the body of the `loop/recur`
     around it; `cond` becomes an `if` at its first clause's span; a `let-proc` is joined through its locals,
-    whose own spans the compiler keeps. A `defun` body is inlined at each call with the call's span, so the
+    whose own spans the compiler keeps; a `proc-ref` argument of a call that specialization erased is joined
+    through that call's callee name. A `defun` body is inlined at each call with the call's span, so the
     forms in it join nothing and answer nothing."""
 
     if datum.span in elaborated or not chain:
@@ -848,6 +851,9 @@ def _is_form(
         return chain[0][1] == "loop/recur"
     if name == "cond":
         return len(datum.items) > 1 and datum.items[1].span in elaborated
+    if name == "proc-ref":
+        callee = _identifier_at(chain[0][0], 0)
+        return callee is not None and callee.span in elaborated
     bindings = datum.items[1] if name == "let-proc" and len(datum.items) > 1 else None
     return type(bindings) is SyntaxList and any(item.span in elaborated for item in bindings.items)
 
