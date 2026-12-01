@@ -217,5 +217,5 @@ of section 4 is the reason for the first.
 7. **Judges:** both are kept.
 8. Not taken: the blind rubric stays primary and the experiment rule is unchanged.
 
-Next: the new study's plan, written at zero spend. The seed evaluation still needs its own approval after a
+Next: the new study's [plan](2026-11-30-seed-set-study-2-plan.md), written at zero spend. The seed evaluation still needs its own approval after a
 calibration result.
