@@ -321,7 +321,7 @@ renamed definition) and the old answer would then be wrong.
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
 | a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
-| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it, also where it is passed to a `Provider` or `Prompt[T]` parameter; the step name of `(command-result dev-check …)`, or with `:adapter` the adapter's name (the command the compiler binds) | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request; with no such manifest, or no such key in its top-level object (a key nested in another entry's value does not count), the answer is `null` |
+| a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it, also where it is passed to a `Provider` or `Prompt[T]` parameter; the step name of `(command-result dev-check …)`, or with `:adapter` the adapter's name (the command the compiler binds) | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request, but an edited manifest first latches the restart-required state ([Freshness And Restart Rules](#freshness-and-restart-rules)); with no such manifest, or no such key in its top-level object (a key nested in another entry's value does not count), the answer is `null` |
 
 Everything else answers `null`: a standard operator (`list/take`), a form head, a macro head, a built-in
 form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
@@ -350,7 +350,8 @@ is written.
 
 Find-references (Neovim `grr`, or `gr` when mapped to
 `vim.lsp.buf.references`; [Keys](#keys)) answers from the same current compile as
-go-to-definition and is `null` without one. The cursor is on a name the table
+go-to-definition and is an empty list without one (never `null`, which some
+Neovim builds fail on). The cursor is on a name the table
 above links, or on a definition's own name: a `defproc`, `defworkflow`,
 `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath` or `defmodule`
 name, a field (a variant's or a `loop-state` seed's included), slot, variant
@@ -426,8 +427,10 @@ available") on a literal, a macro head or anything inside a macro's
 arguments or expansion or a `defmacro` (a library form called as a macro,
 `review-revise-loop` or `sp.review-revise-loop` under its import's alias,
 answers on its head only), on the forms inside a `defun` body (the compiler
-inlines it at each call, so no form keeps the body's span), on the keywords
-of `record`, `record-update`, `variant` and `call` (field and input names).
+inlines it at each call, so no form keeps the body's span), and on a field or
+input keyword (of `record`, `record-update`, `variant`, a `(loop-state :like
+…)` update or `call`) that the table above does not give a field or
+parameter: such a keyword never shows keyword text.
 A type is not shown where the
 compiler typed the text twice with two results, where two procedures typing
 the same text disagree, or where the type has a compiler-generated name (a
@@ -571,7 +574,7 @@ custom modifiers, which clients that do not know them ignore.
 | the name in `defproc`, `defworkflow`; in `defrecord`, `defunion`, `defenum`, `defpath`, `defschema`; in `defmodule` | `function`; `type`; `namespace`; each with `declaration`, `definition` |
 | a procedure or workflow call head; the name in `(proc-ref name)` | `function`; a call head with `effect` when the procedure it calls has inferred effects (at a role call, the role's specialization: `planner` in `(planner (plan-steps …))`) |
 | a role: a `let*` name bound to `bind-proc` or `proc-ref` | `function` with `declaration`, `definition`; a use that is not a call, `function` |
-| a written type: a parameter's, `->`, a field's, a prompt slot's, in `record` and `variant`, type arguments (`String`, `List[Change]`) | `type` |
+| a written type: a parameter's, `->`, a field's (a `loop-state` seed field's included), a prompt slot's, in `record` and `variant`, type arguments (`String`, `List[Change]`) | `type` |
 | a parameter; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder | `parameter`; `variable`; with `declaration`, `definition` where bound, without at each use |
 | a provider extern (`providers.claude`) | `variable` with `readonly` |
 | the module path in `(import M …)`; a name in `:only (…)` or in `(export …)` | `namespace`; the token type of what it names, without modifiers |
