@@ -478,7 +478,7 @@ def test_sample_refuses_a_negative_cap():
 PROVIDERS = {f"providers.{role}": "claude_unrestricted_workspace" for role in ("planner", "coder", "reviewer")}
 COMMANDS = {"dev-check": {"stable_command": ["python", "dev_check.py"], "closure": ["dev_check.py"]}}
 # The kinds of the backlog's signatures; the mutants' crash keys are those of the first two.
-KINDS = ("crash", "traceback", "refused", "builds", "value", "digests", "ran")
+KINDS = ("crash", "traceback", "refused", "builds", "value", "digests", "ran", "exit")
 
 
 def seed_dir(root, sources: dict[str, str]):
