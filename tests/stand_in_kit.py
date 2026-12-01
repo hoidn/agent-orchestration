@@ -39,8 +39,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
   `kit/closed-at-start-<name>` as above. Under input flags (`--input-format`), `ok` behaves as `converse`.
 
 `claude --session-id ID` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
-that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or in `ok` or `block`
-with `--resume ID`, runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
+that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or with `--resume ID`
+in `ok` or after the call's TUI ran (`kit/tui-<name>`), runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
 `kit/argvs-<name>.jsonl`.
 
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
@@ -211,7 +211,8 @@ with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
     argvs.write(json.dumps(sys.argv[1:]) + "\n")
 TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
              "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn"}
-if "-p" in sys.argv[1:] and (mode in TUI_MODES or (mode in ("ok", "block") and "--resume" in sys.argv)):
+tui_ran = (kit / f"tui-{name}").exists()       # the call's task turn ran in the TUI: its resumed launch converses
+if "-p" in sys.argv[1:] and (mode in TUI_MODES or ((mode == "ok" or tui_ran) and "--resume" in sys.argv)):
     mode = "converse"       # a headless launch of a TUI call, or a resumed one: an answered stream
 release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
 def wait_release(limit, path=release):
@@ -220,6 +221,7 @@ def wait_release(limit, path=release):
         time.sleep(0.05)
 ''' + CONVERSE + r'''
 if Path(sys.argv[0]).name == "claude" and "--session-id" in sys.argv and "-p" not in sys.argv:  # the TUI, any mode
+    (kit / f"tui-{name}").write_text(str(os.getpid()))
     os.environ.update(STAND_IN_NAME=name, STAND_IN_MODE=mode)
     os.execv(sys.executable, [sys.executable, TUI, *sys.argv[1:]])
 if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):

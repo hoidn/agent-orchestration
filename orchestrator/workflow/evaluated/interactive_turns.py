@@ -97,21 +97,31 @@ RECORD_LIMIT = 64 * 1024
 
 @dataclass(frozen=True)
 class Terminal:
-    """The commands that reach an attempt's terminal (N10, N11 P2) and the server they talk to."""
+    """The commands that reach an attempt's terminal (N10, N11 P2)."""
 
     watch: str
     type: str
     stop: str
-    socket: Path
-    session: str
 
-    def state(self) -> str:
-        """`held` while a read-write tmux client is attached, `running` while the server answers, else `ended`."""
-        listed = subprocess.run(["tmux", "-S", str(self.socket), "list-clients", "-t", self.session, "-F",
-                                 "#{client_readonly}"], capture_output=True, text=True, timeout=ADAPTER_BOUND_SEC)
-        if listed.returncode != 0:
-            return "ended"
-        return "held" if "0" in listed.stdout.split() else "running"
+
+HELD_NOTE = "Interactive task turn: held by an attached terminal until it detaches"
+RELEASED_NOTE = "Interactive task turn: the attached terminal detached"
+
+
+def terminal_state(turn_record: bytes | None, activity: bytes | None) -> str:
+    """N10's state of an attempt's terminal, from its files (a reader runs no tmux): `ended` once the turn's record
+    (`interactive-turn.json`) exists, `held` when the last hold notice the runtime wrote in `activity.txt` starts a
+    hold, else `running`."""
+    if turn_record is not None:
+        return "ended"
+    notices = [line for line in (activity or b"").decode("utf-8", "replace").splitlines()
+               if line in (HELD_NOTE, RELEASED_NOTE)]
+    return "held" if notices and notices[-1] == HELD_NOTE else "running"
+
+
+def attempt_state(attempt: Path) -> str:
+    """`terminal_state` of an attempt directory."""
+    return terminal_state(_read_record(attempt / "interactive-turn.json"), _read_record(attempt / "activity.txt"))
 
 
 def recorded_terminal(raw: bytes | None) -> Terminal | None:
@@ -124,8 +134,7 @@ def recorded_terminal(raw: bytes | None) -> Terminal | None:
     if reservation is None:
         return None
     socket = reservation.path / "tmux.sock"
-    return Terminal(*attach_lines(socket, reservation.session), f"tmux -S {socket} kill-server", socket,
-                    reservation.session)
+    return Terminal(*attach_lines(socket, reservation.session), f"tmux -S {socket} kill-server")
 
 
 def attempt_terminal(attempt: Path) -> Terminal | None:
@@ -306,7 +315,11 @@ def _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root
 def _hang_up(adapter, handle, *, in_flight: bool = False) -> None:
     """N7; a cleanup that cannot prove the client and its server gone fails the attempt (P1), unless an error is
     already in flight, which stays the attempt's."""
-    proof = adapter.hang_up(handle, HANG_UP_GRACE_SEC, time.monotonic() + ADAPTER_BOUND_SEC)
+    try:
+        proof = adapter.hang_up(handle, HANG_UP_GRACE_SEC, time.monotonic() + ADAPTER_BOUND_SEC)
+    except InteractiveTerminalError as error:   # `kill-pane` failed (its server already gone); the cleanup has run
+        logger.info("[interactive_hang_up_failed] %s; the cleanup's proof decides", error)
+        proof = adapter.abort(handle, time.monotonic() + ADAPTER_BOUND_SEC)
     if proof.cleanup_complete:
         return
     if in_flight:
@@ -394,7 +407,8 @@ class _Watch:
             self.idle_since = None
 
     def _held(self) -> bool:
-        """Whether a read-write tmux client is attached (tmux state, not pane text); the notice when a hold starts."""
+        """Whether a read-write tmux client is attached (tmux state, not pane text); a notice when a hold starts and
+        when it ends."""
         listed = subprocess.run(["tmux", "-S", str(self.handle.socket_path), "list-clients", "-t", self.session,
                                  "-F", "#{client_readonly} #{client_name}"], capture_output=True, text=True,
                                 timeout=ADAPTER_BOUND_SEC)
@@ -404,6 +418,8 @@ class _Watch:
                 subprocess.run(["tmux", "-S", str(self.handle.socket_path), "display-message", "-c", client,
                                 "orc: the call goes on once you detach (C-b d)"], capture_output=True,
                                timeout=ADAPTER_BOUND_SEC)
-            self.note("Interactive task turn: held by an attached terminal until it detaches")
+            self.note(HELD_NOTE)
+        elif self.held and not writers:
+            self.note(RELEASED_NOTE)
         self.held = bool(writers)
         return self.held

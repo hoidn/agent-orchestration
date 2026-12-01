@@ -17,7 +17,7 @@ from orchestrator.providers.pricing import load_price_table
 from orchestrator.providers.usage import run_usage
 from orchestrator.run_lock import ReservedRunRootError, run_writer_active
 from orchestrator.workflow.evaluated.attempts import map_group, map_item
-from orchestrator.workflow.evaluated.interactive_turns import attempt_terminal, recorded_turn
+from orchestrator.workflow.evaluated.interactive_turns import attempt_state, attempt_terminal, recorded_turn
 from orchestrator.workflow.evaluated.operator_messages import attempt_directory, counts, row_messages
 from orchestrator.workflow.evaluated.authority import (
     HEADER_FILENAME, MEMO_FILENAME, PROGRAM_FILENAME, PROFILE, SCHEMA_VERSION, RunAuthorityError,
@@ -412,7 +412,7 @@ def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
     if os.path.lexists(attempt / "messages"):
         return {}
     terminal = attempt_terminal(attempt)
-    return {} if terminal is None or terminal.state() == "ended" else {"terminal": terminal.type}
+    return {} if terminal is None or attempt_state(attempt) == "ended" else {"terminal": terminal.type}
 
 
 def in_flight(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

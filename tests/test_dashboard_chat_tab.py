@@ -606,22 +606,31 @@ def test_interactive_live_row_has_its_reason_then_the_watch_and_type_lines(inter
     assert _state(page) == ["running"]
 
 
-def test_interactive_row_held_by_a_read_write_client(interactive_live):
+def test_interactive_row_held_by_a_read_write_client_until_it_detaches(interactive_live):
     from tests.test_workflow_evaluated_interactive_turn import _attach, _tmux, _wait
     kit, run_root, record, _process = interactive_live
     client, primary = _attach(record, read_only=False)
     try:
         _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
-        page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+        _wait(lambda: _state(_tab(kit.ws, run_root, _names(run_root)["item0"])) == ["held"])
+        client.terminate()
+        client.wait(timeout=10)
+        _wait(lambda: _state(_tab(kit.ws, run_root, _names(run_root)["item0"])) == ["running"])
     finally:
         client.kill()
         client.wait(timeout=10)
         os.close(primary)
-    assert _state(page) == ["held"]
+
+
+def test_interactive_state_is_absent_from_the_state_line_of_another_row(live):
+    kit, run_root = live
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert '<p class="state" data-reason="run_without_chat">' in page
 
 
 def test_interactive_row_after_its_terminal_ended_shows_no_attach_line(interactive_live):
-    from orchestrator.dashboard.commands import interactive_terminal
+    from orchestrator.dashboard.commands import interactive_state
     kit, run_root, record, process = interactive_live
     subprocess.run(["tmux", "-S", f"/tmp/{record['reservation']['namespace']}/tmux.sock", "kill-server"],
                    capture_output=True, timeout=10)
@@ -630,7 +639,7 @@ def test_interactive_row_after_its_terminal_ended_shows_no_attach_line(interacti
     reason, commands = chat_state(kit.ws, run_root, payload, live=True)
 
     assert (reason, [command.argv[0] for command in commands if command.argv[0] == "tmux"]) == ("interactive", [])
-    assert interactive_terminal(kit.ws, run_root, payload).state() == "ended"
+    assert interactive_state(kit.ws, run_root, payload) == "ended"
 
 
 def test_interactive_row_with_a_forged_reservation_shows_no_attach_line(interactive_live):

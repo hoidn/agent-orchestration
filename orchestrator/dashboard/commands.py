@@ -15,7 +15,7 @@ from typing import Mapping, Optional
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
 from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
-from orchestrator.workflow.evaluated.interactive_turns import RECORD_LIMIT, Terminal, recorded_terminal
+from orchestrator.workflow.evaluated.interactive_turns import RECORD_LIMIT, Terminal, recorded_terminal, terminal_state
 from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
@@ -141,7 +141,7 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
         return "phased", commands + _attach(workspace_root, run_root, attempt)
     if _interactive_attempt(run_root, attempt):
         terminal = interactive_terminal(workspace_root, run_root, payload)
-        live = terminal is not None and terminal.state() != "ended"
+        live = terminal is not None and interactive_state(workspace_root, run_root, payload) != "ended"
         return "interactive", commands + ([_tmux_command(terminal.watch), _tmux_command(terminal.type)] if live else [])
     reason = _live_reason(payload.get("call", {}), Path(run_root) / attempt)
     return reason, commands + ([_message(workspace_root, run_root, payload)] if reason is None else [])
@@ -158,6 +158,13 @@ def interactive_terminal(workspace_root: Path, run_root: Path, payload: Mapping)
     """N10: the terminal of a live row's interactive attempt, read through `_head` from its `interactive.json`."""
     attempt = Path(payload["result_path"]).parent
     return recorded_terminal(_head(workspace_root, run_root, attempt / "interactive.json", RECORD_LIMIT))
+
+
+def interactive_state(workspace_root: Path, run_root: Path, payload: Mapping) -> str:
+    """N10: running, held or ended, from the attempt's `interactive-turn.json` and `activity.txt` (`terminal_state`)."""
+    attempt = Path(payload["result_path"]).parent
+    return terminal_state(_head(workspace_root, run_root, attempt / "interactive-turn.json", RECORD_LIMIT),
+                          _head(workspace_root, run_root, attempt / "activity.txt", RECORD_LIMIT))
 
 
 def _tmux_command(text: str) -> CommandModel:

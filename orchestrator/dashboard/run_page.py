@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Mapping, Optional
 from urllib.parse import quote
 
-from orchestrator.dashboard.commands import CHAT_REASONS, chat_state, interactive_terminal
+from orchestrator.dashboard.commands import CHAT_REASONS, chat_state, interactive_state, interactive_terminal
 from orchestrator.dashboard.effect_html import step_href
 from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, page, start_time, workflow_name
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
@@ -259,7 +259,7 @@ def _chat(detail, step, terminal=None) -> list[str]:
     reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
                                   live=step.status in IN_FLIGHT)
     linked, sentence = _terminal_lines(row, step, reason, commands, terminal)
-    held = _interactive_state(row, detail.state["steps"][step.ref]) if reason == "interactive" else None
+    held = _interactive_state(row, detail.state["steps"][step.ref]) if reason == "interactive" else ""
     state = (f'<p class="state" data-reason="{e(reason)}"{held}>{e(sentence or CHAT_REASONS[reason])}</p>' if reason
              else '<p class="state">This call accepts messages.</p>')
     shown = [line for command in commands for line in
@@ -270,8 +270,9 @@ def _chat(detail, step, terminal=None) -> list[str]:
 
 def _interactive_state(row, payload) -> str:
     """N10: an interactive row's `data-state` attribute (running, held, ended); none when its record is untrusted."""
-    terminal = interactive_terminal(row.workspace_root, row.run_root, payload)
-    return "" if terminal is None else f' data-state="{e(terminal.state())}"'
+    if interactive_terminal(row.workspace_root, row.run_root, payload) is None:
+        return ""
+    return f' data-state="{e(interactive_state(row.workspace_root, row.run_root, payload))}"'
 
 
 def _messages(detail, step) -> list[str]:
