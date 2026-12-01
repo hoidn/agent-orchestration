@@ -3035,6 +3035,12 @@ def _elaborate_let_star(
     return build(0, dict(value_env), scope, dict(compile_time_bindings))
 
 
+def _has_runtime_value(type_ref: TypeRef | None) -> bool:
+    """A capture a runtime alias can hold: not a reference, and not a `Provider` or `Prompt` (specialized away)."""
+    return (type_ref is not None and not isinstance(type_ref, (ProcRefTypeRef, WorkflowRefTypeRef))
+            and compile_time_kind(type_ref) is None)
+
+
 def _bind_proc_runtime_capture_sites(
     expr: BindProcExpr,
     *,
@@ -3047,12 +3053,7 @@ def _bind_proc_runtime_capture_sites(
         if isinstance(node, NameExpr):
             if node.name in shadowed:
                 return
-            type_ref = value_env.get(node.name)
-            # A `Provider` or `Prompt` is specialized away: it has no runtime value to alias.
-            if type_ref is None or isinstance(
-                type_ref,
-                (ProcRefTypeRef, WorkflowRefTypeRef),
-            ) or compile_time_kind(type_ref) is not None:
+            if not _has_runtime_value(value_env.get(node.name)):
                 return
             if _is_compile_time_reference_value(
                 compile_time_bindings.get(node.name)
