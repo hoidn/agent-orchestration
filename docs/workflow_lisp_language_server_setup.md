@@ -2,15 +2,35 @@
 
 Status: implemented optional editor tooling
 
-The Workflow Lisp language server provides compiler-owned diagnostics and
-closed navigation for saved `.orc` files. It is a read-only stdio server: it
-does not execute workflows, create run state, or write build artifacts into the
+The Workflow Lisp language server gives an editor compiler diagnostics,
+go-to-definition, find-references, hover, an outline, completion and
+highlighting for `.orc` files. It is a read-only stdio server: it does not
+execute workflows, create run state, or write build artifacts into the
 workspace.
 
-Every source dependency must target 2.40; older headers are refused
-and cannot retain callable snapshots. Evaluated semantic/navigation parity
-remains **OPEN_NOT_WAIVED** under the [tooling contract](design/workflow_lisp_language_server.md).
-Source selection and header validation do not establish successful navigation.
+**Answers come from the last save.** The server compiles the file on disk
+when it is opened and after each save, never the unsaved buffer. Every request
+but completion answers only from a current successful compile of the saved
+text: after an edit, while the compile runs and in a file that does not
+compile, go-to-definition, find-references and the outline answer nothing,
+hover says why in one line, and the names keep the colours the editor has.
+Completion alone keeps answering, from the file's last good compile
+([Completion](#completion)). The rules are in [Editing Model](#editing-model).
+
+Every source must target 2.40; an older header is refused with a diagnostic.
+The server's diagnostics are not yet proved equal to the CLI's (qualification
+F2 of the [tooling contract](design/workflow_lisp_language_server.md),
+**OPEN_NOT_WAIVED**; [Current Limits](#current-limits)), so let `compile` or
+`run --dry-run` decide.
+
+| To | Read |
+| --- | --- |
+| set the server up in Neovim | [Neovim](#neovim) |
+| set it up in another editor | [Install And Launch](#install-and-launch), [Workspace And Initialization](#workspace-and-initialization) |
+| know when a request answers and when it answers nothing | [Editing Model](#editing-model) |
+| know what each request covers | [go-to-definition](#what-go-to-definition-covers), [find-references](#find-references), [hover](#hover), [outline](#outline), [completion](#completion), [highlighting](#highlighting) |
+| restart the server | [Freshness And Restart Rules](#freshness-and-restart-rules); in Neovim, [Checking and restarting](#checking-and-restarting) |
+| know what is not provided | [Current Limits](#current-limits) |
 
 ## Install And Launch
 
@@ -20,20 +40,164 @@ Install the optional dependency set from this checkout:
 python -m pip install -e '.[lsp]'
 ```
 
-Then configure an LSP client to launch:
+The default install remains free of the LSP transport dependency (`pygls`).
+The editor starts the server, as the command:
 
 ```bash
 python -m orchestrator.lsp
 ```
 
-The default install remains free of the LSP transport dependency. For Neovim
-the checkout holds a plugin, `editors/nvim`, that starts the server with the
-options below found for each file ([Neovim](#neovim)); its generated syntax
-file, `editors/nvim/syntax/orc.vim`, also serves Vim
-([Highlighting](#highlighting)). For another editor, adapt the command and
-initialization fields below to its generic-LSP configuration shape.
+- **Neovim.** The checkout holds a plugin, `editors/nvim`, that starts the
+  server with the options found for each file; nothing else is configured by
+  hand. Go to [Neovim](#neovim).
+- **Vim.** The plugin's generated syntax file, `editors/nvim/syntax/orc.vim`,
+  colours a file without the server ([Highlighting](#highlighting)).
+- **Another editor.** Adapt the command and the initialization fields of
+  [Workspace And Initialization](#workspace-and-initialization) to its
+  generic-LSP configuration shape. The repository holds no extension for it
+  ([VS Code and other editors](#vs-code-and-other-editors)).
+
+## Neovim
+
+The checkout's `editors/nvim` is a Neovim plugin. It gives `*.orc` files the
+filetype `orc`, loads the syntax file, sets `commentstring` to `; %s`, and
+starts the server for each `orc` buffer with the options the CLI would use for
+that file. It sets no key mapping and no colour.
+
+Prerequisites:
+
+- Neovim 0.10 or later (checked on 0.12).
+- A Python that imports `pygls`: `python -m pip install -e '.[lsp]'` from the
+  checkout, or `python -m pip install 'pygls>=2.1.1,<3'` into the interpreter
+  named below. The `orchestrator` package need not be installed in it: the
+  plugin sets `PYTHONPATH` to the checkout that holds the plugin, so the
+  package comes from that checkout whatever is installed.
+- Workflow files anywhere on disk; they need not be in this repository. A
+  project's manifests are found by the names and places listed under
+  [How the options are found](#how-the-options-are-found).
+
+In `init.lua`:
+
+```lua
+vim.opt.runtimepath:prepend("/path/to/agent-orchestration/editors/nvim")
+-- Optional: the interpreter (default { "python", "-m", "orchestrator.lsp" }).
+vim.g.workflow_lisp_cmd = { "/path/to/python", "-m", "orchestrator.lsp" }
+-- Optional: absolute source roots added after the file's own (default none).
+vim.g.workflow_lisp_source_roots = { "/path/to/project/lib" }
+```
+
+- `runtimepath:prepend`: the line must run while `init.lua` loads, before
+  Neovim reads the filetype rules (`ftdetect/orc.lua`). It also puts
+  `syntax/orc.vim` first, so with `syntax on` (Neovim's default) it is loaded
+  for each `orc` buffer; an older `syntax/orc.vim` later on the path (such as
+  one in `~/.config/nvim/syntax/`) is passed over. Do not also set
+  `vim.bo.syntax` (for example to `lisp`): that replaces it. The server starts
+  from `ftplugin/orc.lua`, so `filetype plugin on` (Neovim's default) is
+  needed.
+- `vim.g.workflow_lisp_cmd`: the server command. Its `python` is the one that
+  must import `pygls`.
+- `vim.g.workflow_lisp_source_roots`: needed only when a file imports a module
+  that its own source root does not hold (rule 4 below).
+
+When `cmp_nvim_lsp` is installed, the client announces its completion
+capabilities; otherwise Neovim's defaults. Colours are described in
+[Colours in Neovim](#colours-in-neovim).
+
+### How the options are found
+
+For the file of a buffer, the plugin finds the options in this order:
+
+1. **Source root.** The first `(defmodule a/b/c)` in the buffer: when the
+   file's path ends in `a/b/c.orc`, the source root is the path with that
+   suffix removed (`experiments/agent_chess/chess.orc`, module
+   `agent_chess/chess`, has the source root `experiments`); otherwise, and
+   without a `defmodule`, the file's directory.
+2. **Manifests.** For each of `providers.json`, `prompts.json` and
+   `commands.json` (the CLI's default names): the file of that name beside the
+   source, else `inputs/<stem>/<name>` beside it (for
+   `workflows/examples/improve_experiment_proposal.orc`, the `commands.json`
+   in `inputs/improve_experiment_proposal/`). They become `provider_externs_path`,
+   `prompt_externs_path` and `command_boundaries_path`; a file that does not
+   exist is not named.
+3. **Workspace root.** The nearest directory at or above the source root that
+   holds `.git`; else the source root.
+4. **Extra source roots.** Each path of `vim.g.workflow_lisp_source_roots`
+   that is inside the workspace root, after the file's own source root; a
+   path outside it is left out.
+5. **Command.** `vim.g.workflow_lisp_cmd`, with `PYTHONPATH` set to the
+   plugin's checkout.
+6. **One client per option set.** Buffers with equal workspace root and
+   options share one server; a buffer whose options differ starts another.
+   The client's name lists the source roots and manifests relative to the
+   workspace root, for example
+   `workflow-lisp (experiments, experiments/agent_chess/providers.json, …)`.
+
+The plugin sends no `entry_workflows` and no `imported_workflow_bundles_path`
+([Workspace And Initialization](#workspace-and-initialization)) and has no
+setting for them.
+
+### Keys
+
+The plugin maps nothing. In a buffer with the server attached Neovim's own
+defaults apply:
+
+| Key | Request | What it answers |
+| --- | --- | --- |
+| `K` | hover | [Hover](#hover) |
+| `CTRL-]` | go-to-definition, through `tagfunc` | [What go-to-definition covers](#what-go-to-definition-covers) |
+| `grr` (Neovim 0.11 and later) | find-references | [Find references](#find-references) |
+| `gO` (Neovim 0.11 and later) | outline | [Outline](#outline) |
+| `CTRL-X CTRL-O` in insert mode | completion, through `omnifunc`; a completion plugin asks as you type | [Completion](#completion) |
+
+For the usual `gd` and `gr`, add to `init.lua`:
+
+```lua
+vim.api.nvim_create_autocmd("LspAttach", {
+  callback = function(args)
+    vim.keymap.set("n", "gd", vim.lsp.buf.definition, { buffer = args.buf })
+    vim.keymap.set("n", "gr", vim.lsp.buf.references, { buffer = args.buf })
+  end,
+})
+```
+
+Save before using any of them but completion: a key that does nothing in an
+unsaved buffer is the rule of [Editing Model](#editing-model), not a failure.
+
+### Checking and restarting
+
+`:checkhealth vim.lsp` lists the client attached to the buffer; its name shows
+the source roots and manifests the plugin found. A few seconds after a saved
+file that compiles is opened (one compile), its names take their colours and
+`K` answers. When no client is listed, the command did not start: check that
+the `python` of `vim.g.workflow_lisp_cmd` imports `pygls`.
+
+Options are fixed for a server's life. To restart the server of the current
+buffer with the options found now, stop its client and read the file again:
+
+```vim
+:lua vim.lsp.stop_client(vim.lsp.get_clients({ bufnr = 0 }))
+:edit
+```
+
+Restart after adding, moving or editing a manifest, after changing
+`vim.g.workflow_lisp_source_roots` or `vim.g.workflow_lisp_cmd`, after
+updating the checkout (a running server keeps the code it loaded), and when
+the server reports that its configuration changed
+([Freshness And Restart Rules](#freshness-and-restart-rules)).
+
+### Diagnostics that point at the setup
+
+| Diagnostic | Cause | Do |
+| --- | --- | --- |
+| ``unknown name `providers.claude` `` (`name_unknown`), or `` `command-result` `dev-check` is missing command boundary metadata. Add it to commands.json beside the source, or name the manifest with --command-boundaries-file `` | no manifest was found for a file that uses providers, prompts or commands (a manifest under another name, or one the workflow's README passes by flag); the server still starts | put the manifest under its default name beside the source or in `inputs/<stem>/`, then restart |
+| `unable to resolve imported module` | the file's source root does not hold the imported module | add the module's root to `vim.g.workflow_lisp_source_roots` (inside the workspace root), then restart |
+| `entry_workflow_required` | the file exports more than one workflow and the plugin names none | none in the plugin: such a file answers nothing but this diagnostic. A client configured by hand can send `entry_workflows` |
 
 ## Workspace And Initialization
+
+This section is the server's contract with any client. The
+[Neovim plugin](#neovim) sends these values itself; read on to configure
+another editor, or to know what the plugin's values mean.
 
 Each server process owns exactly one canonical workspace root. The client's
 `rootUri` and `workspaceFolders`, after canonicalization and deduplication,
@@ -127,11 +291,8 @@ The implemented v1 surface is:
   modules;
 - find-references (`textDocument/references`) for the same names, described
   in [Find references](#find-references);
-- document symbols for directly authored `defmodule`, `defproc`,
-  `defworkflow`, `defenum`, `defpath`, `defrecord`, `defunion`, `defschema`
-  and `defprompt` definitions (a prompt has the kind `String`), with full-form
-  ranges and exact name-token selection ranges; a definition a macro produces
-  is not one;
+- an outline (`textDocument/documentSymbol`) of the definitions written
+  directly in the file, prompts included, described in [Outline](#outline);
 - semantic tokens (`textDocument/semanticTokens/full`) for names and prompts,
   described in [Highlighting](#highlighting);
 - hover (`textDocument/hover`), described in [Hover](#hover); and
@@ -139,9 +300,9 @@ The implemented v1 surface is:
 
 ### What go-to-definition covers
 
-**Save first.** Go-to-definition (Neovim `gd` mapped to
-`vim.lsp.buf.definition`) answers only from the current successful compile of
-the saved file: in an unsaved buffer, in a file that does not compile, or
+**Save first.** Go-to-definition (Neovim `CTRL-]`, or `gd` when mapped to
+`vim.lsp.buf.definition`; [Keys](#keys)) answers only from the current
+successful compile of the saved file: in an unsaved buffer, in a file that does not compile, or
 while the compile runs, every request answers `null` and the editor does
 nothing. Answering from the last good compile is not done, because an edit on
 another line can change what a name means (a new binding that shadows it, a
@@ -184,8 +345,8 @@ in the server.
 
 ### Find references
 
-Find-references (Neovim `gr` or `<leader>r` when mapped to
-`vim.lsp.buf.references`) answers from the same current compile as
+Find-references (Neovim `grr`, or `gr` when mapped to
+`vim.lsp.buf.references`; [Keys](#keys)) answers from the same current compile as
 go-to-definition and is `null` without one. The cursor is on a name the table
 above links, or on a definition's own name: a `defproc`, `defworkflow`,
 `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath` or `defmodule`
@@ -276,6 +437,19 @@ saved text does not compile; see the diagnostics.", "No hover: the compile
 failed inside the server; see its log.", or "No hover: the server
 configuration changed; restart the language server." An editor that hovers
 on mouse rest shows these lines often.
+
+### Outline
+
+The outline (`textDocument/documentSymbol`; Neovim `gO`, or a symbol picker)
+lists the definitions written directly in the file, in source order:
+`defmodule`, `defproc`, `defworkflow`, `defenum`, `defpath`, `defrecord`,
+`defunion`, `defschema` and `defprompt`. Each has its whole form as its range
+and its name as its selection range. Their kinds are Module, Function (a
+procedure and a workflow), Enum (an enum and a union), Class (a path), Struct
+(a record), Interface (a schema) and String (a prompt). Not listed: a
+definition that a macro produces, a `defmacro`, a `defun`, a `let-proc` local,
+and fields, slots and members. It answers from the current compile of the
+saved file, like go-to-definition.
 
 Document symbols are likewise closed: null for dirty, compile-pending,
 dependency-invalidated, language-failed, server-failed, configuration-stale,
@@ -392,7 +566,7 @@ custom modifiers, which clients that do not know them ignore.
 | a written type: a parameter's, `->`, a field's, a prompt slot's, in `record` and `variant`, type arguments (`String`, `List[Change]`) | `type` |
 | a parameter; a `let*`, `list/map`, `list/map-effect`, `loop/recur` or `match` binder | `parameter`; `variable`; with `declaration`, `definition` where bound, without at each use |
 | a provider extern (`providers.claude`) | `variable` with `readonly` |
-| the module path in `(import M …)`; a name in `:only (…)` | `namespace`; the token type of what it names, without modifiers |
+| the module path in `(import M …)`; a name in `:only (…)` or in `(export …)` | `namespace`; the token type of what it names, without modifiers |
 | prompts | as in [Prompt highlighting](#prompt-highlighting) |
 
 A dotted `plan.steps` is one token and has its root's colour. Every token joins
@@ -404,8 +578,8 @@ has `effect` when some specialization of the called procedure in the program
 has effects, and is plain when the program specializes it nowhere), a
 `let-proc` local's name (its call is a call head, with the local's effects,
 joined to the local by the call's exact span; a call that joins to no typed
-procedure gets no token), field and slot names where declared, variant and enum members, `export` names,
-and keywords. Binders and uses get one colour: `declaration` marks the binder
+procedure gets no token), field and slot names where declared, variant and
+enum members, and keywords. Binders and uses get one colour: `declaration` marks the binder
 for a theme that styles it.
 
 Tokens come from the current successful compile, like definition. Without one
@@ -436,82 +610,17 @@ span; nothing is matched by name. Slot names, fill keywords and an
 application that a macro produces or receives as an argument get no token; a
 prompt named in an `(import … :only (…))` list is a `macro` without `prompt`.
 
-#### Neovim
+#### Colours in Neovim
 
-Neovim (0.9 and later) asks for tokens by itself and supports the refresh.
-The checkout's `editors/nvim` is a Neovim plugin: it gives `*.orc` files the
-filetype `orc`, sets `commentstring` to `; %s`, and starts the server for each
-`orc` buffer with the options the CLI would use for that file. It sets no key
-mapping and no colour, and needs Neovim 0.10 or later (checked on 0.12). In
-`init.lua`:
+With the [Neovim plugin](#neovim) set up, both layers are on: the plugin's
+path holds the syntax file, and Neovim (0.9 and later) asks the server for
+tokens by itself and supports the refresh. Prompts take the theme's colour for
+`@lsp.type.macro` (in the default theme, linked to `Constant`); to give them
+their own, add to `init.lua`:
 
 ```lua
-vim.opt.runtimepath:prepend("/path/to/agent-orchestration/editors/nvim")
--- Optional: the interpreter (default { "python", "-m", "orchestrator.lsp" }).
-vim.g.workflow_lisp_cmd = { "/path/to/python", "-m", "orchestrator.lsp" }
--- Optional: absolute source roots added after the file's own (default none).
-vim.g.workflow_lisp_source_roots = { "/path/to/project/lib" }
--- Optional: prompts in their own colour.
 vim.api.nvim_set_hl(0, "@lsp.typemod.macro.prompt.orc", { link = "Special" })
 ```
-
-- `runtimepath:prepend`: the line must run while `init.lua` loads, before
-  Neovim reads the filetype rules (`ftdetect/orc.lua`). It also puts
-  `syntax/orc.vim` first, so with `syntax on` (Neovim's default) it is loaded
-  for each `orc` buffer; an older `syntax/orc.vim` later on the path (such as
-  one in `~/.config/nvim/syntax/`) is passed over. Do not also set
-  `vim.bo.syntax` (for example to `lisp`): that replaces it. The server starts
-  from `ftplugin/orc.lua`, so `filetype plugin on` (Neovim's default) is
-  needed.
-- `vim.g.workflow_lisp_cmd`: the server command. Its `python` must import
-  `pygls`: `python -m pip install -e '.[lsp]'` from the checkout, or `python
-  -m pip install 'pygls>=2.1.1,<3'` into that interpreter. `PYTHONPATH` is
-  set to the checkout that holds the plugin, so the `orchestrator` package
-  comes from that checkout whatever is installed.
-- `nvim_set_hl` (optional): gives prompts their own colour. Without it the
-  theme's colour for `@lsp.type.macro` applies (in the default theme, linked
-  to `Constant`).
-
-For the file of a buffer, the plugin finds the options in this order:
-
-1. **Source root.** The first `(defmodule a/b/c)` in the buffer: when the
-   file's path ends in `a/b/c.orc`, the source root is the path with that
-   suffix removed (`experiments/agent_chess/chess.orc`, module
-   `agent_chess/chess`, has the source root `experiments`); otherwise, and
-   without a `defmodule`, the file's directory.
-2. **Manifests.** For each of `providers.json`, `prompts.json` and
-   `commands.json` (the CLI's default names): the file of that name beside the
-   source, else `inputs/<stem>/<name>` beside it (for
-   `workflows/examples/improve_experiment_proposal.orc`, the `commands.json`
-   in `inputs/improve_experiment_proposal/`). They become `provider_externs_path`,
-   `prompt_externs_path` and `command_boundaries_path`; a file that does not
-   exist is not named.
-3. **Workspace root.** The nearest directory at or above the source root that
-   holds `.git`; else the source root.
-4. **Extra source roots.** Each path of `vim.g.workflow_lisp_source_roots`
-   that is inside the workspace root, after the file's own source root; a
-   path outside it is left out.
-5. **Command.** `vim.g.workflow_lisp_cmd`, with `PYTHONPATH` set to the
-   plugin's checkout.
-6. **One client per option set.** Buffers with equal workspace root and
-   options share one server; a buffer whose options differ starts another.
-   The client's name lists the source roots and manifests relative to the
-   workspace root (`:checkhealth vim.lsp` shows it), for example
-   `workflow-lisp (experiments, experiments/agent_chess/providers.json, …)`.
-
-When no manifest is found for a file that uses providers, prompts or commands
-(a manifest under another name, or one the workflow's README passes by flag),
-the server still starts, and a use the manifest would have declared gets a
-diagnostic, for example `` `command-result` `dev-check` is missing
-command boundary metadata. Add it to commands.json beside the source, or name
-the manifest with --command-boundaries-file ``. An import that the source root
-does not reach gets `unable to resolve imported module`; add its root to
-`vim.g.workflow_lisp_source_roots`. Options are fixed for a server's life:
-after adding or moving a manifest, stop the buffer's client
-(`:lua vim.lsp.stop_client(vim.lsp.get_clients({ bufnr = 0 }))`) and `:edit`
-the file, which starts it again with the options found now. When
-`cmp_nvim_lsp` is installed, the client announces its completion
-capabilities; otherwise Neovim's defaults.
 
 What to see, checked in headless Neovim 0.12 with seoul256 on
 `workflows/examples/ask_roles.orc`:
@@ -580,9 +689,12 @@ A syntax group is named in the table above; a name's group is
 (the most specific one that sets a colour wins). `:Inspect` on a token lists
 both: under "Syntax" the file's group, under "Semantic Tokens" the server's.
 "No items found" under "Semantic Tokens" means no compile has succeeded yet:
-check `:LspInfo` (or `:checkhealth vim.lsp`) and the file's diagnostics.
+check `:checkhealth vim.lsp` and the file's diagnostics
+([Checking and restarting](#checking-and-restarting)).
 
-No VS Code client extension is documented here; the server works with any
+#### VS Code and other editors
+
+The repository holds no VS Code extension; the server works with any
 extension that starts a generic stdio language server, and the syntax file is
 for Vim and Neovim only, so VS Code shows the server's names on uncoloured
 text. With semantic highlighting on
@@ -617,7 +729,11 @@ Initialization configuration is immutable for the server lifetime. Changes to
 configured extern or imported-workflow inputs, their recursively imported
 source/configuration closure, the compiler-owned builtin-root identity, or the
 workspace-root set latch a restart-required state. Reverting the bytes does not
-unlatch it; restart the language server.
+unlatch it; restart the language server (in Neovim:
+[Checking and restarting](#checking-and-restarting)). While the state is
+latched every request answers nothing, hover says "the server configuration
+changed; restart the language server", and the server shows one
+restart-required message.
 
 ## Current Limits
 
@@ -629,21 +745,34 @@ LSP diagnostic parity for these sources, recorded **OPEN_NOT_WAIVED**: the
 same source graph, roots and hashes do not establish terminal diagnostic
 parity, and the F2 acceptance contract and its checks are unchanged.
 
-The implemented surface has no unsaved-buffer analysis: completion in an
-unsaved buffer answers from the last good compile and the text before the
-cursor ([Completion](#completion)), and every other request waits for a save. It has no multi-diagnostic recovery,
-compile cache or incrementality, workspace-wide references (find-references
-lists the uses the compiles of the open files hold), rename, formatting, code
-actions, semantic tokens for members, fields or macros, multi-root workspace support, or non-default compile
-policy. These are not partial server features. L3 ships immutable exact
-per-source entry selection over the MR-4 reentrant compiler substrate. L4
-ships the
-[current-only diagnostic and compile-progress contract](design/workflow_lisp_lsp_diagnostic_lifecycle_and_progress.md)
-without adding dirty-buffer analysis, a second contribution store, progress
-percentages, public compiler cancellation, or editor-specific production
-code. The frontend
-prerequisites P1–P5 and any other successor work remain separately designed
-and scheduled.
+What the server does not do:
+
+- **Analyse unsaved text.** Only completion answers in an unsaved buffer,
+  from the last good compile and the text before the cursor
+  ([Completion](#completion)); every other request waits for a save.
+- **Report every error at once.** A compile usually stops at its first
+  blocking diagnostic; there is no multi-diagnostic recovery.
+- **Reuse work between compiles.** Each open and save compiles the file's
+  whole import closure; there is no compile cache or incrementality.
+- **Search the workspace.** Find-references lists the uses that the compiles
+  of the open files hold ([Find references](#find-references)); there are no
+  workspace symbols.
+- **Rename, format, offer code actions or signature help.**
+- **Colour members, fields, slots or macro heads** as names
+  ([What the server colours](#what-the-server-colours)).
+- **Serve more than one workspace root, or a compile policy other than the
+  production default** ([Workspace And Initialization](#workspace-and-initialization)).
+
+These are absent, not partial. The server holds no editor-specific code: the
+Neovim files in `editors/nvim` are the repository's only editor integration,
+and with them a file that exports more than one workflow answers nothing but
+`entry_workflow_required`
+([Diagnostics that point at the setup](#diagnostics-that-point-at-the-setup)).
+Diagnostic publication and compile progress follow the
+[current-only diagnostic and compile-progress contract](design/workflow_lisp_lsp_diagnostic_lifecycle_and_progress.md).
+Analysis of unsaved text, multi-diagnostic recovery and incrementality need
+the frontend prerequisites P1–P5 of the tooling contract, which are designed
+separately and not scheduled.
 
 For the owning contract and rationale, see
 [Workflow Lisp Language Server](design/workflow_lisp_language_server.md) and
