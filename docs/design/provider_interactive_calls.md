@@ -802,6 +802,11 @@ The review agreed with recommendations 1 to 7.
 7. **Interactive mode under a spend cap.** *Recommended: off until L2 (N12).*
 8. **The live checks.** L0 and the registry probe have run. L1-Claude runs on the commit that
    completes T1's reader and task turn, then L1-Codex on T3's.
+9. **The switch, now that open input is the default of `run` and `resume`.** N1 and question 2
+   take `--chat` as an opt-in flag; it is now the default
+   ([dashboard_chat I1](dashboard_chat.md#the-prerequisite-a-call-whose-input-stays-open)), so N1
+   as written would put every two-turn call of a supported built-in in a TUI. This design must
+   choose its switch again before it is built. Not decided here.
 
 ## Spec Impact
 

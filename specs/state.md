@@ -521,7 +521,7 @@ redaction token is configured) gets its `stderr.txt` at exit instead. A
 provider call or agent turn whose stdout is a Claude, Codex or `agy` transport
 also has `activity.txt`, created at launch and appended as events arrive: its
 readable stream (the assistant text and one notice per tool call,
-[observability](observability.md)). An open-input provider call (`run --chat`,
+[observability](observability.md)). An open-input provider call (the default of `run` and `resume`; not under `--no-chat`;
 [providers](providers.md#open-input-calls-run---chat)) also has `messages/`, mode `0700`,
 created before its launch; its presence means the attempt accepts, or accepted, messages. A
 `:delivery :two-turn` attempt whose task launch is an open-input call has it too. The

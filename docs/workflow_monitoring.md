@@ -87,8 +87,8 @@ Every surface below is a read-only view; the run's memo is the only authority
   [CLI readers](../specs/cli.md#evaluated-readers) lists the reasons and the
   exact commands.
 - **Send a message to a running call.** A plain call of
-  `claude_unrestricted_workspace` or `agy` in a run started with `run --chat`
-  (or continued with `resume --chat`) keeps its input open while it works; so
+  `claude_unrestricted_workspace` or `agy` keeps its input open while it works
+  (the default of `run` and `resume`; `--no-chat` launches it closed); so
   does a `:delivery :two-turn` call of either in its task turn, until its
   contract turn starts. From
   a second terminal, in the workspace:

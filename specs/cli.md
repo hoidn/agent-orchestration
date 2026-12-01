@@ -178,7 +178,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
       remains unchanged. `input get` prints the pending evaluated request or
       retained historical request as JSON (exit 0); absent/invalid request exits 2.
   - `orchestrator message <run_id> <text> [--step <identity>] [--by <name>] [--state-dir <runs-root>]`
-    - Sends `<text>` to the live attempt of a call launched under `run --chat` or `resume --chat`
+    - Sends `<text>` to the live attempt of a call launched with its input open (`run` or `resume` without `--no-chat`)
       ([design](../docs/design/dashboard_chat.md#operator-messages) O1 to O3): it creates one message file in
       the attempt's `messages/` ([state](state.md#attempt-directories)), and the run's own process writes the
       text to the call's input as one user message and records the outcome. Without `--step` it addresses the
@@ -409,9 +409,9 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--chat]
+  [--max-cost-usd USD] [--no-chat]
 orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD]
-  [--chat]
+  [--no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
 orchestrator report [--run-id RUN_ID] [--runs-root DIR] [--format md|json] [--output PATH]
   [--price-table PATH]
@@ -507,14 +507,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
-- Open input. `--chat` (on `run`, `py run` and `resume`) launches each plain call of
+- Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
   `claude_unrestricted_workspace` or `agy`, and the task launch of a `:delivery :two-turn` call bound to either,
-  with its standard input kept open as a stream of messages, the prompt as the first input line, and closes the
+  with its standard input kept open as a stream of messages, the prompt as the first input line, and close the
   input when the call's turn (`agy`: its last turn, one per line written) ends
   ([providers](providers.md#open-input-calls-run---chat)); such an attempt has `messages/`
-  ([state](state.md#attempt-directories)). Every other call launches as without the flag. The flag belongs to the
-  invocation: it is not stored, changes no digest and no committed value, and a run started without it can be
-  resumed with it, and the reverse. `orchestrator message` sends such a call a message while it runs
+  ([state](state.md#attempt-directories)). Every other call launches with its input closed. `--no-chat` launches
+  every call with its input closed; an experiment launcher passes it so that its command lines launch what was
+  calibrated. `--chat` is accepted and is the default. The choice belongs to the
+  invocation: it is not stored, changes no digest and no committed value, and a run started under `--no-chat` can be
+  resumed without it, and the reverse. `orchestrator message` sends such a call a message while it runs
   (above).
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
@@ -804,15 +806,17 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `no_session_id`; for a live row, `phased`, then by its built-in template and
   call policy: `no_open_input` (an OMP template, one the registry does not know,
   a `:fork-session` or `:continue-session` call, a `:delivery :two-turn` call of
-  a template that does not open its input, or a Claude template that does not
-  open its input under `--chat`, such as the explicit
+  a template that does not open its input, or a Claude template that never
+  opens its input, such as the explicit
   `claude_unrestricted_workspace_metered` and `_plain` names), `prompt_in_argv`
   (the prompt travels as an argument and the template does not open its input:
   the Claude built-ins `claude`, `claude_sonnet_summary`, `claude_haiku_summary`,
   and the explicit `agy_metered` and `agy_plain`), `cli_reads_prompt_once`
-  (Codex), `run_without_chat` (a call that opens its input under `--chat`:
+  (Codex), `run_without_chat` (a call that opens its input by default:
   `claude_unrestricted_workspace` or `agy`, plain or two-turn, whose attempt has
-  no `messages/`; its sentence says to stop the run and `resume --chat`) and
+  no `messages/`, because it ran under `--no-chat` or under a release where open
+  input was not the default; its sentence says to stop the run and `resume` it,
+  which opens the input of the calls still to run) and
   `input_closed` (its `messages/closed` exists; a two-turn call's from its
   contract launch on). A workflow template registered under a built-in's
   name is judged as the built-in, since the row names only the binding. A live

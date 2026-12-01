@@ -14,7 +14,7 @@ browser terminal of level 3 (X1 to X10) is built and stated in the same spec and
 `ttyd`, attack-reviewed (plan T6.6) and in the owner's use; the plan's twelve-step check in a browser (T6.7) is not recorded as done; open input
 (I1 to I6) and operator messages (O1 to O6) are built, stated in the specs and verified once
 against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
-gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call under `--chat` are covered by stand-ins only; the message box (B1 to B4, plan
+gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call with open input are covered by stand-ins only; the message box (B1 to B4, plan
 T4) is designed, not built. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
@@ -67,7 +67,7 @@ edit lands with the code.
 - **The terminal's password can be read by the machine's other accounts**, in the process list
   (X3). `--terminal` is for a machine only its owner uses.
 - **Messages reach two built-ins:** a plain or two-turn call of `claude_unrestricted_workspace`
-  or of `agy` in a run started with `--chat` (a two-turn call in its task turn only).
+  or of `agy`, unless its run was started or resumed with `--no-chat` (a two-turn call in its task turn only).
 - **Agent turns cannot be messaged.** Their completion proof counts turns; lifting that is a
   change to Agent Sessions with its own design.
 - **Codex plain calls cannot be messaged.** `codex exec` reads its prompt once. The one candidate
@@ -284,7 +284,8 @@ The reduced captures are `tests/fixtures/providers/agy_stream_input/`.
 
 ## The Prerequisite: A Call Whose Input Stays Open
 
-**I1. `run` and `resume` take `--chat`.** In such an invocation, a plain provider call (effect
+**I1. `run` and `resume` open input by default; `--no-chat` turns it off.** In an invocation
+without `--no-chat`, a plain provider call (effect
 class `provider`) is launched as an *open-input call* when its template is a built-in whose
 prompt already travels on standard input, or as the trailing `-p ${PROMPT}` of `agy`, and whose
 CLI has a streaming input format. Today that is `claude_unrestricted_workspace`, by its metered
@@ -294,14 +295,16 @@ kept open. The explicit `<name>_metered` and `<name>_plain` names and a workflow
 registered under either name do not open their input. The task launch of a `:delivery :two-turn`
 call of either built-in opens its input by the same rules, from its fresh-session command with the
 same flags; its contract and correction launches do not. Every other call, and every call of an
-invocation without `--chat`, launches as today.
+invocation with `--no-chat`, launches with its input closed. `--chat` is accepted and is the default.
 
 - **M1 is a prerequisite.** Open input is one argument of M1's `ProviderRegistry.plain_call`,
   which already resolves a plain call to its metered command at the three places that read it.
   The input flags join the per-CLI table that holds the output flags (`_TRANSPORTS`).
 - Template data does not change, so the program digest, a step's input digest and an agent's pin
-  do not change. `--chat` belongs to the invocation, like `--quiet`: a run started without it can
-  be resumed with it, and the reverse. An experiment launcher never passes it.
+  do not change. The choice belongs to the invocation, like `--quiet`: a run started under
+  `--no-chat` can be resumed without it, and the reverse. An experiment launcher passes `--no-chat`,
+  so its command lines launch what was calibrated; one that runs a frozen runtime older than this
+  default passes nothing, since that runtime already launches with its input closed.
 - Leaving out the Claude templates whose prompt is in argv (`claude`) is a choice of scope, not a
   limit of that CLI.
 
@@ -341,7 +344,9 @@ captured input line of the call's CLI. Claude: one JSON object, `type` `user`, t
 **I4. A call nobody messages behaves as before.** By I3.1 its input closes when its first turn
 ends, and it ends as a one-shot call would: when the CLI exits, after any turns it starts on its
 own (I3.3). It commits the same value and leaves the same files, plus `messages/` and its `closed`
-marker (O2).
+marker (O2). This is what lets open input be the default of an unattended run. What only this path
+can add is a failure: a CLI still alive and silent 10 seconds after its input closed fails the call
+(`provider_open_input_not_exited`, I3.3).
 
 **I5. An unreadable stream closes the input at once.** The call then ends as a one-shot call, and
 messages not yet written are `offer_failed`.
@@ -453,13 +458,13 @@ named live check passes.
 
 | Call | Live: level 1 | Live: level 2 | Ended: level 1 |
 | --- | --- | --- | --- |
-| Plain call, `claude_unrestricted_workspace`, run with `--chat` | follow and message commands | **yes** | fork command |
-| The same, run without `--chat` | follow command; reason `run_without_chat` | no | fork command |
+| Plain call, `claude_unrestricted_workspace`, launched with open input (the default) | follow and message commands | **yes** | fork command |
+| The same, launched under `--no-chat` | follow command; reason `run_without_chat` | no | fork command |
 | Plain call, other Claude templates | follow command; reason `prompt_in_argv` | no | fork command |
-| Plain call, `agy`, run with `--chat` | follow and message commands | **yes** | `agy --conversation`, which appends |
-| The same, run without `--chat` | follow command; reason `run_without_chat` | no | `agy --conversation`, which appends |
+| Plain call, `agy`, launched with open input (the default) | follow and message commands | **yes** | `agy --conversation`, which appends |
+| The same, launched under `--no-chat` | follow command; reason `run_without_chat` | no | `agy --conversation`, which appends |
 | Plain call, `agy_metered` or `agy_plain` | follow command; reason `prompt_in_argv` | no | `agy --conversation`, which appends |
-| Two-turn call of `claude_unrestricted_workspace` or `agy`, run with `--chat` | in its task turn as a plain call; reason `input_closed` from its contract turn on | in its task turn | as the plain call |
+| Two-turn call of `claude_unrestricted_workspace` or `agy`, launched with open input (the default) | in its task turn as a plain call; reason `input_closed` from its contract turn on | in its task turn | as the plain call |
 | Plain call, Codex templates | follow command; reason `cli_reads_prompt_once` | no (*gate G3*, expected to fail) | fork command |
 | Agent turn (Claude or Codex adapter) | follow command; reason `agent_turn` | no | fork command, after the fork probes (A4) |
 | Phased call (`:delivery :phased`) | `tmux ... attach -r` | no; reason `phased` | none; reason `no_session_id` |
@@ -484,8 +489,10 @@ the continue command.
 **A2. The state line gives one reason when the row cannot be messaged.** The reasons are:
 `run_without_chat`, `prompt_in_argv`, `cli_reads_prompt_once`, `agent_turn`, `phased`,
 `no_open_input`, `not_a_provider_call`, `input_closed`, `call_ended`, `no_session_id`. Each is
-shown as one sentence that says what to do when something can be done (for `run_without_chat`:
-stop the run and `resume --chat`). No control is shown that cannot work.
+shown as one sentence that says what to do when something can be done (for `run_without_chat`,
+a call launched with its input closed, under `--no-chat` or by a release where open input was not
+the default: stop the run and `resume` it, which opens the input of the calls still to run). No
+control is shown that cannot work.
 
 **A3. A live row shows how to follow it, and how to reach it.**
 
@@ -986,7 +993,7 @@ host name and another account on the machine can do to it is in
 | Input flags and the interactive continue command per CLI | The per-CLI tables of `orchestrator/providers/registry.py`; `plain_call` gains the open-input argument |
 | Keeping the input open; writing a line; the close rule | `_execute_controlled_invocation` and the stdin writer, `orchestrator/providers/executor.py`. The launch passes the executor a callable that yields the next message, so `orchestrator/providers` does not import the message module |
 | Framing a user line; reading an acknowledgment | The Claude transport codec, `session_transport_claude.py` |
-| `--chat` on `run` and `resume`; the `message` command | `orchestrator/cli/main.py`, carried like `stream_output` |
+| `--chat` / `--no-chat` on `run` and `resume` (open input by default); the `message` command | `orchestrator/cli/main.py`, carried like `stream_output` |
 | Message files: send, scan, outcome, counts | One new module beside `attempts.py` in `orchestrator/workflow/evaluated/`, used by the launch, the command, `report` and the dashboard |
 | The tab, the reasons, the commands | `run_page.py` and `commands.py` (`chat_state`); built |
 | Credential, POST, the frame | `orchestrator/dashboard/server.py`, `preview.py` |
@@ -1175,6 +1182,10 @@ end of its input.
   - the sessions stay on a tmux server of their own (X6);
   - a live phased pane gets no link, and X11 is withdrawn ([Not Chosen](#not-chosen));
   - one tab title for every row is accepted (X7).
+- **Open input is the default of `run`, `py run` and `resume`; `--no-chat` turns it off**
+  (2026-11-30, after the Chat tab told the owner that a call could not be messaged because its run
+  was not started with `--chat`: "this should be the default"). Experiment launchers pass
+  `--no-chat` (I1).
 
 **Open.**
 
@@ -1188,9 +1199,7 @@ end of its input.
 
 ## Open Questions
 
-1. Should open input become the default, with a `--no-chat` for unattended launches, now that G1b
-   has passed? This page assumes opt-in.
-2. Should the tab list the messages of earlier attempts of a row, or only of the latest? This
+1. Should the tab list the messages of earlier attempts of a row, or only of the latest? This
    page assumes all, grouped by attempt.
 
 ## Alternatives Rejected

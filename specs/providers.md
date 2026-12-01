@@ -1195,8 +1195,8 @@ steps:
 | `<name>_metered` | the plain `claude*`/`codex*`/`agy` command plus `--output-format stream-json --verbose` (Claude, after `-p`), `--json` (Codex) or `--output-format stream-json` (agy, before `-p ${PROMPT}`) | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template (`claude_metered`, `codex_metered`, `agy_metered`, ...); records usage. A call of the built-in `<name>` itself launches this command. See [Metered templates and usage](#metered-templates-and-usage). |
 | `<name>_plain` | the command in the `<name>` row | as `<name>` | One per built-in plain `claude*`/`codex*`/`agy` template; the explicit unmetered call: plain-text stdout, usage `unknown`. Its session commands are `<name>`'s, so an agent turn or a `:delivery :two-turn` call on it is metered. |
 | a template with resumable `session_support`, with `:delivery :two-turn` | its `fresh_command`, then its `resume_command` with the id the first launch printed, once or twice | as its session commands | The task, then the output contract, then at most one correction, in one session. See [Two-turn contract delivery](#two-turn-contract-delivery). |
-| `claude_unrestricted_workspace` under `run --chat` / `resume --chat` | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call, or a two-turn call's task launch (its fresh command plus the same flags); the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
-| `agy` under `run --chat` / `resume --chat` | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
+| `claude_unrestricted_workspace` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command plus `--input-format stream-json --replay-user-messages` | stdin, as stream input kept open | A plain call, or a two-turn call's task launch (its fresh command plus the same flags); the prompt is the first input line and the input closes by rule. See [Open-input calls](#open-input-calls-run---chat). |
+| `agy` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session; `agy` takes `:continue-session ID` (an append) instead. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 
 ## Metered templates and usage
@@ -1342,28 +1342,29 @@ per run ([observability](observability.md#report-usage)).
 
 ## Open-input calls (`run --chat`)
 
-Under `run --chat` or `resume --chat` (design [dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a
-provider call is an *open-input call* when it is a plain call (no provider session, `:fork-session` or
+Under `run`, `py run` or `resume`, unless the invocation passes `--no-chat` (design
+[dashboard_chat](../docs/design/dashboard_chat.md) I1 to I6), a provider call is an *open-input call* when it is a plain call (no provider session, `:fork-session` or
 `:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
 `-p ${PROMPT}` of `agy`, and whose CLI has input flags (`ProviderRegistry.opens_input`). Today those are
 `claude_unrestricted_workspace` and `agy`. The task launch (the first) of a `:delivery :two-turn` call bound to
 either is an open-input call too, by its fresh-session command with the same input flags; its contract and
 correction launches are not ([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
 template registered under either name, the explicit `<name>_metered` and `<name>_plain` names, and every call of an
-invocation without the flag launch as described above. Agent turns, `:fork-session` and `:continue-session` calls
-and phased calls never open their input under `--chat`.
+invocation with `--no-chat` launch as described above. Agent turns, `:fork-session` and `:continue-session` calls
+and phased calls never open their input. `--chat` is accepted and is the default; an experiment launcher passes
+`--no-chat`.
 
 - Command: the built-in's metered command (a two-turn task launch: its fresh-session command) with its CLI's
   input flags (`_TRANSPORTS`; `registry.open_input_argv`; `ProviderRegistry.plain_call(name, open_input=True)`):
   Claude's `--input-format stream-json --replay-user-messages` appended; `agy`'s `--input-format stream-json`
   added and `-p ""` in place of `-p ${PROMPT}`, so the prompt reaches it on standard input only. The command is
   not a registered template: template data, the program digest, a step's input digest and an agent's pin do not
-  change. The flag belongs to the invocation, like `--quiet`: it is not stored, and a run started without it can
-  be resumed with it, and the reverse.
+  change. The choice belongs to the invocation, like `--quiet`: it is not stored, and a run started under
+  `--no-chat` can be resumed without it, and the reverse.
 - The prompt is the first input line: one JSON object and a newline. Claude:
   `{"type": "user", "message": {"role": "user", "content": PROMPT}, "parent_tool_use_id": null, "uuid": UUID}`
   with a new UUID. `agy`: `{"event": "user", "message": {"content": PROMPT}}`, with no id. `prompt.txt` holds the
-  same bytes as for a call without the flag (a two-turn task launch writes its task slice as the line). A failure to write it is
+  same bytes as for a call under `--no-chat` (a two-turn task launch writes its task slice as the line). A failure to write it is
   handled as the one-shot prompt's. The runtime then keeps the pipe.
 - The input closes at the first `result` line of the stream when nothing but the prompt was written; at a `result`
   line once every written line is acknowledged (Claude: its `uuid` has appeared in a `result` line's
@@ -1530,7 +1531,7 @@ the independent checker) and with `:materialization-attempts`, which stays a pha
   prints no session id, names another session on a resume, or exits 0 with its stream ending in an
   error (`is_error`, a failed turn, an agy status other than `SUCCESS`) fails the attempt
   (`provider_exit_nonzero` or `provider_timeout`) and no later launch is made.
-- **Under `run --chat`.** Launch 1 of a call bound to `claude_unrestricted_workspace` or `agy` is an
+- **Open input (the default; not under `--no-chat`).** Launch 1 of a call bound to `claude_unrestricted_workspace` or `agy` is an
   [open-input call](#open-input-calls-run---chat): its fresh command gains the input flags, `T1` is its
   first input line, and the attempt has `messages/`. `messages/closed` is created when launch 1 ends,
   before launch 2, so an operator message reaches the task turn only and one sent later is refused
