@@ -1806,9 +1806,10 @@ Completion rows have three distinct internal kinds: `procedure`, `workflow`,
 and `form`. A procedure and workflow with the same visible label are two
 completion items, not one merged callable. A form with the same label is also a
 separate form item. The rows added since rank after them, in the order
-`prompt`, `record`, `union`, `enum`, `path`, `local`; they and the rows that
-fit at the cursor are specified in
-[Completion From The Last Good Compile](#completion-from-the-last-good-compile).
+`prompt`, `record`, `union`, `enum`, `path`, `local`; the completion row of
+the [navigation index](#navigation-index) says where they come from, and
+[Completion From The Last Good Compile](#completion-from-the-last-good-compile)
+specifies the rows that fit at the cursor.
 
 Callable labels come only from:
 
