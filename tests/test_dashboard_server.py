@@ -286,6 +286,26 @@ def test_markdown_file_preview_renders_tables_nested_and_numbered_lists(tmp_path
     assert "a &lt; b &amp;&amp; `c`" in body
 
 
+def test_markdown_file_preview_renders_dollar_math_as_mathml(tmp_path: Path):
+    note = tmp_path / "docs" / "math.md"
+    note.parent.mkdir()
+    note.write_text(
+        "Rows $n = 9$ and $t(n^*)$ with *stress*; costs $5 and $6; bad $\\frac{a}{$ here.\n\n"
+        "| Size |\n|---|\n| $10 \\times 7$ |\n\n$$\\mathcal{D} < 1$$\n",
+        encoding="utf-8",
+    )
+    run_root = _pure_run(tmp_path)
+
+    body = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}/files/workspace/docs/math.md").body.decode("utf-8")
+
+    assert '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi>' in body
+    assert "<msup><mi>n</mi>" in body and "<em>stress</em>" in body
+    assert "costs $5 and $6;" in body
+    assert "<code>$\\frac{a}{$</code>" in body
+    assert "<td><math" in body and "&#x000D7;" in body
+    assert 'display="block"' in body and "&#x0003C;" in body
+
+
 def test_file_raw_route_forces_attachment_text_plain(tmp_path: Path):
     artifact = tmp_path / "artifacts" / "payload.svg"
     artifact.parent.mkdir()

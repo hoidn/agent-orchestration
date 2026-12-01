@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from latex2mathml.converter import convert as latex_to_mathml
 from markdown_it import MarkdownIt
 from typing import Mapping
 from urllib.parse import quote
@@ -130,6 +131,7 @@ mark.form a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .markdown-preview table{display:block;overflow-x:auto;border-collapse:collapse;margin:1em 0;font-size:13px}
 .markdown-preview th,.markdown-preview td{border:1px solid #DFE2E8;padding:6px 10px;vertical-align:top;text-align:left}
 .markdown-preview th{background:#F6F7F9}.markdown-preview hr{border:0;border-top:1px solid #DFE2E8;margin:1.6em 0}
+.markdown-preview math{font-size:1.08em}
 .markdown-preview blockquote{margin:1em 0;padding-left:14px;border-left:3px solid #C9CEDA;color:#4A5060}
 @media (min-width:721px){
 body:has(.code){height:100vh;display:flex;flex-direction:column;overflow:hidden}
@@ -295,10 +297,45 @@ def _file_preview_page(detail, scope, file_ref, preview) -> DashboardResponse:
     )
 
 
+def _math_rule(state, silent: bool) -> bool:
+    """Inline rule: `$...$` and `$$...$$` become one `math` token holding the LaTeX source. As in pandoc, a single
+    `$` opens only before a non-space and closes only after a non-space and not before a digit (so `$5 and $6` is
+    text); a `$` after a backslash does not close."""
+    src, start = state.src, state.pos
+    if src[start] != "$":
+        return False
+    mark = "$$" if src.startswith("$$", start) else "$"
+    begin = start + len(mark)
+    end = src.find(mark, begin)
+    while end > 0 and src[end - 1] == "\\":
+        end = src.find(mark, end + 1)
+    body = src[begin:end]
+    if end < 0 or end >= state.posMax or not body.strip():
+        return False
+    if mark == "$" and (body[0].isspace() or body[-1].isspace() or src[end + 1:end + 2].isdigit()):
+        return False
+    if not silent:
+        token = state.push("math", "math", 0)
+        token.content, token.markup = body, mark
+    state.pos = end + len(mark)
+    return True
+
+
+def _render_math(self, tokens, idx, options, env) -> str:
+    """MathML for the token's LaTeX (browsers draw it without script); the escaped source when it does not parse."""
+    token = tokens[idx]
+    try:
+        return latex_to_mathml(token.content, display="block" if token.markup == "$$" else "inline")
+    except Exception:  # latex2mathml raises several unrelated types on malformed input; the page shows the source
+        return f"<code>{html.escape(token.markup + token.content + token.markup)}</code>"
+
+
 _MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable("table")
+_MARKDOWN.inline.ruler.before("escape", "math", _math_rule)
+_MARKDOWN.add_render_rule("math", _render_math)
 
 
 def render_markdown_preview(escaped_text: str) -> str:
-    """CommonMark with tables, from text `PreviewRenderer` already escaped. Raw HTML in the file is shown as text,
-    never as markup (`html` is off), and the page's policy runs no script, so `$...$` math stays as written."""
+    """CommonMark with tables and `$...$` math, from text `PreviewRenderer` already escaped. Raw HTML in the file is
+    shown as text, never as markup (`html` is off); math is converted here to MathML, since the page runs no script."""
     return _MARKDOWN.render(html.unescape(escaped_text))
