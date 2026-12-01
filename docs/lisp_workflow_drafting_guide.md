@@ -259,8 +259,8 @@ What stays outside the file, and limits to know:
   (`{"providers.claude": "claude_unrestricted_workspace"}`) and is found
   without a flag ([CLI](../specs/cli.md)). A call bound to
   `claude_unrestricted_workspace` or `agy` (plain, or in the task turn of a
-  two-turn call) can be messaged while it runs when the run is started with
-  `--chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
+  two-turn call) can be messaged while it runs, unless the run is started with
+  `--no-chat` ([watch a running run](workflow_monitoring.md#watch-a-running-run)).
 - A string literal cannot span lines, so an inline prompt is one line of
   source: write a paragraph break as `\n`. Only `\\`, `\"`, `\n` and `\t` are
   valid escapes; any other backslash (such as LaTeX `\kappa` or regex `\d`)

@@ -306,8 +306,8 @@ two-turn Claude call in its CLI's TUI when it can
 - Template data does not change, so the program digest, a step's input digest and an agent's pin
   do not change. The choice belongs to the invocation, like `--quiet`: a run started under
   `--no-chat` can be resumed without it, and the reverse. An experiment launcher passes `--no-chat`,
-  so its command lines launch what was calibrated; one that runs a frozen runtime older than this
-  default passes nothing, since that runtime already launches with its input closed.
+  so its command lines launch what was calibrated; one that runs a frozen runtime whose `run`
+  does not take the flag passes nothing, since that runtime launches with its input closed.
 - Leaving out the Claude templates whose prompt is in argv (`claude`) is a choice of scope, not a
   limit of that CLI.
 
@@ -493,8 +493,8 @@ the continue command.
 `run_without_chat`, `prompt_in_argv`, `cli_reads_prompt_once`, `agent_turn`, `phased`,
 `no_open_input`, `not_a_provider_call`, `input_closed`, `call_ended`, `no_session_id`. Each is
 shown as one sentence that says what to do when something can be done (for `run_without_chat`,
-a call launched with its input closed, under `--no-chat` or by a release where open input was not
-the default: stop the run and `resume` it, which opens the input of the calls still to run). No
+a call that opens its input by default and whose attempt has no `messages/`: stop the run and
+`resume` it, which opens the input of the calls still to run). No
 control is shown that cannot work.
 
 **A3. A live row shows how to follow it, and how to reach it.**

@@ -1355,7 +1355,8 @@ command with the same input flags; its contract and correction launches are not
 ([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
 template registered under either name, the explicit `<name>_metered` and `<name>_plain` names, and every call of an
 invocation with `--no-chat` launch as described above. Agent turns, `:fork-session` and `:continue-session` calls
-and phased calls never open their input. Open input needs no flag; `--chat` given explicitly keeps it and also
+and phased calls never open their input, and neither do the calls of a run-reference child run, which launch with
+their input closed. Open input needs no flag; `--chat` given explicitly keeps it and also
 selects interactive task turns ([Interactive task turns](#interactive-task-turns-run---chat)); an experiment
 launcher passes `--no-chat`.
 

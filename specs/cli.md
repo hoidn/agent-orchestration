@@ -523,8 +523,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   Without `--chat` no such line is printed. `--no-chat` launches every call with its input closed and never
   interactive; an experiment launcher passes it so that its command lines launch what was calibrated. The choice
   belongs to the invocation: it is not stored, changes no digest and no committed value, and a run started under
-  one of the three can be resumed under another. `orchestrator message` sends such a call a message while it runs
-  (above).
+  one of the three can be resumed under another. The `resume` lines the runtime prints and the dashboard shows carry
+  no flag, so they resume with the default; a run launched with `--no-chat` that must stay closed is resumed with
+  `--no-chat` given. The Python SDK `orchestrator.py.run()` goes through the same parser: it opens input by default
+  and takes the keyword `chat` (`False` for closed input, `True` for interactive task turns). The calls of a
+  run-reference child run launch with their input closed. `orchestrator message` sends such a call a message while
+  it runs (above).
 - Spend cap. `--max-cost-usd USD` (on `run`, `py run`, `resume` and the
   REPL's `:run`) must be a finite number, zero or more: the parser refuses
   any other value as a usage error (exit `2`). The Python SDK
@@ -825,9 +829,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   and the explicit `agy_metered` and `agy_plain`), `cli_reads_prompt_once`
   (Codex), `run_without_chat` (a call that opens its input by default:
   `claude_unrestricted_workspace` or `agy`, plain or two-turn, whose attempt has
-  no `messages/`, because it ran under `--no-chat` or under a release where open
-  input was not the default; its sentence says to stop the run and `resume` it,
-  which opens the input of the calls still to run) and
+  no `messages/`; its sentence says to stop the run and `resume` it, which opens
+  the input of the calls still to run) and
   `input_closed` (its `messages/closed` exists; a two-turn call's from its
   contract launch on). Before those, a live row whose attempt has an
   `interactive.json` and no `messages/` has `interactive` (its task turn runs
