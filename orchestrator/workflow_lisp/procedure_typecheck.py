@@ -67,6 +67,7 @@ from .prompt_values import (
     bind_compile_time_arguments,
     compile_time_arguments,
     compile_time_kind,
+    references_captured_with_a_provider,
     compile_time_specialization_name,
     binds,
     generic_reference_call,
@@ -1324,7 +1325,7 @@ def _typecheck_let_proc_expr_impl(
         raise TypeError("procedure_catalog is required for let-proc expressions")
     original_expr = expr
     expr = _bind_captured_references(expr, type_env=type_env, value_env=value_env, binding_env=binding_env,
-        value_exprs=session_state.value_expr_env)
+        value_exprs=session_state.value_expr_env, extern_environment=extern_environment)
 
     if (
         expr.binding.local_name in value_env
@@ -1553,7 +1554,8 @@ def _typecheck_let_proc_expr_impl(
         )
     previous_proc_ref_env, previous_captured = session_state.proc_ref_value_env, session_state.captured_references
     session_state.proc_ref_value_env = local_proc_ref_env
-    session_state.captured_references = dict(previous_proc_ref_env)  # each reference in scope at the local
+    session_state.captured_references = references_captured_with_a_provider(previous_proc_ref_env,
+                                                                            expr.binding.capture_names)
     previous_workflow_signature = session_state.workflow_signature
     previous_hidden_context_signature = session_state.procedure_hidden_context_signature
     # A `let-proc` local's generated defproc-equivalent must typecheck under
@@ -1824,7 +1826,8 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
                 local_signature if eligible_private_context_source_param_names(local_signature) else None)
             session.proc_ref_value_env = {capture: creator["creator_proc_refs"][capture]
                 for capture in binding.capture_names if capture in creator["creator_proc_refs"]}
-            session.captured_references = dict(creator["creator_proc_refs"])  # each reference in scope
+            session.captured_references = references_captured_with_a_provider(creator["creator_proc_refs"],
+                                                                              binding.capture_names)
             session.value_expr_env = creator["creator_values"]
             session.pending_local_hook_preparer = None
             try:
@@ -1910,9 +1913,21 @@ def _reads_a_rebound_name(expr, reads, binding_env) -> bool:
     return any(read in params or origin is None or binding_env.get(read) != origin for read, origin in reads)
 
 
-def _bind_captured_references(expr, *, type_env, value_env, binding_env, value_exprs):
+def _provider_externs_seen(extern_environment, value_env, binding_env) -> frozenset[str]:
+    """The provider externs' names that name the extern where the local is written (not rebound by a binder): the
+    local's body sees each as the extern (`local_value_env`), so a copied reference reads it without a capture."""
+    from .workflows import ProviderExtern
+
+    return frozenset(name for name, binding in getattr(extern_environment, "bindings_by_name", {}).items()
+                     if isinstance(binding, ProviderExtern) and compile_time_kind(value_env.get(name)) == "provider"
+                     and getattr(binding_env.get(name), "kind", None) == "root")
+
+
+def _bind_captured_references(expr, *, type_env, value_env, binding_env, value_exprs, extern_environment):
     """A captured name that holds a compile-time procedure reference is bound by `let*` in the local's own body,
-    instead of becoming a capture parameter of the local; the value names that reference reads are captured.
+    instead of becoming a capture parameter of the local; the value names that reference reads are captured, but
+    a provider extern's name is not: captured, it would be a lexical value no lowering owns (row
+    let-proc-provider-capture).
     Applied from the target where locals lower inline, to a local its `let-proc` body references; an earlier
     target, or a local never referenced, keeps the capture parameter and the identity it has. The copied
     reference must read the bindings the original read; where one would not, the local is left as it is."""
@@ -1931,7 +1946,8 @@ def _bind_captured_references(expr, *, type_env, value_env, binding_env, value_e
         return expr
     body = expr.binding.local_body
     kept = tuple(name for name in expr.binding.capture_names if name not in dict(held))
-    added = tuple(sorted(set(read_names) - set(kept)))
+    added = tuple(sorted(set(read_names) - set(kept) - _provider_externs_seen(extern_environment, value_env,
+                                                                               binding_env)))
     return replace(expr, binding=replace(expr.binding,
         capture_names=tuple(sorted(kept + added)) if added else kept,
         local_body=LetStarExpr(bindings=tuple(held), body=body, span=body.span, form_path=body.form_path,
@@ -1943,7 +1959,8 @@ def _bind_group_reference_captures(expr, creator):
     local changes."""
     bindings = tuple(_bind_captured_references(replace(expr, binding=binding, additional_bindings=()),
         type_env=creator["type_env"], value_env=creator["value_env"], binding_env=creator["binding_env"],
-        value_exprs=creator["session_state"].value_expr_env).binding for binding in expr.bindings)
+        value_exprs=creator["session_state"].value_expr_env, extern_environment=creator["extern_environment"]
+        ).binding for binding in expr.bindings)
     if all(new is old for new, old in zip(bindings, expr.bindings, strict=True)):
         return expr
     return replace(expr, binding=bindings[0], additional_bindings=bindings[1:])

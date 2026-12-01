@@ -1662,6 +1662,19 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   [defect backlog plan](../docs/plans/2026-11-13-compiler-and-runtime-defect-backlog-plan.md)) now
   computes the right value under a new digest, and one that crashed builds. It is a correction of
   a silent wrong value; every other program keeps its closed program, digest and identities.
+- **A role with a provider extern bound is called inside a `let-proc` local.** A local that calls a
+  reference of the enclosing scope copies it into its own body; a provider extern's name the
+  reference binds is now read there as the extern instead of becoming a capture of the local. A
+  call through a role (P3) with an extern's name bound, made in a local, builds (before:
+  `prompt_value_escape`, or `type_mismatch` with no prompt argument; row let-proc-role-capture); the
+  same call through a reference over a procedure that is not generic is `prompt_value_escape`, as
+  outside a local (before: `compiler_defect`; row let-proc-provider-capture). A role whose provider
+  is a `Provider` parameter, or one the local keeps as a capture because the extern's name is bound
+  again before the local, keeps that refusal. In a procedure specialized for a provider, a role
+  bound from its `Provider` parameter and called where an inner binder gives that parameter's name
+  another type is `prompt_value_escape` (before: `compiler_defect`; row
+  role-provider-parameter-shadowed); the procedure, not called, builds as before. Every program that
+  compiled before keeps its closed program, digest and identities.
 
 ### Run-time corrections without a new target
 

@@ -684,8 +684,8 @@ result type:
   place. `ask` makes composed calls from a fresh session: for
   [two-turn delivery](lisp_workflow_drafting_guide.md#two-turn-contract-delivery)
   or a [forked session](lisp_workflow_drafting_guide.md#provider-calls-from-an-existing-session)
-  bind the role from the wrapper those recipes show. A role bound outside a `let-proc` local and called inside it is
-  refused; bind it inside the local.
+  bind the role from the wrapper those recipes show. A role bound with a provider extern can be called inside a
+  `let-proc` local; one bound from a `Provider` parameter cannot.
 
 The rules are the frontend specification's
 [§8.7.1](design/workflow_lisp_frontend_specification.md#871-defprompt-target-220)

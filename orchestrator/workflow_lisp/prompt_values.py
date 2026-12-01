@@ -237,12 +237,27 @@ def type_compile_time_argument(arg_expr: Any, param_type: TypeRef, *, context: A
                              effect=merge_effect_summaries(*effects))
     if kind == "provider" and (named or _is_provider_extern(argument, context)):
         return typed_factory(expr=argument, type_ref=PrimitiveTypeRef(name="Provider"), effect=EMPTY_EFFECT_SUMMARY)
-    if kind == "provider" and (typed := recurse(arg_expr)).type_ref == PrimitiveTypeRef(name="Provider"):
+    if kind == "provider" and (typed := _provider_value(arg_expr, context, recurse)) is not None:
         return typed  # a provider value: the call is not specialized and the lowering refuses it where reached
     wanted = ("a prompt application written at the call or a `Prompt[T]` parameter passed on" if kind == "prompt"
               else "the name of a provider extern or a `Provider` parameter passed on")
     _refuse(f"the argument of a `{render_type_ref(param_type)}` parameter is {wanted}", span=arg_expr.span,
             form_path=arg_expr.form_path, expansion_stack=getattr(arg_expr, "expansion_stack", ()))
+
+
+def _provider_value(expr: object, context: Any, recurse: Callable) -> Any:
+    """`expr` typed, when it is a provider value; else None, and the argument is refused. In a specialization, a
+    name of a compile-time parameter that a binder where the call is made gives another type (`_parameter_argument`
+    did not take it) is refused too: the call was rewritten through a reference bound before that binder, which
+    keeps the parameter's name as written (`_operand_kept`), as an extern's name rebound before such a call is
+    refused (row role-provider-parameter-shadowed). The definition itself, typed provisionally and never lowered,
+    keeps the value, so a definition no call reaches builds as before."""
+
+    from .expressions import NameExpr
+
+    typed = recurse(expr)
+    rebound = isinstance(expr, NameExpr) and context.session_state.compile_time_arguments.get(expr.name) is not None
+    return typed if typed.type_ref == PrimitiveTypeRef(name="Provider") and not rebound else None
 
 
 def takes_compile_time_arguments(signature: Any, args: tuple, context: Any) -> bool:
@@ -580,15 +595,29 @@ def _called_by_its_name(callee: str, operands: Any, context: Any) -> bool:
 
 
 def _captured_with_a_provider(callee: str, reference: Any, context: Any) -> bool:
-    """`callee`, in a `let-proc` local's body, is a reference of the scope the local is written in (the local
-    captures it, or binds a copy of it, `procedure_typecheck._bind_captured_references`), with a provider bound:
-    the closed build cannot lower that capture (record row let-proc-role-capture), so the call keeps the base's
-    refusal (the coordinator's ruling on the review of P3, finding 2). A role bound in the local itself is
-    another reference and is rewritten."""
+    """`callee`, in a `let-proc` local's body, is a reference of the scope the local is written in whose provider
+    reaches the local as a capture parameter (`references_captured_with_a_provider`): the closed build cannot lower
+    that capture, so the call keeps the base's refusal (the coordinator's ruling on the review of P3, finding 2). A
+    role bound in the local, or copied into it with a provider extern's name bound, is rewritten."""
 
-    captured = context.session_state.captured_references.get(callee)
-    return captured is not None and captured == reference and any(compile_time_kind(binding.type_ref) == "provider"
-                                         for binding in reference.bound_args)
+    return context.session_state.captured_references.get(callee) == reference
+
+
+def references_captured_with_a_provider(references: Mapping[str, Any], capture_names: Any) -> dict[str, Any]:
+    """The references in scope at a `let-proc` local whose provider the local receives as a capture parameter: the
+    reference itself is one, or it binds a provider by a name the local captures (a `Provider` parameter, a
+    provider value). A reference that binds a provider extern's name, copied into the local, reads the extern
+    there (`procedure_typecheck._bind_captured_references`) and is not one of them."""
+
+    from .expressions import NameExpr
+
+    def captures_its_provider(name: str, reference: Any) -> bool:
+        provided = [binding.value_expr for binding in reference.bound_args
+                    if compile_time_kind(binding.type_ref) == "provider"]
+        return bool(provided) and (name in capture_names or any(
+            isinstance(value, NameExpr) and value.name in capture_names for value in provided))
+
+    return {name: reference for name, reference in references.items() if captures_its_provider(name, reference)}
 
 
 def _calls_a_generic_reference(node: object, context: Any) -> bool:

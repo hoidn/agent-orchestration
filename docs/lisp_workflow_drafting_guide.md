@@ -2212,8 +2212,9 @@ It has been run with stand-in providers only.
   it or choose one with `if`: those are refused. Calling it through a second
   name bound to it is refused when the role binds a name or an expression, as
   one bound from inputs does; with only literals and extern names bound the
-  call builds. A role used inside a `let-proc` local is bound inside the
-  local. A workflow called with `call` binds its own roles.
+  call builds. A role bound with a provider extern can be called inside a
+  `let-proc` local; one bound from a `Provider` parameter cannot. A workflow
+  called with `call` binds its own roles.
 - **Your own wrapper** when `ask`'s four options do not fit, for example to
   keep the provider template's default model: a generic `defproc` with a
   `Provider` and a `Prompt[T]` parameter, bound the same way.
