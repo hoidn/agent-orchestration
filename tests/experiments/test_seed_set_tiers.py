@@ -636,6 +636,14 @@ def test_the_draw_takes_every_t4_then_t3_in_rank_order_until_twenty_and_its_firs
         **{task: "probe" for task in ranked[:16]}, **{task: "calibration" for task in ranked[16:]}, "smoke": "smoke"}
 
 
+def test_the_draw_takes_a_t4_ranked_after_every_t3_in_place_of_the_last_t3():
+    """D3 (review ruling 6): every kept T4 is drawn, here one ranked after 25 T3 rows, so the T3 rows stop at 19."""
+    rows = draw_rows(t3=25, t4=0) + [{"id": "T4-late", "withheld_id": "T4w-late", "tier": "T4", "set": "ladder",
+                                      "rank": "90T4"}]
+    drawn = roles(tiers.draw(rows, every_package(rows)))
+    assert (drawn.get("T4-late"), "T3-19" in drawn, "T3-18" in drawn) == ("calibration", False, True)
+
+
 def test_the_draw_skips_a_rejected_row_and_a_package_the_audit_did_not_keep():
     rows = draw_rows(t3=19, t4=3)
     rows[0]["rejected"] = "leak audit: lines"
