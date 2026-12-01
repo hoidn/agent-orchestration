@@ -655,3 +655,57 @@ def test_a_run_stopped_while_the_tool_runs_leaves_no_mark(box):
     mark.write_text("")
     _stop_while_running(box, "leaf-hang")
     assert not mark.exists()
+
+
+# --- the re-check's findings (2026-11-30) -------------------------------------------------------------------------
+
+def test_refuses_a_token_file_with_an_escaped_second_username_and_does_not_echo_it(box):
+    (box.token_dir / "kaggle.json").write_text(
+        '{"username": "decoy", "key": "' + box.key + '", "user\\u006eame": "' + box.username + '"}')
+    done = box.run("leaf-classification")
+    assert (done.returncode, box.calls(), _shows_the_name(box, done.stdout, done.stderr)) == (2, [], False)
+
+
+def _search_mark(ctx: Path) -> Path:
+    return ctx.parent / (ctx.name + ".clean")
+
+
+def test_search_leaves_an_empty_mark_beside_each_directory_it_found_clean(box):
+    clean, _ = _contexts(box)
+    box.run("--search", str(clean) + "/")
+    mark = _search_mark(clean)
+    assert (mark.is_file(), mark.read_bytes()) == (True, b"")
+
+
+@pytest.mark.parametrize("which", ["named", "unreadable"])
+def test_search_leaves_no_mark_and_removes_an_old_one_where_it_finds_the_name_or_cannot_read(box, which):
+    _, ctx = _contexts(box)
+    if which == "unreadable":
+        (ctx / "data" / "notes.txt").write_text("x\n")
+        (ctx / "data" / "notes.txt").chmod(0)
+    _search_mark(ctx).write_text("")
+    box.run("--search", str(ctx))
+    assert not _search_mark(ctx).exists()
+
+
+SLOW_GREP = r'''
+import os, pathlib, sys, time
+(pathlib.Path(__file__).parent / "grep-started").write_text("")
+time.sleep(30)
+os.execv("/usr/bin/grep", ["grep"] + sys.argv[1:])
+'''
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL])
+def test_search_killed_while_it_reads_leaves_no_mark(box, sig):
+    clean, _ = _contexts(box)
+    _search_mark(clean).write_text("")
+    box._tool(box.bin / "grep", SLOW_GREP)
+    proc = subprocess.Popen([str(FETCH), "--search", str(clean)], cwd=box.work, env=box.env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + 60
+    while not (box.bin / "grep-started").exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    proc.send_signal(sig)
+    proc.wait(timeout=60)
+    assert not _search_mark(clean).exists()

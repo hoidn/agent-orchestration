@@ -26,6 +26,7 @@ import importlib.util
 import json
 import os
 import random
+import stat
 import sys
 from pathlib import Path
 
@@ -232,26 +233,34 @@ def overlay(package, copy, criterion):
 
 
 def _context_files(root):
-    """{path below root: SHA-256, or "link" for a symbolic link} for every file under root but root's Dockerfile."""
+    """{path below root: (permission bits, what it is)} for every entry under root: a regular file's SHA-256, a link's
+    target, or "dir". Root's Dockerfile is compared by its bits only (see same_contexts). Refused for any other kind
+    of file (a FIFO, a socket, a device), named by count only."""
     if not root.is_dir() or root.is_symlink():
         raise Refused(f"{root}: not a directory")
     out = {}
     for base, dirs, files in os.walk(root):
         for name in dirs + files:
             path = Path(base, name)
-            rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                out[rel] = "link"
-            elif path.is_file() and rel != "Dockerfile":
-                out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+            rel, st = path.relative_to(root).as_posix(), path.lstat()
+            if stat.S_ISLNK(st.st_mode):
+                what = "link:" + os.readlink(path)
+            elif stat.S_ISDIR(st.st_mode):
+                what = "dir"
+            elif not stat.S_ISREG(st.st_mode):
+                raise Refused(f"{root.name}: a file that is neither regular, a directory nor a link")
+            else:
+                what = "" if rel == "Dockerfile" else hashlib.sha256(path.read_bytes()).hexdigest()
+            out[rel] = (stat.S_IMODE(st.st_mode), what)
     return out
 
 
 def same_contexts(searched, made):
-    """Refused unless the two build contexts made under `made` hold, path by path and byte for byte, what those under
-    `searched` (the ones fetch.sh --search read) hold. Each context's Dockerfile is left out: it names the base images
-    and holds no data, and the verifier's base is rebuilt, under another digest, on every run of qualify.sh. The
-    refusal gives counts only, never a path (a path not searched may hold the account name)."""
+    """Refused unless the two build contexts made under `made` hold, path by path, with the same permission bits, byte
+    for byte and link target for link target, what those under `searched` (the ones fetch.sh --search read) hold.
+    Each context's Dockerfile content is left out (ruling of 2026-11-30): wrap.py writes it from the image
+    references and it holds no data, and the verifier's base is rebuilt, under another digest, on every run of
+    qualify.sh. The refusal gives counts only, never a path (a path not searched may hold the account name)."""
     for ctx in ("agent-context", "verifier-context"):
         a, b = _context_files(Path(searched) / ctx), _context_files(Path(made) / ctx)
         if a != b:

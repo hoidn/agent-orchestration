@@ -16,8 +16,10 @@ set +x  # first: no trace of the key or the account name, whatever the caller se
 # data directory and the token directory unreadable or under the ladder's 20 GB floor; the tool is not started), or
 # the search's report in place of `done`. Only after `done` is the empty mark ~/mle-cache/prepared/.clean-<slug>
 # written, which qualify.sh requires of real prepared data. --search searches each directory given (the build
-# contexts, before an image is built from them) and prints `<dir>: no account name` or its report. Exit 0 when every
-# slug is done or no directory holds the name, 1 otherwise.
+# contexts, before an image is built from them) and prints `<dir>: no account name` or its report; it removes the
+# empty sibling mark `<dir>.clean` before each directory's search and writes it only after `no account name`, and
+# qualify.sh requires both contexts' marks with nothing under a context changed since. Exit 0 when every slug is done
+# or no directory holds the name, 1 otherwise.
 #
 # The search runs under LC_ALL=C (the whole script does; the tool gets the caller's LC_ALL back): every file whose
 # path below the searched directory or whose content holds the name, compared without regard to ASCII case (grep -r,
@@ -32,7 +34,8 @@ set +x  # first: no trace of the key or the account name, whatever the caller se
 # to read or write, so the rules question gets end of file), with its working and temporary directories inside the
 # token directory, no core dumps, and its standard output and error in <token dir>/fetch-<slug>.log, made afresh
 # with mode 600 and never over a regular file that is there (noclobber: one put back after the removal is not
-# written, the tool is not started and the slug fails; a FIFO or device put back is opened, a limit of noclobber).
+# written, the tool is not started and the slug fails). A non-regular file at the destination, or a link to one
+# wherever it lies, is outside what noclobber protects: it is opened, and the tool's output goes to it.
 # The pane sees only the fixed lines and the search's reports. INT, TERM or HUP stops the tool's process group with
 # fetch.sh (TERM, then KILL after 3 seconds; exit 130).
 #
@@ -40,7 +43,7 @@ set +x  # first: no trace of the key or the account name, whatever the caller se
 # token directory's own path (a link anywhere in it, `.` or `..`); a token directory that is not a directory of
 # mode 700 or lies inside a git repository (or git cannot tell); a kaggle.json that is not a regular file of mode
 # 600 with one link (a symbolic link or a second hard link included), or does not hold exactly one "username", of
-# letters, digits, `.`, `_` and `-`; a tmp in the token directory that is a link; with --search, no directory or one
+# letters, digits, `.`, `_` and `-`, or holds a backslash anywhere (a JSON escape); a tmp in the token directory that is a link; with --search, no directory or one
 # that is not an absolute path to a directory or is a link; else no benchmark python, no slug, a name that is not a
 # slug, or a directory at a slug's log path. The checks run inside the token directory, on the paths then used.
 set -u
@@ -109,12 +112,15 @@ git rev-parse >/dev/null 2>&1; [ $? -eq 128 ] || refuse "the token directory is 
 # The account name, lower-cased; the file's text is dropped at once.
 IFS= read -r -d '' json < kaggle.json
 rest=${json//\"username\"/}
-[ $(( (${#json} - ${#rest}) / 10 )) = 1 ] \
+# No backslash: a JSON escape could spell a second "username" (username) that Python's json reads and this
+# count does not see.
+[[ $json != *\\* ]] && [ $(( (${#json} - ${#rest}) / 10 )) = 1 ] \
   && [[ $json =~ \"username\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]] \
-  || { unset json rest; refuse "kaggle.json does not hold exactly one account name of the expected form"; }
+  || { unset json rest; refuse "kaggle.json does not hold exactly one account name of the expected form, or holds a backslash"; }
 name=${BASH_REMATCH[1],,}
 unset json rest
 [[ x =~ x ]]  # BASH_REMATCH no longer holds the name
+set -C  # noclobber: a log or a mark is created afresh or not at all
 
 if [ "${1:-}" = --search ]; then
   shift
@@ -125,7 +131,15 @@ if [ "${1:-}" = --search ]; then
   done
   status=0
   for d; do
-    if report "$d" "$d"; then echo "$d: no account name"; else status=1; fi
+    mark=$(trim "$d").clean
+    rm -f -- "$mark"  # a mark from an earlier search says nothing of this one
+    if ! report "$d" "$d"; then
+      status=1
+    elif : 2>/dev/null >"$mark"; then
+      echo "$d: no account name"
+    else
+      echo "$d: the clean mark could not be written"; status=1
+    fi
     echo "$NOT_SEARCHED"
   done
   exit "$status"
@@ -155,7 +169,6 @@ stop() {
   exit 130
 }
 trap stop INT TERM HUP
-set -C  # noclobber: the log is created afresh or not at all
 status=0
 for slug; do
   mark=$data/.clean-$slug

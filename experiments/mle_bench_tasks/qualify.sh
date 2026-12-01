@@ -21,8 +21,10 @@
 # Everything else goes to $OUT/qualify.log; Harbor's trials are under $OUT/jobs/<label>/, the outcomes in
 # $OUT/outcomes.json, the controls in $OUT/controls/, the images' references and sizes in $OUT/images.txt.
 # Refusals before anything is built: "qualify.sh: refused: <reason>" on stderr, exit 2. For real prepared data (the
-# data dir is $MLE/prepared, where fetch.sh writes) it refuses without fetch.sh's clean mark <data dir>/.clean-<id>
-# and without SEARCHED, the directory whose agent-context and verifier-context fetch.sh --search found clean; after
+# data dir is ~/mle-cache/prepared, where fetch.sh writes, whatever MLE says) it refuses without fetch.sh's clean
+# mark <data dir>/.clean-<id> and without SEARCHED, the directory whose agent-context and verifier-context fetch.sh
+# --search found clean (its marks agent-context.clean and verifier-context.clean, nothing under either context
+# modified or changed in status since its mark); after
 # wrap.py makes the contexts, it stops (exit 1) unless they equal those, Dockerfiles aside (qualify.py same-contexts).
 #
 # Usage: qualify.sh <task name> <competition dir> <data dir>
@@ -58,14 +60,19 @@ refuse() { echo "qualify.sh: refused: $*" >&2; exit 2; }
 free_gb() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
 
 REAL=0
-real_data() {  # <competition dir> <data dir>: for fetch.sh's data ($MLE/prepared), its clean mark and SEARCHED (M10)
-  [ "$(cd "$2" && pwd -P)" = "$(cd "$MLE/prepared" 2> /dev/null && pwd -P)" ] || return 0
-  local cid
+real_data() {  # <competition dir> <data dir>: for fetch.sh's data, its clean mark and the searched contexts (M10)
+  # fetch.sh's own fixed directory, never one derived from MLE, which the caller sets
+  [ "$(cd "$2" && pwd -P)" = "$(cd "$HOME/mle-cache/prepared" 2> /dev/null && pwd -P)" ] || return 0
+  local cid ctx
   cid=$($PY -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["id"])' "$1/config.yaml" 2> /dev/null) \
     || refuse "$1/config.yaml: no competition id"
   [ -f "$2/.clean-$cid" ] || refuse "$cid: no clean mark of fetch.sh's account-name search ($2/.clean-$cid)"
-  [ -d "${SEARCHED:-}/agent-context" ] && [ -d "$SEARCHED/verifier-context" ] \
-    || refuse "SEARCHED must name the directory of the two build contexts that fetch.sh --search found clean"
+  for ctx in agent-context verifier-context; do
+    [ -d "${SEARCHED:-}/$ctx" ] && [ -f "$SEARCHED/$ctx.clean" ] \
+      || refuse "SEARCHED must name the directory of the two build contexts that fetch.sh --search found clean"
+    [ -z "$(find "$SEARCHED/$ctx" \( -newer "$SEARCHED/$ctx.clean" -o -cnewer "$SEARCHED/$ctx.clean" \) -print -quit)" ] \
+      || refuse "$SEARCHED/$ctx changed after fetch.sh --search found it clean"
+  done
   REAL=1
 }
 
