@@ -247,7 +247,7 @@ def test_launch_waits_for_background_work_of_the_turn(kits, homes, mode, ends):
     _nothing_left(kit, record)
 
 
-def test_launch_registry_idle_before_the_prompt_does_not_end_the_turn(kits, homes, monkeypatch):
+def test_launch_registry_idle_before_the_prompt_does_not_end_the_turn(kits, homes, monkeypatch, transport_root):
     from orchestrator.cli.main import main
 
     kit = kits("ok")
@@ -266,7 +266,7 @@ def test_launch_registry_idle_before_the_prompt_does_not_end_the_turn(kits, home
 
 
 @pytest.mark.parametrize("mode", ["exit_unstarted", "dialog"])
-def test_headless_when_the_client_does_not_take_the_task(kits, monkeypatch, mode):
+def test_headless_when_the_client_does_not_take_the_task(kits, monkeypatch, mode, transport_root):
     from orchestrator.cli.main import main
 
     kit = kits(mode)
@@ -284,7 +284,7 @@ def test_headless_when_the_client_does_not_take_the_task(kits, monkeypatch, mode
     _nothing_left(kit, record)
 
 
-def test_headless_lines_name_interactive_then_not_taken(kits, capsys, monkeypatch):
+def test_headless_lines_name_interactive_then_not_taken(kits, capsys, monkeypatch, transport_root):
     from orchestrator.cli.main import main
 
     kit = kits("exit_unstarted")
@@ -803,7 +803,7 @@ def _in_process(kit, monkeypatch, *arguments) -> int:
 
 
 def test_headless_after_a_failed_start_still_prints_the_interactive_line_first(kits, monkeypatch, capsys,
-                                                                                failing_start):
+                                                                                failing_start, transport_root):
     kit = kits("exit_unstarted")
     assert _in_process(kit, monkeypatch, "--chat") == 0
     out, err = capsys.readouterr()
@@ -811,7 +811,8 @@ def test_headless_after_a_failed_start_still_prints_the_interactive_line_first(k
     assert _codes(out + err) == [("interactive", "interactive"), ("open input", "interactive_task_not_taken")]
 
 
-def test_headless_never_after_a_failed_start_whose_client_took_the_task(kits, monkeypatch, capsys, failing_start):
+def test_headless_never_after_a_failed_start_whose_client_took_the_task(kits, monkeypatch, capsys, failing_start,
+                                                                        transport_root):
     failing_start["taken"] = True
     kit = kits("exit_after_prompt")
     assert _in_process(kit, monkeypatch, "--chat") == 1
@@ -887,3 +888,14 @@ def test_hold_is_on_when_listing_the_clients_times_out(tmp_path, monkeypatch):
 
     monkeypatch.setattr(interactive_turns.subprocess, "run", slow)
     assert _watch_of(tmp_path / "tmux.sock")._held() is True
+
+
+@pytest.mark.parametrize("mode", ["ok", "exit_unstarted"])
+def test_launch_removes_the_reservation_directory_once_its_cleanup_is_proved(kits, mode):
+    kit = kits(mode)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+
+    assert code == 0, stderr
+    assert not (interactive_turns.TRANSPORT_ROOT / json.loads(path.read_text())["reservation"]["namespace"]).exists()
+    assert interactive_turns.attempt_terminal(path.parent) is None

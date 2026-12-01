@@ -214,9 +214,9 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         _abandon_start(adapter, reservation)
         raise
     if outcome.status != "started":
-        return _failed_start(outcome, attempt_files, invocation.env, session_id, note)
-    ended = _started_turn(adapter, outcome.handle, attempt_files, invocation.env, session_id, reservation.session,
-                          deadline, note)
+        return _failed_start(outcome, reservation, attempt_files, invocation.env, session_id, note)
+    ended = _started_turn(adapter, outcome.handle, reservation, attempt_files, invocation.env, session_id, deadline,
+                          note)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
 
@@ -227,14 +227,26 @@ def _abandon_start(adapter, reservation) -> None:
     evidence = adapter.recover_failed(reservation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
     if not evidence.cleanup_complete:
         logger.warning("[interactive_cleanup_incomplete] a start cut short: %s", evidence)
+        return
+    _remove_reservation(reservation)
 
 
-def _failed_start(outcome, attempt_files, env, session_id: str, note) -> TaskTurn:
+def _remove_reservation(reservation) -> None:
+    """Remove a reservation's directory once the cleanup has proved its server and client gone, so nothing reads
+    a terminal there again. Phased delivery keeps its own (its recovery reads them)."""
+    try:
+        shutil.rmtree(reservation.path)
+    except OSError as error:
+        logger.warning("[interactive_reservation_not_removed] %s: %s", reservation.path, error)
+
+
+def _failed_start(outcome, reservation, attempt_files, env, session_id: str, note) -> TaskTurn:
     """A start that did not reach a running client: not taken unless the client wrote the task's transcript before
     it ended (then the task was taken, and the call fails as after any exit, N5)."""
     if not outcome.provider_zero_survivor_proven:
         raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
                                    f"({outcome.error_code}) and its cleanup is incomplete")
+    _remove_reservation(reservation)
     if claude_transcript(env, session_id) is not None:
         _record(attempt_files, env, session_id, "client_exited", (None, None))
         raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
@@ -243,7 +255,7 @@ def _failed_start(outcome, attempt_files, env, session_id: str, note) -> TaskTur
     return TaskTurn(None, "interactive_task_not_taken")
 
 
-def _started_turn(adapter, handle, attempt_files, env, session_id: str, session: str, deadline, note) -> str:
+def _started_turn(adapter, handle, reservation, attempt_files, env, session_id: str, deadline, note) -> str:
     """From a started client to its hang-up and the turn's record (N9), with its process group and tmux server in the
     run's live calls through the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal
     included, hangs the client up and writes the record first."""
@@ -254,14 +266,14 @@ def _started_turn(adapter, handle, attempt_files, env, session_id: str, session:
                           if pgid is not None]
             for registration in registered:
                 live.enter_context(live_invocation(registration))
-            watch = _Watch(adapter, handle, env, session_id, deadline, session, note,
+            watch = _Watch(adapter, handle, env, session_id, deadline, reservation.session, note,
                            cancelled=lambda: any(registration.cancellation_requested for registration in registered))
             ended = watch.run()
         except BaseException as error:
-            _hang_up(adapter, handle, in_flight=True)
+            _hang_up(adapter, handle, reservation, in_flight=True)
             _record(attempt_files, env, session_id, _ending(error), _seen(watch), in_flight=True)
             raise
-        _hang_up(adapter, handle)
+        _hang_up(adapter, handle, reservation)
     if ended == "not_taken" and claude_transcript(env, session_id) is not None:
         _record(attempt_files, env, session_id, "client_exited", _seen(watch))
         raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
@@ -334,7 +346,7 @@ def _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root
     return replace(invocation, env=child)
 
 
-def _hang_up(adapter, handle, *, in_flight: bool = False) -> None:
+def _hang_up(adapter, handle, reservation, *, in_flight: bool = False) -> None:
     """N7; a cleanup that cannot prove the client and its server gone fails the attempt (P1), unless an error is
     already in flight, which stays the attempt's."""
     try:
@@ -343,6 +355,7 @@ def _hang_up(adapter, handle, *, in_flight: bool = False) -> None:
         logger.info("[interactive_hang_up_failed] %s; the cleanup's proof decides", error)
         proof = adapter.abort(handle, time.monotonic() + ADAPTER_BOUND_SEC)
     if proof.cleanup_complete:
+        _remove_reservation(reservation)
         return
     if in_flight:
         logger.warning("[interactive_cleanup_incomplete] %s", proof)
