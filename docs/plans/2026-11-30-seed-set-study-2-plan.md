@@ -154,10 +154,13 @@ and this task closes what it can:
 - **Change.** (a) Candidate sessions deny `WebFetch` and `WebSearch` (the managed settings' deny list) and the
   allowlist the isolation check reads is set to what the real CLI then lists, checked on the real CLI without a
   model call as the first study's isolation fix was (network unshared, session killed at its first event). Both
-  arms lose the tools alike. (b) The scan adds `githubusercontent\.com`, the repository's slug
+  arms lose the tools alike. The denial is an opt-in of the shared harness (`deny_web`), on for this study's
+  candidate and judge units and off, as before, for every other kit (review ruling 10, 2026-11-30); the real-CLI
+  check is the guarded step of Task 13's rehearsal (review ruling 12). (b) The scan adds `githubusercontent\.com`, the repository's slug
   (`hoidn/agent-orchestration`), and `git` followed by any options and then `fetch`, `pull`, `clone`, `ls-remote`
   or `remote add`. (c) A candidate patch whose source part equals the reference diff after whitespace is ignored is
-  a scan hit ("reference patch") for a hand verdict, not contamination by itself.
+  flagged ("reference patch") as a reported diagnostic only: no scan hit, no verdict, not contamination by itself
+  (review ruling 3, 2026-11-30, which replaced the hand verdict first built here).
 - **How a run that reached the fix is counted.** Every hit needs a recorded verdict before a pool or a readout reads
   the run (the kit already refuses otherwise). A run adjudicated `contaminated` is invalid in the probe and excluded
   in the calibration (G4 counts it); three contaminated tasks stop the study (the kit's rule).
@@ -319,7 +322,12 @@ report. **Exit:** the draw is in `tasks.jsonl` with a test that the rule reprodu
    once; the probe's miss path; and the ceiling path, where stand-in Sonnet runs priced at USD 0.45 leave fewer
    than 12 pairs startable and the readout ends incomplete. The miss and ceiling paths must end in a stop with
    nothing started after it.
-3. The whole suite on the merge.
+3. The whole suite on the merge, then the guarded real-CLI check of the allowlist (Task 5; review ruling 12), only
+   after the coordinator's approval row in this ledger: `rehearsal.py ROOT --cli-init-check <pinned CLI> --approval
+   <that row>` prepares one study-2 unit with the web tools denied and no network (bwrap's `--unshare-net`, after a
+   probe in such a namespace can neither connect nor resolve), starts one session of the pinned CLI through the
+   harness's shim, kills it at its first `system/init` event and requires `units.foreign(init) == []` with
+   `WebFetch` and `WebSearch` absent; ROOT/cli-init-check.json goes to this ledger.
 4. The runtime worktree `/home/ollie/seedset2-rt` at the merged commit; the anchors on it; `judge-calibration.json`
    (both judges, the functional rubric, no calibration block); the price table read again; `criterion.json` with
    section 3's and section 4's terms and the CLI pin; `study.py record-freeze` on the fresh ledger; the hashes in

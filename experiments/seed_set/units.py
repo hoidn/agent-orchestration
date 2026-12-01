@@ -24,7 +24,8 @@
   apart), sessions in memory-only mounts such as /dev/shm, a CLI run with session persistence off, and direct API
   requests with the copied credential. `nested_sessions` counts the session files below the store's top level,
   which the settlement records (the seed evaluation's nested-session switch).
-- `isolation_breach`: a session whose `system/init` event lists a tool outside `sandbox.CLAUDE_TOOLS` (an
+- `isolation_breach`: a session whose `system/init` event lists a tool outside its unit's allowlist
+  (`sandbox.allowed_tools` of the unit's declaration, `sandbox.CLAUDE_TOOLS` by default; an
   allowlist: an MCP, Artifact, agent or wake-up tool, or a built-in tool a CLI update added), any MCP server, a
   skill named `<source>:<skill>` (a plugin's or the account's) or a plugin that is not `@builtin`; a clean
   session under `sandbox.CLAUDE_SETTINGS` lists none (fixture `claude-2.1.330-isolated-init.json`). The account's
@@ -32,8 +33,9 @@
   the skill rule may miss them. Connectors still `pending` at the first init event list no `mcp__*` tool there
   (2.1.327 fixture); the `mcp_servers` rule catches them, and the session audit's rule on MCP logs outside the
   session store does not depend on when the CLI lists what. The kit reads a call's stream only after it ends, so a breach
-  is an incident of the settled unit, not a refusal before the session's first request. Since the second study's
-  Task 5 the web tools are denied and left the allowlist, so the 2.1.330 fixture, which lists them, is a breach.
+  is an incident of the settled unit, not a refusal before the session's first request. The second study's
+  units opt in to the web tools' denial (its plan's Task 5; review ruling 10), which takes them off their
+  allowlist, so the 2.1.330 fixture, which lists them, is a breach there and nowhere else.
 - `reference_patch`, `is_reference_patch`: a candidate's final patch whose source part (no `tests/` file)
   equals the package's reference diff once whitespace is ignored is flagged in its facts and listed in the readouts,
   a diagnostic only: no scan hit, no verdict, no contamination (study-2 plan, Task 5; review ruling 3).
@@ -687,14 +689,17 @@ def is_reference_patch(final, package):
 def isolation_breach(records):
     """Why a unit's sessions were not isolated (the first `system/init` event of its calls that lists one, or of a
     Codex call, which prints no init event, its `item.*` types outside `CODEX_ITEMS`, an `error` item named as one),
-    or None."""
+    or None. A Claude session's tools are read against its unit's allowlist (`sandbox.allowed_tools` of the
+    declaration in `records`, the default list when there is none)."""
+    declaration = Path(records) / "sandbox.json"
+    allowed = sandbox.allowed_tools(json.loads(declaration.read_text()) if declaration.is_file() else {})
     for call in calls(records):
         events = stream_events(call / "stdout.txt")
         if provider(call) == CODEX and (found := sorted(codex_items(events) - CODEX_ITEMS)):
             note = " (an error item: the CLI's own message, for the paid smoke to judge)" if "error" in found else ""
             return f"call {call.name}: the session was given {found[:5]} ({len(found)} in all){note}"
         for event in events:
-            if (event.get("type"), event.get("subtype")) == ("system", "init") and (found := foreign(event)):
+            if (event.get("type"), event.get("subtype")) == ("system", "init") and (found := foreign(event, allowed)):
                 return f"call {call.name}: the session was given {found[:5]} ({len(found)} in all)"
     return None
 
@@ -705,10 +710,11 @@ def codex_items(events):
             if str(event.get("type")).startswith("item.") and isinstance(event.get("item"), dict)}
 
 
-def foreign(init):
-    """What an init event lists beyond a clean session's: a tool outside `sandbox.CLAUDE_TOOLS`, any MCP server, a
-    skill named `<source>:<skill>`, a plugin that is not `@builtin`."""
-    tools = [name for name in init.get("tools") or [] if name not in sandbox.CLAUDE_TOOLS]
+def foreign(init, allowed=sandbox.CLAUDE_TOOLS):
+    """What an init event lists beyond a clean session's: a tool outside `allowed` (`sandbox.CLAUDE_TOOLS`, or a
+    unit's `sandbox.allowed_tools`), any MCP server, a skill named `<source>:<skill>`, a plugin that is not
+    `@builtin`."""
+    tools = [name for name in init.get("tools") or [] if name not in allowed]
     servers = [server.get("name") for server in init.get("mcp_servers") or [] if isinstance(server, dict)]
     skills = [name for name in init.get("skills") or [] if ":" in str(name)]
     plugins = [plugin.get("source") for plugin in init.get("plugins") or []

@@ -14,7 +14,7 @@ at all, so its empty `mcp_servers` does not show that the managed settings keep 
 import json
 from pathlib import Path
 
-from experiments.compare import scan
+from experiments.compare import sandbox, scan
 from experiments.seed_set import rules, spend, units
 from orchestrator.providers.pricing import load_price_table
 
@@ -74,8 +74,12 @@ def test_the_isolated_clis_init_event_lists_nothing_foreign():
     assert units.foreign(CLEAN_INIT) == []
 
 
-def test_the_recorded_isolated_init_event_with_the_web_tools_is_now_foreign():
-    assert units.foreign(RECORDED_INIT) == list(WEB)
+def test_the_recorded_isolated_init_event_with_the_web_tools_is_foreign_to_a_study_two_unit():
+    assert units.foreign(RECORDED_INIT, sandbox.allowed_tools({"deny_web": True})) == list(WEB)
+
+
+def test_the_recorded_isolated_init_event_is_clean_for_a_unit_without_the_opt_in():
+    assert units.foreign(RECORDED_INIT) == []
 
 
 def test_a_built_in_tool_outside_the_allowlist_is_foreign():

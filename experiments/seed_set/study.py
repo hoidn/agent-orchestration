@@ -346,7 +346,7 @@ def one_run(study, tranche, arm, spec, task, fix, limit, **extra):
                                INPUTS, command_boundaries=programs / "commands.json")
     records = prepare.run_arm(task_dir(study, task), arm, study.work, study.runtime, spec=arm_spec,
                               sets=(f"model={spec['model']}", f"effort={spec['effort']}"), environment=env,
-                              skills=cli == "claude")
+                              skills=cli == "claude", deny_web=tranche in layout.DENY_WEB)
     units.disable_resume(records / "resume.sh")
     record = load(records / "record.json")
     if (bound := bound_model(records, record, cli)) != spec["model"]:
@@ -701,7 +701,8 @@ def build_pools(study, tranche, kind, tasks):
     load_criterion(study)
     criterion, judges = layout.pool_criterion(study, kind), layout.tranche_judges(tranche)
     pooled = {task: runs_to_pool(study, task, kind) for task in dict.fromkeys(tasks)}
-    compose = functools.partial(seed_pool, study) if kind == layout.SEED_POOL else pooling.pool
+    compose = (functools.partial(seed_pool, study) if kind == layout.SEED_POOL
+               else functools.partial(pooling.pool, deny_web=tranche in layout.DENY_WEB))
     rules.refuse_unadjudicated([rules.adjudication_command(run) for task, runs in pooled.items()
                                 if pool_target(study, task, kind) for run in runs], "pool")
     for task, runs in pooled.items():

@@ -49,20 +49,47 @@ CLAUDE_SETTINGS = {
     "permissions": {"deny": ["mcp__*", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool",
                              "Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData", "Agent", "Task",
                              "Workflow", "SendMessage", "ListAgents", "RemoteTrigger", "PushNotification",
-                             "DesignSync", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup",
-                             # the web tools reach the public repository and its fix commits (seed-set study 2, Task 5)
-                             "WebFetch", "WebSearch"]}}
+                             "DesignSync", "Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup"]}}
 # The tools a clean session's init event may list: the 25 built-in tools of CLI 2.1.327's first init event in the
 # study's first paid run (tests/experiments/fixtures/seed_set/claude-2.1.327-direct-stream.jsonl), less the
 # denied ones. Any other tool is an isolation breach (seed_set.units.isolation_breach), so a CLI update that adds a
 # built-in tool shows as an incident until the list is renewed with the CLI pin at the next freeze (intended).
-# WebFetch and WebSearch left the list with their denial; that the real CLI then omits them from its init event is
-# not yet checked on the real CLI (the study-2 plan's Task 5 records that check in its ledger).
 CLAUDE_TOOLS = frozenset(('Bash', 'Edit', 'EnterWorktree', 'ExitWorktree', 'NotebookEdit', 'Read', 'ReportFindings',
-                          'Skill', 'TaskStop', 'ToolSearch', 'Write'))
+                          'Skill', 'TaskStop', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write'))
+# A unit prepared with `deny_web` (the seed-set study 2's candidates and judges, its plan's Task 5: the web tools
+# reach the public repository and its fix commits) denies these too and leaves them off its allowlist; every other
+# unit keeps them, as before. That the real CLI then omits them from its init event is checked by a guarded step
+# of that study's rehearsal (`seed_set.rehearsal.cli_init_check`), recorded in its plan's ledger.
+WEB_TOOLS = ('WebFetch', 'WebSearch')
+
+
+def managed_settings(data):
+    """The managed settings of a unit's Claude launches: `CLAUDE_SETTINGS`, with `WEB_TOOLS` denied when its
+    declaration opts in (`deny_web`)."""
+    if not data.get('deny_web'):
+        return CLAUDE_SETTINGS
+    return {**CLAUDE_SETTINGS, 'permissions': {'deny': [*CLAUDE_SETTINGS['permissions']['deny'], *WEB_TOOLS]}}
+
+
+def unit_options(deny_web, network):
+    """The declaration fields of a unit's opt-ins, each recorded only when it differs from the default, so that a
+    unit without them is declared as before."""
+    return {**({'deny_web': True} if deny_web else {}), **({} if network else {'network': False})}
+
+
+def network_args(data):
+    """bwrap's `--unshare-net` for a unit declared without a network (`network: false`), else nothing."""
+    return ['--unshare-net'] if data.get('network') is False else []
+
+
+def allowed_tools(data):
+    """The tools a clean session of the unit declared by `data` may list (`CLAUDE_TOOLS`, less `WEB_TOOLS` when it
+    opts in to their denial)."""
+    return CLAUDE_TOOLS - set(WEB_TOOLS) if data.get('deny_web') else CLAUDE_TOOLS
 BROAD = frozenset(('/', '/home', '/root', '/etc', '/mnt', '/srv', '/opt', '/run', '/var', '/tmp'))
 DEPENDENCY_FIELDS = frozenset(('codex', 'claude', 'readonly', 'path', 'environment', 'catalog', 'skills'))
-UNIT_FIELDS = frozenset(('tree', 'records', 'home', 'home_path', 'clones', 'providers', 'result_root', 'claude_model'))
+UNIT_FIELDS = frozenset(('tree', 'records', 'home', 'home_path', 'clones', 'providers', 'result_root', 'claude_model',
+                         'deny_web', 'network'))
 
 
 def _read(path):
@@ -223,11 +250,13 @@ def _copy_skills(skills, native):
 
 
 def prepare_unit(tree, records, *, homes, clones=(), providers=None, environment=None, result_root=None,
-                 claude_model=SONNET, main=None, skills=True):
+                 claude_model=SONNET, main=None, skills=True, deny_web=False, network=True):
     """Create one home once; its declaration/marker bind launch, resume and receipt discovery. The declaration
     fixes the unit's one Claude model; a launch environment can only narrow it. With `main`, refuse read-only
     mounts under or around the main checkout (`refuse_main_mounts`). `skills=False` copies no skill into the
-    Codex home (the declaration records none)."""
+    Codex home (the declaration records none). `deny_web` (an opt-in, recorded only when on) denies `WEB_TOOLS`
+    to its Claude sessions (`managed_settings`); `network=False` (recorded only when off) gives its launches no
+    network (bwrap's `--unshare-net`), for a check that must make no request."""
     _bound_claude(claude_model)
     environment = os.environ if environment is None else environment
     tree, records, homes = (Path(p).resolve() for p in (tree, records, homes))
@@ -276,6 +305,7 @@ def prepare_unit(tree, records, *, homes, clones=(), providers=None, environment
     data.update(tree=str(tree), records=str(records), home=str(home), home_path=str(GUEST_HOME),
                 clones=[str(Path(p).resolve()) for p in clones], providers=selected,
                 result_root=str(Path(result_root).resolve() if result_root else tree), claude_model=claude_model)
+    data.update(unit_options(deny_web, network))
     _write(declaration, data)
     metadata = {'home': str(home), 'home_path': str(GUEST_HOME), 'declaration': str(declaration)}
     _write(home / '.compare-unit.json', {**metadata, 'tree': str(tree)})
@@ -416,7 +446,7 @@ def launch(name, argv, environment=None, *, call=None):
         # --disable-userns: no nested user namespace, so the candidate cannot mount over the binding or the guard
         # whatever the host's user-namespace policy (bubblewrap >= 0.8).
         args = ['bwrap', '--die-with-parent', '--new-session', '--unshare-user', '--disable-userns',
-                '--unshare-pid', '--unshare-ipc', '--unshare-uts',
+                '--unshare-pid', '--unshare-ipc', '--unshare-uts', *network_args(data),
                 '--clearenv', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/var/tmp',
                 '--bind', str(home), str(GUEST_HOME)]
         mounts = dict(data['readonly'])
@@ -454,7 +484,7 @@ def launch(name, argv, environment=None, *, call=None):
             if data.get('claude'):
                 args += ['--ro-bind', '/dev/null', data['claude']]
         else:
-            managed = _pipe(json.dumps(CLAUDE_SETTINGS))
+            managed = _pipe(json.dumps(managed_settings(data)))
             args += ['--ro-bind-data', str(managed), CLAUDE_MANAGED]
         for name_ in ('.bashrc', '.profile', '.bash_profile', '.bash_login'):
             args += ['--ro-bind', '/dev/null', str(GUEST_HOME / name_)]

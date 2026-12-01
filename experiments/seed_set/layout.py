@@ -46,6 +46,7 @@ PLANNED = {"smoke": dict.fromkeys(("direct", "direct_sonnet", "retry_until_check
            LUNA_SMOKE: {"direct_luna": 1, "retry_until_check_luna": 1}}
 RETESTS = {"smoke": 0, ARM_PROBE: 0, "calibration": 10, "redraw": 0, LUNA_SMOKE: 0}  # the tranche's first tasks
 STUDY_TRANCHES = ("smoke", ARM_PROBE, "calibration")
+DENY_WEB = ("smoke", ARM_PROBE, "calibration")  # their candidate and judge units deny the web tools (review ruling 10)
 SMOKES = ("smoke", LUNA_SMOKE)  # on the smoke task
 NO_RERUN = (*SMOKES, ARM_PROBE)  # a slot a usage limit cut never runs again (the probe: its pair is void)
 CHOSEN = "calibration-tasks.json"  # under the results directory

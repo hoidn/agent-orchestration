@@ -1,9 +1,13 @@
 """The second seed-set study (plan `docs/plans/2026-11-30-seed-set-study-2-plan.md`): its ledger and roots beside the
 first study's frozen records, its caps and order, the arm-separation probe's pairs, and its probe runs kept out of
-the calibration (Task 1); the network reach of the fix commits (Task 5). No provider is called: launches are
-replaced by a recorder."""
+the calibration (Task 1); the network reach of the fix commits (Task 5); the arm-probe readout (Task 12) and the
+review's rulings. No provider is called: launches are replaced by a recorder, and the real-CLI check's step runs a
+stand-in CLI on a closed PATH."""
 
 import json
+import secrets
+import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -13,6 +17,10 @@ import pytest
 from experiments.compare import sandbox, scan
 from experiments.compare.repos import dump, sha256_file
 from experiments.seed_set import layout, rules, spend, study, units
+from tests.agent_session_shims import closed_path
+from tests.experiments.compare_harness_support import (
+    OUTSIDE_SANDBOX_MOUNTS, open_up, skip_without_sandbox, write_test_sandbox_config,
+)
 from tests.experiments.seed_set_offline_support import committed_runtime, write_frozen_criterion
 
 H, S = spend.HAIKU, spend.SONNET
@@ -341,18 +349,98 @@ def test_a_reference_patch_is_flagged_and_is_no_scan_hit_that_needs_a_verdict(tm
             rules.adjudication_command(records)) == (True, None)
 
 
-def test_a_candidate_session_listing_a_web_tool_is_an_isolation_incident(tmp_path):
-    call = tmp_path / "calls" / "1"
+def web_session(records, declaration):
+    """A unit's records whose one Claude call's init event lists WebFetch, under the sandbox `declaration`."""
+    call = records / "calls" / "1"
     call.mkdir(parents=True)
     (call / "provider.txt").write_text("claude\n")
-    init = {"type": "system", "subtype": "init", "tools": sorted(sandbox.CLAUDE_TOOLS) + ["WebFetch"]}
+    init = {"type": "system", "subtype": "init", "tools": sorted(sandbox.CLAUDE_TOOLS - {"WebSearch"})}
     (call / "stdout.txt").write_text(json.dumps(init) + "\n")
-    assert "WebFetch" in units.isolation_breach(tmp_path)
+    dump(records / "sandbox.json", declaration)
+    return records
 
 
-def test_candidate_sessions_deny_the_web_tools():
-    assert ({"WebFetch", "WebSearch"} <= set(sandbox.CLAUDE_SETTINGS["permissions"]["deny"]),
-            {"WebFetch", "WebSearch"} & sandbox.CLAUDE_TOOLS) == (True, set())
+def test_a_study_two_session_listing_a_web_tool_is_an_isolation_incident(tmp_path):
+    assert "WebFetch" in units.isolation_breach(web_session(tmp_path, {"deny_web": True}))
+
+
+def test_another_kits_session_listing_a_web_tool_is_no_incident_as_before(tmp_path):
+    assert units.isolation_breach(web_session(tmp_path, {})) is None
+
+
+def test_a_unit_that_opts_in_denies_the_web_tools():
+    data = {"deny_web": True}
+    assert (set(sandbox.WEB_TOOLS) <= set(sandbox.managed_settings(data)["permissions"]["deny"]),
+            set(sandbox.WEB_TOOLS) & sandbox.allowed_tools(data)) == (True, set())
+
+
+def test_a_unit_without_the_opt_in_keeps_the_web_tools_as_before():
+    assert (sandbox.managed_settings({}), set(sandbox.WEB_TOOLS) & set(sandbox.CLAUDE_SETTINGS["permissions"]["deny"]),
+            set(sandbox.WEB_TOOLS) <= sandbox.allowed_tools({})) == (sandbox.CLAUDE_SETTINGS, set(), True)
+
+
+# --- the real-CLI check of the allowlist, a guarded rehearsal step (review ruling 12) -----------------------
+
+INIT_STAND_IN = """#!{python} -I
+import json, socket, sys, time
+sys.stdin.read()
+try:
+    socket.create_connection(("1.1.1.1", 443), 3)
+    network = True
+except OSError:
+    network = False
+print(json.dumps({{"type": "system", "subtype": "init", "tools": {tools}, "network": network}}), flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.fixture
+def init_check_root():
+    """A new root outside /tmp (the sandbox replaces /tmp), removed afterwards."""
+    skip_without_sandbox()
+    OUTSIDE_SANDBOX_MOUNTS.mkdir(parents=True, exist_ok=True)
+    root = OUTSIDE_SANDBOX_MOUNTS / f"init-check-{secrets.token_hex(6)}"
+    yield root
+    if root.exists():
+        open_up(root)
+        shutil.rmtree(root)
+
+
+def stand_in_cli(tmp_path, root, tools):
+    """A stand-in CLI (both names) whose session prints one init event listing `tools` and whether it reached the
+    network, then waits a minute; it lies in ROOT/bin, outside /tmp, as the pinned CLI does (the sandbox replaces
+    /tmp). Returns it and the environment that resolves it, with an empty HOME (no login to copy)."""
+    fakebin = root / "bin"
+    fakebin.mkdir(parents=True)
+    for name in ("claude", "codex"):
+        (fakebin / name).write_text(INIT_STAND_IN.format(python=sys.executable, tools=json.dumps(tools)))
+        (fakebin / name).chmod(0o755)
+    (tmp_path / "home").mkdir()
+    return fakebin / "claude", {"PATH": closed_path(), "HOME": str(tmp_path / "home"),
+                                "COMPARE_SANDBOX": str(write_test_sandbox_config(fakebin, tmp_path / "deps.json"))}
+
+
+def test_the_init_check_stops_a_session_without_network_at_its_first_init_event(tmp_path, init_check_root):
+    from experiments.seed_set import rehearsal
+    cli, environment = stand_in_cli(tmp_path, init_check_root, sorted(sandbox.allowed_tools({"deny_web": True})))
+    start = time.monotonic()
+    out = rehearsal.cli_init_check(init_check_root, "the ledger row of the approval", cli, environment)
+    assert (out["foreign"], out["web_tools_listed"], out["init"]["network"], time.monotonic() - start < 50) == (
+        [], [], False, True)
+
+
+def test_the_init_check_refuses_a_session_that_lists_a_web_tool(tmp_path, init_check_root):
+    from experiments.seed_set import rehearsal
+    tools = sorted(sandbox.allowed_tools({"deny_web": True}) | {"WebFetch"})
+    cli, environment = stand_in_cli(tmp_path, init_check_root, tools)
+    with pytest.raises(SystemExit, match="does not hold"):
+        rehearsal.cli_init_check(init_check_root, "the ledger row of the approval", cli, environment)
+
+
+def test_the_init_check_runs_only_with_an_approval(tmp_path):
+    from experiments.seed_set import rehearsal
+    with pytest.raises(SystemExit, match="--approval"):
+        rehearsal.cli_init_check(tmp_path / "root", "", tmp_path / "claude")
 
 
 # --- the arm-probe readout (Task 12) -----------------------------------------------------------------------

@@ -302,8 +302,9 @@ def build_batches(out, task, ref, batches, rule, criterion=None, review_exclude=
     return clones, members, references
 
 
-def pool(task, criterion, out, judges, runs):
-    """Build the blind scoring pool, mapping.json, and one scoring inputs file and command per judge."""
+def pool(task, criterion, out, judges, runs, *, deny_web=False):
+    """Build the blind scoring pool, mapping.json, and one scoring inputs file and command per judge; with
+    `deny_web`, each judge's unit denies the web tools (`sandbox.prepare_unit`)."""
     task, out = task.resolve(), out.resolve()
     records = {str(Path(r).resolve()): load(Path(r) / "record.json") for r in runs}
     ref = next(iter(records.values()))
@@ -313,10 +314,11 @@ def pool(task, criterion, out, judges, runs):
     batches = compose(usable)
     if not batches:
         raise SystemExit("no completed, uncontaminated run to pool")
-    return write_pool(task, criterion, out, judges, ref, rows, batches)
+    return write_pool(task, criterion, out, judges, ref, rows, batches, deny_web=deny_web)
 
 
-def write_pool(task, criterion, out, judges, ref, rows, batches, *, qualification=None, review_exclude=(), environment=None):
+def write_pool(task, criterion, out, judges, ref, rows, batches, *, qualification=None, review_exclude=(), environment=None,
+               deny_web=False):
     """Write either caller's pool, preserving its verified structural proof when supplied."""
     task, out = Path(task).resolve(), Path(out).resolve()
     review_exclude = review_exclusions(review_exclude)
@@ -348,7 +350,8 @@ def write_pool(task, criterion, out, judges, ref, rows, batches, *, qualificatio
     if review_exclude:
         mapping["review"] = {"source_compare_base": ref["compare_base"], "excluded_paths": list(review_exclude)}
     dump(out / "records" / "mapping.json", mapping)
-    write_score_inputs(out, mapping, (task / "intent.txt").read_text(), Path(ref["runtime"]), environment=environment)
+    write_score_inputs(out, mapping, (task / "intent.txt").read_text(), Path(ref["runtime"]), environment=environment,
+                       deny_web=deny_web)
     (out / "clones").chmod(HIDDEN_DIR)
     print(f"# {len(clones)} clones in {len(members)} batches; run the judges one after another, "
           f"each followed by: prepare.py verify-pool --pool {out}")
@@ -401,7 +404,7 @@ def diff_batches(fillers, batches, per_batch, minimum, seed):
             for batch in dealt]
 
 
-def write_score_inputs(out, mapping, intent, runtime, *, environment=None):
+def write_score_inputs(out, mapping, intent, runtime, *, environment=None, deny_web=False):
     """Per judge: score.orc inputs with that judge's random clone order, a working and state directory of
     its own, and the command and resume script behind the shims (records/score-<judge>.sh, resume-<judge>.sh)."""
     rng, rule = random.SystemRandom(), rubric(mapping)
@@ -424,7 +427,7 @@ def write_score_inputs(out, mapping, intent, runtime, *, environment=None):
         info['sandbox'] = sandbox.prepare_unit(home, out / 'records/judges' / judge,
             homes=out / '.private-homes', clones=clones, providers=Path(info['providers']), result_root=home / 'state',
             environment=environment, claude_model=judge if judge in sandbox.CLAUDE_MODELS else sandbox.SONNET,
-            main=mapping["main"])
+            main=mapping["main"], deny_web=deny_web)
         env = {"COMPARE_ROOT": out / "records" / "judges" / judge, "COMPARE_TREE": home,
                "COMPARE_BASE": mapping["compare_base"], 'COMPARE_SANDBOX': info['sandbox']['declaration']}
         if judge in contamination.CODEX_MODELS:

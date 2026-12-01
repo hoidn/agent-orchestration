@@ -852,6 +852,21 @@ def test_offline_a_judge_lost_to_a_session_audit_is_an_incident_not_a_judging_fa
             (s.pools / task / "first" / "records" / layout.FAULT).exists()) == (True, False)
 
 
+def test_offline_study_two_candidates_and_judges_are_prepared_with_the_web_tools_denied(world, monkeypatch):
+    """Review ruling 10: the denial is the kit's opt-in for its units; the harness's default leaves it off."""
+    s, task = world.study, "a0a0a0a0a0"
+    monkeypatch.setenv(spend.AUTHORIZATION, "calibration")
+    choose(s, [task])
+    spend.record(s.ledger, "smoke", passed=True)
+    study.candidates(s, "calibration", "direct", [task])
+    study.candidates(s, "calibration", "direct_sonnet", [task])
+    study.build_pools(s, "calibration", "first", [task])
+    runs = list(s.work.glob("records/*/run-*/sandbox.json"))
+    judges = list((s.pools / task / "first" / "records" / "judges").glob("*/sandbox.json"))
+    assert ({json.loads(path.read_text()).get("deny_web") for path in runs + judges}, bool(runs), len(judges)) == (
+        {True}, True, 2)
+
+
 @pytest.mark.parametrize("message, fault", [
     ("summarize refused /p: /r: batch 0 has no rating for ['c1']", True),
     ("summarize refused /p: /r: batch 0 has c1 rated twice", True),

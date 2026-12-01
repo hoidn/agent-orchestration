@@ -33,14 +33,22 @@ are the arm-separation probe (`arm_probe`), the smoke and the calibration (`spen
 study's ladder probe (`redraw`) and Luna smoke are refused. Its ledger is `~/.local/state/seed-set-2/spend-ledger.jsonl`
 and its command-line roots are `/home/ollie/seedset2-rt`, `~/seedset2-work` and `~/seedset2-pools`. The first study is
 closed: its ledger (`~/.local/state/seed-set/`), roots and results are read only from its frozen runtime
-(`/home/ollie/seedset-rt` at `8e19f8e1`), never with this kit. The pages below describe the mechanics both studies
-share, in the first study's words where they name its tranches.
+(`/home/ollie/seedset-rt` at `8e19f8e1`), never with this kit: every command refuses a root that is, or lies
+under, the first study's runtime, work or pools root (`study.study_of`). The pages below describe the mechanics
+both studies share, in the first study's words where they name its tranches.
 
 - `candidates --tranche arm_probe TASK` launches one probe task's Haiku and Sonnet `direct` runs together (no
-  `--arm`); one command a task, in the draw's order (`layout.drawn`: the task list's `draw` field).
-- `arm-probe-readout [--incomplete TASK/ARM ... --reason R]` gives every settled probe run its hidden set, computes the
-  plan's section 3 figures and outcome once, and on a pass writes `results/calibration-tasks.json` from the draw;
-  any other outcome is a stop (`probing.arm_probe_readout`).
+  `--arm`); one command a task, in the draw's order (`layout.drawn`: the task list's `draw` field), refused while
+  an earlier task's runs have not all settled (`layout.require_probe_order`).
+- `arm-probe-readout [--incomplete TASK/ARM ... --reason R]` gives every settled probe run its hidden set (none
+  below 12 pairs valid before the checks), computes the plan's section 3 figures and outcome once, and on a pass
+  writes `results/calibration-tasks.json` from the draw; any other outcome is a stop
+  (`probing.arm_probe_readout`). `--incomplete` names exactly the unstarted tail of the draw's order, and only
+  once the ceiling refuses a pair.
+- The study's candidate and judge units deny the web tools (`layout.DENY_WEB`, the harness's `deny_web` opt-in).
+  `rehearsal.py ROOT --cli-init-check CLI --approval ROW` is the guarded real-CLI check of that allowlist: one
+  session of the pinned CLI in such a unit without a network, killed at its first init event; it runs only after
+  the coordinator's approval row in the plan's ledger.
 - `stage-count` is the calibration's stage rule: it prints the counted calibration runs and those that cannot be
   rated, and exits 1 when they are 10% or more (`rules.stage_count`).
 
