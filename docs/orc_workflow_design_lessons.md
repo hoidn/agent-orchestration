@@ -63,10 +63,12 @@ candidate than the alternative. Revision can damage a selected patch: in one
 September run with a same-model reviewer, three review rounds took a patch two
 judges would have merged from 8.0 to 4.0.
 
-`list/map-effect` runs its body in sequence; the 2.37 `:parallel` form is
-bounded and not yet publicly qualified ([capability matrix](capability_status_matrix.md)).
-Four implementers take four times
-as long as one. Current composition rules are in [drafting guide §2A](lisp_workflow_drafting_guide.md#2a-program-shapes-what-runs-today).
+Serial `list/map-effect` runs its body in sequence, so four implementers take
+four times as long as one; bounded `:parallel N :workspace E` is qualified
+through the public CLI with stand-ins and ran once with a real provider on
+2026-11-13 ([parallel map recipe](lisp_workflow_drafting_guide.md#173-parallel-map-target-237),
+[capability matrix](capability_status_matrix.md)). Current composition rules are
+in [drafting guide §2A](lisp_workflow_drafting_guide.md#2a-program-shapes-what-runs-today).
 
 ## Writing A Review Loop
 
@@ -94,9 +96,13 @@ The experiment-era compiler symptoms/downgrades/workarounds are preserved as his
 
 Check [admitted program shapes](lisp_workflow_drafting_guide.md#2a-program-shapes-what-runs-today)
 before constructing a workflow. Use a compile-time positive bound for a bounded
-loop; keep module paths consistent; access variant fields only under typed
-proof; and keep pure helpers effect free. Do not invent an effectful wrapper
-or choose a retired target to bypass a historical compiler defect.
+loop; keep module paths consistent (`defmodule` matching `<source-root>/<module>.orc`);
+access variant fields only under typed proof; keep pure helpers effect free;
+and run concurrent workflows in separate workspaces (such as git worktrees or
+clones), because changing `--state-dir` does not bypass the per-workspace lock
+(`workspace_run_already_active`, [CLI](../specs/cli.md#workspace-execution-ownership)).
+Do not invent an effectful wrapper or choose a retired target to bypass a
+historical compiler defect.
 
 Run `--dry-run` with the actual extern/command manifests and inputs before a real
 call. It checks source/type/admission and input binding; it does not certify

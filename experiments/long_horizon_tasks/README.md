@@ -222,9 +222,10 @@ pytest -q -n 4 tests/experiments/test_long_horizon_ladder.py
 ```
 
 **`pending`** lists each value that `ladder.json` cannot hold yet. Each such field is `null`, and its entry says
-what fills it. Five are left: the live probe fills two (whether the vendor's header names are confirmed, and the
-header that reports utilisation, or none), and the freeze fills three (the schedule's seed and hash, the bootstrap
-seed). Task 2b's second oracle pass filled the rest: the qualified tasks, the load-sensitive list, the overlay
+what fills it. Three are left, which the freeze fills (the schedule's seed and hash, the bootstrap seed). The live
+probe's recording filled two (the vendor's header names it confirmed, and the header that reports the weekly
+utilisation, a fraction the guard reads in points; plan ledger row of 2026-11-30). Task 2b's second oracle pass
+filled the rest: the qualified tasks, the load-sensitive list, the overlay
 digests, the extra hosts, the host list, the CPU set, the contamination terms with the canary's SHA-256 and the
 tasks exempt from it, and which verifiers report sub-tests. The
 passthrough's form refusals and its log (keys, and how a row with no slot is joined to an attempt) are filled from

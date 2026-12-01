@@ -51,6 +51,8 @@ Faults and refusals: a Bash call first, then every later request of the main ses
   overage   a normal session whose every response carries the headers the CLI reads as paid extra usage:
             `anthropic-ratelimit-unified-status: rejected` with `…-overage-status: allowed` and
             `…-overage-in-use: true`
+Every 200 carries `anthropic-ratelimit-unified-7d-utilization: 0.1`, the weekly utilisation header the live probe
+recorded on the vendor's ordinary answers (a fraction), far below any share a rehearsal keeps free.
 Any path other than the messages path answers --other-status (default 404) and is logged.
 --watch NAMES (comma-separated) counts each name's whole-word occurrences in the system blocks, the tool
 definitions and the messages of every request; --expect-bearer VALUE logs whether the authorization
@@ -84,6 +86,7 @@ PLACEHOLDER = "DeferredToolPlaceholder"
 OVERAGE = {"anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-overage-status": "allowed",
            "anthropic-ratelimit-unified-overage-in-use": "true",
            "anthropic-ratelimit-unified-representative-claim": "five_hour"}
+ORDINARY = {"anthropic-ratelimit-unified-7d-utilization": "0.1"}
 FAULTS = {
     "rate_limit_retry_after": (429, "rate_limit_error", "stub: rate limited", {"retry-after": "5"}),
     "rate_limit": (429, "rate_limit_error", "stub: rate limited", {}),
@@ -349,7 +352,7 @@ class Stub(BaseHTTPRequestHandler):
             self._send_json(status, payload, self._served_headers())
 
     def _served_headers(self):
-        return OVERAGE if self.cfg.scenario == "overage" else {}
+        return {**ORDINARY, **(OVERAGE if self.cfg.scenario == "overage" else {})}
 
     def _checks(self, row, body):
         if self.cfg.watch:

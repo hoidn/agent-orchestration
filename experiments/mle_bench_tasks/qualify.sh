@@ -20,14 +20,19 @@
 #     competition's images are kept (their digests are what tasks.json records).
 # Everything else goes to $OUT/qualify.log; Harbor's trials are under $OUT/jobs/<label>/, the outcomes in
 # $OUT/outcomes.json, the controls in $OUT/controls/, the images' references and sizes in $OUT/images.txt.
-# Refusals before anything is built: "qualify.sh: refused: <reason>" on stderr, exit 2.
+# Refusals before anything is built: "qualify.sh: refused: <reason>" on stderr, exit 2. For real prepared data (any
+# data dir that does not resolve inside the repository's tests/experiments/fixtures/) it refuses without fetch.sh's clean
+# mark <data dir>/.clean-<id> and without SEARCHED, the directory whose agent-context and verifier-context fetch.sh
+# --search found clean (its marks agent-context.clean and verifier-context.clean, nothing under either context
+# modified or changed in status since its mark); after
+# wrap.py makes the contexts, it stops (exit 1) unless they equal those, Dockerfiles aside (qualify.py same-contexts).
 #
 # Usage: qualify.sh <task name> <competition dir> <data dir>
 #   <competition dir>, <data dir> as wrap.py takes them (the data dir holds <id>/prepared/{public,private}/).
 # Env: MLE (~/mle-cache), OUT ($MLE/qualify/<task name>; must be empty or new), TRANCHE (screen-cpu), CLASS (cpu),
 #      CPUS (8-31), PUBLIC_SAMPLE (wrap.py's --public-sample), FLOOR (the sample's listed score), FIXTURE_CHECKS (0),
 #      BENCH (~/lh-cache/mle/src), WHEELS (~/lh-cache/mle/wheels), HOME_FREE_GB (60), ROOT_FREE_GB (20),
-#      TRIAL_TIMEOUT_S (1800), PY (python3: a Python with PyYAML).
+#      TRIAL_TIMEOUT_S (1800), PY (python3: a Python with PyYAML), SEARCHED (required for real prepared data).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -54,11 +59,30 @@ refuse() { echo "qualify.sh: refused: $*" >&2; exit 2; }
 
 free_gb() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
 
+REAL=0
+real_data() {  # <competition dir> <data dir>: unless the data is the repository's fixtures, its clean mark and the
+  # searched contexts (M10). Fail closed: any other data directory, ~/mle-cache/prepared or a copy anywhere, is real.
+  local cid ctx fixtures
+  fixtures=$(realpath -e "$REPO/tests/experiments/fixtures") || refuse "no fixtures tree under $REPO"
+  case "$(realpath -e "$2")/" in "$fixtures"/*) return 0 ;; esac
+  cid=$($PY -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["id"])' "$1/config.yaml" 2> /dev/null) \
+    || refuse "$1/config.yaml: no competition id"
+  [ -f "$2/.clean-$cid" ] || refuse "$cid: no clean mark of fetch.sh's account-name search ($2/.clean-$cid)"
+  for ctx in agent-context verifier-context; do
+    [ -d "${SEARCHED:-}/$ctx" ] && [ -f "$SEARCHED/$ctx.clean" ] \
+      || refuse "SEARCHED must name the directory of the two build contexts that fetch.sh --search found clean"
+    [ -z "$(find "$SEARCHED/$ctx" \( -newer "$SEARCHED/$ctx.clean" -o -cnewer "$SEARCHED/$ctx.clean" \) -print -quit)" ] \
+      || refuse "$SEARCHED/$ctx changed after fetch.sh --search found it clean"
+  done
+  REAL=1
+}
+
 preflight() {  # <name> <competition dir> <data dir>: every refusal before anything but recordings/ is written
   [ $# = 3 ] || refuse "usage: qualify.sh <task name> <competition dir> <data dir>"
   [[ $1 =~ $NAME_RE ]] || refuse "$1: a task name is 1 to 12 lower-case letters, digits and hyphens, not first a hyphen"
   [ -f "$2/config.yaml" ] || refuse "$2: no config.yaml (not a competition directory)"
   [ -d "$3" ] || refuse "$3: not a data directory"
+  real_data "$2" "$3"
   OUT=${OUT:-$MLE/qualify/$1}
   [ -z "$(ls -A "$OUT" 2> /dev/null)" ] || refuse "$OUT holds earlier runs; use a new OUT"
   [ ! -L "$MLE" ] && [ ! -L "$MLE/recordings" ] || refuse "$MLE/recordings must be a directory of its own, not a link"
@@ -300,6 +324,8 @@ main() {
   CID=$("$PY" -I "$HERE/wrap.py" contexts "$COMP" "$DATA" "$OUT" --agent-base "$BASE" --verifier-base "$VBASE" \
     ${PUBLIC_SAMPLE:+--public-sample "$PUBLIC_SAMPLE"} 2>> "$LOG" | tee "$OUT/contexts.json" \
     | $PY -I -c 'import json, sys; print(json.load(sys.stdin)["competition"])') || die "wrap.py contexts"
+  [ "$REAL" = 0 ] || "$PY" -I "$HERE/qualify.py" same-contexts "$SEARCHED" "$OUT" >> "$LOG" 2>&1 \
+    || die "the build contexts are not the ones fetch.sh --search found clean"
   AGENT=$(build "$OUT/agent-context" "$IMG/$NAME-agent") || die "the agent image"
   VERIFIER=$(build "$OUT/verifier-context" "$IMG/$NAME-verifier") || die "the verifier image"
   AGENT_ID=$(podman image inspect -f '{{.Id}}' "$AGENT") VERIFIER_ID=$(podman image inspect -f '{{.Id}}' "$VERIFIER")
