@@ -432,9 +432,11 @@ class _Watch:
         if self.last_registry[0] not in (None, self.session_id) and not held:
             raise InteractiveTurnError("interactive_session_switched", "evaluated provider failed: the client moved "
                                        "to another session (/clear or /resume), so its task turn is not resumed")
-        ended = claude_turn_facts(self.rows).ended and self.idle_since is not None \
-            and now - self.idle_since >= QUIET_SEC
-        return "idle" if ended and not held else None
+        return "idle" if self._quiet(now) and not held else None
+
+    def _quiet(self, now: float) -> bool:
+        """An end marker after the task's prompt row, and the registry `idle` for the whole quiet window."""
+        return claude_turn_facts(self.rows).ended and self.idle_since is not None and now - self.idle_since >= QUIET_SEC
 
     def _read_transcript(self) -> None:
         try:
