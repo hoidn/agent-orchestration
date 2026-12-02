@@ -3,11 +3,19 @@
 ## Metadata
 
 - **Kind:** frontend architecture and authoring contract
-- **Status:** accepted; serial subset implemented
+- **Status:** accepted; serial subset implemented, with provider options, fill
+  binding and the functions' manifest default
 - **Implementation target:** Python 3.11+, generated Workflow Lisp target
   2.40 (the default and only admitted `TARGET`)
 - **Authority:** this document owns Python authoring and generation only. The
   contracts below continue to own compilation, execution and recovery.
+- **Proposed update:** the last section,
+  [Proposed Update](#proposed-update-provider-options-parallel-map-and-staying-current),
+  is a draft for the owner (2026-12-02). Two parts of it were selected and
+  are built (the coverage test, and the provider options with the one-file
+  gaps 1 and 2); the rest is not accepted and not built. Every other
+  section states the implemented contract; a sentence there that begins
+  "Proposed" points into the draft.
 
 ## Purpose And Decision
 
@@ -185,13 +193,36 @@ def review(task: str) -> Draft:
     return author(review_prompt(task))
 ```
 
-`Provider(name, model=None, effort=None, timeout_sec=None)` references an existing
+`Provider(name, model=None, effort=None, timeout_sec=None, *, delivery=None,
+fork_session=None, continue_session=None, materialization_attempts=None)`
+references an existing
 provider extern: `Provider("codex")` emits `providers.codex`, whose value must
 come from the supplied provider-externs manifest. There are no default extern
 bindings. It does not register an executable or expose credentials.
-Calling it records `provider-result`. A call may override these existing policy
-fields with admitted values. The prompt owns fills and return type; there is no
-second `returns` or `inputs` on the fragment-backed call.
+Calling it records `provider-result`. The call takes the same seven options as
+keywords; a value given at the call replaces the declaration's, and `None` at
+the call clears it. Each option is written as the `provider-result` keyword of
+its name (`fork_session` as `:fork-session`); `delivery` is written as a
+keyword value (`delivery="two-turn"` as `:delivery :two-turn`) and every other
+option as an expression. The frontend refuses a `delivery` that is not one
+plain token (`python_provider_delivery_invalid`) and an unknown keyword
+(Python's `TypeError`); the compiler checks the values and their combinations
+([provider call options](#provider-call-options)). The prompt owns fills and
+return type; there is no second `returns` or `inputs` on the fragment-backed
+call.
+
+The compiler admits only a literal, a parameter or bound result, or a field of
+one as a fill (`prompt_fill_identity_unsupported`). A fill value of that kind
+is written in place: a Python `str`, `int`, `float` or `bool`, a traced
+parameter, binder or match payload, or a field of one. Any other value (a
+Python list, an enum member, a constructed record or path, a computed value
+such as `concat(task, "!")`) is bound before the call in the region that makes
+the call, under a binder named for the fill by the callee rule (`_rules`, then
+`_rules_2`), and the fill reads that name, as an `.orc` author writes
+`(rules (list ...))` in `let*`. The same applies to a host question's fills.
+An application used by two calls is bound once for each call. An empty list
+is the compiler's refusal (`list_empty_type_context_required`); the frontend
+does not guess its type.
 
 `Command(name, *, returns)` references a boundary in the supplied command
 manifest; it cannot create or replace that boundary. Calling
@@ -363,6 +394,12 @@ results. Both Python thunks run while building, but only the selected generated
 branch executes at runtime. Build-time Python IO in either thunk remains author
 code and is not made safe by symbolic tracing.
 
+A callback of `when`, `match` or `loop` is any callable with the required
+parameters: a lambda, or a function defined in the workflow body when an arm
+needs more than one expression. The proposed update
+[weighs the alternatives to callbacks](#control-flow) and recommends keeping
+them.
+
 `match(value, Case=lambda payload: ..., ...)` requires exactly the closed case
 set; it lowers to `match`, with an arm-local typed payload binder. An arm cannot
 leak that binder to another arm or outer scope. Join result types and
@@ -477,6 +514,12 @@ selection rules; one exported workflow may be selected implicitly. There is no
 additional `file:member` locator or live-object build API. Existing source-root,
 provider-externs, prompt-externs and command-boundaries file options remain the
 binding authority, with corresponding underscore-spelled Python keywords.
+When a flag is absent the commands use a `providers.json`, `prompts.json` or
+`commands.json` beside the source (`orchestrator/cli/defaults.py`). The Python
+functions `build`, `check` and `run` apply the same default by calling the
+commands' own `apply_manifest_defaults`; an explicit keyword wins, nothing is
+printed, and `run()` does not read `inputs.json`
+([the API beyond `run`](#the-api-beyond-run)).
 Source-backed local modules are required. A fresh isolated worker imports and
 traces the source; the
 loader compiles the exact bytes it records, without using stale `sys.modules`
@@ -657,11 +700,20 @@ source map or freeze mechanism. Existing owner tests include
 `test_workflow_lisp_closed_program_names.py`, and the public CLI/resume suites.
 The implementation plan tracks the public cross-boundary checks above.
 
-`parallel_map` is deferred because the runtime's bounded parallel admission and
-qualification do not justify a broad Python parallel API. `Agent` is deferred
-because session lifetime, capability and recovery need their own faithful API;
-it must not masquerade as ordinary `Provider`. Neither omission limits the
-serial workflow, procedure, branch or loop contracts in this design.
+The frontend has no parallel map, no `Agent`, and no way to pass a Python
+procedure where an imported `.orc` procedure takes a `ProcRef`. The reason
+first given for leaving out the parallel map, that the runtime's parallel
+admission was not qualified, no longer holds: `list/map-effect ... :parallel N
+:workspace E` is qualified through the public command line and has run against
+real providers ([capability matrix](../capability_status_matrix.md), row
+"Evaluated-execution Phase 5 parallel map"). The proposed update designs
+[a Python parallel map](#parallel-map) and keeps `Agent` and procedure
+references out, with [today's reasons](#agent-sessions-and-procedure-references).
+A Python workflow reaches the parallel map now by calling, through
+`import_orc`, an `.orc` workflow that holds one. The same route should serve
+the other two when the imported signature carries no `Agent` or `ProcRef`;
+that was not checked. None of these omissions limits the serial workflow,
+procedure, branch or loop contracts in this design.
 
 Python imports and tracing execute trusted local code with the caller's
 permissions, including during `check` and `--frozen`. These commands do not
@@ -672,3 +724,767 @@ The documentation hub, design index, capability matrix and
 [CLI contract](../../specs/cli.md#python-authoring-frontend) route to the
 implemented subset. Preserve ordinary `.orc` entrypoints and existing run data;
 there is no migration or deletion of the Lisp frontend.
+
+## Proposed Update: Provider Options, Parallel Map And Staying Current
+
+**Status: proposed, with two parts selected and built. Drafted for the owner
+on 2026-12-02.** It answers the owner's request for an
+update of the Python API. The tranches and the owner's open decisions are in
+[the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed).
+
+Tranches A and B of that extension were selected on 2026-12-02 by the
+coordinator under the owner's instruction ("once the designs are complete kick
+off planning and execution"). They cover, in this section:
+[Staying Current](#staying-current) (the coverage test);
+[Provider Call Options](#provider-call-options); gaps 1 and 2 of
+[One-File Style](#one-file-style) (a list or computed value as a fill, and the
+manifest beside the source); the correction in
+[The API Beyond `run`](#the-api-beyond-run); and the explicit keyword
+parameters on `build` and `check` named under
+[Packaging And Import Name](#packaging-and-import-name). The
+[plan](../plans/2026-12-02-python-frontend-provider-options-plan.md) built
+them, and its section "Where this plan departs from the design" lists what in
+those subsections could not be built as written; the subsections above and
+those named here state what is built. Every other subsection (the parallel
+map, the operators on Booleans, the reference pair, the packaging case, the
+authoring check, gap 3 of One-File Style apart from the guide's sentence)
+stays proposed and is not selected.
+
+For the parts not built, the sections above are the contract, and the guide,
+the CLI contract and the capability matrix describe what is built. The Python
+sketches in this section do not run on today's frontend unless the text says
+so.
+
+### What Was Examined
+
+Each row was read from the code or checked with a provider-free probe (`py
+check` on a scratch source, or the frontend's tests).
+
+| Finding | Evidence |
+| --- | --- |
+| The frontend is healthy inside its subset | Its eight test modules pass (223 tests) on Python 3.13 and on 3.11, the declared floor. Generated source carries the compiler's current target |
+| `run()` follows the `run` command's options, not its launch defaults | `run()` reads the command's parser, so `chat` and `max_cost_usd` arrive without an edit. The beside-the-source manifest default is applied after parsing and does not reach `build`, `check` or `run`: `check("w.py")` with a `providers.json` beside the source fails with `provider_result_provider_invalid` where `py check w.py` succeeds |
+| Provider calls are behind the language | `Provider.__call__` takes `model`, `effort` and `timeout_sec`. `provider-result` also runs `:delivery` (with `:materialization-attempts` for phased delivery), `:fork-session`, `:continue-session` and, for a prompt extern, `:prompt-dependencies`. Three more keywords parse and are refused by the build (`:session-artifact`, `:context`, `:capture-context`; `closed_program_gap`), so there is nothing behind them to expose |
+| A list cannot be a prompt fill | See [Prompts And Effects](#prompts-and-effects): a list or a computed value given as a fill is refused by the compiler. For a list the location reported is the workflow's `def` line, not the call |
+| No parallel map and no `Agent`; the parallel map is reachable through `.orc` | A Python workflow that calls, through `import_orc`, an `.orc` workflow holding a four-way parallel map with a two-turn call builds today |
+| Who writes Python | Three tracked sources: the command loop example, the durable approval example and the DAQ diagnosis demo under `experiments/adversarial_daq`. The owner's eleven paper workflows, in another repository, are hand-written `.orc` |
+| What those eleven workflows use | Two-turn delivery 32 times, `list/head` with `or-else` 19, `loop-state` 16, the parallel map 12, `and` 11, `list/rest` 10, `loop/recur` 8, `:fork-session` 5. No agent, no procedure reference, no `match`, no import. Ten of the 21 runs recorded in that repository contain a parallel map |
+| One workflow is tracked in both languages | `workflows/examples/durable_host_input/approval.orc` is 52 lines and `approval.py` 103. The workflow bodies are 25 and 26 lines, with the same nesting |
+| Agents write `.orc` from the tutorial | Roadmap Phase 1's authoring check: three of three `claude-haiku-5-5` sessions given only the tutorial wrote a working workflow of 16 to 17 lines, as did three of three given the guide. It was one small task, which its plan records as at ceiling |
+
+### Purpose, Audience And Acceptance Test
+
+**Recommendation.** The Python frontend is for a person who will read and write
+thirty lines of Python, will not write Lisp, and is deciding whether to adopt
+the tool. The README's first paragraph offers that person Python as one of two
+ways to author a workflow. It is not for the owner's own workflows, which are
+`.orc` by choice. Nor is it for agent authors: in the one check on record they
+wrote working `.orc` from the tutorial every time. Two things follow. The frontend's scope is
+parity with the forms the maintained reference workflows use, not with the
+whole language. And its test is the flagship workflow: if the four-referee
+panel cannot be written in Python, the offer in the README is not kept.
+
+**Acceptance test.** Two reference workflows, each tracked as an `.orc` source
+and a Python source:
+
+- the referee panel: a parallel map with a provider chosen per item, and a
+  list of the map's results as a prompt fill;
+- one revise-until-accepted loop with parallel reviewers: a bounded loop, a
+  parallel map, two-turn delivery, a call forked from a session, and reading
+  each reviewer's verdict out of the map's result.
+
+For each pair one test, parametrized over the two sources as
+`tests/test_workflow_host_input_e2e.py` is over `approval.orc` and
+`approval.py`, runs both through the public commands with stand-in providers
+and asserts, for every scripted scenario (accepted in the first round,
+rejected and then accepted, never accepted):
+
+- the same entry inputs, defaults and result type;
+- the same result value;
+- the same provider launches, compared between the two runs and never with
+  literal text: provider, working directory, model, effort, launches per call
+  (two for a two-turn call) and composed prompt.
+
+**Is "compiles to the same checked program" the right test?** The subject is
+right; that criterion is not available. `program_digest` covers the module name
+and every binder name (a digest that ignores names is roadmap readiness item
+R2, which is not started). The generated module is `py/<name>` and its binders
+follow the callee (`_referee`, `_parallel_map`), where the hand-written file is
+`panel` with `reports` and `r`. The emitter also binds every effect in a
+`let*`, where the hand-written file returns a call in place. Equal digests
+would need a Python source that copies the `.orc` names through `name=` and an
+`.orc` renamed to `py/...`, which tests imitation, not authoring. The digest
+comparison stays where it already is, as the check that emission is faithful:
+generated source against a hand-written mirror that uses the generator's names
+(`test_generated_mirror_preserves_digest_and_sites`). For the acceptance test,
+"same" means the same observable behaviour under stand-ins, as listed above.
+
+Neither test shows that the audience can write the workflow. The direct test
+is an authoring check like Phase 1's, with the Python guide in place of the
+tutorial; it needs provider spend and is a separate tranche.
+
+**What this makes harder.** Each reference workflow becomes a maintained pair:
+an edit to the `.orc` needs the same edit in Python. Scoping by a reference
+set means a form that no reference workflow uses never reaches Python, however
+useful it would be to someone.
+
+### Provider Call Options
+
+**Built.** `Provider(name, model=None, effort=None, timeout_sec=None, *,
+delivery=None, fork_session=None, continue_session=None,
+materialization_attempts=None)`, and the same keywords at the call, where they
+override the declaration and `None` clears it. `model`, `effort` and
+`timeout_sec` stay positional as well, since making them keyword-only would
+break a positional caller; the four new options are keyword-only. A role is
+then declared once:
+
+```python
+carbon = Provider("carbon", model="gemini-4-carbon", effort="high",
+                  timeout_sec=2400, delivery="two-turn")
+```
+
+| `provider-result` keyword | Python | Written as |
+| --- | --- | --- |
+| `:model`, `:effort`, `:timeout-sec` | `model`, `effort`, `timeout_sec`, as today | An expression |
+| `:delivery` | `delivery="composed"`, `"phased"` or `"two-turn"` | A keyword (`:two-turn`). The frontend checks only that the value is one plain token; the compiler owns the list of modes, so a new mode needs no Python change |
+| `:materialization-attempts` | `materialization_attempts=2` | An integer literal; the compiler admits it only with phased delivery |
+| `:fork-session` | `fork_session=`, a string or a traced `str` | An expression |
+| `:continue-session` | `continue_session=`, a string or a traced `str` | An expression |
+| `:prompt`, `:inputs`, `:returns` | The prompt application; `:inputs` and `:returns` are written for a `Prompt.extern` application | As today |
+
+Not exposed, with the reason:
+
+- `:prompt-dependencies` applies only to a prompt extern; a declared prompt
+  takes file contents through `Doc` fills, and no Python source uses an extern
+  with dependencies.
+- `:session-artifact`, `:context` and `:capture-context` are refused by the
+  build.
+
+The frontend refuses an unknown keyword (Python's own `TypeError`, reported at
+the call line as `python_import_or_trace_error`) and a `delivery` value that is
+not a plain token (`python_provider_delivery_invalid`), which would otherwise
+be written into the source as it stands. Everything else is refused by the
+compiler or the runtime: a `delivery` outside the three modes and
+`materialization_attempts` without phased delivery, out of 1 to 3 or not a
+literal (`provider_phased_delivery_policy_invalid`), phased delivery without a
+timeout (`provider_phased_timeout_required`), `fork_session` with
+`continue_session` (`provider_result_session_operands_exclusive`),
+`continue_session` with two-turn delivery
+(`provider_result_session_two_turn_unsupported`), a computed session operand
+(`provider_result_policy_operand_not_inline_lowerable`), and, at run time
+before the call starts, two-turn delivery on a template that cannot resume a
+session, and a two-turn fork of a Claude or Codex session
+(`provider_session_fork_unsupported`). The four new options are written with no
+source-map entry of their own, so a compiler refusal at one of their values is
+shown at the Python call line. A refusal at the value of `model`, `effort` or
+`timeout_sec` is shown at the workflow's `def` line, because each value keeps
+an entry of its own whose Python location is the definition; removing those
+entries would change the retained source map, and so the snapshot and frozen
+pin, of every source that builds today with such an option.
+
+**Footprint.** Keyword parameters on `Provider.__init__` and
+`Provider.__call__` and the check `_delivery_token` in `declarations.py`, and
+the writer method `emit_provider_option` in `emit.py`, which `emit_provider`
+calls for each option. No existing source changes: no existing call passes the
+new keywords.
+
+**What this makes harder.** The parameter list is a second place that names
+the language's provider options; the coverage test below is what holds the two
+together. A `delivery` on the declaration makes it easy to put two-turn
+delivery on every call of a role, including a call bound to a template that
+cannot resume a session, which fails at run time and not at build.
+
+### Staying Current
+
+`run()` cannot fall behind the `run` command because it reads the command's
+parser. The language has no parser object to read: each form's keywords are in
+its own elaboration function. The smallest equivalent is a test.
+
+**Built.** One test module,
+`tests/test_workflow_python_language_coverage.py`, holds two pairs of tables
+and three tests:
+
+- `FORMS_WRITTEN` maps each public head of the form registry
+  (`registered_form_heads()` without the `__` heads, 82 today) that Python
+  writes to the Python construct that writes it; `FORMS_NOT_EXPOSED` maps
+  every other public head to a sentence saying why Python does not write it.
+  The first test asserts that the two are disjoint and together equal the
+  registry's public heads, as
+  `test_every_public_registered_head_has_text_and_no_other_head_does` does for
+  hover text. A form added to the language fails the test until someone
+  writes one line.
+- `KEYWORDS_WRITTEN` and `KEYWORDS_NOT_EXPOSED` do the same, keyed by
+  `(head, keyword)`, for every keyword the registry records
+  (`FORM_TEXT[form].keywords` and `nested_keywords`) of each written form.
+  This is the table that would have caught `:delivery` and `:fork-session`.
+  It also records gaps nobody had listed, such as the `:description` of a
+  record field, which a Python `@record` cannot write.
+- The third test builds one fixture module, `FIXTURE`, that uses every
+  written Python construct, reads the generated `.orc` back, and asserts that
+  the public heads in it equal `FORMS_WRITTEN` and that the registry's
+  keywords found under each head equal `KEYWORDS_WRITTEN`, so "written" is
+  observed and not declared, for keywords as well as heads.
+
+The registry's keyword text was tied to a parser's own data for `agent` only.
+For `provider-result` the allowed keywords were a set local to
+`_elaborate_provider_result`. That set is now the module constant
+`_PROVIDER_RESULT_KEYWORDS`, as `agent_forms._AGENT_KEYWORDS` is, and the
+hover-text test asserts that the registry's `provider-result` keywords
+contain it. Parser, registry text and Python are then tied in a chain for the
+form that drifted. This is the only production change of the coverage test,
+and it changes no behaviour.
+
+For launch defaults the equivalent is to call the one function the command
+line calls ([the API beyond `run`](#the-api-beyond-run)).
+
+**Alternatives.** Generating the Python parameter list from the registry at
+import: an option would then appear in Python with nobody having decided how
+its value is written, and an editor cannot complete a generated signature. A
+table inside `orchestrator/py` that the emitter reads: the emitter would be
+rebuilt around data for a check a test can make.
+
+**What this makes harder.** Every new form or keyword in the language needs a
+line in a Python test in the same change, written by someone who may not care
+about Python. The line can be a reason not to expose it, so the cost is a
+sentence, but it is a cost on every language change.
+
+### Parallel Map
+
+```python
+reports = parallel_map(items, body, *, max, parallel, workspace, name=None)
+```
+
+writes `(list/map-effect ((ITEM items)) :max N :parallel K :workspace E BODY)`.
+
+- `items` is a traced `list[T]`, or a Python list of values of one type, which
+  is written as a list literal.
+- `body` is a callable of one parameter. It is traced once, in its own region,
+  with the item bound, exactly as a `loop` body is traced with its state. Its
+  effects stay in that region. If it returns `R`, the map returns `list[R]` in
+  the order of `items`.
+- `workspace` is a callable of the item that returns its directory, a pure
+  `str` or path expression: `workspace=lambda r: r.dir`.
+- `max` and `parallel` are positive Python integers; the language requires
+  literals for both in a parallel map.
+- The map's binder is `_parallel_map` by the callee rule, or `name=`. The item
+  binder is `_item<n>` with its own counter, as `_case<n>` and `_loop<n>` are.
+
+| Refused | By | Cases |
+| --- | --- | --- |
+| While tracing | The frontend, at the Python line | `body` or `workspace` is not a callable of one parameter; `max` or `parallel` is not a positive integer; `workspace` performs an effect; the item type cannot be read (an empty Python list); `cont` or `done` of an enclosing loop inside the body; the item used outside the body (`python_scope_escape`) |
+| At compile | The compiler, shown at the Python line | A workspace that is not a pure `String` or path; in the body, a phased provider call (`parallel_provider_boundary`), host input (`parallel_host_input_boundary`), `continue_session` (`parallel_session_append_boundary`), an agent entering or leaving (`parallel_agent_boundary`), and the run-reference restrictions |
+| At run, before any item starts | The runtime | A list longer than `max` (`list_map_effect_cap_exceeded`); two items with one directory (`parallel_workspace_shared`); a directory that does not exist (`parallel_workspace_missing`) |
+
+**The runtime's bounds today.** The frontend adds none and removes none; the
+[Lisp guide's recipe](../lisp_workflow_drafting_guide.md#173-parallel-map-target-237)
+owns them. The list is fixed before any item starts. `parallel` bounds this
+map only: a nested map has its own bound and there is no limit across maps.
+Each item needs its own existing directory; the runtime creates none.
+Commands and providers start in the item's directory, typed paths stay
+relative to the outer workspace, and no prompt is rewritten, so a prompt that
+names a file needs an absolute path. A failed item does not cancel its
+siblings; the run then fails with an item's error. `resume` reuses every
+committed effect, and a failed or killed item whose files changed needs
+`resume --accept-changes`. Under a spend cap each item is checked before it
+starts, so a batch can exceed the cap by the calls already running. The
+evidence is the capability matrix's: the public commands with stand-ins, one
+run of five calls against a real provider, and one forked two-turn call in a
+`:parallel 2` map against a real CLI. It supports no failure rate.
+
+**Reading the result.** `first(xs)` writes `list/head` and has type `T |
+None`; `rest(xs)` writes `list/rest`; `or_else(value, fallback)` writes
+`or-else`. They sit beside `length` and `take`. The paper workflows read each
+reviewer's verdict this way.
+
+**Not included.** The serial `list/map-effect` and the pure `list/map`: no
+reference workflow needs them from Python. The item's index. A provider chosen
+per item as data: in `.orc` and in Python the provider of a call is fixed at
+build, so a provider per item is a branch in the body. In Python an ordinary
+function can build that branch chain from a dictionary while the workflow is
+traced; that needs no API.
+
+**Footprint, by the sibling `loop`.** One function in `trace.py`; one branch
+each in `emit.py`'s `_expression` and `binding_expectations` and in
+`Trace.validate_value`; three one-line helpers; the exports. No new module.
+
+**Feasibility.** The `.orc` this would write for the panel was written by hand
+and builds through the closed compiler today, reached from a Python source
+through `import_orc`: a literal list of records as the map's source, a `let*`
+body with nested `if` whose arms each bind a provider call, and two-turn
+delivery on one arm.
+
+**What this makes harder.** The body is traced once, so Python cannot
+specialise it per item even when the list is literal. An author who writes
+`for r in PANEL:` over a Python list gets four serial calls and no diagnostic,
+because that is legal Python; only a `for` over a traced list is refused. A
+later serial map needs a second function, or optional arguments on a function
+named "parallel".
+
+### Agent Sessions And Procedure References
+
+**`Agent`: stays out; the reason changes.** The reason given was that an agent
+needs its own API and must not look like a `Provider`. In the language an
+agent turn is a `provider-result` on the agent, so the Python shape is known
+and small: `reviewer = agent(claude, model=..., effort=...)` in a workflow
+body would write `(agent providers.claude ...)`, and `reviewer(prompt(...))` a
+turn. What keeps it out now:
+
+- none of the owner's eleven paper workflows uses an agent, and one tracked
+  example does;
+- a turn costs more than a plain handoff, and a committed turn cannot be
+  invalidated (capability matrix, "Stable agent instances");
+- the session surface is still moving: an agent that forks a session is
+  designed and not built, interactive calls are designed and not built, and
+  `agy` has no agent turns.
+
+It opens when a reference workflow needs one conversation across steps.
+
+**Procedure references: stay out; the statement narrows.** Python needs no
+`proc-ref`, `bind-proc` or `let-proc` for its own composition. An undecorated
+Python function called from a workflow is traced in place and can take
+providers, prompt applications and other functions as arguments, and a
+`Provider` with its options is the bound role that `.orc` builds with
+`bind-proc`. One thing is deferred: passing a `@proc` to an imported `.orc`
+procedure whose parameter is a `ProcRef`, which is how the standard library's
+`std/improve` takes its hooks. Such a call fails today when the import's
+signature is read (`python_import_type_owner`). It opens when a Python
+workflow needs one of those library procedures. The change would be to write
+`(proc-ref NAME)` for a `@proc` argument and to read `ProcRef` parameter types
+from the compiler's signature.
+
+**What this makes harder.** A Python author who needs a conversation across
+steps, or a library loop that takes hooks, must write that part in `.orc` and
+import it, which is the adoption cost this update is meant to lower. The
+coverage test will say so in a line each.
+
+### Control Flow
+
+The criticism is that `when` and `match` with nested lambdas are not much
+better than the Lisp. Measured on the tracked sources: the 20-line command
+loop example has four lambdas, three of them nested; `approval.py` has five;
+the DAQ diagnosis demo has ten, nested four deep.
+
+The same workflow, the command loop example, in `.orc` and in each style:
+
+```lisp
+(defworkflow run ((limit Int)) -> Int
+  (loop/recur ((count 0)) :max limit :on-exhausted count
+    (if (= count 2)
+      (done count)
+      (continue (command-result work :argv ("python" "tool.py" count) :returns Int)))))
+```
+
+Callbacks as lambdas, today:
+
+```python
+@workflow
+def run(limit: int) -> int:
+    return loop(
+        state=0, max=limit,
+        body=lambda count: when(
+            count == 2,
+            then=lambda: done(count),
+            else_=lambda: cont(work("python", "tool.py", count))),
+        on_exhausted=lambda count: count)
+```
+
+Callbacks with a function defined in the body, which also works today:
+
+```python
+@workflow
+def run(limit: int) -> int:
+    def step(count):
+        return when(count == 2,
+                    then=lambda: done(count),
+                    else_=lambda: cont(work("python", "tool.py", count)))
+    return loop(state=0, max=limit, body=step, on_exhausted=lambda count: count)
+```
+
+Decorators:
+
+```python
+@workflow
+def run(limit: int) -> int:
+    @loop(state=0, max=limit, on_exhausted=lambda count: count)
+    def result(count):
+        @when(count == 2)
+        class step:
+            def then(): return done(count)
+            def else_(): return cont(work("python", "tool.py", count))
+        return step
+    return result
+```
+
+`with` blocks:
+
+```python
+@workflow
+def run(limit: int) -> int:
+    turn = loop(state=0, max=limit)
+    with turn.body() as count:
+        with when(count == 2):
+            turn.done(count)
+        with otherwise():
+            turn.cont(work("python", "tool.py", count))
+    with turn.exhausted() as count:
+        turn.done(count)
+    return turn.result
+```
+
+Python `if` and `for` rewritten from the function's source:
+
+```python
+@workflow
+def run(limit: int) -> int:
+    count = 0
+    for _ in bounded(limit):
+        if count == 2:
+            return count
+        count = work("python", "tool.py", count)
+    return count
+```
+
+**Callbacks (keep).** Nothing to build. An arm longer than one expression is a
+function defined in the workflow body, at the price of reading the arm before
+the form that uses it. Each traced expression records the Python line where it
+was created, inside a lambda as anywhere else, so diagnostics and the source
+map lose nothing to this style.
+
+**Decorators.** A few lines per form to build. The arms read top-down and may
+hold several statements. The cost is that the decorated name is bound to a
+traced value while every Python tool takes it for a function or a class: the
+type checker and the editor, which are the reason to choose Python, report an
+error or show the wrong thing at each use. It is also a second spelling of
+every control form, kept for good. Source maps and the frozen pin are
+unaffected.
+
+**`with` blocks.** About a week with diagnostics: context managers that open
+and close trace regions. A `with` block has no value, so each branch reports
+its value through a call, and the idiom a Python author reaches for first,
+assigning a name in both branches and reading it afterwards, cannot work:
+Python keeps the second assignment, a value that belongs to the second branch,
+and the read fails with `python_scope_escape` far from its cause. The tail
+position of `cont` and `done` is no longer visible in the syntax. It is a
+second spelling of every control form. Source maps and the frozen pin are
+unaffected.
+
+**Rewriting from source.** This is the only style that reads as Python, and
+that is its whole appeal. TensorFlow's AutoGraph is the known example. JAX
+made the other choice: it traces, refuses a Python `if` on a traced value, and
+asks for `lax.cond` and `lax.scan` with function arguments, which is the model
+this frontend already has. What a rewriter has to decide, each with a
+diagnostic for the cases it refuses:
+
+- which names an `if` assigns and which are read after it. An `.orc` `if`
+  yields one value, so two such names need a generated record type, a new
+  named type in the program and in its digest;
+- `return` inside a branch, and falling off the end of a loop, which here is
+  the exhaustion value;
+- which variables a loop carries, which become its state record;
+- where a loop's bound comes from;
+- a condition that is an ordinary Python value at build time. The `if` must
+  then stay Python's own, so the same statement means two things depending on
+  the type of its condition, the rule AutoGraph's users trip on;
+- whether a plain function called from a workflow is rewritten too;
+- lambdas, comprehensions, `try`, `with`, generators and closures.
+
+It needs the source text when the function is decorated and must run the
+rewritten function in the original's globals and closure. Python's `ast`
+changes between minor versions, and the frontend supports every version from
+3.11. Line numbers can be kept, so `author_site()` still finds the authored
+line, but one Python `if` can produce several forms on one line, and a
+traceback during tracing shows rewritten code. The frozen pin gains no input,
+since the source bytes are already captured, but the emitted text then depends
+on the rewriter and on the Python version's parser, so an upgrade of either
+can move the digest of an unchanged source, which is versioning rule 3 each
+time. A fair estimate is three to five engineer-weeks for `if`, a bounded
+`for` and `match`, then a standing cost with every Python release and every
+new language form. It is the "Python AST compiler" that this design's first
+decision rules out, and the reasons given there hold.
+
+**Recommendation: keep callbacks as the one mechanism, and remove the lambdas
+that carry no information.**
+
+1. `&`, `|` and `~` on traced Booleans write `and`, `or` and `not`. The
+   two-of-three majority in the paper's improve workflows is nine lambdas with
+   `all_of` and `any_of`, and one line with operators: `(f.accept & a.accept)
+   | (f.accept & n.accept) | (a.accept & n.accept)`. `all_of` and `any_of`
+   stay for conditions that perform effects. Python gives `&` higher
+   precedence than `==`, so a comparison needs parentheses; a forgotten pair
+   fails loudly, as a non-Boolean operand at compile or as the existing
+   coercion refusal, never silently.
+2. Options on the `Provider` declaration, above, so that a call is short
+   enough to sit in a lambda.
+3. The guide shows a function defined in the workflow body for any arm longer
+   than one expression, and its example is written that way.
+
+Rewriting is worth reopening on one kind of evidence: people who can write the
+callback form's semantics but fail on its syntax. No such record exists.
+
+**What this makes harder.** Keeping callbacks leaves the first impression the
+reviewer reported. Operators on Booleans add a second way to write a
+conjunction beside `all_of`, and the precedence of `&` is a trap that Python
+authors know from other libraries but still fall into.
+
+**Is the Python form of the referee panel shorter or clearer than its
+`.orc`?** No. The [sketch below](#sketch-the-referee-panel) is 58 lines against
+31, and the one pair tracked today is 103 against 52. Each type and prompt
+takes a class or a function in Python where it takes a line in `.orc`. The
+workflow body is a little shorter in Python (12 lines against 18), because a
+prompt application is built once and reused in three branches, and it has the
+same nesting, because the nesting is the program: a provider chosen per item
+inside a parallel map. A lazy arm needs a delimiter, and Python offers only
+`lambda` and `def`.
+
+What the Python API is for, then:
+
+- a way in for a reader who will not write Lisp, in a language whose syntax,
+  formatter and editor that reader already has;
+- composition while the workflow is traced, with ordinary functions and data.
+  A role is an object; a helper is a function; the provider branch per item
+  can be built from a dictionary. In `.orc` these are `bind-proc`, `let-proc`
+  or a macro;
+- one file that also launches the run and reads its result. Each of the
+  owner's workflow kits carries a `run.sh` beside its `.orc`.
+
+It is not a shorter notation and should not be presented as one. If the first
+purpose is not one the owner holds, the right size for this update is the
+coverage test alone.
+
+### One-File Style
+
+A Python workflow is one file, as the owner's `.orc` files are, written this
+way. All of it works; the three gaps listed after were found while drafting.
+
+- Types are classes at the top of the file.
+- Prompts are inline: a `@prompt(returns=T)` function whose parameters are the
+  fills and whose body returns the template. Adjacent string literals in
+  parentheses keep a long template on several source lines without adding
+  newlines to it; a triple-quoted string would add them and change the
+  prompt's bytes.
+- Literal data are module constants. A string or a number is written in place
+  wherever it is used; records are constructed at module level; a role is a
+  `Provider(...)` value.
+- Inputs are the workflow function's parameters, kept for values that change
+  per run. A default writes `:default`: `seed: Doc = "ideas/seed.md"`.
+- The launch is the file's own `if __name__ == "__main__":` block, calling
+  `run(__file__, inputs=...)`. The build worker imports the file under its
+  module name, so the block does not run there (checked with
+  `check(__file__)`).
+
+The gaps:
+
+1. **A list or a computed value as a fill. Built.** A fill value that is not a
+   literal, a traced name or a field of one is bound before the call, under
+   the fill's name (`_rules`), as the author of `.orc` writes `(rules (list
+   ...))` in `let*` ([prompts and effects](#prompts-and-effects)). This
+   changes only sources the compiler refused.
+2. **The manifest beside the source**, for the Python functions
+   ([below](#the-api-beyond-run)). Built.
+3. **The entry's name.** A workflow named `run`, as the `.orc` examples name
+   theirs, shadows the imported `run` function in the same file. The guide
+   names the entry after what it does, and says why.
+
+Not proposed: provider bindings in the Python source, such as
+`Provider("claude", template=...)`. The manifest stays the binding authority,
+as it is for `.orc`. The same source runs against stand-ins by swapping that
+file, which the tests and the owner's smoke manifests rely on.
+
+**What this makes harder.** Binding a fill adds binders the author did not
+write. They follow the callee rule, so inserting a call that binds a fill of
+the same name renames the later ones and moves their digests, as for any
+generated binder.
+
+### The API Beyond `run`
+
+**Recommendation: add nothing.** `run()` returns the run's
+`RunWorkflowResult`: exit code, run id, run root, workflow outputs and usage.
+`resume`, `report`, `message`, `input answer` and `invalidate` stay commands.
+
+- No use is named. Every harness in this repository that launches or resumes
+  a run does so with `python -m orchestrator` in a subprocess; none imports
+  `orchestrator.py`.
+- The commands' refusals print the next command to run. A Python wrapper would
+  have to carry that advice in a second form.
+- Each wrapper is another surface that can fall behind, which is the failure
+  this update exists to prevent.
+
+One use would justify `resume`: a Python program that drives a workflow with
+`ask` from launch through answer to completion without a subprocess. Nobody
+has it. If it appears, the pattern is `run()`'s: read the command's parser,
+set the fields and call the command's function.
+
+One correction, which is not an addition, and is built: `build`, `check` and
+`run` apply `MANIFEST_DEFAULTS` from `orchestrator/cli/defaults.py`, so that
+the functions and the commands find the same files. It changes behaviour for a
+caller who has such a file beside the source and passes no keyword: the file
+becomes a captured build input, and the build key, the program digest and the
+snapshot can move, so a frozen pin made before the file was there refuses
+(`python_frozen_changed`) until a normal build. No pair of source and
+manifests changes its digest; what changes is which manifests a call
+supplies. The versioning change list records it.
+
+**What this makes harder.** A Python-only user must learn the command line for
+everything after launch, and a notebook cannot resume a run without a
+subprocess.
+
+### Packaging And Import Name
+
+Only what the repository shows.
+
+- **Version floor.** `requires-python = ">=3.11"`. The frontend's tests pass on
+  3.11.13 and 3.13.9. Nothing blocks.
+- **Packaging.** `include = ["orchestrator*"]` packages `orchestrator.py`, which
+  has no data files. `tests/test_packaging_contract.py` builds a wheel and runs
+  the installed copy for the standard library and the language server, never
+  for the Python frontend. The frontend starts its worker with `sys.executable
+  -m orchestrator.py._worker` and puts the package's parent directory first on
+  `PYTHONPATH`, which for an installed copy is `site-packages`. Nothing shows
+  that this fails and nothing shows that it works. Proposed: one case in that
+  test that runs `py check` on the example from the installed wheel in an
+  empty directory.
+- **Installation.** The README's route is a clone and `pip install -e
+  ".[dev]"`. The repository records no published distribution, and whether
+  the name `orchestrator` is free on a package index was not checked.
+- **Import name.** `orchestrator.py` works, and the guide, the examples and
+  three tracked sources use it. It reads as a file name, and a script called
+  `orchestrator.py` in the working directory would shadow the whole package,
+  which is as true of the distribution's name as of the subpackage's. Neither
+  blocks an outside user. A rename changes the import line of every existing
+  source; an alias is a second name to keep. Recommendation: no change.
+- **Editor support.** There is no `py.typed`, and the public functions carry
+  few annotations. An editor completes names and parameters and shows no
+  parameter types. This does not block; it matters for the audience above.
+  Built: `build` and `check` take explicit keyword parameters, as `run` does,
+  where they took `**kwargs`.
+
+**What this makes harder.** Leaving the name alone keeps the "is that a file?"
+question in every first reading of the guide.
+
+### What Must Not Change
+
+1. Python stays a source generator. Nothing above adds a Python process to a
+   run: the parallel map and the provider options are text in the generated
+   `.orc`, and resume never imports Python.
+2. Generated `.orc` and the checked program keep runtime identity. The source
+   map stays display evidence.
+3. No Python source that builds today changes its generated text. Each
+   addition admits source that was refused before, which by
+   [versioning rule 2](../../specs/versioning.md#targets-and-identity) is an
+   entry in the change list and no new target. Two changes fall outside that
+   and are named: the manifest default for API callers, above, and the pending
+   change of the emitted loop form to the binder form
+   ([surface coherence, I2b](workflow_lisp_surface_coherence.md)), which is
+   not part of this update and moves the digest of every Python source with a
+   loop.
+4. The frontend checks nothing the compiler owns. Its refusals are limited to
+   what only Python can see (the shape of a callback, a literal bound, a
+   build-time type) and what protects the text it writes.
+5. No new module in `orchestrator/py`, and no dependency.
+
+### Footprint And Passages To Change When Built
+
+| Part | Production code | Tests |
+| --- | --- | --- |
+| Coverage | The `provider-result` keyword set as a module constant in `workflow_lisp/expressions.py` | One new module, `tests/test_workflow_python_language_coverage.py`; one assertion in the hover-text test |
+| Provider options, fill binding, manifest default | `declarations.py`, `emit.py`, `trace.py`, `build.py`; about 60 lines | Cases in the declarations, build and CLI modules; one generated-mirror digest case |
+| Parallel map, list helpers, Boolean operators | `trace.py`, `emit.py`, `__init__.py`; about 80 lines | Cases in the control module; one public-command case with a kill and a resume |
+| Reference pair | None | Two example pairs under `workflows/examples/`; one test parametrized over the two sources; one packaging case |
+
+**The complexity limit.** The repository's limit is 12 per function. The
+functions these changes extend are already past it, by a count of branch
+points made for this draft: `ModuleGenerator._expression` 46,
+`binding_expectations` 50 with its inner `collect` 39, `Trace.validate_value`
+15 and `_build` 60. Each addition is therefore its own function, as
+`emit_provider` and `emit_boolean_thunks` are, with one line of dispatch in the
+existing chain. This update does not restructure those functions. Splitting
+them is separate work that would change no generated text.
+
+Passages a later implementation must change, none of which this draft edits:
+
+- the [Python guide](../python_workflow_drafting_guide.md): its example, its
+  paragraph on branches and loops, and its last paragraph ("Agent sessions,
+  parallel mapping ... are outside this serial frontend");
+- the [capability matrix](../capability_status_matrix.md) row "Typed Python
+  authoring" ("Implemented serial subset"; "Agent, parallel-map ... are
+  excluded");
+- the [CLI contract](../../specs/cli.md#python-authoring-frontend), for the
+  Python functions' manifest default;
+- [versioning](../../specs/versioning.md#target-240-typed-host-input-and-bounded-python-authoring):
+  a change-list entry for each tranche, and the sentence "emits ordinary
+  source at targets 2.35–2.40 (default 2.39)", which is stale today: 2.40 is
+  the default and the only admitted target;
+- the README's "typed Python serial frontend" and "Generate a serial workflow
+  from typed Python", the documentation hub's "serial Python generation" and
+  "serial frontend limits", and the design index's "Serial subset
+  implemented";
+- the Lisp guide's parallel-map recipe, whose list of what is unavailable
+  names Python `parallel_map`;
+- the example registry in `workflows/README.md`, for the reference pair;
+- this document: the sentences marked "Proposed", and the status line.
+
+### Sketch: The Referee Panel
+
+In the proposed API. It parses as Python and does not run today: the frontend
+has no `parallel_map`. The prompts are shortened.
+
+```python
+"""The referee panel in one file: four referees in parallel, each in its own directory, then one synthesis.
+
+    mkdir -p reviews/r{1,2,3,4} && python panel.py /absolute/path/manuscript.pdf
+"""
+import sys
+
+from orchestrator.py import Provider, RelPath, Text, Value, parallel_map, prompt, record, run, when, workflow
+
+
+class Report(RelPath, under="reviews", must_exist=True):
+    pass
+
+
+@record
+class Referee:
+    dir: str
+    cli: str
+    model: str
+    effort: str
+
+
+@prompt(returns=Report)
+def referee(manuscript: Text, dir: Text) -> str:
+    return ("Referee the manuscript at {manuscript} as an expert referee and then as its handling editor. "
+            "Write the report to review.md in your current directory; your result is the path {dir}/review.md.")
+
+
+@prompt(returns=Report)
+def synthesize(manuscript: Text, reports: Value[list[Report]]) -> str:
+    return ("Four referees reviewed the manuscript at {manuscript}; their reports are at {reports}. "
+            "Write one synthesis for the authors to reviews/synthesis.md. Your result is that path.")
+
+
+claude, codex, agy = Provider("claude"), Provider("codex"), Provider("agy")
+PANEL = [
+    Referee(dir="reviews/r1", cli="claude", model="claude-fable-5-2", effort="high"),
+    Referee(dir="reviews/r2", cli="codex", model="gpt-6.2-astra", effort="high"),
+    Referee(dir="reviews/r3", cli="agy", model="gemini-4-neon", effort="high"),
+    Referee(dir="reviews/r4", cli="agy", model="gemini-4-carbon", effort="high"),
+]
+
+
+@workflow
+def panel(manuscript: str) -> Report:
+    def review(r):
+        task = referee(manuscript=manuscript, dir=r.dir)
+        return when(r.cli == "claude",
+                    then=lambda: claude(task, model=r.model, effort=r.effort),
+                    else_=lambda: when(r.cli == "codex",
+                                       then=lambda: codex(task, model=r.model, effort=r.effort),
+                                       else_=lambda: agy(task, model=r.model, effort=r.effort)))
+
+    reports = parallel_map(PANEL, review, max=8, parallel=4, workspace=lambda r: r.dir)
+    return claude(synthesize(manuscript=manuscript, reports=reports), model="claude-fable-5-2", effort="high")
+
+
+if __name__ == "__main__":
+    run(__file__, inputs={"manuscript": sys.argv[1]})
+```

@@ -47,18 +47,18 @@ Each claim is stated so that it can fail.
 
 | Id | Hypothesis | Refuted by | Built in | Measured in |
 | --- | --- | --- | --- | --- |
-| H-G1 crash behaviour | For every kill point and effect kind, a resumed run returns the same value, re-dispatches no committed effect and recovers a completed uncommitted agent turn without re-dispatch | Any duplicated committed effect or lost completed turn. It is parity, not an advantage, if LangGraph checkpoints pass the same matrix | done | Phase 2 kill tests; the LangGraph comparison is not selected |
+| H-G1 crash behaviour | For every kill point and effect kind, a resumed run returns the same value, re-dispatches no committed effect and recovers a completed uncommitted agent turn without re-dispatch | Any duplicated committed effect or lost completed turn | done | Phase 2 kill tests; the LangGraph comparison is not selected |
 | H-G2 errors before spend | The checker rejects, before the first provider call, defect classes that a typed Python equivalent reports only at run time | A typed Python control with a standard type checker catching the same set | done | Consumer friction log; the seeded-defect comparison is not selected |
 | H-G3 iteration cost | After an edit, a run reuses a large share of committed provider cost soundly | Reuse that is small on real edit histories, or unsound | Phase 3 | Phase 3 |
 | H-Q quality | On single-context coding tasks, a workflow beats a direct-call baseline given equal compute | Not tested at the selected size: Phase 5 selects seeds and reports which differences it cannot resolve | exists | not selected |
 | H-E1 representation | At equal proposer budget, typed edits with compiler admission waste fewer evaluations than free-form Python edits | Rates within a predeclared tolerance | Phase 6 | Phase 6 |
 | H-E2 cheap evaluation | A child program sharing a committed prefix with its parent is evaluated at a fraction of full cost and detects the same difference in fewer runs | Cost or variance no better than independent runs | Phase 6 | Phase 6 |
 
-Priors the project already holds: the one direct comparison with LangGraph
-(the untracked adversarial DAQ study) found parity on H-G1-like claims; in the
-three-arm search readout the compiler rejected 0 of 18 proposals in every
-interface, which counts against H-E1; the Phase 1 report itself says its flat
-result is not evidence that the search space is flat.
+Earlier results that bear on these hypotheses: the one direct comparison with
+LangGraph (the untracked adversarial DAQ study) found parity on H-G1-like
+claims; in the three-arm search readout the compiler rejected 0 of 18
+proposals in every interface; the Phase 1 report says its flat result is not
+evidence that the search space is flat.
 
 **Mechanism hypothesis for H-Q:** structure helps only where it adds an
 independent sample, a different model, or an executed signal that can fail.
@@ -68,18 +68,18 @@ independent sample, a different model, or an executed signal that can fail.
 From the reviewers' memory of the literature; verify before citing.
 
 - Durable execution is an established field (Temporal, Durable Functions,
-  DBOS, Restate, LangGraph checkpointers). "Has resume and an audit trail" is
-  a feature list those systems share.
+  DBOS, Restate, LangGraph checkpointers).
 - Reuse after pipeline edits is solved for hermetic tasks (Nextflow and
   Snakemake resume, Bazel, Nix). It is open for agent turns that edit a shared
   workspace. H-G3 is the question this project can add to.
 - Test-based selection among samples helps (AlphaCode, CodeT); repair is close
   to resampling at equal budget (Olausson et al.); baselines must be
-  cost-controlled (Kapoor et al.). A result on H-Q would be a replication; Phase 5
-  does not attempt one.
+  cost-controlled (Kapoor et al.). Phase 5 selects seeds and does not test
+  H-Q.
 - Search over agent workflows beats hand-written baselines when fitness is
-  cheap (ADAS, AFlow, AlphaEvolve). This project cannot afford those regimes,
-  so Phase 6 tests only what its representation and memo could add.
+  cheap (ADAS, AFlow, AlphaEvolve). Phase 6 runs at a smaller evaluation
+  budget than those studies and tests what this system's representation and
+  memo could add to a search.
 
 ## Findings this roadmap answers
 
@@ -283,6 +283,104 @@ full designs.
   hand-written Lisp (the standard library and the language tests) is stated in
   the drafting guide.
 - **Effort:** 3–5 weeks if all items are pulled.
+
+#### Extension of Phase 4 (tranches A and B selected, C to E proposed)
+
+**Status: drafted on 2026-12-02 at the owner's request ("draft an
+overhaul / update design / roadmap extension for the python api"). Tranches A
+and B were selected on 2026-12-02 by the coordinator under the owner's
+instruction ("once the designs are complete kick off planning and
+execution"); they are built (2026-12-02) under the
+[provider options plan](2026-12-02-python-frontend-provider-options-plan.md).
+Tranches C, D and E, the replacement rule and the replacement exit test stay
+proposed and are not selected:** they wait for the owner's answer to the first
+decision in the table at the end of this subsection. The subsection authorizes
+no spend and changes no other phase; apart from tranches A and B, the bullets
+above are the selected Phase 4. The design behind it is the
+[proposed update](../design/python_workflow_frontend.md#proposed-update-provider-options-parallel-map-and-staying-current)
+of the Python frontend design. Tranche B's exit test is read as that plan
+states it: the call that is both forked and delivered in two turns is built and
+compared by digest, and the run uses one two-turn call and one forked call,
+because a Claude or Codex fork with two-turn delivery is refused before launch
+(`provider_session_fork_unsupported`).
+
+- **Why the phase never started.** Phase 4 takes "only what the friction log
+  names", and the log was to come from a consumer written in Python. The
+  workflows the owner runs (the paper repository's referee panel and its
+  converge, discuss and improve loops; eleven files) are hand-written `.orc`
+  in the one-file style, so no Python friction was ever logged. Meanwhile the
+  language gained two-turn delivery and calls from an existing session, and
+  the parallel map was qualified and run against real providers; the Python
+  frontend has none of the three. An outside reviewer found that the flagship
+  demo, the four-referee parallel panel, cannot be written in Python.
+- **What "pulled by the consumer" becomes (proposed).** *Pulled by the
+  reference workflows.* A small set of reference workflows is tracked in both
+  languages. A Python addition enters when a reference workflow uses a form in
+  its `.orc` that the Python coverage test lists as not exposed. Nothing
+  enters because the language has it. The rule keeps the original intent (no
+  Python feature without a user) and replaces a consumer that was never
+  written in Python with one that is kept in the repository. The other two
+  choices are to keep the rule as it is, which leaves the frontend as the
+  serial subset with tranche A as its only upkeep, and full parity with the
+  language, which builds `Agent`, procedure references, run references and
+  macros for nobody.
+- **Tranches, smallest first.** Any one can be the last one built, and each
+  assumes those before it. Efforts are estimates from the size of the sibling
+  code, not measurements.
+
+| Tranche | Work | Exit test | Makes harder | Effort | Provider spend |
+| --- | --- | --- | --- | --- | --- |
+| A. Coverage test (selected 2026-12-02) | One test module with two tables: every public form of the language, and every keyword of a form Python covers, is either written by a named Python construct or listed with the reason it is not. The `provider-result` keyword set becomes a module constant that the test and the hover-text test read. The stale sentence on the default target in `specs/versioning.md` is corrected | The test passes on `main`, and fails when a keyword is added to the `provider-result` parser without a line in the table (shown once with a temporary edit) | Every new form or keyword in the language needs a line in a Python test in the same change | 0.5 to 1 day | None |
+| B. Provider options and the one-file gaps (selected 2026-12-02) | `delivery`, `fork_session`, `continue_session` and `materialization_attempts` on `Provider` and on its call; a list or computed fill value is bound before the call; `build`, `check` and `run` find the manifests beside the source as the commands do; explicit keyword parameters on `build` and `check` | A Python source with a two-turn call forked from a session, a list fill and no manifest keyword builds; its program digest equals that of a hand-written mirror with the generator's names; run through `py run` against a stand-in, the two launches of the call name one session | A second list of provider options to keep in step, held by tranche A. An API caller with a manifest beside the source gets a different build key (a versioning change-list entry) | 2 days | None |
+| C. Parallel map (proposed) | `parallel_map(items, body, max=, parallel=, workspace=)`; `first`, `rest` and `or_else` to read its result; `&`, `\|` and `~` on traced Booleans | A Python workflow with a parallel map of two commands in two directories runs through `py run`, is killed mid-map, is resumed with `orchestrator resume`, and dispatches no committed item again; each trace-time refusal has a test; an independent review of the emitter change | A body traced once cannot be specialised per item; a later serial map needs a second function | 3 to 4 days | None |
+| D. Reference pair and guide (proposed) | The referee panel and one revise-until-accepted loop with parallel reviewers, each tracked as `.orc` and Python under `workflows/examples/` with generic prompts and registry rows; one test parametrized over the two sources; the Python guide rewritten for one file; the capability matrix row, the CLI contract, the README lines and the versioning change list; `py check` from an installed wheel in the packaging test | For each pair, both sources run through the public commands against stand-ins and give the same result and the same provider launches in every scripted scenario; the guide's example runs from an installed wheel in an empty directory | Each reference workflow is a pair to keep in step; two guides and two example sets describe one runtime | 3 to 4 days | None |
+| E. Authoring check in Python (optional; proposed) | Phase 1's authoring-check protocol with the Python guide as the only document and a provider-free task that needs a parallel map; a kit variant with its own task and check | Sessions passed out of sessions run, time and failed invocations, as measure-free figures; no quality claim and no comparison of rates | A second kit to keep; with six sessions it shows only whether the guide is enough for a task near its example | 2 days to build | Proposed cap, not approved: six `claude-haiku-5-5` sessions, USD 2 a session and USD 12 in all, no retry and no judge, the terms of Phase 1's check; subscription login only, and its plan would state how it pauses at a usage limit and how a session cut off by one is counted |
+
+- **Headline exit test (proposed, replacing the one above):** the two
+  reference workflows run from their Python sources through `py run` against
+  stand-in providers and match their `.orc` twins, with one parallel map
+  killed and resumed. It keeps the selected test's content and drops "the
+  consumer" and best-of-N.
+- **Makes harder (proposed, replacing the line above):** the selected line
+  expected `.orc` to become the generated form. It did not, and under this
+  proposal it does not: `.orc` stays what the owner writes and the reference
+  for behaviour, and Python is a second authoring surface held to it by a
+  test. That is two guides and two sets of examples for one runtime.
+- **Not proposed, with the reason** (the design gives each in full):
+  - `Agent` in Python: none of the owner's eleven paper workflows uses an
+    agent, and the session surface is still changing. It opens when a reference workflow needs one
+    conversation across steps.
+  - Procedure references: Python composes with ordinary functions while it
+    traces. What is missing is passing a Python procedure to an `.orc` library
+    procedure that takes a `ProcRef`; it opens when a Python workflow needs
+    such a procedure.
+  - Rewriting Python `if`, `for` and `match` from a function's source: three
+    to five weeks and a standing cost, for the only style that reads as
+    Python. Callbacks stay.
+  - `resume`, `report` and `message` as Python functions: no named use; the
+    commands stay the one surface after launch.
+  - `invalidate` accepting a readable name stays in the list above. It is not
+    a Python item and this proposal does not touch it.
+- **Order with other work.** The pending change of the Python emitter's loop
+  form (Lane D stage 5, I2b) moves the digest of every Python source with a
+  loop. If it is to happen, it goes before tranche D records its fixtures.
+  Tranches A to C do not depend on it.
+- **Effort:** tranches A to D are about 9 to 11 working days, about two
+  engineer-weeks, inside the 3 to 5 weeks this phase is sized at. The weight
+  table is not changed.
+- **Open owner decisions for this proposal**, each with the drafter's
+  recommendation. One is answered, as its row states. Tranches C, D and E wait
+  for the owner's answer to the first; no other row is recorded as answered.
+
+| Decision | Recommendation |
+| --- | --- |
+| Who the Python frontend is for | The reader who will not write Lisp and is deciding whether to adopt, to whom the README offers Python as an authoring route. If the owner does not hold that purpose, select tranche A alone: it keeps the stated limits true and costs a day |
+| What replaces "pulled by the consumer" | Pulled by the reference workflows, as stated above |
+| What "the same program" means in the acceptance test | The same behaviour against stand-ins: result, entry signature and provider launches. Not an equal `program_digest`, which covers module and binder names and would test imitation of the `.orc` |
+| Whether generic copies of the paper's referee panel and one improve loop may be tracked here as the reference pair | Yes, with generic prompts and no path or text from the paper repository. It also gives this repository a tracked copy of its flagship demo, which it lacks |
+| Control flow | Keep callbacks; add `&`, `\|` and `~`; do not rewrite from source |
+| Whether the Python functions take the manifests beside the source, a behaviour change for existing callers | Yes, with a versioning change-list entry. Answered 2026-12-02 by the coordinator under the owner's instruction: accepted, with the entry in the same change (tranche B) |
+| The authoring check and its cap | Not now. Six sessions on a task near the guide's example would show little; the first outside reader's attempt is cheaper evidence. Ask again if tranche D is built and the guide is about to be shown to such a reader |
 
 ### Lane D: Delete and unify (background, time-boxed)
 
@@ -618,11 +716,11 @@ section only summarizes them.
   puts a cheap arm-separation probe on hidden tests before its calibration:
   a probe that does not pass ends the line with a measure-free report.
 - **Spend:** the first study's tranches are spent (206 calls, USD 14.31
-  priced). The second study has none approved: its probe (at most 16
+  priced). The second study has none approved yet: its probe (at most 16
   `claude-haiku-5-5` and 16 `claude-sonnet-5-5` calls, USD 6) and, after a
   passing probe reported to the owner, its smoke and calibration (USD 40)
-  each need a spend row in its ledger and its paragraph in `AGENTS.md`
-  "Experiment rules" first. The seed evaluation needs a new owner approval
+  each need a spend row in its ledger first; their rule paragraph is in
+  `AGENTS.md`, "Experiment rules". The seed evaluation needs a new owner approval
   after the calibration result is reported.
 - **Output:** the seed programs, the frozen task list and per-run results, in
   a place a later search can load.
@@ -659,18 +757,18 @@ staging.
   around one seed". First space: one model (Haiku), effort per role. Prompt
   wording, the setup step's included, is a later dimension.
 
-| Step | What | Gate | State (2026-11-15) |
+| Step | What | Gate | State |
 | --- | --- | --- | --- |
 | 1 | Survey of public benchmarks; choose the candidate tasks | None (no spend) | Done; findings to be carried into the plan |
 | 2 | Build, run and grade the tasks on this machine without Docker (rootless Podman, the published harness unchanged); the oracle check | None (no spend) | First pass done on the pinned images (2026-11-14): 15 of the 16 pass both halves; `vba-userform-port` passes only in a labelled variant with a recorded verifier image. All 32 pinned images are measured and the 16 agent images pass the withholding check. The second pass (five and five under the final policy, the only qualifying pass) ran on 2026-11-15, before the live probe, on which it does not depend: all 16 labels pass, `vba-userform-port` only as its labelled variant, so the ladder runs the 15 tasks that qualify unchanged (plan D1) ([report](../reports/2026-11-13-long-horizon-benchmark-survey-and-feasibility.md)) |
 | 3 | Seed design, with scripted runs and kill-and-resume | None (no spend) | Done; the four seeds are on `main` with their stand-in driver and tests |
-| 4 | The [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) with its ledger: task list, network policy, what is withheld from the agent, metering, stop rules, readout | Independent review | Accepted 2026-11-13 after review and two revisions; the third revision (decision 18: a subscription token, usage limits, a live probe and a measured pilot; the Task 2 probes) was accepted the same day. Of its about 133 hours of work, about 95 are on `main`; left: the live probe, the freeze, the smoke and pilot, the run and the readout. The attempts' 35 to 45 quiet machine hours are spread over as many weekly allowance windows as the pilot implies, and the owner gives a meter reading before each |
-| 5 | Guarded launcher: only the approved model and efforts, a reservation before every attempt, the dollar ceiling, reference solutions and verifier tests never in the agent's container | Independent review; a zero-spend rehearsal with stand-ins | Done, on `main` (2026-11-15, `ad016fc1`), with the frozen configuration, the passthrough and the readout: two independent reviews, a re-review with a scoped check, and two zero-spend container rehearsals with the real CLI. The live probe of the subscription route is not approved: it waits for two owner confirmations ([open owner decisions](#open-owner-decisions)) |
-| 6 | Effort ladder: direct Haiku at effort low, medium and high, five attempts per task, at most 240 attempts, ceiling USD 200 | Steps 2, 4 and 5; approved (decision 16) | Not started. The schedule holds 225 attempts (the 15 qualified tasks) under the cap of 240. Before it: the live probe, the freeze, the smoke and the pilot; the kit's [README](../../experiments/long_horizon_tasks/README.md) says how each is run, stopped and resumed |
+| 4 | The [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) with its ledger: task list, network policy, what is withheld from the agent, metering, stop rules, readout | Independent review | Accepted 2026-11-13 after review and two revisions; the third revision (decision 18: a subscription token, usage limits, a live probe and a measured pilot; the Task 2 probes) was accepted the same day. Of its about 133 hours of work, about 104 are on `main` ([progress](#progress-by-the-weight-table)); left: the freeze, the smoke and pilot, the run and the readout. The attempts' 35 to 45 quiet machine hours are spread over as many weekly allowance windows as the pilot implies, and the owner gives a meter reading before each |
+| 5 | Guarded launcher: only the approved model and efforts, a reservation before every attempt, the dollar ceiling, reference solutions and verifier tests never in the agent's container | Independent review; a zero-spend rehearsal with stand-ins | Done, on `main` (2026-11-15, `ad016fc1`), with the frozen configuration, the passthrough and the readout: two independent reviews, a re-review with a scoped check, and two zero-spend container rehearsals with the real CLI. The live probe of the subscription route ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2 in the [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md)'s ledger) |
+| 6 | Effort ladder: direct Haiku at effort low, medium and high, five attempts per task, at most 240 attempts, ceiling USD 200 | Steps 2, 4 and 5; approved (decision 16) | Not started. The schedule holds 225 attempts (the 15 qualified tasks) under the cap of 240. Before it: the freeze, the smoke and the pilot (the live probe is done, step 5); the kit's [README](../../experiments/long_horizon_tasks/README.md) says how each is run, stopped and resumed |
 | 7 | Freeze the task set from the ladder: tasks in the band, and the answer on whether success falls as effort rises | Reported to the owner | After step 6 |
 | 8 | Merge the seed to `main` and freeze it | Surface-coherence changes merged (the seed is written once, in the language as revised); the staged-authoring revisions are not required for the first search space | Done 2026-11-14 (`ef821464`): the four seeds are on `main`, frozen by `experiments/long_horizon_seed/seeds.json`. Open: whether `designed` (62 lines, over the 50-line figure) stays in the set (owner) |
 | 9 | Seed against a direct session at matched priced-token cost on the frozen tasks | **A new owner approval** (not covered by decision 16) | Not requested |
-| 10 | MLE-bench competitions as tasks of this harness ([feasibility report](../reports/2026-11-13-mle-bench-subset-feasibility.md)): each candidate wrapped so that the private answers and the credential stay outside the agent's container (the upstream harness puts its API key and the answers inside; under decision 18 the credential is the subscription token, held by the host-side passthrough), reusing the launcher, relay, allowlist, passthrough and allowance guard of step 5; the grader check (the answers file earns a gold medal, an untouched environment scores zero); a CPU-only competition first, then one on the GPU. The score is continuous, so every attempt also records the leaderboard percentile as a graded outcome | Step 5 done; its own plan and ledger, with the success definition (any medal, as proposed) and a total ceiling fixed before spend; independent review. Owner actions: a Kaggle API token and acceptance of each competition's rules; the NVIDIA Container Toolkit for rootless Podman | Staged 2026-11-13 (decision 17); not started. [Plan](2026-11-15-mle-bench-family-plan.md) written 2026-11-15 and revised the same day after an independent review (accept after fixes); accepted for its Tasks 1 to 9, nothing paid approved; it covers steps 10 to 12. About 16 hours for the first CPU-only competition, 6 to 10 more for the first on the GPU, 1 to 2 for each further one; the plan adds a wrapper around the launcher, its review and its rehearsal (about 153 hours for steps 10 to 12 in all, an estimate). The NVIDIA Container Toolkit is installed (2026-11-15); the Kaggle account, token and rule acceptance are still owed |
+| 10 | MLE-bench competitions as tasks of this harness ([feasibility report](../reports/2026-11-13-mle-bench-subset-feasibility.md)): each candidate wrapped so that the private answers and the credential stay outside the agent's container (the upstream harness puts its API key and the answers inside; under decision 18 the credential is the subscription token, held by the host-side passthrough), reusing the launcher, relay, allowlist, passthrough and allowance guard of step 5; the grader check (the answers file earns a gold medal, an untouched environment scores zero); a CPU-only competition first, then one on the GPU. The score is continuous, so every attempt also records the leaderboard percentile as a graded outcome | Step 5 done; its own plan and ledger, with the success definition (any medal, as proposed) and a total ceiling fixed before spend; independent review. Owner actions: a Kaggle API token and acceptance of each competition's rules; the NVIDIA Container Toolkit for rootless Podman | Staged 2026-11-13 (decision 17); the plan's Tasks 1 to 9 and 10a are on `main` ([routing](#routing-and-records)); Tasks 10 to 16 wait for the owner's actions. [Plan](2026-11-15-mle-bench-family-plan.md) written 2026-11-15 and revised the same day after an independent review (accept after fixes); accepted for its Tasks 1 to 9, nothing paid approved; it covers steps 10 to 12. About 16 hours for the first CPU-only competition, 6 to 10 more for the first on the GPU, 1 to 2 for each further one; the plan adds a wrapper around the launcher, its review and its rehearsal (about 153 hours for steps 10 to 12 in all, an estimate). The NVIDIA Container Toolkit is installed (2026-11-15); the Kaggle account, token and rule acceptance are still owed |
 | 11 | Screen the 13 ranked candidates: a direct Haiku session, 3 attempts each at one effort (39 attempts), the benchmark's 24-hour limit, about four attempts at once and one of them on the GPU | Step 10; decision 17 (Haiku up to USD 200 a day, a priced-token figure under decision 18; the report estimates USD 40 to 310 in all and 3 to 4 days if sessions stop by themselves, before any wait at the subscription's usage limits). Its plan states how the screen pauses at a usage limit and how an attempt cut off by one is counted (`AGENTS.md`, "Credential"), as the ladder's plan does | Not started. The [plan](2026-11-15-mle-bench-family-plan.md) makes the screen sequential (coordinator's ruling, 2026-11-15): three more attempts for a competition with no medal in the first three, so 39 to 78 attempts, one resource class at a time and one GPU attempt at a time, within the same USD 200 |
 | 12 | Place the competitions: one enters the family only at 10 to 30 percent success. Three attempts only exclude the clear ceilings and floors, so a competition that survives the screen gets the ladder's attempts (step 6's size per task) before it is frozen with step 7's set | Reported to the owner; a top-up beyond the plan's ceiling is a new request | After step 11. The report expects 2 to 5 of the 13 to fall in the band |
 
@@ -685,9 +783,9 @@ staging.
 - **Making fitness cheaper to measure (added 2026-11-13, owner direction).**
   A search over workflows is limited by fitness: one evaluation costs dollars
   and pass or fail at a 20 percent rate needs about 290 attempts per
-  candidate to tell 20 from 30 percent. These five items raise the chance
-  that a later search finds anything; each is attached to a step above and
-  none adds spend unless marked.
+  candidate to tell 20 from 30 percent. These five items make fitness
+  cheaper or more informative for a later search; each is attached to a step
+  above and none adds spend unless marked.
 
 | Lever | What is done | Where | Spend |
 | --- | --- | --- | --- |
@@ -706,7 +804,8 @@ was not taken. No spend is authorized.
 - **Test what this system could add:**
   - *H-E2 first.* It needs no generation spend, but it needs a run to be
     forked with its workspace, because a memo belongs to one run and one
-    workspace. That is a new design item nobody has assessed. Comparisons are
+    workspace. That is a new design item, the checkpoint controller of row
+    R1 below. Comparisons are
     reported over several independent parent prefixes, since a parent chosen
     for a lucky prefix passes the luck to its children.
   - *H-E1* against a free-form Python arm and an equal-budget unguided arm.
@@ -725,10 +824,9 @@ was not taken. No spend is authorized.
 - The campaign code from the closed search roadmap is kept outside the default
   test suite (`ORCHESTRATE_CAMPAIGN_TESTS=1` runs its tests) until this
   phase decides what it reuses.
-- **Search readiness (added 2026-11-13, owner direction; no spend).** What
-  this system could add to a search is not the rejection of invalid
-  candidates (in October the typed admission rejected nothing). It is:
-  evaluation that can be paused at a stage boundary and resumed, so weak
+- **Search readiness (added 2026-11-13, owner direction; no spend).** In the
+  October search the typed admission rejected no candidate. The items below
+  concern the other things this system brings to a search: evaluation that can be paused at a stage boundary and resumed, so weak
   candidates stop early and promising ones continue without paying twice;
   an identity that recognises the same program respelled; spend bounds the
   runtime enforces on a generated program; a uniform typed tree to mutate;
@@ -737,7 +835,7 @@ was not taken. No spend is authorized.
 
 | Readiness item | What is built or measured | Gate | Depends on |
 | --- | --- | --- | --- |
-| R1 Checkpoint controller and workspace snapshots ([design](../design/orc_search_checkpoint_controller.md), reviewed twice and accepted as a design on 2026-11-13; **not built**: Part 1, a `--stop-after` flag and a stop-and-copy procedure, about 27 hours, waits for two answers: where a staged seed's workspace lives when it drives a container task (Phase 5b step 9's design) and whether stage signals predict the final result (the first paid seed runs). Measured while designing: a fork saves a fixed number of calls, 42 percent of a two-milestone run and 17 percent of an eight-milestone one, and on the long-horizon tasks a host copy does not capture the agent's work, which lives in the task container) | A snapshot of the workspace after every committed step (a commit for a repository task, an image layer for a container task), recorded beside the memo; a controller that runs candidates to a named stage boundary, stops the weak ones and resumes the rest; a fork of a run at a step with its workspace. This is the design item H-E2 needs and nobody has assessed: design first | Stand-in runs: a stopped candidate resumes with no step dispatched twice; a fork at step k reproduces the parent's workspace at k byte for byte; cost of a child equals its changed suffix | Phase 3b (done); the stage-signal result of Phase 5b for where to stop |
+| R1 Checkpoint controller and workspace snapshots ([design](../design/orc_search_checkpoint_controller.md), reviewed twice and accepted as a design on 2026-11-13; **not built**: Part 1, a `--stop-after` flag and a stop-and-copy procedure, about 27 hours, waits for two answers: where a staged seed's workspace lives when it drives a container task (Phase 5b step 9's design) and whether stage signals predict the final result (the first paid seed runs). Measured while designing: a fork saves a fixed number of calls, 42 percent of a two-milestone run and 17 percent of an eight-milestone one, and on the long-horizon tasks a host copy does not capture the agent's work, which lives in the task container) | A snapshot of the workspace after every committed step (a commit for a repository task, an image layer for a container task), recorded beside the memo; a controller that runs candidates to a named stage boundary, stops the weak ones and resumes the rest; a fork of a run at a step with its workspace. This is the design item H-E2 needs | Stand-in runs: a stopped candidate resumes with no step dispatched twice; a fork at step k reproduces the parent's workspace at k byte for byte; cost of a child equals its changed suffix | Phase 3b (done); the stage-signal result of Phase 5b for where to stop |
 | R2 Canonical digest, then a replay of October | Local and generated names leave the program digest, so two spellings of one program share it; then the digests of the October search's recorded candidates are recomputed and the share that collapse is reported | Zero spend. The replay decides whether de-duplication is worth wiring into admission | The one-target cut (a digest change moves identity); the cut is merged (2026-11-15) and did not include the digest change, which is now its own identity-moving change (versioning rule 3) |
 | R3 Mutants never crash the compiler ([plan](2026-11-13-phase-6-mutant-generator-plan.md), accepted 2026-11-13, 22 hours) | A generator of mechanical mutants of the seeds over the declared dimensions (a few hundred); every mutant compiles or is refused with a code, none ends in `compiler_defect`, and the count of distinct digests is reported. The open defect list of Lane D stage 5 is the backlog it draws on, ordered by what the mutants actually hit | Zero spend; runs in the default suite at a small sample | Stage 5 merges; the mutation operators are the same ones a search uses |
 
@@ -834,8 +932,8 @@ the owner can amend any of them.
 | 18 | Which credential experiments use | 2026-11-13: told that the coordinator recommended an API key in a capped workspace for the effort ladder and the MLE-bench screen, the owner answered "no. subscription only. No api key for this or anythning else". Every provider call authenticates through the owner's Claude subscription; no API key is created or used ([`AGENTS.md`](../../AGENTS.md), experiment rules). Consequences taken into the [long-horizon plan](2026-11-13-long-horizon-task-family-and-seed-plan.md): the host-side passthrough holds a subscription token, not a key; there is no vendor-side spend limit, so the approved dollar ceilings are priced-token caps that the passthrough and the launcher enforce; runs share the subscription's usage limits with the owner's own sessions and must pause at a limit. Not yet shown: that the vendor accepts a subscription token through the passthrough (one live probe, usage only) |
 | 19 | Priority of the staged-workflow authoring work | 2026-11-15: asked which of the [parked work](#parked-work) is worth most, the coordinator named the [staged-workflow authoring plan](2026-11-13-staged-workflow-authoring-revisions-plan.md)'s four code tasks (P1, a prompt as an argument; P2, `Prompt[T]` and `Provider` as compile-time parameters; P3, a called reference over a generic procedure; P5, `std/ask` and the role idiom), because they are the only parked work that changes what an author can write and they need no provider spend and no experiment result. The owner answered "promote those to high priority in the roadmap" and then made the scope plain: "i meant, promote the the staged-workflow authoring work". The whole of what that plan has left (P1, P2, P3, P5, the documents task P6 and the closeout F; 48 hours) leaves the parked list and runs at high priority, in the plan's order. The two experiments keep first call on the machine during a paid run and on the owner's decisions; nothing else that was parked is promoted |
 | 20 | Run visibility for the operator | 2026-11-29: after a real four-referee run showed that a running call is opaque, the coordinator proposed defect fixes and four small tranches (live output, readable rows, metering by default, a stall signal); the plan as written has nine defects and seven tranches; the owner answered "yes; write up the design and plan". A line outside the phases, selected by the owner; it displaces no phase. [Design](../design/run_operator_visibility.md), [plan](2026-11-29-run-operator-visibility-plan.md). Its one provider spend, a single live Codex call, is gated in the plan. Progress: [Routing and records](#routing-and-records) |
-| 21 | A Chat tab on the run page | 2026-11-29: the owner asked "could we have a 'chat' tab where if the provider / agent is active we drop into chat/tui and are able to message the agent?", then "draft design / plan for levels 1-3; then dispatch". A line outside the phases; it displaces no phase. Level 1 (the tab, one reason and the commands to copy) is built and on `main`; level 2's command-line half is built and on `main` (`run --chat` and `orchestrator message`, for Claude's `claude_unrestricted_workspace` and for `agy`, plain and in the task turn of a two-turn call), and its form on the tab is not; level 3 was decided by the owner on 2026-11-30 ("could we have a link that takes you to an inbrowser tmux session", then, after a prototype, "terminal prototype go"): a link on the tab to a terminal in the browser (`ttyd` and tmux, under `dashboard --terminal`) for an ended call's continued conversation; it is built and on `main` (tranche T6); a live call still has no terminal in the browser (a phased pane keeps level 1's attach command, and no headless call has a TUI). [Design](../design/dashboard_chat.md), [plan](2026-11-29-dashboard-chat-plan.md). Spend so far: one scripted check of two `claude-haiku-5-5` calls (USD 0.00855 priced), approved by the coordinator under decision 12; every other live check is gated in the plan and unapproved |
-| 22 | Interactive mode for the paper workflows | 2026-11-30: the owner asked "what happened to using interactive mode+two turns(one just for output) with these workflows?", then "build the prerequisites for migrating these workflows to using interactive mode" (the `discuss`, `referee` and `converge` workflows of the paper repository). A line outside the phases; it displaces no phase. Designed and planned the same day, documents only; reviewed twice (ready after changes) and revised by the coordinator's rulings: under `run --chat` a `:delivery :two-turn` call runs its task turn in the CLI's own TUI in a private tmux server a person can attach to, and the contract is two-turn's headless resume of the same session; Claude Code first, then Codex, `agy` headless; the last tranche lists the edits to the three workflows. Nothing built; L0 and a registry probe have run, and the L1 checks are approved and wait for the code; the design lists the owner's decisions with recommendations. [Design](../design/provider_interactive_calls.md), [plan](2026-11-30-interactive-provider-calls-plan.md) |
+| 21 | A Chat tab on the run page | 2026-11-29: the owner asked "could we have a 'chat' tab where if the provider / agent is active we drop into chat/tui and are able to message the agent?", then "draft design / plan for levels 1-3; then dispatch". A line outside the phases; it displaces no phase. Level 1 (the tab, one reason and the commands to copy) is built and on `main`; level 2's command-line half is built and on `main` (`run --chat` and `orchestrator message`, for Claude's `claude_unrestricted_workspace` and for `agy`, plain and in the task turn of a two-turn call), and its form on the tab is not; level 3 was decided by the owner on 2026-11-30 ("could we have a link that takes you to an inbrowser tmux session", then, after a prototype, "terminal prototype go"): a link on the tab to a terminal in the browser (`ttyd` and tmux, under `dashboard --terminal`) for an ended call's continued conversation; it is built and on `main` (tranche T6). Since 2026-12-02 the same link also opens the pane of a live interactive task turn, to type into it ([interactive plan](2026-11-30-interactive-provider-calls-plan.md), tranche T2; the owner's check in a browser is not recorded); a headless live call has no TUI, and a phased pane keeps level 1's attach command. [Design](../design/dashboard_chat.md), [plan](2026-11-29-dashboard-chat-plan.md). Spend so far: one scripted check of two `claude-haiku-5-5` calls (USD 0.00855 priced), approved by the coordinator under decision 12; every other live check is gated in the plan and unapproved |
+| 22 | Interactive mode for the paper workflows | 2026-11-30: the owner asked "what happened to using interactive mode+two turns(one just for output) with these workflows?", then "build the prerequisites for migrating these workflows to using interactive mode" (the `discuss`, `referee` and `converge` workflows of the paper repository). A line outside the phases; it displaces no phase. Designed and planned the same day, documents only; reviewed twice (ready after changes) and revised by the coordinator's rulings: under `run --chat` a `:delivery :two-turn` call runs its task turn in the CLI's own TUI in a private tmux server a person can attach to, and the contract is two-turn's headless resume of the same session; Claude Code first, then Codex, `agy` headless; the last tranche lists the edits to the three workflows. Built and on `main` for Claude (tranche T1; its live check L1-Claude passed on 2026-11-30), with the browser link to a live pane (T2, 2026-12-02). The Codex client is designed and selected for building (T3, 2026-12-02, its T3.0 first), and none of it is on `main`; its live check L1-Codex ran stage 1 on 2026-12-02, and stage 2 is not approved; the `agy` client is not built (T5); the edits to the three workflows (T6) are not made. The design lists the owner's decisions with recommendations. [Design](../design/provider_interactive_calls.md), [plan](2026-11-30-interactive-provider-calls-plan.md) |
 | 23 | Which model a subagent runs on | 2026-11-30: the owner said "use more opus subagents from now on", then, shown that the session had launched 64 Opus and 12 Fable subagents (every Fable one for design or planning), "increase the ratio of opus to fable subagents that you use". The coordinator's reading, stated to the owner and not contradicted: a Claude coordinator runs every subagent on Opus, design (effort xhigh) and planning (high) included; Fable only when the owner asks for it by name; more of the coordinator's hands-on work goes to Opus subagents. 2026-12-02: the owner said "flable for design and planning" and, asked whether that was standing, "standing rule and change agents.md": design (effort xhigh) and planning (high) subagents run on Fable again; implementation and review stay on Opus. The rule is in [`AGENTS.md`](../../AGENTS.md), Subagent policy; experiment models are a separate rule |
 
 ## Process rules
@@ -867,7 +965,7 @@ feasibility): 14 blocker, 34 major and 32 minor findings. Revision 2 changes:
 - token metering scheduled; deletion re-sized and moved to a background lane
   in stages;
 - the benchmark re-designed with replicates, a visible and hidden test split,
-  compute-matched baselines, three decision regions and honest call counts;
+  compute-matched baselines, three decision regions and stated call counts;
 - the free table-search step cut; program evolution offered as explicit
   options with prices.
 
@@ -903,10 +1001,14 @@ After them come the [parked work](#parked-work), the
 - Phase 3, in execution: [edit and continue feasibility spike](../design/workflow_lisp_edit_and_continue_spike.md);
   3a and 3b are feasible; 3a is implemented by its [plan](2026-11-11-roadmap-phase-3a-script-fix-retry-plan.md); 3b has its [design](../design/workflow_lisp_edit_and_continue.md) and its [plan](2026-11-12-roadmap-phase-3b-edited-program-resume-plan.md), accepted; tasks T1 to T8 are done (2026-11-13): `resume` under an edited program prints a read-only plan with a token, and `resume --accept-changes=plan-<token>` continues the run under the edit; the lane has stopped (decision 13), with the H-G3 measurement not done and two items parked.
   Both plans are unchanged since 2026-11-13.
-- Phase 4, not started: it takes only what the consumer's friction log names.
+- Phase 4, not started: it takes only what the consumer's friction log names. An
+  [extension](#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed), drafted 2026-12-02,
+  offers five tranches and a replacement for that rule. Tranches A and B were selected on 2026-12-02 and
+  are built under their [plan](2026-12-02-python-frontend-provider-options-plan.md) (Tasks 1 to 6, on the
+  branch `python-api/design`); tranches C to E and the replacement rule are not selected.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
-- Phase 5, the first study stopped after its calibration and a second study is being built at zero spend: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), kit [README](../../experiments/seed_set/README.md). The third smoke passed on 2026-11-23 (the first stopped on an isolation incident, the second failed its check on scanner false positives), and the ladder probe, the plan's one redraw, chose the 20 calibration tasks (9 of T0, 11 of T2). The calibration restarted on 2026-11-26 under a 2,400 s call limit (ruling R19; the 20 runs made under 1,200 s are superseded) and ran 100 candidate runs and 60 judge calls. Its readout is a stop (ledger row of 2026-11-26, `2c6c2aa3`): no judge passed its gate (both fail V2 and V4, the Haiku judge V3 as well), and the stronger arm's advantage was not observed (on hidden tests Sonnet leads Haiku by 9.7 points against the 10-point line; by the judges, +0.04 and −0.24 points against 0.5). No quality figure and no seed. Spend for the line: 206 calls, USD 14.31 priced. A stop is final for the kit's ledger, so no seed evaluation can start on it. The [proposal](2026-11-26-seed-set-calibration-v2-proposal.md) (`19cdc968`, zero spend) sets out four options (end with a report; re-judge the 100 patches; redesign the task family behind an arm-separation probe; hidden tests primary) and recommends the third. On 2026-11-30 the coordinating session, under the owner's delegation, chose Option 3 behind the probe with Option 1 as its exit (the proposal's section 6) and planned the [second study](2026-11-30-seed-set-study-2-plan.md): Tasks 1 to 8 and 12 of its zero-spend build are built and reviewed, and the kit now serves that study only (the first study is read from its frozen runtime); Tasks 9, 10 and 13 (the leak audit and anchors again, the draw, the rehearsal and freeze) are not done, its rule paragraph is not in `AGENTS.md`, and no spend is approved; the probe waits for the usage meters' reset on 2026-12-04. The [seed evaluation apparatus plan](2026-11-25-seed-evaluation-apparatus-plan.md) has A1 to A4 and B1 to B4 on `main` (2026-11-26, `32fce11b`); C1 to C3, D1 and D2 are not started, and by that plan's own table nothing more is built after a stop.
+- Phase 5, the first study stopped at its calibration's gates, before any quality comparison, and a second study is built and frozen at zero spend: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), kit [README](../../experiments/seed_set/README.md). The third smoke passed on 2026-11-23 (the first stopped on an isolation incident, the second failed its check on scanner false positives), and the ladder probe, the plan's one redraw, chose the 20 calibration tasks (9 of T0, 11 of T2). The calibration restarted on 2026-11-26 under a 2,400 s call limit (ruling R19; the 20 runs made under 1,200 s are superseded) and ran 100 candidate runs and 60 judge calls. The calibration checks the instruments (whether the task set separates a stronger from a weaker model and whether a blind judge qualifies), not the workflows. Its readout is a stop (ledger row of 2026-11-26, `2c6c2aa3`): no judge passed its gate (both fail V2 and V4, the Haiku judge V3 as well), and the stronger arm's advantage that the gates require was not observed (on hidden tests Sonnet leads Haiku by 9.7 points against the 10-point line; by the judges, +0.04 and −0.24 points against 0.5). So no quality comparison of workflows has been run, and no seed is chosen. Spend for the line: 206 calls, USD 14.31 priced. A stop is final for the kit's ledger, so no seed evaluation can start on it. The [proposal](2026-11-26-seed-set-calibration-v2-proposal.md) (`19cdc968`, zero spend) sets out four options (end with a report; re-judge the 100 patches; redesign the task family behind an arm-separation probe; hidden tests primary) and recommends the third. On 2026-11-30 the coordinating session, under the owner's delegation, chose Option 3 behind the probe with Option 1 as its exit (the proposal's section 6) and planned the [second study](2026-11-30-seed-set-study-2-plan.md): Tasks 1 to 8 and 12 of its zero-spend build are built and reviewed, and the kit now serves that study only (the first study is read from its frozen runtime); Tasks 9 and 10 are done (22 tasks kept, so Task 11 is not needed); of Task 13, the stand-in rehearsal, the real-CLI check and the freeze are done (ledger rows of 2026-12-01); its rule paragraph is in `AGENTS.md`. No spend is approved: among the conditions of the plan's section 3, the probe still needs its spend row with a meter reading, 50 GB free on `/home`, and the usage meters' reset on 2026-12-04. The [seed evaluation apparatus plan](2026-11-25-seed-evaluation-apparatus-plan.md) has A1 to A4 and B1 to B4 on `main` (2026-11-26, `32fce11b`); C1 to C3, D1 and D2 are not started, and by that plan's own table nothing more is built after a stop.
 - Phase 5b, the long-horizon ladder, prepared and not run: staged in this roadmap ([Phase 5b](#phase-5b-long-horizon-task-family-and-staged-seed)); its [plan](2026-11-13-long-horizon-task-family-and-seed-plan.md) is in its third revision, accepted 2026-11-13 (`96adb33d`) for the subscription-only credential; kit [README](../../experiments/long_horizon_tasks/README.md). On `main`: the recording kit and the recordings in the ladder's configuration; the measurement and withholding check of the pinned images; both oracle passes (the ladder runs the 15 tasks that qualify unchanged, 225 scheduled attempts under decision 16's cap of 240; `vba-userform-port` is labelled variant evidence only); the frozen configuration as data (`ladder.json`) and the manifest; the passthrough, the token scanner and the live probe script; the readout; the launcher (`ad016fc1`) after two independent reviews, a re-review and two zero-spend container rehearsals; and the four seeds, frozen by `seeds.json` (step 8). The live probe ran on 2026-11-17 (3 requests, priced USD 0.0017) and is taken as passed (ruling LH-R2, `a74b10cc`). The round's read of the whole file set of D4 is built (2026-11-23, `7a37479c`; rulings LH-R4 and LH-R5). Owed before the freeze: which meter governs the token, read at the smoke slot's first request. Not run: the freeze, the smoke, the pilot and the ladder; the freeze needs the owner's confirmations dated again and a meter reading for its window ([open owner decisions](#open-owner-decisions)). Spend to date: the probe's USD 0.0017.
 - Phase 5b, MLE-bench (steps 10 to 12; decision 17): [plan](2026-11-15-mle-bench-family-plan.md), accepted for its Tasks 1 to 9. On `main`: Tasks 1 to 9 and 10a, that is the fixture and the task wrapper, the verifier path, the withholding check, the configuration as data, the wrapper around the launcher, the readout, the fixture on containers (images named `mle-bench.invalid/<name>@<store digest>`, which Harbor's teardown keeps), the independent review, the zero-spend rehearsal on containers (reviewed ready, merged 2026-11-29, `0d8f8477`) and the download script (`a819e351`). The 16 GB revision (the RTX 5080 with 16 GB as the GPU class; Task 11 needs PyTorch 2.7 or later; rulings R-a to R-i) merged the same day; the whole suite on the merge: 25,442 passed, 4 known failures (ledger row of 2026-11-29, `31f1d908`). Tasks 10 to 16 wait for the owner's actions 1 to 9 ([open owner decisions](#open-owner-decisions)); how the account name is searched for was ruled on 2026-11-30 (R-j: by `fetch.sh` itself, a change built and reviewed with Task 10). Nothing is spent and nothing paid is approved.
 - Experiment models, the third tier: [plan](2026-11-23-gpt-6-luna-third-tier-plan.md). T1 to T8 are on `main` (2026-11-25, `de952c1f`): the price row, the model guard and the scan, Codex 0.171.0 pinned, the Codex unit and its login check, the model-to-CLI map and the `luna_smoke` tranche, all run offline with a stand-in `codex`. No `gpt-6-luna` call has been made. The Luna smoke is not among the second seed-set study's tranches, and that study's kit refuses it, so it needs a decision of its own (the Luna plan predates the stop). T9 (Luna in the mutation model set) waits for a search launcher.
@@ -988,9 +1090,9 @@ After them come the [parked work](#parked-work), the
 On 2026-11-14 the coordinator parked the language-lane work that the first two
 experiments (the seed-set calibration and the long-horizon effort ladder) do
 not need, until the first experiment has a result. No plan ledger carries the
-ruling yet; this section records it. The seed-set calibration ended in a stop on
-2026-11-26, with no quality result; whether that ends the parking is not ruled,
-so the table stands.
+ruling yet; this section records it. The seed-set calibration stopped on
+2026-11-26 at its gates, before any quality comparison; whether that stop ends
+the parking is not ruled, so the table stands.
 
 | Parked | Plan | Left |
 | --- | --- | --- |
@@ -1072,7 +1174,7 @@ judgment where it has none (marked).
 | Phase 4 | 4 | 0 | 0 | Not started; waits for the consumer |
 | Lane D | 17 | 0.99 | 16.9 | As first scoped, 9 of 9 (stages 1 to 4, the dashboard, the test removal). Stage 5, 2.7 of 3 (all but I2b; judgment). Stage 6, 2.0 of 2 (79 of 79 hours: every task, the documents and the closeout). Documentation consolidation, 2.0 of 3 (75 of 112.5 hours). Defect backlog and the cut's changes, 1.2 of 2 (46 of the backlog's 48 hours; the nine cut changes not taken and unsized; judgment) |
 | Consumer thread | 3 | 0 | 0 | Not started; the consumer is named (decision 3) and has no plan |
-| Phase 5, seed set | 4 | 0.70 | 2.8 | The kit, the three smokes, the ladder probe, the calibration and its readout (a stop) are done, and the seed evaluation's offline apparatus A1 to B4; the seed evaluation is not run and cannot run on the stopped ledger; the second study's zero-spend build is under way (Tasks 1 to 8 and 12 of 13), the weight not yet revised for it (judgment) |
+| Phase 5, seed set | 4 | 0.70 | 2.8 | The kit, the three smokes, the ladder probe, the calibration and its readout (a stop) are done, and the seed evaluation's offline apparatus A1 to B4; the seed evaluation is not run and cannot run on the stopped ledger; the second study's zero-spend build and its freeze are done (2026-12-01) and its probe has not run; the share and the weight are not yet revised for it (judgment) |
 | Phase 5b, long-horizon | 6 | 0.61 | 3.7 | The ladder and the freeze, 2.7 of 3.5 (about 104 of 133 hours: all before the freeze; left the freeze 1, the smoke and pilot 4, the run 12, the readout and step 7 12). The staged comparison, 0.45 of 1.5 (the seeds are frozen; step 9 is not requested; judgment). MLE-bench steps 10 to 12, 0.5 of 1 (78 of the plan's about 156 hours: Tasks 1 to 9, 73, and Task 10a, 5) |
 | Phase 6, program evolution | 8 | 0.10 | 0.8 | The mutant generator's 18 of 23 hours and the checkpoint controller's accepted design; no digest work, no search harness, no run (judgment) |
 | **Total** | **55.25** | **0.66** | **36.65** | **About 37 of about 55 engineer-weeks: about 66 percent** |
@@ -1089,15 +1191,18 @@ effort of the whole roadmap is on `main`.
 
 What it does not mean:
 
-- It is not a measure of results. The seed-set calibration ended in a stop
-  with no quality result; the long-horizon ladder and the MLE-bench screen have
-  not run; no seed has been evaluated; the consumer pipeline, which the
-  roadmap's goal names first, is not started.
+- It counts engineering effort, not experiment outcomes. No quality
+  comparison of workflows has been run yet: the first seed-set calibration
+  stopped at its gates, before one, and the second study's probe has not
+  run; the long-horizon ladder and the MLE-bench screen have not run; no seed
+  has been evaluated; the consumer pipeline, which the roadmap's goal names
+  first, is not started.
 - It is not time left. Most of what remains waits on owner decisions, on paid
   tranches that run over weekly allowance windows, or on work that is parked;
-  about 7 of the remaining 19.6 weeks are Phase 6 and 7 more are Phase 4 and
-  the consumer thread, none of which has started.
-- It is no better than its weights: reviewer and coordinator estimates of low
+  about 7 of the remaining 19.6 weeks are Phase 6, whose search-readiness work
+  is under way, and 7 more are Phase 4 and the consumer thread, neither of
+  which has started.
+- It is as accurate as its weights: reviewer and coordinator estimates of low
   to medium confidence, with shares by judgment in six rows. Two estimates are
   known to be off: stage 4 removed about 21,300 lines net against 16,500
   estimated, and the MLE-bench plan's hours are over three times its weight's

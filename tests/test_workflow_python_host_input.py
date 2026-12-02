@@ -354,3 +354,15 @@ def test_runtime_doc_divergence_cannot_be_waived_by_show_override(tmp_path):
     assert "effect_input_diverged" in settled.stderr and "effect_input_diverged" in resumed.stderr
     assert "Traceback" not in settled.stderr + resumed.stderr
     assert (run_root / "memo.jsonl").read_bytes() == before
+
+
+def test_computed_fill_in_a_question_is_bound_and_builds(tmp_path):
+    _, built = compile_source(tmp_path, '''
+    TARGET = "2.40"
+    question = Prompt(text="{task}", fills={"task": Text}, returns=str)
+    @workflow
+    def run(task: str) -> HostReply[str]:
+        return ask(question(task=concat(task, "!")), returns=str)
+    ''')
+    (request,) = requests(built.program)
+    assert request["prompt"]["fills"][0]["value"]["n"] == "_task"

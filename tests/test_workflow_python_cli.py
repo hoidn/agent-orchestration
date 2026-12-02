@@ -450,3 +450,130 @@ def test_public_python_run_rejects_workspace_override_before_build_effects(
         run(source, entry_workflow="run", workspace_root=tmp_path / "elsewhere")
 
     assert not (tmp_path / ".orchestrate").exists()
+
+
+def test_api_run_finds_the_command_manifest_beside_the_source(tmp_path: Path, monkeypatch) -> None:
+    from orchestrator.py import run
+
+    source, _boundaries = _command_workflow(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    result = run(source, entry_workflow="run", inputs={"limit": 3, "enabled": True}, quiet=True)
+
+    assert result.exit_code == 0
+
+
+def test_api_run_does_not_read_inputs_json_beside_the_source(tmp_path: Path, monkeypatch) -> None:
+    from orchestrator.py import run
+
+    source = _plain_workflow(tmp_path)
+    (tmp_path / "inputs.json").write_text(json.dumps({"limit": 4}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    without_inputs = run(source, entry_workflow="run", quiet=True)
+    with_inputs = run(source, entry_workflow="run", inputs={"limit": 4}, quiet=True)
+
+    assert (without_inputs.exit_code != 0, with_inputs.exit_code) == (True, 0)
+
+
+REVIEW_ORC = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export review)
+  (defrecord Result (ok Bool))
+  (defprompt work (:fills (task :text) (rules :value List[String])) -> Result "{task} {rules}")
+  (defworkflow review ((task String) (session String) (effort String :default "low")) -> Result
+    (let* ((rules (list "Be brief." "Name the file."))
+           (first (provider-result providers.review :prompt (work :task task :rules rules)
+                    :model "claude-haiku-5-5" :effort effort :timeout-sec 600 :delivery :two-turn)))
+      (provider-result providers.review :prompt (work :task task :rules rules)
+        :model "claude-haiku-5-5" :effort effort :fork-session session))))
+'''
+
+REVIEW_PY = '''import sys
+
+from orchestrator.py import Provider, Text, Value, prompt, record, run, workflow
+
+
+@record
+class Result:
+    ok: bool
+
+
+@prompt(returns=Result)
+def work(task: Text, rules: Value[list[str]]) -> str:
+    return "{task} {rules}"
+
+
+reviewer = Provider("review", model="claude-haiku-5-5", delivery="two-turn")
+
+
+@workflow
+def review(task: str, session: str, effort: str = "low") -> Result:
+    rules = ["Be brief.", "Name the file."]
+    reviewer(work(task=task, rules=rules), effort=effort, timeout_sec=600)
+    return reviewer(work(task=task, rules=rules), effort=effort, delivery=None, fork_session=session)
+
+
+if __name__ == "__main__":
+    run(__file__, inputs={"task": sys.argv[1], "session": sys.argv[2]}, chat=False)
+'''
+
+
+def _launches(root: Path) -> list[tuple]:
+    """Each provider launch with session ids named by first appearance and the run's result path removed."""
+    from tests.test_provider_two_turn import requests, without_result_path
+
+    names: dict[str, str] = {}
+
+    def plain(text):
+        for session, label in names.items():
+            text = text.replace(session, label)
+        return without_result_path(text)
+
+    rows = []
+    for row in requests(root):
+        names.setdefault(row["sid"], f"session-{len(names)}")
+        rows.append((row["tool"], [plain(item) for item in row["argv"]], plain(row["prompt"]),
+                     row["resumed"] and plain(row["resumed"])))
+    return rows
+
+
+def _entry_signature(request) -> tuple[list, list]:
+    from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
+
+    signature = build_closed_program_bundle(request).typed_program.entry.signature
+    return ([(name, ref.name) for name, ref in signature.params],
+            [(name, ref.name) for name, ref in signature.return_type_ref.field_types.items()])
+
+
+@pytest.mark.parametrize("route", ["py-run", "file"])
+def test_two_turn_and_forked_calls_match_the_hand_written_workflow(tmp_path: Path, monkeypatch, route) -> None:
+    from orchestrator.py import check
+    from orchestrator.workflow_lisp.build import FrontendBuildRequest
+    from tests.test_provider_fork_session import seed_claude
+    from tests.test_provider_two_turn import CLAUDE_ID, TASK, _env, cli, committed_value, requests, workspace
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-home"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    seed_claude(tmp_path / "claude-home")
+    orc = workspace(tmp_path / "orc", REVIEW_ORC, "claude_unrestricted_workspace")
+    python = workspace(tmp_path / "python", REVIEW_ORC, "claude_unrestricted_workspace")
+    (python / "review.py").write_text(REVIEW_PY, encoding="utf-8")
+    inputs = ("--input", f"task={TASK}", "--input", f"session={CLAUDE_ID}")
+
+    by_hand = cli(orc, "run", "main.orc", "--no-chat", *inputs)
+    if route == "py-run":
+        by_python = cli(python, "py", "run", "review.py", "--no-chat", *inputs)
+    else:
+        by_python = subprocess.run([sys.executable, "-B", "review.py", TASK, CLAUDE_ID], cwd=python,
+                                   env=_env(python, []), capture_output=True, text=True, check=False, timeout=300)
+
+    assert (by_hand.returncode, by_python.returncode) == (0, 0), by_hand.stderr + by_python.stderr
+    assert committed_value(orc) == committed_value(python)
+    assert _entry_signature(FrontendBuildRequest(
+        source_path=orc / "main.orc", source_roots=(orc,), workspace_root=orc,
+        provider_externs_path=orc / "providers.json")) == _entry_signature(
+        check(python / "review.py", workspace_root=python).request)
+    assert len(_launches(orc)) == 3 and _launches(orc) == _launches(python)
+    for root in (orc, python):
+        first, second, third = requests(root)
+        assert (second["resumed"], third["argv"][-3:]) == (first["sid"], ["--resume", CLAUDE_ID, "--fork-session"])

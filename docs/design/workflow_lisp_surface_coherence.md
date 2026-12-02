@@ -474,7 +474,7 @@ pytest -q tests/test_workflow_evaluated_parallel.py tests/test_workflow_evaluate
 pytest -q tests/test_workflow_lisp_closed_run_ref_placement.py tests/test_workflow_lisp_run_ref_workflow_program.py
 pytest -q tests/test_workflow_lisp_callables_coherence.py tests/test_workflow_lisp_map_effect_{general,run_ref}_body.py
 pytest -q tests/test_workflow_lisp_loop_recur_binder.py tests/test_workflow_lisp_macro_hygiene_bindings.py tests/test_migrate_orc_sources.py
-pytest -q -n 16 --dist=worksteal --sample 10   # the whole suite before merging
+pytest -q -n 16 --dist=worksteal --sample 10   # a sampled tenth; the whole suite at the times AGENTS.md names
 ```
 
 Scenarios each change adds, through the public CLI with stand-in commands:

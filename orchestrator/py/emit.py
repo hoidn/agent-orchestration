@@ -775,9 +775,7 @@ class ModuleGenerator:
         w = self.writer
         w.write(f"(provider-result {provider.name}")
         for name, option in options.items():
-            if option is not None:
-                w.write(" :" + name.replace("_", "-") + " ")
-                self.expression(option)
+            if option is not None: self.emit_provider_option(name, option)
         w.write(" :prompt ")
         if prompt.extern_name is not None:
             if self.graph is not None:
@@ -790,6 +788,22 @@ class ModuleGenerator:
         else:
             self.emit_prompt_application(application)
         w.write(")")
+
+    def emit_provider_option(self, name, option):
+        """Write `:name value`; `delivery` is a keyword, checked as a plain token when traced.
+
+        The options added after `model`, `effort` and `timeout_sec` leave no source-map entry of
+        their own, so a compiler refusal at their value is shown at the call. The three older ones
+        keep theirs: removing them would change the retained source map of sources that build today.
+        """
+        self.writer.write(" :" + name.replace("_", "-") + " ")
+        if name == "delivery":
+            self.writer.write(":" + option)
+            return
+        entries = len(self.source_map.entries)
+        self.expression(option)
+        if name not in {"model", "effort", "timeout_sec"}:
+            del self.source_map.entries[entries:]
 
     def emit_prompt_application(self, application):
         prompt = application.prompt

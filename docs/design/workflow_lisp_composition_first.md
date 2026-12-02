@@ -354,7 +354,7 @@ provider-backed hooks (§5). Pure hooks are not supported.
   recorded as the edited files and any leaked execution plumbing: a
   qualitative record, not a productivity score, with no new harness.
 
-Verification follows AGENTS.md: narrow selectors first, then the full suite,
+Verification follows AGENTS.md: narrow selectors first, then its broad check,
 plus a public compile/run/resume path for the new caller.
 
 ## 11. Known defects and rules at target 2.33
