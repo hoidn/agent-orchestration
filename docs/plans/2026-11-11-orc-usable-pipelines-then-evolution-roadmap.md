@@ -284,6 +284,93 @@ full designs.
   the drafting guide.
 - **Effort:** 3–5 weeks if all items are pulled.
 
+#### Proposed extension of Phase 4 (not selected)
+
+**Status: a proposal, drafted on 2026-12-02 at the owner's request ("draft an
+overhaul / update design / roadmap extension for the python api"). Nothing in
+this subsection is selected.** It starts nothing, authorizes no spend and
+changes no other phase; until the owner decides, the bullets above are the
+selected Phase 4. The design behind it is the
+[proposed update](../design/python_workflow_frontend.md#proposed-update-provider-options-parallel-map-and-staying-current)
+of the Python frontend design, which is also a draft.
+
+- **Why the phase never started.** Phase 4 takes "only what the friction log
+  names", and the log was to come from a consumer written in Python. The
+  workflows the owner runs (the paper repository's referee panel and its
+  converge, discuss and improve loops; eleven files) are hand-written `.orc`
+  in the one-file style, so no Python friction was ever logged. Meanwhile the
+  language gained two-turn delivery and calls from an existing session, and
+  the parallel map was qualified and run against real providers; the Python
+  frontend has none of the three. An outside reviewer found that the flagship
+  demo, the four-referee parallel panel, cannot be written in Python.
+- **What "pulled by the consumer" becomes (proposed).** *Pulled by the
+  reference workflows.* A small set of reference workflows is tracked in both
+  languages. A Python addition enters when a reference workflow uses a form in
+  its `.orc` that the Python coverage test lists as not exposed. Nothing
+  enters because the language has it. The rule keeps the original intent (no
+  Python feature without a user) and replaces a consumer that was never
+  written in Python with one that is kept in the repository. The other two
+  choices are to keep the rule as it is, which leaves the frontend as the
+  serial subset with tranche A as its only upkeep, and full parity with the
+  language, which builds `Agent`, procedure references, run references and
+  macros for nobody.
+- **Tranches, smallest first.** Any one can be the last one built, and each
+  assumes those before it. Efforts are estimates from the size of the sibling
+  code, not measurements.
+
+| Tranche | Work | Exit test | Makes harder | Effort | Provider spend |
+| --- | --- | --- | --- | --- | --- |
+| A. Coverage test | One test module with two tables: every public form of the language, and every keyword of a form Python covers, is either written by a named Python construct or listed with the reason it is not. The `provider-result` keyword set becomes a module constant that the test and the hover-text test read. The stale sentence on the default target in `specs/versioning.md` is corrected | The test passes on `main`, and fails when a keyword is added to the `provider-result` parser without a line in the table (shown once with a temporary edit) | Every new form or keyword in the language needs a line in a Python test in the same change | 0.5 to 1 day | None |
+| B. Provider options and the one-file gaps | `delivery`, `fork_session`, `continue_session` and `materialization_attempts` on `Provider` and on its call; a list or computed fill value is bound before the call; `build`, `check` and `run` find the manifests beside the source as the commands do; explicit keyword parameters on `build` and `check` | A Python source with a two-turn call forked from a session, a list fill and no manifest keyword builds; its program digest equals that of a hand-written mirror with the generator's names; run through `py run` against a stand-in, the two launches of the call name one session | A second list of provider options to keep in step, held by tranche A. An API caller with a manifest beside the source gets a different build key (a versioning change-list entry) | 2 days | None |
+| C. Parallel map | `parallel_map(items, body, max=, parallel=, workspace=)`; `first`, `rest` and `or_else` to read its result; `&`, `\|` and `~` on traced Booleans | A Python workflow with a parallel map of two commands in two directories runs through `py run`, is killed mid-map, is resumed with `orchestrator resume`, and dispatches no committed item again; each trace-time refusal has a test; an independent review of the emitter change | A body traced once cannot be specialised per item; a later serial map needs a second function | 3 to 4 days | None |
+| D. Reference pair and guide | The referee panel and one revise-until-accepted loop with parallel reviewers, each tracked as `.orc` and Python under `workflows/examples/` with generic prompts and registry rows; one test parametrized over the two sources; the Python guide rewritten for one file; the capability matrix row, the CLI contract, the README lines and the versioning change list; `py check` from an installed wheel in the packaging test | For each pair, both sources run through the public commands against stand-ins and give the same result and the same provider launches in every scripted scenario; the guide's example runs from an installed wheel in an empty directory | Each reference workflow is a pair to keep in step; two guides and two example sets describe one runtime | 3 to 4 days | None |
+| E. Authoring check in Python (optional) | Phase 1's authoring-check protocol with the Python guide as the only document and a provider-free task that needs a parallel map; a kit variant with its own task and check | Sessions passed out of sessions run, time and failed invocations, as measure-free figures; no quality claim and no comparison of rates | A second kit to keep; with six sessions it shows only whether the guide is enough for a task near its example | 2 days to build | Proposed cap, not approved: six `claude-haiku-5-5` sessions, USD 2 a session and USD 12 in all, no retry and no judge, the terms of Phase 1's check; subscription login only, and its plan would state how it pauses at a usage limit and how a session cut off by one is counted |
+
+- **Headline exit test (proposed, replacing the one above):** the two
+  reference workflows run from their Python sources through `py run` against
+  stand-in providers and match their `.orc` twins, with one parallel map
+  killed and resumed. It keeps the selected test's content and drops "the
+  consumer" and best-of-N.
+- **Makes harder (proposed, replacing the line above):** the selected line
+  expected `.orc` to become the generated form. It did not, and under this
+  proposal it does not: `.orc` stays what the owner writes and the reference
+  for behaviour, and Python is a second authoring surface held to it by a
+  test. That is two guides and two sets of examples for one runtime.
+- **Not proposed, with the reason** (the design gives each in full):
+  - `Agent` in Python: none of the owner's eleven paper workflows uses an
+    agent, and the session surface is still changing. It opens when a reference workflow needs one
+    conversation across steps.
+  - Procedure references: Python composes with ordinary functions while it
+    traces. What is missing is passing a Python procedure to an `.orc` library
+    procedure that takes a `ProcRef`; it opens when a Python workflow needs
+    such a procedure.
+  - Rewriting Python `if`, `for` and `match` from a function's source: three
+    to five weeks and a standing cost, for the only style that reads as
+    Python. Callbacks stay.
+  - `resume`, `report` and `message` as Python functions: no named use; the
+    commands stay the one surface after launch.
+  - `invalidate` accepting a readable name stays in the list above. It is not
+    a Python item and this proposal does not touch it.
+- **Order with other work.** The pending change of the Python emitter's loop
+  form (Lane D stage 5, I2b) moves the digest of every Python source with a
+  loop. If it is to happen, it goes before tranche D records its fixtures.
+  Tranches A to C do not depend on it.
+- **Effort:** tranches A to D are about 9 to 11 working days, about two
+  engineer-weeks, inside the 3 to 5 weeks this phase is sized at. The weight
+  table is not changed.
+- **Open owner decisions for this proposal**, each with the drafter's
+  recommendation. None is recorded as asked or answered.
+
+| Decision | Recommendation |
+| --- | --- |
+| Who the Python frontend is for | The reader who will not write Lisp and is deciding whether to adopt, to whom the README offers Python as an authoring route. If the owner does not hold that purpose, select tranche A alone: it keeps the stated limits true and costs a day |
+| What replaces "pulled by the consumer" | Pulled by the reference workflows, as stated above |
+| What "the same program" means in the acceptance test | The same behaviour against stand-ins: result, entry signature and provider launches. Not an equal `program_digest`, which covers module and binder names and would test imitation of the `.orc` |
+| Whether generic copies of the paper's referee panel and one improve loop may be tracked here as the reference pair | Yes, with generic prompts and no path or text from the paper repository. It also gives this repository a tracked copy of its flagship demo, which it lacks |
+| Control flow | Keep callbacks; add `&`, `\|` and `~`; do not rewrite from source |
+| Whether the Python functions take the manifests beside the source, a behaviour change for existing callers | Yes, with a versioning change-list entry |
+| The authoring check and its cap | Not now. Six sessions on a task near the guide's example would show little; the first outside reader's attempt is cheaper evidence. Ask again if tranche D is built and the guide is about to be shown to such a reader |
+
 ### Lane D: Delete and unify (background, time-boxed)
 
 Runs beside the phases and gates none of them. Each stage has its own exit
@@ -903,7 +990,9 @@ After them come the [parked work](#parked-work), the
 - Phase 3, in execution: [edit and continue feasibility spike](../design/workflow_lisp_edit_and_continue_spike.md);
   3a and 3b are feasible; 3a is implemented by its [plan](2026-11-11-roadmap-phase-3a-script-fix-retry-plan.md); 3b has its [design](../design/workflow_lisp_edit_and_continue.md) and its [plan](2026-11-12-roadmap-phase-3b-edited-program-resume-plan.md), accepted; tasks T1 to T8 are done (2026-11-13): `resume` under an edited program prints a read-only plan with a token, and `resume --accept-changes=plan-<token>` continues the run under the edit; the lane has stopped (decision 13), with the H-G3 measurement not done and two items parked.
   Both plans are unchanged since 2026-11-13.
-- Phase 4, not started: it takes only what the consumer's friction log names.
+- Phase 4, not started: it takes only what the consumer's friction log names. A
+  [proposed extension](#proposed-extension-of-phase-4-not-selected), drafted 2026-12-02 and not
+  selected, offers five tranches and a replacement for that rule.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
 - Phase 5, the first study stopped at its calibration's gates, before any quality comparison, and a second study is built and frozen at zero spend: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), kit [README](../../experiments/seed_set/README.md). The third smoke passed on 2026-11-23 (the first stopped on an isolation incident, the second failed its check on scanner false positives), and the ladder probe, the plan's one redraw, chose the 20 calibration tasks (9 of T0, 11 of T2). The calibration restarted on 2026-11-26 under a 2,400 s call limit (ruling R19; the 20 runs made under 1,200 s are superseded) and ran 100 candidate runs and 60 judge calls. The calibration checks the instruments (whether the task set separates a stronger from a weaker model and whether a blind judge qualifies), not the workflows. Its readout is a stop (ledger row of 2026-11-26, `2c6c2aa3`): no judge passed its gate (both fail V2 and V4, the Haiku judge V3 as well), and the stronger arm's advantage that the gates require was not observed (on hidden tests Sonnet leads Haiku by 9.7 points against the 10-point line; by the judges, +0.04 and −0.24 points against 0.5). So no quality comparison of workflows has been run, and no seed is chosen. Spend for the line: 206 calls, USD 14.31 priced. A stop is final for the kit's ledger, so no seed evaluation can start on it. The [proposal](2026-11-26-seed-set-calibration-v2-proposal.md) (`19cdc968`, zero spend) sets out four options (end with a report; re-judge the 100 patches; redesign the task family behind an arm-separation probe; hidden tests primary) and recommends the third. On 2026-11-30 the coordinating session, under the owner's delegation, chose Option 3 behind the probe with Option 1 as its exit (the proposal's section 6) and planned the [second study](2026-11-30-seed-set-study-2-plan.md): Tasks 1 to 8 and 12 of its zero-spend build are built and reviewed, and the kit now serves that study only (the first study is read from its frozen runtime); Tasks 9 and 10 are done (22 tasks kept, so Task 11 is not needed); of Task 13, the stand-in rehearsal, the real-CLI check and the freeze are done (ledger rows of 2026-12-01); its rule paragraph is in `AGENTS.md`. No spend is approved: among the conditions of the plan's section 3, the probe still needs its spend row with a meter reading, 50 GB free on `/home`, and the usage meters' reset on 2026-12-04. The [seed evaluation apparatus plan](2026-11-25-seed-evaluation-apparatus-plan.md) has A1 to A4 and B1 to B4 on `main` (2026-11-26, `32fce11b`); C1 to C3, D1 and D2 are not started, and by that plan's own table nothing more is built after a stop.
