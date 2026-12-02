@@ -1,5 +1,7 @@
 # Agent Orchestration
 
+<img src="docs/assets/orc-mark.svg" alt="The Workflow Lisp (.orc) logo: an orc's head with a pointed ear and a single tusk" width="96" align="right">
+
 A compiler and runtime that turns LLM-agent workflows into typed, checked,
 replayable programs.
 
