@@ -10,9 +10,11 @@
   contracts below continue to own compilation, execution and recovery.
 - **Proposed update:** the last section,
   [Proposed Update](#proposed-update-provider-options-parallel-map-and-staying-current),
-  is a draft for the owner (2026-12-02). It is not accepted and nothing in it
-  is built. Every other section states the implemented contract; a sentence
-  there that begins "Proposed" points into the draft.
+  is a draft for the owner (2026-12-02). Two parts of it are selected for
+  building (the coverage test, and the provider options with the one-file
+  gaps); the rest is not accepted, and nothing in it is built. Every other
+  section states the implemented contract; a sentence there that begins
+  "Proposed" points into the draft.
 
 ## Purpose And Decision
 
@@ -710,10 +712,27 @@ there is no migration or deletion of the Lisp frontend.
 
 ## Proposed Update: Provider Options, Parallel Map And Staying Current
 
-**Status: proposed. Drafted for the owner on 2026-12-02; not accepted; nothing
-in it is built.** It answers the owner's request for an update of the Python
-API. It selects no work: the tranches and the owner's open decisions are in
-[the proposed extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#proposed-extension-of-phase-4-not-selected).
+**Status: proposed, with two parts selected. Drafted for the owner on
+2026-12-02; nothing in it is built.** It answers the owner's request for an
+update of the Python API. The tranches and the owner's open decisions are in
+[the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed).
+
+Tranches A and B of that extension were selected on 2026-12-02 by the
+coordinator under the owner's instruction ("once the designs are complete kick
+off planning and execution"). They cover, in this section:
+[Staying Current](#staying-current) (the coverage test);
+[Provider Call Options](#provider-call-options); gaps 1 and 2 of
+[One-File Style](#one-file-style) (a list or computed value as a fill, and the
+manifest beside the source); the correction in
+[The API Beyond `run`](#the-api-beyond-run); and the explicit keyword
+parameters on `build` and `check` named under
+[Packaging And Import Name](#packaging-and-import-name). The
+[plan](../plans/2026-12-02-python-frontend-provider-options-plan.md) builds
+them, and its section "Where this plan departs from the design" lists what in
+those subsections could not be built as written. Every other subsection (the
+parallel map, the operators on Booleans, the reference pair, the packaging
+case, the authoring check) stays proposed and is not selected.
+
 Until a part is accepted and built, the sections above are the contract, and
 the guide, the CLI contract and the capability matrix stay as they are. The
 Python sketches in this section do not run on today's frontend unless the text
