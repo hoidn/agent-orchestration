@@ -706,7 +706,8 @@ def create_parser() -> argparse.ArgumentParser:
     dashboard_parser.add_argument(
         '--terminal',
         action='store_true',
-        help='Also start ttyd on loopback: the Chat tab of an ended call links to its continued conversation'
+        help='Also start ttyd on loopback: the Chat tab of an ended call links to its continued conversation, and '
+             'that of a live interactive task turn (run --chat) to its terminal'
     )
 
     monitor_parser = subparsers.add_parser('monitor', help='Monitor workflow runs and send notifications')
