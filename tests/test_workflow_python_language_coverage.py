@@ -1,8 +1,11 @@
-"""Python against the language: every public form and keyword is written by Python or listed with a reason.
+"""Python against the language: every public form of the form registry, and every keyword the registry
+records for a form Python writes, is written by Python or listed with a reason.
 
-A language author who adds a form head or a keyword sees one of these tests fail
+A language author who adds a form head or a registry keyword sees one of these tests fail
 in the same change and adds one line: the Python construct that writes it, or a
-sentence saying why Python does not write it.
+sentence saying why Python does not write it. The tests read the registry (`FORM_TEXT`):
+a keyword a parser admits without a registry entry fails nothing here, and only
+`provider-result`, `agent`, `defprompt` and `run-ref` have a test tying registry text to the parser.
 """
 from __future__ import annotations
 
@@ -18,7 +21,8 @@ from tests.test_workflow_python_declarations import generate
 
 ADVICE = ("Add one line for each head or keyword in the difference: in a *_WRITTEN table, the Python "
           "construct that writes it (and use that construct in FIXTURE); in a *_NOT_EXPOSED table, "
-          "why Python does not write it")
+          "why Python does not write it. A head or keyword the fixture writes but the tables do not "
+          "list as written, or the reverse, means FIXTURE and *_WRITTEN disagree")
 
 _ORC_ONLY = "write it in an .orc module and call it through import_orc"
 
@@ -58,13 +62,13 @@ FORMS_WRITTEN = {
     "request-input": "`ask`",
     "workflow-lisp": "every generated module",
     "defmodule": "every generated module (`py/<module>`)",
-    "import": "`import_orc`, an imported Python module, and `ask` (std/host)",
-    "export": "the module's public definitions, or `__all__`",
+    "import": "`ask`, which imports std/host (the fixture's only import)",
+    "export": "the module's public definitions",
     "defenum": "an `Enum` class",
     "defrecord": "a `@record` class",
     "defunion": "a union of `@variant` classes",
     "defpath": "a `RelPath` subclass",
-    "defprompt": "`@prompt` or `Prompt(...)`",
+    "defprompt": "`@prompt`",
     "defworkflow": "`@workflow`",
     "defproc": "`@proc`",
     "defun": "`@pure`",
@@ -322,5 +326,5 @@ def test_every_keyword_of_a_written_form_is_written_or_listed_with_a_reason():
 
 def test_the_fixture_writes_exactly_what_the_tables_say(tmp_path):
     seen = written(build_fixture(tmp_path))
-    assert set(seen) == set(FORMS_WRITTEN)
-    assert {(head, keyword) for head, keywords in seen.items() for keyword in keywords} == set(KEYWORDS_WRITTEN)
+    assert set(seen) == set(FORMS_WRITTEN), ADVICE
+    assert {(head, keyword) for head, keywords in seen.items() for keyword in keywords} == set(KEYWORDS_WRITTEN), ADVICE

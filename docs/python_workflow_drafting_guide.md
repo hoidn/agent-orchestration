@@ -227,6 +227,13 @@ Agent sessions, parallel mapping, macro authoring and Python runtime callbacks
 or ProcRef construction are outside this serial frontend. Existing Lisp library
 features do not automatically become Python APIs. The
 [language coverage test](../tests/test_workflow_python_language_coverage.py)
-lists every form and keyword Python does not write, each with the reason.
+lists, each with the reason, every public form of the form registry that
+Python does not write, and every keyword the registry records for a form
+Python writes that Python does not write. It reads the registry, so a keyword
+a parser admits without a registry entry is caught only for `provider-result`,
+`agent`, `defprompt` and `run-ref`, whose registry text a test ties to the
+parser. To use something Python does not write, write that part in an `.orc`
+module and call it from Python through `import_orc`
+([modules and the `.orc` bridge](design/python_workflow_frontend.md#modules-and-the-orc-bridge)).
 Local command and compile checks establish mechanics, not live-provider
 qualification or editor proof.

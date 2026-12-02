@@ -1897,8 +1897,9 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
   `python_import_or_trace_error`). A `delivery` that is not one plain token is refused while
   tracing (`python_provider_delivery_invalid`). No Python source that builds today changes its
-  generated text, source map or program digest. The compiler's refusals are unchanged and are
-  shown at the Python call line ([frontend design](../docs/design/python_workflow_frontend.md#provider-call-options)).
+  generated text, source map or program digest. The compiler's refusals are unchanged; a refusal
+  at the value of one of the four new options is shown at the Python call line, and one at the
+  value of `model`, `effort` or `timeout_sec` at the workflow's `def` line, as before ([frontend design](../docs/design/python_workflow_frontend.md#provider-call-options)).
 - **Python authoring: a fill the compiler cannot take in place is bound before the call.** A
   prompt fill, of a provider call or a host question, that is not a Python `str`, `int`, `float`
   or `bool`, a traced name or a field of one (a Python list, an enum member, a computed value) is

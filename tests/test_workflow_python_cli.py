@@ -470,9 +470,10 @@ def test_api_run_does_not_read_inputs_json_beside_the_source(tmp_path: Path, mon
     (tmp_path / "inputs.json").write_text(json.dumps({"limit": 4}), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
-    result = run(source, entry_workflow="run", quiet=True)
+    without_inputs = run(source, entry_workflow="run", quiet=True)
+    with_inputs = run(source, entry_workflow="run", inputs={"limit": 4}, quiet=True)
 
-    assert result.exit_code != 0
+    assert (without_inputs.exit_code != 0, with_inputs.exit_code) == (True, 0)
 
 
 REVIEW_ORC = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")

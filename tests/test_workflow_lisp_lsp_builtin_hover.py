@@ -258,7 +258,10 @@ def test_the_type_table_names_exactly_the_built_in_primitives_and_constructors()
 def test_keywords_equal_the_parsers_own_keyword_data_where_it_has_some() -> None:
     assert tuple(FORM_TEXT["agent"].keywords) == _AGENT_KEYWORDS
     # The registry also lists the values of `:delivery` and the keywords inside `:prompt-dependencies`.
-    assert set(_PROVIDER_RESULT_KEYWORDS) <= set(FORM_TEXT["provider-result"].keywords)
+    assert set(_PROVIDER_RESULT_KEYWORDS) <= set(FORM_TEXT["provider-result"].keywords), (
+        "`provider-result` admits a keyword the registry has no text for: add it to "
+        "FORM_TEXT['provider-result'] in form_registry.py, then a line for it in "
+        "tests/test_workflow_python_language_coverage.py")
     slot_kinds = {f":{kind.value}" for kind in PromptSlotKind}
     assert slot_kinds <= set(FORM_TEXT["defprompt"].nested_keywords)
     assert {f":{limit}" for limit in RUN_REF_CONFINED_LIMITS} <= set(FORM_TEXT["run-ref"].keywords)
