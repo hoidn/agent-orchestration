@@ -13,6 +13,11 @@ a run from its last committed effect. There is no service: a run is a directory
 under `.orchestrate/runs/<run_id>/` holding state, composed prompts, logs,
 and the checked program with the source location of every node.
 
+A 90-second tour: the language, a run that fails and is resumed, and the
+dashboard's artifacts and chat (recorded with stand-in agents, time compressed).
+
+https://github.com/user-attachments/assets/f3ea7408-5625-4f22-b3c8-b86d9ced6d80
+
 ## Motivation
 
 Most agent frameworks check one call at a time. A schema validates what a
