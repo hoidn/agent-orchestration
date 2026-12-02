@@ -3,10 +3,10 @@
 The kit of the seed-set line (roadmap Phase 5): calibrate about 20 small tasks from this repository and a blind
 judge, then find two to four simple workflows that do at least as well as one direct call, as seeds for a later
 search. Two plans own it. The [first study's plan](../../docs/plans/2026-11-11-seed-set-calibration-plan.md) is
-closed: its calibration ended in a stop on 2026-11-26. The
+closed: its calibration stopped at its gates on 2026-11-26, before any quality comparison of workflows. The
 [second study's plan](../../docs/plans/2026-11-30-seed-set-study-2-plan.md) (the
-[proposal](../../docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md)'s Option 3, decided 2026-11-30) is being
-built, and the kit on `main` serves it only (see "The second study"). The plan of the study owns its task set,
+[proposal](../../docs/plans/2026-11-26-seed-set-calibration-v2-proposal.md)'s Option 3, decided 2026-11-30) is built
+and frozen at zero spend, and the kit on `main` serves it only (see "The second study"). The plan of the study owns its task set,
 thresholds, budget, stop rules and ledger. This page only routes. Its commands are for this machine and are not
 copyable examples.
 
@@ -14,8 +14,8 @@ copyable examples.
 calibration's first stage under the earlier 1,200 s limit (its 20 runs superseded), and the calibration restarted on
 2026-11-26 under a 2,400 s call limit, which ended in a stop the same day (no judge passed its gate, so there is no
 quality figure and no seed). Nothing more is spent under that ledger. **The second study has no approved spend:**
-its probe, smoke and calibration start only after its rule paragraph is in `AGENTS.md` ("Experiment rules"; the
-plan's section 5 proposes it) and a spend row with the tranche's caps is in its plan's ledger. The seed evaluation
+its rule paragraph is in `AGENTS.md` ("Experiment rules"), and its probe, smoke and calibration each start only after
+a spend row with the tranche's caps is in its plan's ledger. The seed evaluation
 needs a new owner approval. Every call uses the owner's subscription.
 
 ## Where to read

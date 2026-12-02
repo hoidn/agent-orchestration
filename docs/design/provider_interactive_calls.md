@@ -15,7 +15,10 @@ recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#le
 for Claude** (plan tranche T1). The browser link (T2, owner decision 6, decided 2026-12-02) is
 built as the [Chat design](dashboard_chat.md#level-3-a-terminal-in-the-browser) states it (X5 to
 X10), tested with the TUI stand-in and the real tmux and `ttyd`; the owner's check in a browser
-(plan T2.3) is not recorded. Codex (T3) and `agy` (T5) are not built.
+(plan T2.3) is not recorded. Codex (T3) and `agy` (T5) are not built. Codex's client is designed
+here (the Codex statements of N3 to N12) and selected for building on 2026-12-02 as plan
+tranche T3, whose T3.0 lands first; its live check L1-Codex ran stage 1 on 2026-12-02 and its
+stage 2 is not approved.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.

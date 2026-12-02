@@ -74,7 +74,8 @@ Every view below is read-only; the run's memo is the only authority
   an accepted change), or why a file is not shown (missing, too large, or
   outside the workspace and the standard library). The step's files, inputs
   and outputs are on the other tabs.
-  The Chat tab sends nothing itself. It shows one line that says why the
+  The Chat tab sends nothing itself (a message box on the tab is designed,
+  not built). It shows one line that says why the
   call cannot be messaged, when it cannot; the messages its attempts
   received, each with its state; and the commands that apply to the step, as
   text to copy into your own terminal: `tail -f` on a live call's stream; for
@@ -200,7 +201,12 @@ r[0] | two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-pe
 
 Every other two-turn call prints the same kind of line with `open input` or
 `headless` and a reason code (`interactive_capped_run` under
-`--max-cost-usd`, `interactive_task_too_long`, ...). The Chat tab and
+`--max-cost-usd`, `interactive_tmux_unavailable` without `tmux` on `PATH`,
+`interactive_task_too_long`, ...). Only `claude_unrestricted_workspace`
+has a terminal: a two-turn `agy` call keeps its open input, so message it
+with `orchestrator message` ([above](#watch-a-running-run)), and a Codex
+call runs headless (its client is designed, not built). Plain calls, agent
+turns and phased calls never get one. The Chat tab and
 `report`'s `## In Flight` show the commands too, the read-only one first:
 
 - **Watch** with `tmux -S <socket> attach -r -t <session>:provider-interactive`.

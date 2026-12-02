@@ -1,6 +1,7 @@
 # nanoBragg Reference Harness
 
-Status: offline maintenance harness, scoped-simplified-harness-v1.
+Status: offline maintenance harness, scoped-simplified-harness-v1, with no
+tests ([testing guide](../../../tests/README.md#workflow-and-demo-smoke-checks)).
 This produces expected tensors for the scoped nanoBragg accumulation task;
 it does not establish parity with the complete external nanoBragg program.
 

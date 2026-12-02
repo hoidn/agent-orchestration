@@ -6,7 +6,7 @@ Purpose: Central place for how to run, scope, and reason about E2E tests in this
 - Run commands from the repository root so imports, relative paths, and fixture layout stay stable.
 - Treat fresh command output as mandatory evidence. Do not claim a change is verified unless you just ran the relevant check.
 - Prefer the narrowest relevant `pytest` selector first. Expand to broader suites only when the changed surface justifies it.
-- For the broad check after narrow selectors, run a random tenth of the suite: `pytest -q -n 16 --dist=worksteal --sample 10` (about two minutes). Run the whole suite, the same command without `--sample` (about 15 to 24 minutes at 16 workers, depending on load; about 24,700 tests on 2026-11-15), before merging to `main`; keep long runs in tmux. Install `.[dev]` for the required pytest-xdist plugin.
+- For the broad check after narrow selectors, run a random tenth of the suite: `pytest -q -n 16 --dist=worksteal --sample 10` (about two minutes). Run the whole suite, the same command without `--sample` (about 15 to 30 minutes at 16 workers, depending on load), once per finished line of work (a plan or design whose tasks are all merged), before a release or tag, and at roadmap phase gates; a single batch merges to `main` on its narrow modules and a sampled run (`AGENTS.md` owns the rule and what compiler changes add). Keep long runs in tmux. Install `.[dev]` for the required pytest-xdist plugin.
 - If you add or rename tests, run `pytest --collect-only` on those modules before claiming coverage exists.
 - Tests never reach a real provider CLI. The session puts blocking `claude`, `codex`, `omp`, `pi` and `agy` stubs first on `PATH` and fails the run if one is invoked (`tests/conftest.py`; the summary lists each hit with its test). Install a stand-in and pass `closed_path(...)` from `tests/agent_session_shims.py` to the subprocess; do not append the inherited `PATH`. The opt-in live smoke tests need `ORC_TEST_ALLOW_REAL_PROVIDERS=1`, which turns the guard off and spends provider calls.
 - Do not edit a reduced memo row in place. The reducer continues from its last fold in the process, so a row changed in memory no longer matches the journal. A test that forges a journal edits a deep copy or rewrites the file; `tests/memo_fold_guard.py` (autouse in the evaluated, host-input, Python-frontend, run-ref, dashboard and report tests) compares each cached fold with a fresh reduction at teardown and fails the test otherwise.
@@ -105,7 +105,7 @@ pytest --collect-only -q tests/e2e
 ```
 
 ## Recommended Workflow
-1) Local development: start with narrow owner tests. For the routine broad check, run a random tenth of the suite: `pytest -q -n 16 --dist=worksteal --sample 10` (a failed run keeps its seed, so the next `--sample` run repeats the same tests; a passing run draws a new seed). Run the whole suite, without `--sample`, before merging to `main`.
+1) Local development: start with narrow owner tests. For the routine broad check, run a random tenth of the suite: `pytest -q -n 16 --dist=worksteal --sample 10` (a failed run keeps its seed, so the next `--sample` run repeats the same tests; a passing run draws a new seed). Run the whole suite, without `--sample`, once the line of work is finished, before a release or tag, and at phase gates (see above).
 2) Before merging a feature that touches orchestration flow or provider integration, run the relevant E2E checks locally, enabling live cases with their required opt-in, CLI, and authentication.
 3) CI: keep E2E in a separate job or schedule (nightly). Skip when secrets/network are unavailable.
 
@@ -124,6 +124,11 @@ to retained demo workspace staging, run the provisioning coverage:
 ```bash
 pytest tests/test_demo_provisioning.py -q
 ```
+
+The nanoBragg demo seeds (`examples/demo_task_nanobragg_*`), their evaluators
+(`orchestrator/demo/evaluators/nanobragg_*.py`), their scripts and reference
+harnesses (`scripts/demo/*nanobragg*`) have no tests in this suite. A change to
+them is unverified unless you check it by hand.
 
 ## Conventions
 - Keep E2E fixtures explicit about filesystem layout (e.g., `inbox/`, `processed/`, `failed/`, `artifacts/`).

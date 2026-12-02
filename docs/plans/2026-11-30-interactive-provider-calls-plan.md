@@ -1,7 +1,9 @@
 # Interactive Provider Calls: Implementation Plan
 
-**Status: T1 on `main`; T2 built on branch `interactive/t2` (T2.1 and T2.2; owner decision 6,
-2026-12-02), its owner's browser check T2.3 not recorded; T3 to T6 not started.** T1 (the Claude client) is built and merged, and its live check L1-Claude passed
+**Status: T1 and T2 on `main` (T2.1 and T2.2; owner decision 6, 2026-12-02), T2's owner's
+browser check T2.3 not recorded; T3 (the Codex client) designed and selected on 2026-12-02, T3.0
+first, none of it on `main`; L1-Codex stage 1 run, stage 2 not approved; T4 to T6 not started.**
+T1 (the Claude client) is built and merged, and its live check L1-Claude passed
 ([ledger](#ledger)). This plan orders the prerequisites of the
 [design](../design/provider_interactive_calls.md):
 

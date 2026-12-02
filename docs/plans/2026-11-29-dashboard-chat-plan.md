@@ -8,8 +8,10 @@ recorded check. The owner asked for the tab on 2026-11-29 and decided
 level 3 on 2026-11-30; the [ledger](#ledger) holds both and the coordinator's rulings. It plans
 the three levels of the [design](../design/dashboard_chat.md) and the open-input launch mode
 level 2 needs. Level 3, a link to a terminal in the browser for an ended call's conversation, is
-tranche [T6](#t6-the-browser-terminal-design-x1-to-x10); a terminal for a live call is not
-planned. It is
+tranche [T6](#t6-the-browser-terminal-design-x1-to-x10). The link to a live interactive task
+turn's pane is tranche T2 of the
+[interactive calls plan](2026-11-30-interactive-provider-calls-plan.md) (on `main`); a live
+headless call has no terminal, and this plan plans none. It is
 a plan, not a contract and not copy-safe guidance. Behavior is owned by `specs/` and by the
 design's contracts I, O, A, B, S and X. Read against `main` at `1e17aa68`. No task makes a provider
 call; every run uses stand-ins on a closed `PATH`. The live checks are
