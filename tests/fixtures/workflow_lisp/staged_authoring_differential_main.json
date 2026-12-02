@@ -4709,10 +4709,6 @@
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
  ],
- "d5-call-called-where-bound~bound": [
-  "builds",
-  "sha256:79053e5a77ffcd7d967a296a6f236c00a834e633be9560255f044d65b4146c5c"
- ],
  "d5-call-computed": [
   "refused",
   "procedure_lowering_unresolved"
@@ -4721,9 +4717,17 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-call-direct~bound": [
+  "builds",
+  "sha256:79053e5a77ffcd7d967a296a6f236c00a834e633be9560255f044d65b4146c5c"
+ ],
  "d5-call-effect": [
   "refused",
   "name_unknown"
+ ],
+ "d5-call-effect~bound": [
+  "builds",
+  "sha256:1469286e62f7450d2a0dbeeee5c22f41e4c7492f85da73de4193855b097d786e"
  ],
  "d5-call-let": [
   "refused",
@@ -4737,18 +4741,22 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-call-two-bound~bound": [
+  "builds",
+  "sha256:2a281f0e50c31d0de7250f1ff8d13cb12611f2d69a8dcd303fc4700b5a2cd4d1"
+ ],
  "d5-call-two-uses": [
   "refused",
   "procedure_lowering_unresolved"
+ ],
+ "d5-call-two-uses~bound": [
+  "builds",
+  "sha256:4d32bef113f9cfbb1756bdd7f3c888a6f8ba756fed90712bdfdc79d9a94eef0e"
  ],
  "d5-loop-called-where-bound": [
   "crash",
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
- ],
- "d5-loop-called-where-bound~bound": [
-  "builds",
-  "sha256:e9482c62489544dfa01f4bd616aac501afd890af9f1c1daebd9fcdac36b62ae2"
  ],
  "d5-loop-computed": [
   "refused",
@@ -4758,9 +4766,17 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-loop-direct~bound": [
+  "builds",
+  "sha256:e9482c62489544dfa01f4bd616aac501afd890af9f1c1daebd9fcdac36b62ae2"
+ ],
  "d5-loop-effect": [
   "refused",
   "name_unknown"
+ ],
+ "d5-loop-effect~bound": [
+  "builds",
+  "sha256:9dd779b7c2edbf9c27cc537c09e6ba581d800022fe5eeaad837a82f034dc0bdf"
  ],
  "d5-loop-let": [
   "refused",
@@ -4774,18 +4790,22 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-loop-two-bound~bound": [
+  "builds",
+  "sha256:310e612119ee123ba9c66baf27f9e436e78c9325d32613b5bac2aa10964e2572"
+ ],
  "d5-loop-two-uses": [
   "refused",
   "procedure_lowering_unresolved"
+ ],
+ "d5-loop-two-uses~bound": [
+  "builds",
+  "sha256:a7c3a9a2f295c9ddaeaf48c4408ce6b61605a97353ed01cc997fdfe5610871ff"
  ],
  "d5-map-called-where-bound": [
   "crash",
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
- ],
- "d5-map-called-where-bound~bound": [
-  "builds",
-  "sha256:c09fade8cac8329f6eb3c5ef8c28d2a9f3cf3ca0633a2d6bed93d6d6cc8459d5"
  ],
  "d5-map-computed": [
   "refused",
@@ -4795,9 +4815,17 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-map-direct~bound": [
+  "builds",
+  "sha256:c09fade8cac8329f6eb3c5ef8c28d2a9f3cf3ca0633a2d6bed93d6d6cc8459d5"
+ ],
  "d5-map-effect": [
   "refused",
   "name_unknown"
+ ],
+ "d5-map-effect~bound": [
+  "builds",
+  "sha256:06bc8383c0fb18acc53704dec7300888e74b41dbdb4e26750c96e9ccbddf058a"
  ],
  "d5-map-let": [
   "refused",
@@ -4811,18 +4839,22 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-map-two-bound~bound": [
+  "builds",
+  "sha256:0283915609844ffebbfabe3d53d24aa945ace22c515b26cab19b72b92d2032c8"
+ ],
  "d5-map-two-uses": [
   "refused",
   "procedure_lowering_unresolved"
+ ],
+ "d5-map-two-uses~bound": [
+  "builds",
+  "sha256:b85561cbf27e5fe4eeafb45504d51a751e3483b3c69c6e208256d71126ca1886"
  ],
  "d5-operand-called-where-bound": [
   "crash",
   "KeyError",
   "workflow_lisp/compiler.py:_compile_stage3_graph"
- ],
- "d5-operand-called-where-bound~bound": [
-  "builds",
-  "sha256:774251ba992afce1cb4bbbf4b4f03eb650d47371f70fc2221999369b58cd3697"
  ],
  "d5-operand-computed": [
   "refused",
@@ -4832,9 +4864,17 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-operand-direct~bound": [
+  "builds",
+  "sha256:774251ba992afce1cb4bbbf4b4f03eb650d47371f70fc2221999369b58cd3697"
+ ],
  "d5-operand-effect": [
   "refused",
   "name_unknown"
+ ],
+ "d5-operand-effect~bound": [
+  "builds",
+  "sha256:4f39bdef5cdacd91a91b520abf80f5c78a4107c6dc82d5af1034e89a02789b59"
  ],
  "d5-operand-let": [
   "refused",
@@ -4848,9 +4888,17 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-operand-two-bound~bound": [
+  "builds",
+  "sha256:8eebc7c1b93f3ae6d45be3b7b0b9b070462222c073abc7e61bd98e8942392af2"
+ ],
  "d5-operand-two-uses": [
   "refused",
   "procedure_lowering_unresolved"
+ ],
+ "d5-operand-two-uses~bound": [
+  "builds",
+  "sha256:4ed24af2eda1a668a7817f9c37a2f1016a62dae5e7c4ed63e8efbc32aab50229"
  ],
  "d5-r-d5-let-literal": [
   "refused",
@@ -4863,6 +4911,10 @@
  "d5-r-d5-mid": [
   "refused",
   "procedure_lowering_unresolved"
+ ],
+ "d5-r-d5-mid~bound": [
+  "builds",
+  "sha256:4a1dc58b5e990f915d15b6d6e2fd01fb3e2c6e67f96ab1040171922de67ae4cb"
  ],
  "d5-r-d5-other-param-literal-ref": [
   "builds",
@@ -4881,8 +4933,16 @@
   "refused",
   "procedure_lowering_unresolved"
  ],
+ "d5-r-d5-two-calls~bound": [
+  "builds",
+  "sha256:7b2499482d1d15bdbd2c395334956e5aff260e02dbcece5e73e98a0cb63093f8"
+ ],
  "d5-r-d5-workflow-input": [
   "refused",
   "name_unknown"
+ ],
+ "d5-r-d5-workflow-input~bound": [
+  "builds",
+  "sha256:13abf4c85ec398faa52ac161be1efd2d94c24fb3277424e1e7d0a7a7df3b22a9"
  ]
 }

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import InitVar, dataclass, field, replace
 from hashlib import sha1
 from typing import TYPE_CHECKING
@@ -853,7 +854,7 @@ def normalize_resolved_inline_procedure_calls(
 
         for candidate in walk_expr(value):
             if isinstance(candidate, ProcedureCallExpr):
-                _binding, owner, _args = select_call_procedure(
+                _binding, owner, _args, _references = select_call_procedure(
                     candidate,
                     candidate.args,
                     proc_ref_bindings=proc_ref_bindings,
@@ -883,8 +884,9 @@ def normalize_resolved_inline_procedure_calls(
         args: tuple[ExprNode, ...],
         proc_ref_bindings: Mapping[str, object],
         workflow_ref_bindings: Mapping[str, object],
-    ) -> object | None:
-        """Consume the exact settled row selected by shared ref resolvers."""
+    ) -> tuple[object | None, Mapping[str, object]]:
+        """Consume the exact settled row selected by shared ref resolvers; with it, the references selected for the
+        call's `ProcRef` parameters (empty where no row is selected)."""
 
         specialization = getattr(procedure, "specialization", None)
         selected_proc_bindings = dict(
@@ -939,16 +941,20 @@ def normalize_resolved_inline_procedure_calls(
             not required_proc_bindings.issubset(selected_proc_bindings)
             or not required_workflow_bindings.issubset(selected_workflow_bindings)
         ):
-            return None
+            return None, {}
         if not selected_proc_bindings and not selected_workflow_bindings:
-            return procedure
+            return procedure, {}
         rows = materialized_specialization_rows(
             procedure,
             workflow_ref_bindings=selected_workflow_bindings,
             proc_ref_bindings=selected_proc_bindings,
             typed_procedures=typed_procedures_by_name,
         )
-        _refuse_bound_parameter_passed_on(selected_proc_bindings.values(), allocator.formal_names)
+        # A reference over a renamed parameter is read through the map of renamed binders where the expansion expands
+        # the call; one whose binder has no live entry stays refused (a call the expansion keeps is refused in `kept`).
+        _refuse_bound_parameter_passed_on(
+            selected_proc_bindings.values(), allocator.formal_names,
+            live=_binders_readable_in(allocator.renamed_binders, typed_procedures_by_name))
         # A field of a renamed parameter passed on: the parameter refusal above does not see it (`walk_expr`
         # does not enter a field's base), and the closed build cannot read it.
         _refuse_moved_bound_value(
@@ -971,7 +977,7 @@ def normalize_resolved_inline_procedure_calls(
                     ),
                 )
             )
-        return rows[0]
+        return rows[0], selected_proc_bindings
 
     def select_call_procedure(
         expr: ProcedureCallExpr,
@@ -979,22 +985,23 @@ def normalize_resolved_inline_procedure_calls(
         *,
         proc_ref_bindings: Mapping[str, object],
         workflow_ref_bindings: Mapping[str, object],
-    ) -> tuple[object | None, object | None, tuple[ExprNode, ...]]:
+    ) -> tuple[object | None, object | None, tuple[ExprNode, ...], Mapping[str, object]]:
         selected_binding = proc_ref_bindings.get(expr.callee_name)
         selected_name = getattr(selected_binding, "call_target_name", expr.callee_name)
         candidate_procedure = typed_procedures_by_name.get(selected_name)
         procedure = candidate_procedure
         expansion_args = rewritten_args
+        references: Mapping[str, object] = {}
         if candidate_procedure is not None:
             authored_params = candidate_procedure.signature.params
-            selected_procedure = select_materialized_procedure(
+            selected_procedure, references = select_materialized_procedure(
                 candidate_procedure,
                 args=rewritten_args,
                 proc_ref_bindings=proc_ref_bindings,
                 workflow_ref_bindings=workflow_ref_bindings,
             )
             if selected_procedure is None:
-                return selected_binding, None, rewritten_args
+                return selected_binding, None, rewritten_args, references
             procedure = selected_procedure
             selected_specialization = getattr(procedure, "specialization", None)
             selected_compile_time_params = {
@@ -1009,7 +1016,7 @@ def normalize_resolved_inline_procedure_calls(
                     )
                     if param_name not in selected_compile_time_params
                 )
-        return selected_binding, procedure, expansion_args
+        return selected_binding, procedure, expansion_args, references
 
     def rewrite(
         expr: ExprNode,
@@ -1178,7 +1185,7 @@ def normalize_resolved_inline_procedure_calls(
                 )
                 for arg in expr.args
             )
-            selected_binding, procedure, expansion_args = select_call_procedure(
+            selected_binding, procedure, expansion_args, call_references = select_call_procedure(
                 expr,
                 rewritten_args,
                 proc_ref_bindings=proc_ref_bindings,
@@ -1186,7 +1193,13 @@ def normalize_resolved_inline_procedure_calls(
             )
 
             def kept() -> ProcedureCallExpr:
-                """The call as written, its references refused where the closed build cannot read them."""
+                """The call as written, its references refused where the closed build cannot read them: a callee
+                the expansion keeps is lowered on its own and reads a passed value through any visible binder of
+                equal identity, so a reference over a renamed parameter passed to it stays refused."""
+                _refuse_bound_parameter_passed_on(call_references.values(), allocator.formal_names)
+                _refuse_argument_name_unknown_in_kept_callee(
+                    call_references, procedure, procedure_catalog=procedure_catalog, proc_ref_env=proc_ref_bindings,
+                    typed_procedures_by_name=typed_procedures_by_name)
                 passed = (resolve_proc_ref_value(arg, procedure_catalog=procedure_catalog, proc_ref_env=proc_ref_bindings)
                           for arg in rewritten_args) if procedure_catalog is not None else ()
                 _refuse_moved_bound_value((selected_binding, *passed), proc_ref_env=proc_ref_bindings,
@@ -1318,8 +1331,9 @@ def normalize_resolved_inline_procedure_calls(
                 static_value_bindings = dict(
                     getattr(specialization, "value_bindings", {})
                 )
-                static_value_bindings.update({argument.name: argument.value_expr
-                    for argument in getattr(selected_binding, "bound_args", ())})
+                bound_args = tuple(_read_renamed_argument(argument, allocator, visible_bindings)
+                                   for argument in getattr(selected_binding, "bound_args", ()))
+                static_value_bindings.update({argument.name: argument.value_expr for argument in bound_args})
                 from .expression_traversal import map_expr
                 capture_prefix = []
                 capture_prefix_rows = []
@@ -1343,10 +1357,7 @@ def normalize_resolved_inline_procedure_calls(
                     for param_name in static_value_bindings
                     if param_name in bound_param_types
                 )
-                bound_capture_sources = {
-                    argument.name: argument
-                    for argument in getattr(selected_binding, "bound_args", ())
-                }
+                bound_capture_sources = {argument.name: argument for argument in bound_args}
                 local_capture_names = getattr(
                     procedure.definition.generated_local_procedure, "capture_names", ())
                 static_capture_rows = tuple(
@@ -1400,14 +1411,11 @@ def normalize_resolved_inline_procedure_calls(
                 )
                 # Formals are renamed before nested calls expand: a nested
                 # call copies in the bound values of its callee's
-                # specialization, whose names belong to their definition.
-                expanded = LetStarExpr(
-                    bindings=(
-                        *capture_prefix,
-                        *static_call_bindings.bindings,
-                        *call_bindings.bindings,
-                    ),
-                    body=rewrite(
+                # specialization, whose names belong to their definition,
+                # and reads a parameter's fresh name through its binder.
+                with allocator.parameters_renamed(procedure.typed_body.binding_environment,
+                                                  call_bindings.formal_names):
+                    expanded_body = rewrite(
                         _rename_free_names(
                             cloned_body,
                             {
@@ -1417,7 +1425,14 @@ def normalize_resolved_inline_procedure_calls(
                         ),
                         proc_ref_bindings=body_proc_ref_bindings,
                         workflow_ref_bindings=body_workflow_ref_bindings,
+                    )
+                expanded = LetStarExpr(
+                    bindings=(
+                        *capture_prefix,
+                        *static_call_bindings.bindings,
+                        *call_bindings.bindings,
                     ),
+                    body=expanded_body,
                     span=expr.span,
                     form_path=expr.form_path,
                     expansion_stack=helper_stack,
@@ -1525,6 +1540,23 @@ class _ExpansionNameAllocator:
     ordinal: int = 0
     reserved_names: set[str] = field(default_factory=set)
     formal_names: set[str] = field(default_factory=set)  # the parameters of every expanded call, renamed
+    # `_binder_key` of each parameter binder of a procedure whose body is being expanded -> its fresh name, or
+    # `_SECOND_PUSH` when two specializations of one base are live in one chain.
+    renamed_binders: dict[tuple[str | None, object], object] = field(default_factory=dict)
+
+    @contextmanager
+    def parameters_renamed(self, binders: Mapping[str, object], fresh_names: Mapping[str, str]) -> Iterator[None]:
+        """While an expanded body is rewritten, map each parameter's binder (`binders`) to its fresh name."""
+        saved = self.renamed_binders
+        self.renamed_binders = dict(saved)
+        for param, fresh in fresh_names.items():
+            if binders.get(param) is not None:
+                key = _binder_key(binders[param])
+                self.renamed_binders[key] = _SECOND_PUSH if key in saved else fresh
+        try:
+            yield
+        finally:
+            self.renamed_binders = saved
 
     def reserve_expr(self, expr: ExprNode) -> None:
         self.reserved_names.update(
@@ -1569,24 +1601,197 @@ def _static_capture_row(argument, is_capture: bool, formal_names: set[str]) -> t
     return argument.source_binding_identity, argument.type_ref
 
 
-def _refuse_bound_parameter_passed_on(references, formal_names: set[str]) -> None:
+def _refuse_bound_parameter_passed_on(references, formal_names: set[str], *,
+                                      live: Mapping[tuple[str | None, object], object] | None = None) -> None:
     """D5 of the staged-authoring plan. When a `bind-proc` argument of `references` reads a parameter of a pure
     procedure expanded where it is called, which the expansion renamed, refuse by name, whether or not a
     specialization row matches (keyed by the argument's binder, one does): the binder recorded for the argument is
-    the parameter's, which binds nothing where the procedure is expanded, so such a reference cannot be passed on
-    yet."""
+    the parameter's, which binds nothing where the procedure is expanded.
+
+    With `live` (the expansion's map of renamed binders, at a call it may expand), an argument is admitted when the
+    binder of every renamed parameter it reads has an entry there: the expanded callee reads it through the map
+    (`_read_renamed_argument`). Without `live` (a call the expansion keeps) every such argument is refused."""
 
     arguments = (argument for reference in references for argument in getattr(reference, "bound_args", ()))
     for argument in arguments:
-        if any(_reads_renamed_formal(node, formal_names) for node in walk_expr(argument.value_expr)):
-            raise LispFrontendCompileError((LispFrontendDiagnostic(
-                code="proc_ref_binding_parameter_unsupported",
-                message=(f"`bind-proc` binds `:{argument.name}` to a value that reads a parameter of the procedure "
-                         "it is written in, and the reference is passed to a `ProcRef` parameter; that is not "
-                         "supported yet. Bind the reference where the procedure is called and pass it in as a "
-                         "`ProcRef` parameter"),
-                span=argument.keyword_span, form_path=argument.keyword_form_path,
-                expansion_stack=argument.keyword_expansion_stack),))
+        binders = list(_renamed_reads(argument.source_binding_identity, argument.value_expr, formal_names))
+        if binders and (live is None or any(binder is None or _binder_key(binder) not in live for binder in binders)):
+            _refuse_bound_parameter(argument)
+
+
+def _refuse_bound_parameter(argument) -> None:
+    raise LispFrontendCompileError((LispFrontendDiagnostic(
+        code="proc_ref_binding_parameter_unsupported",
+        message=(f"`bind-proc` binds `:{argument.name}` to a value that reads a parameter of the procedure "
+                 "it is written in, and the reference is passed to a `ProcRef` parameter; that is not "
+                 "supported yet. Bind the reference where the procedure is called and pass it in as a "
+                 "`ProcRef` parameter"),
+        span=argument.keyword_span, form_path=argument.keyword_form_path,
+        expansion_stack=argument.keyword_expansion_stack),))
+
+
+def _renamed_reads(binder, value: ExprNode, formal_names: set[str]) -> Iterator[object | None]:
+    """The binder each renamed-parameter read in a bound value was typed with: the bound argument's own (`binder`),
+    else the name's origin. A `bind-proc` value with no binder of its own (a local's captures) reads through its
+    bindings' binders."""
+    if binder is None and isinstance(value, BindProcExpr):
+        for binding in value.bindings:
+            yield from _renamed_reads(binding.source_binding_identity, binding.value_expr, formal_names)
+        return
+    for node in walk_expr(value):
+        if _reads_renamed_formal(node, formal_names):
+            yield binder if binder is not None else (node.capture_origin[0] if node.capture_origin else None)
+
+
+def _lowered_on_its_own(procedure) -> bool:
+    """No call expands `procedure` (it is not inline, or it has an effect): its own body is the copy lowered."""
+    summary = getattr(procedure, "transitive_effect_summary", None)
+    return (getattr(getattr(procedure, "resolved_lowering_mode", None), "value", None) != "inline"
+            or summary is None or bool(summary.direct_effects or summary.transitive_effects))
+
+
+_SECOND_PUSH = object()  # a parameter binder pushed again while live: two specializations of one base nested
+
+
+def _module_of(procedure) -> str | None:
+    """The source file defining a typed procedure (a `let-proc` local's: its creator's), None for no procedure."""
+    definition = getattr(procedure, "definition", None)
+    return definition.span.start.path if definition is not None else None
+
+
+def _binders_readable_in(renamed_binders: Mapping, typed_procedures_by_name: Mapping[str, object]) -> Mapping:
+    """The entries of the map of renamed binders a passed reference may be read through. Not one whose binder's
+    definition is in a module while some other module writes a `let-proc` local: a procedure whose local captures its
+    own parameter does not build where another module expands it (that crash needs no reference), whichever
+    procedure the reference reaches, and `main`'s refusal of the reference kept such programs from reaching it.
+    ponytail: a whole-program test of where locals are written, not of what the expansion reaches."""
+    local_modules = {_module_of(local) for name, local in typed_procedures_by_name.items()
+                     if name.startswith("%let-proc.")}
+
+    def readable(owner: str | None) -> bool:
+        return not local_modules - {_module_of(typed_procedures_by_name.get(owner))}
+    return {key: entry for key, entry in renamed_binders.items() if readable(key[0])}
+
+
+def _binder_key(identity) -> tuple[str | None, object]:
+    """The key of a parameter binder in `_ExpansionNameAllocator.renamed_binders`: the base definition owning it and
+    its identity (an identity names no module). A `let-proc` local's owned `param` binder (its creator's typecheck)
+    keys as its `root` twin, the binder the local's specialization makes for the same parameter."""
+    if identity.kind == "param" and identity.owner is not None:
+        identity = replace(identity, kind="root", ordinal=0)
+    return identity.owner, identity
+
+
+def _same_binder(left, right) -> bool:
+    """`left` and `right` name one binder: equal identities of one owning definition."""
+    return left == right and getattr(left, "owner", None) == getattr(right, "owner", None)
+
+
+def _read_renamed_argument(argument, allocator: _ExpansionNameAllocator, visible_bindings: Mapping[str, object]):
+    """A bound argument that reads a parameter of a procedure being expanded where that parameter cannot be read
+    today (the name is not a renamed formal and its binder, owner included, is not visible under it) reads the
+    parameter's fresh name; a parameter pushed twice is refused; any other argument is returned unchanged (the
+    same object). A bare name is read through the argument's binder, a computed value through each free name's
+    `capture_origin`, a field's base included; a name written in a `bind-proc` argument (`_read_argument_name`)
+    through the binder the typecheck stamped on it."""
+
+    def fresh_name(binder) -> str | None:
+        fresh = allocator.renamed_binders.get(_binder_key(binder))
+        if fresh is _SECOND_PUSH:
+            _refuse_bound_parameter(argument)
+        return fresh
+
+    def readable(name: str, binder) -> bool:
+        return name in allocator.formal_names or _same_binder(visible_bindings.get(name), binder)
+
+    value, binder = argument.value_expr, argument.source_binding_identity
+    if binder is not None:
+        fresh = fresh_name(binder) if isinstance(value, NameExpr) and not readable(value.name, binder) else None
+        return argument if fresh is None else replace(argument, value_expr=replace(value, name=fresh))
+    if isinstance(value, NameExpr) and value.capture_origin is not None:
+        origin = value.capture_origin[0]
+        if readable(value.name, origin):
+            return argument
+        return _read_argument_name(argument, fresh_name(origin), visible_bindings)
+
+    def on_name(node: NameExpr) -> ExprNode:
+        if node.capture_origin is None or readable(node.name, node.capture_origin[0]):
+            return node
+        fresh = fresh_name(node.capture_origin[0])
+        return node if fresh is None else replace(node, name=fresh)
+
+    rewritten = map_expr(value, on_name)
+    return argument if rewritten is value else replace(argument, value_expr=rewritten)
+
+
+def _read_argument_name(argument, fresh: str | None, visible_bindings: Mapping[str, object]):
+    """A bare name written in a `bind-proc` argument, which `procedure_refs.with_bound_value_origins` stamped with
+    the parameter binder it reads (no `source_binding_identity`), where that binder is not readable: through the map
+    when its procedure is being expanded; else by name where a binder of that name is visible, as on `main` (which
+    typed the name where the reference is called); else unchanged. A copy that reads it unchanged is not lowered:
+    a call the expansion keeps refuses such a name (`_refuse_argument_name_unknown_in_kept_callee`)."""
+    value = argument.value_expr
+    if fresh is not None:
+        return replace(argument, value_expr=replace(value, name=fresh))
+    if visible_bindings.get(value.name) is not None:
+        # By name, the binder read is the one visible where the consumer is expanded, which is by construction not
+        # the stamped binder (that one is not visible): a consumer binding the name again reads its own binder, as
+        # on `main` (rows W.arg.*).
+        return replace(argument, value_expr=replace(value, capture_origin=None))
+    return argument
+
+
+def _argument_position_names(reference, *, procedure_catalog, proc_ref_env) -> Iterator[tuple[object, object]]:
+    """Each binding of a bare name in a `bind-proc` written as an argument in `reference` (nested references
+    included), with the reference that binds it: the names `procedure_refs.with_bound_value_origins` stamped with a
+    parameter binder, which carry an origin and no `source_binding_identity`."""
+    from .procedure_refs import resolve_proc_ref_value
+
+    for argument in getattr(reference, "bound_args", ()):
+        value = argument.value_expr
+        if argument.source_identity.startswith("proc-ref:") and procedure_catalog is not None:
+            nested = resolve_proc_ref_value(value, procedure_catalog=procedure_catalog, proc_ref_env=proc_ref_env)
+            yield from _argument_position_names(nested, procedure_catalog=procedure_catalog, proc_ref_env=proc_ref_env)
+        elif (isinstance(value, NameExpr) and value.capture_origin is not None
+              and argument.source_binding_identity is None):
+            yield argument, reference
+
+
+def _refuse_argument_name_unknown_in_kept_callee(references: Mapping[str, object], callee, *, procedure_catalog,
+                                                 proc_ref_env, typed_procedures_by_name) -> None:
+    """A name bound by a `bind-proc` written as an argument and passed to a call the expansion keeps, whose callee
+    calls the reference and expands its target (a pure inline procedure): the callee is lowered on its own, where
+    the name's parameter binder binds nothing and the map of renamed binders is not live. A name the callee binds
+    is read there by name, as on `main` (`_read_argument_name`); any other is refused with the code `main`'s
+    typecheck gave it, which typed the target's bound value inside the callee (`_refuse_unread_argument_name`)."""
+    # ponytail: "the callee binds it" is read as "names a parameter of the callee", and "calls the reference" as
+    # "names the parameter in its body"; a name bound only inside the callee's body is refused here, where `main`
+    # read that inner binder.
+    body = getattr(getattr(callee, "typed_body", None), "expr", None)
+    params = {name for name, _type_ref in getattr(getattr(callee, "signature", None), "params", ())}
+    used = ({getattr(node, "name", None) or getattr(node, "callee_name", None) for node in walk_expr(body)}
+            if body is not None else set())
+    for param, reference in references.items():
+        if param not in used:
+            continue
+        for argument, owner in _argument_position_names(reference, procedure_catalog=procedure_catalog,
+                                                        proc_ref_env=proc_ref_env):
+            name = argument.value_expr
+            target = typed_procedures_by_name.get(getattr(owner, "call_target_name", None))
+            if name.name not in params and target is not None and not _lowered_on_its_own(target):
+                _refuse_unread_argument_name(argument, typed_procedures_by_name)
+
+
+def _refuse_unread_argument_name(argument, typed_procedures_by_name: Mapping[str, object]) -> None:
+    """`main`'s refusal of a bound name its typecheck could not read: a parameter of a procedure (or `let-proc`
+    local) the expansion expands is the bound-parameter refusal, any other binder an unknown name."""
+    name = argument.value_expr
+    binder_owner = typed_procedures_by_name.get(name.capture_origin[0].owner)
+    if binder_owner is not None and not _lowered_on_its_own(binder_owner):
+        _refuse_bound_parameter(argument)
+    raise LispFrontendCompileError((LispFrontendDiagnostic(
+        code="name_unknown", message=f"unknown name `{name.name}`", span=name.span,
+        form_path=name.form_path, expansion_stack=name.expansion_stack),))
 
 
 def _reads_renamed_formal_field(value: ExprNode, formal_names: set[str]) -> bool:

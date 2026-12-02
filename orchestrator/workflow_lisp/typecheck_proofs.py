@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from .conditionals import CondClauseRewrite, normalize_condition_expr, rewrite_cond_clauses
 
@@ -58,6 +58,12 @@ class BindingIdentity:
     kind: str
     name: str
     ordinal: int = 0
+    # The base definition whose parameter this binder is (its qualified name; a `let-proc` local's base name for its
+    # `param` binders), read only by the pure-procedure expansion's map of renamed parameters: `path` names no
+    # module, so two definitions of one name in two modules have equal identities. Not compared, hashed, printed or
+    # keyed: every fact keyed by identity keeps its key.
+    owner: str | None = field(default=None, compare=False, hash=False, repr=False,
+                              metadata={"json_omit_always": True, "semantic_identity_omit": True})
 
 
 @dataclass(frozen=True)

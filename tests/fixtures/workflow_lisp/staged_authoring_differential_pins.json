@@ -1285,20 +1285,24 @@
   "proc_ref_binding_parameter_unsupported"
  ],
  "d5-call-direct": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:07e1ccfe715e7af3cd85a3e93dc35854ec5272360641aff2100830fd2161ff86"
+ ],
+ "d5-call-effect": [
+  "builds",
+  "sha256:e35afcc0ccc30f54be8a7b1e5184e9c978d0c1a8593f8d52fd3c1e75fff97600"
  ],
  "d5-call-let": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:e8d9921523ccc75f57be5bf65066b6e5c25c0f886c39733c6f35727ba5656639"
  ],
  "d5-call-two-bound": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:0df86dd4bc50433b66eabad89b8f4bc5f2f46abba59421bac156dd5f5073a177"
  ],
  "d5-call-two-uses": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:f4c300082383fbd6c66af6c126ba2fad3239d311d70d17015ee320f412411923"
  ],
  "d5-loop-called-where-bound": [
   "builds",
@@ -1309,20 +1313,24 @@
   "proc_ref_binding_parameter_unsupported"
  ],
  "d5-loop-direct": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:f0295cfeebfe1dac57398d0282dd7b537ad9613414ae4808eced5a4fb8b94789"
+ ],
+ "d5-loop-effect": [
+  "builds",
+  "sha256:fed6413146dfa663819bdfc754ef01e383386b188b277ee6b9d87876f237602d"
  ],
  "d5-loop-let": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:efee2cdc2690df05c04393c468f083b157632525d46192e73708249e9ce9603e"
  ],
  "d5-loop-two-bound": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:a6253647c92ef9b9fb24e07975c6205979d8f85e74e259e42ef621c47e26d209"
  ],
  "d5-loop-two-uses": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:44c23bcbf38e1d20e2f1f13616c772befbc550480a00de6589d76243c82e5a60"
  ],
  "d5-map-called-where-bound": [
   "builds",
@@ -1333,20 +1341,24 @@
   "proc_ref_binding_parameter_unsupported"
  ],
  "d5-map-direct": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:9b821422a967b82a9d5a2530a44fcd2dfaa8967ad2c43a850e3a90a9af904add"
+ ],
+ "d5-map-effect": [
+  "builds",
+  "sha256:2610a909d488c30a17fea7d32a3e90d0c5e62a9ff21781bf6d501cef4ff6e649"
  ],
  "d5-map-let": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:3106b071c715cc54890294bc8de6b005848c6851f40df72f5550a717b4668f92"
  ],
  "d5-map-two-bound": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:83cf7f7e9f3de91bad740e18198b2ca61d10e8e1a0207d8c32b2e45bcbf91171"
  ],
  "d5-map-two-uses": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:21caa50f83c1ce696b3a0e18f7e2e64c44b59dfb5d2ee08c684528a30d200b6f"
  ],
  "d5-operand-called-where-bound": [
   "builds",
@@ -1357,31 +1369,39 @@
   "proc_ref_binding_parameter_unsupported"
  ],
  "d5-operand-direct": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:d032f17ad6e57c7542b8af4d46cb2dc9731935d007a5d76863fc481013fecea2"
+ ],
+ "d5-operand-effect": [
+  "builds",
+  "sha256:aa5df4bdcf47db6e5df727fc291de0d97f3f1ab89bb7f74376ec9f6df68f0675"
  ],
  "d5-operand-let": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:e119c6f779b80b2dde2a5fb087711d965ea63d6cd4058e66f4130b45fa9e8e07"
  ],
  "d5-operand-two-bound": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:aa2511c4984c0d681de929712154b2ad62d38b39b327f45b555a625ed3787ed6"
  ],
  "d5-operand-two-uses": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:cdc4ed8a89cdfbfae4ea6fe85edd8bb59ffbaf549aa7965c4ce7dacf5b66f2c4"
  ],
  "d5-r-d5-mid": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:2c11b4e7b54af6cdda7ecd9deb62619b4e01c9df6067e411c2d2bcbcbeed2b47"
  ],
  "d5-r-d5-param-bound-not-passed": [
   "builds",
   "sha256:ebd14bf3862368b7aa2b218a22042305775a661772c1ad10a0bbe68fbee3d2f4"
  ],
  "d5-r-d5-two-calls": [
-  "refused",
-  "proc_ref_binding_parameter_unsupported"
+  "builds",
+  "sha256:21de462aea6ab5d4f9af0e1478157da946b8764b358d324fc7b88516b6384584"
+ ],
+ "d5-r-d5-workflow-input": [
+  "builds",
+  "sha256:2fe6c4afc86ca2a67723df89bede2dc8b4f17a958ed686a2717970cbcc61aa81"
  ]
 }

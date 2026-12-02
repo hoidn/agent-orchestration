@@ -39,7 +39,7 @@ def test_case_keeps_its_main_outcome_or_its_pin(tmp_path: Path, case_id: str) ->
     elif case_id in PINS:
         assert after == PINS[case_id]
     elif after[0] in ("crash", "traceback"):
-        assert tuple(after) in set(KNOWN.values())
+        assert tuple(after) in KNOWN.values()
 
 
 @pytest.mark.parametrize("case_id", sorted(BOUND_VALUES))

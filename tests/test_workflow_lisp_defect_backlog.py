@@ -104,7 +104,19 @@ design's review) by its Part B, the frozen specialization key; its differential 
 T9.5-local-capture-passed and their workflow spellings computed-capture-kept-callee and computed-capture-local-passed;
 its review, T9.5-passed-kept-callee-workflow-ref, T9.5-parameter-field-passed, T9.5-argument-computed-let-name and the
 open rows bound-argument-consumer-parameter-* (an argument-position `bind-proc` read through the consumer's parameter)
-and bind-proc-macro-computed-names (two macro expansions sharing one key).
+and bind-proc-macro-computed-names (two macro expansions sharing one key). Its Part A, the map of renamed parameter
+binders, fixed E8, E23-input and let-proc-alias-capture-rebound-pure-parameter and entered the rows of its outline's
+Task 4 (the -pure-parameter-*, E8-*, procref-parameter-*, local-* and same-name-module-* rows, w03, z02, apply1-self*,
+and the open rows E8-computed-parameter, same-name-module-kept-callee-reads-own-parameter, E8-same-name-module-effect*,
+effect-literal-*, procref-parameter-self-apply, local-shadowing-captured-reference and
+local-parameter-shadows-procedure-parameter*); its build added let-proc-capture-parameter-field-* and the open rows
+bound-argument-consumer-parameter-procedure-renamed and -local-renamed, and its differential the open rows
+local-shadowing-captured-reference-self and bound-argument-consumer-kept-each; its review, the open rows W.nestarg.*
+(a nested argument `bind-proc`), W.arg.* (an argument `bind-proc` over a workflow input, read by name in a consumer
+that binds it again), cross-module-local-capture-* (a module's `let-proc` local capturing its own parameter, expanded
+by another module) and kept-callee-*-binds-name-input (a kept callee binding the name only in its body, silently
+wrong on `main`), kept-callee-expanded-parameter, and the row same-module-local-capture-reference; its second
+review, the open rows t4, t4b, c-mod-lib-local-input, W.arg.kmn and W.arg.ploop and the row t2.
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -219,7 +231,6 @@ KNOWN: dict[str, tuple] = {
     "E6": refused("name_unknown"),
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
-    "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
     "T9.1-bind-proc-if-condition": refused("proc_ref_literal_required"),
     "T9.1-local-parameter-capture-if-literal": refused("proc_ref_literal_required"),
     "T9.1-local-parameter-capture-if-input": refused("proc_ref_literal_required"),
@@ -233,12 +244,44 @@ KNOWN: dict[str, tuple] = {
     "bound-argument-consumer-parameter": value(14, "ape"), "bound-argument-consumer-parameter-computed": value(15, "ape"),
     "bound-argument-consumer-parameter-renamed": refused("name_unknown"),
     "bind-proc-macro-computed-names": value(2002),
-    "E8": refused("proc_ref_binding_parameter_unsupported"),
+    "E8-computed-parameter": refused("proc_ref_binding_parameter_unsupported"),
+    "same-name-module-kept-callee-reads-own-parameter": value([20], "o"),
+    "E8-same-name-module-effect": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "E8-same-name-module-effect-same-module": crash("ValueError",
+                                                   "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "effect-literal-bound-parameter": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "effect-literal-local-capture": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
+    "local-shadowing-captured-reference": refused("proc_ref_binding_parameter_unsupported"),
+    "local-shadowing-captured-reference-self": refused("proc_ref_binding_parameter_unsupported"),
+    "bound-argument-consumer-kept-each": refused("name_unknown"),
+    "local-parameter-shadows-procedure-parameter": CAPTURED_COMMAND,
+    "local-parameter-shadows-procedure-parameter-workflow": CAPTURED_COMMAND,
+    "local-parameter-shadows-procedure-parameter-passed": CAPTURED_COMMAND,
+    "bound-argument-consumer-parameter-procedure-renamed": refused("name_unknown"),
+    "bound-argument-consumer-parameter-local-renamed": refused("name_unknown"),
+    "W.nestarg.pl": refused("name_unknown"),
+    "W.nestarg.apek": refused("name_unknown"),
+    "W.arg.pl": value(1001),
+    "W.arg.apkr": value(22),
+    "W.arg.apek": value(20, "apek"),
+    "cross-module-local-capture-reference": refused("proc_ref_binding_parameter_unsupported"),
+    "cross-module-local-capture-reference-other": refused("proc_ref_binding_parameter_unsupported"),
+    "cross-module-local-capture-input-other": CAPTURED_COMMAND,
+    "cross-module-local-capture-control": CAPTURED_COMMAND,
+    "kept-callee-let-binds-name-input": refused("name_unknown"),
+    "kept-callee-map-binds-name-input": refused("name_unknown"),
+    "kept-callee-expanded-parameter": refused("proc_ref_binding_parameter_unsupported"),
+    "t4": refused("proc_ref_binding_parameter_unsupported"),
+    "t4b": refused("proc_ref_binding_parameter_unsupported"),
+    "c-mod-lib-local-input": CAPTURED_COMMAND,
+    "W.arg.kmn": refused("name_unknown"),
+    "W.arg.ploop": refused("name_unknown"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
     "E12": BUILDS,
     "E13": ("digests", 1),
-    "E23-local": refused("name_unknown"), "E23-input": refused("name_unknown"),
+    "E23-local": refused("name_unknown"),
     "E24": refused("path_join_under_type_invalid"),
     "E26": refused("procedure_call_unknown"),
     "E27": ("ran", 2, 0, 0, "resume_preflight_failed"),
@@ -483,6 +526,44 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "bound-argument-consumer-parameter-computed": ("value", 15, "ape"),
     "bound-argument-consumer-parameter-renamed": ("refused", "name_unknown"),
     "bind-proc-macro-computed-names": ("value", 2002),
+    "E8-computed-parameter": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "same-name-module-kept-callee-reads-own-parameter": ("value", [20], "o"),
+    "E8-same-name-module-effect": ("crash", "ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "E8-same-name-module-effect-same-module": ("crash", "ValueError",
+                                               "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "effect-literal-bound-parameter": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "effect-literal-local-capture": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "procref-parameter-self-apply": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "local-shadowing-captured-reference": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "local-shadowing-captured-reference-self": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "bound-argument-consumer-kept-each": ("refused", "name_unknown"),
+    "local-parameter-shadows-procedure-parameter": ("crash", "ValueError",
+                                                    "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "local-parameter-shadows-procedure-parameter-workflow": ("crash", "ValueError",
+        "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "local-parameter-shadows-procedure-parameter-passed": ("crash", "ValueError",
+        "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "bound-argument-consumer-parameter-procedure-renamed": ("refused", "name_unknown"),
+    "bound-argument-consumer-parameter-local-renamed": ("refused", "name_unknown"),
+    "W.nestarg.pl": ("refused", "name_unknown"),
+    "W.nestarg.apek": ("refused", "name_unknown"),
+    "W.arg.pl": ("value", 1001),
+    "W.arg.apkr": ("value", 22),
+    "W.arg.apek": ("value", 20, "apek"),
+    "cross-module-local-capture-reference": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "cross-module-local-capture-reference-other": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "cross-module-local-capture-input-other": ("crash", "ValueError",
+                                               "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "cross-module-local-capture-control": ("crash", "ValueError",
+                                           "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "kept-callee-let-binds-name-input": ("refused", "name_unknown"),
+    "kept-callee-map-binds-name-input": ("refused", "name_unknown"),
+    "kept-callee-expanded-parameter": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "t4": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "t4b": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "c-mod-lib-local-input": ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "W.arg.kmn": ("refused", "name_unknown"),
+    "W.arg.ploop": ("refused", "name_unknown"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -799,6 +880,89 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "T9.5-local-capture-passed-literal": ("value", 6),
     "computed-capture-kept-callee": ("value", [23, 24]),
     "computed-capture-local-passed": ("value", 6),
+    "let-proc-alias-capture-rebound-pure-parameter-arm": ("value", 1),
+    "let-proc-alias-capture-rebound-pure-parameter-nested": ("value", 1),
+    "let-proc-alias-capture-rebound-pure-parameter-twice": ("value", 21),
+    "let-proc-alias-capture-rebound-pure-parameter-input": ("value", 1),
+    "let-proc-alias-capture-rebound-pure-parameter-caller-binds-m": ("value", 1),
+    "let-proc-alias-capture-rebound-pure-parameter-loop": ("value", 1),
+    "let-proc-alias-capture-rebound-pure-parameter-let-alias": ("value", 1),
+    "let-proc-alias-capture-rebound-pure-parameter-same-name-module": ("value", 101),
+    "E8-let": ("value", 3),
+    "E8-local": ("value", 3),
+    "E8-twice": ("value", 63),
+    "E8-caller-binds-k": ("value", 3),
+    "E8-consumer-parameter-k": ("value", 12),
+    "E8-consumer-parameter-k-rebound": ("value", 13),
+    "E8-computed-parameter": ("value", 4),
+    "E8-effect-outer": ("value", 3, "o"),
+    "E8-effect-outer-input": ("value", 3, "o"),
+    "E8-self-apply": ("value", 3),
+    "E8-effect-consumer-input": ("value", 3, "ape"),
+    "E8-map": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "E8-same-name-module": ("value", 12),
+    "E8-same-name-module-local": ("value", 12),
+    "E8-same-name-module-consumer": ("value", 2008),
+    "E8-same-name-module-kept": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "same-name-module-kept-callee-reads-own-parameter": ("value", [12], "o"),
+    "same-name-module-kept-callee-reads-own-parameter-other": ("value", [12], "o"),
+    "E8-same-name-module-effect": ("value", 12, "o"),
+    "E8-same-name-module-effect-same-module": ("value", 12, "o"),
+    "same-name-module-effect-caller": ("value", 2008, "o"),
+    "same-name-module-effect-caller-other": ("value", 2008, "o"),
+    "effect-literal-bound-parameter": ("value", 2, "e"),
+    "effect-literal-local-capture": ("value", 3, "o"),
+    "procref-parameter-bound-call": ("value", 3),
+    "procref-parameter-bound-call-input": ("value", 3),
+    "procref-parameter-bound-call-twice": ("value", 63),
+    "procref-parameter-bound-call-let": ("value", 3),
+    "procref-parameter-effect-caller": ("value", 3, "o"),
+    "procref-parameter-effect-caller-literal": ("value", 3, "o"),
+    "procref-parameter-self-apply": ("value", 6),
+    "apply1-self": ("value", 6),
+    "apply1-self-bound": ("value", 8),
+    "local-shadowing-captured-reference": ("value", 11),
+    "local-shadowing-captured-reference-self": ("value", 5),
+    "bound-argument-consumer-kept-each": ("value", 2, "o"),
+    "local-captured-reference-renamed": ("value", 11),
+    "local-sibling-captures-parameter": ("value", 21),
+    "local-sibling-captures-parameter-q": ("value", 21),
+    "local-parameter-shadows-procedure-parameter": ("value", 11),
+    "local-parameter-shadows-procedure-parameter-workflow": ("value", 11),
+    "local-parameter-shadows-procedure-parameter-passed": ("value", 11),
+    "local-parameter-argument-passed": ("value", 11),
+    "local-parameter-argument-passed-workflow": ("value", 11),
+    "local-parameter-argument-passed-workflow-q": ("value", 11),
+    "local-parameter-bound-let-passed": ("value", 11),
+    "local-parameter-reference-passed": ("value", 7),
+    "local-parameter-reference-passed-workflow": ("value", 7),
+    "local-parameter-argument-reference-passed": ("value", 7),
+    "local-parameter-reference-called": ("value", 7),
+    "w03": ("value", 11),
+    "z02": ("value", 3, "add"),
+    "let-proc-capture-parameter-field-passed": ("value", 5),
+    "let-proc-capture-parameter-field-rebound": ("value", 5),
+    "bound-argument-consumer-parameter-procedure-renamed": ("value", 10, "ape"),
+    "bound-argument-consumer-parameter-local-renamed": ("value", 10, "ape"),
+    "W.nestarg.pl": ("value", 3),
+    "W.nestarg.apek": ("value", 12, "apek"),
+    "W.arg.pl": ("value", 3),
+    "W.arg.apkr": ("value", 13),
+    "W.arg.apek": ("value", 12, "apek"),
+    "cross-module-local-capture-reference": ("value", 27),
+    "cross-module-local-capture-reference-other": ("value", 27),
+    "cross-module-local-capture-input-other": ("value", 27),
+    "cross-module-local-capture-control": ("value", 7),
+    "same-module-local-capture-reference": ("value", 27),
+    "kept-callee-let-binds-name-input": ("value", 3, "kl"),
+    "kept-callee-map-binds-name-input": ("value", [3]),
+    "kept-callee-expanded-parameter": ("value", [3]),
+    "t4": ("value", 19),
+    "t4b": ("value", 27),
+    "t2": ("value", 19),
+    "c-mod-lib-local-input": ("value", 27),
+    "W.arg.kmn": ("value", 3, "kmn"),
+    "W.arg.ploop": ("value", 3),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -816,7 +980,6 @@ WANTED_AT_T0: dict[str, tuple | None] = {
 # outcome where none was stated, or a value where only `builds` was, needs no entry; any other change does.
 AMENDED: dict[str, tuple[tuple | None, str]] = {
     "D9-ref": (None, "2026-11-13, coordinator ruling: D9-ref's remaining outcome is E9, entered as E9-local"),
-    "E8": (KNOWN["E8"], "2026-11-14, staged-authoring Task 0b: D5 of that plan, not fixed, refused by name"),
 }
 AMENDED_WANTED: dict[str, tuple[tuple | None, str]] = {
     "E15-missing": (("ran", 2, 0, 0, "prompt_asset_missing"),
@@ -874,6 +1037,21 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "bind-proc-macro-computed-names": ("bind-proc-macro-computed-names-literal",),
     "T9.5-local-capture-passed": ("T9.5-local-capture-passed-literal",),
     "computed-capture-local-passed": ("T9.5-local-capture-passed-literal",),
+    "E8-computed-parameter": ("E8-caller-binds-k",),
+    "same-name-module-kept-callee-reads-own-parameter": ("same-name-module-kept-callee-reads-own-parameter-other",),
+    "E8-same-name-module-effect": ("E8-same-name-module-local",),
+    "E8-same-name-module-effect-same-module": ("E8-same-name-module-local",),
+    "effect-literal-bound-parameter": ("T9.5-called-parameter",),
+    "effect-literal-local-capture": ("E8-local",),
+    "procref-parameter-self-apply": ("apply1-self", "apply1-self-bound"),
+    "local-shadowing-captured-reference": ("local-captured-reference-renamed",),
+    "local-shadowing-captured-reference-self": ("apply1-self",),
+    "bound-argument-consumer-kept-each": ("E8-effect-outer",),
+    "local-parameter-shadows-procedure-parameter": ("w03",),
+    "local-parameter-shadows-procedure-parameter-workflow": ("w03",),
+    "local-parameter-shadows-procedure-parameter-passed": ("local-captured-reference-renamed",),
+    "bound-argument-consumer-parameter-procedure-renamed": ("bound-argument-consumer-parameter-let",),
+    "bound-argument-consumer-parameter-local-renamed": ("bound-argument-consumer-parameter-let",),
     **{row_id: (f"{row_id}-distinct",) for row_id in ("bound-argument-loop-state", "bound-argument-fn-state",
         "bound-argument-macro-loop-state", "bound-argument-arm-binder", "proc-ref-parameter-loop-state")},
 }
@@ -994,6 +1172,40 @@ MKC = "(defmacro mkc (x) (bind-proc (proc-ref add) :n (+ x 0)))"
 MKC_RUN = "() -> Int (let* (ARGS (ra (mkc A)) (rb (mkc B))) (+ (apply1 ra 1) (* 1000 (apply1 rb 1))))"
 T95_LOCAL = ("(let* ((r (bind-proc (proc-ref add) :n VALUE))) (let-proc ((g ((q Int)) -> Int (r q))) "
              "(apply1 (proc-ref g) v)))")
+# Part A of the let-proc capture binders design: a parameter of an expanded pure procedure read by a bound value.
+PURE_PARAMETER = "(defproc f ((m Int)) -> Int (let-proc ((g ((q Int)) -> Int (+ m q))) BODY))"
+E8_LET = "(defproc outer ((k Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n k))) CALL))"
+E8_ARGUMENT = "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n VALUE) 1))"
+APK = "(defproc apk ((f ProcRef[Int -> Int]) (k Int)) -> Int (f k))"
+LIB_OUTER = "(defproc outer ((f ProcRef[Int -> Int]) (k Int)) -> Int (f k))"
+LIB_MAP = "(defproc outer ((f ProcRef[Int -> Int]) (k Int)) -> List[Int] (list/map-effect ((x (list k))) :max 1 (f x)))"
+LIB_C6 = "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n k) 1))"
+PROCREF_OUTER = "(defproc outer ((g ProcRef[Int -> Int]) (k Int)) -> Int BODY)"
+PROCREF_CALL = "(apply1 (bind-proc (proc-ref add) :n k) (g 0))"
+AP_SELF = "(defproc ap ((f ProcRef[Int -> Int]) (v Int)) -> Int (f (apply1 (bind-proc (proc-ref add) :n v) 0)))"
+# A local `g` whose parameter is `m` (or `q`), in `f` over `m`, BODY its use of `r`, a reference over `f`'s `m`.
+SHADOW = "(defproc f ((m Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n m))) (let-proc ((g ((P Int)) -> Int BODY)) USE)))"
+SIBLINGS = "(defproc f ((m Int)) -> Int (let-proc ((g ((P Int)) -> Int (* 2 P)) (h ((x Int)) -> Int (+ x m))) USE))"
+LOCAL_ARGUMENT = "(let-proc ((g ((P Int)) -> Int (apply1 (bind-proc (proc-ref add) :n P) 1))) (g 10))"
+LOCAL_REFERENCE = "(let-proc ((g ((x Int)) -> Int BODY)) (g 5))"
+EFFECT_OUTER = f"(defproc outer ((k Int)) -> Int (+ {E('o', 0, 'Int')} BODY))"
+# Consumers that bind `k` themselves (W.*), and a procedure whose `let-proc` local captures its own parameter `k`.
+PL = "(defproc pl ((f ProcRef[Int -> Int]) (v Int)) -> Int (let* ((k 1000)) (f v)))"
+APKR = "(defproc apkr ((f ProcRef[Int -> Int]) (v Int)) -> Int (let* ((k 11)) (f k)))"
+APEK = f"(defproc apek ((f ProcRef[Int -> Int]) (k Int)) -> Int (+ (f k) {E('apek', 0, 'Int')}))"
+NESTED_K = "(bind-proc (proc-ref apply1) :f (bind-proc (proc-ref add) :n k))"
+LOCAL_OWN = ("(defproc NAME ((f ProcRef[Int -> Int]) (k Int)) -> Int "
+             "(let-proc ((g ((x Int)) -> Int (+ x k))) (+ (f k) (apply1 (proc-ref g) 5))))")
+LOCAL_LO = "(defproc lo ((k Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x k))) (apply1 (proc-ref g) 5)))"
+REFERENCE_OUTER = "(defproc outer ((k Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n k))) (CALLEE r 10)))"
+
+
+def two(wanted: tuple, run: str, m_definitions: tuple[str, ...], lib_definitions: tuple[str, ...],
+        inputs: tuple[str, ...] = (), exports: str = "outer") -> Row:
+    """Files `m.orc` (importing `lib` as `L`) and `lib.orc`, entry `m::run`: two procedures of one name."""
+    return Row(wanted, {"m.orc": module(run, *m_definitions, head="(import lib :as L) (export run)"),
+                        "lib.orc": module("() -> Int 1", *lib_definitions, name="lib", head=f"(export {exports} run)")},
+               inputs)
 D12 = ("(defrecord Box (n Int))", "(defworkflow helper ((b Box)) -> Box b)",
        "(defworkflow invoke ((runner WorkflowRef[Box -> Box])) -> Box (record Box :n 1))")
 D17_EFFECT = ("(defproc total ((n Int) (xs List[Int])) -> Int\n"
@@ -1692,6 +1904,243 @@ ROWS: dict[str, Row] = {
         "A)", "1)").replace("B)", "10)"), ADD, AP, MKC),
     "computed-capture-local-passed": row(value(6), "((v Int)) -> Int " + T95_LOCAL.replace("VALUE", "(+ 2 3)"), ADD, AP,
                                          inputs=("v=1",)),
+    # Part A of the let-proc capture binders design (2026-12-01): while a pure procedure's body is expanded, the
+    # binder of each parameter (keyed by the base definition that owns it) maps to its fresh name, and a bound
+    # value naming that binder where nothing else binds it reads the fresh name. Fixed with
+    # let-proc-alias-capture-rebound-pure-parameter, E8 and E23-input above.
+    "let-proc-alias-capture-rebound-pure-parameter-arm": row(value(1), "() -> Int (f 1)", U, PURE_PARAMETER.replace(
+        "BODY", "(match (variant U A :n 100) ((A m) (g 0)) ((B b) 7))")),
+    "let-proc-alias-capture-rebound-pure-parameter-nested": row(value(1), "() -> Int (f2 1)", PURE_PARAMETER.replace(
+        "BODY", "(let* ((m 100)) (g 0))"), "(defproc f2 ((m Int)) -> Int (f m))"),
+    "let-proc-alias-capture-rebound-pure-parameter-twice": row(value(21), "() -> Int (+ (f 1) (* 10 (f 2)))",
+        PURE_PARAMETER.replace("BODY", "(let* ((m 100)) (g 0))")),
+    "let-proc-alias-capture-rebound-pure-parameter-input": row(value(1), "((n Int)) -> Int (f n)",
+        PURE_PARAMETER.replace("BODY", "(let* ((m 100)) (g 0))"), inputs=("n=1",)),
+    "let-proc-alias-capture-rebound-pure-parameter-caller-binds-m": row(value(1), "() -> Int (let* ((m 50)) (f 1))",
+        PURE_PARAMETER.replace("BODY", "(let* ((m 100)) (g 0))")),
+    "let-proc-alias-capture-rebound-pure-parameter-loop": row(value(1), "() -> Int (f 1)", PURE_PARAMETER.replace(
+        "BODY", "(loop/recur ((m 100)) :max 1 :on-exhausted 0 (done (g 0)))")),
+    "let-proc-alias-capture-rebound-pure-parameter-let-alias": row(value(1), "() -> Int (f 1)",
+        "(defproc f ((m Int)) -> Int (let* ((a m)) (let-proc ((g ((q Int)) -> Int (+ a q))) (let* ((m 100)) (g 0)))))"),
+    "let-proc-alias-capture-rebound-pure-parameter-same-name-module": two(value(101), "() -> Int (f 1)",
+        (PURE_PARAMETER.replace("BODY", "(L.f (proc-ref g) 10)"),),
+        ("(defproc f ((h ProcRef[Int -> Int]) (m Int)) -> Int (let* ((m 100)) (h m)))",), exports="f"),
+    "E8-let": row(value(3), "() -> Int (outer 2)", AP, ADD, E8_LET.replace("CALL", "(apply1 r 1)")),
+    "E8-local": row(value(3), "() -> Int (outer 2)", AP,
+                    "(defproc outer ((k Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x k))) (apply1 (proc-ref g) 1)))"),
+    "E8-twice": row(value(63), "() -> Int (+ (outer 2) (* 10 (outer 5)))", AP, ADD,
+                    E8_LET.replace("CALL", "(apply1 r 1)")),
+    "E8-caller-binds-k": row(value(3), "() -> Int (let* ((k 100)) (outer 2))", AP, ADD,
+                             E8_ARGUMENT.replace("VALUE", "k")),
+    "E8-consumer-parameter-k": row(value(12), "() -> Int (outer 2)", ADD, APK,
+                                   "(defproc outer ((k Int)) -> Int (apk (bind-proc (proc-ref add) :n k) 10))"),
+    "E8-consumer-parameter-k-rebound": row(value(13), "() -> Int (outer 2)", ADD,
+        APK.replace("(f k)", "(let* ((k 11)) (f k))"),
+        "(defproc outer ((k Int)) -> Int (apk (bind-proc (proc-ref add) :n k) 10))"),
+    # Open: a computed value written in a `bind-proc` argument is not typed there (`E23`, T9.2) and carries no
+    # binder, so the map cannot read it; refused as on `main`.
+    "E8-computed-parameter": row(value(4), "() -> Int (let* ((k 100)) (outer 2))", AP, ADD,
+                                 E8_ARGUMENT.replace("VALUE", "(+ k 1)")),
+    "E8-effect-outer": row(value(3, "o"), "() -> Int (outer 2)", AP, ADD,
+                           EFFECT_OUTER.replace("BODY", E23_BIND.replace("NAME", "k"))),
+    "E8-effect-outer-input": row(value(3, "o"), "((a Int)) -> Int (outer a)", AP, ADD,
+                                 EFFECT_OUTER.replace("BODY", E23_BIND.replace("NAME", "k")), inputs=("a=2",)),
+    "E8-self-apply": row(value(3), "() -> Int (let* ((v 100)) (outer 2))", AP, ADD,
+        "(defproc outer ((v Int)) -> Int (let* ((r (bind-proc (proc-ref apply1) :f (bind-proc (proc-ref add) :n v)))) "
+        "(apply1 r 1)))"),
+    "E8-effect-consumer-input": row(value(3, "ape"), "((a Int)) -> Int (outer a)", APE, ADD,
+                                    E8_LET.replace("CALL", "(ape r 1)"), inputs=("a=2",)),
+    # A reference over a parameter passed to a call the expansion keeps: the callee is lowered on its own and would
+    # read a visible binder of equal identity (`c13` below); refused as on `main`.
+    "E8-map": row(refused("proc_ref_binding_parameter_unsupported"), "() -> Int (outer 2)", EACH, ADD,
+                  E8_LET.replace("CALL", "(each r (list 1 2))")),
+    "E8-same-name-module": two(value(12), "() -> Int (outer 2)", (ADD, E8_LET.replace("CALL", "(L.outer r 10)")),
+                               (LIB_OUTER,)),
+    "E8-same-name-module-local": two(value(12), "() -> Int (outer 2)",
+        ("(defproc outer ((k Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x k))) (L.outer (proc-ref g) 10)))",),
+        (LIB_OUTER,)),
+    "E8-same-name-module-consumer": two(value(2008), "() -> Int (outer 2)",
+                                        ("(defproc outer ((k Int)) -> Int (+ (* 1000 k) (L.outer 7)))",), (ADD, AP, LIB_C6)),
+    "E8-same-name-module-kept": two(refused("proc_ref_binding_parameter_unsupported"), "() -> List[Int] (outer 2)",
+        (ADD, E8_LET.replace("-> Int", "-> List[Int]").replace("CALL", "(L.outer r 10)")), (LIB_MAP,)),
+    # Open on `main`: a callee the expansion keeps (`lib::outer`, its map body lowered on its own) reads the value
+    # passed by `m::outer` through its own parameter `k`, a visible binder of equal identity (the follow-on of the
+    # design: owners in the closed build). The `lib::other` spelling is right.
+    "same-name-module-kept-callee-reads-own-parameter": two(value([12], "o"), "((a Int)) -> List[Int] (outer a)",
+        (ADD, f"(defproc outer ((k Int)) -> List[Int] (let* ((o {E('o', 0, 'Int')}) (r (bind-proc (proc-ref add) :n k))) "
+              "(L.outer r 10)))"), (LIB_MAP,), inputs=("a=2",)),
+    "same-name-module-kept-callee-reads-own-parameter-other": two(value([12], "o"), "((a Int)) -> List[Int] (outer a)",
+        (ADD, f"(defproc outer ((k Int)) -> List[Int] (let* ((o {E('o', 0, 'Int')}) (r (bind-proc (proc-ref add) :n k))) "
+              "(L.other r 10)))"), (LIB_MAP.replace("defproc outer", "defproc other"),), inputs=("a=2",),
+        exports="other"),
+    # Open on `main`: a local capturing `k` in an `m::outer` with an effect, passed to the pure `lib::outer` (and to a
+    # consumer of the same module).
+    "E8-same-name-module-effect": two(value(12, "o"), "() -> Int (outer 2)", (EFFECT_OUTER.replace(
+        "BODY", "(let-proc ((g ((x Int)) -> Int (+ x k))) (L.outer (proc-ref g) 10))"),), (LIB_OUTER,)),
+    "E8-same-name-module-effect-same-module": row(value(12, "o"), "() -> Int (outer 2)", APK, EFFECT_OUTER.replace(
+        "BODY", "(let-proc ((g ((x Int)) -> Int (+ x k))) (apk (proc-ref g) 10))")),
+    "same-name-module-effect-caller": two(value(2008, "o"), "((a Int)) -> Int (outer a)",
+        (EFFECT_OUTER.replace("BODY", "(+ (* 1000 k) (L.outer 7))"),), (ADD, AP, LIB_C6), inputs=("a=2",)),
+    "same-name-module-effect-caller-other": two(value(2008, "o"), "((a Int)) -> Int (outer a)",
+        (EFFECT_OUTER.replace("BODY", "(+ (* 1000 k) (L.other 7))"),),
+        (ADD, AP, LIB_C6.replace("defproc outer", "defproc other")), inputs=("a=2",), exports="other"),
+    # Open on `main` and here: a procedure with an effect, called with a literal, whose body reads its parameter
+    # through a reference called by name or a local's capture (`closed/names.py:Renamer.ref`).
+    "effect-literal-bound-parameter": row(value(2, "e"), "() -> Int (p 1)", ADD, "(defproc p ((v Int)) -> Int "
+        f"(+ {E('e', 0, 'Int')} (let* ((r (bind-proc (proc-ref add) :n v))) (r 1))))"),
+    "effect-literal-local-capture": row(value(3, "o"), "() -> Int (outer 2)", EFFECT_OUTER.replace(
+        "BODY", "(let-proc ((g ((x Int)) -> Int (+ x k))) (g 1))")),
+    # A procedure with a `ProcRef` parameter is expanded as its specialization; its bound values come from rows made
+    # in the base procedure's typecheck, so a binder is owned by the base definition's name.
+    "procref-parameter-bound-call": row(value(3), "() -> Int (outer (proc-ref increment) 2)", AP, ADD, INC,
+                                        PROCREF_OUTER.replace("BODY", PROCREF_CALL)),
+    "procref-parameter-bound-call-input": row(value(3), "((a Int)) -> Int (outer (proc-ref increment) a)", AP, ADD, INC,
+                                              PROCREF_OUTER.replace("BODY", PROCREF_CALL), inputs=("a=2",)),
+    "procref-parameter-bound-call-twice": row(value(63),
+        "() -> Int (+ (outer (proc-ref increment) 2) (* 10 (outer (proc-ref increment) 5)))", AP, ADD, INC,
+        PROCREF_OUTER.replace("BODY", PROCREF_CALL)),
+    "procref-parameter-bound-call-let": row(value(3), "() -> Int (outer (proc-ref increment) 2)", AP, ADD, INC,
+        PROCREF_OUTER.replace("BODY", "(let* ((r (bind-proc (proc-ref add) :n k))) (apply1 r (g 0)))")),
+    "procref-parameter-effect-caller": row(value(3, "o"), "((a Int)) -> Int (outer a)", AP, ADD, INC,
+        PROCREF_OUTER.replace("outer", "inner").replace("BODY", PROCREF_CALL),
+        EFFECT_OUTER.replace("BODY", "(inner (proc-ref increment) k)"), inputs=("a=2",)),
+    "procref-parameter-effect-caller-literal": row(value(3, "o"), "() -> Int (outer 2)", AP, ADD, INC,
+        PROCREF_OUTER.replace("outer", "inner").replace("BODY", PROCREF_CALL),
+        EFFECT_OUTER.replace("BODY", "(inner (proc-ref increment) k)")),
+    # Two specializations of one base nested (self-application) push one key; a read then is refused (ruling (c)).
+    "procref-parameter-self-apply": row(value(6), "() -> Int (ap (bind-proc (proc-ref ap) :f (proc-ref increment)) 5)",
+                                        AP, ADD, INC, AP_SELF),
+    "apply1-self": row(value(6), "() -> Int (apply1 (bind-proc (proc-ref apply1) :f (proc-ref increment)) 5)", AP, INC),
+    "apply1-self-bound": row(value(8), "() -> Int (apply1 (bind-proc (proc-ref apply1) :f (bind-proc (proc-ref add) :n 3)) 5)",
+                             AP, ADD),
+    # A local's parameter spelled like the procedure's. A captured reference passed on has no live entry and is
+    # refused (ruling (b)); called by name it crashes on `main` and here (open).
+    "local-shadowing-captured-reference": row(value(11), "() -> Int (f 1)", AP, ADD,
+        SHADOW.replace("P", "m").replace("BODY", "(r m)").replace("USE", "(apply1 (proc-ref g) 10)")),
+    # Found by this change's differential: the same captured reference reached through a self-application of
+    # `apply1`, refused on `main` by the same rule (the captured reference's own binder has no live entry).
+    "local-shadowing-captured-reference-self": row(value(5), "() -> Int (outer 2)", AP, ADD,
+        "(defproc outer ((k Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n k))) (let-proc ((lg ((k Int)) -> Int "
+        "(r k))) (apply1 (bind-proc (proc-ref apply1) :f (proc-ref lg)) 3))))"),
+    "local-captured-reference-renamed": row(value(11), "() -> Int (f 1)", AP, ADD,
+        SHADOW.replace("P", "q").replace("BODY", "(r q)").replace("USE", "(apply1 (proc-ref g) 10)")),
+    "local-sibling-captures-parameter": row(value(21), "() -> Int (f 1)", AP,
+        SIBLINGS.replace("P", "m").replace("USE", "(apply1 (proc-ref h) (g 10))")),
+    "local-sibling-captures-parameter-q": row(value(21), "() -> Int (f 1)", AP,
+        SIBLINGS.replace("P", "q").replace("USE", "(apply1 (proc-ref h) (g 10))")),
+    "local-parameter-shadows-procedure-parameter": row(value(11), "() -> Int (f 1)", ADD,
+        SHADOW.replace("P", "m").replace("BODY", "(r m)").replace("USE", "(g 10)")),
+    "local-parameter-shadows-procedure-parameter-workflow": row(value(11), "((m Int)) -> Int (let* ((r (bind-proc "
+        "(proc-ref add) :n m))) (let-proc ((g ((m Int)) -> Int (r m))) (g 10)))", ADD, inputs=("m=1",)),
+    "local-parameter-shadows-procedure-parameter-passed": row(value(11), "() -> Int (f 1)", AP, ADD,
+        SHADOW.replace("P", "m").replace("BODY", "(apply1 r m)").replace("USE", "(g 10)")),
+    # A local's parameter read by a bound value passed on: its binder in the creator's typecheck (`param`) is owned
+    # by the local's base name and keyed as the `root` binder its specialization makes.
+    "local-parameter-argument-passed": row(value(11), "() -> Int (f 1)", AP, ADD,
+        "(defproc f ((m Int)) -> Int " + LOCAL_ARGUMENT.replace("P", "m") + ")"),
+    "local-parameter-argument-passed-workflow": row(value(11), "((m Int)) -> Int " + LOCAL_ARGUMENT.replace("P", "m"),
+                                                    AP, ADD, inputs=("m=1",)),
+    "local-parameter-argument-passed-workflow-q": row(value(11), "((m Int)) -> Int " + LOCAL_ARGUMENT.replace("P", "q"),
+                                                      AP, ADD, inputs=("m=1",)),
+    "local-parameter-bound-let-passed": row(value(11), "((m Int)) -> Int (let-proc ((g ((m Int)) -> Int (let* ((r "
+        "(bind-proc (proc-ref add) :n m))) (apply1 r 1)))) (g 10))", AP, ADD, inputs=("m=1",)),
+    "local-parameter-reference-passed": row(value(7), "() -> Int (outer 2)", AP, ADD, "(defproc outer ((k Int)) -> Int "
+        + LOCAL_REFERENCE.replace("BODY", "(let* ((r (bind-proc (proc-ref add) :n x))) (apply1 r k))") + ")"),
+    "local-parameter-reference-passed-workflow": row(value(7), "((k Int)) -> Int " + LOCAL_REFERENCE.replace(
+        "BODY", "(let* ((r (bind-proc (proc-ref add) :n x))) (apply1 r k))"), AP, ADD, inputs=("k=2",)),
+    "local-parameter-argument-reference-passed": row(value(7), "() -> Int (outer 2)", AP, ADD,
+        "(defproc outer ((k Int)) -> Int " + LOCAL_REFERENCE.replace(
+            "BODY", "(apply1 (bind-proc (proc-ref add) :n x) k)") + ")"),
+    "local-parameter-reference-called": row(value(7), "() -> Int (outer 2)", ADD, "(defproc outer ((k Int)) -> Int "
+        + LOCAL_REFERENCE.replace("BODY", "(let* ((r (bind-proc (proc-ref add) :n x))) (r k))") + ")"),
+    # Controls: a reference over a parameter captured by a local and called in the expansion (its argument is
+    # already a renamed formal, read as today), and an argument `bind-proc` over a workflow input.
+    "w03": row(value(11), "() -> Int (f 1)", ADD,
+               SHADOW.replace("P", "z").replace("BODY", "(r z)").replace("USE", "(g 10)")),
+    "z02": row(value(3, "add"), "((k Int)) -> Int " + E23_BIND.replace("NAME", "k"), AP, ADDE, inputs=("k=2",)),
+    # A field of a parameter captured by a local passed on, and called where the parameter is bound again: the map
+    # reads the field's base.
+    "let-proc-capture-parameter-field-passed": row(value(5), "() -> Int (p (record Bx :n 4))", AP, BX,
+        "(defproc p ((b Bx)) -> Int (let-proc ((g ((x Int)) -> Int (+ x b.n))) (apply1 (proc-ref g) 1)))"),
+    "let-proc-capture-parameter-field-rebound": row(value(5), "() -> Int (p (record Bx :n 4))", BX,
+        "(defproc p ((b Bx)) -> Int (let-proc ((g ((x Int)) -> Int (+ x b.n))) (let* ((b (record Bx :n 100))) (g 1))))"),
+    # A `bind-proc` argument over a parameter of a procedure with an effect passed to `ape`, lowered on its own,
+    # whose parameter is not that name: refused `name_unknown` as on `main` (the name carries its binder only for
+    # the map).
+    "bound-argument-consumer-parameter-procedure-renamed": row(value(10, "ape"), "() -> Int (p 3)", ADD,
+        APE.replace("(v Int)", "(z Int)").replace("(f v)", "(f z)"),
+        "(defproc p ((v Int)) -> Int (ape (bind-proc (proc-ref add) :n v) 7))"),
+    # Found by this change's differential: the consumer `each` (its map body a loop, lowered on its own) expands
+    # `add` over a name it does not bind; refused `name_unknown` as on `main`.
+    "bound-argument-consumer-kept-each": row(value(2, "o"), "() -> Int (let* ((k 50)) (outer 2))", ADD, EACH,
+        EFFECT_OUTER.replace("BODY", "(+ 0 (each (bind-proc (proc-ref add) :n k) (list 1 2)))")),
+    "bound-argument-consumer-parameter-local-renamed": row(value(10, "ape"), "() -> Int (outer 3)", ADD,
+        APE.replace("(v Int)", "(z Int)").replace("(f v)", "(f z)"),
+        "(defproc outer ((k Int)) -> Int (let-proc ((g ((x Int)) -> Int (ape (bind-proc (proc-ref add) :n x) 7))) "
+        "(g k)))"),
+    # A `bind-proc` nested in an argument `bind-proc` is not stamped with the binder it reads: refused as on `main`,
+    # whose typecheck reads `k` by name inside the consumer.
+    "W.nestarg.pl": row(value(3), f"((k Int)) -> Int (pl {NESTED_K} 1)", AP, ADD, PL, inputs=("k=2",)),
+    "W.nestarg.apek": row(value(12, "apek"), f"((k Int)) -> Int (apek {NESTED_K} 10)", AP, ADD, APEK,
+                          inputs=("k=2",)),
+    # An argument `bind-proc` over a workflow input passed to a pure consumer that binds the name again: the
+    # expansion reads the name by name where a binder of that name is visible (`functions._read_argument_name`),
+    # which is the consumer's own binder, by construction; as on `main`.
+    "W.arg.pl": row(value(3), "((k Int)) -> Int (pl (bind-proc (proc-ref add) :n k) 1)", ADD, PL, inputs=("k=2",)),
+    "W.arg.apkr": row(value(13), "((k Int)) -> Int (apkr (bind-proc (proc-ref add) :n k) 1)", ADD, APKR,
+                      inputs=("k=2",)),
+    # The same through a consumer lowered on its own (an effect) whose parameter is the name.
+    "W.arg.apek": row(value(12, "apek"), "((k Int)) -> Int (apek (bind-proc (proc-ref add) :n k) 10)", ADD, APEK,
+                      inputs=("k=2",)),
+    # A module's procedure whose `let-proc` local captures its own parameter does not build where another module
+    # expands it (the control, no reference at all); a reference over a parameter of the caller's module passed to
+    # it stays refused as on `main` (`functions._binders_readable_in`). In one module the same program runs.
+    "cross-module-local-capture-reference": two(value(27), "() -> Int (outer 2)",
+        (ADD, REFERENCE_OUTER.replace("CALLEE", "L.outer")), (AP, LOCAL_OWN.replace("NAME", "outer"))),
+    "cross-module-local-capture-reference-other": two(value(27), "() -> Int (outer 2)",
+        (ADD, REFERENCE_OUTER.replace("CALLEE", "L.other")), (AP, LOCAL_OWN.replace("NAME", "other")),
+        exports="other"),
+    "cross-module-local-capture-input-other": two(value(27), "((k Int)) -> Int (L.other (bind-proc (proc-ref add) "
+        ":n k) 10)", (ADD,), (AP, LOCAL_OWN.replace("NAME", "other")), inputs=("k=2",), exports="other"),
+    "cross-module-local-capture-control": two(value(7), "() -> Int (L.lo 2)", (), (AP, LOCAL_LO), exports="lo"),
+    "same-module-local-capture-reference": row(value(27), "() -> Int (outer 2)", AP, ADD,
+        LOCAL_OWN.replace("NAME", "inner"), REFERENCE_OUTER.replace("CALLEE", "inner")),
+    # A callee lowered on its own (an effect) that binds the name only in its body, a `let*` or a map binder:
+    # `main` read that binder (1001, [2]); the stamped name is refused (`_refuse_argument_name_unknown_in_kept_callee`).
+    "kept-callee-let-binds-name-input": row(value(3, "kl"), "((k Int)) -> Int (kl (bind-proc (proc-ref add) :n k) 1)",
+        ADD, f"(defproc kl ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('kl', 0, 'Int')} (let* ((k 1000)) (f v))))",
+        inputs=("k=2",)),
+    "kept-callee-map-binds-name-input": row(value([3]), "((k Int)) -> List[Int] (eachk (bind-proc (proc-ref add) "
+        ":n k) (list 1))", ADD, "(defproc eachk ((f ProcRef[Int -> Int]) (xs List[Int])) -> List[Int] "
+        "(list/map-effect ((k xs)) :max 1 (f 1)))", inputs=("k=2",)),
+    # Over a parameter of a procedure the expansion expands: `main`'s bound-parameter refusal, its code kept.
+    "kept-callee-expanded-parameter": row(value([3]), "() -> List[Int] (outer 2)", ADD,
+        "(defproc eachl ((f ProcRef[Int -> Int]) (xs List[Int])) -> List[Int] (list/map-effect ((x xs)) :max 1 (f x)))",
+        "(defproc outer ((k Int)) -> List[Int] (eachl (bind-proc (proc-ref add) :n k) (list 1)))"),
+    # The reference reaches a procedure of the binder's module, which expands one of another module whose local
+    # captures its own parameter (t4), or passes the reference on to it (t4b): refused as on `main`. A capturing
+    # local in the binder's own module does not refuse it (t2).
+    "t4": two(value(19), "() -> Int (outer 2)", (ADD, "(defproc mid ((f ProcRef[Int -> Int]) (v Int)) -> Int "
+        "(+ (f v) (L.lo 2)))", REFERENCE_OUTER.replace("CALLEE", "mid")), (AP, LOCAL_LO), exports="lo"),
+    "t4b": two(value(27), "() -> Int (outer 2)", (ADD, "(defproc mid ((f ProcRef[Int -> Int]) (v Int)) -> Int "
+        "(L.other f v))", REFERENCE_OUTER.replace("CALLEE", "mid")), (AP, LOCAL_OWN.replace("NAME", "other")),
+        exports="other"),
+    "t2": two(value(19), "() -> Int (outer 2)", (AP, ADD, "(defproc outer ((k Int)) -> Int (let-proc ((g ((x Int)) "
+        "-> Int (+ x k))) (+ (apply1 (proc-ref g) 5) (let* ((r (bind-proc (proc-ref add) :n k))) (L.ap r 10)))))"),
+        ("(defproc ap ((f ProcRef[Int -> Int]) (v Int)) -> Int (f v))",), exports="ap"),
+    # The crash of cross-module-local-capture-input-other; `main` refused it `name_unknown` only because the input
+    # is named `a` (with `k`, a literal or a `let*` reference it crashes on `main` too): the one program refused on
+    # `main` that crashes on the tip, accepted.
+    "c-mod-lib-local-input": two(value(27), "((a Int)) -> Int (L.other (bind-proc (proc-ref add) :n a) 10)", (ADD,),
+        (AP, LOCAL_OWN.replace("NAME", "other")), inputs=("a=2",), exports="other"),
+    # A kept callee binding the name in a `match` arm (`main`: `pure_expr_operand_type_mismatch`, the arm's record
+    # typed as the bound value; refused `name_unknown` here), and a pure one binding it as a loop state (`main` 1001).
+    "W.arg.kmn": row(value(3, "kmn"), "((k Int)) -> Int (kmn (bind-proc (proc-ref add) :n k) 1)", ADD, U,
+        f"(defproc kmn ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('kmn', 0, 'Int')} "
+        "(match (variant U A :n 1000) ((A k) (f v)) ((B b) 0))))", inputs=("k=2",)),
+    "W.arg.ploop": row(value(3), "((k Int)) -> Int (ploop (bind-proc (proc-ref add) :n k) 1)", ADD,
+        "(defproc ploop ((f ProcRef[Int -> Int]) (v Int)) -> Int (loop/recur ((k 1000)) :max 1 :on-exhausted 0 "
+        "(done (f v))))", inputs=("k=2",)),
     "T9.1-local-parameter-capture-if-literal": row(value(0, "e"), "() -> Int (go 1)", T91_GO),
     "T9.1-local-parameter-capture-if-input": row(value(0, "e"), "((a Int)) -> Int (go a)", T91_GO, inputs=("a=1",)),
     # The loop state counts 0, 1 and is exhausted at 2; a bound argument of the same name is 9, which the

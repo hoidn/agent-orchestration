@@ -202,19 +202,25 @@ def test_reference_chosen_by_if_refuses_with_one_diagnostic(tmp_path, reference)
 
 # ---------------------------------------------------------------------------------------------
 # D5: a `bind-proc` over a parameter of a pure procedure, passed on to a `ProcRef` parameter. The procedure
-# is expanded where it is called and its parameters renamed; the reference over the renamed parameter
-# matches no specialization made from the definition. Not fixed (the bound-reference path): a named
-# refusal that says to bind the reference in the caller.
+# is expanded where it is called and its parameters renamed. The expansion maps each parameter's binder to its
+# fresh name while the body is expanded, and the consumer's copy of the bound value reads it (Part A of the let-proc
+# capture binders design). A computed value written in the argument is not typed there and carries no binder: it
+# keeps the named refusal that says to bind the reference in the caller.
 
 D5_PROCEDURES = ("(defproc add ((n Int) (x Int)) -> Int (+ n x))",
                  "(defproc apply1 ((f ProcRef[Int -> Int]) (v Int)) -> Int (f v))")
 
 
 @pytest.mark.parametrize("body", ["(apply1 (bind-proc (proc-ref add) :n k) 1)",
-                                  "(let* ((g (bind-proc (proc-ref add) :n k))) (apply1 g 1))",
-                                  "(apply1 (bind-proc (proc-ref add) :n (+ k 0)) 1)"])
+                                  "(let* ((g (bind-proc (proc-ref add) :n k))) (apply1 g 1))"])
 def test_bound_reference_over_a_parameter_passed_on(tmp_path, body):
     outer = f"(defproc outer ((k Int)) -> Int {body})"
+
+    assert run_workflow(tmp_path, "() -> Int (outer 2)", definitions=(*D5_PROCEDURES, outer)) == (3, [])
+
+
+def test_computed_argument_reference_over_a_parameter_passed_on_refuses(tmp_path):
+    outer = "(defproc outer ((k Int)) -> Int (apply1 (bind-proc (proc-ref add) :n (+ k 0)) 1))"
 
     assert outcome(tmp_path, "() -> Int (outer 2)", *D5_PROCEDURES, outer) == (
         "refused", "proc_ref_binding_parameter_unsupported")

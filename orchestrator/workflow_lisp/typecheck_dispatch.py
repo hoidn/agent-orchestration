@@ -174,15 +174,17 @@ def typecheck_expression(
     compiler_session: CompilerSession | None = None,
     session_artifact_allowed: bool = False,
     allow_provisional_procedure_calls: bool = False,
+    binding_owner: str | None = None,
 ) -> TypedExpr:
-    """Typecheck one supported Workflow Lisp expression."""
+    """Typecheck one supported Workflow Lisp expression. `binding_owner` is set on the root binders it makes (the
+    base definition's name, `BindingIdentity.owner`)."""
 
     active_proof = proof_scope or ProofScope(facts={})
     active_binding_env: dict[str, BindingIdentity] = dict(binding_env or {})
     for name in value_env:
         active_binding_env.setdefault(
             name,
-            BindingIdentity(path=expr.form_path, kind="root", name=name, ordinal=0),
+            BindingIdentity(path=expr.form_path, kind="root", name=name, ordinal=0, owner=binding_owner),
         )
     compiler_session = compiler_session or CompilerSession()
     session_state = compiler_session.typecheck
@@ -1132,6 +1134,7 @@ def _typecheck(
                 arg_expr,
                 expected_type=expected_type,
                 value_env=dict(value_env),
+                binding_env=binding_env,
                 procedure_catalog=procedure_catalog,
                 proc_ref_resolution_context=proc_ref_resolution_context,
                 active_proc_ref_value_env=session_state.proc_ref_value_env,

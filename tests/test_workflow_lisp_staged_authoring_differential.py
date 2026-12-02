@@ -8,9 +8,11 @@ commands. A program that built on `main` builds with the same closed program dig
 except those the task changes: D2's `list_empty_type_context_required` of an empty list in a subject's argument
 and D3's `procedure_call_unknown` now build, a recursive generic call in a serial map body is
 `parametric_specialization_cycle`, and D5's `procedure_lowering_unresolved` is
-`proc_ref_binding_parameter_unsupported`; a crash is either fixed and pinned or has the signature of a row in the
-defect backlog's `KNOWN`. Every newly built program runs with the value and command log its bound spelling gives on
-`main`.
+`proc_ref_binding_parameter_unsupported`, or builds where the map of renamed parameter binders reads the bound value
+(Part A of the let-proc capture binders design, which also builds D5's `name_unknown` of a parameter read in a
+procedure with an effect or of a workflow input); a crash is either fixed and pinned or has the signature of a row
+in the defect backlog's `KNOWN`. Every newly built program runs with the value and command log its bound spelling
+gives on `main`.
 """
 
 from __future__ import annotations
@@ -33,7 +35,9 @@ CHANGED_REFUSALS = {("d2", ("refused", "list_empty_type_context_required"), "bui
                     ("d3", ("refused", "procedure_call_unknown"), "builds"),
                     ("d3", ("refused", "procedure_call_unknown"), ("refused", "parametric_specialization_cycle")),
                     ("d5", ("refused", "procedure_lowering_unresolved"),
-                     ("refused", "proc_ref_binding_parameter_unsupported"))}
+                     ("refused", "proc_ref_binding_parameter_unsupported")),
+                    ("d5", ("refused", "procedure_lowering_unresolved"), "builds"),
+                    ("d5", ("refused", "name_unknown"), "builds")}
 
 
 def test_the_expectations_cover_every_case() -> None:
@@ -55,7 +59,7 @@ def test_every_crash_left_has_a_known_signature() -> None:
     left = {case_id: tuple(PINS.get(case_id, MAIN[case_id])) for case_id in CASES}
 
     assert {case_id: outcome for case_id, outcome in left.items()
-            if outcome[0] in CRASHES and outcome not in set(KNOWN.values())} == {}
+            if outcome[0] in CRASHES and outcome not in KNOWN.values()} == {}
 
 
 def test_every_newly_built_case_has_its_bound_value() -> None:

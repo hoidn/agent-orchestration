@@ -312,6 +312,7 @@ def typecheck_procedure_definitions(
                 expected_type=signature.return_type_ref,
                 compiler_session=compiler_session,
                 allow_provisional_procedure_calls=allow_provisional_procedure_calls,
+                binding_owner=procedure_def.name if specialization is None else specialization.base_name,
             )
         except LispFrontendCompileError as exc:
             if specialization is None:
@@ -1552,12 +1553,13 @@ def _typecheck_let_proc_expr_impl(
     local_value_env.update(dict(residual_signature_params))
     local_binding_env = dict(binding_env)
     for name, _type_ref in residual_signature_params:
-        local_binding_env[name] = _allocate_binding_identity(
+        # Owned by the local's base name, as its specialization's root binder of the same parameter is.
+        local_binding_env[name] = replace(_allocate_binding_identity(
             local_binding_env,
             form_path=expr.binding.form_path,
             kind="param",
             name=name,
-        )
+        ), owner=generated_name)
     previous_proc_ref_env, previous_captured = session_state.proc_ref_value_env, session_state.captured_references
     session_state.proc_ref_value_env = local_proc_ref_env
     session_state.captured_references = references_captured_with_a_provider(previous_proc_ref_env,

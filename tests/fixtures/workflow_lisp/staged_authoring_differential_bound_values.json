@@ -1315,8 +1315,40 @@
  "d5-call-called-where-bound": [
   3
  ],
+ "d5-call-direct": [
+  3
+ ],
+ "d5-call-effect": [
+  3,
+  "w"
+ ],
+ "d5-call-let": [
+  3
+ ],
+ "d5-call-two-bound": [
+  4
+ ],
+ "d5-call-two-uses": [
+  7
+ ],
  "d5-loop-called-where-bound": [
   3
+ ],
+ "d5-loop-direct": [
+  3
+ ],
+ "d5-loop-effect": [
+  3,
+  "w"
+ ],
+ "d5-loop-let": [
+  3
+ ],
+ "d5-loop-two-bound": [
+  4
+ ],
+ "d5-loop-two-uses": [
+  7
  ],
  "d5-map-called-where-bound": [
   [
@@ -1324,10 +1356,67 @@
    3
   ]
  ],
+ "d5-map-direct": [
+  [
+   2,
+   3
+  ]
+ ],
+ "d5-map-effect": [
+  [
+   2,
+   3
+  ],
+  "w",
+  "w"
+ ],
+ "d5-map-let": [
+  [
+   2,
+   3
+  ]
+ ],
+ "d5-map-two-bound": [
+  [
+   3,
+   4
+  ]
+ ],
+ "d5-map-two-uses": [
+  [
+   5,
+   7
+  ]
+ ],
  "d5-operand-called-where-bound": [
+  3
+ ],
+ "d5-operand-direct": [
+  3
+ ],
+ "d5-operand-effect": [
+  3,
+  "w"
+ ],
+ "d5-operand-let": [
+  3
+ ],
+ "d5-operand-two-bound": [
+  4
+ ],
+ "d5-operand-two-uses": [
+  7
+ ],
+ "d5-r-d5-mid": [
   3
  ],
  "d5-r-d5-param-bound-not-passed": [
   3
+ ],
+ "d5-r-d5-two-calls": [
+  7
+ ],
+ "d5-r-d5-workflow-input": [
+  2
  ]
 }

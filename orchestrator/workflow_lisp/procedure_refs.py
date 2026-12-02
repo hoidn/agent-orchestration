@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING
 
 from .diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
+from .expression_traversal import stamp_capture_origin
 from .expressions import (
     BindProcExpr,
     EnumMemberExpr,
@@ -517,6 +518,26 @@ def with_bound_value_keys(expr: object) -> object:
         for binding in expr.bindings
     )
     return replace(expr, base_expr=with_bound_value_keys(expr.base_expr), bindings=bindings)
+
+
+def with_bound_value_origins(expr: object, *, binding_env: Mapping[str, object],
+                             value_env: Mapping[str, object]) -> object:
+    """A `bind-proc` written as an argument, whose values are not typed: a bound value that is a bare name records
+    the parameter binder it reads (`capture_origin`), a root binder or a `let-proc` local's owned `param` binder, so
+    the pure-procedure expansion can read it through its map of renamed parameters, and elsewhere by name, as before
+    (`functions._read_argument_name`). Not stamped: a computed value (a stamped name there could not be told from a
+    typed capture); a `bind-proc` nested in a bound value (its name would be read by spelling inside the consumer,
+    where a binder of that name may be the consumer's own); other binders (a stamped `list/map` binder, for one,
+    makes the expansion reify the value as a capture)."""
+    if not isinstance(expr, BindProcExpr):
+        return expr
+    parameters = {name: identity for name, identity in binding_env.items()
+                  if identity.kind == "root" or (identity.kind == "param" and identity.owner is not None)}
+    return replace(expr, bindings=tuple(
+        replace(binding, value_expr=stamp_capture_origin(binding.value_expr, binding_env=parameters,
+                                                         value_env=value_env))
+        if isinstance(binding.value_expr, NameExpr) else binding
+        for binding in expr.bindings))
 
 
 def _source_identity(expr: object) -> str:
