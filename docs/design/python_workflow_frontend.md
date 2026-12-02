@@ -210,12 +210,18 @@ plain token (`python_provider_delivery_invalid`) and an unknown keyword
 return type; there is no second `returns` or `inputs` on the fragment-backed
 call.
 
-A fill value is written in place, and the compiler admits only a literal, a
-parameter or bound result, or a field of one as a fill
-(`prompt_fill_identity_unsupported`). A Python list or an arithmetic expression
-given as a fill therefore does not build; a `@pure` helper that returns the
-value is the way to bind it. Proposed, not built: such a value is bound before
-the call ([one-file style](#one-file-style)).
+The compiler admits only a literal, a parameter or bound result, or a field of
+one as a fill (`prompt_fill_identity_unsupported`). A fill value of that kind
+is written in place: a Python `str`, `int`, `float` or `bool`, a traced
+parameter, binder or match payload, or a field of one. Any other value (a
+Python list, an enum member, a constructed record or path, a computed value
+such as `concat(task, "!")`) is bound before the call in the region that makes
+the call, under a binder named for the fill by the callee rule (`_rules`, then
+`_rules_2`), and the fill reads that name, as an `.orc` author writes
+`(rules (list ...))` in `let*`. The same applies to a host question's fills.
+An application used by two calls is bound once for each call. An empty list
+is the compiler's refusal (`list_empty_type_context_required`); the frontend
+does not guess its type.
 
 `Command(name, *, returns)` references a boundary in the supplied command
 manifest; it cannot create or replace that boundary. Calling
@@ -1264,10 +1270,11 @@ way. All of it works today except the three gaps listed after.
 
 The gaps, each proposed:
 
-1. **A list or a computed value as a fill.** A fill value that is not a
+1. **A list or a computed value as a fill. Built.** A fill value that is not a
    literal, a traced name or a field of one is bound before the call, under
    the fill's name (`_rules`), as the author of `.orc` writes `(rules (list
-   ...))` in `let*`. This changes only sources the compiler refuses today.
+   ...))` in `let*` ([prompts and effects](#prompts-and-effects)). This
+   changes only sources the compiler refused.
 2. **The manifest beside the source**, for the Python functions
    ([below](#the-api-beyond-run)).
 3. **The entry's name.** A workflow named `run`, as the `.orc` examples name

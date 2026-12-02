@@ -108,6 +108,12 @@ parameter `name` takes `name=` as that argument instead. The
 [design](design/python_workflow_frontend.md#branches-matching-and-loops)
 owns the rule and its refusals.
 
+A prompt fill takes a Python list, an enum member or a computed value such as
+`concat(task, "!")`: the frontend binds it before the call as `_<fill>`
+(`_rules`) and passes the name, since the compiler takes only a literal, a
+name or a field of one in place. An empty list is refused by the compiler;
+give it an item or pass a typed parameter.
+
 The module's `TARGET` defaults to 2.40, the only admitted target; an older
 value refuses when the generated source is compiled (`target_dsl_unsupported`,
 see [Migrating from an older target](lisp_workflow_drafting_guide.md#migrating-from-an-older-target)).

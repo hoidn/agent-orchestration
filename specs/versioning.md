@@ -1899,6 +1899,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   tracing (`python_provider_delivery_invalid`). No Python source that builds today changes its
   generated text, source map or program digest. The compiler's refusals are unchanged and are
   shown at the Python call line ([frontend design](../docs/design/python_workflow_frontend.md#provider-call-options)).
+- **Python authoring: a fill the compiler cannot take in place is bound before the call.** A
+  prompt fill, of a provider call or a host question, that is not a Python `str`, `int`, `float`
+  or `bool`, a traced name or a field of one (a Python list, an enum member, a computed value) is
+  bound in `let*` before the call, as `_<fill>` by the callee rule, and the fill reads that name
+  (before: `prompt_fill_identity_unsupported`). No Python source that builds today changes its
+  generated text, source map or program digest
+  ([frontend design](../docs/design/python_workflow_frontend.md#prompts-and-effects)).
 
 ### Run-time corrections without a new target
 

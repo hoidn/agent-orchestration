@@ -608,3 +608,69 @@ def test_provider_option_delivery_must_be_a_plain_token(tmp_path, where, value):
     with pytest.raises(PythonFrontendError) as error:
         provider_effect(tmp_path, declaration, call)
     assert error.value.code == "python_provider_delivery_invalid"
+
+
+FILL_PROMPT = '''
+from enum import Enum
+class Verdict(Enum):
+    ACCEPT = "accept"
+    REVISE = "revise"
+@record
+class Earlier:
+    verdict: Verdict
+@prompt(returns=str)
+def check(task: Text, rules: Value[list[str]], verdict: Value[Verdict]) -> str:
+    return "Check {task} {rules} {verdict}"
+@prompt(returns=Earlier)
+def earlier(topic: Text) -> str:
+    return "Judge {topic}"
+agent = Provider("review")
+'''
+
+
+def fill_values(built):
+    """{fill name: closed-program value} of the last provider call."""
+    effect = [node for node in nodes(built.program.tree) if node.get("k") == "perform"][-1]
+    return {fill["name"]: fill["value"] for fill in effect["prompt"]["fills"]}
+
+
+def test_fill_values_the_compiler_cannot_take_in_place_are_bound(tmp_path):
+    _, _, built = compile_source(tmp_path, FILL_PROMPT + textwrap.dedent('''
+    @workflow
+    def run(task: str) -> str:
+        return agent(check(task=concat(task, "!"), rules=["a", task], verdict=Verdict.ACCEPT))
+    '''), providers={"providers.review": "codex"})
+    assert {name: value.get("n") for name, value in fill_values(built).items()} == {
+        "task": "_task", "rules": "_rules", "verdict": "_verdict"}
+
+
+def test_fill_values_taken_in_place_add_no_binder(tmp_path):
+    _, generated, _ = compile_source(tmp_path, FILL_PROMPT + textwrap.dedent('''
+    @workflow
+    def run(notes: list[str]) -> str:
+        first = agent(earlier(topic="ideas"))
+        return agent(check(task="literal", rules=notes, verdict=first.verdict))
+    '''), providers={"providers.review": "codex"})
+    text = generated.source_path.read_text()
+    assert [name for name in ("_task", "_rules", "_verdict") if name in text] == []
+
+
+def test_fill_bound_once_for_each_call_that_uses_the_application(tmp_path):
+    _, generated, _ = compile_source(tmp_path, FILL_PROMPT + textwrap.dedent('''
+    @workflow
+    def run(task: str, flag: bool, verdict: Verdict) -> str:
+        application = check(task=task, rules=["a", task], verdict=verdict)
+        return when(flag, then=lambda: agent(application), else_=lambda: agent(application))
+    '''), providers={"providers.review": "codex"})
+    text = generated.source_path.read_text()
+    assert ("(_rules (list" in text, "(_rules_2 (list" in text) == (True, True)
+
+
+def test_fill_empty_list_is_refused_by_the_compiler(tmp_path):
+    with pytest.raises(LispFrontendCompileError) as error:
+        compile_source(tmp_path, FILL_PROMPT + textwrap.dedent('''
+        @workflow
+        def run(task: str, verdict: Verdict) -> str:
+            return agent(check(task=task, rules=[], verdict=verdict))
+        '''), providers={"providers.review": "codex"})
+    assert error.value.diagnostics[0].code == "list_empty_type_context_required"

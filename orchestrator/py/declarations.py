@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import inspect
 from pathlib import Path
 import re
@@ -96,6 +96,33 @@ class PromptApplication:
     prompt: Prompt
     values: dict | tuple
     site: object
+
+
+def _taken_in_place(value):
+    """Whether the compiler takes `value` as a fill in place: a literal, a name or a field of one."""
+    if isinstance(value, Expr):
+        return value._kind in {"ref", "case_ref", "field"}
+    return isinstance(value, (str, int, float, bool))
+
+
+def bind_fills(trace, application: PromptApplication) -> PromptApplication:
+    """`application` with each fill the compiler cannot take in place bound before the call as `_<fill>`.
+
+    A list, an enum member or a computed value is bound in the active region, as an `.orc`
+    author binds it in `let*`; an extern application, whose inputs are positional, is unchanged.
+    """
+    if isinstance(application.values, tuple):
+        return application
+    fills = application.prompt.signature()
+    values = {}
+    for name, value in application.values.items():
+        if _taken_in_place(value):
+            values[name] = value
+        elif isinstance(value, Expr):
+            values[name] = trace.bind(value, callee=name)
+        else:
+            values[name] = trace.bind_value(value, fills[name].annotation, callee=name, site=application.site)
+    return replace(application, values=values)
 
 
 class _TemplateMarker:
@@ -222,6 +249,7 @@ class Provider:
                      materialization_attempts=materialization_attempts)
         options = dict(self.options)
         options.update({name: value for name, value in given.items() if value is not MISSING})
+        fragment = bind_fills(trace, fragment)
         return trace.bind(trace.expression("provider", (self, fragment, options), fragment.prompt.returns),
                           callee=_prompt_name(fragment.prompt, trace.generator), name=name)
 
