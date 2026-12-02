@@ -81,7 +81,7 @@ What this makes harder is listed in the
 | L0, the zero-turn launch check | Run 2026-11-30 ([ledger](#ledger)); findings in the design (*Live*) | Done |
 | The registry probe (two live Claude task turns), standing for T1.0's replay | Run 2026-11-30 ([ledger](#ledger)) | Done; it set Claude's end rule (design N5) |
 | L1-Claude, with L2 inside it | Run 2026-11-30 on `ea8b87226`, passed with cases not shown ([ledger](#ledger)) | T1.6 to T1.9, which ran after it; T4's metering |
-| L1-Codex | Not approved | Before the owner relies on T3 |
+| L1-Codex | Not approved; the coordinator approves it in the ledger before the first call | Stage 1 before T3.1 to T3.3; stage 2 before the owner relies on T3 |
 
 ## Rules For Every Task
 
@@ -317,7 +317,8 @@ stand-in.
 `codex_gpt55_unrestricted_workspace` runs its task turn in a stand-in Codex TUI, in a private tmux
 server. Then:
 
-- The runtime claims the rollout that the client's own process holds open (design N6).
+- The runtime claims the rollout that the processes of the client's session hold open (design
+  N6).
 - The end rule fires: the task's turn has its end, every thread of the session is at rest, and
   that has held for the quiet window, unless a read-write client holds the turn (design N5).
 - The client is hung up, its rollout is copied and its turn recorded.
@@ -332,78 +333,92 @@ unchanged.
 | Prerequisite | State |
 | --- | --- |
 | T1: the adapter's start without a turn queue and its `hang_up`; the wait loop with the hold; the records' writer; the Chat tab's row, `report`'s lines and `resume`'s message | On `main` |
+| T2: the browser link to a live interactive pane, which reaches any row that shows attach lines | On `main` |
 | Two-turn delivery on the two Codex templates (`codex exec --json`, then `codex exec resume ${SESSION_ID} - --json`) | On `main`; probed against the real CLI on 2026-11-30 |
 | L0's Codex result | In the [ledger](#ledger) |
-| The design's Codex evidence: the help, the local rollouts and the running processes | In the design (*Help*, *Store*, *Measured*) |
+| The design's Codex evidence: the help, the local rollouts and the running processes | In the design (*Help*, *Store*, *Measured*, and its table of rollout lines) |
 | A readable `/proc` | Needed by the claim; the adapter and `resume`'s refusal need it already |
 | tmux | Installed (3.4); tests skip where it is missing |
 | `codex-cli` with a ChatGPT login | Installed (0.172.0); needed by L1-Codex only |
-| L1-Codex | Proposed [below](#gated-live-checks); not approved |
+| The re-check of Claude's path after T3.0 | Proposed [below](#gated-live-checks); not approved; the coordinator approves it in the ledger before the first call |
+| L1-Codex, in two stages | Proposed [below](#gated-live-checks); not approved; the coordinator approves it in the ledger before the first call |
 
 **Order.**
 
-1. T3.1, T3.2 and T3.3 can start together.
-2. T3.4 after them, then T3.5.
-3. L1-Codex runs on the commit that completes T3.5, so that it runs the end path as it will
-   ship.
-4. T3.6 only if L1-Codex finds a process of the attempt alive in the client's session after the
-   hang-up.
-5. T3.7 last, with L1-Codex's result.
+1. T3.0 first, alone, with its own commit, review and gate. It lands on `main` before the rest
+   of T3 and before T5, which builds on the same seam.
+2. L1-Codex stage 1 needs no code and runs beside T3.0, before any of T3.1 to T3.3 is written.
+   A terminal answer there returns to design.
+3. T3.1, T3.2 and T3.3 can then start together.
+4. T3.4 after them, then T3.5.
+5. L1-Codex stage 2 runs on the commit that completes T3.5, so that it runs the end path as it
+   will ship.
+6. T3.6 only if stage 1 finds the rollout's writer in a process group of its own, or stage 2
+   finds a process alive in the client's session after the hang-up.
+7. T3.7 last, with L1-Codex's result.
 
 **Files.**
 
 - New: `tests/fixtures/providers/fake_interactive_codex.py`.
 - Changed, with what changes in each:
+  - `orchestrator/workflow/evaluated/interactive_turns.py`: Claude's reads behind a reader
+    (T3.0); then Codex's reader, the one-word refusal, the set of claimed ids, and
+    `interactive.json`'s `session_id` only where one is pinned (T3.4);
   - `tests/stand_in_kit.py`: the `codex` stand-in's TUI branch and its `exec` stream;
   - `orchestrator/providers/registry.py`: two rows in `INTERACTIVE_LAUNCH`;
   - `orchestrator/providers/executor.py`: how `prepare_interactive_invocation` selects the
     launch row;
   - `orchestrator/providers/native_store.py`: the Codex reads;
-  - `orchestrator/workflow/evaluated/interactive_turns.py`: one reader for each CLI, the
-    one-word refusal, and `interactive.json`'s `session_id` only where one is pinned.
+  - `orchestrator/dashboard/commands.py`: one condition in `_interactive_attempt` (T3.5).
 - Expected to stay as they are: `interactive_terminal.py`, `_interactive_terminal_lifecycle.py`,
-  `providers.py`, `dashboard/commands.py`, `run_page.py`, the `report` renderer and
+  `providers.py`, `dashboard/terminal.py`, `run_page.py`, the `report` renderer and
   `resume_prefix.py`. A task that finds it must change one of them stops and returns to
   design.
-- Tests go into the modules T1 used: `tests/test_stand_in_kit.py`,
+- Tests go into the modules T1 and T2 used: `tests/test_stand_in_kit.py`,
   `tests/test_provider_execution.py`, `tests/test_provider_native_store_interactive.py`,
-  `tests/test_workflow_evaluated_interactive_turn.py`, `tests/test_dashboard_chat_tab.py` and
-  `tests/test_cli_report_command.py`.
+  `tests/test_workflow_evaluated_interactive_turn.py`, `tests/test_dashboard_chat_tab.py`,
+  `tests/test_dashboard_terminal.py` and `tests/test_cli_report_command.py`.
 
 In the stand-in column, "the kit" is `tests/stand_in_kit.py` with `fake_interactive_codex.py`, on
-`closed_path(...)`. Every test sets `HOME` and `CODEX_HOME` to scratch directories, so none reads
-or writes the owner's store.
+`closed_path(...)`. Every test that can start a Codex TUI sets `HOME` and `CODEX_HOME` to scratch
+directories, so none reads or writes the owner's store. That includes the existing tests which
+run a two-turn Codex call under `--chat` and start no TUI today.
 
 | Task | What | Failing test first | Stand-in | Selector |
 | --- | --- | --- | --- | --- |
-| T3.1 | **The Codex stand-ins.**<br>**`fake_interactive_codex.py`, a Codex-shaped TUI.** Arguments: the row of design N3, with the first prompt last; it records its argv in the kit and prints a ready line.<br>Store: half a second after its start, and not before, it creates `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<local time>-<uuid>.jsonl` (the home from its own environment, else `$HOME/.codex`), opens it once for appending and keeps it open until it exits. Every line has `timestamp`, `ordinal`, `type` and `payload`, with the key names of the design's *Store* read.<br>Lines: first `session_meta` (`id` equal to `session_id` and to the file name's id, `cwd`, `timestamp`, `source` `cli`, `originator` `codex-tui`, `history_mode` `paginated`). The first turn is `task_started` (`turn_id`, `turn_attribution.turn_trigger` `user`), an injected user-role `response_item`, `turn_context` (`turn_id`, `model`, `effort`, `cwd`), `thread_settings_applied`, a user-role `response_item` with the prompt, the `UserMessage` item, a reasoning `response_item`, `token_count` with a cumulative `total_token_usage`, an `AgentMessage` item, and `task_complete` with the same `turn_id`. A later turn starts with `thread_settings_applied`, then `task_started`.<br>Terminal: a line typed while a turn is open joins it as a further `UserMessage` item; a line typed at rest starts a turn. `/model NAME` writes `thread_settings_applied` and names the model of the turns after it. It exits 0 on a hang-up and writes `kit/tui-exit-<name>.json` (its turn ends and its exit time), as the Claude stand-in does.<br>Modes (the first turn unless stated):<br>• `ok`; `block` (waits for `Kit.release`)<br>• `dialog` (prints a question and writes no file until a line is typed); `exit_unstarted` (exits 1 before any file)<br>• `exit_early` (exits 3 after its `UserMessage`, before any end)<br>• `abort` (a `turn_aborted`, no `task_complete`)<br>• `self_start` (1 s after its end, a `task_started` with `turn_trigger` `goal` and no `UserMessage`, ended 2 s later)<br>• `late_item` (a `CommandExecution` `item_completed` 1 s after its end, then nothing); `settings_only` (a `thread_settings_applied` 1 s after its end, then nothing)<br>• `unknown_after_end` (a line of an unknown `type` 1 s after its end); `work_after_end` (a reasoning `response_item` and a `token_count` 1 s after its end, with no `task_started`)<br>• `subagent` (it also opens and keeps open a second rollout whose `session_meta` has its own `id` and the root's id in `session_id` and `parent_thread_id`; that thread's turn ends 4 s after the root's); `subagent_never` (that turn never ends)<br>• `switch` (on a typed `/new` and then a line, it opens a second root rollout and writes the turn there)<br>• `decoy` (before its own rollout it writes and closes another root rollout with the same `cwd`, a later `session_meta.timestamp` and the same first `UserMessage`)<br>• `handed_off` (a child in a session of its own writes the rollout and holds it, as a shared server would, and exits when the TUI does)<br>• `ignore_hup`; `torn` (writes its `task_complete` in two parts, a second apart); `garbled` (writes a line that is not JSON)<br>**The kit's `codex` stand-in.** A launch whose first argument is not `exec` runs this TUI, as `claude` without `-p` runs Claude's. An `exec` launch with `--json` reads its prompt from standard input and prints a Codex-shaped stream: `thread.started` with a new id, or the id given after `exec resume`; `turn.started`; an `agent_message` item; `turn.completed` with a `usage` that is cumulative over the launches of one thread, as the two-turn tests' stand-in reports it (`tests/test_provider_two_turn.py`); then the report and the result bundle | Driven in a real private tmux server by a test, with no orchestrator:<br>• each mode shows in the rollout with the lines and timing stated<br>• no rollout exists before the half second has passed<br>• the stand-in's process holds its rollout open (the test reads `/proc/<pid>/fd`), and in `handed_off` no process of its group does<br>• every key it writes is one the design's *Store* read names<br>• an `exec resume ID` launch's stream names `ID`, and a fresh one a new id | itself | `tests/test_stand_in_kit.py -k codex` |
-| T3.2 | **The rows and how a row is selected (N3).** `INTERACTIVE_LAUNCH` gains `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace`, both with the command of design N3. `prepare_interactive_invocation` takes the launch row on a keyword of its own (`task_turn=True`) and no longer because a session id is given; it passes the id only into a row that has `${SESSION_ID}`. `interactive_turns._invocation` passes the keyword | • The argv of each Codex name for model `m`, effort `e` and prompt `p` equals the row with those values: `--no-daemon`, the bypass flag, the two `--config` words, `p` last, and no id.<br>• A row with `${SESSION_ID}` and no id given is a preparation error; Claude's argv is unchanged.<br>• Without the keyword, a Codex template still fails `interactive_session_capability_invalid`: its `interactive_session_support` is unset, so it is not admitted to phased delivery.<br>• A template a workflow registers under a Codex name gets `None`.<br>• The built-in `codex` template's phased capability is unchanged.<br>• The invocation's environment holds no name of `SESSION_UNSET` but the locator.<br>• Template data and the program digest are unchanged.<br>`test_interactive_call_is_a_built_in_row_only` asserts today that the Codex name has no row; that assertion changes | none | `tests/test_provider_execution.py -k interactive`; `tests/test_provider_interactive_terminal.py` passes unchanged |
-| T3.3 | **The Codex reads (N5, N6, N9)** in `native_store.py`. Small: reads, no rule state.<br>Home: the call's `CODEX_HOME`, else `.codex` of its `HOME`, never the orchestrator's own environment.<br>Held rollouts: for a process group, by pid, the files named `rollout-*.jsonl` under `<home>/sessions/` that the process has open, from `/proc/<pid>/fd`, with real paths compared. A pid that cannot be read is skipped.<br>Thread facts, over the rows `read_complete_lines` returns: the `session_meta` identity (`id`, `session_id`, `cwd`, `timestamp`); whether a turn end follows the first `UserMessage` item; whether the rollout is at rest (design N5: the last `task_started` has an end with its `turn_id`, and every line after that end is a `thread_settings_applied` or an `item_completed` of a `CommandExecution` or a `SubAgentActivity`); the number of `UserMessage` items; the models the `turn_context` lines name. It reuses `_codex_events`. A first line that is not a `session_meta` with a UUID `id` equal to the file name's, or a turn event with no string `turn_id`, raises `NativeStoreError`.<br>Created since: the root rollouts under `<home>/sessions/` whose `session_meta.timestamp` is at or after a given time and whose `cwd` is a given directory (real paths compared) | Over synthesized files and a helper process:<br>• at rest after `task_complete` and after `turn_aborted`; not while the last `task_started` has no end; not when the last end names another turn; an earlier turn that never got its end does not keep a later ended turn open<br>• after an end, `thread_settings_applied` and a `CommandExecution` or `SubAgentActivity` item leave it at rest; a `response_item`, a `token_count`, a `thread_goal_updated`, an item of another type and a line of an unknown `type` do not; a further end restores it<br>• an end before the first `UserMessage` item is not the task's<br>• the `UserMessage` count leaves out user-role `response_item` lines; the models are in order of use<br>• a torn last line is not read until complete; a line that is not JSON raises; a `session_meta` whose `id` differs from the file name's raises<br>• a child process that opens a rollout for appending is listed under its pid; a rollout it has closed, a file outside `sessions/` and a process of another group are not<br>• a home set only in the orchestrator's own environment is not used<br>• created since: a root rollout of the directory made after the time is found; an older one, one of another directory and a sub-agent's are not | synthesized fixtures; a child process of the test | `tests/test_provider_native_store_interactive.py -k codex` |
-| T3.4 | **The Codex task turn** in `interactive_turns.py`.<br>One loop, two readers. `_Watch.poll` keeps the cancellation, the deadline, the client's exit, the start grace, the hold, the switched session and the quiet window. What it reads from a store moves into a reader for each CLI, chosen by the launch row's first word: Claude's is the code as built, moved; Codex's is new. A reader answers five questions: whether the task was taken while the client lives; whether it was taken, asked once the client has ended; the session's id; whether the client has left the session; whether the turn is over and the session at rest. It also gives the file to copy and the record's facts.<br>The Codex reader. Claim: among the processes of the client's group, exactly one root rollout held open; it keeps the path, the id and the pid. Left the session: that pid holds a rollout whose `session_id` is not the claimed id, or two roots are held before a claim. At rest: design N5 over the claimed rollout and the sub-agent rollouts that pid holds, with the claimed rollout still held. Taken, once the client has ended: a root rollout created since the client's start for the launch directory.<br>For Codex the quiet clock also restarts when a poll reads a new line from any of those rollouts; a hold's release restarts it for both CLIs, as built.<br>Also: `task_turn` pins an id only for a row with `${SESSION_ID}`, and `interactive.json` has `session_id` only then. `_refusal` gains `interactive_task_one_word` for every row: a task with no whitespace inside it | Through `python -m orchestrator run --chat`, with the kit and one two-turn Codex call unless stated:<br>• the committed value, `prompt.txt` and the program digest equal a run without the flag; the console prints the interactive line with the attach command<br>• the interactive argv is the row with `T1` last; launch 2's argv is `exec resume ID - --json` with the id of the rollout the stand-in held, also under `decoy`<br>• two Codex items of one map, each with its `:workspace`: two terminals, two claims, each contract resuming its own id; the same for two items that share one directory and one prompt<br>• `dialog` and `exit_unstarted` give the headless task launch with `interactive_task_not_taken` and a second line that reads `headless`, their client gone<br>• `handed_off` fails `interactive_client_exited` after a shortened grace and makes no headless launch<br>• `self_start` waits for the second end; `late_item` and `settings_only` end after one<br>• `subagent` hangs up only after the sub-agent's end<br>• `unknown_after_end`, `work_after_end` and `subagent_never` wait until their timeout<br>• `abort` goes on to the contract launch<br>• a read-write client attached in a pty holds the turn until it detaches, and a read-only one does not<br>• a line sent with `tmux send-keys` during `block` joins the turn; one sent after its end starts a further turn the contract waits for<br>• a `/new` and a line typed into `switch` fail `interactive_session_switched` once the client has detached, and no launch resumes<br>• `exit_early` fails `interactive_client_exited`; `garbled` fails `interactive_store_unreadable`; `torn` ends only with the whole line; a 2-second timeout over `block` fails `provider_timeout` with no process of the attempt left<br>• a one-word task gives `interactive_task_one_word`, for a Codex call and for a Claude call<br>• `--max-cost-usd` gives `interactive_capped_run`; usage is `complete: false`; a capped `resume` after an interactive Codex attempt refuses `spend_cap_unmetered`<br>• every test of the module written for Claude passes unchanged | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k codex`, then the whole module |
-| T3.5 | **Processes, the operator and the record for a Codex call (N9 to N11).** These are T1's paths, which read nothing of the CLI's. No production change is expected: the task is their tests for a Codex call, and the fix of any defect they find | • Ctrl-C in a serial call and in a map call exits 130 with one `resume` line, and leaves no process carrying the locator and no tmux server; three signals in a row likewise.<br>• After SIGKILL of the run, `resume` and `invalidate` refuse with the attach and `kill-server` lines; after the printed `kill-server`, `resume` reruns the call with the next ordinal and commits.<br>• Each ending writes its `ended` value. `session.jsonl` equals the claimed rollout at hang-up, with mode 0600. `interactive-turn.json` holds the claimed id, `typed`, `peer` 0 and `models`, with a model switched by `/model` in it, and no `registry`. `interactive.json` has no `session_id`. A turn that was not taken has `session_id` null and no `session.jsonl`.<br>• The Chat tab's live row has the reason `interactive`, the watch and type lines and its state. Its ended row's continue command is `codex fork ID` in the launch directory, with the id launch 2 printed. A call whose client did not take the task shows `interactive` and no command.<br>• `report` prints the type line for a row in flight and the typed count for a row that has one | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k "codex and (signal or kill or resume or record)"`, `tests/test_dashboard_chat_tab.py -k "interactive and codex"`, `tests/test_cli_report_command.py -k "interactive and codex"` |
-| T3.6 | **Only if L1-Codex finds a survivor in the client's session: ending that session (N7).** After the adapter's cleanup has proved the client's group and server gone, `_hang_up` sends SIGKILL to every process whose session id is the client's process group id (`client.json`), waits up to 2 seconds for none to be left, and fails the attempt `interactive_cleanup_incomplete` otherwise, unless another failure is already the attempt's. The stand-in gains the mode `helper`: a child that leads a process group of its own in the TUI's session, ignores SIGHUP and SIGTERM and outlives its parent | In `helper`, no process of the client's session is left when launch 2 starts, and none after a timeout or a first signal. Claude's tests pass unchanged | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k helper` |
-| T3.7 | **The documents,** with L1-Codex's result.<br>• `specs/providers.md`, "Interactive task turns (`run --chat`)": the opening and "Which calls" (the two Codex names); the reasons (`interactive_task_one_word`; for Codex, not taken means no rollout held within 60 seconds, and the fallback is headless with the input closed); "The task turn" (the Codex command; no pinned id); "The end rule" (Codex's beside Claude's); "Failures" (as they arise for Codex); "Typing"; "Usage"; "Verified". The command table gains the row of the two Codex templates under `--chat`<br>• `specs/cli.md`: `--chat`'s paragraph (the calls it makes interactive, the new reason code) and the Chat tab's passage (a Codex row's continue command; a Codex call whose client did not take the task)<br>• `specs/state.md`, attempt directories: `session_id` in `interactive.json` is Claude's; `session.jsonl` copies a Codex rollout; a Codex `interactive-turn.json` has no `registry`, and a null `session_id` when nothing was claimed<br>• `specs/security.md`, the interactive bullet: the Codex task text in the process list, the copied rollout, the read of `/proc/<pid>/fd` of the client's own processes, and `codex queue`<br>• `docs/capability_status_matrix.md`: the interactive row names Codex, what L1-Codex verified and what only stand-ins cover<br>• `docs/workflow_monitoring.md`, "Type Into A Live Call": Codex calls and what differs for them<br>• `docs/lisp_workflow_drafting_guide.md`, the two-turn recipe's pointer; `docs/index.md`'s row<br>• the design: its Status, "What is true today", the Codex column of the per-CLI table, and Not Established | The end-to-end check below; `scripts/check_doc_links.py` on each changed file | the kit | none of its own |
+| T3.0 | **The reader seam: Claude's reads behind one object, with no change in behaviour.**<br>Today `_Watch` (`_read_transcript`, `_read_registry`, `_quiet`, `_exited`, the switched check), `_record`, `_failed_start`, `_abandon_start` and `_started_turn` call Claude's readers of `native_store.py` directly. They move into one reader for Claude in `interactive_turns.py`, made once for the call from the launch row's first word through a one-entry mapping.<br>The reader answers the seven questions of the design's table: read what is new; whether the task was taken, while the client lives and once it has ended; the session's id; whether the client has left the session; whether the turn is over and the session has been at rest for the quiet window, with the clock a hold restarts; whether a client that exited had ended its turn; the file to copy and the record's facts.<br>`_Watch` keeps the loop and the hold. Nothing else changes: the same reads in the same order in each poll, the same reasons and failures, the same records byte for byte, no new option. There is no base class, no registration and no question that neither Claude nor Codex needs.<br>The names the tests reach stay where they are: the module's constants, `_invocation`, and `_Watch` with `run`, `_held` and `_tmux` | A refactor has no failing test to write first. In its place:<br>• every test of the selectors passes with no test changed<br>• a mutation check, reported with its output: with the reader's quiet answer made always true, `test_launch_registry_idle_before_the_prompt_does_not_end_the_turn` and `test_launch_short_idle_between_two_turns_of_the_client_does_not_end_the_turn` fail; with its taken answer made always false, `test_headless_never_after_a_watch_that_read_not_taken_just_before_the_transcript` fails; with its switched answer made always false, `test_switch_by_clear_fails_interactive_session_switched_once_the_terminal_detaches` fails; each is restored | the kit with `fake_interactive_claude.py`, as T1 | the whole of `tests/test_workflow_evaluated_interactive_turn.py`; `tests/test_dashboard_chat_tab.py -k interactive`; `tests/test_dashboard_terminal.py -k interactive`; `tests/test_cli_report_command.py -k interactive`; `tests/test_resume_live_attempt.py`; `tests/test_provider_native_store_interactive.py` |
+| T3.1 | **The Codex stand-ins.**<br>**`fake_interactive_codex.py`, a Codex-shaped TUI.** Arguments: the row of design N3, with the first prompt last; it records its argv in the kit and prints a ready line.<br>Store: half a second after its start, and not before, it creates `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<local time>-<uuid>.jsonl` (the home from its own environment, else `$HOME/.codex`), opens it once for appending and keeps it open until it exits.<br>Lines: each has the envelope the design's [Codex Rollout Lines](../design/provider_interactive_calls.md#codex-rollout-lines) table gives its kind: the place of its name (`type`, or `payload.type` under `event_msg`, or `payload.item.type`), `turn_id` where the table says so, and `thread_id` equal to the rollout's own `id` on every `item_completed`. It writes no key the table does not name.<br>First `session_meta` (`id` equal to `session_id` and to the file name's id, `cwd`, `timestamp` in UTC, `source` `cli`, `originator` `codex-tui`, `history_mode` `paginated`). The first turn is `task_started` (`turn_id`, `turn_attribution.turn_trigger` `user`), an injected user-role `response_item`, `world_state`, `turn_context` (`turn_id`, `model`, `effort`, `cwd`), `thread_settings_applied`, a user-role `response_item` with the prompt, the `UserMessage` item, a reasoning `response_item`, `token_count` with a cumulative `total_token_usage`, an `AgentMessage` item, and `task_complete` with the same `turn_id`. A later turn starts with `thread_settings_applied`, then `task_started`.<br>Terminal: a line typed while a turn is open joins it as a further `UserMessage` item; a line typed at rest starts a turn. `/model NAME` writes `thread_settings_applied` and names the model of the turns after it. It exits 0 on a hang-up and writes `kit/tui-exit-<name>.json` (its turn ends and its exit time), as the Claude stand-in does.<br>Modes (the first turn unless stated):<br>• `ok`; `block` (waits for `Kit.release`)<br>• `dialog` (prints a question and writes no file until a line is typed); `exit_unstarted` (exits 1 before any file)<br>• `exit_early` (exits 3 after its `UserMessage`, before any end)<br>• `abort` (a `turn_aborted`, no `task_complete`)<br>• `self_start` (1 s after its end, a `task_started` with `turn_trigger` `goal` and no `UserMessage`, ended 2 s later)<br>• `late_item` (a `CommandExecution` `item_completed` 1 s after its end, then nothing); `settings_only` (a `thread_settings_applied` 1 s after its end, then nothing)<br>• `unknown_after_end` (a line of an unknown `type` 1 s after its end); `work_after_end` (a reasoning `response_item` and a `token_count` 1 s after its end, with no `task_started`)<br>• `subagent` (in its turn it writes a `SubAgentActivity` item with `kind` `started` and an `agent_thread_id`, and opens and keeps open that thread's rollout, whose `session_meta` has the thread's `id` and the root's id in `session_id` and `parent_thread_id`; the thread's turn ends 4 s after the root's)<br>• `subagent_late` (the same item, but the thread's rollout is created 5 s after the root's end and its turn ends 2 s after that); `subagent_never` (the thread's turn never ends)<br>• `foreign_thread` (it also holds a rollout whose `id`, `session_id` and `parent_thread_id` are of no thread of this session and which is not a root)<br>• `switch` (on a typed `/new` and then a line, it opens a second root rollout and writes the turn there)<br>• `decoy` (before its own rollout it writes and closes another root rollout with the same `cwd`, a later `session_meta.timestamp` and the same first `UserMessage`)<br>• `child_writer` (a child in the TUI's session, in a process group of its own, writes the rollout and holds it, and exits when the TUI does)<br>• `handed_off` (a child in a session of its own, with no terminal, writes the rollout and holds it, as a shared server would, and exits when the TUI does)<br>• `ignore_hup`; `torn` (writes its `task_complete` in two parts, a second apart); `garbled` (writes a line that is not JSON)<br>**The kit's `codex` stand-in.** A launch whose first argument is not `exec` runs this TUI, as `claude` without `-p` runs Claude's. An `exec` launch with `--json` reads its prompt from standard input and prints a Codex-shaped stream: `thread.started` with a new id, or the id given after `exec resume`; `turn.started`; an `agent_message` item; `turn.completed` with a `usage` that is cumulative over the launches of one thread, as the two-turn tests' stand-in reports it (`tests/test_provider_two_turn.py`); then the report and the result bundle | Driven in a real private tmux server by a test, with no orchestrator:<br>• each mode shows in the rollout with the lines and timing stated<br>• no rollout exists before the half second has passed<br>• the stand-in's process holds its rollout open (the test reads `/proc/<pid>/fd`); in `child_writer` a process of its session outside its process group does; in `handed_off` no process of its session does<br>• every line's envelope is its row of the design's table, and every key it writes is one the table names<br>• an `exec resume ID` launch's stream names `ID`, and a fresh one a new id | itself | `tests/test_stand_in_kit.py -k codex` |
+| T3.2 | **The rows and how a row is selected (N3).** `INTERACTIVE_LAUNCH` gains `codex_unrestricted_workspace` and `codex_gpt55_unrestricted_workspace`, both with the command of design N3. `prepare_interactive_invocation` takes the launch row on a keyword of its own (`task_turn=True`) and no longer because a session id is given; it passes the id only into a row that has `${SESSION_ID}`. `interactive_turns._invocation` passes the keyword | New:<br>• the argv of each Codex name for model `m`, effort `e` and prompt `p` equals the row with those values: `--no-daemon`, the bypass flag, the two `--config` words, `p` last, and no id<br>• a row with `${SESSION_ID}` and no id given is a preparation error; Claude's argv is unchanged<br>• without the keyword, a Codex template still fails `interactive_session_capability_invalid`: its `interactive_session_support` is unset, so it is not admitted to phased delivery<br>• a template a workflow registers under a Codex name gets `None`; the built-in `codex` template's phased capability is unchanged<br>• the invocation's environment holds no name of `SESSION_UNSET` but the locator; template data and the program digest are unchanged<br>Existing tests of `tests/test_provider_execution.py` that change, because they select the row by passing `session_id`: `test_interactive_call_argv_equals_the_table_row_with_the_call_values`, `test_interactive_invocation_environment_drops_env_unset_and_claude_session_names` and `test_interactive_call_is_a_built_in_row_only`, which also asserts today that the Codex name has no row. `test_interactive_row_leaves_the_template_out_of_phased_delivery` passes unchanged | none | `tests/test_provider_execution.py -k interactive`; `tests/test_provider_interactive_terminal.py` passes unchanged |
+| T3.3 | **The Codex reads (N5, N6, N9)** in `native_store.py`. Small: reads, no rule state.<br>Home: the call's `CODEX_HOME`, else `.codex` of its `HOME`, never the orchestrator's own environment.<br>Held rollouts: for a session id, by pid, the files named `rollout-*.jsonl` under `<home>/sessions/` that each process of that session has open, from `/proc/<pid>/fd`, with real paths compared. A pid that cannot be read is skipped. The same read over every process of the user, with whether each holder has a controlling terminal, serves the check before a headless run.<br>Thread facts, over the rows `read_complete_lines` returns: the `session_meta` identity (`id`, `session_id`, `cwd`, `timestamp`, `originator`) and whether it is a root (`id` equals `session_id`); whether a turn end follows the first `UserMessage` item; whether the rollout is at rest (design N5: the last `task_started` has an end with its `turn_id`, and every line after that end is a `thread_settings_applied` or an `item_completed` of a `CommandExecution` or a `SubAgentActivity`); the thread ids its `SubAgentActivity` items name; the number of `UserMessage` items; the models the `turn_context` lines name. It reuses `_codex_events`. A first line that is not a `session_meta` with a UUID `id` equal to the file name's, or a turn event with no string `turn_id`, raises `NativeStoreError`.<br>Created since: the rollouts under `<home>/sessions/` that are roots with `originator` `codex-tui`, whose `cwd` is a given directory (real paths compared) and whose `session_meta.timestamp`, read as UTC, is at or after a given wall-clock time; less those a live process with a controlling terminal holds open, and less a given set of ids | Over synthesized files and helper processes:<br>• at rest after `task_complete` and after `turn_aborted`; not while the last `task_started` has no end; not when the last end names another turn; an earlier turn that never got its end does not keep a later ended turn open<br>• after an end, `thread_settings_applied` and a `CommandExecution` or `SubAgentActivity` item leave it at rest; a `response_item`, a `token_count`, a `thread_goal_updated`, an item of another type and a line of an unknown `type` do not; a further end restores it<br>• an end before the first `UserMessage` item is not the task's<br>• the named threads are the `agent_thread_id` values of its `SubAgentActivity` items, of any `kind`<br>• the `UserMessage` count leaves out user-role `response_item` lines; the models are in order of use<br>• a torn last line is not read until complete; a line that is not JSON raises; a `session_meta` whose `id` differs from the file name's raises<br>• a child that opens a rollout for appending is listed under its pid, also when it is in the session but in a process group of its own; a rollout it has closed, a file outside `sessions/` and a process of another session are not<br>• a home set only in the orchestrator's own environment is not used<br>• created since: a root TUI rollout of the directory made after the time is found, also when a process with no terminal holds it; an older one, one of another directory, a sub-agent's, one whose `originator` is `codex_exec`, one that a process started under a pty holds, and one whose id is in the given set are not | synthesized fixtures; child processes of the test | `tests/test_provider_native_store_interactive.py -k codex` |
+| T3.4 | **The Codex task turn** in `interactive_turns.py`: Codex's reader beside Claude's, in the seam of T3.0, with no change to the loop.<br>Claim: among the processes of the client's session (its id is the `pgid` of `client.json`), exactly one root rollout held open; the reader keeps the path, the id and the set of pids that hold it, reads only those pids afterwards, and adds the id to the run's set of claimed ids.<br>Left the session: a pinned pid holds a root rollout of another id, or two roots are held before a claim. A rollout that is neither of the claimed session nor a root is logged once and left alone.<br>At rest: design N5 over the claimed rollout and the other held rollouts of the session, with the claimed rollout still held and with every named thread held and at rest.<br>Taken, once the client has ended: created since the client's start for the launch directory, the start taken from `time.time()` just before `adapter.start`, less the run's claimed ids.<br>The quiet clock restarts when a poll reads a new line from any of those rollouts, and when a hold is released, as built.<br>Also: `task_turn` pins an id only for a row with `${SESSION_ID}`, and `interactive.json` has `session_id` only then. `_refusal` gains `interactive_task_one_word` for every row: a task with no whitespace inside it | Through `python -m orchestrator run --chat`, with the kit and one two-turn Codex call unless stated:<br>• the committed value, `prompt.txt` and the program digest equal a run without the flag; the console prints the interactive line with the attach command<br>• the interactive argv is the row with `T1` last; launch 2's argv is `exec resume ID - --json` with the id of the rollout the stand-in held, also under `decoy` and under `child_writer`<br>• two Codex items of one map, each with its `:workspace`: two terminals, two claims, each contract resuming its own id; the same for two items that share one directory and one prompt<br>• `dialog` and `exit_unstarted` give the headless task launch with `interactive_task_not_taken` and a second line that reads `headless`, their client gone<br>• a root TUI rollout that appears in the launch directory during a `dialog` call's grace, held by nobody, fails the attempt `interactive_client_exited` with no headless launch; the same rollout does not when its id is among the run's claimed ids, or when a process started under a pty holds it<br>• `handed_off` fails `interactive_client_exited` after a shortened grace and makes no headless launch<br>• `self_start` waits for the second end; `late_item` and `settings_only` end after one<br>• `subagent` hangs up only after the sub-agent's end, and `subagent_late` only after the end of the rollout that appeared 5 s after the parent's<br>• `unknown_after_end`, `work_after_end` and `subagent_never` wait until their timeout<br>• `foreign_thread` commits, and the log names the rollout once<br>• `abort` goes on to the contract launch<br>• a read-write client attached in a pty holds the turn until it detaches, and a read-only one does not<br>• T2.1's hold tests for a Codex row: the browser terminal's wrapper attaches read-write to a live Codex pane and holds the turn, and its hang-up releases it<br>• a line sent with `tmux send-keys` during `block` joins the turn; one sent after its end starts a further turn the contract waits for<br>• a `/new` and a line typed into `switch` fail `interactive_session_switched` once the client has detached, and no launch resumes<br>• `exit_early` fails `interactive_client_exited`; `garbled` fails `interactive_store_unreadable`; `torn` ends only with the whole line; a 2-second timeout over `block` fails `provider_timeout` with no process of the attempt left<br>• a one-word task gives `interactive_task_one_word`, for a Codex call and for a Claude call<br>• `--max-cost-usd` gives `interactive_capped_run`; usage is `complete: false`; a capped `resume` after an interactive Codex attempt refuses `spend_cap_unmetered`<br>Existing tests that change: `tests/test_dashboard_chat_tab.py::test_reason_of_a_two_turn_codex_call_is_no_open_input`, whose call now runs interactive (its reason becomes `interactive`, and it needs tmux and scratch homes); and the `kits` fixture of `tests/test_workflow_evaluated_interactive_turn.py`, which plans every non-Claude item as `converse`. Every other test of these modules passes unchanged | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k codex`, then the whole module; `tests/test_dashboard_terminal.py -k "interactive and codex"`; `tests/test_dashboard_chat_tab.py -k "two_turn or interactive"` |
+| T3.5 | **Processes, the operator and the record for a Codex call (N9 to N11).**<br>One production change, with its failing test first: `commands._interactive_attempt` does not count an attempt whose turn record reads `ended` `not_taken`, so a Codex call whose client did not take the task shows its template's reason (`no_open_input`) and not the sentence of an ended interactive row.<br>The rest are T1's paths, which read nothing of the CLI's. They need no production change, so their tests cannot fail first. Each group below is instead shown to fail under a mutation of the code it pins, with the output in the report, and the code restored; a defect they find is fixed test-first | • Ctrl-C in a serial call and in a map call exits 130 with one `resume` line, and leaves no process carrying the locator and no tmux server; three signals in a row likewise (mutation: the client's registration with the live calls removed)<br>• after SIGKILL of the run, `resume` and `invalidate` refuse with the attach and `kill-server` lines; after the printed `kill-server`, `resume` reruns the call with the next ordinal and commits (mutation: `attempt_terminal` returning `None`)<br>• each ending writes its `ended` value; `session.jsonl` equals the claimed rollout at hang-up, with mode 0600; `interactive-turn.json` holds the claimed id, `typed`, `peer` 0 and `models`, with a model switched by `/model` in it, and no `registry`; `interactive.json` has no `session_id`; a turn that was not taken has `session_id` null and no `session.jsonl` (mutation: the copy skipped)<br>• the Chat tab's live row has the reason `interactive`, the watch and type lines and its state; its ended row's continue command is `codex fork ID` in the launch directory, with the id launch 2 printed (mutation: the row's state read as ended)<br>• `report` prints the type line for a row in flight and the typed count for a row that has one (mutation: the count read as 0) | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k "codex and (signal or kill or resume or record)"`, `tests/test_dashboard_chat_tab.py -k "interactive and codex"`, `tests/test_cli_report_command.py -k "interactive and codex"` |
+| T3.6 | **Only if L1-Codex calls for it: ending the client's session (N7).** It is built when stage 1 finds the rollout's writer in a process group of its own, or when stage 2 finds any process alive in the client's session after the hang-up's cleanup: the helper, or a command of the agent's.<br>After the adapter's cleanup has proved the client's group and server gone, `_hang_up` sends SIGKILL to every process whose session id is the client's process group id (`client.json`), waits up to 2 seconds for none to be left, and fails the attempt `interactive_cleanup_incomplete` otherwise, unless another failure is already the attempt's. The stand-in gains the mode `helper`: a child that leads a process group of its own in the TUI's session, ignores SIGHUP and SIGTERM and outlives its parent | In `helper`, and in `child_writer` with a child that does not exit by itself, no process of the client's session is left when launch 2 starts, and none after a timeout or a first signal. Claude's tests pass unchanged | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k "helper or child_writer"` |
+| T3.7 | **The documents,** with L1-Codex's result.<br>• `specs/providers.md`, "Interactive task turns (`run --chat`)": the opening and "Which calls" (the two Codex names); the reasons (`interactive_task_one_word`; for Codex, not taken means no rollout held within 60 seconds, and the fallback is headless with the input closed); "The task turn" (the Codex command; no pinned id); "The end rule" (Codex's beside Claude's); "Failures" (as they arise for Codex); "Typing"; "Usage"; "Verified". The command table gains the row of the two Codex templates under `--chat`<br>• `specs/cli.md`: `--chat`'s paragraph (the calls it makes interactive, the new reason code) and the Chat tab's passage (a Codex row's continue command; a call whose client did not take the task is not an interactive row)<br>• `specs/state.md`, attempt directories: `session_id` in `interactive.json` is Claude's; `session.jsonl` copies a Codex rollout; a Codex `interactive-turn.json` has no `registry`, and a null `session_id` when nothing was claimed<br>• `specs/security.md`, the interactive bullet: the Codex task text in the process list, the copied rollout, the reads of `/proc/<pid>/fd`, and `codex queue`<br>• `docs/capability_status_matrix.md`: the interactive row names Codex, what L1-Codex verified and what only stand-ins cover<br>• `docs/workflow_monitoring.md`, "Type Into A Live Call": Codex calls and what differs for them<br>• `docs/lisp_workflow_drafting_guide.md`, the two-turn recipe's pointer; `docs/index.md`'s row<br>• the design: its Status, "What is true today", the Codex column of the per-CLI table, and Not Established | The end-to-end check below; `scripts/check_doc_links.py` on each changed file | the kit | none of its own |
 
 **Decisions the tasks take as given.**
 
 - The constants are T1's: the quiet window 3 s, the start grace 60 s, the poll 0.5 s, the hang-up
   grace 5 s, the tmux command limit 16,000 bytes. A test may set shorter ones on the module.
-- The claim is by the client's open file and needs no lock (design N6). There is no claim by
-  directory or text, and no `interactive_session_ambiguous`.
+- The claim is by the open files of the client's session and needs no lock (design N6). There
+  is no claim by directory or text, and no `interactive_session_ambiguous`.
 - The allowlist after an end has two kinds, and anything else keeps the turn open (design N5).
+- A sub-agent's thread is known from the parent's `SubAgentActivity` items and from the held
+  rollouts, and both must show it at rest. Its rollout is not looked up by file name.
 - T3 adds one reason code, `interactive_task_one_word`, and no failure code.
-- The readers are two small classes in `interactive_turns.py` with the same five methods, chosen
-  from a two-entry mapping. There is no base class and no registration.
+- The readers are small objects in `interactive_turns.py` with the same methods, chosen from a
+  mapping by the launch row's first word. There is no base class and no registration.
+- The run's claimed ids are one set in `interactive_turns.py`, added to under a lock, as the
+  live calls of `control.py` are kept.
 - A Codex call that does not run interactive runs two-turn's own launch 1, unchanged.
 
 **What T3 makes harder.**
 
-- Claude's end path is moved into a reader while T3 is built. Its tests are the guard, and a
-  defect there would reach a path that was verified live in its old form only.
+- Claude's end path is moved into a reader by T3.0. Its tests and one live call are the guard;
+  what L1-Claude showed with the old code is not shown again.
 - The kit gains a second TUI stand-in and a Codex `exec` stream. Each follows one CLI version's
   files, and a vendor change shows only in a live check.
-- L1-Codex runs after all of T3's code. If it fails its first item, more built code is set aside
-  than if it had run after T3.4.
+- Stage 2 of L1-Codex runs after all of T3's code. Stage 1 takes the one question everything
+  rests on out of that risk, but a failure of a later item still sets built code aside.
 - A Codex call does not wait for a background command, so a workflow moved from Claude to Codex
   can end its task turn earlier than before.
 
@@ -416,9 +431,14 @@ without `--chat`, compared; `kill -9` of the run mid-turn, then `resume`.
 
 The browser link of T2 reaches any interactive row that shows attach lines, so T3.4 also repeats T2.1's hold tests (`tests/test_dashboard_terminal.py -k interactive`) for a Codex row: the browser's read-write client holds the turn, and a hang-up releases it.
 
-**Gate.** The selectors, the sampled suite, the end-to-end check, L1-Codex's result in the
-ledger, a review against the Codex statements of N3 to N12, and the whole suite as the
-repository's rule for a merge requires.
+**Gate.**
+
+- *T3.0:* its selectors with no test changed, its mutation check, the sampled suite, a review
+  by an agent that did not write it, and the re-check of Claude's path
+  ([below](#gated-live-checks)) with its result in the ledger. It merges by itself.
+- *The rest of T3:* the selectors, the sampled suite, the end-to-end check, L1-Codex's result
+  for both stages in the ledger, a review against the Codex statements of N3 to N12, and the
+  whole suite as the repository's rule for a merge requires.
 
 ### T4: The rest (design N9, N12)
 
@@ -484,8 +504,9 @@ L0 and the registry probe: run (ledger)
 T1: T1.1 | T1.2 | T1.3 | T1.4 in parallel, now → T1.5
     → L1-Claude (+ L2) on that commit → T1.6, T1.7, T1.8 → T1.9; merge after the whole suite
 T2: after T1, L1-Claude and the owner's decision (all met on 2026-12-02); T2.1 → T2.2 → T2.3
-T3: after T1: T3.1 | T3.2 | T3.3 in parallel → T3.4 → T3.5
-    → L1-Codex on that commit → T3.6 only if L1-Codex finds a survivor → T3.7
+T3: after T1 and T2: T3.0 (+ the re-check of Claude's path) | L1-Codex stage 1, side by side
+    → T3.1 | T3.2 | T3.3 in parallel → T3.4 → T3.5
+    → L1-Codex stage 2 on that commit → T3.6 only if L1-Codex calls for it → T3.7
 T4: after T1 (Claude half) and T3 (Codex half); T4.2 after L2
 T5: only after the owner's decision and L3
 T6: after T1 and L1-Claude (and T3 and L1-Codex for the Codex calls); the owner's repository
@@ -520,7 +541,7 @@ commit it runs on.
 
 ## Gated Live Checks
 
-L0 and the registry probe have run. L1-Claude and L1-Codex are approved at their caps; L3 is not.
+L0, the registry probe and L1-Claude have run. The re-check of Claude's path after T3.0 and L1-Codex are not approved; the coordinator approves each in the ledger before its first call. L3 is not approved.
 Each check needs a ledger row with the commit it runs on before its first call. The rules that apply to all of them:
 
 - Each reports measure-free figures only.
@@ -558,61 +579,167 @@ Each check needs a ledger row with the commit it runs on before its first call. 
   row before the first call states what remains. Claude's `--max-budget-usd` works only with
   `--print` (*Help*), so the tasks are kept short.
 
-**L1-Codex.** It runs on the T3 commit that completes T3.5. The cap below is proposed and not
-approved: it is larger than the one the ledger's row of 2026-11-30 names for this check, so the
-coordinator's row, with the commit, comes before the first call.
+**The re-check of Claude's path after T3.0.** Not approved; the coordinator approves it in the
+ledger, with the commit, before the first call. It runs on the commit of T3.0, whose refactor
+moves the reads that L1-Claude verified in their old place. It is also the first live call on
+Claude Code 2.1.334 (L1-Claude ran on 2.1.333), and the first of the end path as it stands
+since `ea8b87226`: the live-call registration, the turn's records and the reservation's removal.
 
-- *Before the first call,* with no spend:
+- *The call.* One `orchestrator run --chat` of a one-call two-turn workflow on
+  `claude_unrestricted_workspace` with `claude-haiku-5-5` at effort `low` and
+  `:timeout-sec 600`, unattended, in a new scratch directory outside git, in a clean
+  environment with `PYTHONPATH` set to the worktree of T3.0's commit, as for L1-Codex below.
+  The task gives a word to remember, has the agent start `sleep 15` in the background, and has
+  it end its turn without waiting.
+- *It passes when* all of these hold: the console prints the interactive line; the registry
+  reads `shell` after the turn's end marker while the command runs, and the client is hung up
+  only after the registry has read `idle` for 3 seconds following the report's turn; the
+  hang-up leaves no process, socket or registry file, and the reservation's directory is gone;
+  the contract launch resumes the pinned session and commits the word; `session.jsonl` equals
+  the transcript, and `interactive-turn.json` reads `ended` `idle` with the registry's last
+  values; `usage.json` is `complete: false`.
+- *If it fails,* T3.0 does not merge, and the difference from L1-Claude's record is found
+  before anything is built on the seam.
+- *Proposed cap:* 1 call, plus 1 on an infrastructure failure, of `claude-haiku-5-5` at effort
+  `low` through the Claude subscription; at most 3 provider launches in a call, 6 in all; USD
+  0.25 priced. L1-Claude's two calls were priced at USD 0.025.
+- *Recorded,* untracked, under `.tmp/interactive-recheck-claude-<date>/` of the main checkout:
+  the console lines, the registry's statuses with their times, the attempt's three files and
+  the versions. The call leaves one transcript in the owner's `~/.claude`, and its scratch
+  directory is removed.
+
+**L1-Codex.** Not approved; the coordinator approves it in the ledger, with the commit of each
+stage, before that stage's first call. It has two stages, because everything in the Codex design
+rests on its first item, which process holds the rollout under `--no-daemon`, and that can be
+answered before any Codex code is written.
+
+- *Before either stage,* with no spend:
   - `codex --version` is recorded. The design read 0.172.0; on another version the check goes
     on and is that version's check.
-  - `codex login status` reports a ChatGPT login, and the launch environment is a clean one
-    (`env -i` with `HOME`, `PATH` and `TERM`) that holds no `OPENAI_API_KEY` and no
-    `CODEX_API_KEY`.
-  - `~/.codex/config.toml` is copied aside, to be compared afterwards, as in L0.
+  - `codex login status` reports a ChatGPT login.
+  - `~/.codex/config.toml` is copied aside and compared afterwards, as in L0.
   - Each call gets a new scratch directory outside git, where L0 saw no dialog.
-- *The calls.* Each is `orchestrator run --chat` of a one-call two-turn workflow on
-  `codex_unrestricted_workspace` with `:model "gpt-6-luna" :effort "low" :timeout-sec 600`. A
-  watcher of the check, not of the product, samples twice a second: the processes of the
-  client's session with their process group, session and command name; the rollouts each holds
-  open; and the kinds of the lines added to the claimed rollout, never their content.
-  - *Call 1, unattended.* The task gives a word to remember, has the agent start a shell command
-    in the background that sleeps 20 seconds and then writes a file, and has it end its turn
-    without waiting. It answers the design's items 1 to 4 and 6 to 8: the claim and the seconds
-    to it; the launch with no key pressed and no screen; the rollout's lines; what follows the
-    end while the command runs and when it finishes, and whether it outlives the hang-up; the
-    client's exit within the 5-second grace and the processes that still carry the locator; the
-    contract launch naming the claimed id, appending to the same rollout and committing the
-    word; and the contract launch's reported usage beside the rollout's last
-    `thread_token_usage` before it.
-  - *Call 2, a person attached read-write from the start.* The person submits a line while the
-    first turn runs a tool for 5 seconds or more; waits at the end and sees the call held;
-    submits a line that starts a further turn; presses Esc in that turn and submits another
-    line; then detaches. It answers item 5, and shows the contract launch after a held and
-    typed turn.
-  - *Call 3, a person attached.* After the task turn's end the person types `/new` and a
-    one-line prompt, then detaches. It answers item 9: what the client's process holds, and
-    that the attempt fails `interactive_session_switched` with no contract launch.
-  - One more call only to repeat a call that an infrastructure failure cut short.
-- *Proposed cap:* at most 4 calls (3, plus 1 on an infrastructure failure) of `gpt-6-luna` at
-  effort `low`, through the Codex CLI's ChatGPT login; at most 3 provider launches in a call
-  (the TUI's turn, the contract, one correction), 12 in all; USD 0.50 priced in all. No other
-  model and no retry beyond the one.
-  - *Why this model.* It is the cheapest Codex model in the price table (USD 0.10 a million
-    input tokens, 0.50 output) and the catalog the CLI cached for this login lists it (design,
-    *Measured*). It is also the repository's third experiment tier.
-  - *How the ceiling is kept.* A TUI turn takes no budget flag, and under `--max-cost-usd` the
-    call would run headless. So the tasks are short, each call has its timeout, and after each
-    call its priced usage is read: the larger of the contract launch's reported totals and the
-    rollout's last `thread_token_usage`. The check stops before a call when the sum has reached
-    USD 0.30.
-- *At a usage limit.* The ChatGPT login's limits are shared with the owner's own Codex sessions.
-  A call the vendor refuses for a limit is not counted and ends the check unanswered; a call cut
-  off mid-turn counts. The last `rate_limits` of the check's own rollouts is recorded, as key
-  names and enum values.
+- *The watcher,* a script of the check and not of the product, samples five times a second and
+  writes kinds, key names, ids of its own sessions, pids and times, never content:
+  - the client's session id: in stage 1 the pane's pid, which tmux prints; in stage 2 the
+    `pgid` of `client.json` in the reservation directory (`/tmp/orc-peer-<token>/`, named in the
+    console's interactive line), read as soon as it exists, because the cleanup removes the
+    directory;
+  - every process of that session, with its process group, session and command name, and for
+    a command the agent runs, whether its environment holds the result locator;
+  - over every process of the user, not only that session: which hold the new rollout open,
+    and which hold `thread-writer-locks/<id>.lock`;
+  - each line added to the rollout: its kind, its `turn_id`, and the time it is first seen
+    less its `timestamp`.
+- *Typing and holding,* in both stages, is done by the person running the check through tmux,
+  never by the product:
+  - a hold exists only while a read-write client is attached, so the check attaches one
+    through a pty (`script -qc "tmux -S <socket> attach -t <session>:provider-interactive"
+    /dev/null`, or a pty opened by its script) and ends it to release the hold;
+  - a line is sent with `tmux -S <socket> send-keys -t <target> -l "<text>"` and then
+    `send-keys Enter`, and Esc with `send-keys Escape`;
+  - a submission counts only once a new `UserMessage` item is in the rollout; a line the
+    client took as something else is noted and sent again.
+- *A usage limit* is recognised by any of these: a turn that ends with no `AgentMessage` item
+  while the pane, which the person watches through a read-only client, shows the CLI's limit
+  message; a `rate_limit_reached_type` or `spend_control_reached` that is not null in the
+  turn's `token_count`; or a client that exits before any `task_started`. No local rollout
+  records one (design, *Store*), so the pane decides. Such a call is not counted and ends the
+  stage unanswered; a call cut off mid-turn counts. The ChatGPT login's limits are shared with
+  the owner's own Codex sessions.
+
+*Stage 1: one TUI turn by hand, as L0 was run. It needs no code of T3 and runs before T3.1 to
+T3.3 are written.*
+
+- *The launch.* In a tmux server on a private socket, in a clean environment (`env -i` with
+  `HOME`, `USER`, `LANG`, `TERM`, `TMUX_TMPDIR` and a `PATH` that holds `codex`, `node` and
+  `tmux`; no `OPENAI_API_KEY` and no `CODEX_API_KEY`), in the scratch directory:
+  `codex --no-daemon --dangerously-bypass-approvals-and-sandbox --model gpt-6-luna --config
+  model_reasoning_effort=low --config check_for_update_on_startup=false "<prompt>"`, which is
+  the row of design N3. The prompt asks for one shell command that sleeps 5 seconds and then
+  for a one-word reply. No key is sent.
+- *It answers* the design's items 1 to 3 and 12: which process of the pane's session holds the
+  rollout, from its first line to the client's end, and that none outside the session holds it
+  or its writer lock; that the prompt is submitted with no key and no screen, and the seconds
+  to the rollout's first line; the lines of the turn against the design's table, with the
+  requested model and effort in `turn_context`; and the delay of each line. It also shows where
+  the command's process sits (process group and session) while it runs.
+- *The end.* Ten seconds after the turn's end the pane is closed with `kill-pane`, and the
+  watcher records the client's exit and what is left of its session.
+- *A terminal answer* (the rollout held outside the session, or by no process; a screen before
+  the prompt; lines the design's rule cannot read) returns to design before T3.1 to T3.3 are
+  written. Any other answer lets them start, with T3.6 built at once if the writer is in a
+  process group of its own.
+
+*Stage 2: three calls through the orchestrator, on the T3 commit that completes T3.5.*
+
+- *The command,* from the call's scratch directory, which holds a one-call two-turn workflow
+  `main.orc` on `codex_unrestricted_workspace` with `:model "gpt-6-luna" :effort "low"
+  :timeout-sec 600` and its `providers.json`:
+
+  ```text
+  env -i HOME="$HOME" USER="$USER" LANG=C.UTF-8 TERM=xterm-256color \
+    PATH="<the directories of codex, node and tmux>:/usr/bin:/bin" \
+    PYTHONPATH=<the worktree of the commit under test> PYTHONDONTWRITEBYTECODE=1 \
+    /home/ollie/miniconda3/bin/python -B -m orchestrator run main.orc --chat
+  ```
+
+  `env -i` drops `PYTHONPATH`, and this repository's editable install points at another
+  worktree, so the line sets it. Before the first call the same environment runs
+  `python -c "import orchestrator; print(orchestrator.__file__)"`, and the path must lie in the
+  worktree under test.
+- *Call 1, unattended.* The task gives a word to remember, has the agent start
+  `sleep 120; touch B` in the background, and has it end its turn without waiting. Nobody
+  attaches, so the client is hung up about 3.5 seconds after the turn's end, with the command
+  still running. It answers items 1 to 3 again through the product, and items 6, 7, 8, 10 and
+  11: the client's exit within the 5-second grace and what it writes as it exits; which
+  processes of its session are alive after the cleanup, the command among them, and whether
+  `B` appears two minutes later; whether the command's environment holds the locator; the
+  contract launch naming the claimed id, appending to the same rollout and committing the
+  word; its reported usage beside the rollout's last `thread_token_usage` before it; and any
+  rollout the pinned processes hold that is not the session's.
+- *Call 2, held from the start by a read-write client.* The task has the agent start
+  `sleep 20; touch A` in the background, run a foreground command for 8 seconds, and end its
+  turn. The person submits a line while the foreground command runs; then waits, the call
+  held, until 10 seconds after `A` has appeared, watching the rollout for any line or turn;
+  then submits a line that starts a further turn, presses Esc in it and submits another line;
+  then ends the client that holds the call. It answers item 4, which an unattended call cannot
+  show, and item 5, and shows the contract launch after a held and typed turn.
+- *Call 3, held by a read-write client.* After the task turn's end the person types `/new` and
+  a one-line prompt, then ends the holding client. It answers item 9: what the pinned
+  processes hold, and that the attempt fails `interactive_session_switched` with no contract
+  launch.
+- One more call only to repeat a call that an infrastructure failure cut short.
+
+*Both stages together.*
+
+- *Proposed cap,* for the ledger row: `gpt-6-luna` at effort `low` through the Codex CLI's
+  ChatGPT login, and no other model.
+  - Stage 1: 1 TUI turn, plus 1 on an infrastructure failure: at most 2 calls and 2 provider
+    launches; USD 0.10 priced.
+  - Stage 2: 3 calls, plus 1 on an infrastructure failure: at most 4 calls of at most 3
+    provider launches each (the TUI's turn, the contract, one correction), 12 launches; USD
+    0.50 priced.
+  - In all: at most 6 calls and 14 provider launches; USD 0.60 priced. No retry beyond the two
+    named.
+- *Why this model.* It is the cheapest Codex model in the price table (USD 0.10 a million
+  input tokens, 0.50 output), and the catalog the CLI cached for this login lists it (design,
+  *Measured*). It is also the repository's third experiment tier.
+- *How the ceiling is kept.* A TUI turn takes no budget flag, and under `--max-cost-usd` the
+  call would run headless. So the tasks are short, each call has its timeout, and after each
+  call its priced usage is read: the larger of the contract launch's reported totals and the
+  rollout's last `thread_token_usage`, and in stage 1 the latter. Stage 2 stops before a call
+  when its sum has reached USD 0.30.
+- *What the check leaves behind.* Its sessions stay in the owner's `~/.codex`: one rollout
+  under `sessions/` for each call and one more for call 3's new thread, their entries in the
+  thread history, and their lines in `codex resume`'s list for the scratch directories. They
+  are not removed, since the store is the owner's and `codex delete` is theirs to run. The scratch directories and their run
+  directories are removed once the evidence is copied. A `config.toml` that differs from its
+  copy is recorded and not restored.
 - *Recorded,* untracked, under `.tmp/interactive-l1-codex-<date>/` of the main checkout: the
   watcher's samples, the console lines, each attempt's `interactive.json` and
   `interactive-turn.json`, the line kinds of each rollout in order, the usage figures and the
-  versions. The ledger row gives the answer to each of the design's nine items, the calls made
+  versions. The ledger row of each stage gives the answer to each of its items, the calls made
   and the priced spend.
 - *What each answer leads to* is in the design's
   [Not Established](../design/provider_interactive_calls.md#not-established) and in the
@@ -642,8 +769,9 @@ coordinator's row, with the commit, comes before the first call.
   Decision 6 was decided on 2026-12-02: yes ([ledger](#ledger)).
 - **Claude's end rule** (design N5): ruled by the coordinator on 2026-11-30 after the registry
   probe ([ledger](#ledger)).
-- **The live checks.** L0 and the probe have run; L1-Claude and L1-Codex are approved at their
-  caps. L3 needs the owner's word, also for the Google login.
+- **The live checks.** L0, the probe and L1-Claude have run. The re-check of Claude's path after
+  T3.0 and L1-Codex are not approved; the coordinator approves each in the ledger before its
+  first call. L3 needs the owner's word, also for the Google login.
 - **The migration** (T6) is a change in the owner's repository, made by the owner or with their
   word.
 
@@ -655,16 +783,26 @@ coordinator's row, with the commit, comes before the first call.
   switched off for that CLI in the table, and N5 returns to design.
 - **L1:** a headless resume does not continue a TUI session's context. Owner decision 1 is
   reopened with option (b), which needs its own design pass and checks.
-- **L1-Codex:** the pane's `codex` process does not hold its session's rollout open, or the
-  TUI writes none. T3 stops, and N5 and N6 return to design.
-- **L1-Codex:** after the hang-up and its cleanup, a process of the CLI itself that carries the
-  attempt's result locator is alive outside the client's session, such as a shared server
-  started in spite of `--no-daemon`. T3 does not merge, and N3 returns to design. A survivor
-  inside the client's session is not a blocker: T3.6 ends it. A command the agent started that
-  left the session is P2's, as for a headless call.
-- **L1-Codex:** a turn starts by itself more than the quiet window after an end with nobody
-  attached, for example when a background command finishes. T3 does not merge, and N5 returns
-  to design.
+- **The re-check of Claude's path after T3.0:** a condition of its check does not hold. T3.0
+  does not merge, and nothing is built on the seam until the difference is found.
+- **L1-Codex, stage 1:** no process of the client's session holds the session's rollout open (a
+  process outside it does, or none does), or the TUI writes no rollout. T3 stops before T3.1 to
+  T3.3 are written, and N5 and N6 return to design.
+- **L1-Codex, stage 1:** a screen stands before the prompt in a new directory outside git, or
+  the turn's lines are not those the design's rule reads. T3 stops likewise, and N3 or N5
+  returns to design.
+- **L1-Codex, stage 2:** after the hang-up and its cleanup, a process of the CLI itself that
+  carries the attempt's result locator is alive outside the client's session, such as a shared
+  server started in spite of `--no-daemon`. T3 does not merge, and N3 returns to design. A
+  survivor inside the client's session, the agent's own command included, is not a blocker:
+  T3.6 ends it. A command the agent started that left the session is P2's, as for a headless
+  call.
+- **L1-Codex, stage 2:** a turn starts by itself more than the quiet window after an end with
+  nobody typing, for example when a background command finishes. T3 does not merge, and N5
+  returns to design.
+- **L1-Codex, either stage:** lines reach the file more than 10 seconds after their `timestamp`.
+  N5 returns to design. A smaller delay above 1 second lengthens the Codex reader's quiet
+  window and is not a blocker (design, Not Established, item 12).
 - **L2:** neither the resumed launch nor the store gives the task turn's usage. Interactive calls
   stay off under a cap, and the owner is told the figure is incomplete.
 - **Any tranche:** a named invariant cannot be kept. The tranche stops and returns to design, and
