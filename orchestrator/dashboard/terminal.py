@@ -1,10 +1,12 @@
 """The browser terminal of `dashboard --terminal` (design dashboard_chat X1 to X10).
 
 The dashboard starts one `ttyd` beside itself, on loopback, under a per-launch password and base path (X2, X3). The
-Chat tab of an ended plain call links to it with three request values: the workspace id, the run directory name and
-the digest of the step identity (X4). `ttyd` runs this module as the wrapper, which resolves the row's continue
-command again from the run's records through `chat_state`, asks before it starts a session, and replaces itself with
-tmux on the server `orc-chat` (X5, X6). Nothing here writes, locks or signals a run.
+Chat tab of an ended plain call, and of a live interactive task turn, links to it with three request values: the
+workspace id, the run directory name and the digest of the step identity (X4). `ttyd` runs this module as the
+wrapper, which resolves the row again from the run's records through `chat_state`. For an ended call it asks before
+it starts a session of the continue command and replaces itself with tmux on the server `orc-chat` (X5, X6); for a
+live interactive row it replaces itself with the row's type line, which attaches read-write to the call's own pane
+and so holds its turn while attached (X5, X9). Nothing here writes, locks or signals a run.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import termios
@@ -212,11 +215,15 @@ class Refused(Exception):
 
 
 def main(argv: Sequence[str]) -> int:
-    """X4 to X6: resolve the row's continue command, ask before a new session, then become tmux. A refusal prints one
-    line with its code and returns 2; a declined question returns 1."""
+    """X4 to X6: resolve the row; attach to a live interactive pane at once, or, for an ended call, ask before a new
+    session of its continue command; then become tmux. A refusal prints one line with its code and returns 2; a
+    declined question returns 1."""
     os.environ.pop("PYTHONPATH", None)          # no session inherits the dashboard's import path
     try:
-        command, directory, name, outside = _resolve(argv)
+        row, run_dir, identity, reason, commands = _resolve(argv)
+        if reason == "interactive":
+            _attach(commands)                   # replaces this process, or refuses
+        command, directory, name, outside = _continued(row, run_dir, identity, reason, commands)
         tmux = _tmux()
         if not _has_session(tmux, name) and not _confirmed(command, directory, outside):
             return 1
@@ -247,9 +254,36 @@ def session_argv(name: str, directory: Path, words: Sequence[str]) -> list[str]:
             "sh", str(directory), *words]
 
 
-def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str, bool]:
-    """The continue command of the row the three request values name, its launch directory, its session name and
-    whether that directory lies outside the run's workspace root."""
+def type_line(reason: Optional[str], commands: Sequence[CommandModel]) -> Optional[CommandModel]:
+    """N10's type line of a live `interactive` row, the last of the attach lines `chat_state` gives it while its
+    terminal runs under a trusted reservation; None for another row (X5)."""
+    if reason == "interactive" and commands and commands[-1].argv[0] == "tmux":
+        return commands[-1]
+    return None
+
+
+def _attach(commands: Sequence[CommandModel]) -> None:
+    """X5, the attach: refuse `no_terminal` unless the row has its type line and the reservation's `tmux.sock` is a
+    socket; discard input typed ahead and replace this process with the type line, word for word, `tmux` resolved to
+    an absolute path. It enters no directory and asks nothing."""
+    line = type_line("interactive", commands)
+    if line is None or not _is_socket(line.argv[2]):
+        raise Refused("no_terminal")
+    tmux = _tmux()
+    termios.tcflush(0, termios.TCIFLUSH)
+    os.execv(tmux, [tmux, *line.argv[1:]])
+
+
+def _is_socket(path: str) -> bool:
+    try:
+        return stat.S_ISSOCK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _resolve(argv: Sequence[str]):
+    """The run's row, its directory name and identity, and the Chat tab's reason and commands for the row the three
+    request values name."""
     if len(argv) != 4:
         raise Refused("arguments")
     roots, workspace_id, run_dir, digest = argv
@@ -264,12 +298,19 @@ def _resolve(argv: Sequence[str]) -> tuple[CommandModel, Path, str, bool]:
     row = detail.row
     reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
                                   live=step.status in IN_FLIGHT)
+    return row, run_dir, step.ref, reason, commands
+
+
+def _continued(row, run_dir: str, identity: str, reason: Optional[str],
+               commands: Sequence[CommandModel]) -> tuple[CommandModel, Path, str, bool]:
+    """The continue command of an ended row, its launch directory, its session name and whether that directory lies
+    outside the run's workspace root; any other row is refused with its reason code."""
     if reason != "call_ended":
         raise Refused(reason or "call_live")
     (command,) = commands
     directory = _launch_directory(command.cwd)
     outside = not directory.is_relative_to(row.workspace_root)
-    return command, directory, session_name(row.workspace_root, run_dir, step.ref, command.argv), outside
+    return command, directory, session_name(row.workspace_root, run_dir, identity, command.argv), outside
 
 
 def _detail(roots: str, workspace_id: str, run_dir: str):

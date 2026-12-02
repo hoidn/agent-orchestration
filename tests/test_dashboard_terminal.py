@@ -21,9 +21,10 @@ from orchestrator.dashboard import terminal
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests.dashboard_html import chat
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
-from tests.test_dashboard_chat_tab import (BYPASS, CLAUDE_ID, CLAUDE_STREAM, _names, _tab, ended,  # noqa: F401
-                                           live, phased_live)
+from tests.test_dashboard_chat_tab import (BYPASS, CLAUDE_ID, CLAUDE_STREAM, _names, _state, _tab, ended,  # noqa: F401
+                                           interactive_live, live, phased_live)
 from tests.test_workflow_evaluated_dashboard_previews import _agent_turn_run
+from tests.test_workflow_evaluated_interactive_turn import homes  # noqa: F401
 from tests.workflow_evaluated_phased_helpers import (public_case, public_cli, public_phased_cleanup,  # noqa: F401
                                                      public_run_root)
 
@@ -118,7 +119,8 @@ STAND_IN_TMUX = r'''import json, os, sys, time
 from pathlib import Path
 control = Path(os.environ["STAND_IN_TMUX"])
 with (control / "calls.jsonl").open("a") as log:
-    log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}) + "\n")
+    log.write(json.dumps({"argv0": sys.argv[0], "argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)})
+              + "\n")
 if "has-session" in sys.argv:
     (control / "asked").write_text("")
     deadline = time.monotonic() + 30
@@ -1458,3 +1460,170 @@ def test_session_pane_refuses_a_launch_directory_swapped_for_a_symlink_before_it
     process.wait_for(b"launch directory changed")
     closed = _closes_on_enter(tmux_env, name)
     assert (_launches(control), closed) == ([], True)
+
+
+# Interactive calls T2.1: the wrapper's attach to a live interactive pane (X5, X6, X9), over a `--chat` run whose
+# two-turn Claude call waits in the TUI stand-in (`interactive_live`). The pane is the call's own tmux server; no
+# test starts a provider CLI.
+
+def _pane_tmux(record: dict, *args: str) -> str:
+    import subprocess
+    return subprocess.run(["tmux", "-S", f"/tmp/{record['reservation']['namespace']}/tmux.sock", *args],
+                          capture_output=True, text=True, timeout=10).stdout
+
+
+def _clients(record: dict) -> list[str]:
+    """`client_readonly` of each client attached to the call's pane."""
+    return _pane_tmux(record, "list-clients", "-F", "#{client_readonly}").split()
+
+
+def _interactive_tab_state(kit, run_root) -> list[str]:
+    return _state(_tab(kit.ws, run_root, _names(run_root)["item0"]))
+
+
+def _attach_wrapper(kit, run_root, tmp_path: Path, **extra) -> Pty:
+    """The wrapper in a pty, as `ttyd` runs it for the live row's link, with the real tmux on its closed PATH."""
+    import shutil
+    bin_dir = tmp_path / "attach-bin"
+    if not bin_dir.exists():
+        bin_dir.mkdir()
+        (bin_dir / "tmux").symlink_to(shutil.which("tmux"))
+    argv = [sys.executable, "-P", "-m", terminal.MODULE, json.dumps([str(kit.ws)]),
+            *_request(run_root, _names(run_root)["item0"])]
+    return Pty(argv, env={**_wrapper_env(bin_dir), **extra}, cwd=kit.ws)
+
+
+def test_interactive_wrapper_runs_the_tab_s_type_line_with_tmux_resolved_and_asks_nothing(interactive_live,
+                                                                                          tmux_stand_in):
+    kit, run_root, _record, _process = interactive_live
+    (*_, type_line) = chat(_tab(kit.ws, run_root, _names(run_root)["item0"]))["commands"]
+    process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws)
+    status = process.finish()
+    (call,) = _calls(tmux_stand_in[1])
+    assert (status, process.output, call["argv0"], call["argv"], "PYTHONPATH" in call["env"],
+            terminal.LOCATOR in call["env"]) == (0, b"", str(tmux_stand_in[0] / "tmux"), type_line[1:], False, False)
+
+
+@pytest.mark.parametrize("change", ["forged", "turn_record", "reserved"])
+def test_interactive_wrapper_refuses_a_row_without_its_live_pane_with_no_terminal(interactive_live, tmux_stand_in,
+                                                                                  change):
+    """`forged`: a reservation token the dashboard does not trust; `turn_record`: the turn's record exists;
+    `reserved`: a reservation `reserve` made, a trusted private directory that has no socket."""
+    import shutil
+    from orchestrator.providers._interactive_terminal_lifecycle import reserve
+    kit, run_root, record, _process = interactive_live
+    (path,) = run_root.glob("effects/**/interactive.json")
+    turn, reserved = path.parent / "interactive-turn.json", None
+    if change == "forged":
+        path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": "0" * 32}}))
+    if change == "turn_record":
+        turn.write_text("{}")
+    if change == "reserved":
+        reserved = reserve(Path("/tmp"))
+        path.write_text(json.dumps({**record, "reservation": reserved.to_dict()}))
+    try:
+        process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws)
+        result = (*_refusal(process), _calls(tmux_stand_in[1]))
+    finally:
+        path.write_text(json.dumps(record))
+        turn.unlink(missing_ok=True)
+        if reserved is not None:
+            shutil.rmtree(reserved.path)
+    assert result == (2, [b"no_terminal"], [])
+
+
+def test_interactive_wrapper_refuses_no_tmux_when_tmux_is_not_on_path(interactive_live, tmux_stand_in):
+    kit, run_root, _record, _process = interactive_live
+    process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws,
+                     PATH=os.path.dirname(sys.executable))
+    assert (*_refusal(process), _calls(tmux_stand_in[1])) == (2, [b"no_tmux"], [])
+
+
+def test_interactive_wrapper_s_client_is_read_write_and_holds_the_turn(interactive_live, tmp_path):
+    from orchestrator.workflow.evaluated.interactive_turns import HELD_NOTE
+    kit, run_root, record, _process = interactive_live
+    (path,) = run_root.glob("effects/**/interactive.json")
+    wrapper = _attach_wrapper(kit, run_root, tmp_path)
+    try:
+        clients = _until(lambda: _clients(record), "the wrapper's client")
+        _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+    finally:
+        _hang_up(wrapper)                       # else the fixture's run waits on the hold
+    assert (clients, HELD_NOTE in (path.parent / "activity.txt").read_text().splitlines()) == (["0"], True)
+
+
+def test_interactive_wrapper_hung_up_leaves_no_client_and_the_call_commits(interactive_live, tmp_path):
+    kit, run_root, record, process = interactive_live
+    wrapper = _attach_wrapper(kit, run_root, tmp_path)
+    _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+    _hang_up(wrapper)                           # what `ttyd` does when the browser tab closes
+    _until(lambda: _clients(record) == [], "the client's end")
+    _until(lambda: _interactive_tab_state(kit, run_root) == ["running"], "the release")
+    kit.release("item0")
+    _out, err = process.communicate(timeout=120)
+    assert process.returncode == 0, err
+
+
+def test_interactive_wrapper_attaches_with_tmux_naming_the_call_s_own_socket(interactive_live, tmp_path):
+    kit, run_root, record, _process = interactive_live
+    socket, pid = f"/tmp/{record['reservation']['namespace']}/tmux.sock", _pane_tmux(record, "display-message", "-p",
+                                                                                     "#{pid}").strip()
+    wrapper = _attach_wrapper(kit, run_root, tmp_path, TMUX=f"{socket},{pid},0")
+    try:
+        clients = _until(lambda: _clients(record), "the wrapper's client")
+    finally:
+        _hang_up(wrapper)
+    assert clients == ["0"]
+
+
+def test_interactive_wrapper_discards_bytes_typed_before_it_starts(interactive_live, tmp_path, homes):
+    import time
+    kit, run_root, record, process = interactive_live
+    wrapper = _attach_wrapper(kit, run_root, tmp_path)
+    wrapper.write(b"typed-ahead-line\r")
+    _until(lambda: _clients(record) == ["0"], "the wrapper's client")
+    time.sleep(1)
+    _hang_up(wrapper)
+    _until(lambda: _clients(record) == [], "the client's end")
+    kit.release("item0")
+    process.communicate(timeout=120)
+    (transcript,) = homes.glob(f"projects/*/{record['session_id']}.jsonl")
+    assert (process.returncode, b"typed-ahead-line" in transcript.read_bytes()) == (0, False)
+
+
+def test_interactive_wrappers_two_give_two_clients_and_the_hold_ends_with_the_last(interactive_live, tmp_path):
+    import time
+    kit, run_root, record, _process = interactive_live
+    first, second = _attach_wrapper(kit, run_root, tmp_path), _attach_wrapper(kit, run_root, tmp_path)
+    clients = _until(lambda: _clients(record) if len(_clients(record)) == 2 else None, "two clients")
+    _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+    _hang_up(first)
+    _until(lambda: _clients(record) == ["0"], "one client")
+    time.sleep(1.5)                             # three polls of the runtime
+    after_one = _interactive_tab_state(kit, run_root)
+    _hang_up(second)
+    _until(lambda: _interactive_tab_state(kit, run_root) == ["running"], "the release")
+    assert (clients, after_one) == (["0", "0"], ["held"])
+
+
+def test_interactive_link_through_the_real_ttyd_attaches_a_read_write_client_until_its_websocket_closes(
+        interactive_live):
+    import shutil
+    if shutil.which("ttyd") is None:
+        pytest.skip("ttyd is not installed")
+    kit, run_root, record, _process = interactive_live
+    started, ttyd, password = terminal.start("127.0.0.1", [kit.ws.resolve()])
+    try:
+        parts = urlsplit(started.link("w0", run_root.name, _names(run_root)["item0"]))
+        token = json.loads(_http(parts.port, f"{parts.path}token", _basic(password))[2])["token"]
+        status, connection = _handshake(parts.port, f"{parts.path}ws?{parts.query}",
+                                        origin=f"http://127.0.0.1:{parts.port}", authorization=_basic(password))
+        try:
+            _send_frame(connection, json.dumps({"AuthToken": token, "columns": 80, "rows": 24}).encode())
+            clients = _until(lambda: _clients(record), "the browser's client")
+        finally:
+            connection.close()
+        left = _until(lambda: _clients(record) == [], "the client's end")
+    finally:
+        terminal.stop(ttyd)
+    assert (status, clients, left) == (101, ["0"], True)
