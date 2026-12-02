@@ -81,8 +81,8 @@ plan's [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
   existing headless launches that resume the same session.
 - The program, its digests, the effect, the memo and the typed result are those of the same call
   run headless.
-- Claude Code first, then Codex. `agy` stays headless: its only known end-of-turn signal is an
-  undocumented protobuf in a SQLite file.
+- Claude Code first, then Codex. `agy` stays headless until owner decision 3 is reversed; a client
+  for it is drafted in [The `agy` Client](#the-agy-client-draft-for-owner-decision-3).
 
 **Whether the coordinator's reading holds.** It holds that interactive mode is the provider's own
 interactive client in tmux, that a person can attach and type, and that the workflow still gets
@@ -319,7 +319,7 @@ turn.
 | --- | --- | --- | --- |
 | `claude_unrestricted_workspace` | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt on stdin) | `claude --model ${model} --effort ${effort} --permission-mode bypassPermissions --session-id ${SESSION_ID} ${PROMPT}` | Missing. Each flag is a general option (*Help*) |
 | `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` | `codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --model ${model} --config model_reasoning_effort=${reasoning_effort}` | `codex --no-daemon --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort} --config check_for_update_on_startup=false ${PROMPT}` | Missing. The built-in `codex` template's command is close, but it lacks `--no-daemon` and it is not this template |
-| `agy` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions --settings {"trustedWorkspaces":["<launch directory>"]} -i ${PROMPT}` | Not in the first tranches (N5) |
+| `agy` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -i ${PROMPT}` | Not built (tranche T5, owner decision 3). No `--settings`: a trust dialog is refused, not answered ([AG1](#ag1-the-launch-and-the-trust-dialog)). That `-i` submits the prompt is for L3 to show |
 
 - **Working directory and policy.** The working directory is the launch directory, passed as
   tmux's `-c`; it is the same directory every launch of the attempt uses (two-turn D3). Model and
@@ -464,12 +464,14 @@ because it does not know `turn_aborted`.
   fails with `interactive_store_unreadable` after the runtime has ended the client. The guide
   recommends `:timeout-sec` on interactive calls, because a stalled rule waits for it.
 
-**`agy` has no end-of-turn signal this design trusts.** The only one known reads protobuf field
-numbers that the proxy inferred from bytes, and status codes whose meaning one fix had to correct;
-a version change could break it without notice. `agy` calls run headless under `--chat`
-(`interactive_unsupported_template`). The ways forward are a vendor hook, `agy acp` (not a TUI),
-or that reader pinned to one version, each after a live check
-([Owner Decisions](#owner-decisions), 3).
+**`agy` runs headless until owner decision 3 is reversed.** Its calls run headless under `--chat`
+(`interactive_unsupported_template`). The proxy's reader is not adopted: it reads protobuf field
+numbers inferred from bytes, and its end rule, a finished reply with no tool call, is followed in
+the local store by turns the session started itself
+([The `agy` Client](#the-agy-client-draft-for-owner-decision-3), "What is known"). The client
+drafted there reads the vendor's own run state from its conversation index, as Claude's rule reads
+the process registry, and it is not built before the live check L3 has shown that state truthful
+about background work ([Owner Decisions](#owner-decisions), 3).
 
 **Why not the existing agent-session reader.** `_Claude().head()` reads 12 of 15 interactive
 transcripts as an open turn (*Store*). Its lineage proof is right for agent turns and too strict
@@ -705,10 +707,544 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   the task turn from `session.jsonl`:
   - Claude: `message.usage` once per `message.id`;
   - Codex: the last `total_token_usage` before the contract launch.
-- **`agy`** has no interactive turn here, and its Gemini models are unpriced, so a capped run
-  refuses them already.
+- **`agy`** has no interactive turn until tranche T5 is built, and its Gemini models are unpriced,
+  so a capped run refuses them already. What T5 would record is in
+  [AG8](#ag8-usage-and-the-spend-cap).
+
+## The `agy` Client (Draft For Owner Decision 3)
+
+**What this section is.** The design of an interactive task turn for a `:delivery :two-turn` call
+bound to the built-in `agy`, drafted on 2026-12-02 at the owner's request. Nothing in it is built
+and no live check has run. It becomes the contract of plan tranche
+[T5](../plans/2026-11-30-interactive-provider-calls-plan.md#t5-agy-owner-decision-3-gated) only
+if the owner reverses decision 3. N1 to N12 apply to `agy` except where this section says
+otherwise; it states only what differs. "As built" means the Claude client's code,
+`orchestrator/workflow/evaluated/interactive_turns.py`, read at `4b4eafe02`.
+
+**How its statements are grounded.**
+
+- *Measured (fork)*: the ledger of the
+  [agy fork plan](../plans/2026-11-30-agy-fork-session-plan.md#ledger), on `agy` 1.5.20.
+- *Measured (store)*: read on this machine on 2026-12-02, with `agy` 1.5.21 installed, from the
+  owner's `~/.gemini/antigravity-cli`: file names, table and column names, enumeration values and
+  counts. No message text was read into any document.
+- *Measured (scratch)*: a check with SQLite 3.46 and 3.50 on a scratch database, with no vendor
+  file.
+- *Read*: the code; `agy --help` of 1.5.21; the vendor's documentation at
+  `antigravity.google/docs` as fetched on 2026-12-02; names found in the installed binary's
+  strings; the proxy (`/home/ollie/Documents/agent-webui` at `de4dda3`).
+- *L3*: a fact only a live run can give. Each is listed under
+  [What L3 must establish](#what-l3-must-establish) with what follows from either answer.
+
+No `agy` process was started for this draft beyond `--version` and `--help`.
+
+**What is known.**
+
+- *The version moves.* The fork step's screens were verified on 1.5.20 on 2026-11-30
+  (*Measured (fork)*). On 2026-12-02 the installed CLI was 1.5.21, and 9 of the 11 `agy`
+  processes then running on this machine ran a binary that had since been replaced
+  (*Measured (store)*): the CLI updates itself under running sessions.
+- *The command line* (*Read*, help): `-i`, `--prompt-interactive`, "Run an initial prompt
+  interactively and continue the session"; `--settings`, "Settings for this session only, never
+  saved: a JSON object of settings.json keys, inline or as a file path"; `--conversation`, "Resume
+  a previous conversation by ID". No flag fixes the id of a new conversation, and there is no
+  positional prompt.
+- *The vendor's documentation* (*Read*):
+  - Hooks: a `Stop` hook "fires when execution terminates". Its input carries `conversationId`,
+    `terminationReason` (`NO_TOOL_CALL`, `USER_CANCELED`, `ERROR`), `fullyIdle` and
+    `transcriptPath`. Hooks are configured in `hooks.json` files: `.agents/hooks.json` in the
+    workspace, `~/.gemini/config/hooks.json`, or an installed plugin's. For the CLI, hooks in its
+    `settings.json` "aren't loaded", so `--settings` cannot carry one.
+  - `transcriptPath` is
+    `<app data>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`, the app data
+    directory of the CLI being `~/.gemini/antigravity-cli`.
+  - `trustedWorkspaces` is a settings key: the folders "you chose to trust when the CLI asked";
+    the CLI adds entries itself.
+  - `queuedMessages`: by default a message sent while the agent works is held until the current
+    turn ends, and then runs as a turn of its own.
+  - Esc cancels the running turn. Ctrl+C interrupts it and, pressed twice with nothing running,
+    exits. Ctrl+D exits when the input box is empty.
+  - "When you close the CLI, it automatically prints the exact command needed to resume that
+    specific session."
+  - `agy conversations list` shows a conversation as `active` when it is open in another CLI or
+    App process; `clean` and `compact` skip such conversations. `/fork` switches the terminal to
+    the new conversation; `/resume` opens another one.
+- *The store's layout* (*Measured (store)*):
+  - `conversations/<id>.db`: one SQLite database per conversation, in WAL mode, all 331 with one
+    schema. Its `steps` table has the integer columns `idx`, `step_type` and `status` and a
+    protobuf `step_payload`.
+  - `conversation_summaries.db`, called the conversation index below: one SQLite database, in WAL
+    mode, whose table `conversation_summaries` has one row per conversation (331 of 331). Its
+    columns are plain SQL values: `conversation_id`, `status` (text), `not_fully_idle`, `killed`,
+    `step_count`, `last_user_input_step_index`, `workspace_uris` (a JSON list of one `file://`
+    URI in every row), `parent_conversation_id`, `nesting_depth`, and others.
+  - `presence/<id>.lock`: empty files, 146 of them, each named after a conversation.
+  - `brain/<id>/.system_generated/logs/`: `transcript.jsonl` and `transcript_full.jsonl`, JSON
+    lines, for 303 conversations, with the same 14,936 rows. A row has `step_index`, `type`
+    (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`, `SYSTEM_MESSAGE`, `CHECKPOINT`,
+    `ERROR_MESSAGE`), `status` (`DONE`, `RUNNING`, `ERROR`, `INVALID`), `source`
+    (`USER_EXPLICIT`, `MODEL`, `SYSTEM`) and `created_at`. A `PLANNER_RESPONSE` row also has
+    `model`, `input_tokens`, `output_tokens`, `cache_read_tokens` and, when it calls tools,
+    `tool_calls`. `transcript.jsonl` shortens long fields and names them in `truncated_fields`
+    (4,749 rows; 213 of the 829 `USER_INPUT` rows); `transcript_full.jsonl` shortens none.
+- *The index's values* (*Measured (store)*; *Read*, binary):
+  - Every row reads `status` `CASCADE_RUN_STATUS_IDLE` and `not_fully_idle` 0, with no
+    conversation mid-turn at the time. The binary names five values: `UNSPECIFIED`, `IDLE`,
+    `RUNNING`, `CANCELING` and `BUSY`. `not_fully_idle` and the hook's `fullyIdle` both occur in
+    the binary.
+  - `last_user_input_step_index` is -1 in the 34 rows of conversations that hold no step, and 0
+    or more elsewhere. `step_count` exceeds it by more than 1 in the 281 top-level conversations
+    that hold steps.
+  - The index and one conversation database were modified in the same second while 11 `agy`
+    processes were running, before and after: a running process writes both. None of the 11 held
+    either file open, and the index's `-wal` file came and went while they ran. So the CLI opens
+    a database to write and closes it again, and its close removes the `-wal` and `-shm` files.
+- *The lock files* (*Measured (store)*): each of the 11 running `agy` processes held exactly one
+  `presence/<id>.lock` open (`/proc/<pid>/fd`). The 11 ids were distinct, and each named a
+  conversation database.
+- *What the proxy's reader would do here* (*Read*, proxy; *Measured (store)*). Its rule ends a
+  turn at a finished reply that calls no tool.
+  - Of the 771 such rows in the local transcripts, 116 are followed by a `SYSTEM_MESSAGE` row and
+    then, in 115 cases, by a reply of the model with no input from a person: a turn the session
+    started itself. The gap between the reply and that row is 5 seconds at the least, 17 seconds
+    at the tenth percentile, 567 seconds at the median and 3,592 seconds at the most. This is the
+    hole the first review found in Claude's row rule, measured for `agy`, and no quiet window
+    covers it.
+  - 147 of the 303 transcripts end on a tool row, not on a reply.
+  - The step statuses do not mean what the proxy took them to mean. It read a status above 3 as
+    "still being generated". Of the 2,031 step rows with a status above 3, every one is in a
+    conversation that is idle and 2,019 are not their conversation's last row; the counts of
+    statuses 4 and 7 (10 and 42) match the transcripts' `INVALID` and `ERROR` rows (10 and 44).
+- *The first message's text* (*Measured (store)*). In the database it is inside the protobuf
+  payload. In the transcript, the `content` of a `USER_INPUT` row is the typed text followed by
+  text the CLI adds: of 482 lines of the CLI's input history whose conversation has a transcript,
+  none equals a `USER_INPUT` row's content and 456 are contained in one. The input history
+  (`history.jsonl`) does not hold a conversation's first prompt in 7 of 10 cases.
+- *Reading these databases from another process* (*Measured (scratch)*, and seen in the owner's
+  store while this was drafted):
+  - Opening a WAL-mode database with `mode=ro` while no process has it open creates its `-wal`
+    (0 bytes) and `-shm` (32,768 bytes) files, and a read-only connection cannot remove them. The
+    next writer's close does.
+  - `mode=ro&immutable=1` creates nothing, but it reads the main file only: while a writer holds
+    rows in the WAL it returns the older value. In the check it read `IDLE` where the committed
+    value was `RUNNING`.
+- *Trust* (*Measured (fork)*; *Measured (store)*, as booleans). The TUI shows "Do you trust the
+  contents of this project?" in a directory under `/tmp` it had not been opened in. The owner's
+  `trustedWorkspaces` has six entries. `/home/ollie/Documents/PtychoPINN` and
+  `/home/ollie/Documents/ptycho-2026` are listed. `/home/ollie/Documents/ptycho-referee` is not,
+  but a parent of it is. Whether a subdirectory inherits its parent's trust is not known.
+
+### AG1. The launch and the trust dialog
+
+- **The row.** `INTERACTIVE_LAUNCH` gains
+  `"agy": ("agy", "--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions", "-i", "${PROMPT}")`.
+  The flags are the headless template's, with `-i` in place of `-p` (*Read*). The task is the
+  argument of `-i` and comes last, because `-p` takes the next argument whatever it looks like and
+  `-i` may do the same. Model and effort come from the call's policy. Nothing is typed into the
+  pane to submit the task. That `-i` submits its argument, with these flags, is *L3* (E1).
+- **What the row does not carry.** No `--conversation`, since the conversation is new. No
+  `--output-format`, a print-mode flag. No `--settings`.
+- **Which calls.** The built-in `agy` only. `agy_metered` and `agy_plain` have no row, as
+  Claude's twins have none.
+- **Environment.** `prepare_interactive_invocation` already drops the template's `env_unset` for
+  any interactive row (*Read*), so no Google key or cloud variable reaches the TUI, and it signs in
+  with the subscription login. The adapter creates the pane with the attempt's environment
+  (N11, *Measured*), so the command's first word stays `agy` and the fork step's
+  `env PATH=…` prefix is not needed. A test pins the pane's `PATH`.
+- **The executor.** It selects an interactive row when it is given a session id (*Read*,
+  `_interactive_command`). The turn passes the attempt's fresh UUID, as for Claude. The `agy` row
+  has no `${SESSION_ID}`, so the id is not in the command.
+- **The trust dialog is refused, never answered.** In a directory whose trust the CLI does not
+  hold, the TUI shows its dialog and takes no prompt. The runtime sees the dialog's text in the
+  pane, by the fork step's `TRUST` condition, at its first look. It then ends the client and the
+  call runs its headless open-input task launch with `interactive_task_not_taken`; the console
+  line names the directory and the remedy, which is to open `agy` there once and answer the
+  dialog. Nothing was typed and no prompt was taken, so no work is lost or done twice. If the
+  dialog's text is not recognized, the start grace of N5 gives the same outcome after 60 seconds:
+  the screen only shortens the wait.
+- **The runtime never writes the owner's settings.** `trustedWorkspaces` is written by the CLI
+  when a person answers the dialog. Answering it from the runtime would add the directory to the
+  owner's file for good. Passing `--settings '{"trustedWorkspaces": ["<launch directory>"]}'`, as
+  the proxy does, writes nothing (*Read*, help), but it makes a trust decision for a folder the
+  owner has not made, and what trust unlocks in the CLI (the workspace's `.agents/hooks.json`, for
+  one) is not stated in the pages read. The fork step refuses the same dialog
+  ([D9](provider_call_fork_session.md#d9-agy-fork-through-the-tuis-fork-then-resume-the-fork)).
+  *Recommended: refuse.* The session-only setting is kept as an owner choice
+  ([Open decisions](#open-decisions-for-the-owner-or-the-coordinator), 2); L3 shows whether trust
+  is inherited by a subdirectory (E11), which decides how often the referee panel's new
+  directories would hit the dialog.
+
+### AG2. Which conversation belongs to the call
+
+No flag fixes a new conversation's id, so the runtime has to find it. It does so by the client's
+own process, not by anything the agent writes:
+
+- **Before the client starts,** the runtime lists the names in `<home>/conversations/`. `<home>`
+  is `.gemini/antigravity-cli` under the client's `HOME`, never the orchestrator's own (N5).
+- **The claim.** At each poll the runtime reads, for every process in the client's process group,
+  which files under `<home>/presence/` it holds open (`/proc/<pid>/fd`). The call's conversation
+  `C` is the one id that is a canonical UUID, is held by such a process, and whose `<C>.db` was
+  not in the listing. Two such ids fail the attempt with `interactive_session_ambiguous` after the
+  client is ended.
+- **Why this.** A lock file held open by the TUI's own process is the kernel's record of what
+  that process has open. The agent can create files in the store, but it cannot make the TUI's
+  process hold one. The claim needs no text comparison, so two items of a map with the same
+  prompt in the same directory get their own conversations, and no run-wide lock is needed. The
+  same read shows, at every later poll, whether the client is still on `C` (AG7). That a TUI
+  holds exactly the lock of the conversation it is on, from the first prompt until it exits, is
+  *L3* (E3); what is measured is that all 11 running processes held exactly one each.
+- **Taken.** The task was taken once `C`'s row in the conversation index has a
+  `last_user_input_step_index` of 0 or more. A claim alone is not enough: 34 local conversations
+  hold no step at all, so a conversation can exist with no user input in it. With no taken
+  conversation 60 seconds after the client's start, or when the client exits first, the task was
+  not taken (N5).
+- **The check before running headless.** After the client has ended, the runtime reads the index
+  once more for conversations that are new since the listing, name the launch directory in
+  `workspace_uris` and have a user input. If there is one, the task may have been taken in the
+  last moment: the attempt fails `interactive_client_exited` and nothing runs twice. Another `agy`
+  call that created a conversation in the same directory in those seconds fails this attempt in
+  the same way; `resume` reruns it.
+- **The exit line confirms the claim.** When the client is ended by `/exit` (AG6), the TUI prints
+  the conversation it ended on. That id must equal `C`.
+- **If L3 shows no such lock** (E3): the claim is N6's Codex claim, transposed. It is the one new
+  conversation whose index row names the launch directory, whose `nesting_depth` is 0 and whose
+  first `USER_INPUT` row in `transcript_full.jsonl` begins with `T1`, whitespace ignored. Claims
+  of one run are serialized by a run-wide lock from the listing to the claim, and two matches fail
+  `interactive_session_ambiguous`. A switch of conversation is then seen only at exit. It is built
+  instead of the lock claim, not beside it.
+- **Not used for the claim.** The stub's "first step's text" as an equality: the stored content
+  is not the typed text (*Measured (store)*). The database's protobuf. The input history, which
+  misses first prompts.
+
+### AG3. When the task turn has ended
+
+The rule follows Claude's: the vendor's own run state decides, never the shape of the rows. Every
+half second the runtime reads one row of the conversation index, `C`'s:
+`status`, `not_fully_idle`, `step_count` and `last_user_input_step_index`. The task turn has ended
+when all four hold:
+
+1. *The turn has run.* `step_count` is greater than `last_user_input_step_index + 1`: a step
+   follows the last user input. This keeps an idle row that exists before the model's first step
+   from counting, as Claude's end marker keeps the registry's early `idle` from counting.
+2. *The index reads idle and fully idle.* `status` is `CASCADE_RUN_STATUS_IDLE` and
+   `not_fully_idle` is 0, at every poll for the quiet window of 3 seconds. Every other `status`,
+   a value on no list, a missing row, a NULL and a read that fails keep the turn open.
+3. *The client is still on `C`* (AG7).
+4. *No hold* (AG5).
+
+- *How the index is read.* A new connection per poll, `file:<index>?mode=ro`, one `SELECT` by
+  primary key, then closed; a busy timeout of 2 seconds. Never `immutable=1`, which would read a
+  stale `IDLE` while the turn's rows are in the WAL (*Measured (scratch)*). No conversation
+  database is opened. The poll is an ordinary SQLite reader of a database that several `agy`
+  processes share: when the index's `-wal` and `-shm` files are absent it creates them, and the
+  CLI's next close removes them. It never writes a row.
+- *Background work.* The rule waits for it only if the index says so. That the row is not idle
+  and fully idle while a background command or a background subagent of the turn is outstanding,
+  and that it leaves `IDLE` when the report starts a turn, is *L3* (E5), the counterpart of
+  Claude's registry probe. If the index reads idle and fully idle with work outstanding, T5 is
+  not built: the local transcripts hold turns the session started up to an hour after a reply.
+  Work that never ends holds the call until its timeout (N8).
+- *A cancelled turn.* A person attached read-write holds the turn while they are attached. After
+  an Esc the index is expected to pass through `CANCELING` to `IDLE` (*L3*, E13). If a step
+  followed the user input, the rule then holds and the call goes on to the contract. If the turn
+  was cancelled before any step, condition 1 fails and the call waits for a further message or
+  its timeout.
+- *An unknown status,* or an index whose row never appears: the turn stays open until the
+  timeout or until a person ends the client. Nothing ends a turn on a value the runtime does not
+  know.
+- *A person typing a further message.* With the CLI's default, a message sent during a turn runs
+  as a turn of its own when the current one ends. The index leaves `IDLE` when it starts, and the
+  rule waits for it. While the person stays attached the hold covers the gap, and after a detach
+  the window must pass in full (AG5).
+- *A turn that ends and starts again* without a person: a queued message, or a report from
+  background work. The second is covered by condition 2's `not_fully_idle`; the first by the
+  quiet window, whose size against the measured gap is *L3* (E7).
+- *The hole the first review found in Claude's rule,* rows of a new turn after an apparent end,
+  cannot open here in the same way: no row shape is read as an end. Condition 1 only says that a
+  turn began. The rule can end a turn early only if the index reads idle and fully idle while the
+  conversation still has work, which L3 tests before any code is written.
+- *The screen is not part of the rule.* What the pane shows during a turn is not known, a person
+  can leave text in the input box, and N5 rejects pane text as an authority for an end.
+
+### AG4. Versions
+
+- **No refusal by version string.** The CLI replaced itself within two days of the fork's live
+  check and under 9 of 11 running sessions. A check that runs the call headless on any version but
+  the one L3 saw would switch the client off at the next update, and the only remedy would be
+  another paid live check and a code change. Claude's client has no such check either.
+- **The store's shape is checked instead, before anything starts.** The call runs interactive
+  only if the index exists and its table has the columns the rule reads (`conversation_id`,
+  `status`, `not_fully_idle`, `step_count`, `last_user_input_step_index`, `workspace_uris`,
+  `nesting_depth`). Otherwise it runs headless with `interactive_store_unsupported`. This catches
+  the changes a version check was meant to catch, and passes an update that changes nothing the
+  rule reads.
+- **The version is recorded.** `agy --version`, run before the launch as the fork step runs it,
+  goes into `interactive.json` (`agy_version`, `null` when unknown). A constant beside
+  `AGY_FORK_VERIFIED` names the last version L3 checked, and the messages of a turn that failed on
+  the store or the screen name both.
+- **What no check catches:** a release in which the index reads idle while work is outstanding.
+  A version check would catch it only by refusing every release.
+
+### AG5. The hold
+
+Unchanged and shared. The hold asks tmux whether a read-write client is attached to the attempt's
+private server (`_Watch._held`, `list-clients -F '#{client_readonly} #{client_name}'`), writes its
+two notices, reads a failed listing as held, and starts the quiet window again when it is released
+(*Read*). None of it reads a CLI's store, so the `agy` turn uses it as it is.
+
+### AG6. Ending the client
+
+After the end rule, the runtime ends the TUI as a person would, by `/exit`, under the fork step's
+conditions (*Measured (fork)*: its steps 6 and 7):
+
+1. It checks once more that no read-write client is attached.
+2. It waits up to 10 seconds for the fork step's *ready* screen: an empty input line and the
+   status line.
+3. It types `/exit` as literal keys, waits up to 5 seconds for the `/exit` screen the fork step
+   accepts, and presses Enter.
+4. It waits up to 30 seconds for the TUI to exit with status 0, then reads the last two rows of
+   the dead pane: `Resume with -c (or command below):` and `agy --conversation=<id>`.
+5. It runs the adapter's `hang_up` on the dead pane, whose cleanup gives the same proof of
+   absence as for Claude (N7).
+
+- *Verified afterwards:* the id of step 4 is a canonical UUID and equals `C`; the cleanup proved
+  the client's process group empty and its server gone. An id other than `C` fails the attempt
+  `interactive_session_switched` (AG7).
+- *When a condition of steps 2 to 4 does not hold* (text left in the input box, a panel, a screen
+  of a later release, no exit in time): nothing more is typed. The client is ended by `hang_up`,
+  as Claude's is. The contract then resumes `C` on the lock claim alone, and
+  `interactive-turn.json` records the exit as `hang_up`.
+- *On a timeout, a signal or any failure* the client is ended by `hang_up` only. `/exit` is never
+  typed on a path where the turn did not end by the rule.
+- *Why `/exit` and not only the hang-up.* It is the CLI's own clean close of a store it writes
+  through SQLite, and the fork's live check ran a headless launch on a conversation right after
+  it. What the vendor does on the next open with a conversation whose process was killed is not
+  established (the fork design lists it). The exit line is also the TUI's own statement of the
+  conversation it ended on. That a hang-up at an idle prompt is as clean is *L3* (E9).
+- *Why typing is acceptable here.* N7 avoids a typed close because it needs a key grammar. For
+  `agy` that grammar exists, with its refusals, in the fork step, and was run against the real
+  TUI. It is used only after the turn has ended and with nobody attached to type.
+- *The bounds* count against the call's deadline, as the hang-up's do.
+
+### AG7. The contract turn
+
+- **It runs headless on `C`,** by two-turn's `resume_command` (`--conversation C`), after the
+  client has ended, so two processes never write one conversation (N2). The executor's existing
+  check fails a launch whose stream names another conversation. That a headless launch continues
+  a conversation whose last turn ran in the TUI is *L3* (E10).
+- **What is checked about the id:** it is a canonical UUID; `<C>.db` exists and was not in the
+  listing; the client's process held its lock at the last poll before the end; the exit line names
+  it, when `/exit` was typed.
+- **`/fork`, `/resume` or a new conversation inside the TUI.** The client's process then holds
+  another conversation's lock. Once no read-write client is attached, the runtime ends the client
+  by `hang_up` and fails the attempt `interactive_session_switched`; `C` is not resumed. A poll
+  that finds no lock held by a live client keeps the turn open and decides nothing. This is
+  Claude's rule (N6), read from the lock instead of the registry.
+- **`/rewind` and `/compact`** keep the conversation as far as the documentation says. The
+  contract resumes what they left. If one of them changes the id, it is a switch.
+- **A model or effort changed in the TUI.** The contract launch names the policy's model and
+  effort again. `interactive-turn.json`'s `models` shows what the task turn used (N10).
+
+### AG8. Usage and the spend cap
+
+- `usage.json` is two-turn's merge of the contract launches, marked `complete: false` with
+  `reason: interactive_task_turn`, by the code Claude's turn uses (`output.incomplete`). An
+  attempt whose task turn failed has unknown usage (N12).
+- `agy`'s merge rule is `sum`: each launch reports its own steps. So the contract launches never
+  cover the task turn, and L2's route for Claude, a resumed launch that reports the session's
+  totals, does not exist here.
+- The task turn's tokens are in the transcript's `PLANNER_RESPONSE` rows. Whether they equal what
+  a stream reports for the same steps is *L3* (E12). T5 records the models and does not meter.
+- Under `--max-cost-usd` the call does not run interactive (`interactive_capped_run`), and a
+  Gemini model is refused by the cap as unpriced before that.
+
+### AG9. Records
+
+| File | For `agy` |
+| --- | --- |
+| `interactive.json` | As N9, with `"cli": "agy"` and `"agy_version"`. No `session_id`: it is not known before the client starts |
+| `session.jsonl` | A byte copy, mode 0600, of `transcript_full.jsonl` as it stands when the client has ended; `transcript.jsonl` when only that exists; no file when neither does. Never the database: it can be tens of megabytes (the largest here is 63 MB), it is protobuf, and a byte copy of a SQLite file with a WAL is not a consistent copy. The largest local transcript is 9.3 MB, the median 29 kB |
+| `interactive-turn.json` | `session_id` (`C`, or `null`), `ended` (N9's values), `typed` (the `USER_INPUT` rows with `source` `USER_EXPLICIT` after the first), `peer` 0, `models` (the `model` of the `PLANNER_RESPONSE` rows), `index` (the last `status` and `not_fully_idle` the poll saw), `exit` (`typed` or `hang_up`) and `agy_version`. It has no `registry` |
+| `activity.txt`, `stdout.txt`, `stderr.txt`, `usage.json`, `prompt.txt`, `result.json` | As N9 |
+
+The conversation stays in the owner's store, as every headless `agy` call's does.
+`agy conversations clean <id>` removes it.
+
+### AG10. Features that exist
+
+- **`:fork-session` on an `agy` call: out.** Under `--chat` such a call keeps its fork step and
+  its headless launches. An interactive task turn on a fork would need a second launch shape
+  (`--conversation F -i T1`, not verified), a "taken" rule for a conversation that already has
+  history, and two TUI sessions in one attempt. Its console line reads
+  `headless [interactive_fork_session]`. Today it reads `interactive_unsupported_template`, whose
+  sentence would be untrue once the template has a client.
+- **`:continue-session`** never reaches the turn: with two-turn delivery it is refused at compile
+  time.
+- **A `:parallel` map with `:workspace` per item.** Each item has its own reservation, server and
+  socket (N11). Each client's claim is its own process's lock, so items need no lock between them
+  and cannot take each other's conversation, in one directory or in several. Trust is per
+  directory: an item whose directory shows the dialog runs headless, and the others are not
+  affected.
+- **The Chat tab** needs no change. A live row is an attempt with `interactive.json` and no
+  `messages/`, whatever its CLI. An ended row's continue command is `INTERACTIVE_CONTINUE`'s `agy`
+  row, read from the head of `stdout.txt`, where the contract launch names `C`.
+- **The browser link of tranche T2** attaches to the pane that `interactive.json`'s reservation
+  names, so it serves an `agy` pane as it serves Claude's, and its client holds the turn.
+- **Open input.** A two-turn `agy` call opens its task launch's input today. Under `--chat` with
+  T5 the task turn is the TUI, and every fallback returns to that open-input launch.
+  `orchestrator message` refuses an interactive row (N10).
+
+### AG11. What is shared and what is per CLI
+
+- **Shared, unchanged:** the refusals before a start, the reservation and the adapter's start
+  without a turn queue, `interactive.json`, the console line, the live-call registration, the
+  deadline, the hold, `hang_up` and its proof, the writing of the records, and the readers (Chat
+  tab, `report`, `resume`'s refusal).
+- **Per CLI today, inside `_Watch` and `_record`:** the Claude transcript and registry reads.
+  T5 moves those calls behind one small object per CLI with four questions (which session, taken,
+  ended and idle, the record's facts and file), Claude's being today's code unchanged. Tranche T3
+  needs the same seam for Codex. Whichever of the two is built second rebases on the first.
+- **New for `agy`:** the row; the shape check; `orchestrator/providers/native_store_agy.py`
+  (the home from the client's environment, the index row, the locks a process group holds, the
+  transcript's facts), beside `native_store_claude.py`; the exit of AG6.
+- **Shared with the fork step, by import from `orchestrator/providers/agy_fork.py`:**
+  - the screen conditions as they are: `TRUST`, `_rows`, `_Look`, and `_Screen`'s `guard`,
+    `ready`, `exit_typed`, `exited` and `pair`, with `Bounds`; and `_version`, which runs
+    `agy --version`;
+  - the pane's reading and typing. `look`, `wait`, `type_literal` and `press_enter` are methods of
+    `_Tui` today, tied to its own reservation. They move, unchanged, into one small class of the
+    same module that takes a socket and a pane target, which `_Tui` then uses;
+  - steps 6 and 7 of `_dialogue` become one function that both callers use.
+
+  No new module holds screen code, and there is no base class. The fork step's tests and real
+  screen fixtures pass unchanged.
+
+### AG12. What must not regress
+
+- **P1.** The client's process group and its tmux server are in the run's live calls from the
+  start through the exit and the hang-up, as built. The exit's waits poll the same cancellation:
+  a first signal stops the typing and hangs the client up; a third kills the group and the
+  server. Whether the TUI's tools and background commands stay in the pane's process group is
+  *L3* (E8); those that leave it are found by P2, as for a headless call.
+- **P2.** After a SIGKILL of the run the client and its server live on with the result locator,
+  and `resume` and `invalidate` refuse with the attach and `kill-server` lines from
+  `interactive.json`, as built. The conversation the orphan made is named by no record;
+  `agy conversations list` shows it.
+- **P3.** Unchanged.
+- **Environment.** As N11; the test sets every name of `AGY_ENV_UNSET` in the parent and finds
+  none in the TUI's environment.
+- **The owner's files.** The runtime writes none of them: not `settings.json`, not a hook file,
+  not a row of any database. Reading the index can create its `-wal` and `-shm` files (AG3).
+- **A run without `--chat`** is byte-identical, and so is one whose `agy` calls fall back.
+
+### What L3 must establish
+
+The stages are those of the plan's
+[L3](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks): A makes no model
+turn, B is run by hand before the code that depends on it, C runs the built turn.
+
+| # | Fact | Stage | If it holds | If it does not |
+| --- | --- | --- | --- | --- |
+| E1 | `-i` with the row's flags submits its argument, and the TUI stays at its prompt afterwards | B | AG1 stands | T5 stops: no task is typed into a pane (N4) |
+| E2 | A TUI given no prompt, and one stopped at the trust dialog, has no row in the index with a user input | A | The "taken" rule of AG2 stands | T5 returns to design for another "taken" rule |
+| E3 | The client's process holds open `presence/<id>.lock` of the conversation it is on, from the first prompt until it exits, and of no other; after `/fork` it holds the fork's | A, B | The lock claim of AG2 | The claim by directory and first input (AG2), built instead |
+| E4 | The index row appears within seconds of the prompt, reads a status other than `IDLE` for as long as a turn runs, and `IDLE` after it | B | AG3 stands | T5 stops; the remaining route is the vendor's `Stop` hook, which needs an owner decision |
+| E5 | While a background command of the turn is outstanding after its reply, the row is not idle and fully idle; it leaves `IDLE` when the report starts a turn; it never reads idle and fully idle for 3 seconds before a turn the session starts. The same for a background subagent | B, C | AG3 stands | T5 stops, as E4 |
+| E6 | How long the row reads `IDLE` before the model's first step | B | Recorded; condition 1 covers it | The same |
+| E7 | The gap between a turn's end and the start of a queued message's turn is under the quiet window | C | The window stays 3 seconds | The window is raised above the measured gap, by a ruling |
+| E8 | The TUI, its tools and a background command stay in the pane's process group | B | P1 holds as for Claude | Stated as a limit; P2 finds the survivors |
+| E9 | After a model turn, `/exit` under the fork step's conditions exits 0 and prints the pair naming the conversation, at the adapter's pane size. A hang-up at an idle prompt leaves the conversation as `/exit` does: a later headless turn on it behaves the same | A, B | AG6 stands | If the screens do not match at 80 by 24: the turn sets the window to 160 by 45 before its first look. If `/exit` cannot be used: hang-up only, and a switch is seen by the lock alone. If a hang-up leaves the conversation unusable: the fallback fails the attempt `interactive_client_exited` instead of resuming |
+| E10 | A headless `--conversation C` launch after a TUI turn names `C` in its stream and knows a word given only in the task turn | B, C | AG7 stands | T5 stops; owner decision 1 is reopened |
+| E11 | A new subdirectory of a trusted directory shows no dialog; a directory never trusted shows it; a launch with the session-only `trustedWorkspaces` setting shows none and leaves `settings.json` byte-identical | A | Informs AG1's recommendation and open decision 2 | The same |
+| E12 | `transcript_full.jsonl` holds the task turn's rows once the client has exited, and the token fields of its rows for a headless turn equal that turn's stream usage | B | AG9 stands, and a later tranche may meter from the copy | The record is written without the copy or the counts, and says so |
+| E13 | After an Esc on a running turn: the statuses the row passes through, and whether a step follows the input | C | Recorded in AG3 | Stated as not shown |
+| E14 | Reading the index twice a second through a turn shows no error in the TUI and delays no write | B, C | AG3 stands | The poll is slowed, by a ruling; if the CLI is disturbed at any rate, T5 stops |
+
+### Not chosen
+
+- **The proxy's reader** of `conversations/<id>.db`: protobuf field numbers, a reading of the
+  step statuses that the local store does not support, and an end rule that it contradicts.
+- **The vendor's `Stop` hook.** It is documented and carries `fullyIdle`. But a hook is an event,
+  not a state: a turn that started again must be seen through a second hook, and a missed event
+  holds or ends a call wrongly. It can only be installed by writing `.agents/hooks.json` into the
+  workspace or a file into the owner's `~/.gemini/config`, and it would fire in the headless
+  launches too. It is the route to design if E4 or E5 fails.
+- **The screen as the end signal,** alone or as a second condition. As a second condition it
+  would hold every call to its timeout after a release that changes a status line.
+- **A refusal by version string** (AG4).
+- **Answering the trust dialog, or the session-only setting** (AG1).
+- **Opening a conversation's database** during or after the turn, and `immutable=1` for the
+  index (AG3).
+- **Ctrl+D in place of `/exit`.** It is documented and is one key, but it has not been run here;
+  `/exit` has.
+- **`agy acp`:** no TUI to attach to (Rejected Alternatives, above).
+- **Fork plus interactive** (AG10).
+
+### What these choices make harder later
+
+- *The index as the end signal.* The rule depends on four undocumented columns and one value's
+  name. A release that renames them makes every `agy` call under `--chat` run headless with a
+  reason until the reader follows; one that changes their meaning is seen only by a live check.
+- *The lock claim.* It reads `/proc`, so it is Linux only, and it rests on the CLI's undocumented
+  `presence` directory. A CLI that stops holding those files makes every call "not taken" after
+  the start grace.
+- *Typing `/exit`.* The interactive turn now depends on the fork step's screens. A change to
+  those predicates for the fork must be checked against the turn, and the reverse.
+- *The shape check instead of a version check.* A release that keeps the columns and changes what
+  they mean runs unnoticed until someone reads a wrongly ended turn's record.
+- *Refusing the trust dialog.* A workflow whose `agy` calls run in directories made per run, the
+  referee panel, gets no terminal for them unless trust is inherited or the owner allows the
+  session-only setting.
+- *Fork out of scope.* An author who wants to steer an `agy` call that forks a session cannot,
+  and adding it later means the second launch shape and its own live check.
+- *The per-CLI seam in `_Watch`.* Two tranches (T3, T5) need it at once on separate branches; the
+  second pays a rebase.
+- *No metering of the task turn.* A run with an interactive `agy` attempt cannot be resumed under
+  a cap, and for `agy` no later answer of L2 lifts that: only a reader of the transcript's token
+  fields would.
+
+### Open decisions for the owner or the coordinator
+
+1. **Build T5 at all** (decision 3). *Recommended: decide after L3's stages A and B,* which cost
+   at most six short model turns and settle every fact of the table but E7, E13 and the subagent
+   case of E5.
+2. **The trust dialog:** refuse, or pass the session-only `trustedWorkspaces` setting.
+   *Recommended: refuse.* If E11 shows that a subdirectory does not inherit trust, the referee
+   panel's `agy` referees would run headless on every run; the owner may then prefer the setting,
+   which E11 will have shown to leave `settings.json` untouched.
+3. **Versions:** the shape check with the version recorded, or a refusal on any version L3 did
+   not see. *Recommended: the shape check* (AG4).
+4. **`agy_metered`:** no row, as for Claude's twins, or a second row. *Recommended: no row.* The
+   plain `agy` name is already launched through its metered twin when headless.
+5. **L3's ceiling.** The frozen price table has no Gemini row, so the proposed cap is in launches,
+   model turns and tokens, as the fork's live check was. A dollar ceiling needs a price the
+   coordinator names.
+
+### Spec passages T5 changes
+
+The implementer changes these with the code; this draft changes none.
+
+- [Providers](../../specs/providers.md#interactive-task-turns-run---chat): "Which calls" (the
+  `agy` row; a two-turn `agy` call no longer always keeps its open-input task launch; the fork
+  call's line and code); the reasons list (`interactive_store_unsupported`,
+  `interactive_fork_session`, and the trust dialog under `interactive_task_not_taken`); "The task
+  turn" (the `agy` command, no pinned id, the claim); "The end rule" (the index row); "Ending the
+  client" (`/exit`, its fallback, what is verified); "Failures"; "Usage"; "Verified".
+- The same file's [open-input section](../../specs/providers.md#open-input-calls-run---chat)
+  (the sentence on a two-turn `agy` call's task launch) and its
+  [agy fork](../../specs/providers.md#agy-fork) paragraphs that quote the fork call's console
+  line.
+- [CLI](../../specs/cli.md): `--chat`'s reasons and failure codes.
+- [State](../../specs/state.md#attempt-directories): `interactive.json`'s `agy_version`,
+  `session.jsonl`'s source for `agy`, and the `agy` keys of `interactive-turn.json`.
+- [Security](../../specs/security.md): the runtime types `/exit` into the client; it reads the
+  conversation index and the process table; the conversation stays in the owner's store.
+- The capability matrix row, the drafting guide (the trust remedy) and the monitoring guide.
 
 ## Per CLI: What Is Built And What Is Missing
+
+This table's `agy` column is the state before the draft above and is unchanged by it; where the
+two differ about what `agy` would need, the draft holds.
 
 | Step | Claude Code | Codex | `agy` |
 | --- | --- | --- | --- |
@@ -844,8 +1380,10 @@ approved at its cap and has not run.
   - what background work does to the rollout rule after an end.
 - **Background work that never ends in a headless call.** The recorded headless run shows only
   work that ended. The interactive call holds such a turn until its timeout. No check is planned.
-- **`agy`** (L3, only if the owner selects tranche T5): whether `-i` takes the initial prompt,
-  whether the SQLite store's markers hold on 1.5.20, and whether a vendor hook exists.
+- **`agy`** (L3, only if the owner selects tranche T5): every fact marked *L3* in
+  [The `agy` Client](#the-agy-client-draft-for-owner-decision-3), listed with what follows from
+  each answer under [What L3 must establish](#what-l3-must-establish). A vendor hook exists in the
+  documentation (`Stop`, with `fullyIdle`); it is not used, for the reasons given there.
 - **Cleanup with a client attached.** Settled by a stand-in test in tranche T1: a read-write
   client attached during `hang_up` does not stop the cleanup.
 
@@ -860,9 +1398,13 @@ The review agreed with recommendations 1 to 7.
 2. **How interactive mode is asked for:** `--chat` (N1), a separate `--interactive` flag, a call
    keyword or a template binding. *Recommended: `--chat`*, the smallest surface: no identity
    change, and one meaning, "a person may reach the live calls".
-3. **`agy`:** stay headless under `--chat`, or build its store reader after L3. *Recommended: stay
-   headless for now.* Its only signal is undocumented, and in the discussion workflow it is the
-   drafter, whose output the reviewers read anyway.
+3. **`agy`:** stay headless under `--chat`, or build the client drafted in
+   [The `agy` Client](#the-agy-client-draft-for-owner-decision-3) (plan tranche T5). *Recommended:
+   stay headless until stages A and B of L3 have run, and build T5 only if they show the
+   conversation index truthful about a turn that is running and about background work.* The draft
+   reads no protobuf, but the index's columns and the lock files it relies on are undocumented. In
+   the discussion workflow `agy` is the drafter, whose output the reviewers read anyway, so
+   waiting costs little.
 4. **The attach line for typing:** show the read-write line beside the read-only one, or only the
    read-only one. *Recommended: both, read-only first.* Typing is the point of the request, the
    record counts it, and a read-write client holds the turn.
