@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** selected 2026-12-02 (see the [ledger](#ledger)); nothing is built.
+**Status:** selected 2026-12-02 and built the same day, Tasks 1 to 6, on the branch `python-api/design`; independently reviewed, ready to merge after the review's revision (see the [ledger](#ledger)). The whole suite after the merge is still owed.
 
 **Goal:** a test that fails when the language gains a form or a
 `provider-result` keyword that Python neither writes nor lists with a reason;
@@ -178,7 +178,7 @@ source at commit `864227ecc`.
 
 ## Before The First Task
 
-- [ ] Record the two tracked examples at the branch's base, from an empty
+- [x] Record the two tracked examples at the branch's base, from an empty
   scratch directory (`mkdir -m 700`) that is kept until the gate. `W` is the
   worktree root.
 
@@ -207,7 +207,7 @@ whoever merges resolves that one adjacency. Task 6 is last.
 **Interfaces:**
 - Produces: `orchestrator.workflow_lisp.expressions._PROVIDER_RESULT_KEYWORDS: tuple[str, ...]`, the fourteen keywords of the present set in the present order.
 
-- [ ] **Step 1: Write the failing assertion.** Import the constant in the hover-text module and add to the named test:
+- [x] **Step 1: Write the failing assertion.** Import the constant in the hover-text module and add to the named test:
 
 ```python
 assert set(_PROVIDER_RESULT_KEYWORDS) <= set(FORM_TEXT["provider-result"].keywords)
@@ -216,10 +216,10 @@ assert set(_PROVIDER_RESULT_KEYWORDS) <= set(FORM_TEXT["provider-result"].keywor
 The registry also lists the values of `:delivery` and the keywords inside
 `:prompt-dependencies`, so the relation is containment, not equality.
 
-- [ ] **Step 2: Run it.** `pytest -q tests/test_workflow_lisp_lsp_builtin_hover.py::test_keywords_equal_the_parsers_own_keyword_data_where_it_has_some`. Expected: an `ImportError` at collection.
-- [ ] **Step 3: Move the set.** Define the tuple above `_elaborate_provider_result` and read it where `allowed_sections` was read. No branch changes.
-- [ ] **Step 4: Run** the selector of Step 2 and `pytest -q tests/test_workflow_lisp_provider_call_policy.py`. Expected: pass (the second holds the `provider_result_keyword_invalid` case).
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run it.** `pytest -q tests/test_workflow_lisp_lsp_builtin_hover.py::test_keywords_equal_the_parsers_own_keyword_data_where_it_has_some`. Expected: an `ImportError` at collection.
+- [x] **Step 3: Move the set.** Define the tuple above `_elaborate_provider_result` and read it where `allowed_sections` was read. No branch changes.
+- [x] **Step 4: Run** the selector of Step 2 and `pytest -q tests/test_workflow_lisp_provider_call_policy.py`. Expected: pass (the second holds the `provider_result_keyword_invalid` case).
+- [x] **Step 5: Commit.**
 
 ### Task 2: The coverage test
 
@@ -239,7 +239,7 @@ arithmetic and comparison operators, `not`, `string/concat`, `list/length`,
 `defprompt`, `defworkflow`, `defproc` and `defun`. The third test decides; if
 it finds another set, the tables follow the test.
 
-- [ ] **Step 1: Write the three tests.**
+- [x] **Step 1: Write the three tests.**
 
 ```python
 def test_every_public_head_is_written_or_listed_with_a_reason():
@@ -277,11 +277,11 @@ with a public head, and keeping only those the registry lists for the head.
 The fixture's own names (parameters, fields, fills, binders) are none of the
 registry's heads and none of the keywords of the form they sit in.
 
-- [ ] **Step 2: Fill the tables and the fixture until the three tests pass.** Reasons are sentences a reader can act on, for example: `agent`, "no reference workflow needs one conversation across steps (design, Agent Sessions And Procedure References)"; `list/map-effect`, "the parallel map is proposed and not selected"; `(defrecord, :description)`, "a Python `@record` field has no place for a description". For `provider-result`, `:prompt`, `:inputs`, `:returns`, `:model`, `:effort` and `:timeout-sec` are written. `:delivery`, its three values, `:materialization-attempts`, `:fork-session` and `:continue-session` are listed as not written yet, naming this plan. `:prompt-dependencies` with its four keywords, `:session-artifact`, `:context`, `:capture-context` and `:portable` are listed with the design's reasons.
-- [ ] **Step 3: Run.** `pytest -q tests/test_workflow_python_language_coverage.py`. Expected: 3 passed.
-- [ ] **Step 4: Show once that it can fail.** With Task 1 present, add `":probe"` to `_PROVIDER_RESULT_KEYWORDS`: the hover-text test fails. Add `":probe"` to `FORM_TEXT["provider-result"].keywords` as well: the hover-text test passes and the second coverage test fails. Revert both edits; commit neither. Without Task 1, the second half alone is the demonstration.
-- [ ] **Step 5: Documents.** In `specs/versioning.md`, "emits ordinary source at targets 2.35–2.40 (default 2.39)" becomes a statement that the package emits source at target 2.40, the default and the only admitted `TARGET`; the next sentence, "Native `ask` requires explicit target 2.40", loses "explicit", since the default is 2.40. In the design, "Staying Current" states what is built (the constant, the module, the three tests, the keyword read-back). In the capability matrix row, add the coverage test to the owner checks.
-- [ ] **Step 6: Commit.**
+- [x] **Step 2: Fill the tables and the fixture until the three tests pass.** Reasons are sentences a reader can act on, for example: `agent`, "no reference workflow needs one conversation across steps (design, Agent Sessions And Procedure References)"; `list/map-effect`, "the parallel map is proposed and not selected"; `(defrecord, :description)`, "a Python `@record` field has no place for a description". For `provider-result`, `:prompt`, `:inputs`, `:returns`, `:model`, `:effort` and `:timeout-sec` are written. `:delivery`, its three values, `:materialization-attempts`, `:fork-session` and `:continue-session` are listed as not written yet, naming this plan. `:prompt-dependencies` with its four keywords, `:session-artifact`, `:context`, `:capture-context` and `:portable` are listed with the design's reasons.
+- [x] **Step 3: Run.** `pytest -q tests/test_workflow_python_language_coverage.py`. Expected: 3 passed.
+- [x] **Step 4: Show once that it can fail.** With Task 1 present, add `":probe"` to `_PROVIDER_RESULT_KEYWORDS`: the hover-text test fails. Add `":probe"` to `FORM_TEXT["provider-result"].keywords` as well: the hover-text test passes and the second coverage test fails. Revert both edits; commit neither. Without Task 1, the second half alone is the demonstration.
+- [x] **Step 5: Documents.** In `specs/versioning.md`, "emits ordinary source at targets 2.35–2.40 (default 2.39)" becomes a statement that the package emits source at target 2.40, the default and the only admitted `TARGET`; the next sentence, "Native `ask` requires explicit target 2.40", loses "explicit", since the default is 2.40. In the design, "Staying Current" states what is built (the constant, the module, the three tests, the keyword read-back). In the capability matrix row, add the coverage test to the owner checks.
+- [x] **Step 6: Commit.**
 
 ### Task 3: Provider options on the declaration and the call
 
@@ -293,7 +293,7 @@ registry's heads and none of the keywords of the form they sit in.
 **Interfaces:**
 - Produces: `Provider(name, model=None, effort=None, timeout_sec=None, *, delivery=None, fork_session=None, continue_session=None, materialization_attempts=None)`; `Provider.__call__(fragment, *, model=MISSING, effort=MISSING, timeout_sec=MISSING, delivery=MISSING, fork_session=MISSING, continue_session=MISSING, materialization_attempts=MISSING, name=None)`. A value given at the call replaces the declaration's, and `None` at the call clears it. The `options` dictionary of the `provider` expression carries all seven names.
 
-- [ ] **Step 1: Write the failing tests.** In the coverage module, move the seven `provider-result` keywords from `KEYWORDS_NOT_EXPOSED` to `KEYWORDS_WRITTEN` and give `FIXTURE` three calls: two-turn with `fork_session`; phased with `timeout_sec` and `materialization_attempts`; `delivery="composed"` with `continue_session`. In the declarations module, with `compile_source` and the `nodes` helper:
+- [x] **Step 1: Write the failing tests.** In the coverage module, move the seven `provider-result` keywords from `KEYWORDS_NOT_EXPOSED` to `KEYWORDS_WRITTEN` and give `FIXTURE` three calls: two-turn with `fork_session`; phased with `timeout_sec` and `materialization_attempts`; `delivery="composed"` with `continue_session`. In the declarations module, with `compile_source` and the `nodes` helper:
 
 ```python
 def test_provider_option_values_reach_the_closed_program(tmp_path):
@@ -334,12 +334,12 @@ def test_provider_option_refusals_show_the_python_call_line(tmp_path, options, c
     assert (diagnostic.code, "agent(" in line) == (code, True)
 ```
 
-- [ ] **Step 2: Run.** `pytest -q tests/test_workflow_python_declarations.py tests/test_workflow_python_build.py -k provider_option` and the coverage module. Expected: every new test fails, the first group on the unknown keyword.
-- [ ] **Step 3: Implement in `declarations.py`.** The two signatures above. `_delivery_token(value)` returns `value`, or raises `PythonFrontendError("python_provider_delivery_invalid", ...)` unless it is `None` or a `str` that matches `[a-z][a-z0-9-]*` in full; `__init__` applies it, and `__call__` applies it to a value it was given.
-- [ ] **Step 4: Implement in `emit.py`.** `emit_provider_option(self, name, option)`: for `delivery`, write `":" + option`; for the other three new names, write the value with `self.expression(option)` and then remove the source-map entries that call appended, so that no entry narrower than the call's holds the value. The option loop of `emit_provider` calls it for the four new names and keeps `self.expression(option)` for `model`, `effort` and `timeout_sec`.
-- [ ] **Step 5: Run** the selectors of Step 2, then `pytest -q tests/test_workflow_python_declarations.py tests/test_workflow_python_procedures.py`. Expected: pass, the existing mirror and four-site cases included.
-- [ ] **Step 6: Documents.** The design's "Prompts And Effects" states the seven options as contract, and "Provider Call Options" is corrected by points 1 and 2 of [the departures](#where-this-plan-departs-from-the-design). The versioning change list gains an entry, "Python authoring: delivery and session options on a provider call": the four keywords on `Provider` and its call; before, a `TypeError` reported as `python_import_or_trace_error`; no source that builds changes its generated text, source map or digest; the compiler's refusals are unchanged and are shown at the call.
-- [ ] **Step 7: Commit.**
+- [x] **Step 2: Run.** `pytest -q tests/test_workflow_python_declarations.py tests/test_workflow_python_build.py -k provider_option` and the coverage module. Expected: every new test fails, the first group on the unknown keyword.
+- [x] **Step 3: Implement in `declarations.py`.** The two signatures above. `_delivery_token(value)` returns `value`, or raises `PythonFrontendError("python_provider_delivery_invalid", ...)` unless it is `None` or a `str` that matches `[a-z][a-z0-9-]*` in full; `__init__` applies it, and `__call__` applies it to a value it was given.
+- [x] **Step 4: Implement in `emit.py`.** `emit_provider_option(self, name, option)`: for `delivery`, write `":" + option`; for the other three new names, write the value with `self.expression(option)` and then remove the source-map entries that call appended, so that no entry narrower than the call's holds the value. The option loop of `emit_provider` calls it for the four new names and keeps `self.expression(option)` for `model`, `effort` and `timeout_sec`.
+- [x] **Step 5: Run** the selectors of Step 2, then `pytest -q tests/test_workflow_python_declarations.py tests/test_workflow_python_procedures.py`. Expected: pass, the existing mirror and four-site cases included.
+- [x] **Step 6: Documents.** The design's "Prompts And Effects" states the seven options as contract, and "Provider Call Options" is corrected by points 1 and 2 of [the departures](#where-this-plan-departs-from-the-design). The versioning change list gains an entry, "Python authoring: delivery and session options on a provider call": the four keywords on `Provider` and its call; before, a `TypeError` reported as `python_import_or_trace_error`; no source that builds changes its generated text, source map or digest; the compiler's refusals are unchanged and are shown at the call.
+- [x] **Step 7: Commit.**
 
 ### Task 4: A list or computed value as a prompt fill
 
@@ -352,7 +352,7 @@ def test_provider_option_refusals_show_the_python_call_line(tmp_path, options, c
 - Consumes: the options of Task 3, for the mirror case.
 - Produces: `Trace.bind_value(self, value, annotation, *, callee: str, site) -> Expr`, which reserves the binder for `callee`, appends `(binder, value)` and returns the name typed `annotation`; `declarations.bind_fills(trace, application: PromptApplication) -> PromptApplication`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 def test_fill_values_the_compiler_cannot_take_in_place_are_bound(tmp_path):
@@ -388,11 +388,11 @@ The mirror is written by hand from the generator's names and its export line.
 A digest that differs for any other reason is a finding to report, not a
 reason to change the mirror.
 
-- [ ] **Step 2: Run.** `pytest -q tests/test_workflow_python_declarations.py tests/test_workflow_python_host_input.py tests/test_workflow_python_procedures.py -k "fill or mirror"`. Expected: the new cases fail with `prompt_fill_identity_unsupported`; the empty-list case fails because the code differs.
-- [ ] **Step 3: Implement.** `_taken_in_place(value)` is true for a `str`, `int`, `float` or `bool` and for an `Expr` of kind `ref`, `case_ref` or `field`. `bind_fills` returns an extern application (positional values) unchanged; otherwise it returns the application with each value that is not taken in place replaced by a name: `trace.bind(value, callee=fill_name)` for an `Expr`, `trace.bind_value(value, fill.annotation, callee=fill_name, site=application.site)` for any other value. `Provider.__call__` applies it to its fragment before building the `provider` expression, and `ask` applies it to a question that is a prompt application.
-- [ ] **Step 4: Run** the selector of Step 2, then the eight frontend modules: `pytest -q -n 8 tests/test_workflow_python_*.py`. Expected: pass.
-- [ ] **Step 5: Documents.** The design's paragraph states the rule as contract: what is taken in place, what is bound, the binder's name, and that an empty list is the compiler's refusal. The guide's "Author Your Own Workflow" gains two sentences on it. The versioning change list gains an entry, "Python authoring: a fill the compiler cannot take in place is bound before the call": before, `prompt_fill_identity_unsupported`; the binder is `_<fill>` by the callee rule; no source that builds changes.
-- [ ] **Step 6: Commit.**
+- [x] **Step 2: Run.** `pytest -q tests/test_workflow_python_declarations.py tests/test_workflow_python_host_input.py tests/test_workflow_python_procedures.py -k "fill or mirror"`. Expected: the new cases fail with `prompt_fill_identity_unsupported`; the empty-list case fails because the code differs.
+- [x] **Step 3: Implement.** `_taken_in_place(value)` is true for a `str`, `int`, `float` or `bool` and for an `Expr` of kind `ref`, `case_ref` or `field`. `bind_fills` returns an extern application (positional values) unchanged; otherwise it returns the application with each value that is not taken in place replaced by a name: `trace.bind(value, callee=fill_name)` for an `Expr`, `trace.bind_value(value, fill.annotation, callee=fill_name, site=application.site)` for any other value. `Provider.__call__` applies it to its fragment before building the `provider` expression, and `ask` applies it to a question that is a prompt application.
+- [x] **Step 4: Run** the selector of Step 2, then the eight frontend modules: `pytest -q -n 8 tests/test_workflow_python_*.py`. Expected: pass.
+- [x] **Step 5: Documents.** The design's paragraph states the rule as contract: what is taken in place, what is bound, the binder's name, and that an empty list is the compiler's refusal. The guide's "Author Your Own Workflow" gains two sentences on it. The versioning change list gains an entry, "Python authoring: a fill the compiler cannot take in place is bound before the call": before, `prompt_fill_identity_unsupported`; the binder is `_<fill>` by the callee rule; no source that builds changes.
+- [x] **Step 6: Commit.**
 
 ### Task 5: `build`, `check` and `run` find the manifests beside the source
 
@@ -404,7 +404,7 @@ reason to change the mirror.
 **Interfaces:**
 - Produces: `build(source_file, *, entry_workflow=None, source_roots=(), workspace_root=None, provider_externs_file=None, prompt_externs_file=None, command_boundaries_file=None, imported_workflow_bundles_file=None, frozen=False)` and `check` with the same parameters; `_manifests_beside(source_file, **manifests) -> dict[str, object]` over the three names of `MANIFEST_DEFAULTS`.
 
-- [ ] **Step 1: Write the failing tests.** In the build module, with a source in `tmp_path / "project"` that calls a provider and a `providers.json` beside it:
+- [x] **Step 1: Write the failing tests.** In the build module, with a source in `tmp_path / "project"` that calls a provider and a `providers.json` beside it:
 
 ```python
 def test_api_finds_the_manifest_beside_the_source(tmp_path):
@@ -434,11 +434,11 @@ def test_api_run_does_not_read_inputs_json_beside_the_source(tmp_path, monkeypat
     # inputs.json beside the source holds the inputs; run(source, entry_workflow="run") does not bind them
 ```
 
-- [ ] **Step 2: Run.** `pytest -q tests/test_workflow_python_build.py tests/test_workflow_python_cli.py -k api_`. Expected: the first, third, fourth and fifth fail. The second and the sixth pass before and after; they pin that an explicit keyword wins and that `run()` differs from `py run` on `inputs.json`.
-- [ ] **Step 3: Implement.** `_manifests_beside` builds an `argparse.Namespace` with `workflow=str(source_file)` and the three manifest values, calls `orchestrator.cli.defaults.apply_manifest_defaults` on it (imported inside the function, as `run` imports the command line) and returns the three values. `build` and `check` take the parameters above and pass `_build` the result. `run` is unchanged: it calls `build`.
-- [ ] **Step 4: Run** the selector of Step 2, then `pytest -q -n 8 tests/test_workflow_python_*.py tests/test_cli_defaults_and_help.py tests/test_cli_run_output.py tests/test_launch_and_messages.py tests/test_workflow_host_input_e2e.py tests/test_workflow_lisp_loop_recur_binder.py tests/test_one_target_admission.py`. Expected: pass.
-- [ ] **Step 5: Documents.** `specs/cli.md`: the functions use `commands.json`, `providers.json` and `prompts.json` beside the source when the keyword is absent, an explicit keyword wins, nothing is printed, and `run()` does not read `inputs.json`. The guide and the design say the same in their passages; the design's editor-support bullet states the explicit parameters as built. The versioning change list gains an entry, "Python functions find the manifests beside the source", which states: this is a change of behaviour, not only source admitted; a call that passed no keyword and has such a file beside its source now captures it, so a build that failed for a missing binding succeeds, and a build that succeeded without the file gets another build key, program digest and snapshot, and its frozen pin refuses (`python_frozen_changed`) until a normal build; no pair of source and manifests changes its digest; a recorded run resumes as before, because its recipe holds the paths its build used and `resume` reads no default; no target and no row in the compatibility table.
-- [ ] **Step 6: Commit.**
+- [x] **Step 2: Run.** `pytest -q tests/test_workflow_python_build.py tests/test_workflow_python_cli.py -k api_`. Expected: the first, third, fourth and fifth fail. The second and the sixth pass before and after; they pin that an explicit keyword wins and that `run()` differs from `py run` on `inputs.json`.
+- [x] **Step 3: Implement.** `_manifests_beside` builds an `argparse.Namespace` with `workflow=str(source_file)` and the three manifest values, calls `orchestrator.cli.defaults.apply_manifest_defaults` on it (imported inside the function, as `run` imports the command line) and returns the three values. `build` and `check` take the parameters above and pass `_build` the result. `run` is unchanged: it calls `build`.
+- [x] **Step 4: Run** the selector of Step 2, then `pytest -q -n 8 tests/test_workflow_python_*.py tests/test_cli_defaults_and_help.py tests/test_cli_run_output.py tests/test_launch_and_messages.py tests/test_workflow_host_input_e2e.py tests/test_workflow_lisp_loop_recur_binder.py tests/test_one_target_admission.py`. Expected: pass.
+- [x] **Step 5: Documents.** `specs/cli.md`: the functions use `commands.json`, `providers.json` and `prompts.json` beside the source when the keyword is absent, an explicit keyword wins, nothing is printed, and `run()` does not read `inputs.json`. The guide and the design say the same in their passages; the design's editor-support bullet states the explicit parameters as built. The versioning change list gains an entry, "Python functions find the manifests beside the source", which states: this is a change of behaviour, not only source admitted; a call that passed no keyword and has such a file beside its source now captures it, so a build that failed for a missing binding succeeds, and a build that succeeded without the file gets another build key, program digest and snapshot, and its frozen pin refuses (`python_frozen_changed`) until a normal build; no pair of source and manifests changes its digest; a recorded run resumes as before, because its recipe holds the paths its build used and `resume` reads no default; no target and no row in the compatibility table.
+- [x] **Step 6: Commit.**
 
 ### Task 6: The end-to-end check, the guide's provider section and the status lines
 
@@ -492,7 +492,7 @@ The hand-written `main.orc` has module `main`, the same record and prompt, and:
       :model "claude-haiku-5-5" :effort effort :fork-session session)))
 ```
 
-- [ ] **Step 1: Write the test.**
+- [x] **Step 1: Write the test.**
 
 ```python
 @pytest.mark.parametrize("route", ["py-run", "file"])
@@ -533,11 +533,11 @@ def launches(root):
     return rows
 ```
 
-- [ ] **Step 2: Run.** `pytest -q tests/test_workflow_python_cli.py::test_two_turn_and_forked_calls_match_the_hand_written_workflow`. Expected: 2 passed, since Tasks 3 to 5 are built.
-- [ ] **Step 3: Show once that it can fail.** Remove `delivery="two-turn"` from `review.py` in the test: two launches against three. Restore it; commit nothing from this step.
-- [ ] **Step 4: The guide.** A section "Call A Provider" holds `review.py` as its example and says: it needs a `providers.json` beside it and a provider CLI, and spends provider usage, unlike the local example; the seven options, at the declaration and at the call, with `None` at a call clearing the declaration's value; that the compiler and the runtime refuse the combinations, with a link to [providers](../../specs/providers.md) for what each delivery and session operand does, and that two-turn delivery on a template that cannot resume a session fails when the run starts; that a fork of a Claude or Codex session cannot be delivered in two turns; that an entry named `run` hides the imported `run` function. The last paragraph points to the coverage test as the list of what Python does not write.
-- [ ] **Step 5: Status lines.** The capability matrix row names the provider options, fill binding and the functions' manifest default, and keeps "serial" and the exclusions. The design's Metadata and the status paragraphs of "Proposed Update" say which subsections are built and which stay proposed. The roadmap's Phase 4 line under "Routing and records" and the extension's status paragraph say tranches A and B are built.
-- [ ] **Step 6: Commit.**
+- [x] **Step 2: Run.** `pytest -q tests/test_workflow_python_cli.py::test_two_turn_and_forked_calls_match_the_hand_written_workflow`. Expected: 2 passed, since Tasks 3 to 5 are built.
+- [x] **Step 3: Show once that it can fail.** Remove `delivery="two-turn"` from `review.py` in the test: two launches against three. Restore it; commit nothing from this step.
+- [x] **Step 4: The guide.** A section "Call A Provider" holds `review.py` as its example and says: it needs a `providers.json` beside it and a provider CLI, and spends provider usage, unlike the local example; the seven options, at the declaration and at the call, with `None` at a call clearing the declaration's value; that the compiler and the runtime refuse the combinations, with a link to [providers](../../specs/providers.md) for what each delivery and session operand does, and that two-turn delivery on a template that cannot resume a session fails when the run starts; that a fork of a Claude or Codex session cannot be delivered in two turns; that an entry named `run` hides the imported `run` function. The last paragraph points to the coverage test as the list of what Python does not write.
+- [x] **Step 5: Status lines.** The capability matrix row names the provider options, fill binding and the functions' manifest default, and keeps "serial" and the exclusions. The design's Metadata and the status paragraphs of "Proposed Update" say which subsections are built and which stay proposed. The roadmap's Phase 4 line under "Routing and records" and the extension's status paragraph say tranches A and B are built.
+- [x] **Step 6: Commit.**
 
 ## End-To-End Check
 
@@ -628,3 +628,4 @@ suite once (`pytest -q -n 16 --dist=worksteal`, in tmux).
 | Date | Entry | Decision | Authority |
 | --- | --- | --- | --- |
 | 2026-12-02 | Selection | Tranches A and B of the roadmap's extension of Phase 4 are selected and built under this plan. Tranches C, D and E are not selected and wait for the owner's answer on who the Python frontend is for. The manifest default in the Python functions is accepted as a change of behaviour, with its versioning entry in the same change. Control flow stays as callbacks. No provider spend: every check uses stand-ins | The owner, asked what to do when the designs were complete: "once the designs are complete kick off planning and execution". Rulings by the coordinating session under that instruction |
+| 2026-12-02 | Built and reviewed | Tasks 1 to 6 built test-first, one commit each: `8fab0fa29` (Task 1), `02300295a` (Task 2), `9cd5f4cf0` (Task 3), `58a05eb8f` (Task 4), `e640800b3` (Task 5), `230889fcb` (Task 6). Independent review (Opus 5.5 high): ready to merge after small changes, no behaviour defect; 41 option cases and 12 program shapes compared with the base, existing sources byte-identical. Its six accepted findings, all in documents or test strength, are applied in `1fc7979f2` and this row's commit. The two tracked examples keep their `program_digest`, `build_key` and snapshot. Spend: none | The coordinating session, under the owner's instruction recorded in the row above |
