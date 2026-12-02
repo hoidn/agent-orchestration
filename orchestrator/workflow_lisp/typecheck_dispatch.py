@@ -63,6 +63,7 @@ from .procedure_refs import (
     proc_ref_type_from_signature,
     resolve_proc_ref_value,
     resolve_proc_ref_name,
+    with_bound_value_keys,
 )
 from .phase import PhaseScope, build_phase_scope
 from .prompt_values import (
@@ -633,7 +634,7 @@ def _typecheck(
                     source_identity = binding_env.get(typed_binding.expr.name)
             typed_bindings.append(replace(binding, value_expr=typed_binding.expr,
                 source_binding_identity=source_identity))
-        expr = replace(expr, base_expr=base_typed.expr, bindings=tuple(typed_bindings))
+        expr = with_bound_value_keys(replace(expr, base_expr=base_typed.expr, bindings=tuple(typed_bindings)))
         resolved = resolve_proc_ref_value(
             expr,
             procedure_catalog=procedure_catalog,

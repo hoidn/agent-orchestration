@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING
 
 from .diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
@@ -449,7 +449,7 @@ def resolve_proc_ref_value(
                 source_identity=(
                     _proc_ref_value_identity(resolved_proc_ref_binding)
                     if resolved_proc_ref_binding is not None
-                    else bound_value_key(binding.value_expr, getattr(binding, "source_binding_identity", None))
+                    else _frozen_bound_value_key(binding)
                 ),
                 keyword_span=binding.keyword_span,
                 keyword_form_path=binding.keyword_form_path,
@@ -492,6 +492,31 @@ def bound_value_key(expr: object, binder: object | None) -> str:
     if binder is None:
         return _source_identity(expr)
     return f"binder:{'/'.join(binder.path)}:{binder.kind}:{binder.name}:{binder.ordinal}"
+
+
+def _frozen_bound_value_key(binding: object) -> str:
+    """The key `with_bound_value_keys` froze on `binding`, else the key of its value as it stands."""
+    return getattr(binding, "source_key", None) or bound_value_key(
+        binding.value_expr, getattr(binding, "source_binding_identity", None))
+
+
+def with_bound_value_keys(expr: object) -> object:
+    """`expr` with the key of each `bind-proc` binding in it (nested ones included) frozen as `source_key`.
+
+    Called where a `bind-proc` is typechecked, so the frozen key is the one `bound_value_key` gives there. The
+    expansion of a pure procedure re-spans and renames a computed value, which moves its spelling key; the frozen
+    key keeps naming the specialization the typecheck made (`resolve_proc_ref_value` reads it)."""
+    if not isinstance(expr, BindProcExpr):
+        return expr
+    bindings = tuple(
+        replace(
+            binding,
+            value_expr=with_bound_value_keys(binding.value_expr),
+            source_key=bound_value_key(binding.value_expr, binding.source_binding_identity),
+        )
+        for binding in expr.bindings
+    )
+    return replace(expr, base_expr=with_bound_value_keys(expr.base_expr), bindings=bindings)
 
 
 def _source_identity(expr: object) -> str:

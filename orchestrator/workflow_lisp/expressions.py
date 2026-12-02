@@ -756,6 +756,15 @@ class BindProcBinding:
         hash=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True},
     )
+    # The specialization key of the bound value, frozen where the `bind-proc` is typechecked
+    # (`procedure_refs.with_bound_value_keys`): a copy or a rename of the value keeps naming the same specialization.
+    source_key: str | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+        hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 @dataclass(frozen=True)

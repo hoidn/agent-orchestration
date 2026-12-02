@@ -949,6 +949,11 @@ def normalize_resolved_inline_procedure_calls(
             typed_procedures=typed_procedures_by_name,
         )
         _refuse_bound_parameter_passed_on(selected_proc_bindings.values(), allocator.formal_names)
+        # A field of a renamed parameter passed on: the parameter refusal above does not see it (`walk_expr`
+        # does not enter a field's base), and the closed build cannot read it.
+        _refuse_moved_bound_value(
+            selected_proc_bindings.values(), proc_ref_env=proc_ref_bindings, procedure_catalog=procedure_catalog,
+            top_level=lambda argument: _reads_renamed_formal_field(argument.value_expr, allocator.formal_names))
         if len(rows) != 1:
             raise LispFrontendCompileError(
                 (
@@ -1179,6 +1184,15 @@ def normalize_resolved_inline_procedure_calls(
                 proc_ref_bindings=proc_ref_bindings,
                 workflow_ref_bindings=workflow_ref_bindings,
             )
+
+            def kept() -> ProcedureCallExpr:
+                """The call as written, its references refused where the closed build cannot read them."""
+                passed = (resolve_proc_ref_value(arg, procedure_catalog=procedure_catalog, proc_ref_env=proc_ref_bindings)
+                          for arg in rewritten_args) if procedure_catalog is not None else ()
+                _refuse_moved_bound_value((selected_binding, *passed), proc_ref_env=proc_ref_bindings,
+                                          procedure_catalog=procedure_catalog, top_level=lambda _argument: True)
+                return replace(expr, args=rewritten_args)
+
             procedure_effect_summary = getattr(
                 procedure, "transitive_effect_summary", None
             )
@@ -1239,17 +1253,17 @@ def normalize_resolved_inline_procedure_calls(
                 or procedure_effect_summary.transitive_effects
                 or procedure.definition.name in active_callees
             ):
-                return replace(expr, args=rewritten_args)
+                return kept()
             signature = procedure.signature
             if len(expansion_args) != len(signature.params):
-                return replace(expr, args=rewritten_args)
+                return kept()
             if any(
                 isinstance(candidate, WorkflowRefLiteralExpr)
                 for candidate in walk_expr(procedure.typed_body.expr)
             ):
                 if is_pure_function_expansion:
                     raise representation_unsupported()
-                return replace(expr, args=rewritten_args)
+                return kept()
             active_callees.add(procedure.definition.name)
             try:
                 helper_stack = expr.expansion_stack + (
@@ -1269,7 +1283,7 @@ def normalize_resolved_inline_procedure_calls(
                 except TypeError:
                     if is_pure_function_expansion:
                         raise representation_unsupported() from None
-                    return replace(expr, args=rewritten_args)
+                    return kept()
                 if inlined_constructor_type is not None:
                     # A generic template calling an unspecialized generic
                     # procedure records no type arguments for the call, so
@@ -1281,7 +1295,7 @@ def normalize_resolved_inline_procedure_calls(
                     }:
                         if is_pure_function_expansion:
                             raise representation_unsupported()
-                        return replace(expr, args=rewritten_args)
+                        return kept()
                     cloned_body = _with_resolved_constructor_types(
                         cloned_body,
                         lambda constructor: inlined_constructor_type(procedure, constructor),
@@ -1366,7 +1380,7 @@ def normalize_resolved_inline_procedure_calls(
                 )):
                     # The caller already evaluates the computed binding. Keep
                     # the reference call so Builder consumes its capture slot.
-                    return replace(expr, args=rewritten_args)
+                    return kept()
                 static_call_bindings = _ordered_call_bindings(
                     params=static_params,
                     args=normalized_static_values,
@@ -1573,6 +1587,42 @@ def _refuse_bound_parameter_passed_on(references, formal_names: set[str]) -> Non
                          "`ProcRef` parameter"),
                 span=argument.keyword_span, form_path=argument.keyword_form_path,
                 expansion_stack=argument.keyword_expansion_stack),))
+
+
+def _reads_renamed_formal_field(value: ExprNode, formal_names: set[str]) -> bool:
+    """A value that reads a field of a parameter the expansion renamed (`walk_expr` does not enter a field's base)."""
+    return any(isinstance(node, FieldAccessExpr) and _reads_renamed_formal(node.base, formal_names)
+               for node in walk_expr(value))
+
+
+def _refuse_moved_bound_value(references, *, proc_ref_env, procedure_catalog,
+                              top_level: Callable[[object], bool]) -> None:
+    """Finding T9.5. A `bind-proc` keeps the key it was typechecked with (`BindProcBinding.source_key`), so the
+    expansion finds the specialization of a computed bound value it copied and renamed, whose key by spelling
+    moved. That serves a reference the expansion reads itself. One that reaches a call the expansion keeps, or is
+    bound inside another reference (a `let-proc` local's capture), goes to the closed build, which cannot supply
+    such a value there (the same programs written in a workflow crash in `CommandScopeContext.bind`); before the
+    frozen key the moved key refused them here, and they stay refused, with the same code and message.
+    A bound argument of `references` itself is refused only where `top_level` holds for it; one inside a reference
+    they bind is always refused."""
+
+    from .procedure_refs import bound_value_key, resolve_proc_ref_value
+
+    for reference in references:
+        for argument in getattr(reference, "bound_args", ()):
+            if argument.source_identity.startswith("proc-ref:"):
+                nested = (resolve_proc_ref_value(argument.value_expr, procedure_catalog=procedure_catalog,
+                                                 proc_ref_env=proc_ref_env) if procedure_catalog is not None else None)
+                _refuse_moved_bound_value((nested,), proc_ref_env=proc_ref_env, procedure_catalog=procedure_catalog,
+                                          top_level=lambda _argument: True)
+            elif top_level(argument) and argument.source_identity != bound_value_key(
+                    argument.value_expr, argument.source_binding_identity):
+                raise LispFrontendCompileError((LispFrontendDiagnostic(
+                    code="procedure_lowering_unresolved",
+                    message="compiler-owned procedure specialization row is missing or ambiguous during pure-call "
+                            "normalization",
+                    span=argument.keyword_span, form_path=argument.keyword_form_path,
+                    expansion_stack=argument.keyword_expansion_stack),))
 
 
 @dataclass(frozen=True)

@@ -98,7 +98,13 @@ let-proc-local-result-as-role-model were found by the review of the specializati
 (Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows.
 Rows T9.1-* (finding T9.1 of the corpus rule ledger: a local capturing an effect's result in a condition or a map
 body, a `bind-proc` over an effect in an operand or a map body) were entered by the fix of the condition hoister
-(2026-12-01), Part C of the let-proc capture binders design.
+(2026-12-01), Part C of the let-proc capture binders design; rows T9.5-*, E8-computed-literal (finding T9.5: a
+`bind-proc` over a computed value in an expanded pure procedure) and bind-proc-rebound-field (finding 5 of that
+design's review) by its Part B, the frozen specialization key; its differential found rows T9.5-passed-kept-callee,
+T9.5-local-capture-passed and their workflow spellings computed-capture-kept-callee and computed-capture-local-passed;
+its review, T9.5-passed-kept-callee-workflow-ref, T9.5-parameter-field-passed, T9.5-argument-computed-let-name and the
+open rows bound-argument-consumer-parameter-* (an argument-position `bind-proc` read through the consumer's parameter)
+and bind-proc-macro-computed-names (two macro expansions sharing one key).
 Row bound-argument-loop-state (a loop state that reuses the name of an argument `bind-proc` bound) and its
 control were found by the review of the language-server go-to-definition coverage plan, and the rest of its class
 (bound-argument-fn-state, bound-argument-macro-loop-state, bound-argument-arm-binder, proc-ref-parameter-loop-state,
@@ -214,11 +220,19 @@ KNOWN: dict[str, tuple] = {
     "E7-local": refused("proc_ref_unknown"),
     "let-proc-generic-capture": refused("procedure_call_unknown"),
     "let-proc-alias-capture-rebound-pure-parameter": CAPTURED_COMMAND,
-    "T9.1-bind-proc-map-body": refused("procedure_lowering_unresolved"),
     "T9.1-bind-proc-if-condition": refused("proc_ref_literal_required"),
-    "T9.1-bind-proc-passed-computed-map": refused("procedure_lowering_unresolved"),
     "T9.1-local-parameter-capture-if-literal": refused("proc_ref_literal_required"),
     "T9.1-local-parameter-capture-if-input": refused("proc_ref_literal_required"),
+    "bind-proc-rebound-field": value(4004),
+    "T9.5-passed-kept-callee": refused("procedure_lowering_unresolved"),
+    "T9.5-local-capture-passed": refused("procedure_lowering_unresolved"),
+    "computed-capture-kept-callee": CAPTURED_COMMAND, "computed-capture-local-passed": CAPTURED_COMMAND,
+    "T9.5-passed-kept-callee-workflow-ref": refused("procedure_lowering_unresolved"),
+    "T9.5-parameter-field-passed": refused("procedure_lowering_unresolved"),
+    "T9.5-argument-computed-let-name": refused("name_unknown"),
+    "bound-argument-consumer-parameter": value(14, "ape"), "bound-argument-consumer-parameter-computed": value(15, "ape"),
+    "bound-argument-consumer-parameter-renamed": refused("name_unknown"),
+    "bind-proc-macro-computed-names": value(2002),
     "E8": refused("proc_ref_binding_parameter_unsupported"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
@@ -456,6 +470,19 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "T9.1-bind-proc-passed-computed-map": ("refused", "procedure_lowering_unresolved"),
     "T9.1-local-parameter-capture-if-literal": ("refused", "proc_ref_literal_required"),
     "T9.1-local-parameter-capture-if-input": ("refused", "proc_ref_literal_required"),
+    "bind-proc-rebound-field": ("value", 4004),
+    "T9.5-passed-kept-callee": ("refused", "procedure_lowering_unresolved"),
+    "T9.5-local-capture-passed": ("refused", "procedure_lowering_unresolved"),
+    "computed-capture-kept-callee": ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "computed-capture-local-passed": ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
+    "T9.5-passed-kept-callee-workflow-ref": ("refused", "procedure_lowering_unresolved"),
+    "T9.5-parameter-field-passed": ("refused", "procedure_lowering_unresolved"),
+    # On `main` ("refused", "procedure_lowering_unresolved"), the moved key; entered at the tip's code.
+    "T9.5-argument-computed-let-name": ("refused", "name_unknown"),
+    "bound-argument-consumer-parameter": ("value", 14, "ape"),
+    "bound-argument-consumer-parameter-computed": ("value", 15, "ape"),
+    "bound-argument-consumer-parameter-renamed": ("refused", "name_unknown"),
+    "bind-proc-macro-computed-names": ("value", 2002),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -746,6 +773,32 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "T9.1-bind-proc-passed-map-bound-first": ("value", [1, 8], "e", "e"),
     "T9.1-local-parameter-capture-if-literal": ("value", 0, "e"),
     "T9.1-local-parameter-capture-if-input": ("value", 0, "e"),
+    "T9.5-called-computed": ("value", 6),
+    "T9.5-called-parameter": ("value", 3),
+    "T9.5-called-input": ("value", 6),
+    "T9.5-called-twice": ("value", 53),
+    "T9.5-caller-binds-v": ("value", 3),
+    "T9.5-parameter-field": ("value", 5),
+    "E8-computed-literal": ("value", 7),
+    "bind-proc-rebound-field": ("value", 101004),
+    "bind-proc-rebound-field-computed": ("value", 101004),
+    "T9.5-passed-kept-callee": ("value", [23, 24]),
+    "T9.5-passed-kept-callee-let-name": ("value", [12, 13]),
+    "T9.5-passed-kept-callee-workflow-ref": ("value", 23),
+    "T9.5-passed-kept-callee-workflow-ref-let-name": ("value", 12),
+    "T9.5-parameter-field-passed": ("value", 5),
+    "T9.5-parameter-field-passed-let-name": ("value", 5),
+    "T9.5-argument-computed-let-name": ("value", 23),
+    "bound-argument-consumer-parameter": ("value", 10, "ape"),
+    "bound-argument-consumer-parameter-computed": ("value", 11, "ape"),
+    "bound-argument-consumer-parameter-renamed": ("value", 10, "ape"),
+    "bound-argument-consumer-parameter-let": ("value", 10, "ape"),
+    "bind-proc-macro-computed-names": ("value", 11002),
+    "bind-proc-macro-computed-names-literal": ("value", 11002),
+    "T9.5-local-capture-passed": ("value", 6),
+    "T9.5-local-capture-passed-literal": ("value", 6),
+    "computed-capture-kept-callee": ("value", [23, 24]),
+    "computed-capture-local-passed": ("value", 6),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -810,6 +863,17 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "T9.1-bind-proc-passed-computed-map": ("T9.1-bind-proc-passed-map-bound-first",),
     "T9.1-local-parameter-capture-if-literal": ("T9.1-local-if-condition",),
     "T9.1-local-parameter-capture-if-input": ("T9.1-local-if-condition",),
+    "bind-proc-rebound-field": ("bind-proc-rebound-field-computed",),
+    "T9.5-passed-kept-callee": ("T9.5-passed-kept-callee-let-name",),
+    "computed-capture-kept-callee": ("T9.5-passed-kept-callee-let-name",),
+    "T9.5-passed-kept-callee-workflow-ref": ("T9.5-passed-kept-callee-workflow-ref-let-name",),
+    "T9.5-parameter-field-passed": ("T9.5-parameter-field-passed-let-name",),
+    "bound-argument-consumer-parameter": ("bound-argument-consumer-parameter-let",),
+    "bound-argument-consumer-parameter-computed": ("bound-argument-consumer-parameter-let",),
+    "bound-argument-consumer-parameter-renamed": ("bound-argument-consumer-parameter-let",),
+    "bind-proc-macro-computed-names": ("bind-proc-macro-computed-names-literal",),
+    "T9.5-local-capture-passed": ("T9.5-local-capture-passed-literal",),
+    "computed-capture-local-passed": ("T9.5-local-capture-passed-literal",),
     **{row_id: (f"{row_id}-distinct",) for row_id in ("bound-argument-loop-state", "bound-argument-fn-state",
         "bound-argument-macro-loop-state", "bound-argument-arm-binder", "proc-ref-parameter-loop-state")},
 }
@@ -913,6 +977,23 @@ T91_BIND = f"(let* ((h (bind-proc (proc-ref sub) :a {E('e', 9, 'Int')}))) CALL)"
 T91_SPIN_MAP = "() -> List[Int] (list/map-effect ((y (list 1 2))) :max 2 (+ (let* (BINDINGS) (spin h)) y))"
 T91_GO = (f"(defproc go ((n Int)) -> Int (let* ((v (+ n {E('e', 1, 'Int')}))) "
           "(let-proc ((h ((x Int)) -> Int (+ x v))) (if (> (h n) 7) 1 0))))")
+# Finding T9.5: a `bind-proc` over a computed value (VALUE), called by name in a pure procedure.
+T95_P = "(defproc p ((v Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n VALUE))) (r v)))"
+BX = "(defrecord Bx (n Int))"
+# Two `bind-proc`s over a field (FIELD) of `b`, with `b` bound again between them, both passed on.
+REBOUND_FIELD = ("() -> Int (let* ((b (record Bx :n 3)) (r1 (bind-proc (proc-ref add) :n FIELD))) "
+                 "(let* ((b (record Bx :n 100)) (r2 (bind-proc (proc-ref add) :n FIELD))) "
+                 "(+ (apply1 r1 1) (* 1000 (apply1 r2 1)))))")
+# A reference over a computed value (VALUE) passed to a call the expansion keeps (`each`), or captured by a local
+# passed on: the closed build cannot supply the value there.
+T95_KEPT = "(let* ((w (+ v 10)) (r (bind-proc (proc-ref add) :n VALUE))) CALL)"
+EACHL = "(defproc eachl ((f ProcRef[Int -> Int]) (xs List[Int])) -> List[Int] (list/map-effect ((x xs)) :max 2 (f x)))"
+WQ = "(defproc wq ((f ProcRef[Int -> Int]) (v Int)) -> Int (let* ((w (workflow-ref lib-w))) (f v)))"
+APE = f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ (f v) {E('ape', 0, 'Int')}))"
+MKC = "(defmacro mkc (x) (bind-proc (proc-ref add) :n (+ x 0)))"
+MKC_RUN = "() -> Int (let* (ARGS (ra (mkc A)) (rb (mkc B))) (+ (apply1 ra 1) (* 1000 (apply1 rb 1))))"
+T95_LOCAL = ("(let* ((r (bind-proc (proc-ref add) :n VALUE))) (let-proc ((g ((q Int)) -> Int (r q))) "
+             "(apply1 (proc-ref g) v)))")
 D12 = ("(defrecord Box (n Int))", "(defworkflow helper ((b Box)) -> Box b)",
        "(defworkflow invoke ((runner WorkflowRef[Box -> Box])) -> Box (record Box :n 1))")
 D17_EFFECT = ("(defproc total ((n Int) (xs List[Int])) -> Int\n"
@@ -1507,10 +1588,10 @@ ROWS: dict[str, Row] = {
                "(defproc add2 ((n Int) (x Int)) -> Int (+ n x))"),
     # Finding T9.1 (the hoister treated a value read from its binder as code, and wrapped a `bind-proc` binding
     # in its hoisted effects). A `bind-proc` evaluates its bound value once where it is written (section 7.8): in
-    # a map body once per item. The map-body `bind-proc` stays open: on `main` it crashed (`TypeError` in
-    # `_elaborate_expr_to_value`); this change turns the crash into a refusal, because the value bound beside the
-    # reference has a fresh name, which moves the specialization key (finding T9.5's cause, which the frozen key
-    # should fix); `KNOWN_AT_T0` holds the refusal, as a row whose kind moved cannot be amended. The same holds for
+    # a map body once per item. The map-body `bind-proc` stayed open: on `main` it crashed (`TypeError` in
+    # `_elaborate_expr_to_value`); this change turned the crash into a refusal, because the value bound beside the
+    # reference has a fresh name, which moved the specialization key (finding T9.5's cause, fixed by the frozen key
+    # below); `KNOWN_AT_T0` holds the refusal, as a row whose kind moved cannot be amended. The same held for
     # the computed value passed to `spin` (built and then failed at run time before the whole value was bound).
     # The `bind-proc` in an `if` condition stays refused: the typechecker's normalization of a condition does not
     # splice (spliced there, the strict pass accepted it and closed elaboration crashed), and its row guards that.
@@ -1536,6 +1617,81 @@ ROWS: dict[str, Row] = {
         T91_SPIN_MAP, "BINDINGS", f"(h (bind-proc (proc-ref sub) :a (+ y {E('e', 1, 'Int')})))"), SUB, SPIN),
     "T9.1-bind-proc-passed-map-bound-first": row(value([1, 8], "e", "e"), replace_exact(
         T91_SPIN_MAP, "BINDINGS", f"(a (+ y {E('e', 1, 'Int')})) (h (bind-proc (proc-ref sub) :a a))"), SUB, SPIN),
+    # Finding T9.5: the expansion of a pure procedure re-spans and renames a computed bound value, so the key the
+    # call computed (its spelling) named no specialization row (`KeyError` in `_compile_stage3_graph`; passed on,
+    # `procedure_lowering_unresolved`). Fixed by the key frozen where the `bind-proc` is typechecked (Part B of the
+    # let-proc capture binders design, 2026-12-01), which also fixed the two T9.1 rows above that are open on a
+    # computed value. A bound value is evaluated once, where the `bind-proc` is (section 7.8).
+    "T9.5-called-computed": row(value(6), "() -> Int (p 1)", ADD, T95_P.replace("VALUE", "(+ 2 3)")),
+    "T9.5-called-parameter": row(value(3), "() -> Int (p 1)", ADD, T95_P.replace("VALUE", "(+ v 1)")),
+    "T9.5-called-input": row(value(6), "((a Int)) -> Int (p a)", ADD, T95_P.replace("VALUE", "(+ 2 3)"),
+                             inputs=("a=1",)),
+    "T9.5-called-twice": row(value(53), "() -> Int (+ (p 1) (* 10 (p 2)))", ADD, T95_P.replace("VALUE", "(+ v 1)")),
+    "T9.5-caller-binds-v": row(value(3), "() -> Int (let* ((v 100)) (p 1))", ADD, T95_P.replace("VALUE", "(+ v 1)")),
+    "T9.5-parameter-field": row(value(5), "() -> Int (p (record Bx :n 4))", ADD, BX,
+                                "(defproc p ((b Bx)) -> Int (let* ((r (bind-proc (proc-ref add) :n b.n))) (r 1)))"),
+    "E8-computed-literal": row(value(7), "() -> Int (outer 2)", AP, ADD,
+                               "(defproc outer ((k Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n (+ 2 3)))) "
+                               "(apply1 r k)))"),
+    # Found by the review of that design (its finding 5): a field is keyed by its spelling, so the two `bind-proc`s
+    # over `b.n` name one specialization and `r2` reads `r1`'s value. The frozen key is that key; open. The computed
+    # spelling is keyed by position and runs right.
+    "bind-proc-rebound-field": row(value(101004), REBOUND_FIELD.replace("FIELD", "b.n"), AP, ADD, BX),
+    "bind-proc-rebound-field-computed": row(value(101004), REBOUND_FIELD.replace("FIELD", "(+ b.n 0)"), AP, ADD, BX),
+    # Found by this fix's differential: a reference over a computed value passed to a call the expansion keeps, or
+    # captured by a local passed on, reaches the closed build, which cannot supply the value (`CommandScopeContext.bind`,
+    # the same in a workflow on `main`). In a pure procedure the moved key refused it; the expansion keeps that
+    # refusal where the frozen key would let it through (`functions._refuse_moved_bound_value`).
+    # Each call the expansion keeps is pinned where a source reaches it with a moved key: the clone that cannot be
+    # copied (a map body, `eachl`) and a callee holding a workflow-ref literal (`wq`). The other kept returns are not
+    # reached so: an effectful callee makes its caller effectful, so the caller is not expanded and no key moves; a
+    # recursive or argument-count mismatch is refused or never selected; the generic-template and effectful-static-value
+    # returns keep calls of values made where they are bound, not copied (probed 2026-12-01, none found).
+    "T9.5-passed-kept-callee": row(value([23, 24]), "() -> List[Int] (p 1)", ADD, EACHL,
+        "(defproc p ((v Int)) -> List[Int] " + T95_KEPT.replace("VALUE", "(* w 2)").replace("CALL", "(eachl r (list 1 2))") + ")"),
+    "T9.5-passed-kept-callee-let-name": row(value([12, 13]), "() -> List[Int] (p 1)", ADD, EACHL,
+        "(defproc p ((v Int)) -> List[Int] " + T95_KEPT.replace("VALUE", "w").replace("CALL", "(eachl r (list 1 2))") + ")"),
+    "T9.5-passed-kept-callee-workflow-ref": row(value(23), "() -> Int (p 1)", ADD, LIB_W, WQ,
+        "(defproc p ((v Int)) -> Int " + T95_KEPT.replace("VALUE", "(* w 2)").replace("CALL", "(wq r 1)") + ")"),
+    "T9.5-passed-kept-callee-workflow-ref-let-name": row(value(12), "() -> Int (p 1)", ADD, LIB_W, WQ,
+        "(defproc p ((v Int)) -> Int " + T95_KEPT.replace("VALUE", "w").replace("CALL", "(wq r 1)") + ")"),
+    # Found by the review of this fix: a field of a renamed parameter passed on; `_refuse_bound_parameter_passed_on`
+    # does not enter a field's base, and the moved key had refused it.
+    "T9.5-parameter-field-passed": row(value(5), "() -> Int (p (record Bx :n 4))", ADD, AP, BX,
+        "(defproc p ((b Bx)) -> Int (let* ((r (bind-proc (proc-ref add) :n b.n))) (apply1 r 1)))"),
+    "T9.5-parameter-field-passed-let-name": row(value(5), "() -> Int (p (record Bx :n 4))", ADD, AP, BX,
+        "(defproc p ((b Bx)) -> Int (let* ((w b.n) (r (bind-proc (proc-ref add) :n w))) (apply1 r 1)))"),
+    # An argument-position `bind-proc` over a computed value reading a local: the `E23` class (its values are not
+    # typed); on `main` the moved key refused it first.
+    "T9.5-argument-computed-let-name": row(value(23), "() -> Int (p 1)", ADD, AP,
+        "(defproc p ((v Int)) -> Int (let* ((w (+ v 10))) (apply1 (bind-proc (proc-ref add) :n (* w 2)) v)))"),
+    "T9.5-local-capture-passed": row(value(6), "() -> Int (p 1)", ADD, AP,
+                                     "(defproc p ((v Int)) -> Int " + T95_LOCAL.replace("VALUE", "(+ 2 3)") + ")"),
+    "T9.5-local-capture-passed-literal": row(value(6), "() -> Int (p 1)", ADD, AP,
+                                             "(defproc p ((v Int)) -> Int " + T95_LOCAL.replace("VALUE", "5") + ")"),
+    "computed-capture-kept-callee": row(value([23, 24]), "((v Int)) -> List[Int] " + T95_KEPT.replace(
+        "VALUE", "(* w 2)").replace("CALL", "(eachl r (list 1 2))"), ADD, EACHL, inputs=("v=1",)),
+    # Found by the review of this fix, open on `main`: an argument-position `bind-proc` passed to `ape` reads `ape`'s
+    # own parameter `v` instead of the workflow's (its values are not typed, `E23`); `ape`'s parameter renamed, it
+    # is refused `name_unknown`; bound by `let*` first, it is right.
+    "bound-argument-consumer-parameter": row(value(10, "ape"), "((v Int)) -> Int (ape (bind-proc (proc-ref add) :n v) 7)",
+                                             ADD, APE, inputs=("v=3",)),
+    "bound-argument-consumer-parameter-computed": row(value(11, "ape"),
+        "((v Int)) -> Int (ape (bind-proc (proc-ref add) :n (+ v 1)) 7)", ADD, APE, inputs=("v=3",)),
+    "bound-argument-consumer-parameter-renamed": row(value(10, "ape"),
+        "((v Int)) -> Int (ape (bind-proc (proc-ref add) :n v) 7)", ADD, APE.replace("(v Int)", "(z Int)").replace(
+            "(f v)", "(f z)"), inputs=("v=3",)),
+    "bound-argument-consumer-parameter-let": row(value(10, "ape"),
+        "((v Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n v))) (ape r 7))", ADD, APE, inputs=("v=3",)),
+    # Found by the review of this fix, open on `main`: a computed value over a macro's name argument is keyed by the
+    # template's position alone (its content reads a name), so two expansions share one specialization and `rb`
+    # reads `ra`'s value; over literals the content splits them.
+    "bind-proc-macro-computed-names": row(value(11002), MKC_RUN.replace("ARGS", "(a 1) (b 10)").replace(
+        "A)", "a)").replace("B)", "b)"), ADD, AP, MKC),
+    "bind-proc-macro-computed-names-literal": row(value(11002), MKC_RUN.replace("ARGS ", "").replace(
+        "A)", "1)").replace("B)", "10)"), ADD, AP, MKC),
+    "computed-capture-local-passed": row(value(6), "((v Int)) -> Int " + T95_LOCAL.replace("VALUE", "(+ 2 3)"), ADD, AP,
+                                         inputs=("v=1",)),
     "T9.1-local-parameter-capture-if-literal": row(value(0, "e"), "() -> Int (go 1)", T91_GO),
     "T9.1-local-parameter-capture-if-input": row(value(0, "e"), "((a Int)) -> Int (go a)", T91_GO, inputs=("a=1",)),
     # The loop state counts 0, 1 and is exhausted at 2; a bound argument of the same name is 9, which the

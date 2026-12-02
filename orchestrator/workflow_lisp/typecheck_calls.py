@@ -21,6 +21,7 @@ from .procedure_refs import (
     ProcRefResolutionContext,
     ResolvedProcRefValue,
     resolve_proc_ref_value,
+    with_bound_value_keys,
 )
 from .type_env import (
     ProcRefTypeRef,
@@ -253,6 +254,7 @@ def typecheck_proc_ref_argument(
 ) -> tuple[object, ResolvedProcRefValue | None]:
     if procedure_catalog is None:
         raise TypeError("procedure_catalog is required for proc-ref arguments")
+    expr = with_bound_value_keys(expr)
     resolved = resolve_proc_ref_value(
         expr,
         procedure_catalog=procedure_catalog,
