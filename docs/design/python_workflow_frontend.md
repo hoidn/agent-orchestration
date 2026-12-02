@@ -3,16 +3,17 @@
 ## Metadata
 
 - **Kind:** frontend architecture and authoring contract
-- **Status:** accepted; serial subset implemented
+- **Status:** accepted; serial subset implemented, with provider options, fill
+  binding and the functions' manifest default
 - **Implementation target:** Python 3.11+, generated Workflow Lisp target
   2.40 (the default and only admitted `TARGET`)
 - **Authority:** this document owns Python authoring and generation only. The
   contracts below continue to own compilation, execution and recovery.
 - **Proposed update:** the last section,
   [Proposed Update](#proposed-update-provider-options-parallel-map-and-staying-current),
-  is a draft for the owner (2026-12-02). Two parts of it are selected for
-  building (the coverage test, and the provider options with the one-file
-  gaps); the rest is not accepted, and nothing in it is built. Every other
+  is a draft for the owner (2026-12-02). Two parts of it were selected and
+  are built (the coverage test, and the provider options with the one-file
+  gaps 1 and 2); the rest is not accepted and not built. Every other
   section states the implemented contract; a sentence there that begins
   "Proposed" points into the draft.
 
@@ -726,8 +727,8 @@ there is no migration or deletion of the Lisp frontend.
 
 ## Proposed Update: Provider Options, Parallel Map And Staying Current
 
-**Status: proposed, with two parts selected. Drafted for the owner on
-2026-12-02; nothing in it is built.** It answers the owner's request for an
+**Status: proposed, with two parts selected and built. Drafted for the owner
+on 2026-12-02.** It answers the owner's request for an
 update of the Python API. The tranches and the owner's open decisions are in
 [the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed).
 
@@ -741,16 +742,18 @@ manifest beside the source); the correction in
 [The API Beyond `run`](#the-api-beyond-run); and the explicit keyword
 parameters on `build` and `check` named under
 [Packaging And Import Name](#packaging-and-import-name). The
-[plan](../plans/2026-12-02-python-frontend-provider-options-plan.md) builds
+[plan](../plans/2026-12-02-python-frontend-provider-options-plan.md) built
 them, and its section "Where this plan departs from the design" lists what in
-those subsections could not be built as written. Every other subsection (the
-parallel map, the operators on Booleans, the reference pair, the packaging
-case, the authoring check) stays proposed and is not selected.
+those subsections could not be built as written; the subsections above and
+those named here state what is built. Every other subsection (the parallel
+map, the operators on Booleans, the reference pair, the packaging case, the
+authoring check, gap 3 of One-File Style apart from the guide's sentence)
+stays proposed and is not selected.
 
-Until a part is accepted and built, the sections above are the contract, and
-the guide, the CLI contract and the capability matrix stay as they are. The
-Python sketches in this section do not run on today's frontend unless the text
-says so.
+For the parts not built, the sections above are the contract, and the guide,
+the CLI contract and the capability matrix describe what is built. The Python
+sketches in this section do not run on today's frontend unless the text says
+so.
 
 ### What Was Examined
 
@@ -1251,7 +1254,7 @@ coverage test alone.
 ### One-File Style
 
 A Python workflow is one file, as the owner's `.orc` files are, written this
-way. All of it works today except the three gaps listed after.
+way. All of it works; the three gaps listed after were found while drafting.
 
 - Types are classes at the top of the file.
 - Prompts are inline: a `@prompt(returns=T)` function whose parameters are the
@@ -1269,7 +1272,7 @@ way. All of it works today except the three gaps listed after.
   module name, so the block does not run there (checked with
   `check(__file__)`).
 
-The gaps, each proposed:
+The gaps:
 
 1. **A list or a computed value as a fill. Built.** A fill value that is not a
    literal, a traced name or a field of one is bound before the call, under
@@ -1277,10 +1280,10 @@ The gaps, each proposed:
    ...))` in `let*` ([prompts and effects](#prompts-and-effects)). This
    changes only sources the compiler refused.
 2. **The manifest beside the source**, for the Python functions
-   ([below](#the-api-beyond-run)).
+   ([below](#the-api-beyond-run)). Built.
 3. **The entry's name.** A workflow named `run`, as the `.orc` examples name
    theirs, shadows the imported `run` function in the same file. The guide
-   names the entry after what it does.
+   names the entry after what it does, and says why.
 
 Not proposed: provider bindings in the Python source, such as
 `Provider("claude", template=...)`. The manifest stays the binding authority,
