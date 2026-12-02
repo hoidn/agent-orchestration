@@ -13,7 +13,7 @@ its type line; a live headless call still has no terminal
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
 browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
 [`specs/security.md`](../../specs/security.md), tested with stand-ins and with the real tmux and
-`ttyd`, attack-reviewed (plan T6.6) and in the owner's use; the plan's twelve-step check in a browser (T6.7) is not recorded as done; its link to a live interactive pane (X5 to X10, decided by the owner on 2026-12-02) is designed, not built ([interactive calls plan](../plans/2026-11-30-interactive-provider-calls-plan.md) T2); open input
+`ttyd`, attack-reviewed (plan T6.6) and in the owner's use; the plan's twelve-step check in a browser (T6.7) is not recorded as done; its link to a live interactive pane (X5 to X10, decided by the owner on 2026-12-02) is built and stated in the same specs, tested with the TUI stand-in and with the real tmux and `ttyd`, and its check in a browser ([interactive calls plan](../plans/2026-11-30-interactive-provider-calls-plan.md) T2.3) is not recorded; open input
 (I1 to I6) and operator messages (O1 to O6) are built, stated in the specs and verified once
 against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
 gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call with open input are covered by stand-ins only; the message box (B1 to B4, plan
@@ -155,7 +155,8 @@ edit lands with the code.
   discard text being typed.
 - Level 3 is built: `dashboard --terminal` starts `ttyd` beside the server and ends it
   (`start`, `stop`, `orchestrator/dashboard/terminal.py`; `serve_dashboard`), the Chat tab of an
-  ended call with a continue command links to it (`_terminal_lines`, `run_page.py`), and the same
+  ended call with a continue command, and of a live interactive row with its attach lines, links
+  to it (`_terminal_lines`, `run_page.py`), and the same
   module is the wrapper `ttyd` runs (`main`). Without the flag no page differs. A session's
   command runs under a fixed `sh -c` tail (X6) and not under tmux's `remain-on-exit failed`, which
   on tmux 3.4 often left the pane of a command that exited 0 dead, with no exit status, so that

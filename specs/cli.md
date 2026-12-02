@@ -864,18 +864,25 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   lowercase UUID (Claude, Codex) or matches `[A-Za-z0-9][A-Za-z0-9_-]*`
   (`agy`). No command carries a permission-bypass flag; an agent turn has
   no continue command. Under `dashboard --terminal`, while its `ttyd` runs,
-  the commands group of a row with the reason `call_ended` starts with a link,
+  the commands group of a row with the reason `call_ended`, and of a live
+  `interactive` row that shows its attach lines, starts with a link,
   `http://127.0.0.1:<port>/<path>/?arg=<workspace id>&arg=<run directory>&arg=<step digest>`,
   a plain anchor with `target="_blank"` and `rel="noopener noreferrer"`, then
   one line that the terminal asks for a login, user `orc`, with the password
   printed once where the dashboard was started (its `data-user` attribute;
   the password is not on the page), then one line that names the row's tmux
   session (its `data-session` attribute) and says how to leave, then the
-  command text and `agy`'s note unchanged;
+  command text and `agy`'s note unchanged; for an `interactive` row the
+  link opens the call's pane to type into (the wrapper's attach), and its
+  line on how to leave (its `data-holds` attribute, `call`) says that the
+  call waits while the browser tab is open, until it is closed or Ctrl-b d
+  is pressed, and that quitting the CLI there fails the call, followed by
+  the follow, watch and type lines unchanged; an `interactive` row without
+  its attach lines gets no link;
   the state line names both the link and the command. A run directory name
   outside `[A-Za-z0-9._-]{1,128}` gets no link. When `ttyd` has ended the
   row shows a line that the terminal has stopped (`data-terminal="stopped"`)
-  and no link. When the row's launch directory fails the wrapper's check
+  and no link. When an ended row's launch directory fails the wrapper's check
   (missing, not a directory, reached through a symlink, or ending in `;`) the row shows a
   line that the terminal is unavailable for that reason
   (`data-terminal="unavailable"`), no link, and the command text unchanged.

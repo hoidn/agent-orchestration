@@ -140,7 +140,11 @@ Every view below is read-only; the run's memo is the only authority
   `tmux -L orc-chat kill-session -t =<name>` and all with
   `tmux -L orc-chat kill-server`; the dashboard prints
   these when it stops on Ctrl-C, and its sessions outlive it. A link with a changed
-  value shows one refusal line, `orc-chat: refused: <code>`.
+  value shows one refusal line, `orc-chat: refused: <code>`. The Chat tab of
+  a live call whose task turn runs in Claude's own terminal also has a link
+  while it shows the attach commands: it opens that terminal at once, with no
+  question, to type into, and the call waits while the browser tab is open
+  ([Type into a live call](#type-into-a-live-call)).
 
 From a stand-in run of a parallel map over two calls bound to the built-in
 names, `{"providers.claude": "claude_unrestricted_workspace", "providers.agy": "agy"}`
@@ -212,6 +216,15 @@ Every other two-turn call prints the same kind of line with `open input` or
   output contract in a headless turn of the same session. Those seconds
   start again at every detach, so a line you submit just before you detach
   is still answered.
+- **In the browser.** Under `dashboard --terminal`, the Chat tab of such a
+  call has a link above these commands. It opens the same terminal in a new
+  browser tab, at once and with no question, to type into: it is the type
+  command, run for you. While that tab is open the call waits, even after
+  the agent has stopped. Leave by closing the tab, or with Ctrl-b d; ending
+  the dashboard leaves it too. Quitting Claude there fails the call, as it
+  does in your own terminal. Once the turn has ended the same link is
+  refused (`no_terminal`), and once the call has ended it opens its continued
+  conversation, as for any ended call.
 
 What typing does to the result: the call still commits only the typed result
 the contract asks for, validated as always, so a steered result commits like

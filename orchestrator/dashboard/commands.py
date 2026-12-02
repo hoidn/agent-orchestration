@@ -106,8 +106,9 @@ CHAT_REASONS = {
     "agent_turn": "An agent turn cannot be messaged, and is not continued from here: a conversation continued outside "
                   "the run would block the agent's next turn.",
     "phased": "A phased call cannot be messaged; watch its terminal read-only with the command below.",
-    "interactive": "This call's task turn runs in its CLI's own terminal: watch it with the first command below, or "
-                   "type into it with the second; while you are attached to type, the call waits for you.",
+    "interactive": "This call's task turn runs in its CLI's own terminal: watch it with the `tmux ... attach -r` "
+                   "command below, or type into it with the `tmux ... attach` command without `-r`; while you are "
+                   "attached to type, the call waits for you.",
     "no_open_input": "This call cannot be messaged: its provider has no input that stays open.",
     "not_a_provider_call": "This step is not a provider call; there is nothing to message.",
     "input_closed": "This call's input has closed; it accepts no more messages.",

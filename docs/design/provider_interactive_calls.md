@@ -13,8 +13,9 @@ reviews returned "ready after changes". The coordinator's rulings on them are ap
 last one replacing Claude's end rule with the process registry after a live probe. They are
 recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). **Built
 for Claude** (plan tranche T1). The browser link (T2, owner decision 6, decided 2026-12-02) is
-designed in the [Chat design](dashboard_chat.md#level-3-a-terminal-in-the-browser) (X5 to X10)
-and not built; Codex (T3) and `agy` (T5) are not built.
+built as the [Chat design](dashboard_chat.md#level-3-a-terminal-in-the-browser) states it (X5 to
+X10), tested with the TUI stand-in and the real tmux and `ttyd`; the owner's check in a browser
+(plan T2.3) is not recorded. Codex (T3) and `agy` (T5) are not built.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.

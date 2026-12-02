@@ -9,7 +9,8 @@ holds the summary and its refusal line only. Every value shown is escaped; every
 files (the readable stream's last 60 lines, the prompt, stderr) and the run's `usage.json` files; the Chat tab also
 reads what `chat_state` reads and the row's operator messages (design A5); the Source tab reads what `source_view`
 reads (the run's `closed_program.json` and one confined source file). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
-with a continue command links to the browser terminal (design dashboard_chat X10).
+with a continue command, and of a live interactive row with its attach lines, links to the browser terminal (design
+dashboard_chat X10).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from orchestrator.dashboard.file_pages import chip, e, file_href, json_html, pag
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.preview import PreviewRenderer
 from orchestrator.dashboard.source_view import source_view
-from orchestrator.dashboard.terminal import USER, launch_directory, session_name
+from orchestrator.dashboard.terminal import USER, launch_directory, session_name, type_line
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.operator_messages import row_messages
@@ -325,15 +326,21 @@ def _state_text(row) -> str:
 
 _LINKED = ("This call has ended; continue its conversation in a browser terminal with the link below, or in your own "
            "terminal with the command.")
+_LINKED_INTERACTIVE = ("This call's task turn runs in its CLI's own terminal: type into it in a browser terminal with the "
+                       "link below, or in your own terminal with the `tmux ... attach` command without `-r`; watch it "
+                       "with the one with `-r`. While a terminal is attached to type, the call waits for it.")
+_LOGIN = (f'<p class="login" data-user="{e(USER)}">The terminal asks you to sign in: user <code>{e(USER)}</code>, '
+          "with the password the dashboard printed once where it was started.</p>")
 
 
 def _terminal_lines(row, step, reason, commands, terminal) -> tuple[list[str], Optional[str]]:
-    """X10: for an ended row with a continue command under a running terminal, the link (a plain anchor that opens a
-    new browser tab) and the line on how to leave, with the state sentence that names both ways; when `ttyd` has
-    ended, the line that says so; for a launch directory the wrapper would refuse (`launch_directory`), the line that
-    the terminal is unavailable. Nothing without a terminal, for another row, or for a run directory name outside
-    the link's pattern."""
-    if terminal is None or reason != "call_ended":
+    """X10: for an ended row with a continue command, or a live `interactive` row with its attach lines, under a
+    running terminal, the link (a plain anchor that opens a new browser tab), the login line and the line on how to
+    leave, with the state sentence that names the link; when `ttyd` has ended, the line that says so; for an ended
+    row's launch directory the wrapper would refuse (`launch_directory`), the line that the terminal is unavailable.
+    Nothing without a terminal, for another row, or for a run directory name outside the link's pattern."""
+    interactive = type_line(reason, commands) is not None
+    if terminal is None or not (reason == "call_ended" or interactive):
         return [], None
     if not terminal.alive():
         return ['<p class="terminal" data-terminal="stopped">The browser terminal has stopped; restart the dashboard '
@@ -341,18 +348,24 @@ def _terminal_lines(row, step, reason, commands, terminal) -> tuple[list[str], O
     href = terminal.link(row.workspace_id, row.run_dir_id, step.ref)
     if href is None:
         return [], None
+    if interactive:
+        return [_anchor(href, "Open this call's terminal in a browser tab, to type into it"), _LOGIN,
+                '<p class="leave" data-holds="call">While that browser tab is open the call waits, even after the '
+                "agent has stopped, until you close the tab or press Ctrl-b d; quitting the CLI there fails the "
+                "call.</p>"], _LINKED_INTERACTIVE
     if launch_directory(commands[0].cwd) is None:
         return ['<p class="terminal" data-terminal="unavailable">The browser terminal is unavailable for this call: '
                 "its launch directory is missing, not a directory, or reached through a symlink. The command below "
                 "shows where it ran.</p>"], None
     name = session_name(row.workspace_root, row.run_dir_id, step.ref, commands[0].argv)
-    return [f'<p><a href="{e(href)}" target="_blank" rel="noopener noreferrer">Open this conversation in a browser '
-            "terminal</a></p>",
-            f'<p class="login" data-user="{e(USER)}">The terminal asks you to sign in: user <code>{e(USER)}</code>, '
-            "with the password the dashboard printed once where it was started.</p>",
+    return [_anchor(href, "Open this conversation in a browser terminal"), _LOGIN,
             f'<p class="leave" data-session="{e(name)}">It runs in the tmux session <code>{e(name)}</code>: closing '
             "the browser tab, or Ctrl-b d, keeps it; quitting the CLI ends it, and the link then asks before it "
             "starts a new one.</p>"], _LINKED
+
+
+def _anchor(href: str, text: str) -> str:
+    return f'<p><a href="{e(href)}" target="_blank" rel="noopener noreferrer">{e(text)}</a></p>'
 
 
 _TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors, "chat": _chat}

@@ -1627,3 +1627,69 @@ def test_interactive_link_through_the_real_ttyd_attaches_a_read_write_client_unt
     finally:
         terminal.stop(ttyd)
     assert (status, clients, left) == (101, ["0"], True)
+
+
+# Interactive calls T2.2: the Chat tab's link to a live interactive pane (X10), through `DashboardApp.handle`
+
+def test_interactive_tab_links_the_pane_before_its_lines_and_keeps_the_commands_and_the_state(interactive_live):
+    kit, run_root, _record, _process = interactive_live
+    identity = _names(run_root)["item0"]
+    with_terminal, without = (_chat_page(kit.ws, run_root, identity, started) for started in (_running(), None))
+    facts, group = _terminal_facts(with_terminal), _chat_group(with_terminal)
+    (href, attributes), = facts["links"]
+    rel = re.search(r'rel="([^"]*)"', attributes)[1].split()
+    order = [group.find(marker) for marker in ("<a ", 'class="login"', 'data-holds="call"', "<pre>")]
+    assert (href, 'target="_blank"' in attributes, {"noopener", "noreferrer"} <= set(rel), facts["login"],
+            -1 not in order and order == sorted(order), chat(with_terminal)["commands"], chat(with_terminal)["reasons"],
+            _state(with_terminal)) == (
+        terminal.link(4321, PATH, "w0", run_root.name, identity), True, True, [terminal.USER], True,
+        chat(without)["commands"], ["interactive"], _state(without))
+
+
+@pytest.mark.parametrize("case", ["no_terminal", "stopped", "forged", "turn_record"])
+def test_interactive_tab_has_no_link_without_a_running_terminal_or_a_live_trusted_pane(interactive_live, case):
+    kit, run_root, record, _process = interactive_live
+    (path,) = run_root.glob("effects/**/interactive.json")
+    turn = path.parent / "interactive-turn.json"
+    if case == "forged":
+        path.write_text(json.dumps({**record, "reservation": {**record["reservation"], "adapter_token": "0" * 32}}))
+    if case == "turn_record":
+        turn.write_text("{}")
+    started = None if case == "no_terminal" else _running(alive=case != "stopped")
+    try:
+        facts = _terminal_facts(_chat_page(kit.ws, run_root, _names(run_root)["item0"], started))
+    finally:
+        path.write_text(json.dumps(record))
+        turn.unlink(missing_ok=True)
+    assert (facts["links"], facts["login"], facts["stopped"]) == ([], [], case == "stopped")
+
+
+def test_interactive_tab_of_a_run_directory_outside_the_pattern_has_no_link_and_keeps_the_lines(interactive_live):
+    from dataclasses import replace
+    from datetime import datetime, timezone
+    from orchestrator.dashboard.commands import CommandBuilder
+    from orchestrator.dashboard.projection import RunProjector
+    from orchestrator.dashboard.run_page import run_page
+    from orchestrator.dashboard.scanner import RunScanner
+    kit, run_root, _record, _process = interactive_live
+    (run,) = RunScanner([kit.ws]).scan().runs
+    detail = RunProjector().project_detail(run)
+    detail = replace(detail, row=replace(detail.row, run_dir_id="run x"))
+    body = run_page(detail, CommandBuilder().build(run), now=datetime.now(timezone.utc),
+                    step=_names(run_root)["item0"], tab="chat", terminal=_running())
+    assert (_terminal_facts(body)["links"], [command[0] for command in chat(body)["commands"]][-2:]) == (
+        [], ["tmux", "tmux"])
+
+
+def test_interactive_tab_of_a_live_plain_row_has_no_link(live):
+    kit, run_root = live
+    facts = _terminal_facts(_chat_page(kit.ws, run_root, _names(run_root)["item0"], _running()))
+    assert (facts["links"], facts["login"]) == ([], [])
+
+
+def test_interactive_tab_a_terminal_changes_only_the_chat_tab_of_rows_with_attach_lines(interactive_live):
+    kit, run_root, _record, _process = interactive_live
+    plain, linked = _app(kit.ws), _app(kit.ws, _running())
+    changed = [route for route in _every_route(kit.ws, run_root)
+               if plain.handle("GET", route).body != linked.handle("GET", route).body]
+    assert changed == [f"/runs/w0/{run_root.name}?step={quote(_names(run_root)['item0'], safe='')}&tab=chat"]
