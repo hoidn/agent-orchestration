@@ -34,6 +34,7 @@ from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 import orchestrator
 from orchestrator.dashboard.commands import CommandModel, chat_state
+from orchestrator.dashboard.models import DashboardIndexRow
 from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.providers.registry import CLAUDE_SESSION_EXACT, CLAUDE_SESSION_NAMES, INTERACTIVE_CONTINUE
@@ -281,7 +282,7 @@ def _is_socket(path: str) -> bool:
         return False
 
 
-def _resolve(argv: Sequence[str]):
+def _resolve(argv: Sequence[str]) -> tuple[DashboardIndexRow, str, str, Optional[str], list[CommandModel]]:
     """The run's row, its directory name and identity, and the Chat tab's reason and commands for the row the three
     request values name."""
     if len(argv) != 4:
@@ -301,7 +302,7 @@ def _resolve(argv: Sequence[str]):
     return row, run_dir, step.ref, reason, commands
 
 
-def _continued(row, run_dir: str, identity: str, reason: Optional[str],
+def _continued(row: DashboardIndexRow, run_dir: str, identity: str, reason: Optional[str],
                commands: Sequence[CommandModel]) -> tuple[CommandModel, Path, str, bool]:
     """The continue command of an ended row, its launch directory, its session name and whether that directory lies
     outside the run's workspace root; any other row is refused with its reason code."""
@@ -351,12 +352,14 @@ def _launch_directory(cwd: Path) -> Path:
 
 
 def _tmux() -> str:
-    """The absolute path of `tmux` on `PATH`, resolved before the wrapper enters the launch directory, so a `tmux`
-    there is never the one run."""
-    found = shutil.which("tmux")
+    """The absolute path of `tmux` in an absolute entry of `PATH`, resolved before the wrapper enters the launch
+    directory: an empty or relative entry is skipped, so a `tmux` in the launch directory or in the wrapper's own
+    working directory (the dashboard's) is never the one run."""
+    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(entry)]
+    found = shutil.which("tmux", path=os.pathsep.join(entries))
     if found is None:
         raise Refused("no_tmux")
-    return os.path.abspath(found)
+    return found
 
 
 def _enter(directory: Path) -> None:

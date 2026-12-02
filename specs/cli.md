@@ -338,7 +338,7 @@ orchestrator report --format md
 # Serve local dashboard for one or more explicit workspaces
 orchestrator dashboard --workspace "$(pwd)" --host 127.0.0.1 --port 8765
 
-# The same, with a browser terminal for an ended call's continued conversation (needs ttyd and tmux)
+# The same, with a browser terminal for an ended call's conversation or a live interactive pane (needs ttyd and tmux)
 orchestrator dashboard --workspace "$(pwd)" --terminal
 
 # Monitor configured workspaces once without sending email

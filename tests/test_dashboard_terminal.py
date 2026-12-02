@@ -1539,6 +1539,27 @@ def test_interactive_wrapper_refuses_no_tmux_when_tmux_is_not_on_path(interactiv
     assert (*_refusal(process), _calls(tmux_stand_in[1])) == (2, [b"no_tmux"], [])
 
 
+@pytest.mark.parametrize(("path", "code"), [("{bin}", None), (".", b"no_tmux")], ids=["absolute-entry", "none"])
+def test_interactive_wrapper_resolves_tmux_over_the_absolute_path_entries_only(interactive_live, tmux_stand_in, path,
+                                                                                code):
+    """`PATH` holds an empty entry and `path`; a `tmux` is planted in the wrapper's working directory (the
+    dashboard's, for the attach). Only a `tmux` of an absolute entry is run; with none, the refusal is `no_tmux`."""
+    kit, run_root, _record, _process = interactive_live
+    bin_dir, control = tmux_stand_in
+    planted, marker = kit.ws / "tmux", control / "planted-tmux-ran"
+    planted.write_text(f"#!/bin/sh\n: > {marker}\n")
+    planted.chmod(0o700)
+    try:
+        process = _spawn([kit.ws], _request(run_root, _names(run_root)["item0"]), tmux_stand_in, cwd=kit.ws,
+                         PATH=os.pathsep + path.format(bin=bin_dir))
+        status = process.finish()
+    finally:
+        planted.unlink()
+    ran = [call["argv0"] for call in _calls(control)]
+    assert (status, REFUSAL.findall(process.output), marker.exists(), ran) == (
+        (0, [], False, [str(bin_dir / "tmux")]) if code is None else (2, [code], False, []))
+
+
 def test_interactive_wrapper_s_client_is_read_write_and_holds_the_turn(interactive_live, tmp_path):
     from orchestrator.workflow.evaluated.interactive_turns import HELD_NOTE
     kit, run_root, record, _process = interactive_live
@@ -1555,8 +1576,10 @@ def test_interactive_wrapper_s_client_is_read_write_and_holds_the_turn(interacti
 def test_interactive_wrapper_hung_up_leaves_no_client_and_the_call_commits(interactive_live, tmp_path):
     kit, run_root, record, process = interactive_live
     wrapper = _attach_wrapper(kit, run_root, tmp_path)
-    _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
-    _hang_up(wrapper)                           # what `ttyd` does when the browser tab closes
+    try:
+        _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+    finally:
+        _hang_up(wrapper)                       # what `ttyd` does when the browser tab closes
     _until(lambda: _clients(record) == [], "the client's end")
     _until(lambda: _interactive_tab_state(kit, run_root) == ["running"], "the release")
     kit.release("item0")
@@ -1580,10 +1603,12 @@ def test_interactive_wrapper_discards_bytes_typed_before_it_starts(interactive_l
     import time
     kit, run_root, record, process = interactive_live
     wrapper = _attach_wrapper(kit, run_root, tmp_path)
-    wrapper.write(b"typed-ahead-line\r")
-    _until(lambda: _clients(record) == ["0"], "the wrapper's client")
-    time.sleep(1)
-    _hang_up(wrapper)
+    try:
+        wrapper.write(b"typed-ahead-line\r")
+        _until(lambda: _clients(record) == ["0"], "the wrapper's client")
+        time.sleep(1)
+    finally:
+        _hang_up(wrapper)
     _until(lambda: _clients(record) == [], "the client's end")
     kit.release("item0")
     process.communicate(timeout=120)
@@ -1595,13 +1620,16 @@ def test_interactive_wrappers_two_give_two_clients_and_the_hold_ends_with_the_la
     import time
     kit, run_root, record, _process = interactive_live
     first, second = _attach_wrapper(kit, run_root, tmp_path), _attach_wrapper(kit, run_root, tmp_path)
-    clients = _until(lambda: _clients(record) if len(_clients(record)) == 2 else None, "two clients")
-    _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
-    _hang_up(first)
-    _until(lambda: _clients(record) == ["0"], "one client")
-    time.sleep(1.5)                             # three polls of the runtime
-    after_one = _interactive_tab_state(kit, run_root)
-    _hang_up(second)
+    try:
+        clients = _until(lambda: _clients(record) if len(_clients(record)) == 2 else None, "two clients")
+        _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+        _hang_up(first)
+        _until(lambda: _clients(record) == ["0"], "one client")
+        time.sleep(1.5)                         # three polls of the runtime
+        after_one = _interactive_tab_state(kit, run_root)
+    finally:
+        _hang_up(first)                         # a second hang-up of one client is a no-op
+        _hang_up(second)
     _until(lambda: _interactive_tab_state(kit, run_root) == ["running"], "the release")
     assert (clients, after_one) == (["0", "0"], ["held"])
 
