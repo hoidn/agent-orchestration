@@ -1906,6 +1906,16 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   (before: `prompt_fill_identity_unsupported`). No Python source that builds today changes its
   generated text, source map or program digest
   ([frontend design](../docs/design/python_workflow_frontend.md#prompts-and-effects)).
+- **Python functions find the manifests beside the source.** `orchestrator.py.build`, `check` and
+  `run` use the `commands.json`, `providers.json` or `prompts.json` beside the source when its
+  keyword is absent, as `py build`, `py check` and `py run` do, and `build` and `check` take
+  explicit keyword parameters. This is a change of behaviour, not only source admitted: a call
+  that passed no keyword and has such a file beside its source now captures it, so a build that
+  failed for a missing binding succeeds, and a build that succeeded without the file gets another
+  build key, program digest and snapshot, and its frozen pin refuses (`python_frozen_changed`)
+  until a normal build. No pair of source and manifests changes its digest. A recorded run resumes
+  as before, because its recipe holds the paths its build used and `resume` reads no default. No
+  target and no row in the compatibility table ([CLI](cli.md#python-authoring-frontend)).
 
 ### Run-time corrections without a new target
 

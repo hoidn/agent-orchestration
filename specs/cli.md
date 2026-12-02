@@ -110,6 +110,12 @@ retained generated source. Ordinary `resume <run_id>` does not import Python;
 existing checked-program drift and memo-reuse contracts remain authoritative.
 The API selects a source file with `build(source_file, entry_workflow=...,
 workspace_root=..., ...)`, and exposes `check`, `run` and `PythonBuildResult`.
+`build`, `check` and `run` take the manifests as the keywords
+`provider_externs_file`, `prompt_externs_file`, `command_boundaries_file` and
+`imported_workflow_bundles_file`; when one of the first three is absent, the
+`providers.json`, `prompts.json` or `commands.json` beside the source is used,
+as the commands do. An explicit keyword wins, nothing is printed, and `run()`
+does not read `inputs.json`.
 Immutable snapshots live beneath `.orchestrate/python/`. Original Python
 locations in `source-map.json` supplement generated `.orc` diagnostics; runtime
 reports and request/effect identity retain ordinary evaluated attribution.
@@ -429,8 +435,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the source is used as the input file only when the command line gives
   neither `--input-file` nor `--input`, with the same `using` line; it is
   recorded in the resume recipe as the input file. A launch that passes any
-  input flag never reads it, and the Python SDK `orchestrator.py.run()`
-  applies no default. `compile` and `run` print each compile warning on stderr as a
+  input flag never reads it, and the Python function `orchestrator.py.run()`
+  never reads it. The Python functions `build`, `check` and `run` apply the
+  three manifest defaults, without the `using` line. `compile` and `run` print each compile warning on stderr as a
   rendered diagnostic (`run` not under `--quiet`, `--log-level error`, or
   any level above warnings); `compile` still exits `0` with its JSON on
   stdout, and `--diagnostics-json` output is unchanged.

@@ -584,3 +584,55 @@ def test_provider_option_refusals_show_the_python_call_line(tmp_path, options, c
     diagnostic = error.value.diagnostics[0]
     line = source.read_text().splitlines()[diagnostic.span.start.line - 1]
     assert (diagnostic.code, "agent(" in line) == (code, True)
+
+
+def provider_source(project):
+    return authored(project, '''
+    review = Prompt(text="Review {task}", fills={"task": Text}, returns=str)
+    agent = Provider("review")
+    @workflow
+    def run(task: str) -> str:
+        return agent(review(task=task))
+    ''')
+
+
+def test_api_finds_the_manifest_beside_the_source(tmp_path):
+    from orchestrator.py.build import check
+    source = provider_source(tmp_path / "project")
+    (source.parent / "providers.json").write_text(json.dumps({"providers.review": "codex"}))
+    result = check(source, workspace_root=tmp_path)
+    assert json.loads(result.provider_externs_path.read_text()) == {"providers.review": "codex"}
+
+
+def test_api_explicit_manifest_wins_over_the_one_beside_the_source(tmp_path):
+    from orchestrator.py.build import check
+    source = provider_source(tmp_path / "project")
+    (source.parent / "providers.json").write_text(json.dumps({"providers.review": "codex"}))
+    passed = tmp_path / "passed.json"
+    passed.write_text(json.dumps({"providers.review": "claude"}))
+    result = check(source, workspace_root=tmp_path, provider_externs_file=passed)
+    assert json.loads(result.provider_externs_path.read_text()) == {"providers.review": "claude"}
+
+
+def test_api_frozen_pin_from_before_the_manifest_refuses_until_a_normal_build(tmp_path):
+    from orchestrator.py.build import build, check
+    source = authored(tmp_path / "project", '''
+    @workflow
+    def run() -> int:
+        return 1
+    ''')
+    build(source, workspace_root=tmp_path)
+    (source.parent / "providers.json").write_text(json.dumps({"providers.review": "codex"}))
+    with pytest.raises(PythonFrontendError) as error:
+        check(source, workspace_root=tmp_path, frozen=True)
+    build(source, workspace_root=tmp_path)
+    check(source, workspace_root=tmp_path, frozen=True)   # the normal build pinned the manifest
+    assert error.value.code == "python_frozen_changed"
+
+
+def test_api_build_and_check_name_their_parameters():
+    import inspect
+    from orchestrator.py.build import build, check
+    assert list(inspect.signature(build).parameters) == list(inspect.signature(check).parameters) == [
+        "source_file", "entry_workflow", "source_roots", "workspace_root", "provider_externs_file",
+        "prompt_externs_file", "command_boundaries_file", "imported_workflow_bundles_file", "frozen"]

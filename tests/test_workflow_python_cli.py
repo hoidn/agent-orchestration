@@ -450,3 +450,26 @@ def test_public_python_run_rejects_workspace_override_before_build_effects(
         run(source, entry_workflow="run", workspace_root=tmp_path / "elsewhere")
 
     assert not (tmp_path / ".orchestrate").exists()
+
+
+def test_api_run_finds_the_command_manifest_beside_the_source(tmp_path: Path, monkeypatch) -> None:
+    from orchestrator.py import run
+
+    source, _boundaries = _command_workflow(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    result = run(source, entry_workflow="run", inputs={"limit": 3, "enabled": True}, quiet=True)
+
+    assert result.exit_code == 0
+
+
+def test_api_run_does_not_read_inputs_json_beside_the_source(tmp_path: Path, monkeypatch) -> None:
+    from orchestrator.py import run
+
+    source = _plain_workflow(tmp_path)
+    (tmp_path / "inputs.json").write_text(json.dumps({"limit": 4}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = run(source, entry_workflow="run", quiet=True)
+
+    assert result.exit_code != 0

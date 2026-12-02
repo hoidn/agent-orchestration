@@ -515,8 +515,9 @@ provider-externs, prompt-externs and command-boundaries file options remain the
 binding authority, with corresponding underscore-spelled Python keywords.
 When a flag is absent the commands use a `providers.json`, `prompts.json` or
 `commands.json` beside the source (`orchestrator/cli/defaults.py`). The Python
-functions `build`, `check` and `run` do not: they need the keyword. Proposed,
-not built: they apply the same default
+functions `build`, `check` and `run` apply the same default by calling the
+commands' own `apply_manifest_defaults`; an explicit keyword wins, nothing is
+printed, and `run()` does not read `inputs.json`
 ([the API beyond `run`](#the-api-beyond-run)).
 Source-backed local modules are required. A fresh isolated worker imports and
 traces the source; the
@@ -1310,12 +1311,15 @@ One use would justify `resume`: a Python program that drives a workflow with
 has it. If it appears, the pattern is `run()`'s: read the command's parser,
 set the fields and call the command's function.
 
-One correction, which is not an addition: `build`, `check` and `run` apply
-`MANIFEST_DEFAULTS` from `orchestrator/cli/defaults.py`, so that the functions
-and the commands find the same files. It changes behaviour for a caller who
-has such a file beside the source and passes no keyword: the file becomes a
-captured build input, and the build key can move. It needs an entry in the
-versioning change list.
+One correction, which is not an addition, and is built: `build`, `check` and
+`run` apply `MANIFEST_DEFAULTS` from `orchestrator/cli/defaults.py`, so that
+the functions and the commands find the same files. It changes behaviour for a
+caller who has such a file beside the source and passes no keyword: the file
+becomes a captured build input, and the build key, the program digest and the
+snapshot can move, so a frozen pin made before the file was there refuses
+(`python_frozen_changed`) until a normal build. No pair of source and
+manifests changes its digest; what changes is which manifests a call
+supplies. The versioning change list records it.
 
 **What this makes harder.** A Python-only user must learn the command line for
 everything after launch, and a notebook cannot resume a run without a
@@ -1345,12 +1349,11 @@ Only what the repository shows.
   which is as true of the distribution's name as of the subpackage's. Neither
   blocks an outside user. A rename changes the import line of every existing
   source; an alias is a second name to keep. Recommendation: no change.
-- **Editor support.** There is no `py.typed`, the public functions carry no
-  annotations, and `build` and `check` take `**kwargs`. An editor completes
-  names and shows no parameter types, and for `build` and `check` no
-  parameters. This does not block; it matters for the audience above.
-  Proposed, with the reference pair: explicit keyword parameters on `build`
-  and `check`, as `run` has.
+- **Editor support.** There is no `py.typed`, and the public functions carry
+  few annotations. An editor completes names and parameters and shows no
+  parameter types. This does not block; it matters for the audience above.
+  Built: `build` and `check` take explicit keyword parameters, as `run` does,
+  where they took `**kwargs`.
 
 **What this makes harder.** Leaving the name alone keeps the "is that a file?"
 question in every first reading of the guide.

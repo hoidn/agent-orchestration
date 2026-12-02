@@ -70,6 +70,10 @@ PYTHON
 ```
 
 The runtime workspace is the current working directory, as with ordinary `run`.
+`build`, `check` and `run` use a `commands.json`, `providers.json` or
+`prompts.json` beside the source when the keyword is absent, as the commands
+do; an explicit keyword wins. `run()` does not read an `inputs.json` beside the
+source: pass `inputs=` or `input_file=`.
 
 ## What Happens
 
@@ -123,7 +127,7 @@ an exported entry with `--entry-workflow`, and supply the relevant provider,
 prompt, command or imported-bundle manifests. When a manifest flag is absent,
 a file named `commands.json`, `providers.json` or `prompts.json` beside the
 source is used (an explicit flag wins; the CLI prints `using <file> beside
-<source>`). The [design](design/python_workflow_frontend.md#public-authoring-surface)
+<source>`), by the commands and by the Python functions alike. The [design](design/python_workflow_frontend.md#public-authoring-surface)
 documents the declaration API and concrete `.orc` imports.
 
 ## Ask For A Durable Decision
