@@ -1892,6 +1892,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
     name in a `match` arm, `pure_expr_operand_type_mismatch` to `name_unknown`; one hook call of a
     `let-proc` local without declared types, `proc_ref_binding_parameter_unsupported` to
     `name_unknown`; and one program of three modules, to `procedure_call_unknown`.
+- **Python authoring: delivery and session options on a provider call.** `Provider` and its call
+  take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
+  the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
+  `python_import_or_trace_error`). A `delivery` that is not one plain token is refused while
+  tracing (`python_provider_delivery_invalid`). No Python source that builds today changes its
+  generated text, source map or program digest. The compiler's refusals are unchanged and are
+  shown at the Python call line ([frontend design](../docs/design/python_workflow_frontend.md#provider-call-options)).
 
 ### Run-time corrections without a new target
 

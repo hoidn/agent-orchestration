@@ -20,7 +20,6 @@ ADVICE = ("Add one line for each head or keyword in the difference: in a *_WRITT
           "construct that writes it (and use that construct in FIXTURE); in a *_NOT_EXPOSED table, "
           "why Python does not write it")
 
-_PLAN = "docs/plans/2026-12-02-python-frontend-provider-options-plan.md"
 _ORC_ONLY = "write it in an .orc module and call it through import_orc"
 
 FORMS_WRITTEN = {
@@ -140,6 +139,13 @@ KEYWORDS_WRITTEN = {
     ("provider-result", ":model"): "`model=` on a `Provider` or its call",
     ("provider-result", ":effort"): "`effort=` on a `Provider` or its call",
     ("provider-result", ":timeout-sec"): "`timeout_sec=` on a `Provider` or its call",
+    ("provider-result", ":delivery"): "`delivery=` on a `Provider` or its call",
+    ("provider-result", ":composed"): "`delivery=\"composed\"`",
+    ("provider-result", ":phased"): "`delivery=\"phased\"`",
+    ("provider-result", ":two-turn"): "`delivery=\"two-turn\"`",
+    ("provider-result", ":materialization-attempts"): "`materialization_attempts=` on a `Provider` or its call",
+    ("provider-result", ":fork-session"): "`fork_session=` on a `Provider` or its call",
+    ("provider-result", ":continue-session"): "`continue_session=` on a `Provider` or its call",
     ("request-input", ":returns"): "`returns=` on `ask`",
     ("request-input", ":timeout-sec"): "`timeout_sec=` on `ask`",
     ("request-input", ":show"): "`show=` on `ask`",
@@ -178,14 +184,6 @@ KEYWORDS_NOT_EXPOSED = {
     ("import", ":only"): "Python reaches imported names through the module object `import_orc` returns",
     ("list", ":of"): "The element type comes from the list's place; an empty list in a place without a "
                      "stated type is the compiler's refusal",
-    ("provider-result", ":delivery"): "Not written yet; " + _PLAN + " (Task 3) adds `delivery=`",
-    ("provider-result", ":composed"): "Not written yet; " + _PLAN + " (Task 3) adds `delivery=\"composed\"`",
-    ("provider-result", ":phased"): "Not written yet; " + _PLAN + " (Task 3) adds `delivery=\"phased\"`",
-    ("provider-result", ":two-turn"): "Not written yet; " + _PLAN + " (Task 3) adds `delivery=\"two-turn\"`",
-    ("provider-result", ":materialization-attempts"): "Not written yet; " + _PLAN + " (Task 3) adds "
-                                                      "`materialization_attempts=`",
-    ("provider-result", ":fork-session"): "Not written yet; " + _PLAN + " (Task 3) adds `fork_session=`",
-    ("provider-result", ":continue-session"): "Not written yet; " + _PLAN + " (Task 3) adds `continue_session=`",
     ("provider-result", ":prompt-dependencies"): "Applies only to a prompt extern; a declared prompt takes file "
                                                  "contents through `Doc` fills, and no Python source uses an "
                                                  "extern with dependencies",
@@ -251,6 +249,12 @@ def helper(task: str) -> Result:
 @workflow
 def run(task: str, notes: list[str], report: Report, target: Output, limit: int = 3) -> Outcome:
     first = agent(inspect(task=task, rules=notes, report=report, where=report, out=target))
+    agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
+          delivery="two-turn", fork_session=task)
+    agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
+          delivery="phased", timeout_sec=60, materialization_attempts=2)
+    agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
+          delivery="composed", continue_session=task)
     second = helper(task)
     counted = checked(task)
     asked = ask("Review?", returns=str, timeout_sec=60, show=(report, Report("extra.md")))

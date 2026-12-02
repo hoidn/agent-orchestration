@@ -192,16 +192,23 @@ def review(task: str) -> Draft:
     return author(review_prompt(task))
 ```
 
-`Provider(name, model=None, effort=None, timeout_sec=None)` references an existing
+`Provider(name, model=None, effort=None, timeout_sec=None, *, delivery=None,
+fork_session=None, continue_session=None, materialization_attempts=None)`
+references an existing
 provider extern: `Provider("codex")` emits `providers.codex`, whose value must
 come from the supplied provider-externs manifest. There are no default extern
 bindings. It does not register an executable or expose credentials.
-Calling it records `provider-result`. A call may override these existing policy
-fields with admitted values. The prompt owns fills and return type; there is no
-second `returns` or `inputs` on the fragment-backed call. Proposed, not built:
-the declaration and the call also take `delivery`, `fork_session`,
-`continue_session` and `materialization_attempts`
-([provider call options](#provider-call-options)).
+Calling it records `provider-result`. The call takes the same seven options as
+keywords; a value given at the call replaces the declaration's, and `None` at
+the call clears it. Each option is written as the `provider-result` keyword of
+its name (`fork_session` as `:fork-session`); `delivery` is written as a
+keyword value (`delivery="two-turn"` as `:delivery :two-turn`) and every other
+option as an expression. The frontend refuses a `delivery` that is not one
+plain token (`python_provider_delivery_invalid`) and an unknown keyword
+(Python's `TypeError`); the compiler checks the values and their combinations
+([provider call options](#provider-call-options)). The prompt owns fills and
+return type; there is no second `returns` or `inputs` on the fragment-backed
+call.
 
 A fill value is written in place, and the compiler admits only a literal, a
 parameter or bound result, or a field of one as a fill
@@ -813,9 +820,13 @@ useful it would be to someone.
 
 ### Provider Call Options
 
-`Provider(name, *, model, effort, timeout_sec, delivery, fork_session,
-continue_session, materialization_attempts)`, and the same keywords at the
-call, where they override the declaration. A role is then declared once:
+**Built.** `Provider(name, model=None, effort=None, timeout_sec=None, *,
+delivery=None, fork_session=None, continue_session=None,
+materialization_attempts=None)`, and the same keywords at the call, where they
+override the declaration and `None` clears it. `model`, `effort` and
+`timeout_sec` stay positional as well, since making them keyword-only would
+break a positional caller; the four new options are keyword-only. A role is
+then declared once:
 
 ```python
 carbon = Provider("carbon", model="gemini-4-carbon", effort="high",
@@ -840,19 +851,32 @@ Not exposed, with the reason:
   build.
 
 The frontend refuses an unknown keyword (Python's own `TypeError`, reported at
-the call line) and a `delivery` value that is not a plain token, which would
-otherwise be written into the source as it stands. Everything else is refused
-by the compiler or the runtime and shown at the Python call line through the
-source map: phased delivery without a timeout, `fork_session` with
-`continue_session`, `continue_session` in a parallel map, and, at run time
+the call line as `python_import_or_trace_error`) and a `delivery` value that is
+not a plain token (`python_provider_delivery_invalid`), which would otherwise
+be written into the source as it stands. Everything else is refused by the
+compiler or the runtime: a `delivery` outside the three modes and
+`materialization_attempts` without phased delivery, out of 1 to 3 or not a
+literal (`provider_phased_delivery_policy_invalid`), phased delivery without a
+timeout (`provider_phased_timeout_required`), `fork_session` with
+`continue_session` (`provider_result_session_operands_exclusive`),
+`continue_session` with two-turn delivery
+(`provider_result_session_two_turn_unsupported`), a computed session operand
+(`provider_result_policy_operand_not_inline_lowerable`), and, at run time
 before the call starts, two-turn delivery on a template that cannot resume a
-session.
+session, and a two-turn fork of a Claude or Codex session
+(`provider_session_fork_unsupported`). The four new options are written with no
+source-map entry of their own, so a compiler refusal at one of their values is
+shown at the Python call line. A refusal at the value of `model`, `effort` or
+`timeout_sec` is shown at the workflow's `def` line, because each value keeps
+an entry of its own whose Python location is the definition; removing those
+entries would change the retained source map, and so the snapshot and frozen
+pin, of every source that builds today with such an option.
 
 **Footprint.** Keyword parameters on `Provider.__init__` and
-`Provider.__call__` in `declarations.py`, and one branch in `emit_provider`
-that writes `delivery` as a keyword. `emit_provider` already writes every
-other option as an expression. No existing source changes: no existing call
-passes the new keywords.
+`Provider.__call__` and the check `_delivery_token` in `declarations.py`, and
+the writer method `emit_provider_option` in `emit.py`, which `emit_provider`
+calls for each option. No existing source changes: no existing call passes the
+new keywords.
 
 **What this makes harder.** The parameter list is a second place that names
 the language's provider options; the coverage test below is what holds the two

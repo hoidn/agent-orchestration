@@ -558,3 +558,53 @@ def test_cross_module_call_preserves_definition_owner(tmp_path):
     _module, generated, built = compile_source(tmp_path, 'from foreign_definition import helper\n@workflow\ndef run() -> int:\n    return helper()\n')
     assert evaluate_closed_program(built.program, {}).value == 1
     assert (generated.source_root / "py/foreign_definition.orc").exists()
+
+
+def provider_effect(root, declaration, call):
+    """The one provider effect of `run(task, session)`, whose body returns `call`."""
+    _, _, built = compile_source(root, f'''
+    p = Prompt(text="Review {{task}}", fills={{"task": Text}}, returns=str)
+    agent = {declaration}
+    @workflow
+    def run(task: str, session: str) -> str:
+        return {call}
+    ''', providers={"providers.review": "codex"})
+    (effect,) = [node for node in nodes(built.program.tree) if node.get("k") == "perform"]
+    return effect
+
+
+def test_provider_option_values_reach_the_closed_program(tmp_path):
+    effect = provider_effect(tmp_path, 'Provider("review", delivery="two-turn")',
+                             "agent(p(task=task), fork_session=session)")
+    assert (effect["class"], effect["policy"]["delivery"]["v"], effect["policy"]["fork_session"]["n"]) == (
+        "provider", "two-turn", "session")
+
+
+def test_provider_option_phased_and_continue_session(tmp_path):
+    phased = provider_effect(tmp_path / "phased",
+        'Provider("review", delivery="phased", timeout_sec=60, materialization_attempts=3)', "agent(p(task=task))")
+    continued = provider_effect(tmp_path / "continued", 'Provider("review")',
+                                "agent(p(task=task), continue_session=session)")
+    assert (phased["class"], phased["policy"]["materialization_attempts"]["v"]) == ("provider_phased", 3)
+    assert (continued["repeat"], continued["policy"]["continue_session"]["n"]) == ("never", "session")
+
+
+def test_provider_option_none_at_the_call_clears_the_declaration(tmp_path):
+    effect = provider_effect(tmp_path, 'Provider("review", delivery="two-turn")',
+                             "agent(p(task=task), delivery=None)")
+    assert "delivery" not in effect["policy"]
+
+
+_DELIVERY_VALUES = ['"two turn"', '"two-turn :model x"', '""', "3"]
+
+
+# A traced value (`task`) exists only at the call.
+@pytest.mark.parametrize(("where", "value"), [*(("declaration", value) for value in _DELIVERY_VALUES),
+                                              *(("call", value) for value in (*_DELIVERY_VALUES, "task"))])
+def test_provider_option_delivery_must_be_a_plain_token(tmp_path, where, value):
+    from orchestrator.py.diagnostics import PythonFrontendError
+    declaration = f'Provider("review", delivery={value})' if where == "declaration" else 'Provider("review")'
+    call = f"agent(p(task=task), delivery={value})" if where == "call" else "agent(p(task=task))"
+    with pytest.raises(PythonFrontendError) as error:
+        provider_effect(tmp_path, declaration, call)
+    assert error.value.code == "python_provider_delivery_invalid"

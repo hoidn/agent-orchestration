@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 import inspect
 from pathlib import Path
+import re
 import sys
 from typing import get_type_hints
 
@@ -193,19 +194,44 @@ def prompt(*, returns):
 
 
 class Provider:
-    def __init__(self, name, model=None, effort=None, timeout_sec=None):
+    """A provider role; each option is written as the `provider-result` keyword of its name.
+
+    A value given at the call replaces the declaration's, and `None` at the call clears it.
+    The compiler checks the values and their combinations; the frontend checks only that
+    `delivery` is one plain token, since it is written into the source as a keyword.
+    """
+
+    def __init__(self, name, model=None, effort=None, timeout_sec=None, *, delivery=None,
+                 fork_session=None, continue_session=None, materialization_attempts=None):
         self.name = name if name.startswith("providers.") else f"providers.{name}"
-        self.options = dict(model=model, effort=effort, timeout_sec=timeout_sec)
+        self.options = dict(model=model, effort=effort, timeout_sec=timeout_sec,
+                            delivery=_delivery_token(delivery), fork_session=fork_session,
+                            continue_session=continue_session,
+                            materialization_attempts=materialization_attempts)
         self.site = author_site()
 
-    def __call__(self, fragment, *, model=MISSING, effort=MISSING, timeout_sec=MISSING, name=None):
+    def __call__(self, fragment, *, model=MISSING, effort=MISSING, timeout_sec=MISSING, delivery=MISSING,
+                 fork_session=MISSING, continue_session=MISSING, materialization_attempts=MISSING, name=None):
         trace = active_trace()
         if not isinstance(fragment, PromptApplication):
             raise PythonFrontendError("python_provider_prompt", "Provider calls require a Prompt application")
+        if delivery is not MISSING:
+            delivery = _delivery_token(delivery)
+        given = dict(model=model, effort=effort, timeout_sec=timeout_sec, delivery=delivery,
+                     fork_session=fork_session, continue_session=continue_session,
+                     materialization_attempts=materialization_attempts)
         options = dict(self.options)
-        options.update({name: value for name, value in dict(model=model, effort=effort, timeout_sec=timeout_sec).items() if value is not MISSING})
+        options.update({name: value for name, value in given.items() if value is not MISSING})
         return trace.bind(trace.expression("provider", (self, fragment, options), fragment.prompt.returns),
                           callee=_prompt_name(fragment.prompt, trace.generator), name=name)
+
+
+def _delivery_token(value):
+    """`value` if it is None or one plain token (`two-turn`); the compiler owns the list of modes."""
+    if value is None or (isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9-]*", value)):
+        return value
+    raise PythonFrontendError("python_provider_delivery_invalid",
+                              f"delivery must be a plain token such as \"two-turn\", not {value!r}")
 
 
 def _prompt_name(prompt, generator):

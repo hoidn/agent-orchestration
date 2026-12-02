@@ -555,3 +555,32 @@ def test_local_loader_leaves_installed_roots_to_normal_imports(tmp_path, monkeyp
     finally:
         sys.modules.pop(name, None)
         sys.modules.pop(local_name, None)
+
+
+@pytest.mark.parametrize(("options", "code"), [
+    ('delivery="three-turn"', "provider_phased_delivery_policy_invalid"),
+    ('delivery="phased"', "provider_phased_timeout_required"),
+    ("materialization_attempts=2", "provider_phased_delivery_policy_invalid"),
+    ("fork_session=session, continue_session=session", "provider_result_session_operands_exclusive"),
+    ('delivery="two-turn", continue_session=session', "provider_result_session_two_turn_unsupported"),
+    ('fork_session=concat("a", session)', "provider_result_policy_operand_not_inline_lowerable"),
+])
+def test_provider_option_refusals_show_the_python_call_line(tmp_path, options, code):
+    from orchestrator.py.build import build
+    source = authored(tmp_path, f'''
+    review = Prompt(text="Review {{task}}", fills={{"task": Text}}, returns=str)
+    agent = Provider("review")
+    @workflow
+    def run(task: str, session: str) -> str:
+        first = task
+        return agent(
+            review(task=first),
+            {options},
+        )
+    ''')
+    (tmp_path / "providers.json").write_text(json.dumps({"providers.review": "codex"}))
+    with pytest.raises(LispFrontendCompileError) as error:
+        build(source, workspace_root=tmp_path, provider_externs_file=tmp_path / "providers.json")
+    diagnostic = error.value.diagnostics[0]
+    line = source.read_text().splitlines()[diagnostic.span.start.line - 1]
+    assert (diagnostic.code, "agent(" in line) == (code, True)
