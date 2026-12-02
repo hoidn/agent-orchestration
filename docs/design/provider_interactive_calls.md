@@ -34,6 +34,10 @@ owns the built behavior.
   is covered by the stand-in TUI in real tmux ([Not Established](#not-established)).
 - The installed Claude Code has since updated itself to 2.1.334, on which no live check has run.
   The re-check of plan T3.0 is the first.
+- For Codex nothing is built. One live TUI turn (L1-Codex stage 1, 2026-12-02, `codex-cli`
+  0.172.0) showed the claim, the launch and the rollout's lines that the Codex design rests on,
+  and showed that the agent's shell commands run outside the client's session, so a hang-up
+  does not end them (N7).
 
 **What it owns and what it consumes.** It owns the contracts N1 to N12 below. It consumes the
 following without changing what they promise:
@@ -235,7 +239,9 @@ table below say what T1 built.
     no line, 640 hold only `thread_settings_applied`, 7 hold a late `item_completed` before the
     settings line (4 of a `CommandExecution`, 3 of `SubAgentActivity`), and 8 hold the goal
     sequence above. A `thread_settings_applied` that a start follows precedes it by at most 0.1
-    second (655 of 655), so it belongs to the next submission. Three files end after their last
+    second (655 of 655), so it belongs to the next submission. The line is not only written
+    there: 647 lie inside turns, among them one in the first turn of a session, after its
+    `turn_context` (*Live*, stage 1). Three files end after their last
     end with a `CommandExecution` item (2) or settings lines (1). Between an end and the next
     `task_started` there is no reasoning item, no tool call or tool output, no `token_count` and
     no `token_usage_record`; the only `response_item` there is the goal sequence's message.
@@ -293,8 +299,42 @@ table below say what T1 built.
     price table. The catalog gives it sub-agents (`multi_agent_version` `v2`) and the
     `unified_exec` shell.
   - These processes were not started with `--no-daemon`, and none of them was in a turn when it
-    was read. Which process holds the rollout under that flag, and during a turn, is L1-Codex's
-    first item.
+    was read. The stage 1 run below shows the same holder under that flag and during a turn.
+- *Live*, L1-Codex stage 1 (2026-12-02, `codex-cli` 0.172.0 on the ChatGPT login): one TUI turn
+  started by hand with the row of N3 and its prompt last, `gpt-6-luna` at effort `low`, in a
+  private tmux server, a clean environment and a new directory outside git; a watcher sampled
+  five times a second. The prompt asked for one shell command of 5 seconds and a one-word reply.
+  Its terms and result are in the plan's
+  [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
+  - *The processes.* The pane's shell leads the session and its process group, and `node` and
+    `codex` are in that group. The environment had no `SHELL`, so tmux ran the pane's command
+    through the login shell of the password file, `bash`. For about a second at start `codex`
+    ran `git` children in the same group.
+  - *The holder.* The `codex` process held `thread-writer-locks/<id>.lock` from 3.5 seconds, as
+    an open file with a write lock, and the root rollout from its first line at 4.1 seconds
+    until the client ended. No process outside the session held either. The same process holds
+    `thread_history_1.sqlite`.
+  - *The launch.* The prompt given as the last argument was submitted with no key pressed, and
+    no screen stood before it. The rollout's first line came 4.1 seconds after the start and
+    the task's `UserMessage` item at 5.4 seconds.
+  - *The lines.* The turn wrote 24 lines, each in the envelope of
+    [Codex Rollout Lines](#codex-rollout-lines), with `turn_id` where the table says, the
+    rollout's id in the `thread_id` of every `item_completed`, and the requested model and
+    effort in `turn_context`. The first turn holds a `thread_settings_applied` after its
+    `turn_context`. Nothing was written after `task_complete`, also not at the hang-up.
+  - *When a line reaches the file.* Every line was in the file at the first sample after its
+    `timestamp`, so within about a quarter of a second.
+  - *The helper.* `codex-code-mode` appeared with the first tool call, at 8.2 seconds, as a
+    child of `codex` in a process group of its own inside the pane's session.
+  - *The agent's command.* The shell command the agent ran was a child of `codex` in a session
+    and a process group of its own, with no terminal. It was outside the client's session.
+  - *The hang-up.* `kill-pane` came 10 seconds after the turn's end. At the next sample, 0.2
+    second later, no process of the session was left, `codex-code-mode` included, and none held
+    the rollout or the lock. The command had finished 11 seconds earlier, so what a hang-up
+    does to a command that is still running was not seen.
+  - *What it left in the store.* The rollout, the lock file with no holder, a few more lines in
+    `history.jsonl` and `session_index.jsonl`, and `-shm` and `-wal` files beside four of the
+    CLI's databases. `config.toml` was byte-identical.
 - *Store*, trust and dialogs, read as booleans:
   - Claude has accepted the trust dialog for `/home/ollie/Documents/PtychoPINN`, and Codex marks
     it `trusted`.
@@ -459,8 +499,9 @@ turn.
   started one would give it the attempt's environment, and P2 would refuse `resume` for as long
   as it lived. The flag rules both out by the help's wording (*Help*). The four TUIs measured
   here were started without it and still wrote their own rollouts (*Measured*), and L0 saw the
-  whole client in the pane's process group at start (*Live*). That the session stays with the
-  pane's `codex` process through a turn, with the flag, is L1-Codex's first item (N6).
+  whole client in the pane's process group at start (*Live*). Started with the flag, the pane's
+  `codex` process held the rollout and its writer lock through a turn, and no process outside
+  the session held either (*Live*, stage 1).
 - **Codex's update check is switched off for the launch** by
   `--config check_for_update_on_startup=false`. The key is in the installed binary (*Measured*),
   the proxy launched with it (*Proxy*), and L0 saw no update screen with it (*Live*). A screen
@@ -610,16 +651,21 @@ The task turn has ended when all four hold:
 - *When a line reaches the file.* The window counts from what the runtime reads in the file, so
   a writer that kept lines back would hide a turn that had already started. The local files
   show no such delay for their last lines: each is in the file within 2 milliseconds of its
-  `timestamp` (*Store*). L1-Codex measures it for every line of a live turn
+  `timestamp` (*Store*). In the stage 1 turn every line was in the file at the first sample
+  after its `timestamp`, a quarter of a second at most (*Live*). Stage 2 measures it again
   ([Not Established](#not-established)).
 - *Background commands are not waited for.* The rollout's only item events are
   `item_completed`; for 6 commands that line came after their turn's end. A command's finishing
   starts no turn: no turn has such a trigger (*Store*). So the rollout does not show that a
   command is outstanding, and the call goes on to the contract turn once the turn has ended.
   Whether a real turn that leaves a command running writes anything more is L1-Codex's fourth
-  item. This differs from Claude, whose
-  registry holds the call while a background command runs. The hang-up ends such a command with
-  the client if it is in the client's process group (N7).
+  item. This differs from Claude, whose registry holds the call while a background command
+  runs.
+  - *The hang-up does not end such a command either.* Codex 0.172.0 runs the agent's shell
+    command as a child of `codex` in a session and a process group of its own (*Live*, stage
+    1), outside everything the hang-up and its cleanup signal (N7). So a command the agent left
+    running is neither waited for nor ended: it may go on after the call, and after the run.
+    Whether it does, or ends with its parent, is stage 2's sixth item.
 - *A person typing.* A line submitted during a turn joins it as a further `UserMessage` item
   (*Store*). A line submitted after an end writes `thread_settings_applied` and, within 0.1
   second, a `task_started`, which the call then waits for (*Store*). While that person is
@@ -637,9 +683,9 @@ The task turn has ended when all four hold:
   `resume` then pays for the task again.
 - *Code.* `native_store._codex_events` extracts the events and is reused. `_codex_walk` is not:
   it refuses a `task_started` while a turn is open and does not know `turn_aborted`.
-- *For L1-Codex* ([Not Established](#not-established)): that a `--no-daemon` TUI of the installed
-  version writes these lines in this order; what follows the end of a turn that left a command
-  running; and how long the window had to wait.
+- *Shown live* (stage 1): a `--no-daemon` TUI of the installed version writes these lines in
+  this order. *For stage 2* ([Not Established](#not-established)): what follows the end of a
+  turn that left a command running, and how long the window had to wait.
 
 **The quiet window and the hold.**
 
@@ -751,13 +797,16 @@ here. The new rules sit beside it in `native_store.py` and reuse its JSON line p
     and its process group id (`lifecycle._pane`), which `client.json` records as `pgid`. The
     scan takes every process of that session, not only of that process group, so the writer is
     found whether it is the `codex` the pane started or a child that `codex` started in a
-    process group of its own. The measured TUIs write from the `codex` process itself, but they
-    were not started with `--no-daemon` (*Measured*); which process writes under the flag is
-    L1-Codex's first item. A writer outside the session is not found, the task then counts as
-    not taken, and the check before a headless run fails the attempt (N5).
+    process group of its own. Under `--no-daemon` the writer is the `codex` process that the
+    pane's shell starts through `node`, in the pane's session and process group (*Live*, stage
+    1), as in the TUIs measured without the flag (*Measured*). A writer outside the session is
+    not found, the task then counts as not taken, and the check before a headless run fails the
+    attempt (N5).
   - *The claim pins.* After the claim only the processes that held the claimed file at that
-    moment are read. A `codex` that the agent later runs as a tool is in the same session, and
-    is left out this way. Before the claim no turn has run, so no such tool exists yet.
+    moment are read, so a `codex` that the agent later runs as a tool is left out. Codex
+    0.172.0 runs the agent's commands in sessions of their own (*Live*, stage 1), which the scan
+    would not reach in any case; the pin keeps the rule for a version that ran them inside the
+    client's session. Before the claim no turn has run, so no such tool exists yet.
   - *Why the process.* A running TUI holds its session's rollout open for appending, with the
     thread's writer lock, also while idle (*Measured*). Which file a process has open is kernel
     state that the agent's text cannot change, and each attempt's client has a session of its
@@ -771,8 +820,9 @@ here. The new rules sit beside it in `native_store.py` and reuse its JSON line p
     id in the file name and equals its `session_id` (a root thread). Anything else fails the
     attempt `interactive_store_unreadable`. `_codex_session` reads the header's id; the
     comparison with the file name is this rule's.
-  - *Before the claim.* No rollout exists until the prompt is submitted (*Live*, L0), and the
-    first complete line may be a moment behind the file. Until one root rollout is held and
+  - *Before the claim.* No rollout exists until the prompt is submitted (*Live*, L0); in stage
+    1 its first line came 4.1 seconds after the start (*Live*). The first complete line may be
+    a moment behind the file. Until one root rollout is held and
     readable, the task counts as not yet taken (N5's start grace).
   - *The id* is the claimed rollout's. The contract launch resumes it
     (`codex exec resume <id> - --json`), and the continue command of the ended row is
@@ -794,9 +844,7 @@ here. The new rules sit beside it in `native_store.py` and reuse its JSON line p
   - *The model.* A model or effort changed inside the client shows in the next turn's
     `turn_context`. The commit is accepted as for Claude (N10), and the contract launch passes
     the call's own model again.
-  - *For L1-Codex:* which process of the client's session, started with `--no-daemon`, holds
-    the root rollout, from the first prompt until the client ends; and what the pinned
-    processes hold after `/new` and a prompt.
+  - *For stage 2 of L1-Codex:* what the pinned processes hold after `/new` and a prompt.
 - **What reads the id.** The contract launch resumes it, and the executor's existing check fails a
   resume whose stream names another session. The Chat tab's continue command and the browser
   terminal read the id from the head of `stdout.txt`, where the first resume launch writes it, so
@@ -828,27 +876,46 @@ config files intact (*Live*).
 
 **Codex.** The Codex client is ended the same way, by the same code, and nothing in the adapter
 is specific to a CLI (`InteractiveTerminalTurnQueueAdapter.hang_up`, `abort`). In L0 `kill-pane`
-ended an idle Codex TUI within 1 second, four times of four (*Live*).
+ended an idle Codex TUI within 1 second, four times of four. In stage 1 a client that had run a
+turn was gone, with every process of its session, at the first sample 0.2 second after it
+(*Live*).
 
-- *What the proof covers.* The `codex` process that the pane starts is in the pane's process
-  group (*Live*, L0; *Measured* for TUIs without the flag). If it is the writer, an empty group
-  means the rollout's writer is gone and its writer lock released, and only then does the
-  contract launch resume the session, as N2 requires. If L1-Codex's first item finds the
-  writer in a process group of its own, the proof does not cover it, and the step below is
-  built without waiting for a survivor to be seen.
-- *What it does not cover.* Each TUI has a `codex-code-mode-host` child in a process group of
-  its own, inside the client's session (*Measured*). The cleanup signals the client's group
-  only, as a headless call's cleanup signals only its own (`executor.py`, the launch's
-  `start_new_session`), and a headless `codex exec` is in the same position today. Whether that
-  child, and a command the agent left running, end when the client ends is L1-Codex's to show:
-  its watcher lists the processes of the client's session that outlive the cleanup. A survivor
-  is any of them, the helper and a command of the agent's alike. If L1-Codex finds one, the
-  hang-up gains one step before T3 merges: it ends every process whose session is the client's.
-  The pane's leader leads its session (`lifecycle._pane`), so that session's id is the process
-  group id in `client.json`, and a process in it can only be the pane's descendant. A process
-  that left the session too stays P2's, as for a headless call.
-- *The copy.* `session.jsonl` is taken after the client has ended, so it holds whatever the TUI
-  writes as it exits.
+- *What the hang-up ends.* The pane's shell, `node` and `codex` are the pane's process group,
+  and `codex` is the rollout's writer (*Live*, stage 1). So the cleanup's proof of an empty
+  group means the writer is gone and its lock released, and only then does the contract launch
+  resume the session, as N2 requires. `codex-code-mode`, which leads a process group of its own
+  inside the client's session, ended with the client in that run, with no signal of the
+  runtime's.
+- *What it does not end: the agent's shell commands.* Codex runs each as a child of `codex` in a
+  session and a process group of its own, with no terminal (*Live*, stage 1). Neither
+  `kill-pane`, nor the cleanup's signals to the client's group, nor a signal to the client's
+  session reaches it. A headless call's cleanup also signals only its own launch's group
+  (`executor.py`, the launch's `start_new_session`), so a headless `codex exec` that runs its
+  commands the same way is in the same position; that was not observed here.
+- *The limit that remains.* A command the agent left running when its turn ended is not ended
+  by the runtime. If it does not end with its parent, it runs on after the call and after the
+  run, and goes on changing whatever it was changing. Stage 1 did not show which: its command
+  had finished before the hang-up. Stage 2's sixth item shows it with a command still running.
+  Until then the guide says that a Codex call may leave a background command behind (N10), and
+  P1 is not claimed for the agent's commands (N11).
+- *Ending the client's session stays a conditional step, with less to do* (plan T3.6). It was
+  meant for a process that stays in the client's session outside its process group. The one
+  such process seen, `codex-code-mode`, ended with the client, and the agent's commands are not
+  in the session, so the step would have ended nothing in stage 1 and is no answer to a
+  surviving command. It is built only if stage 2 finds a process alive in the client's session
+  after the cleanup. The pane's leader leads its session (`lifecycle._pane`), so that session's
+  id is the process group id in `client.json`.
+- *Ending a surviving command would be a different step,* and it is not designed here: the
+  runtime would have to note the sessions that the client's `codex` started, from its children
+  just before the hang-up, and end those. That also cuts short work the agent meant to finish,
+  which the runtime cannot wait for (N5). If stage 2 finds that such a command survives, the
+  choice goes to the coordinator: leave it, as a headless call does, or end it.
+- *What a hang-up leaves in the store.* The rollout, complete to its last line; the thread's
+  lock file, with no holder; and `-shm` and `-wal` files beside the CLI's databases (*Live*,
+  stage 1). That the contract launch resumes the session from a store left this way is stage
+  2's seventh item.
+- *The copy.* `session.jsonl` is taken after the client has ended. In stage 1 the TUI wrote
+  nothing to the rollout as it exited (*Live*).
 
 ### N8. Timeout and deadline
 
@@ -942,7 +1009,10 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
     turns, and `models` in the turn's record shows it.
   - A goal set in the client makes the session start turn after turn by itself, and the call
     waits for each (N5).
-  - The call does not wait for a command the agent left running in the background (N5).
+  - The call neither waits for a command the agent left running in the background nor ends
+    it, so such a command may go on after the call (N5, N7). A task that needs the command's
+    result, or that must leave nothing running, has to tell the agent to wait for it or to stop
+    it.
   - No registry announces a Codex session to other sessions, so `peer` is 0. Another process of
     the owner can still queue a message for a session whose id it knows (`codex queue`, *Help*).
   - A Codex call whose client did not take the task runs its task launch headless with its
@@ -1019,19 +1089,26 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 - **P1 to P3 for a Codex client.** The registrations, the signals, the timeout, the refusal and
   its message are the code above, which reads `client.json`, `server.json` and
   `interactive.json` and nothing of the CLI's. What is Codex's own:
-  - *P1.* The `codex` process that the pane starts is in the client's process group and ends
-    with it (*Live*, L0). Its
-    `codex-code-mode-host` child leads a group of its own in the client's session (*Measured*),
-    and the first signal, the timeout and the third signal reach the client's group only. N7
-    says what is listed after a hang-up and what T3 adds if L1-Codex finds a survivor. After a
-    third signal the run exits at once, so a survivor is then left to P2.
-  - *P2.* The client and its tmux server carry the attempt's result locator. Whether a command
-    the agent runs inherits it is decided by Codex's `shell_environment_policy` (*Help* names
-    the key), as for a headless Codex call; it is L1-Codex's tenth item.
-    `--no-daemon` keeps a shared server from being started with that environment (N3). A
-    process of the CLI itself found alive outside the client's session after the client has
-    ended is a terminal blocker of the plan: `resume` would refuse because of it after any
-    crash. A command of the agent's that left the session is P2's, as for a headless call.
+  - *P1.* The pane's shell, `node` and `codex` are the client's process group and end with it.
+    `codex-code-mode`, in a group of its own inside the client's session, ended with the client
+    in stage 1, with no signal of the runtime's (*Live*). The agent's shell commands run in
+    sessions of their own (*Live*, stage 1), and the first signal, the timeout, the hang-up and
+    the third signal do not reach them. So P1 holds for the client and is not claimed for a
+    command the agent started: one that is running when the call ends, is interrupted or times
+    out may go on (N7). A headless Codex call's cleanup has the same reach.
+  - *P2.* The client and its tmux server carry the attempt's result locator. Whether the
+    agent's commands carry it is decided by Codex's `shell_environment_policy` (*Help* names
+    the key) and is stage 2's tenth item.
+    - If they do, a command that survives a killed run is found: `resume` and `invalidate`
+      refuse `resume_attempt_process_alive` and list its pid, though the message's
+      `kill-server` line ends only the client. While such a command lives, a failed command
+      step of the run also counts as changed (`attempts.closure_after_failure`).
+    - If they do not, P2 does not see such a command at all, and N11, the security spec and
+      the guide say so.
+    - `--no-daemon` keeps a shared server from being started with that environment (N3); in
+      stage 1 no process outside the session held the rollout or its lock (*Live*). A process
+      of the CLI itself found alive outside the client's session after the client has ended is
+      a terminal blocker of the plan: `resume` would refuse because of it after any crash.
   - *P3* is unchanged.
   - *Environment.* The rule above is applied by one function for every interactive launch
     (`executor._interactive_env`), so a Codex client gets it as built. Codex's templates declare
@@ -1203,8 +1280,9 @@ Compared with headless two-turn, the owner should weigh, per workflow:
 - **Exposure.** The task text is in the process list (N4), and a typed message can carry anything.
   `session.jsonl` and the readable stream are labelled as unmasked provider output.
 - **For a Codex call, where it differs from the above.**
-  - The call does not wait for a command the agent left running in the background; it waits
-    for sub-agents and for a goal's turns (N5).
+  - The call does not wait for a command the agent left running in the background, and does
+    not end it: Codex runs the agent's commands outside the client's session, so one may go on
+    after the call (N5, N7). It waits for sub-agents and for a goal's turns.
   - It depends on the rollout's undocumented lines and on the client's process keeping its
     rollout open, read from `/proc`. A change of either holds the call or fails it at start; it
     does not end a turn early (N5, N6).
@@ -1263,7 +1341,8 @@ Compared with headless two-turn, the owner should weigh, per workflow:
   client that handed its session away leaves behind, and the check exists for that case (N5).
 - **For Codex, waiting until no child of the client is left** as the sign that background work
   is done. A helper process is always there (*Measured*), and which of the others is the agent's
-  work is a guess.
+  work is a guess. Stage 1 points to a narrower sign, a child of `codex` that leads a session of
+  its own, but from one command of one turn (*Live*); it is not made a rule on that.
 - **For Codex, naming each subcommand** in a refusal list instead of refusing a one-word task.
   The list would follow each release of each CLI (N4).
 
@@ -1294,8 +1373,11 @@ Compared with headless two-turn, the owner should weigh, per workflow:
     same, so a CLI version that closes a finished sub-agent's rollout stops every call that
     used one. A later usage figure taken from `session.jsonl` (T4) would miss the sub-agents'
     tokens, since only the root rollout is copied.
-  - *Not waiting for a background command* makes a Codex call end where the same task in Claude
-    would wait. A workflow that needs the command's result must tell the agent to wait for it.
+  - *Not waiting for a background command, and not ending it,* makes a Codex call end where the
+    same task in Claude would wait, and can leave the command running where Claude's would have
+    ended with its client. A workflow that needs the command's result, or nothing left running,
+    must tell the agent so. Ending such commands later means tracking the sessions `codex`
+    starts, which no part of the runtime does today.
   - *The check before a headless run* reads a directory, a time and who holds a file. A
     person's session, or another run's, that starts in the same directory in the same seconds
     and has ended cannot be told from the attempt's own, and the call fails where it could
@@ -1319,8 +1401,9 @@ Compared with headless two-turn, the owner should weigh, per workflow:
 Each item names the live check of the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks)
 that settles it. L0, the registry probe and L1-Claude have run (*Live*); L1 settled the background
 agent, the queued mid-turn line, the quiet window, the hold, the headless resume of a TUI-made
-Claude session, and that a headless `claude -p` registers in the registry too. L1-Codex has
-not run and is not approved; the coordinator approves it in the ledger before the first call.
+Claude session, and that a headless `claude -p` registers in the registry too. L1-Codex stage 1
+ran on 2026-12-02 (*Live*). Stage 2 has not run and is not approved; the coordinator approves it
+in the ledger before its first call.
 
 - **Claude, not shown in L1:**
   - an Esc interrupt of a running turn followed by typing (the key came after the turn's end, and
@@ -1331,62 +1414,66 @@ not run and is not approved; the coordinator approves it in the ledger before th
     (`usage.json` stays `complete: false`).
 - **Headless resume of a TUI-made Codex session** (L1-Codex): that `codex exec resume` continues
   a session made in a TUI and keeps its context.
-- **Codex, for L1-Codex to establish.** Each item says what is done if it comes out the other
-  way; the plan's [check](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks)
-  has the steps. The check has two stages. Stage 1 is one TUI turn started by hand before the
-  Codex reads are written, and answers items 1 to 3 and 12; a terminal answer there returns to
-  design before code is spent on it. Stage 2 runs through the orchestrator on the commit that
-  completes T3.5 and answers the rest.
-  1. *The claim.* Which process of the client's session, started with `--no-daemon`, holds the
-     session's root rollout open, from the first prompt until the client ends, and that no
-     process outside the session holds it or its writer lock. If a child of the pane's `codex`
-     holds it, the claim finds it as designed; if that child is in a process group of its
-     own, the hang-up's added step (N7, plan T3.6) is built at once. If a process outside the
-     session holds it, or none does, T3 stops and N5 and N6 return to design.
-  2. *The launch.* That the prompt given as the argument is submitted with no key pressed, that
-     no screen stands before it in a new directory outside git, and how many seconds pass from
-     the start to the first line of the rollout. A screen there means every such call falls
-     back, and N3 returns to design. A start that takes more than half the grace means the
-     grace's constant is raised.
-  3. *The rollout.* That the installed version's `--no-daemon` TUI writes the lines of
-     [Codex Rollout Lines](#codex-rollout-lines) in the order of the *Store* reads:
-     `session_meta` with `id` equal to `session_id`, `originator` `codex-tui` and the launch
-     directory in `cwd`, the task as the first `UserMessage` item, a `task_started` and an end
-     around each turn, and a `turn_context` that names the requested model and effort. A
-     difference returns N5 to design.
-  4. *A command left running.* Which lines follow the end of a turn that left a shell command
-     in the background, and whether any turn starts when the command finishes. This is watched
-     in a call that a read-write client holds until 10 seconds after the command has finished,
-     because an unattended call is hung up about 3.5 seconds after its end. If a turn starts by
-     itself more than the window after an end, N5 returns to design, because the rule would cut
-     that work short.
-  5. *Typing.* That a line submitted during a turn, a line submitted after an end and an Esc
-     write what the *Store* reads show, and that the hold and its release behave as for Claude.
-     A difference returns N5 to design.
-  6. *The hang-up.* How long the client takes to exit, what it writes to the rollout as it
-     exits, and which processes of its session are still alive after the cleanup, with a
-     command of the agent's still running at that moment. A survivor inside the client's
-     session, the agent's own command included, adds the step of N7. A process of the CLI
-     itself outside it is the plan's terminal blocker.
-  7. *The resume.* That the contract launch names the claimed id, appends to the same rollout
-     and knows a fact given only in the task turn. If not, owner decision 1 is reopened.
-  8. *Usage.* How the contract launch's reported totals compare with the rollout's last
-     `thread_token_usage` before it. The answer goes to T4; T3 keeps `complete: false` either
-     way.
-  9. *A switched session.* What the pinned processes hold after `/new` and a prompt. If the
-     new thread is not a second root rollout held by one of them, a `/new` is not detected,
-     and N6, N10 and the guide say so.
-  10. *The locator in the agent's commands.* Whether a command the agent runs carries the
-      attempt's result locator in its environment (N11 P2). If it does not, P2 cannot find a
-      command that left the client's session, and N11, the security spec and the guide say so;
-      the headless Codex call is in the same position.
-  11. *Other threads.* Whether the pinned processes hold a rollout that is neither of the
-      claimed session nor a root (N6). If one appears, its `session_meta` keys are recorded, and
-      N6 says what it is.
-  12. *When a line reaches the file.* For every line of a live turn, the time it is first seen
-      in the file less its `timestamp`. Up to 1 second the window stands. If any line is later,
-      the Codex reader's quiet window becomes 3 seconds plus the largest delay seen. If lines
-      are held back for more than 10 seconds, N5 returns to design.
+- **Codex, answered by stage 1 of L1-Codex** (*Live*, 2026-12-02, `codex-cli` 0.172.0; the
+  facts are in the evidence list above). The numbers are those the plan's check uses.
+  - Item 1, *the claim:* the pane's `codex` process, in the client's session and process group,
+    holds the root rollout and its writer lock until the client ends, and no process outside
+    the session holds either. The claim stands as designed.
+  - Item 2, *the launch:* the prompt given as the argument is submitted with no key, no screen
+    stands before it in a new directory outside git, and the rollout's first line comes about 4
+    seconds after the start, well inside the grace.
+  - Item 3, *the rollout:* the lines, their envelopes, their order and the requested model and
+    effort are as the rule reads them.
+  - Item 12, *when a line reaches the file:* within about a quarter of a second, so the window
+    stands at 3 seconds. Stage 2 measures it again over longer turns; if any line is more than
+    1 second late, the Codex reader's quiet window becomes 3 seconds plus the largest delay
+    seen, and beyond 10 seconds N5 returns to design.
+- **Codex, for stage 2 of L1-Codex to establish.** Each item says what is done if it comes out
+  the other way; the plan's
+  [check](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks) has the
+  steps. Stage 2 runs through the orchestrator on the commit that completes T3.5, and sees
+  items 1 to 3 again through the product.
+  - Item 4, *a command left running:* which lines follow the end of a turn that left a shell
+    command in the background, and whether any turn starts when the command finishes. This is
+    watched in a call that a read-write client holds until 10 seconds after the command has
+    finished, because an unattended call is hung up about 3.5 seconds after its end. If a turn
+    starts by itself more than the window after an end, N5 returns to design, because the rule
+    would cut that work short.
+  - Item 5, *typing:* that a line submitted during a turn, a line submitted after an end and an
+    Esc write what the *Store* reads show, and that the hold and its release behave as for
+    Claude. A difference returns N5 to design.
+  - Item 6, *what is left after the hang-up,* with a command of the agent's still running at
+    that moment. Three things are recorded.
+    - How long the client takes to exit, and that it writes nothing to the rollout as it
+      exits, as in stage 1.
+    - Which processes of the client's session are alive after the cleanup. Stage 1 saw none.
+      One found there adds the step of N7 (plan T3.6).
+    - Whether the command, which runs in a session of its own, is alive after the cleanup and
+      whether it then finishes its work. If it ends with its parent, N7's limit is struck and
+      the guide's warning with it. If it goes on, the limit stands as written, and the
+      coordinator decides whether the runtime should end such commands (N7).
+
+    A process of the CLI itself alive outside the client's session is the plan's terminal
+    blocker.
+  - Item 7, *the resume:* that the contract launch names the claimed id, appends to the same
+    rollout and knows a fact given only in the task turn, from a store the hang-up left with
+    its lock file and `-wal` files. If not, owner decision 1 is reopened.
+  - Item 8, *usage:* how the contract launch's reported totals compare with the rollout's last
+    `thread_token_usage` before it. The answer goes to T4; T3 keeps `complete: false` either
+    way.
+  - Item 9, *a switched session:* what the pinned processes hold after `/new` and a prompt. If
+    the new thread is not a second root rollout held by one of them, a `/new` is not detected,
+    and N6, N10 and the guide say so.
+  - Item 10, *the locator in the agent's commands:* whether a command the agent runs carries
+    the attempt's result locator in its environment (N11 P2). The command is read as a child
+    of `codex`, since it is not in the client's session. If it carries it, a command that
+    outlives a killed run makes `resume` refuse until it has ended, and the guide says how to
+    find and end it. If it does not, P2 cannot see such a command at all, and N11, the
+    security spec and the guide say so. The headless Codex call is in the same position either
+    way.
+  - Item 11, *other threads:* whether the pinned processes hold a rollout that is neither of
+    the claimed session nor a root (N6). Stage 1's one-command turn held none. If one appears,
+    its `session_meta` keys are recorded, and N6 says what it is.
 - **Codex, with no check planned.** These rest on the *Store* and *Measured* reads and on
   stand-ins:
   - a sub-agent that outlives its parent's turn, and a goal's turns, against the real CLI.
