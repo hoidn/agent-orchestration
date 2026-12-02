@@ -1502,7 +1502,11 @@ The review agreed with recommendations 1 to 7.
 3. **`agy`:** stay headless under `--chat`, or build the client drafted in
    [The `agy` Client](#the-agy-client-draft-for-owner-decision-3) (plan tranche T5). *Recommended:
    stay headless until stages A and B of L3 have run, and build T5 only if they show the
-   conversation index truthful about a turn that is running and about background work.* The draft
+   conversation index truthful about a turn that is running and about background work.*
+   **Decided 2026-12-02.** Shown that this draft was under way, the owner said "once the designs
+   are complete kick off planning and execution". The coordinator reads that as the recommendation
+   taken: stages A and B of L3 run first, and T5 is built only if neither gives a terminal answer
+   (plan [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger)). The draft
    reads no protobuf, but the index's columns and the lock files it relies on are undocumented. In
    the discussion workflow `agy` is the drafter, whose output the reviewers read anyway, so
    waiting costs little.
