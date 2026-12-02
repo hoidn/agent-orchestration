@@ -198,8 +198,8 @@ table below say what T1 built.
   - Turn 2 starts a background `sleep 3` that finishes during a foreground `sleep 12`. The report
     is enqueued at 8.6 s and removed at 18.2 s without a turn of its own. The registry reads
     `busy` throughout, then `idle` at 19.2 s, 0.1 s before the one `turn_duration` row.
-  - Values seen: none (starting), `idle`, `busy`, `shell`. The registry was never `idle` while
-    the session had work outstanding.
+  - Values seen: none (starting), `idle`, `busy`, `shell`, and once `waiting` (below). The registry
+    was never `idle` while the session had work outstanding.
 - *Store*, Codex (read on 2026-12-02). The TUI's rollouts are those whose `session_meta`
   names `originator` `codex-tui`. Of 0.172.0 there are 8 with `source` `cli` (the terminal client;
   13 turns), 3 with `source` `vscode` (17 turns) and 6 written by sub-agent threads. Of 0.164 to
@@ -542,6 +542,13 @@ the copy at hang-up. It does not decide whether work is outstanding; the registr
   read `busy` for as long as a background agent ran, never `idle` and never `shell`, and `idle`
   once the session had handled the agent's report in a turn of its own; a background shell
   command read `shell` for 29 s after the turn's end marker, then `busy`, then `idle` (*Live*).
+- *A dialog of the CLI.* The CLI writes `waiting` while one of its own dialogs is open. In one of
+  two identical calls on Claude Code 2.1.334 the registry read `waiting`, not `shell`, for the 14 s
+  of a background command, and `idle` after the report's turn; no key was sent, and what the CLI
+  waited for was not recorded. In the other call it read `shell` and the screen showed no dialog
+  (*Live*). `waiting` keeps the turn open like any other value. Stated limit: a dialog that needs
+  an answer and is still open after the last turn, with nobody attached, holds the call until its
+  timeout, and the call fails `provider_timeout`; a person who attaches can answer it.
 - *A message from another Claude session* that arrives before hang-up makes the session busy, so
   it keeps the turn open (N10).
 - *What a format change does.* A registry file that moves, a renamed `status` value or a renamed
