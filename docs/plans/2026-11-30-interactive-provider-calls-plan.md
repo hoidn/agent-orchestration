@@ -1,8 +1,8 @@
 # Interactive Provider Calls: Implementation Plan
 
-**Status: T1 built on `interactive/t1`, not yet merged; T2 to T6 not started.** T1 (the Claude
-client) is built and its live check L1-Claude passed ([ledger](#ledger)); its gate still needs the
-whole suite and a review against N1 to N12 before the merge. This plan orders the prerequisites of the
+**Status: T1 on `main`; T2 designed and planned (owner decision 6, 2026-12-02), not built; T3 to
+T6 not started.** T1 (the Claude client) is built and merged, and its live check L1-Claude passed
+([ledger](#ledger)). This plan orders the prerequisites of the
 [design](../design/provider_interactive_calls.md):
 
 - In a run started with `--chat`, a `:delivery :two-turn` call runs its task turn in the CLI's
@@ -25,8 +25,8 @@ its `gpt55` twin), and to `agy`.
 
 | After | Claude two-turn call | Codex two-turn call | `agy` two-turn call, other calls |
 | --- | --- | --- | --- |
-| **T1** Claude client (built, not merged) | **Under `run --chat`, attach to its TUI while it works.** The Chat tab and `report` show `tmux -S … attach -r` to watch and `tmux -S … attach` to type. While a person is attached to type, the call waits for them. When the agent has stopped, with no background work of its own still running, and nobody holds it, the client closes and the contract turn runs headless in the same session. The result commits as without the flag, and the attempt keeps a copy of the session (`session.jsonl`) and a record of what was typed. Each call prints one line saying whether it runs interactive and why not (a second line when its client did not take the task). A dialog at start makes the call fall back to its open-input task launch, with a reason. Usage is marked incomplete: a run with an interactive attempt cannot be resumed under a cap, and under `--max-cost-usd` calls run headless | Headless, as today; the line gives the reason | Unchanged |
-| **T2** browser link (owner decision 6) | Under `dashboard --terminal`, the Chat tab's live row links to the TUI in a browser tab | Unchanged | Unchanged |
+| **T1** Claude client (on `main`) | **Under `run --chat`, attach to its TUI while it works.** The Chat tab and `report` show `tmux -S … attach -r` to watch and `tmux -S … attach` to type. While a person is attached to type, the call waits for them. When the agent has stopped, with no background work of its own still running, and nobody holds it, the client closes and the contract turn runs headless in the same session. The result commits as without the flag, and the attempt keeps a copy of the session (`session.jsonl`) and a record of what was typed. Each call prints one line saying whether it runs interactive and why not (a second line when its client did not take the task). A dialog at start makes the call fall back to its open-input task launch, with a reason. Usage is marked incomplete: a run with an interactive attempt cannot be resumed under a cap, and under `--max-cost-usd` calls run headless | Headless, as today; the line gives the reason | Unchanged |
+| **T2** browser link (owner decision 6) | Under `dashboard --terminal`, the Chat tab's live row links to the TUI in a browser tab, to type in; the call waits while that tab is open and goes on once it is closed | Unchanged | Unchanged |
 | **T3** Codex client | Unchanged | **The same as T1, for Codex** | Unchanged |
 | **T4** the rest | `activity.txt` shows each line typed in the terminal; if L2 requires it, usage includes the task turn | The same | Unchanged |
 | **T5** `agy` (owner decision 3, after L3) | Unchanged | Unchanged | Its TUI, as in T1 |
@@ -215,16 +215,101 @@ the whole suite before the merge (T1 changes what a launch does), and a review a
 
 ### T2: A browser link to a live interactive pane (owner decision 6)
 
-**Goal.** Under `dashboard --terminal`, the Chat tab's live interactive row links to a browser
-terminal attached read-write to its pane. That client holds the turn as any read-write client does.
+**Goal.** Under `dashboard --terminal`, the Chat tab of a live interactive row links to the
+browser terminal. Its wrapper attaches read-write to the call's pane with the type line the tab
+prints. The browser's client holds the turn as any read-write client does, and closing the tab
+releases it. The contracts are the [Chat design](../design/dashboard_chat.md#level-3-a-terminal-in-the-browser)'s
+X5 to X10 as amended on 2026-12-02, and N10's Dashboard bullet.
 
-**Prerequisites.** T1 merged, L1-Claude passed, and the owner's decision. Chat T6 is on `main`.
+**Decided** by the owner on 2026-12-02 ([ledger](#ledger)). The coordinator's rulings are in the
+Chat design's Owner Decisions.
+
+**Prerequisites, as they stand.**
+
+- T1 is on `main`, and L1-Claude passed ([ledger](#ledger), 2026-11-30).
+- Chat T6, the browser terminal, is on `main`.
+- tmux 3.4 and `ttyd` 1.7.4 are on the owner's machine. Tests that need the real program skip
+  where it is missing, as Chat T6.3's do.
+
+**Files.** No new module.
+
+- Changed:
+  - `orchestrator/dashboard/terminal.py`: the wrapper's second row kind;
+  - `orchestrator/dashboard/run_page.py`: `_terminal_lines` and the state sentence;
+  - `orchestrator/dashboard/commands.py`: the `interactive` sentence only.
+- Unchanged: `chat_state`, `ttyd_argv`, `ttyd_env` and the runtime.
+- Tests: `tests/test_dashboard_terminal.py`, with the `interactive_live` fixture imported from
+  `tests/test_dashboard_chat_tab.py`.
+
+**Order.** T2.1, then T2.2 (both edit `specs/cli.md`), then T2.3. One implementer.
 
 | Task | What | Failing test first | Stand-in | Selector |
 | --- | --- | --- | --- | --- |
-| T2.1 | The wrapper resolves, for a live interactive row, `tmux -S <socket> attach -t <session>:provider-interactive` from `interactive.json`, only for a reservation `from_dict` accepts. `TMUX` is unset so that the attach is not refused as nested. The X rules on requests hold: no request chooses a command, a socket or a flag | A forged reservation, an ended row and a missing socket give no command. The resolved argv equals the attach line the tab prints. The attached browser client holds the turn | the kit; the real `ttyd` and tmux where installed (skipped otherwise) | `tests/test_dashboard_terminal.py -k interactive` |
-| T2.2 | The tab's link above the attach lines for such a row (X5 gains one row kind), and the documents | The link appears only under `--terminal` and only for live interactive rows. Without the flag, no page differs | the kit | `tests/test_dashboard_chat_tab.py -k "interactive and terminal"` |
-| T2.3 | A check in a browser by the owner, as Chat T6.7: open the link, type to the agent, close the tab, and see the call go on | The owner's account in the ledger | the stand-in TUI | none |
+| T2.1 | **The wrapper's attach (X5, X6, X9).** The wrapper goes on for the reason `interactive` when `chat_state` gives the row its attach lines, and takes the type line, the last of them. It checks that the reservation's `tmux.sock` is a socket, discards pending input (`termios.tcflush`) and replaces itself with the type line, `tmux` resolved to an absolute path on `PATH`. It enters no directory, asks nothing and leaves `TMUX` as it is. An `interactive` row without attach lines, or one whose socket is missing, is refused `no_terminal`.<br>**Documents:** `specs/cli.md`, the `--terminal` sentence and the wrapper's paragraph (it names `call_ended` as its only row kind today: add the second kind, the attach command, no question, the refusal `no_terminal`); `specs/security.md`, the terminal paragraph (what an attach can cause: typing into the agent, holding its turn) and the interactive turns' readers bullet | Over the `interactive_live` fixture (a `--chat` run whose two-turn Claude call waits in the TUI stand-in in mode `block`):<br>• With `tmux_stand_in` first on the wrapper's `PATH`, the wrapper in a pty runs it once. Its argv equals the tab's type line from the second word on, and its first word is the stand-in's absolute path. Nothing is printed before it, so there is no question. Its environment has no `PYTHONPATH` and no result locator.<br>• Each of these refuses with `orc-chat: refused: no_terminal`, exits 2 and makes no tmux call: a forged reservation token; an `interactive-turn.json` beside the record; a record that names a reservation made with `reserve` (a private directory that has no socket). With no tmux on `PATH` the code is `no_tmux`.<br>• With the real tmux, the wrapper's client is listed by `list-clients` with `client_readonly` 0. The tab's `data-state` reads `held`, and `activity.txt` has the hold line.<br>• SIGHUP of the pty, which `ttyd` sends when a tab closes, leaves no client, and the state reads `running`. After `kit.release` the call commits.<br>• With `TMUX` in the wrapper's environment naming the call's own socket, it still attaches.<br>• Bytes written to the pty before the wrapper starts do not reach the TUI: its transcript gains no user row from them.<br>• Two wrappers give two clients. After one hang-up the state stays `held`; after both it reads `running`.<br>• Through the real `ttyd` started by `terminal.start` over the run's workspace, a websocket opened with the link's three values attaches a read-write client, and closing the websocket leaves none.<br>• The module's ended-row tests pass unchanged | The kit with `tests/fixtures/providers/fake_interactive_claude.py` on a closed `PATH`; `tmux_stand_in`; the real tmux and `ttyd`, skipped where missing | `tests/test_dashboard_terminal.py -k interactive`, then `tests/test_dashboard_terminal.py` |
+| T2.2 | **The tab (X10).** Under a running terminal, `_terminal_lines` gives a live `interactive` row that has its attach lines the link, the login line and the line on how to leave (the call waits while the tab is open; quitting the CLI there fails the call). The state sentence names the link. The `interactive` sentence names the tmux commands instead of counting them, since the follow command comes first.<br>**Documents:** `specs/cli.md`, the Chat tab's passage (the link and its lines for a live `interactive` row, and the cases without one); `docs/workflow_monitoring.md`, the browser terminal bullet and "Type Into A Live Call" (the link opens the pane; the call waits while the tab is open; leave by closing the tab; quitting Claude there fails the call); `docs/capability_status_matrix.md`, the "Dashboard and `report`" row and the "Interactive task turns" row; the Status lines of both designs and of this plan | • The live `interactive` row's commands group starts with the link, whose `href` equals the row's `Terminal.link`. Then come the login line, the line on how to leave (read by its attribute) and the follow, watch and type lines, unchanged. `data-reason` stays `interactive` and `data-state` stays.<br>• No link: without a terminal; with `ttyd` ended (the stopped line instead); for a forged reservation; once the turn's record exists; for a run directory outside the pattern; for a live plain row and a phased row.<br>• With a terminal, only the Chat tab of rows with a continue command or attach lines differs from the same dashboard without one, on every route (the existing every-route test, over a run with an interactive row) | The kit with the TUI stand-in in real tmux, skipped where tmux is missing | `tests/test_dashboard_terminal.py -k "interactive and tab"`, `tests/test_dashboard_chat_tab.py -k interactive` |
+| T2.3 | **The owner's check in a browser**, as Chat T6.7. The steps are [below](#t23-the-check-by-hand) | The owner's account in the ledger, with the browser's name and version, `ttyd --version` and `tmux -V` | The TUI stand-in; the real `ttyd`, tmux and browser; no provider | by hand |
+
+No test asserts the wording of a sentence. A test reads the link by its `href`, a line by its
+attribute and a refusal by its code.
+
+<a id="t23-the-check-by-hand"></a>**T2.3, the check by hand.** Setup, prepared by the coordinator
+in a scratch directory:
+
+- the kit's two-turn workflow (`tests/stand_in_kit.py`, with `fake_interactive_claude.py` in mode
+  `block`), started with `python -m orchestrator run --chat` on a closed `PATH`;
+- `python -m orchestrator dashboard --workspace <ws> --terminal`, with the real `ttyd` and tmux;
+- the command that releases the stand-in's first turn (`touch <kit>/release-item0`), written
+  beside them.
+
+It passes when all seven are seen:
+
+1. The live row's Chat tab shows the link above the commands, the login line, and the line that
+   the call waits while the tab is open. A dashboard over the same workspace started without
+   `--terminal` shows no link.
+2. The link opens a new browser tab showing the stand-in's screen at once, with no question.
+   `tmux -S <socket> list-clients`, with the socket of the tab's type line, lists one client with
+   `client_readonly` 0.
+3. A line typed in the browser and Enter reaches the stand-in as a further turn.
+4. After the release the stand-in stops, and the call does not go on: the run page reads `held`
+   for a minute. Ctrl-b d shows "Press ⏎ to Reconnect", and Enter attaches again with no
+   question.
+5. A second browser tab on the same link shows the same screen. Closing one leaves the page at
+   `held`. Closing the other lets the step commit within seconds, and `report` prints its typed
+   count.
+6. The same link, opened after the step has committed, shows X6's question for the continued
+   conversation, and Enter alone starts nothing.
+7. In a second run, Ctrl-C on the dashboard while a browser tab is attached ends the hold, and
+   the call goes on.
+
+**What T2 makes harder.**
+
+- A browser tab left open holds a live call until its `:timeout-sec`, and a call without one
+  without limit. A connection that drops without closing holds it until `ttyd` hangs it up, which
+  is not established (Chat design, Not Established).
+- One link has two meanings, chosen by the row's state. A change to the attach lines (N10) is a
+  change to an executed command.
+- The link is CLI-agnostic: a Codex interactive row gets it as soon as it shows attach lines, so
+  T3 must give Codex the hold first (T3.4 repeats T2.1's hold tests for a Codex row).
+- `interactive-turn.json` does not tell typing in the browser from typing in the operator's own
+  terminal.
+- A read-only browser link would need a request value X4 does not have, or a second `ttyd`.
+
+**End-to-end check.** T2.1's test through the real `ttyd`, then T2.3.
+
+**Gate.**
+
+- The selectors.
+- The two dashboard modules whole, and `tests/test_workflow_evaluated_interactive_turn.py -k hold`.
+- A sampled suite.
+- An independent review of the diff against X4 to X10 and N10, with an attacker's eye on the
+  wrapper: forged records, the socket, input typed ahead.
+
+T2 changes no launch, so under the owner's rule of 2026-12-01 (AGENTS.md) it merges on these,
+without the whole suite. T2.3 is not a condition of the merge, as Chat T6.7 was not. Until the
+owner's account is in the ledger, the capability matrix row says that it is not recorded.
+
+**Spend.** None. No task calls a provider, and no live check is planned: T2.3 uses the TUI
+stand-in.
 
 ### T3: The Codex client (design N3, N5, N6, Codex rows)
 
@@ -239,7 +324,7 @@ completes T3.3 and T3.4.
 | T3.1 | **`fake_interactive_codex.py`, a Codex TUI.**<br>Store: it writes `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl`. First `session_meta` (`id`, `cwd`, `timestamp`) and two injected user-role `response_item` messages; then, per turn, `task_started`, the `UserMessage` item, `token_count` with a cumulative `total_token_usage`, and `task_complete`; then `thread_settings_applied`.<br>Terminal: lines typed into its terminal join the running turn as further `UserMessage` items, or start a turn when it is idle.<br>Modes: `ok`, `block`, `abort` (a `turn_aborted`), `exit_unstarted`, `exit_early`, `ignore_hup`, `unknown_kind`, and `twin` (two processes with the same prompt and directory) | As T1.1, against the design's *Store* shapes | itself | `tests/test_stand_in_kit.py -k interactive_codex` |
 | T3.2 | The table's two Codex rows (N3), with L0's answer applied | As T1.3 for the two names. `--no-daemon` and the effort config are present. The built-in `codex` template's phased capability (`interactive_session_support`) is unchanged | none | `tests/test_provider_execution.py -k interactive` |
 | T3.3 | **The Codex rule and the claim (N5, N6).**<br>Rule: ended when the last turn event is `task_complete` or `turn_aborted` of the open `turn_id`; reopened by any later `task_started`, `response_item` or `event_msg` but `thread_settings_applied`; an unknown type keeps it open. It reuses `_codex_events`.<br>Claim: a new rollout whose `session_meta.cwd` is the launch directory, whose first `UserMessage` `item_completed` equals `T1` (whitespace ignored; injected user-role items skipped), and whose id equals the file name's. The claim is held under a run-wide lock from start to claim.<br>The store home is the call's `CODEX_HOME`, else `~/.codex` | • Each rule over synthesized rollouts, including the injected items and a mid-turn `UserMessage`.<br>• No match within the grace gives `missing`; two matches give `interactive_session_ambiguous`.<br>• A rollout of another directory or text is never claimed | synthesized fixtures | `tests/test_provider_native_store.py -k interactive_codex` |
-| T3.4 | Wiring and the end-to-end path for Codex: T1.5 to T1.8's tests repeated for a Codex call (the record copies the rollout). Also a parallel map of two Codex items with `:workspace` (two terminals, two claims), and the `twin` case | As T1.5 to T1.8, for Codex | the kit with `fake_interactive_codex.py` | `tests/test_workflow_evaluated_interactive_turn.py -k codex` |
+| T3.4 | Wiring and the end-to-end path for Codex: T1.5 to T1.8's tests repeated for a Codex call (the record copies the rollout). Also a parallel map of two Codex items with `:workspace` (two terminals, two claims), and the `twin` case. A Codex row that shows attach lines also gets T2's browser link, so T2.1's hold tests are repeated for a Codex row | As T1.5 to T1.8, for Codex | the kit with `fake_interactive_codex.py` | `tests/test_workflow_evaluated_interactive_turn.py -k codex` |
 | T3.5 | The documents: the Codex rows in the specs and the capability matrix ("L1-Codex result") | T1's end-to-end check with a Codex call | the kit | none of its own |
 
 ### T4: The rest (design N9, N12)
@@ -305,7 +390,7 @@ Claude's bypass-permissions warning does not appear: the owner's settings set
 L0 and the registry probe: run (ledger)
 T1: T1.1 | T1.2 | T1.3 | T1.4 in parallel, now → T1.5
     → L1-Claude (+ L2) on that commit → T1.6, T1.7, T1.8 → T1.9; merge after the whole suite
-T2: after T1, L1-Claude and the owner's decision
+T2: after T1, L1-Claude and the owner's decision (all met on 2026-12-02); T2.1 → T2.2 → T2.3
 T3: after T1; L1-Codex on its commit after T3.3 and T3.4
 T4: after T1 (Claude half) and T3 (Codex half); T4.2 after L2
 T5: only after the owner's decision and L3
@@ -326,7 +411,8 @@ In each case, whichever lands second rebases.
 - **Per task:** its failing test, then its selector, then the sampled suite.
 - **Per tranche:** the end-to-end check through `python -m orchestrator` on a closed `PATH`,
   because every tranche changes the runtime or a reader.
-- **Before a merge to `main`:** the whole suite, in tmux.
+- **Before a merge to `main`:** the narrow modules and a sampled run; the whole suite, in tmux,
+  once the plan's line of work is finished (AGENTS.md, owner, 2026-12-01).
 - **Reports and review:** an implementer's report quotes the command output. A reviewer who did not
   write the task reads the diff against the contract ids the task closes.
 
@@ -411,7 +497,7 @@ Each check needs a ledger row with the commit it runs on before its first call. 
   - interactive mode is off under a cap until L2.
 
   Another answer to 1 or 2 returns the design to review before T1.5. Another answer to 3 opens T5.
-  Another answer to 6 drops T2.
+  Decision 6 was decided on 2026-12-02: yes ([ledger](#ledger)).
 - **Claude's end rule** (design N5): ruled by the coordinator on 2026-11-30 after the registry
   probe ([ledger](#ledger)).
 - **The live checks.** L0 and the probe have run; L1-Claude and L1-Codex are approved at their
@@ -463,3 +549,4 @@ Each check needs a ledger row with the commit it runs on before its first call. 
 | 2026-11-30 | **T1 second review and rulings.** The whole suite on the merge `a98d33857` (`docs/cqp-models` into `interactive/t1`): only the 4 known nanobragg failures. A second review (a reviewer distinct from the implementer) found S1, R1 to R5 and R7 to R10 done, and seven findings; the coordinator's rulings, applied test-first after a merge of `docs/cqp-models` (`95a8b9782`): **F1** the Chat tab reads an ended turn as ended before it checks the reservation, which a clean hang-up removes (R6 against R10; `cf3693e7f`). **F2** the hold lists the private server's clients without naming its session, so a renamed session still holds; a failing listing is noted once a turn (`[interactive_hold_unknown]`), and a failing notice to the attached client is ignored (`d9413dc0c`). A renamed session still makes the adapter's cleanup incomplete, since its ownership guard checks the reserved name; not changed here. **F3** a test pins the not-taken recheck (it fails when the recheck is removed); the pre-row test names the rule it pins (`18962b49a`). **F4** a start cut short after the client wrote its transcript leaves the turn's records, ended `signal`; before that, none (`f06a95fd4`). **F5** the interactive Usage bullet states the unknown usage of a failed or interrupted task turn (`56b871155`). **F6** an interactive launch that could not be prepared keeps the not-dispatched usage, so a capped resume is admitted (`aa5f170b0`). **F7** a reservation or adapter that cannot be set up runs the call headless with `interactive_tmux_unavailable`, since nothing has launched (N1), and leaves no reservation (`3642a1e79`). The end rule's quiet check left `_Watch.poll`, whose complexity R3 had raised above 12 (`0c7201a41`). |
 | 2026-11-30 | Coordinator, before the merge: the Claude store tests of T1.4 moved, unchanged, from the end of `tests/test_provider_native_store.py` to their own module `tests/test_provider_native_store_interactive.py`. Reason: another session has uncommitted tests appended at the same place of that file in the main checkout, so a fast-forward of `main` would have left a conflict in its work; with the move this branch no longer changes that file. Whole suite on `e8e598f22` (this branch with `main` at `abca31d79`): 26,879 passed, 10 failed: the four nanoBragg reference-harness tests and six timing tests that each pass alone (load average about 50). After merging `main` at `0a4a9d59a`: the interactive, Chat tab, two-turn and compiler modules 458 passed, sampled suite 2,678 passed. |
 | 2026-11-30 | **The switch is `--chat` given explicitly.** Open input became the default of `run` and `resume`; the owner ruled that a run with neither flag keeps its calls headless and only `--chat` given explicitly runs a two-turn Claude call's task turn in the TUI (design N1; ruling and what was built in the [chat plan's ledger](2026-11-29-dashboard-chat-plan.md#ledger)). |
+| 2026-12-02 | **Owner decision 6 decided: yes; T2 designed and planned** (design agent, documents only, no spend). Offered the start of tranche T2 by the coordinator, the owner answered "draft a design / plan, then esxecute". **Coordinator's rulings**, applied to the [Chat design](../design/dashboard_chat.md#level-3-a-terminal-in-the-browser) (its Owner Decisions): the request keeps X4's three values, and the wrapper decides from the row's records; one read-write link, the type line built only from a reservation `trusted_reservation` accepts, with no read-only browser link; no question before an attach; leaving is closing the tab, which releases the hold, as ending the dashboard does; the link only under `--terminal` with `ttyd` alive, for a live `interactive` row with its attach lines; Codex and `agy` clients, a read-only link, the message box and the runtime's interactive turn are out of scope.<br>**Applied.** Chat design: the page's opening and its owner note, the reach table (a row for interactive calls), "What it reaches", X1, X5 (two row kinds, the attach, the refusal `no_terminal`), X6 (an attach asks nothing), X7 (leaving a live pane), X8 (the pane is the run's; two clients), X9 (the one place the terminal touches a run), X10 (the link, its lines, the cases without one), Who Can Do What, Not Chosen, Not Established (a connection that drops without closing), Security, Where It Lands, What This Makes Harder, Spec Impact, Evidence, Owner Decisions, Tranches. Interactive design: Status, N10's Dashboard bullet, owner decision 6, What This Makes Harder Later, Spec Impact. This plan: T2 rewritten (tasks, failing tests, stand-ins, selectors, documents, T2.3's steps, gate), the status lines, T3.4.<br>**Found while designing.**<br>• **`TMUX` is not unset, against the brief's ruling 2.** tmux refuses a nested attach only from inside a pane of the same server, and `ttyd`'s terminal is never one. Measured with tmux 3.4 on a private server: an attach from a pseudo-terminal succeeded with `TMUX` unset, naming another server, and naming the same server; from a pane of that server it was refused ("sessions should be nested with care"). The Chat design's own probe list already said that `TMUX` did not stop an attach on another server. T2.1 pins this with a test rather than a line that removes the variable.<br>• **Ruling 5 holds only while the call is live.** A link shown while the task turn ran is refused `no_terminal` once the turn has ended and the call goes on headless. Once the call has ended, the same three values name an ended row, so the link reaches the continued conversation, behind X6's question. Telling the two apart would need a request value, which ruling 1 excludes.<br>• **The link is CLI-agnostic.** It follows `chat_state`'s attach lines, so a Codex interactive row (T3) gets it with no change; T3.4 now repeats T2.1's hold tests for a Codex row.<br>• **An existing sentence is wrong.** `CHAT_REASONS["interactive"]` (`orchestrator/dashboard/commands.py`) says to watch with "the first command below", but a live row's first command is `tail -f`; T2.2 corrects it.<br>• **Measured on tmux 3.4:** a client hung up by SIGHUP leaves the server and the session stays; `window-size` defaults to `latest` and `update-environment` to eight display and login variables on a server started with `-f /dev/null`. *Help*, `ttyd` 1.7.4: websocket ping every 5 s by default; how soon an unanswered connection is hung up is not established.<br>**Spend:** none; T2 plans none. |

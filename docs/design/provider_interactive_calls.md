@@ -12,7 +12,9 @@ design.
 reviews returned "ready after changes". The coordinator's rulings on them are applied here, the
 last one replacing Claude's end rule with the process registry after a live probe. They are
 recorded in the [plan](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger). **Built
-for Claude** (plan tranche T1); Codex (T3), the browser link (T2) and `agy` (T5) are not built.
+for Claude** (plan tranche T1). The browser link (T2, owner decision 6, decided 2026-12-02) is
+designed in the [Chat design](dashboard_chat.md#level-3-a-terminal-in-the-browser) (X5 to X10)
+and not built; Codex (T3) and `agy` (T5) are not built.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.
@@ -611,8 +613,13 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
     prints the type line.
   - An ended row is unchanged: the continue command (A4), once the contract launch has named the
     session.
-  - A link from the tab to the live pane in the browser terminal is tranche T2, owner decision 6.
-    It is the "drop into the TUI of an active call" of the owner's first Chat request.
+  - Under `dashboard --terminal`, while the row shows its attach lines, the tab also links to
+    the live pane in the browser terminal, read-write: the terminal's wrapper runs the type line
+    ([Chat design](dashboard_chat.md#level-3-a-terminal-in-the-browser) X5 to X10, owner
+    decision 6). The browser's client holds the turn like any read-write client, until its tab
+    is closed or the dashboard ends. The record does not tell its typing from typing in the
+    operator's own terminal. It is the "drop into the TUI of an active call" of the owner's first
+    Chat request.
 - **`orchestrator message` is not offered for an interactive turn.** It refuses `no_open_input`,
   and the tab shows the attach lines instead of its line. Delivering a message file by pasting it
   into the client would race a person typing in the same box, and it needs the key grammar this
@@ -808,6 +815,9 @@ Compared with headless two-turn, the owner should weigh, per workflow:
   detected. A Codex version that pins ids would replace both.
 - Typing the contract into the client later would reuse the adapter's `offer`, but it needs the
   submit grammar and its own live check.
+- The attach lines are also what the browser terminal runs (N10). A change to them is a change to
+  an executed command, and a new CLI's interactive rows get the browser link as soon as they
+  show the lines, so each must have the hold first.
 
 ## Not Established
 
@@ -859,8 +869,10 @@ The review agreed with recommendations 1 to 7.
    message file into the client). *Recommended: not now.* The terminal is the way to message such a
    call.
 6. **A browser link from the Chat tab to a live interactive pane** (tranche T2, through the existing
-   `dashboard --terminal`). *Recommended: yes, after T1 and L1.* It is what the first Chat request
-   asked for.
+   `dashboard --terminal`). **Decided on 2026-12-02: yes.** Offered the start of T2 after T1 and
+   L1-Claude, the owner answered "draft a design / plan, then esxecute". One read-write link,
+   under the Chat design's X4 to X10, with the coordinator's rulings recorded there (Owner
+   Decisions).
 7. **Interactive mode under a spend cap.** *Recommended: off until L2 (N12).*
 8. **The live checks.** L0, the registry probe and L1-Claude have run. L1-Codex runs on T3's
    commit.
@@ -879,7 +891,8 @@ In the change that lands each tranche:
 - [CLI](../../specs/cli.md):
   - `--chat`'s second effect, its console line, and the reasons and failure codes;
   - the P2 message's attach and `kill-server` lines;
-  - the Chat tab's `interactive` reason and attach lines;
+  - the Chat tab's `interactive` reason and attach lines, and, with tranche T2, the browser link
+    (the [Chat design's Spec Impact](dashboard_chat.md#spec-impact));
   - `report`'s "In Flight" line and its typed count;
   - the cap's refusal after an interactive attempt.
 - [State](../../specs/state.md#attempt-directories): `interactive.json`, `session.jsonl` and
