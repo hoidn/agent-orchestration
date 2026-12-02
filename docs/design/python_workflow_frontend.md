@@ -866,34 +866,39 @@ cannot resume a session, which fails at run time and not at build.
 parser. The language has no parser object to read: each form's keywords are in
 its own elaboration function. The smallest equivalent is a test.
 
-**Mechanism.** One test module,
-`tests/test_workflow_python_language_coverage.py`, holding two tables and
-three tests:
+**Built.** One test module,
+`tests/test_workflow_python_language_coverage.py`, holds two pairs of tables
+and three tests:
 
-- `FORMS` maps every public head of the form registry
-  (`registered_form_heads()`, 82 today) to the Python name that writes it, or
-  to a sentence saying why it is not exposed. The test asserts that the
-  table's keys equal the registry's public heads, as
+- `FORMS_WRITTEN` maps each public head of the form registry
+  (`registered_form_heads()` without the `__` heads, 82 today) that Python
+  writes to the Python construct that writes it; `FORMS_NOT_EXPOSED` maps
+  every other public head to a sentence saying why Python does not write it.
+  The first test asserts that the two are disjoint and together equal the
+  registry's public heads, as
   `test_every_public_registered_head_has_text_and_no_other_head_does` does for
   hover text. A form added to the language fails the test until someone
   writes one line.
-- `KEYWORDS` does the same for every keyword the registry records
-  (`FORM_TEXT[form].keywords` and `nested_keywords`) of each covered form:
-  the Python keyword, or the reason. This is the table that would have caught
-  `:delivery` and `:fork-session`. It also records gaps nobody has listed,
-  such as the `:description` of a record field, which a Python `@record`
-  cannot write.
-- A third test builds one fixture module that uses every covered Python
-  construct and asserts that the form heads read back from the generated
-  `.orc` equal the covered set, so "covered" is observed and not declared.
+- `KEYWORDS_WRITTEN` and `KEYWORDS_NOT_EXPOSED` do the same, keyed by
+  `(head, keyword)`, for every keyword the registry records
+  (`FORM_TEXT[form].keywords` and `nested_keywords`) of each written form.
+  This is the table that would have caught `:delivery` and `:fork-session`.
+  It also records gaps nobody had listed, such as the `:description` of a
+  record field, which a Python `@record` cannot write.
+- The third test builds one fixture module, `FIXTURE`, that uses every
+  written Python construct, reads the generated `.orc` back, and asserts that
+  the public heads in it equal `FORMS_WRITTEN` and that the registry's
+  keywords found under each head equal `KEYWORDS_WRITTEN`, so "written" is
+  observed and not declared, for keywords as well as heads.
 
-The registry's keyword text is tied to a parser's own data for `agent` only.
-For `provider-result` the allowed keywords are a set local to
-`_elaborate_provider_result`. That set moves to a module constant, as
-`agent_forms._AGENT_KEYWORDS` is, and the existing hover-text test asserts
-that the registry's `provider-result` keywords contain it. Parser, registry
-text and Python are then tied in a chain for the form that drifted. This is
-the only production change: three lines, no behaviour.
+The registry's keyword text was tied to a parser's own data for `agent` only.
+For `provider-result` the allowed keywords were a set local to
+`_elaborate_provider_result`. That set is now the module constant
+`_PROVIDER_RESULT_KEYWORDS`, as `agent_forms._AGENT_KEYWORDS` is, and the
+hover-text test asserts that the registry's `provider-result` keywords
+contain it. Parser, registry text and Python are then tied in a chain for the
+form that drifted. This is the only production change of the coverage test,
+and it changes no behaviour.
 
 For launch defaults the equivalent is to call the one function the command
 line calls ([the API beyond `run`](#the-api-beyond-run)).

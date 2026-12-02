@@ -1401,9 +1401,10 @@ Requests in transitive parallel workers or child `run-ref` programs are refused;
 public provider, confinement, parallel and LSP qualification gates stay separate.
 
 The bounded `orchestrator.py` authoring package traces once at explicit build,
-emits ordinary source at targets 2.35–2.40 (default 2.39), captures supplied
+emits ordinary source at target 2.40, the default and the only admitted
+`TARGET`, captures supplied
 extern manifests without changing their binding meaning, and invokes the
-checked compiler. Native `ask` requires explicit target 2.40. Immutable sources,
+checked compiler. Native `ask` requires target 2.40. Immutable sources,
 configuration and source maps are retained under `.orchestrate/python/` through
 the canonical isolated-worker and frozen-pin build protocol. It adds no executor,
 checkpoint format, provider adapter, Python resume or old-target bypass.
