@@ -1,6 +1,40 @@
 # `let-proc` Captures In Expanded Pure Procedures: Design
 
-**Status: design note, 2026-12-01, not built; revised twice the same day after independent reviews.** Written against
+## Outcome
+
+Built and closed: Tasks 1 to 4 are on `main`, and Task 5 (records) edited the
+[frontend specification §7.8](../design/workflow_lisp_frontend_specification.md#78-procedure-references)
+open-defect table, the [versioning change list](../../specs/versioning.md#source-admitted-without-a-new-target-surface-coherence),
+the backlog plan's Defect Table and the roadmap's Lane D line. The authoritative account of each task is its
+row of 2026-12-01 in the [backlog plan's ledger](2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger)
+("let-proc capture design, Task 1" to "Task 5"), and the row state is `tests/test_workflow_lisp_defect_backlog.py`;
+where they differ from the body below, they win. No digest of a program that compiled moved. Where the build
+departs from this note:
+
+- **Task 1 (Part D)** as designed; its provider rows are named `role-model-two-calls-if-match` and
+  `-match-if` (not `-two-ifs`, `-concat-then-if`). Its review found a call inside a role's model argument
+  crashing (`role-model-procref-call`, `KNOWN`).
+- **Task 2 (Part C)** narrowed by measurement (as written it moved 53 digests and turned 340 refusals into
+  crashes): outside closed builds a `bind-proc`'s bound value that reads a procedure parameter is not kept as
+  history (`_reads_procedure_parameter`), so the effectful-literal class stays refused, and in closed builds
+  each effectful bound value is bound whole to a fresh name beside the binding; `T9.1-bind-proc-if-condition` and the two
+  `T9.1-local-parameter-capture-if-*` rows stay `KNOWN`.
+- **Task 3 (Part B)** added a refusal the note did not plan (`functions._refuse_moved_bound_value`, `main`'s
+  `procedure_lowering_unresolved`) for a moved key reaching a kept call, bound inside another reference, or a
+  field of a renamed parameter passed on (`T9.5-passed-kept-callee*`, `T9.5-local-capture-passed`,
+  `T9.5-parameter-field-passed`, `KNOWN`); one accepted code move (`T9.5-argument-computed-let-name`,
+  `name_unknown`); new open-on-`main` rows `bound-argument-consumer-parameter*`,
+  `bind-proc-macro-computed-names`, `computed-capture-*`.
+- **Task 4 (Part A)** stamps bare argument names only (a nested argument `bind-proc` stays refused,
+  `W.nestarg.*`), refuses at a kept call with `main`'s codes, and does not read a binder of one module through
+  the map while another module writes a `let-proc` local (`cross-module-local-capture-*`, `t4`, `t4b`, `KNOWN`).
+  `E8-computed-parameter` stays refused (the note predicted 4). Against "the design adds no refusal": nine
+  programs that ran wrong on `main` are now refused `name_unknown`; and against the gate, accepted: one
+  refused-to-crash program (`c-mod-lib-local-input`) and 22 refusal-code changes. `W.arg.pl`, `.apkr` and
+  `.apek` stay wrong on both sides (the by-name fallback).
+
+**Status: design note, 2026-12-01, revised twice the same day after independent reviews; built and closed
+(see [Outcome](#outcome); the body below is the note as accepted).** Written against
 `main` at `8cb57dc24`, revised against `6bda32d19` (the same compiler code, release `0.4.0`). It settles the open
 rows the specialization-key batch left (the
 [backlog plan's ledger](2026-11-13-compiler-and-runtime-defect-backlog-plan.md#ledger), rows of 2026-12-01):

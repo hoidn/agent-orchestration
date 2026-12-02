@@ -95,7 +95,8 @@ let-proc-effect-capture-procedure-called (a local's capture bound to a procedure
 the if-called fix, which had fixed it. Rows bind-proc-rebound-name-passed and bind-proc-rebound-name-passed-models (a
 name bound again between two `bind-proc`s of one procedure, both passed on) and the row
 let-proc-local-result-as-role-model were found by the review of the specialization-key fix (2026-12-01); its fix
-(Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows.
+(Part D of the let-proc capture design, 2026-12-01) added the role-model-* rows; its review found the open row
+role-model-procref-call (a call inside a role's model argument), entered by the design's records task.
 Rows T9.1-* (finding T9.1 of the corpus rule ledger: a local capturing an effect's result in a condition or a map
 body, a `bind-proc` over an effect in an operand or a map body) were entered by the fix of the condition hoister
 (2026-12-01), Part C of the let-proc capture binders design; rows T9.5-*, E8-computed-literal (finding T9.5: a
@@ -277,6 +278,7 @@ KNOWN: dict[str, tuple] = {
     "c-mod-lib-local-input": CAPTURED_COMMAND,
     "W.arg.kmn": refused("name_unknown"),
     "W.arg.ploop": refused("name_unknown"),
+    "role-model-procref-call": crash("TypeError", f"{ELABORATE}:_elaborate_atomic_value"),
     "E9": refused("procedure_call_unknown"), "E9-local": refused("procedure_call_unknown"),
     "E11": refused("workflow_signature_mismatch"),
     "E12": BUILDS,
@@ -564,6 +566,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "c-mod-lib-local-input": ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
     "W.arg.kmn": ("refused", "name_unknown"),
     "W.arg.ploop": ("refused", "name_unknown"),
+    "role-model-procref-call": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_atomic_value"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -963,6 +966,8 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "c-mod-lib-local-input": ("value", 27),
     "W.arg.kmn": ("value", 3, "kmn"),
     "W.arg.ploop": ("value", 3),
+    "role-model-procref-call": ("models", "haiku"),
+    "role-model-procref-call-bound": ("models", "haiku"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -1052,6 +1057,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "local-parameter-shadows-procedure-parameter-passed": ("local-captured-reference-renamed",),
     "bound-argument-consumer-parameter-procedure-renamed": ("bound-argument-consumer-parameter-let",),
     "bound-argument-consumer-parameter-local-renamed": ("bound-argument-consumer-parameter-let",),
+    "role-model-procref-call": ("role-model-procref-call-bound",),
     **{row_id: (f"{row_id}-distinct",) for row_id in ("bound-argument-loop-state", "bound-argument-fn-state",
         "bound-argument-macro-loop-state", "bound-argument-arm-binder", "proc-ref-parameter-loop-state")},
 }
@@ -2306,6 +2312,11 @@ ROLE_MODELS_IF_MATCH = ROLE_HEAD + '''  (defunion Choice (Fast (n Int)) (Slow (w
                  ((Fast f) "fable") ((Slow w) "opus")))
            (a (role providers.review FIRST 60 (work :task "one"))))
       (role providers.review SECOND 60 (work :task "two")))))'''
+# A procedure calling its `ProcRef` parameter inside the model it passes to `role`: "ha" and "i" with "ku" appended.
+ROLE_PROCREF_MODEL = ROLE_HEAD + '''  (defproc up ((s String)) -> String (string/concat s "ku"))
+  (defproc ask ((f ProcRef[String -> String]) (m String) (t String)) -> Result
+    (role providers.review (string/concat m (f t)) 60 (work :task t)))
+  (defworkflow run ((message String)) -> Result (ask (proc-ref up) "ha" "i")))'''
 CAPTURED_PROVIDER_RESULT = '(provider-result w :prompt prompts.base :inputs (message) :model "m" :returns Result)'
 CAPTURED_ROLE_CALL = '(role w "m" 60 (work :task message))'
 
@@ -2522,6 +2533,13 @@ PROVIDER_ROWS: dict[str, ProviderRow] = {
         '(provider-result providers.review :model m3 :timeout-sec 60 :prompt (work :task "t"))')),
     "role-model-let-condition": ProviderRow(("models", "haiku"), replace_exact(ROLE_MODEL_IF_LET,
         '(let* ((c (= "x" "x"))) (if c "haiku" "sonnet"))', '(if (= "x" "x") "haiku" "sonnet")')),
+    # Found by the review of Part D (2026-12-01), open on `main`: a call written inside the model argument of a role
+    # call; here a procedure's `ProcRef` parameter (a `defproc` called there, also in a workflow, crashes the same way,
+    # and so does a model from an input). The control binds the call's result with `let*` first.
+    "role-model-procref-call": ProviderRow(("models", "haiku"), ROLE_PROCREF_MODEL),
+    "role-model-procref-call-bound": ProviderRow(("models", "haiku"), replace_exact(ROLE_PROCREF_MODEL,
+        "(role providers.review (string/concat m (f t)) 60 (work :task t))",
+        "(let* ((x (f t))) (role providers.review (string/concat m x) 60 (work :task t)))")),
     # Found by the differential of the let-proc-effect-capture-passed fix, a crash on `main` too (another
     # signature): the same local passed to a procedure that calls it in a loop's condition. Fixed by the hoister
     # leaving the captured history alone.

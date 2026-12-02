@@ -1588,7 +1588,9 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
     refused with `procedure_call_unknown` as before (D3; §10.3, §7.8);
   - a `bind-proc` whose value reads a parameter of the procedure without effects it is written in,
     passed to a `ProcRef` parameter, was `procedure_lowering_unresolved` and is
-    `proc_ref_binding_parameter_unsupported` (D5, not fixed; §7.8).
+    `proc_ref_binding_parameter_unsupported` (D5, not fixed by this change; admitted, except at a
+    call the expansion keeps, by the entry *Bound values and captures read in an expanded
+    procedure* below; §7.8).
 
   Every program that compiled before keeps its closed program, digest and identities, and its
   recorded runs resume; a differential corpus test over these shapes, their neighbours and the
@@ -1846,6 +1848,49 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   the references the program crashed before and now runs right. No other program that built
   before changes its closed program, digest or identities (the experiments inventory, the defect
   record's rows, the let-proc capture corpus and the generated programs compared).
+- **Bound values and captures read in an expanded procedure.** Four changes admit source that
+  stopped with `compiler_defect` or was refused, among them the shapes the entry above left open.
+  A role's model or task that is an `if` the build cannot decide (a procedure's result computed
+  with a local, a `let*` name bound to such an `if`) runs and launches the model chosen at run time
+  (rows let-proc-local-result-as-role-model, role-model-*). A local that captures an effect's
+  result, called in an `if` condition or a `list/map-effect` body, or passed to a procedure that
+  calls it in a loop's condition, and a `let*`-bound `bind-proc` whose bound value holds an effect,
+  written inside an operand or as a map body, run, the effect once where the value is evaluated
+  (rows T9.1-*, let-proc-role-result-capture-passed-loop-in-procedure). In a procedure with no
+  effect, a `bind-proc` whose bound value is computed (`(+ v 1)`) or a field of a parameter, called
+  by name, runs (rows T9.5-*, E8-computed-literal). A `bind-proc` or a local whose bound or captured
+  value reads a parameter of such a procedure, passed to a `ProcRef` parameter of a procedure the
+  expansion copies into its caller, runs to the value read where it is written, also with two
+  procedures of one name in two modules, through a procedure with a `ProcRef` parameter, and for a
+  local's own parameter; so does a local capturing a parameter bound again before its call, and an
+  argument `bind-proc` over a workflow input (rows E8, E8-let, E8-local, E8-same-name-module,
+  let-proc-alias-capture-rebound-pure-parameter, procref-parameter-bound-call,
+  local-parameter-reference-passed and their neighbours, E23-input). The shapes that stay refused or crash are the
+  open-defect table of
+  [specification 7.8](../docs/design/workflow_lisp_frontend_specification.md#78-procedure-references).
+  No program that compiled before and still compiles changes its closed program, digest or
+  identities: differentials of 1,800 to 6,100 generated programs per change, each built and run on
+  the base and the change, found none that compiled and moved and none refused that now crashes
+  beyond the exception below, and the invariant scripts (`scripts/invariants`, compile corpus and
+  digest table) are byte-identical on both sides. Three exceptions to "only source refused before":
+  - nine programs that compiled and ran to a wrong value are refused `name_unknown`: an argument
+    `bind-proc` over a name `k`, passed to a procedure that binds `k` only in its body (a `let*`, a
+    loop state, a `list/map-effect` item), read that binding (`1001` or `[2]` where `3` or `[3]` is
+    right; rows kept-callee-let-binds-name-input, kept-callee-map-binds-name-input, W.arg.ploop).
+    Such a program no longer compiles, so `resume` of a run of it refuses at its fresh build
+    ([resume preflight](cli.md#resume-preflight-precedence), step 7: compile errors refuse);
+    `v0.4.0` continues the run with the behaviour it was recorded with. Bind the `bind-proc` with
+    `let*` and pass the name;
+  - one refused program now crashes: a procedure of another module whose `let-proc` local captures
+    its own parameter, given an argument `bind-proc` over a workflow input named `a` (row
+    c-mod-lib-local-input). It was refused only because of the input's name; spelled otherwise it
+    crashed before too;
+  - refusals change code, each still a refusal: an argument `bind-proc` over a computed value that
+    reads a `let*` name in a procedure, `procedure_lowering_unresolved` to `name_unknown`; an
+    argument `bind-proc` over a workflow input passed to a procedure with an effect that binds the
+    name in a `match` arm, `pure_expr_operand_type_mismatch` to `name_unknown`; one hook call of a
+    `let-proc` local without declared types, `proc_ref_binding_parameter_unsupported` to
+    `name_unknown`; and one program of three modules, to `procedure_call_unknown`.
 
 ### Run-time corrections without a new target
 
