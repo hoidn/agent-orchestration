@@ -910,6 +910,49 @@ def test_launch_short_idle_between_two_turns_of_the_client_does_not_end_the_turn
     assert _tui_exit(kit)["ends"] == 2
 
 
+def test_launch_registry_missing_after_idle_does_not_end_the_turn(kits):
+    """The quiet window needs the registry present throughout: a registry file that goes missing for 5 s after its
+    `idle` keeps the turn open, so the client is hung up only after the turn it then starts."""
+    kit = kits("registry_gone")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _tui_exit(kit)["ends"] == 2
+
+
+def test_launch_client_exit_after_its_turn_ended_goes_on_to_the_contract(kits):
+    """A client that exits by itself after the turn's end marker and an `idle` registry, inside the quiet window:
+    the call goes on to the contract launch, which resumes the pinned session, and commits."""
+    kit = kits("exit_after_end")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    record = _interactive(kit)
+    contract = _argvs(kit, "item0")[1]
+    turn = json.loads((kit.attempt_dir("item0") / "interactive-turn.json").read_text())
+
+    assert code == 0, stderr
+    assert (contract[contract.index("--resume") + 1], turn["ended"]) == (record["session_id"], "idle")
+    assert _committed(kit) == ['"reviews/item0.md"', '"reviews/serial.md"']
+
+
+def test_record_copies_the_transcript_before_reading_its_facts(tmp_path):
+    """`session.jsonl` is written before the record's facts are read, so a transcript row the facts cannot read
+    still leaves its copy."""
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+
+    session_id = "0b6f1c1e-2f1d-4d53-9b0e-5f9f4c7c1a11"
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "-work" / f"{session_id}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(json.dumps({"type": "user", "message": {"content": [{"type": "text",
+                                                                               "text_elements": 1}]}}) + "\n")
+    (tmp_path / "attempt").mkdir()
+    reader = interactive_turns._ClaudeReader({"CLAUDE_CONFIG_DIR": str(home)}, session_id)
+
+    with pytest.raises(TypeError):
+        interactive_turns._record(WorkspaceFiles(tmp_path / "attempt"), reader, "idle")
+    assert (tmp_path / "attempt" / "session.jsonl").read_bytes() == transcript.read_bytes()
+
+
 
 @pytest.mark.parametrize("mode, taken", [("block", True), ("dialog", False)], ids=["taken", "not_taken"])
 def test_signal_during_the_client_start_leaves_no_server_and_no_client(kits, homes, monkeypatch, capsys,

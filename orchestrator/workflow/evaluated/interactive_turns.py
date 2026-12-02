@@ -325,12 +325,12 @@ def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> No
     `interactive-turn.json` with how the turn ended and the reader's facts. A failure to write them while an error
     is in flight is logged; that error stays the attempt's."""
     try:
-        path, facts = reader.record()
+        path = reader.session_file()
         if path is not None:
             attempt_files.create("session.jsonl", path.read_bytes(), exclusive=True, mode=0o600)
         attempt_files.create("interactive-turn.json", (json.dumps(
-            {"schema_version": "interactive_turn.v1", "ended": ended, **facts}, sort_keys=True) + "\n").encode(),
-            exclusive=True)
+            {"schema_version": "interactive_turn.v1", "ended": ended, **reader.facts()}, sort_keys=True) + "\n"
+        ).encode(), exclusive=True)
     except (OSError, NativeStoreError) as error:
         if in_flight:
             logger.warning("[interactive_record_incomplete] %s", error)
@@ -394,6 +394,7 @@ class _ClaudeReader:
         self.cursor = 0
         self.idle_since: float | None = None
         self.last_registry: tuple[str | None, object] = (None, None)
+        self.recorded_rows: list[dict] = []
 
     def read(self, group: int) -> None:
         """Read what is new in the transcript, whether or not the client lives. The pinned id names the transcript,
@@ -441,14 +442,18 @@ class _ClaudeReader:
         """Whether a client that exited had ended its turn, by the rule's last reads."""
         return claude_turn_facts(self.rows).ended and self.last_registry == (self.session_id, "idle")
 
-    def record(self) -> tuple[Path | None, dict]:
-        """The file `session.jsonl` copies (None when there is none) and the record's facts: the session id, the
-        typed and peer counts, the models and the last registry `sessionId` and `status` the poll saw (N9)."""
+    def session_file(self) -> Path | None:
+        """The file `session.jsonl` copies, None when there is none; its complete lines are kept for `facts`."""
         path = claude_transcript(self.env, self.session_id)
-        facts = claude_turn_facts([] if path is None else read_complete_lines(path)[0])
-        return path, {"session_id": self.session_id, "typed": facts.typed, "peer": facts.peer,
-                      "models": list(facts.models),
-                      "registry": {"session_id": self.last_registry[0], "status": self.last_registry[1]}}
+        self.recorded_rows = [] if path is None else read_complete_lines(path)[0]
+        return path
+
+    def facts(self) -> dict:
+        """The record's facts over the rows `session_file` read, asked after the copy: the session id, the typed and
+        peer counts, the models and the last registry `sessionId` and `status` the poll saw (N9)."""
+        facts = claude_turn_facts(self.recorded_rows)
+        return {"session_id": self.session_id, "typed": facts.typed, "peer": facts.peer, "models": list(facts.models),
+                "registry": {"session_id": self.last_registry[0], "status": self.last_registry[1]}}
 
 
 # The reader of each interactive launch row, by the row's first word.
