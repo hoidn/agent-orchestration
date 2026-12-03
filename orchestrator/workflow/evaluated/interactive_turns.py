@@ -332,15 +332,23 @@ def _ending(error: BaseException) -> str:
 
 def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> None:
     """N9, once the client has ended: `session.jsonl`, a byte copy of the reader's session file (mode 0600), and
-    `interactive-turn.json` with how the turn ended and the reader's facts. A failure to write them while an error
-    is in flight is logged; that error stays the attempt's."""
+    `interactive-turn.json` with how the turn ended and the reader's facts. The copy comes before anything parses the
+    file; when the facts cannot be read from it, the record holds what the reader knows without reading
+    (`identity`), and the store's failure follows. A failure to write them while an error is in flight is logged;
+    that error stays the attempt's."""
     try:
         path = reader.session_file()
         if path is not None:
             attempt_files.create("session.jsonl", path.read_bytes(), exclusive=True, mode=0o600)
+        try:
+            facts, unreadable = reader.facts(), None
+        except NativeStoreError as error:
+            facts, unreadable = reader.identity(), error
         attempt_files.create("interactive-turn.json", (json.dumps(
-            {"schema_version": "interactive_turn.v1", "ended": ended, **reader.facts()}, sort_keys=True) + "\n"
+            {"schema_version": "interactive_turn.v1", "ended": ended, **facts}, sort_keys=True) + "\n"
         ).encode(), exclusive=True)
+        if unreadable is not None:
+            raise unreadable
     except (OSError, NativeStoreError) as error:
         if in_flight:
             logger.warning("[interactive_record_incomplete] %s", error)
@@ -404,7 +412,7 @@ class _ClaudeReader:
         self.cursor = 0
         self.idle_since: float | None = None
         self.last_registry: tuple[str | None, object] = (None, None)
-        self.recorded_rows: list[dict] = []
+        self.recorded_path: Path | None = None
 
     def read(self, group: int) -> None:
         """Read what is new in the transcript, whether or not the client lives. The pinned id names the transcript,
@@ -453,17 +461,21 @@ class _ClaudeReader:
         return claude_turn_facts(self.rows).ended and self.last_registry == (self.session_id, "idle")
 
     def session_file(self) -> Path | None:
-        """The file `session.jsonl` copies, None when there is none; its complete lines are kept for `facts`."""
-        path = claude_transcript(self.env, self.session_id)
-        self.recorded_rows = [] if path is None else read_complete_lines(path)[0]
-        return path
+        """The file `session.jsonl` copies, None when there is none; `facts` reads it after the copy."""
+        self.recorded_path = claude_transcript(self.env, self.session_id)
+        return self.recorded_path
+
+    def identity(self) -> dict:
+        """The record's facts that need no read of the transcript: the session id and the last registry `sessionId`
+        and `status` the poll saw."""
+        return {"session_id": self.session_id,
+                "registry": {"session_id": self.last_registry[0], "status": self.last_registry[1]}}
 
     def facts(self) -> dict:
-        """The record's facts over the rows `session_file` read, asked after the copy: the session id, the typed and
-        peer counts, the models and the last registry `sessionId` and `status` the poll saw (N9)."""
-        facts = claude_turn_facts(self.recorded_rows)
-        return {"session_id": self.session_id, "typed": facts.typed, "peer": facts.peer, "models": list(facts.models),
-                "registry": {"session_id": self.last_registry[0], "status": self.last_registry[1]}}
+        """The record's facts (N9), asked after the copy: `identity`, and the typed and peer counts and the models of
+        the complete lines of the file `session_file` named; raises `NativeStoreError`."""
+        facts = claude_turn_facts([] if self.recorded_path is None else read_complete_lines(self.recorded_path)[0])
+        return {**self.identity(), "typed": facts.typed, "peer": facts.peer, "models": list(facts.models)}
 
 
 # The Codex session ids this run's readers have claimed (N5's check before a headless run leaves them out); a
@@ -493,7 +505,6 @@ class _CodexReader:
         self.held_any = False                   # whether the session was ever seen holding a rollout
         self.logged: set[Path] = set()
         self.rest_since: float | None = None
-        self.recorded_rows: list[dict] = []
 
     def read(self, group: int) -> None:
         """Read what is new in the rollouts the client's session holds: before the claim, those of every process of
@@ -577,9 +588,9 @@ class _CodexReader:
 
     def taken_after_end(self) -> bool:
         """Whether the client may have taken the task, once it has ended (N5, the check before a headless run): a
-        claim, a rollout the client's session was seen holding, or a root TUI rollout of the launch directory created since the client's start that no live process
-        with a terminal holds and this run has not claimed; a store it cannot look in raises `InteractiveTurnError`
-        (`interactive_store_unreadable`)."""
+        claim, a rollout the client's session was seen holding, or a root TUI rollout of the launch directory created
+        since the client's start that no live process with a terminal holds and this run has not claimed; a store it
+        cannot look in raises `InteractiveTurnError` (`interactive_store_unreadable`)."""
         if self.path is not None or self.held_any:      # a held rollout with no complete line may be the task's
             return True
         with _CLAIMED_LOCK:
@@ -606,15 +617,19 @@ class _CodexReader:
         return self._rests(live=False)
 
     def session_file(self) -> Path | None:
-        """The claimed rollout, None when nothing was claimed; its complete lines are kept for `facts`."""
-        self.recorded_rows = [] if self.path is None else read_complete_lines(self.path)[0]
+        """The claimed rollout, None when nothing was claimed; `facts` reads it after the copy."""
         return self.path
 
+    def identity(self) -> dict:
+        """The record's facts that need no read of the rollout: the claimed id."""
+        return {"session_id": self.session_id}
+
     def facts(self) -> dict:
-        """The record's facts over the rows `session_file` read, asked after the copy: the claimed id, the
-        `UserMessage` items after the task's (`typed`), no peer and the models of the `turn_context` lines (N9)."""
-        facts = codex_thread_facts(self.path, self.recorded_rows) if self.path is not None else None
-        return {"session_id": self.session_id, "typed": max(facts.user_messages - 1, 0) if facts else 0, "peer": 0,
+        """The record's facts (N9), asked after the copy: the claimed id, the `UserMessage` items after the task's
+        (`typed`), no peer and the models of the `turn_context` lines, over the claimed rollout's complete lines;
+        raises `NativeStoreError`."""
+        facts = codex_thread_facts(self.path, read_complete_lines(self.path)[0]) if self.path is not None else None
+        return {**self.identity(), "typed": max(facts.user_messages - 1, 0) if facts else 0, "peer": 0,
                 "models": list(facts.models) if facts else []}
 
 
