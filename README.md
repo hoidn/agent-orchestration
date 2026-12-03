@@ -284,8 +284,8 @@ statuses follow the
   `run --chat`, a two-turn call runs its task turn in the agent's own
   terminal UI, where a person can attach and type, and its typed result is
   still collected and validated in a second, headless turn of the same
-  session. See
-  [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
+  session. See the [guide](docs/workflow_monitoring.md#type-into-a-live-call)
+  and [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
 - **Provider isolation** (partial; integration not scheduled). A backend
   launches agents under `bubblewrap` from a sealed, digest-verified root
   filesystem snapshot, with the runtime's own state masked and every mismatch
@@ -359,7 +359,7 @@ Inspect a run:
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
 | Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Send a message to a running call, or reopen an ended call's conversation | while the run runs (its calls open their input unless it was started with `--no-chat`), `python -m orchestrator message <run_id> "text"`; the dashboard's Chat tab shows the command for each step, and `dashboard --terminal` adds a browser terminal; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
-| Work in the agent's own terminal during a call | start the run with `--chat`: a two-turn Claude, Codex or `agy` call runs its task turn in its CLI's terminal UI in a private tmux server, the console prints the command to attach, and `dashboard --terminal` links to it from the Chat tab; see [interactive task turns](specs/providers.md#interactive-task-turns-run---chat) |
+| Work in the agent's own terminal during a call | start the run with `--chat`: a two-turn Claude, Codex or `agy` call runs its task turn in its CLI's terminal UI in a private tmux server, the console prints the command to attach, and `dashboard --terminal` links to it from the Chat tab; how to: [type into a live call](docs/workflow_monitoring.md#type-into-a-live-call); rules: [interactive task turns](specs/providers.md#interactive-task-turns-run---chat) |
 | Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
 
 If agent behavior looks wrong, read the composed prompt before changing

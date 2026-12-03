@@ -1,6 +1,6 @@
 # A Chat Tab On The Run Page
 
-**What this page is.** The design for a fifth tab, Chat, on the dashboard's run page, in three
+**What this page is.** The design for a tab, Chat, on the dashboard's run page, in three
 levels: a command to copy (level 1), a message box (level 2) and a link to a terminal in the
 browser (level 3). It also designs the runtime change level 2 needs: a provider call whose input
 stays open, so that a person can send it a message while it runs. Level 3 opens an ended call's
@@ -65,7 +65,7 @@ edit lands with the code.
 
 - **No live call has a TUI but an interactive task turn.** The calls today's workflows make are
   headless on every provider, and this design keeps them so; only the task turn of a two-turn
-  Claude call in a run started with `--chat` runs in the CLI's TUI
+  Claude, Codex or `agy` call in a run started with `--chat` runs in the CLI's TUI
   ([Interactive Provider Calls](provider_interactive_calls.md)). For a headless call, "chat" is the
   readable stream and a message box. The terminal of level 3 opens an ended call's continued
   conversation, and an interactive task turn's live pane, where what you type reaches the agent.
@@ -104,11 +104,12 @@ edit lands with the code.
   M1; `metered_templates`, `registry.py`). A call bound to `<name>_plain` has no transport, and
   so no `activity.txt` and no session id.
 
-**The interactive tmux mode serves one consumer.**
+**The interactive tmux mode serves phased delivery and the interactive task turns.**
 
 - `InteractiveTerminalTurnQueueAdapter` (`orchestrator/providers/interactive_terminal.py`) runs
-  a provider's interactive client in a private tmux server and offers it text and keys. Its only
-  user is phased delivery (`EvaluatedPhasedBindings._compose`,
+  a provider's interactive client in a private tmux server and offers it text and keys. Besides
+  the interactive task turns of [Interactive Provider Calls](provider_interactive_calls.md)
+  (`interactive_turns.py`) and the `agy` fork step (`agy_fork.py`), its user is phased delivery (`EvaluatedPhasedBindings._compose`,
   `orchestrator/workflow/evaluated/phased_providers.py`), which an author selects with
   `:delivery :phased` on a `provider-result`
   ([recipe](../lisp_workflow_drafting_guide.md#authoring-phased-contract-delivery-target-239)).
@@ -307,7 +308,7 @@ call of either built-in opens its input by the same rules, from its fresh-sessio
 same flags; its contract and correction launches do not. Every other call, and every call of an
 invocation with `--no-chat`, launches with its input closed. A run with neither flag keeps every
 call headless; `--chat` given explicitly keeps open input and also runs the task turn of a
-two-turn Claude call in its CLI's TUI when it can
+two-turn Claude, Codex or `agy` call in its CLI's TUI when it can
 ([Interactive Provider Calls](provider_interactive_calls.md) N1).
 
 - **M1 is a prerequisite.** Open input is one argument of M1's `ProviderRegistry.plain_call`,
@@ -478,7 +479,7 @@ named live check passes.
 | The same, launched under `--no-chat` | follow command; reason `run_without_chat` | no | `agy --conversation`, which appends |
 | Plain call, `agy_metered` or `agy_plain` | follow command; reason `prompt_in_argv` | no | `agy --conversation`, which appends |
 | Two-turn call of `claude_unrestricted_workspace` or `agy`, launched with open input (the default) | in its task turn as a plain call; reason `input_closed` from its contract turn on | in its task turn | as the plain call |
-| Two-turn call of `claude_unrestricted_workspace` in a run started with `--chat`, its task turn in the TUI ([N10](provider_interactive_calls.md#n10-what-the-operator-gets-while-it-runs)) | follow command, then the watch and type lines; reason `interactive`, without the lines from its contract turn on | no; reason `interactive` (`orchestrator message` refuses `no_open_input`) | as the plain call |
+| Two-turn call of `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or `agy` in a run started with `--chat`, its task turn in the TUI ([N10](provider_interactive_calls.md#n10-what-the-operator-gets-while-it-runs)) | follow command, then the watch and type lines; reason `interactive`, without the lines from its contract turn on | no; reason `interactive` (`orchestrator message` refuses `no_open_input`) | as the plain call |
 | Plain call, Codex templates | follow command; reason `cli_reads_prompt_once` | no (*gate G3*, expected to fail) | fork command |
 | Agent turn (Claude or Codex adapter) | follow command; reason `agent_turn` | no | fork command, after the fork probes (A4) |
 | Phased call (`:delivery :phased`) | `tmux ... attach -r` | no; reason `phased` | none; reason `no_session_id` |

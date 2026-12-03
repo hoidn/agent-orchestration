@@ -1835,7 +1835,9 @@ headless with its input closed).
     runs the agent's commands outside the client's session, so a Codex call neither waits for such a command nor
     ends it at the hang-up. In the live check a command started in the background was never seen running after
     the tool call that started it, and the file it was to write never appeared: such a command appears to end with
-    its tool call (observed once; inferred). A workflow must not rely on one outliving its tool call.
+    its tool call (observed in two calls; inferred). A command still running after an interrupted turn wrote no
+    line and started no turn while it was watched, and was gone with the client at the hang-up; whether a command's
+    finishing starts a turn is not established. A workflow must not rely on one outliving its tool call.
   - *Codex: the check before a headless run.* Once a client that took nothing has ended, and before its call runs
     headless, the runtime looks once for a session the client may have started that it could not tie to it: a
     root rollout with `originator` `codex-tui` whose `cwd` is the launch directory (real paths compared), whose
@@ -1961,12 +1963,14 @@ headless with its input closed).
   of the client's session, tmux server or reservation left; the contract launch resuming the claimed session,
   appending to the same rollout and committing a word given only in the task turn; a switched session (`/new` and
   a prompt) failing `interactive_session_switched` with no contract launch; a client that took nothing falling back
-  headless (`interactive_task_not_taken`) after the start grace; and the record files. Covered by stand-in tests
-  only: a line typed during or after a turn in a held call, and the record's typed count; a command left running
-  while a person holds the call; sub-agent threads; a
-  goal's turns; `codex queue`; and a store home taken from `CODEX_HOME` (the live check used `HOME`'s `.codex`). Not
-  established by either: whether a command the agent starts carries the result locator in its environment (in the
-  live check no such command lived long enough to sample).
+  headless (`interactive_task_not_taken`) after the start grace; and the record files. A further call (2026-12-03,
+  plan ledger) verified, in a call held by a read-write client: a line typed during a turn joining it as a further
+  `UserMessage` item, a line typed after its end starting a new turn, an Esc giving `turn_aborted` (an end), and the
+  record's `typed` reading 3 for three lines submitted; the hold and its release with typed turns; and that the
+  agent's commands carry the result locator in their environment (each a child of the pane's `codex`, in a session
+  and process group of its own, with no terminal), so `resume` sees one that outlives a killed run. Answered in
+  part: a command left running (above). Covered by stand-in tests only: sub-agent threads; a goal's turns;
+  `codex queue`; and a store home taken from `CODEX_HOME` (the live checks used `HOME`'s `.codex`).
   **agy:** verified against the real `agy` 1.5.22 with `gemini-4-hydrogen` on 2026-12-02 (L3; design *Live*,
   plan ledger). By hand, on the CLI alone: the terminal status and its values (`blocked` for a sign-in and for a
   question, `idle`, `working` through a turn and while a background command, a subagent or a timer was

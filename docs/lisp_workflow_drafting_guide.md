@@ -3505,7 +3505,11 @@ python -m orchestrator resume <run_id>
 The run prints `start` and `commit` lines for `par-map:repo[0]` to `[2]` as
 they happen, then the three results in input order. The
 [Python guide](python_workflow_drafting_guide.md#run-items-side-by-side)
-writes the same form with `parallel_map`.
+writes the same form with `parallel_map`, tracing the work per item once; it
+says when to write the map here instead.
+[`panel_review.orc`](../workflows/examples/panel_review.orc) is a complete map
+of provider calls, one reviewer per item on its own provider, inside a
+bounded `loop/recur`.
 
 What to rely on:
 
@@ -3555,8 +3559,10 @@ What to rely on:
   most the metered calls already running.
 
 Not available inside a parallel map: an `Agent`
-entering or leaving a worker (`parallel_agent_boundary`), phased providers,
-host input, and confined run-reference sites. A policy that picks its next
+entering or leaving a worker (`parallel_agent_boundary`), phased providers
+(`parallel_provider_boundary`), a `:continue-session` call
+(`parallel_session_append_boundary`), host input
+(`parallel_host_input_boundary`), and confined run-reference sites. A policy that picks its next
 candidate after seeing each result is not a batch and is not expressible
 here.
 

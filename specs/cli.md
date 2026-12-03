@@ -79,7 +79,8 @@ All three commands accept `--entry-workflow`, repeatable `--source-root`,
 `--provider-externs-file`, `--prompt-externs-file`,
 `--command-boundaries-file`, `--imported-workflow-bundles-file`, and `--frozen`.
 An explicit entry selects an exported workflow; a single exported workflow may
-be selected implicitly. There are no implicit extern bindings. The generated
+be selected implicitly. An absent manifest flag takes the file beside the
+source, as for `run` (frontend flags, below); no other binding is implicit. The generated
 target is 2.40: a module's `TARGET` defaults to it, and any other value refuses
 at the generated header (`target_dsl_unsupported`).
 Python source cannot widen admission or qualification.
