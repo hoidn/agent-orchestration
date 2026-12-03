@@ -17,7 +17,8 @@ built as the [Chat design](dashboard_chat.md#level-3-a-terminal-in-the-browser) 
 X10), tested with the TUI stand-in and the real tmux and `ttyd`; the owner's check in a browser
 (plan T2.3) is not recorded. **Built for Codex** (plan tranche T3, 2026-12-02: the Codex
 statements of N3 to N12; T3.6 not needed). Its live check L1-Codex ran on 2026-12-02, stage 1
-by hand and stage 2 through the product, with no terminal answer; what it did not show live is
+by hand and stage 2 through the product, and one further call on 2026-12-03, with no terminal
+answer; what it did not show live is
 covered by stand-ins only (*What is true today*). **Built for `agy`** (plan tranche T5,
 2026-12-02: [The `agy` Client](#the-agy-client), AG1 to AG12; T5.8 not needed). Its live check L3
 ran two hand stages and then stage C through the built turn on 2026-12-02, with no terminal
@@ -58,16 +59,23 @@ owns the built behavior.
   contract launch resuming the claimed session, appending to the same rollout and committing a
   word given only in the task turn; a switched session (`/new` and a prompt) failing
   `interactive_session_switched`; the fallback after the start grace, when the CLI showed its
-  sign-in screen; and the record files.
-- For Codex, covered by stand-ins only: a line typed during or after a turn in a held call, and
-  the typed count (the check's typed lines stayed in the CLI's composer); a command left running
-  while a person holds the call (the model ran none); whether the agent's own commands carry the
-  result locator (none lived long enough to sample); sub-agent threads (the model started none).
+  sign-in screen; and the record files. A further call (2026-12-03, on `main` at `d8f19097f`;
+  plan ledger) verified, in a call held by a read-write client: a line typed during a turn
+  joining it as a further `UserMessage` item, a line typed after an end starting a new turn, an
+  Esc giving `turn_aborted`, which counts as an end, and the record's `typed` reading 3 for three
+  lines submitted; the hold and its release with typed turns; and that the agent's own commands
+  carry the result locator (each a child of the pane's `codex`, in a session and process group of
+  its own, with no terminal).
+- For Codex, answered in part: a command still running after an interrupted turn wrote no line
+  and started no turn while it was watched (11 seconds), and was gone with the client at the
+  hang-up; whether a command's finishing starts a turn was not seen.
+- For Codex, covered by stand-ins only: sub-agent threads (the model started none), a goal's
+  turns, `codex queue`, and a home taken from `CODEX_HOME`.
 - Observed live and not acted on: the contract launch reports the thread's running total over
-  both turns (N12); a background command the agent started was never seen running after its
-  tool call and its file never appeared, so such a command appears to end with its tool call
-  (inferred, N5); and the start grace ended a client that had not taken the task although a
-  read-write client was attached (N5, *Start grace*).
+  both turns (N12); a background command the agent started with `&` was never seen running after
+  its tool call and its file never appeared, in both checks, so such a command appears to end with
+  its tool call (inferred, N5); and the start grace ended a client that had not taken the task
+  although a read-write client was attached (N5, *Start grace*).
 - For `agy`, verified against the real `agy` 1.5.22 with `gemini-4-hydrogen` at `low` (L3,
   2026-12-02). By hand, on the CLI alone: the terminal status and its values, the lock the CLI's
   own process holds and its move after `/fork`, the hang-up, and a headless resume after it.
@@ -726,8 +734,12 @@ The task turn has ended when all four hold:
     running is neither waited for nor ended: it may go on after the call, and after the run.
     In stage 2 a command the agent started in the background (`nohup sh -c '...' &`) was never
     seen running at five samples a second, and the file it was to write never appeared, so it
-    appears to end with the tool call that started it (*Live*, once; inferred). The guide tells
-    authors not to rely on one outliving its tool call.
+    appears to end with the tool call that started it (*Live*; inferred). The further call of
+    2026-12-03 saw the same of a command started with `&`; a command still running after an
+    interrupted turn (`sleep 30`) wrote no line and started no turn for the 11 seconds it was
+    watched, and was gone in the same sample as the client at the hang-up (*Live*). Whether a
+    command's finishing starts a turn was not seen. The guide tells authors not to rely on one
+    outliving its tool call.
 - *A person typing.* A line submitted during a turn joins it as a further `UserMessage` item
   (*Store*). A line submitted after an end writes `thread_settings_applied` and, within 0.1
   second, a `task_started`, which the call then waits for (*Store*). While that person is
@@ -975,8 +987,10 @@ server or reservation was left after the cleanup (*Live*).
   commands the same way is in the same position; that was not observed here.
 - *The limit that remains.* A command the agent left running when its turn ended is not ended
   by the runtime. If it did not end with its parent, it would run on after the call and after
-  the run. No live check saw a command still running at the hang-up: in stage 2 a background
-  command appeared to end with the tool call that started it (N5; inferred). So the guide says
+  the run. In stage 2 a background command appeared to end with the tool call that started it
+  (N5; inferred); in the further call of 2026-12-03 a command still running at the hang-up was
+  gone in the same sample as the client, which does not show whether the client ended it. So the
+  guide says
   that a Codex call neither waits for nor ends a background command and that an author must not
   rely on one outliving its tool call (N10), and P1 is not claimed for the agent's commands
   (N11).
@@ -1185,14 +1199,12 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
     out may go on (N7). A headless Codex call's cleanup has the same reach.
   - *P2.* The client and its tmux server carry the attempt's result locator, and so do
     `codex-code-mode` and the contract launch (*Live*, stage 2). Whether the agent's commands
-    carry it is decided by Codex's `shell_environment_policy` (*Help* names the key) and was not
-    answered live: no command of the agent's lived long enough to sample.
-    - If they do, a command that survives a killed run is found: `resume` and `invalidate`
-      refuse `resume_attempt_process_alive` and list its pid, though the message's
-      `kill-server` line ends only the client. While such a command lives, a failed command
-      step of the run also counts as changed (`attempts.closure_after_failure`).
-    - If they do not, P2 does not see such a command at all, and N11, the security spec and
-      the guide say so.
+    carry it is decided by Codex's `shell_environment_policy` (*Help* names the key); with the
+    default they do (*Live*, the further call of 2026-12-03: each command named this attempt's
+    result file). So a command that survives a killed run is found: `resume` and `invalidate`
+    refuse `resume_attempt_process_alive` and list its pid, though the message's `kill-server`
+    line ends only the client. While such a command lives, a failed command step of the run
+    also counts as changed (`attempts.closure_after_failure`).
     - `--no-daemon` keeps a shared server from being started with that environment (N3); in
       stage 1 no process outside the session held the rollout or its lock (*Live*). A process
       of the CLI itself found alive outside the client's session after the client has ended is
@@ -2405,8 +2417,8 @@ Each column says what is built; the `agy` column's design is [The `agy` Client](
 | Interactive command with model, effort, directory and permissions | Built (N3, `INTERACTIVE_LAUNCH`) | Built (N3, `INTERACTIVE_LAUNCH`: both unrestricted templates, with `--no-daemon`); run live (L1-Codex) | Built (AG1, `INTERACTIVE_LAUNCH`): `-i` with the headless flags; run live (L3) |
 | Environment: `env_unset`, Claude Code session names | Built (N11) | Built: one function applies the rule to every interactive launch (`executor._interactive_env`) | Built: the same function, and the two status variables of AG3 for the TUI only |
 | Submitting the task | Built: initial prompt `[prompt]` (*Help*, *Live*); a one-word task runs its task launch (N4) | Built: initial prompt `[PROMPT]` (*Help*, *Live*); a one-word task runs headless (N4) | Built: `-i` submits the task (*Live*); a one-word task runs its task launch (N4) |
-| End of the task turn | Built: end marker plus registry `idle` (N5); verified live (L1) | Built: the claimed rollout's turn end, every thread held and at rest, the quiet window (N5); verified live for an unattended turn and a held one (L1-Codex); typing, a command left running and sub-agents by stand-ins only | Built (AG3): the CLI's terminal status with two witnesses; verified live for an unattended turn and a held one (L3 stage C); the stalled-rule notices by stand-ins only |
-| Hold while a read-write client is attached | Built (N5; tmux `list-clients`); verified live (L1) | Built: the hold asks tmux and reads no store (`_Watch._held`); held and released live (L1-Codex) | Built: the hold reads no store; held and released live (L3 stage C) |
+| End of the task turn | Built: end marker plus registry `idle` (N5); verified live (L1) | Built: the claimed rollout's turn end, every thread held and at rest, the quiet window (N5); verified live for an unattended turn and a held one (L1-Codex), and for typing during and after a turn in a held call (its further call); a command left running in part, and sub-agents by stand-ins only | Built (AG3): the CLI's terminal status with two witnesses; verified live for an unattended turn and a held one (L3 stage C); the stalled-rule notices by stand-ins only |
+| Hold while a read-write client is attached | Built (N5; tmux `list-clients`); verified live (L1) | Built: the hold asks tmux and reads no store (`_Watch._held`); held and released live, also with typed turns (L1-Codex) | Built: the hold reads no store; held and released live (L3 stage C) |
 | Session id | Built: `--session-id` pin, which names the transcript live, and the registry check (N6) | Built: the claim of the root rollout the client's session holds open (N6), and the switch check; verified live (L1-Codex) | Built (AG2): the lock the CLI's own process holds, and the switch check; the claim verified live (L3), `/fork` through the built turn by stand-ins only |
 | Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session verified (L1) | Built, probed; resuming a TUI-made session verified (L1-Codex) | Built, probed; resuming a TUI-made conversation verified (L3) |
 | Contract typed into the client instead | Missing: submit keys undeclared; the proxy's paste and one Enter worked | Declared `ENTER ENTER` on the built-in `codex` template, never run live; the proxy's single Enter worked | Missing |
@@ -2657,24 +2669,26 @@ terminal answer.
     claimed session nor a root.
   - Item 12, *when a line reaches the file:* at most 0.18 second, so the window stands at 3
     seconds.
-- **Codex, not answered by L1-Codex; covered by stand-in tests only.** A further call for items
-  4, 5 and 10 needs its own approval in the plan's ledger.
-  - Item 4, *a command left running:* which lines follow the end of a turn that left a shell
-    command in the background while a person holds the call, and whether any turn starts when the
-    command finishes. The model ran no command in the held call, which wrote nothing for 530
-    seconds after its end. If a turn starts by itself more than the window after an end, N5
-    returns to design.
-  - Item 5, *typing:* that a line submitted during a turn and after an end in a held call write
-    what the *Store* reads show, and the typed count. The check's lines stayed in the CLI's
-    composer (in 0.172.0 an Enter sent at once after the text is a newline); a `/new` and a
-    prompt typed with a pause were submitted. The hold and its release behaved as for Claude.
-  - Item 10, *the locator in the agent's commands:* whether a command the agent runs carries the
-    attempt's result locator (N11 P2). No command lived long enough to sample. If it carries it,
-    a command that outlives a killed run makes `resume` refuse until it has ended; if not, P2
-    cannot see such a command, and N11, the security spec and the guide must say so.
-  - *What a background command does:* in call 1 a command started in the background was never
-    seen running and its file never appeared, so it appears to end with its tool call; that is
-    inferred from one call, and no command was seen running at a hang-up.
+- **Codex, answered by the further call** (*Live*, 2026-12-03, on `main` at `d8f19097f`, the
+  same CLI and model; the plan's ledger holds the figures).
+  - Item 5, *typing:* in a held call, a line submitted during a turn became a further
+    `UserMessage` item of that turn; a line submitted after an end wrote
+    `thread_settings_applied` and `task_started` and then its `UserMessage`; Esc gave
+    `turn_aborted`, which counts as an end; the record's `typed` read 3 for three lines
+    submitted. The hold and its release behaved as for Claude, here with typed turns.
+  - Item 10, *the locator in the agent's commands:* the agent's commands carry the attempt's
+    result locator (N11 P2). Each ran as a child of the pane's `codex`, in a session and process
+    group of its own, with no terminal. So a command that outlives a killed run is one that
+    `resume` sees and refuses beside until it has ended (P2).
+- **Codex, answered in part.**
+  - Item 4, *a command left running:* a command still running after an interrupted turn wrote no
+    line and started no turn for the 11 seconds it was watched, and was gone with the client at
+    the hang-up. Whether a turn starts when such a command finishes was not seen. If a turn
+    starts by itself more than the window after an end, N5 returns to design.
+  - *What a background command does:* in call 1 of stage 2 and again in the further call, a
+    command started with `&` was never seen running after its tool call and its file never
+    appeared, so it appears to end with its tool call; that is inferred.
+- **Codex, covered by stand-in tests only.**
   - *Sub-agents:* the call that asked for one got none from the model. A sub-agent that outlives
     its parent's turn, the named-thread rule and a goal's turns rest on the *Store* and
     *Measured* reads and on stand-ins.

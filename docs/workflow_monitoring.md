@@ -92,8 +92,8 @@ Every view below is read-only; the run's memo is the only authority
   `claude_unrestricted_workspace` or `agy` keeps its input open while it works
   (the default of `run` and `resume`; `--no-chat` launches it closed); so
   does a `:delivery :two-turn` call of either in its task turn, until its
-  contract turn starts. Under `--chat` given explicitly, a two-turn Claude
-  or `agy` call that can runs its task turn in its CLI's own terminal instead:
+  contract turn starts. Under `--chat` given explicitly, a two-turn Claude,
+  Codex or `agy` call that can runs its task turn in its CLI's own terminal instead:
   type into it there
   ([Type into a live call](#type-into-a-live-call)). From
   a second terminal, in the workspace:
@@ -195,12 +195,46 @@ given explicitly, a `:delivery :two-turn` call bound to
 `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
 `codex_gpt55_unrestricted_workspace` or `agy` runs its task in its CLI's own
 terminal (Claude Code's, Codex's or Antigravity's), in a tmux server of its
-own. As it starts, the
-console prints one line for it, with the command that attaches to type:
+own. The rules are the
+[providers contract](../specs/providers.md#interactive-task-turns-run---chat)'s;
+this section is how to use it.
+
+You need `tmux` on `PATH`, the CLI installed and signed in, a run without
+`--max-cost-usd`, and for `agy` a `:timeout-sec` on the call. A call with one
+provider bound in `providers.json` beside the source:
+
+```lisp
+(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule review) (export run)
+  (defrecord Review (findings List[String]))
+  (defprompt review-repo (:fills (task :text)) -> Review
+    "Review this repository for the task. Change no files.\n\nTask: {task}")
+  (defworkflow run ((task String)) -> Review
+    (provider-result providers.review :model "claude-sonnet-5-5" :effort "low"
+      :delivery :two-turn :timeout-sec 1800
+      :prompt (review-repo :task task))))
+```
+
+```sh
+echo '{"providers.review": "claude_unrestricted_workspace"}' > providers.json
+orchestrator run review.orc --chat --input task="Find dead code in src/."
+```
+
+Bind `codex_unrestricted_workspace` or `agy` (with a model that CLI serves)
+for the other two CLIs; the source does not change. As the call starts, the
+console prints one line for it, with the command that attaches to type (inside
+a parallel map the line starts with the item's label):
 
 ```text
 r[0] | two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-peer-<token>/tmux.sock attach -t orc-peer-<token>:provider-interactive
 ```
+
+Paste that command into a second terminal to type into the agent's own
+terminal; add `-r` after `attach` to watch only. The run goes on by itself
+when nobody attaches. A run that stops is continued with `resume --chat
+RUN_ID`: the `resume` line the runtime prints carries no flag, and without
+`--chat` the call runs its task launch instead
+([CLI](../specs/cli.md)).
 
 Every other two-turn call prints the same kind of line with `open input` or
 `headless` and a reason code (`interactive_capped_run` under
@@ -286,21 +320,24 @@ What differs in a Codex call:
 - The call waits for sub-agents the agent started and for the turns a goal
   starts, but it neither waits for nor ends a shell command the agent left
   running in the background: Codex runs the agent's commands outside its
-  terminal's session. In the live check such a command was never seen running
-  after the tool call that started it, and the file it was to write never
-  appeared, so it appears to end with its tool call (seen once; inferred).
+  terminal's session. In two live checks a command started with `&` was never
+  seen running after the tool call that started it, and the file it was to
+  write never appeared, so it appears to end with its tool call (inferred).
   Do not rely on a background command outliving its tool call: a task that
-  needs the command's result should tell the agent to wait for it.
+  needs the command's result should tell the agent to wait for it. A command
+  still running after a turn you interrupted started no turn while it
+  was watched and was gone with the client at the hang-up.
 - The Chat tab's continue command of the ended call is `codex fork <id>` in
   the launch directory. A Codex call whose client did not take the task shows
   its template's reason (`no_open_input`), not `interactive`.
 - No other session messages the agent through a registry, so the record's
   `peer` is 0; a process of yours that knows the session's id can still queue
   a message for it with `codex queue`.
-- What only stand-in tests cover so far: a line typed during or after a turn
-  while you hold the call, the record's typed count, a command left running
-  while you hold the call, and sub-agents
-  ([capability matrix](capability_status_matrix.md)).
+- Esc ends the running turn (`turn_aborted`), and the call goes on once nobody
+  is attached to type, as after any end. Lines typed during and after a turn,
+  the typed count and the hold were checked against the real CLI. What only
+  stand-in tests cover so far: sub-agents, a goal's turns, `codex queue` and a
+  `CODEX_HOME` store ([capability matrix](capability_status_matrix.md)).
 
 What differs in an `agy` call:
 
