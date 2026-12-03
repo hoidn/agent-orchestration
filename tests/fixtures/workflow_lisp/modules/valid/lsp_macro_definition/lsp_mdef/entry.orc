@@ -11,4 +11,6 @@
            (b (twice topic))
            (c (m.twice (shout topic)))
            (d (shout-twice topic)))
-      (string/concat a b c d))))
+      (string/concat a b c d)))
+  (defproc first-two ((items List[String])) -> List[String]
+    (list/take items 2)))

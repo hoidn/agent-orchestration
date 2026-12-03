@@ -148,6 +148,26 @@ def test_hover_on_an_own_macro_head_shows_its_defmacro_header(entry) -> None:
     assert found[0] == "**macro** `shout` · `lsp_mdef/entry.orc:7`\n\n```lisp\n(defmacro shout (text)\n```"
 
 
+# A built-in has no `.orc` definition: go-to-definition answers nothing and hover is its documentation.
+BUILTIN_CASES = {
+    "operator-head": (15, "list/take"),
+    "built-in-type": (14, "String"),
+    "built-in-form-head": (9, "let*"),
+    "header-keyword": (1, ":language"),
+}
+
+
+@pytest.mark.parametrize("case", BUILTIN_CASES)
+def test_a_built_in_has_no_definition(entry, case: str) -> None:
+    assert _target(entry, ENTRY, *BUILTIN_CASES[case]) is None
+
+
+def test_hover_on_an_operator_shows_its_type_then_its_registry_text(entry) -> None:
+    index, texts = entry
+    found = hover_at_lsp_position(index, **_cursor(ENTRY, 15, "list/take"), accepted_text_by_path=texts, roots=(ROOT,))
+    assert found[0].startswith("```text\n(list/take …): List[String]\n```\n\n**form** `list/take`")
+
+
 def test_hover_on_a_library_form_called_as_a_macro_keeps_the_registry_text(names) -> None:
     index, texts = names
     found = hover_at_lsp_position(index, **_cursor(NAMES, 29, "sp.review-revise-loop"), accepted_text_by_path=texts,
