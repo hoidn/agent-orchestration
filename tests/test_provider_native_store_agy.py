@@ -605,6 +605,36 @@ def test_transcript_ending_on_a_done_reply_without_a_tool_call_ends_on_a_reply()
     assert agy_turn_facts([USER, CALLING, _tool(), REPLY]).ends_on_reply is True
 
 
+FINISH = {**REPLY, "tool_calls": [{"name": "finish", "args": {}}]}
+
+
+def _result(status="DONE"):
+    return {"step_index": 3, "type": "GENERIC", "status": status, "source": "MODEL"}
+
+
+def test_transcript_ending_on_a_finish_call_and_its_done_result_ends_on_a_reply():
+    assert agy_turn_facts([USER, CALLING, _tool(), FINISH, _result()]).ends_on_reply is True
+
+
+FINISH_NOT_ENDING = {
+    "finish beside another call": [USER, {**REPLY, "tool_calls": [{"name": "finish", "args": {}},
+                                                                    {"name": "run_command", "args": {}}]}, _result()],
+    "finish result running": [USER, FINISH, _result("RUNNING")],
+    "finish result canceled": [USER, FINISH, _result("CANCELED")],
+    "finish with no result yet": [USER, FINISH],
+    "another tool with a done result": [USER, {**REPLY, "tool_calls": [{"name": "run_command", "args": {}}]}, _result()],
+    "finish call not done": [USER, {**FINISH, "status": "RUNNING"}, _result()],
+    "finish result not a model row": [USER, FINISH, {**_result(), "source": "SYSTEM"}],
+    "finish result not generic": [USER, FINISH, {**_result(), "type": "SYSTEM_MESSAGE"}],
+    "finish with no input before it": [SYSTEM, FINISH, _result()],
+}
+
+
+@pytest.mark.parametrize("rows", FINISH_NOT_ENDING.values(), ids=FINISH_NOT_ENDING.keys())
+def test_transcript_finish_not_ending_on_a_reply(rows):
+    assert agy_turn_facts(rows).ends_on_reply is False
+
+
 def test_transcript_holding_a_user_input_is_taken():
     assert agy_turn_facts([USER]).taken is True
 

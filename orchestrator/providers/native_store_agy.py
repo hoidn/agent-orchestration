@@ -331,8 +331,9 @@ def read_agy_transcript(path: Path, rows: Sequence[dict[str, Any]] = (),
 
 @dataclass(frozen=True)
 class AgyTurnFacts:
-    """What a transcript's rows say: `taken`, a `USER_INPUT` row is there; `ends_on_reply`, the last row is a
-    `PLANNER_RESPONSE` with status `DONE` and no tool call, after a `USER_INPUT` row; `typed`, the `USER_INPUT` rows
+    """What a transcript's rows say: `taken`, a `USER_INPUT` row is there; `ends_on_reply`, after a `USER_INPUT` row
+    the last row is a `PLANNER_RESPONSE` with status `DONE` and no tool call, or the last two are such a reply whose
+    only tool call is named `finish` and that call's `MODEL` `GENERIC` result row with status `DONE`; `typed`, the `USER_INPUT` rows
     after the first whose `source` is `USER_EXPLICIT`; `models`, the `model` of the `PLANNER_RESPONSE` rows in order of
     first use."""
 
@@ -342,10 +343,27 @@ class AgyTurnFacts:
     models: tuple[str, ...]
 
 
+def _done_reply(row: dict[str, Any]) -> bool:
+    return (row.get("type"), row.get("status")) == ("PLANNER_RESPONSE", "DONE")
+
+
+def _finish_ended(call: dict[str, Any], result: dict[str, Any]) -> bool:
+    """A done reply whose only tool call is `finish`, then that call's result: the row after it (a call carries no id;
+    each call's result is the next row in order), a `MODEL` `GENERIC` row with status `DONE`."""
+    calls = call.get("tool_calls")
+    only_finish = isinstance(calls, list) and len(calls) == 1 and isinstance(calls[0], dict) \
+        and calls[0].get("name") == "finish"
+    return _done_reply(call) and only_finish \
+        and (result.get("source"), result.get("type"), result.get("status")) == ("MODEL", "GENERIC", "DONE")
+
+
 def _ends_on_reply(rows: Sequence[dict[str, Any]], inputs: list[dict[str, Any]]) -> bool:
-    last = rows[-1] if rows else {}
-    return bool(inputs) and (last.get("type"), last.get("status")) == ("PLANNER_RESPONSE", "DONE") \
-        and not last.get("tool_calls")
+    """A last `DONE` reply with no tool call, or a `finish` call and its `DONE` result as the last two rows; either
+    after a `USER_INPUT` row (the last two rows are never one, by their types)."""
+    if not inputs:
+        return False
+    last = rows[-1]
+    return (_done_reply(last) and not last.get("tool_calls")) or (len(rows) >= 2 and _finish_ended(rows[-2], last))
 
 
 def agy_turn_facts(rows: Sequence[dict[str, Any]]) -> AgyTurnFacts:
