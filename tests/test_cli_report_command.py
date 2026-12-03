@@ -202,3 +202,40 @@ def _wait_for(predicate, timeout: float = 30) -> None:
     while not predicate():
         assert time.monotonic() < deadline, "condition not reached"
         time.sleep(0.05)
+
+
+# --- interactive, agy (plan T5.6): the same lines for an `agy` call ----------------------------------------------
+
+from tests.test_dashboard_chat_tab import interactive_live_agy  # noqa: E402,F401
+
+
+def test_report_of_an_interactive_agy_attempt_with_a_typed_line_prints_its_count(kits, homes):
+    from tests.test_dashboard_chat_tab import _agy_home
+    from tests.test_workflow_evaluated_interactive_turn import _agy_keys, _agy_turn_running
+    _agy_home(homes)
+    kit = kits("block", clis=("agy",), timeout=120)
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _agy_turn_running(kit)
+        _send(record, "go on", "Enter")
+        _wait_for(lambda: "\r" in _agy_keys(kit) or "\n" in _agy_keys(kit))
+        kit.release("item0")
+        process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    _code, text, _err = _kit_run(kit, "report", "--run-id", _run_dir(kit).name)
+
+    assert process.returncode == 0
+    assert [line for line in text.splitlines() if "typed in the terminal" in line] == [
+        "- typed in the terminal: `1 (attempt 1)`"]
+
+
+def test_report_of_an_interactive_agy_row_in_flight_prints_the_type_line(interactive_live_agy):
+    kit, run_root, record, _process = interactive_live_agy
+    _code, text, _err = _kit_run(kit, "report", "--run-id", run_root.name)
+    socket = f"/tmp/{record['reservation']['namespace']}/tmux.sock"
+    flight = text.split("## In Flight", 1)[1].split("\n\n", 1)[0]
+
+    assert f"tmux -S {socket} attach -t {record['reservation']['namespace']}:provider-interactive" in flight

@@ -587,13 +587,13 @@ def test_message_a_run_page_whose_messages_directory_is_unreadable_still_renders
 # --- interactive: the live row of a two-turn call whose task turn runs in its CLI's terminal (design N10) ---------
 
 
-def _interactive_live(tmp_path, cli: str, taken):
+def _interactive_live(tmp_path, cli: str, taken, timeout_sec: int | None = None):
     """A `--chat` run whose one map item, a two-turn call of `cli`, has its task turn blocked in the stand-in TUI,
     once `taken(record)` holds; yields the kit, the run root, the interactive record and the run's process."""
     from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers, _interactive, _wait
     if shutil.which("tmux") is None:
         pytest.skip("tmux is unavailable")
-    kit = build_kit(tmp_path, (cli,))
+    kit = build_kit(tmp_path, (cli,), timeout_sec=timeout_sec)
     source = (kit.ws / "main.orc").read_text()
     (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli=cli),
                                                     CALL.format(cli=cli) + " :delivery :two-turn"))
@@ -622,6 +622,23 @@ def interactive_live_codex(tmp_path, homes):
     """The same with a two-turn Codex call, once the Codex stand-in has a rollout in the scratch `CODEX_HOME`."""
     codex = homes.parent / ".codex"
     yield from _interactive_live(tmp_path, "codex", lambda _record: any(codex.glob("sessions/**/rollout-*.jsonl")))
+
+
+def _agy_home(homes: Path) -> Path:
+    """The scratch `agy` home, with the conversation index the shape check before the launch reads."""
+    from tests.test_workflow_evaluated_interactive_turn import AGY_SCHEMA, _agy_index
+    home = homes.parent / ".gemini" / "antigravity-cli"
+    home.mkdir(parents=True)
+    _agy_index(home, AGY_SCHEMA)
+    return home
+
+
+@pytest.fixture
+def interactive_live_agy(tmp_path, homes):
+    """The same with a two-turn `agy` call (it needs a `:timeout-sec`), once the stand-in has stored the task."""
+    home = _agy_home(homes)
+    yield from _interactive_live(tmp_path, "agy", lambda _record: any(home.glob("brain/*/.system_generated/logs/*")),
+                                 timeout_sec=120)
 
 
 def _state(page: str) -> list[str]:
@@ -818,3 +835,40 @@ def test_interactive_codex_ended_row_continues_with_codex_fork_of_the_session_la
     assert (reason, command.argv, command.cwd) == ("call_ended", ["codex", "fork", printed],
                                                    kit.ws / "reviews" / "item0")
     assert printed == json.loads((attempt / "interactive-turn.json").read_text())["session_id"]
+
+
+# --- interactive, agy (plan T5.6): the live and ended rows of a two-turn `agy` call ----------------------------------
+
+def test_interactive_agy_live_row_has_its_reason_then_the_watch_and_type_lines(interactive_live_agy):
+    kit, run_root, record, _process = interactive_live_agy
+    socket, target = f"/tmp/{record['reservation']['namespace']}/tmux.sock", \
+        f"{record['reservation']['namespace']}:provider-interactive"
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert chat(page)["reasons"] == ["interactive"]
+    assert chat(page)["commands"][-2:] == [["tmux", "-S", socket, "attach", "-r", "-t", target],
+                                           ["tmux", "-S", socket, "attach", "-t", target]]
+    assert _state(page) == ["running"]
+
+
+def test_interactive_agy_ended_row_continues_the_claimed_conversation(tmp_path, homes):
+    from tests.test_workflow_evaluated_interactive_turn import CALL
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is unavailable")
+    home = _agy_home(homes)
+    kit = build_kit(tmp_path, ("agy",), timeout_sec=60)
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="agy"), CALL.format(cli="agy") + " :delivery :two-turn"))
+    kit.plan({"item0": "ok", "serial": "converse"})
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        _out, err = process.communicate(timeout=120)
+    finally:
+        kill_call_processes(kit)
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    (conversation,) = [path.stem for path in (home / "presence").glob("*.lock")]
+    facts = chat(_tab(kit.ws, run_root, _names(run_root)["item0"]))
+
+    assert process.returncode == 0, err
+    assert (facts["reasons"], facts["commands"]) == (
+        ["call_ended"], [["cd", str(kit.ws.resolve() / "reviews" / "item0"), "&&", "agy", "--conversation", conversation]])

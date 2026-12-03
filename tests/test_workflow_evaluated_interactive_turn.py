@@ -2601,7 +2601,7 @@ sys.stdin.readline()
 """
 
 
-class _Holder:
+class _AgyLockHolder:
     """`sh` (whose pid is the reader's `group`) and its one child, a Python process holding `ids`' presence locks
     until `release`, then living on with none."""
 
@@ -2640,13 +2640,13 @@ def agy_live(tmp_path):
     home = tmp_path / ".gemini" / "antigravity-cli"
     (home / "conversations").mkdir(parents=True)
     _agy_index(home, AGY_SCHEMA)
-    holders: list[_Holder] = []
+    holders: list[_AgyLockHolder] = []
     reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
                                                tmp_path, 0.0)
     notes: list[str] = []
     reader.started(SimpleNamespace(socket_path=socket, target=target), tmp_path, notes.append, notes.append)
     live = SimpleNamespace(reader=reader, home=home, notes=notes,
-                           hold=lambda *ids: holders.append(_Holder(home, short, *ids)) or holders[-1])
+                           hold=lambda *ids: holders.append(_AgyLockHolder(home, short, *ids)) or holders[-1])
     yield live
     for holder in holders:
         holder.close()
@@ -2769,8 +2769,8 @@ def test_agy_end_waits_until_the_timeout(kits, agy, mode):
     _agy_done(kit)
 
 
-def _wait_status(kit, state: str, timeout: float = 30) -> None:
-    _wait(lambda: f"state={state}" in _agy_statuses(kit), timeout=timeout)
+def _wait_status(kit, state: str, timeout: float = 30, name: str = "item0") -> None:
+    _wait(lambda: f"state={state}" in _agy_statuses(kit, name), timeout=timeout)
 
 
 def _kill_filters(kit) -> None:
@@ -2924,3 +2924,263 @@ def test_agy_map_item_in_an_untrusted_directory_runs_headless_and_the_other_inte
                                                ("open input", "interactive_task_not_taken")]
     assert ("--input-format" in _argvs(kit, "item0")[1], _conversation_of(_argvs(kit, "item1")[1])) == (
         True, _agy_held(agy)[0])
+
+
+# --- agy: processes, the operator and the record (plan T5.6; design AG9, AG10, AG12) --------------------------------
+#
+# T1.6 to T1.8's cases for an `agy` call. Every ending is checked for what it leaves: no process carrying the call's
+# result locator, no status filter and no tmux server.
+
+AGY_SERIAL = "(provider-result providers.agy :prompt prompts.serial :inputs (task reports)"
+
+
+def _agy_serial_kit(kits, mode: str, *, serial: str | None = None, **options):
+    """The kit with one two-turn `agy` map item in `mode`; with `serial`, the serial call is a two-turn `agy` call
+    in that mode (its stand-in is named `serial`)."""
+    options.setdefault("timeout", 60)
+    kit = kits(mode, clis=("agy",), serial=serial or "converse", **options)
+    if serial is not None:
+        source = (kit.ws / "main.orc").read_text()
+        (kit.ws / "main.orc").write_text(source.replace(SERIAL, AGY_SERIAL + " :delivery :two-turn"))
+    return kit
+
+
+def _agy_turn_running(kit, name: str = "item0", count: int = 1) -> dict:
+    """The latest interactive record, of `count`, once the call `name`'s client has taken the task (it reads
+    working)."""
+    _wait(lambda: _interactive(kit, count) is not None and "state=working" in _agy_statuses(kit, name))
+    return _interactive(kit, count)
+
+
+def _agy_left(kit) -> tuple[list[int], list[int], bool]:
+    """What an ending leaves: call processes, status filters, and whether every server is gone."""
+    return call_processes(kit), _filters(kit), _no_server_left(kit)
+
+
+@pytest.mark.parametrize("serial", [False, True], ids=["map", "serial"])
+def test_agy_signal_ctrl_c_during_the_task_turn_exits_130_with_one_resume_line(kits, agy, serial):
+    kit = _agy_serial_kit(kits, "ok" if serial else "block", serial="block" if serial else None)
+    process = start_cli(kit, *RUN, "--chat")
+    _agy_turn_running(kit, "serial" if serial else "item0", 2 if serial else 1)
+    process.send_signal(signal.SIGINT)
+    _stdout, stderr = process.communicate(timeout=60)
+
+    assert process.returncode == 130, stderr
+    assert len(resume_lines(stderr)) == 1
+    _wait(lambda: _agy_left(kit) == ([], [], True), timeout=10)
+    assert _agy_keys(kit, "serial" if serial else "item0") == []
+
+
+def test_agy_signal_three_in_a_row_leave_no_server_no_filter_and_no_process(kits, agy):
+    kit = _agy_serial_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    _agy_turn_running(kit)
+    for _ in range(3):
+        process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert process.returncode == 130
+    _wait(lambda: _agy_left(kit) == ([], [], True), timeout=10)
+
+
+def _agy_killed(kits, *, serial: bool = False):
+    """A `--chat` run SIGKILLed while its `agy` call's turn is blocked: the client, its server and its status filter
+    live on."""
+    kit = _agy_serial_kit(kits, "ok" if serial else "block", serial="block" if serial else None)
+    process = start_cli(kit, *RUN, "--chat")
+    record = _agy_turn_running(kit, "serial" if serial else "item0", 2 if serial else 1)
+    process.send_signal(signal.SIGKILL)
+    process.communicate(timeout=30)
+    return kit, record
+
+
+def test_agy_kill_of_the_run_leaves_the_client_and_resume_refuses_with_its_lines(kits, agy):
+    kit, record = _agy_killed(kits)
+    survivors, filters = call_processes(kit), _filters(kit)
+    socket = str(_socket(record))
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert _server_alive(record) and survivors and filters
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    target = f"{record['reservation']['namespace']}:{interactive_turns.WINDOW}"
+    assert any(line.split()[-5:] == ["-S", socket, "attach", "-t", target] for line in stderr.splitlines()), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", socket, "kill-server"]]
+
+
+def test_agy_kill_then_invalidate_refuses_with_the_lines(kits, agy):
+    kit, record = _agy_killed(kits, serial=True)
+    rows = [json.loads(line) for line in (_run_dir(kit) / "memo.jsonl").read_text().splitlines()]
+    first = next(row["identity"] for row in rows if row["record"] == "committed")
+
+    code, _stdout, stderr = _run(kit, "invalidate", _run_dir(kit).name, first)
+
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", str(_socket(record)), "kill-server"]]
+
+
+def test_agy_kill_then_the_printed_kill_server_lets_resume_rerun_the_call_in_a_new_conversation(kits, agy):
+    kit, _record = _agy_killed(kits)
+    (first,) = _agy_held(agy)
+    _code, _stdout, refused = _run(kit, "resume", _run_dir(kit).name)
+    (command,) = _kill_server_line(refused)
+    subprocess.run(command, check=True, timeout=10)
+    _wait(lambda: _agy_left(kit) == ([], [], True), timeout=15)
+    kit.plan({"item0": "ok", "serial": "converse"})
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+    contract = _argvs(kit, "item0")[-1]
+
+    assert code == 0, stderr
+    assert (kit.attempt_dir("item0").name, _committed(kit)) == (
+        "attempt-2", ['"reviews/item0.md"', '"reviews/serial.md"'])
+    assert _conversation_of(contract) != first          # the printed `resume` has no flag: headless, a new one
+
+
+def test_agy_daemon_outlives_a_turn_ended_by_its_timeout_carrying_the_attempts_locator(kits, agy):
+    """`daemon`, held by an attached terminal until the call's timeout: the hang-up ends the client's process group,
+    its server and its status filter, not the stand-in's child in a session of its own, which still carries the
+    attempt's result locator (the question plan task T5.8 answers from stage C): the scan `resume`'s refusal uses
+    (`attempt_processes`) names its pid. The test ends it. Whether `resume` refuses is not asserted: the attempt failed
+    (`provider_timeout`), and the refusal as built covers pending attempts only (reported for a ruling)."""
+    from orchestrator.workflow.evaluated.attempt_processes import attempt_processes
+    kit = _agy_serial_kit(kits, "daemon", timeout=10)
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        record = _agy_turn_running(kit)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=False)
+        process.communicate(timeout=60)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    daemons = [pid for pid in call_processes(kit) if b"time.sleep(300)" in Path(f"/proc/{pid}/cmdline").read_bytes()]
+    try:
+        (record_path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+        attempt = record_path.parent.relative_to(_run_dir(kit)).as_posix()
+
+        assert (process.returncode, _failed(kit), _turn_record(kit)["ended"]) == (1, ["provider_timeout"], "timeout")
+        assert (len(daemons), _filters(kit), _no_server_left(kit)) == (1, [], True)
+        assert attempt_processes(_run_dir(kit).name, [attempt]) == {attempt: daemons}
+    finally:
+        for pid in daemons:
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_agy_typed_line_during_the_turn_is_a_further_turn_the_contract_waits_for(kits, agy):
+    kit = _agy_serial_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _agy_turn_running(kit)
+        _send(record, "go on with the review", "Enter")
+        _wait(lambda: "\r" in _agy_keys(kit) or "\n" in _agy_keys(kit))
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    labels = _agy_labels(agy, _agy_held(agy)[0])
+
+    assert process.returncode == 0, stderr
+    assert (labels.count("USER_INPUT"), labels[-1], len(_argvs(kit, "item0"))) == (2, "PLANNER_RESPONSE", 2)
+    assert _turn_record(kit)["typed"] == 1
+
+
+def test_agy_switch_by_a_typed_fork_with_a_read_write_client_attached_fails_only_once_it_detaches(kits, agy):
+    kit = _agy_serial_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        record = _agy_turn_running(kit)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=False)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
+        _send(record, "/fork", "Enter")
+        kit.release("item0")
+        _wait(lambda: len(_agy_held(agy)) == 2)
+        time.sleep(interactive_turns.QUIET_SEC + 1)
+        assert (process.poll(), _server_alive(record)) == (None, True), "the turn ended under a read-write terminal"
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit), len(_argvs(kit, "item0"))) == (
+        1, ["interactive_session_switched"], 1), stderr
+    assert _turn_record(kit)["ended"] == "session_switched"
+    assert _agy_left(kit) == ([], [], True)
+
+
+@pytest.mark.parametrize("mode, timeout, ended", [("ok", 60, "idle"), ("block", 4, "timeout"),
+                                                  ("exit_early", 60, "client_exited"),
+                                                  ("exit_unstarted", 60, "not_taken"), ("trust", 60, "not_taken")])
+def test_agy_record_names_how_the_turn_ended(kits, agy, mode, timeout, ended):
+    """`signal` is read below, `session_switched` in the `/fork` tests above."""
+    kit = _agy_serial_kit(kits, mode, timeout=timeout)
+    _run(kit, *RUN, "--chat")
+
+    assert _turn_record(kit)["ended"] == ended
+    assert _agy_left(kit) == ([], [], True)
+
+
+def test_agy_record_of_a_signal(kits, agy):
+    kit = _agy_serial_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    _agy_turn_running(kit)
+    process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert _turn_record(kit)["ended"] == "signal"
+
+
+def test_agy_record_copies_the_full_transcript_at_hang_up_with_mode_0600_and_no_database(kits, agy):
+    """`compacted` rewrites `transcript.jsonl` shorter and leaves `transcript_full.jsonl` whole: the copy is the
+    latter."""
+    kit = _agy_serial_kit(kits, "compacted")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    record = _turn_record(kit)
+    logs = agy / "brain" / record["session_id"] / ".system_generated" / "logs"
+    (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
+
+    assert (copy.read_bytes(), oct(copy.stat().st_mode & 0o777)) == ((logs / "transcript_full.jsonl").read_bytes(),
+                                                                     "0o600")
+    assert copy.read_bytes() != (logs / "transcript.jsonl").read_bytes()
+    assert not [path for path in copy.parent.rglob("*") if path.suffix == ".db" or path.name.endswith(("-wal", "-shm"))]
+
+
+def test_agy_record_holds_its_facts(kits, agy):
+    kit = _agy_serial_kit(kits, "ok")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    record = _turn_record(kit)
+
+    assert record == {"schema_version": "interactive_turn.v1", "ended": "idle", "session_id": _agy_held(agy)[0],
+                      "typed": 0, "peer": 0, "models": ["stand-in"], "status": {"state": "done", "kind": None},
+                      "index": {"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": 0}, "agy_version": "1.5.20"}
+
+
+def test_agy_status_file_holds_the_statuses_and_no_other_pane_output(kits, agy):
+    """Every line is a status the stand-in set (the pipe attaches after the start, so the first may be missed), in
+    order, with nothing of the screen it drew."""
+    kit = _agy_serial_kit(kits, "ok")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive-status.jsonl")
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    own = [row["status"] for row in _agy_log(kit) if "status" in row]
+
+    assert all(sorted(line) == ["time", "value"] for line in lines)
+    values = [line["value"] for line in lines]
+    assert values and values == own[len(own) - len(values):]
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
