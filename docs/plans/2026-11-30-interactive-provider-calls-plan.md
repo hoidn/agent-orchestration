@@ -1,11 +1,11 @@
 # Interactive Provider Calls: Implementation Plan
 
 **Status: T1 and T2 on `main` (T2.1 and T2.2; owner decision 6, 2026-12-02), T2's owner's
-browser check T2.3 not recorded; T3 (the Codex client) built on `interactive/t3` (T3.0 on `main`;
-T3.6 not needed; T3.7, the documents, done), L1-Codex run in two stages, items 4, 5 and 10 and
-the sub-agent call left to stand-ins; T5 (the `agy` client)
-designed and selected on 2026-12-02, the hand stages of its live check L3 run with no terminal
-answer, none of it built; T4 and T6 not started.**
+browser check T2.3 not recorded; T3 (the Codex client) on `main` (T3.6 not needed), L1-Codex run
+in two stages, items 4, 5 and 10 and the sub-agent call left to stand-ins; T5 (the `agy` client)
+built on `interactive/t5` (T5.1 to T5.3, T5.5 to T5.7; T5.8 not needed), its live check L3 run
+by hand and then through the built turn (stage C) with no terminal answer, what it did not show
+live left to stand-ins; T4 and T6 not started.**
 T1 (the Claude client) is built and merged, and its live check L1-Claude passed
 ([ledger](#ledger)). This plan orders the prerequisites of the
 [design](../design/provider_interactive_calls.md):
@@ -35,7 +35,7 @@ its `gpt55` twin), and to `agy`.
 | **T3** Codex client | Unchanged, but a task of one word now runs headless | **The same as T1, for Codex,** with these differences. The call waits for sub-agents and for a goal's turns, but not for a shell command the agent left running in the background. A dialog at start makes the call fall back to its headless task launch, since Codex has no open input. `/new`, a resumed or a forked session inside the terminal fails the attempt. No other session can message the agent through a registry | Unchanged |
 | **T4** the rest | `activity.txt` shows each line typed in the terminal; if L2 requires it, usage includes the task turn | The same | Unchanged |
 | **T5** `agy` (owner decision 3, decided 2026-12-02) | Unchanged | Unchanged | Its TUI, as in T1, for a call that has a `:timeout-sec`, in a directory `agy` trusts. The call waits for background commands, subagents and timers the agent set, and not for a daemon. Elsewhere, without a timeout, and for a call that forks a session: headless with a reason |
-| **T6** migration | The three workflows run their calls this way when launched with `--chat` | The same | `agy` calls stay headless unless T5 is built |
+| **T6** migration | The three workflows run their calls this way when launched with `--chat` | The same | `agy` calls run this way where they have a `:timeout-sec` and a directory `agy` trusts (T5) |
 
 Not delivered by any tranche:
 
@@ -87,6 +87,7 @@ What this makes harder is listed in the
 | The registry probe (two live Claude task turns), standing for T1.0's replay | Run 2026-11-30 ([ledger](#ledger)) | Done; it set Claude's end rule (design N5) |
 | L1-Claude, with L2 inside it | Run 2026-11-30 on `ea8b87226`, passed with cases not shown ([ledger](#ledger)) | T1.6 to T1.9, which ran after it; T4's metering |
 | L1-Codex | Stages 1 and 2 run on 2026-12-02 with no terminal answer ([ledger](#ledger)); items 4, 5 and 10 and the sub-agent call not answered live, covered by stand-ins only | Stage 1 before T3.1 to T3.3; stage 2 before the owner relies on T3 |
+| L3-`agy` | Stages A, B and C run on 2026-12-02 with no terminal answer ([ledger](#ledger)); what stage C did not show live covered by stand-ins only | Stages A and B before T5.1; stage C before T5 merges |
 
 ## Rules For Every Task
 
@@ -461,10 +462,11 @@ The browser link of T2 reaches any interactive row that shows attach lines, so T
 
 ### T5: `agy` (owner decision 3; gated)
 
-Designed and selected on 2026-12-02; none of it is built. The contract is the design's
+Designed and selected on 2026-12-02 and built that day on `interactive/t5` (T5.1 to T5.3, T5.5
+to T5.7; T5.8 not needed). The contract is the design's
 [The `agy` Client](../design/provider_interactive_calls.md#the-agy-client), items AG1 to AG12.
-L3's two hand stages ran that day with the real CLI and gave no terminal answer
-([ledger](#ledger)); its stage C runs the built turn.
+L3's two hand stages ran that day with the real CLI and gave no terminal answer, and its stage C
+then ran the built turn and gave none either ([ledger](#ledger)).
 
 **Goal.** Under `run --chat`, a two-turn call of the built-in `agy` that has a `:timeout-sec`
 runs its task turn in the `agy` TUI, in the attempt's private tmux server. Then:
@@ -490,10 +492,10 @@ that forks a session and a CLI whose index has another shape run headless, each 
 | The agy fork step (`orchestrator/providers/agy_fork.py`) and its stand-in TUI | On `main` | T5.1, T5.5 |
 | The reader seam (T3.0): `_READERS` in `interactive_turns.py` | On `main` (`f457cb8bf`, revised in `7e0abf8bf`) | T5.5 |
 | L3 stages A and B, with no terminal answer | Run on 2026-12-02 ([ledger](#ledger)) | Done |
-| T3.2: an interactive row is selected by `task_turn=True`, and an id is passed only into a row with `${SESSION_ID}` | Built (`48877a380`), on `interactive/t3`; on `main` when T3 merges | T5.2, T5.5 |
-| T3.4 on `main`: Codex's reader beside Claude's, and `interactive.json` with a `session_id` only where one is pinned | Built (`f507cb304`, revised), on `interactive/t3`; on `main` when T3 merges | T5.2, T5.5: they change the same module |
+| T3.2: an interactive row is selected by `task_turn=True`, and an id is passed only into a row with `${SESSION_ID}` | On `main` (`48877a380`) | T5.2, T5.5 |
+| T3.4 on `main`: Codex's reader beside Claude's, and `interactive.json` with a `session_id` only where one is pinned | On `main` (`f507cb304`, revised) | T5.2, T5.5: they change the same module |
 | The owner's choice on trust (design, open decision 1) | Open; T5 is built with the refusal | Nothing: a later switch |
-| The coordinator's ledger row for stage C, naming its commit | Not written | Stage C |
+| The coordinator's ledger row for stage C, naming its commit | Written ([ledger](#ledger)); stage C run | Stage C |
 | Linux `/proc` and tmux | On this machine | T5.1, T5.3, T5.5 |
 
 **What T5 adds to the seam.** T3.0 put Claude's reads behind a reader, made for the call from
@@ -508,6 +510,9 @@ adds, each answered with nothing by Claude's and Codex's readers:
   that write to `activity.txt` and to the console: with them it pipes the pane into the status
   filter, looks for the trust dialog until the claim, and writes the notices of a stalled rule;
 - a sentence for the console line when the task was not taken: the trust dialog, a sign-in.
+
+The review of T5 added a fifth, `refused`: whether the client shows the trust dialog, which ends
+the turn as not taken through the shared hang-up (before, the reader closed the pane itself).
 
 The client is ended by the shared `hang_up`, so nothing is added there.
 
@@ -543,8 +548,8 @@ none reads or writes the owner's store.
 | T5.3 | **Built (16a2d2add, b75b94e56), on `interactive/t5`.** New: `orchestrator/providers/native_store_agy.py`, `tests/test_provider_native_store_agy.py`. It imports `read_complete_lines` from `native_store.py` and changes nothing there | **The reads of the client's state (AG2, AG3, AG4, AG9).** Small functions, no rule state:<br>• the home, from the call's `HOME`<br>• the status filter, run as a module by `pipe-pane`: it reads the pane's output from standard input and appends one line to a file for each OSC 7501 sequence, ended by BEL or by ST, with its time and value; a value over 256 bytes is recorded as too long; it writes nothing else<br>• the reader of that file's complete lines: each value's fields (`state`, and `kind` when it has one), the last status, and the last one whose `state` is not `idle`<br>• whether the index exists with the columns the turn reads (`conversation_id`, `status`, `not_fully_idle`, `workspace_uris`)<br>• a reader of one conversation's index row over one `mode=ro` connection. At every read it compares the device and inode of the index's path with the open file's, and opens again on a difference or after an error. It returns the row, or `missing` or `unreadable`, and leaves no transaction open<br>• the one child of a given parent pid, and the `presence` files it holds open (`/proc/<pid>/fd`); nothing is matched by `exe`<br>• the conversations new since a listing whose index row names a directory, compared as decoded real paths, and whose transcript holds a `USER_INPUT` row<br>• the transcript: `transcript.jsonl` as complete lines from a cursor, read again from its start when the file is shorter than the cursor or has another inode; whether it holds a `USER_INPUT` row; whether it ends on a reply (a last `PLANNER_RESPONSE` with status `DONE` and no tool call, or one whose only call is `finish` followed by that call's `DONE` result row); and, for the record, the path of `transcript_full.jsonl` (else `transcript.jsonl`), the typed count and the models | Over synthesized bytes, files and child processes:<br>• the filter writes one line for a sequence ended by BEL and one for a sequence ended by ST, also when a sequence arrives split over two reads; it writes none for other output; a value that is too long is recorded as such<br>• each of the six values L3 recorded gives its `state` and `kind`; the done value with its `msg` reads `done`; a value with no `state` field reads as unknown<br>• over the lines done then idle, the last state that is not `idle` is `done`; over working then idle it is `working`; over idle alone there is none<br>• a row read while another connection holds rows not yet checkpointed returns the newer value (the test fails with `immutable=1`)<br>• after the index is replaced by a new file, the reader returns the new file's row (the test fails without the inode comparison)<br>• a locked index, a missing index, a missing row, a NULL and a missing column read as `unreadable` or `missing`, never as idle<br>• the lock read returns the id held by the child of the given pid, and ignores a lock held by a grandchild, a lock held by a process outside, and a lock file nobody holds; a child whose `exe` link names a deleted file is still found<br>• a home set only in the orchestrator's own environment is not used<br>• a transcript ending on a tool row, a `SYSTEM_MESSAGE`, a `CHECKPOINT`, an error row, a `CANCELED` row, a reply that calls a tool or the input itself does not end on a reply; one ending on a `DONE` reply without a tool call does, and so does one ending on a `finish` call and its `DONE` result; a reply that calls `finish` and another tool does not; a transcript rewritten shorter is read again from its start<br>• a directory given through a symlink, and a URI with an escaped character, compare equal to their real path; a conversation whose transcript begins with a system row is not counted as taken<br>• the typed count leaves out the first input and every row whose `source` is not `USER_EXPLICIT`; the models are those of the `PLANNER_RESPONSE` rows | synthesized fixtures | `tests/test_provider_native_store_agy.py` | None |
 | T5.5 | **Built (b89e6ef7f, 9cb9bff5c), on `interactive/t5`.** **After T3.4 is on `main`** (the same module), in one change with T5.2. Changed: `orchestrator/workflow/evaluated/interactive_turns.py`, `tests/stand_in_kit.py` and `tests/test_stand_in_kit.py` (the kit's `agy` runs `fake_agy.py` by `exec` when its argv has `-i`, so the TUI is the wrapper's one child; with `-p` it keeps its stream behaviour), `tests/test_workflow_evaluated_interactive_turn.py` | **The task turn (AG1 to AG9):** `agy`'s reader in `_READERS` and the four additions to the seam (above). Claude's and Codex's readers answer each addition with nothing. The trust condition (`TRUST`, `_rows`) and `_version` are imported from `agy_fork.py`, which does not change.<br>• Before the reservation: no `:timeout-sec`, headless with `interactive_no_timeout`; the index's shape, else headless with `interactive_store_unsupported`.<br>• Start: list `conversations/`, record `agy --version`, write `interactive.json` with no `session_id`, start the row with the two status variables in the TUI's environment, then pipe the pane into the status filter.<br>• Each poll until a conversation is claimed: the trust dialog's text on the pane gives `interactive_task_not_taken` at once; the claim, by the wrapper's child; the "taken" condition (a `USER_INPUT` row in the transcript) and the 60-second grace. A status still `blocked` with `kind=auth` when the grace ends makes the fallback's line say that a sign-in is needed. After the claim the pane is not searched for the dialog's text.<br>• Each poll after it: the end rule's five conditions, with done read as "the last state that is not `idle` is `done`" and the status unknown when the pane is no longer piped; the notices of design AG3, one line to `activity.txt` and one to the console, once a turn each; a lock on another conversation, with nobody attached to type, gives `interactive_session_switched`.<br>• Not taken: end the client, then the check for a conversation taken in the last moment.<br>• End: `hang_up`, as for Claude; then the record and the copy. The runtime types nothing into the client.<br>`usage.json` is `complete: false` | Through `python -m orchestrator run --chat`, with the kit and one two-turn `agy` call:<br>• the committed value, `prompt.txt` and the program digest equal a run without the flag; one console line with its code<br>• the interactive argv is the row with `T1` last; the pane's `PATH` is the call's; the TUI's environment holds the two status variables, and the contract launches' does not; `interactive.json` has no `session_id`; launches 2 and 3 carry `--conversation C`, `C` being the id whose lock the stand-in held<br>• the status at the start, `blocked` for a second and then `idle`, ends nothing and writes no notice; `auth` is not taken, and its line names the sign-in<br>• `trust` runs headless within seconds, long before the grace, with `interactive_task_not_taken`; the stand-in received no key<br>• `quote_trust` commits: the sentence on the pane after the claim ends nothing<br>• `exit_unstarted`, `no_prompt`, `no_lock` and `child_lock` are not taken<br>• `ok` ends on a done value that carries a `msg`<br>• `bg_after_end`, `timer` and `subagent` wait for the turn the stand-in starts itself; so does `reconciled`, whose row reads idle and fully idle through the wait; so does `early_done`, held by the row; so does `index_replaced`<br>• `daemon` ends after its turn with the stand-in's child still running<br>• `written_done` does not end during the tool step<br>• `queued` waits for the queued line's turn; `compacted` and `finish` end after their turn<br>• a key sent to the prompt after the done, with nothing submitted, does not hold the turn: the status reads `idle`, the turn ends, and the contract follows<br>• a key and then a submitted line after the done do hold it: the status reads `working`, and the contract follows that turn's end<br>• an `idle` with no done before it, as at the start, ends nothing<br>• `bg_never`, `no_status`, `unknown_state`, `question` and `no_row` wait until their timeout; so does a turn whose status filter is killed<br>• `no_status`, a killed filter, `question`, `unknown_state` and `early_done` each write their one line, with the code that names the cause; `question`'s names the kind and `early_done`'s the index<br>• a read-write client holds the turn and a read-only one does not<br>• in every mode the stand-in received no key from the runtime; after `ok` it was ended by the hang-up, and nothing of it is left<br>• a typed `/fork` moves the lock, and the attempt fails `interactive_session_switched` with `C` not resumed; `exit_early` fails `interactive_client_exited`<br>• two items of a map with the same prompt in one directory resume their own conversations; with `:workspace` per item and one `trust` directory, that item runs headless and the other interactive<br>• an index without a column the turn reads gives `interactive_store_unsupported`, and a call with no `:timeout-sec` gives `interactive_no_timeout`, each with nothing started<br>• `--max-cost-usd` gives `interactive_capped_run`; the attempt's usage is incomplete<br>• the module's existing test of a map with an `agy` item changes: that item's line reads `interactive`; every other Claude and Codex test of the module passes unchanged | the kit with `fake_agy.py` | `tests/test_workflow_evaluated_interactive_turn.py -k agy`, then the whole module; `tests/test_stand_in_kit.py` | Providers: "The task turn", "The end rule", "Ending the client", "Failures", "Usage"; the open-input sentence on a two-turn `agy` call; that the `agy` turn is Linux only. State: the attempt files |
 | T5.6 | **Built (a8e75e240), on `interactive/t5`.** **After T5.5.** Tests only: `tests/test_workflow_evaluated_interactive_turn.py`, `tests/test_dashboard_chat_tab.py`, `tests/test_cli_report_command.py`. No production file is expected to change; a defect a test finds is fixed test-first | **Processes, the operator and the record for `agy` (AG9, AG10, AG12).** T1.6 to T1.8's tests, repeated for an `agy` call | • Ctrl-C during the turn exits 130 with one `resume` line and leaves no process with the locator, no status filter and no server<br>• three signals; SIGKILL of the run, then `resume` and `invalidate` refusing with the lines; after the printed `kill-server`, `resume` reruns the call in a new conversation and commits<br>• `daemon`, ended by a timeout: the stand-in's child, in a session of its own, is not ended by the hang-up; `resume` then refuses and names its pid<br>• a line sent with `tmux send-keys` is a further turn the contract waits for; with a read-write client attached, a typed `/fork` fails `interactive_session_switched` only once the terminal detaches<br>• each ending writes its value; `session.jsonl` equals `transcript_full.jsonl`, with mode 0600, and no database is copied; `interactive-status.jsonl` holds the statuses and no other pane output; `models`, `typed`, `status`, `index` and `agy_version` are recorded<br>• the Chat tab's live and ended rows for an `agy` call; the ended row's command is `agy --conversation C`<br>• `report`'s typed count | the kit; `tmux send-keys` from the test | `tests/test_workflow_evaluated_interactive_turn.py -k "agy and (signal or kill or resume or typed or switch or record)"`, `tests/test_dashboard_chat_tab.py -k interactive`, `tests/test_cli_report_command.py -k interactive` | CLI: the failure codes. Security: that the runtime types nothing into the client, the status filter, the look for the trust dialog, the index and process-table reads, a background command outside the client's group, the conversation left in the owner's store |
-| T5.7 | **Last,** with stage C's result. Documents only: `specs/providers.md`, `specs/cli.md`, `specs/state.md`, `specs/security.md`, `docs/capability_status_matrix.md`, `docs/lisp_workflow_drafting_guide.md`, `docs/workflow_monitoring.md`, `docs/index.md`, `docs/design/README.md`, the design and this plan | **The documents.** The passages the design lists under "Spec passages T5 changes" that no task above wrote; the capability matrix row (what stage C verified and what only stand-ins cover); the drafting guide (the trust remedy; that an `agy` call needs `:timeout-sec` to run interactive; that a timer the agent sets holds the call, a long one to its timeout; that a daemon is not waited for); the monitoring guide (the notices of a stalled rule; what typing at the prompt after the end does); the design's status, its per-CLI table and its *Live* facts from stage C | The end-to-end check below; `scripts/check_doc_links.py` on each changed file | the kit | none of its own | The rest |
-| T5.8 | **Only if stage C calls for it:** it is built when stage C finds a process of the client alive after its end (design E22), as T3.6 is for Codex. Changed then: `orchestrator/workflow/evaluated/interactive_turns.py` and its test module | **Ending the client's leftover processes (AG12).** After the adapter's cleanup has proved the client's group and server gone, the turn ends the processes that still carry the attempt's result locator, found as `resume`'s refusal finds them, waits up to 2 seconds for none to be left, and fails the attempt `interactive_cleanup_incomplete` otherwise, unless another failure is already the attempt's. Whether it runs after every end or only after a normal one is settled with stage C's record | In `daemon`, no process that carries the attempt's locator is left when launch 2 starts, and none after a timeout or a first signal. Claude's and Codex's tests pass unchanged | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k "agy and daemon"` | Providers: "Ending the client". Security: what the runtime ends |
+| T5.7 | **Built (`0b0511c43`, `8d4f86eb9`, `ae7f5a7b4`, `542a20a48` and this plan's status), on `interactive/t5`.** **Last,** with stage C's result. Documents only (and the turn module's docstring, whose trust sentence predated the review's revision): `specs/providers.md`, `specs/cli.md`, `specs/state.md`, `specs/security.md`, `docs/capability_status_matrix.md`, `docs/lisp_workflow_drafting_guide.md`, `docs/workflow_monitoring.md`, `docs/index.md`, `docs/design/README.md`, the design and this plan | **The documents.** The passages the design lists under "Spec passages T5 changes" that no task above wrote; the capability matrix row (what stage C verified and what only stand-ins cover); the drafting guide (the trust remedy; that an `agy` call needs `:timeout-sec` to run interactive; that a timer the agent sets holds the call, a long one to its timeout; that a daemon is not waited for); the monitoring guide (the notices of a stalled rule; what typing at the prompt after the end does); the design's status, its per-CLI table and its *Live* facts from stage C | The end-to-end check below; `scripts/check_doc_links.py` on each changed file | the kit | none of its own | The rest |
+| T5.8 | **Not built: stage C found nothing of the client alive after its end (E22), by the coordinator's ruling.** **Only if stage C calls for it:** it is built when stage C finds a process of the client alive after its end (design E22), as T3.6 is for Codex. Changed then: `orchestrator/workflow/evaluated/interactive_turns.py` and its test module | **Ending the client's leftover processes (AG12).** After the adapter's cleanup has proved the client's group and server gone, the turn ends the processes that still carry the attempt's result locator, found as `resume`'s refusal finds them, waits up to 2 seconds for none to be left, and fails the attempt `interactive_cleanup_incomplete` otherwise, unless another failure is already the attempt's. Whether it runs after every end or only after a normal one is settled with stage C's record | In `daemon`, no process that carries the attempt's locator is left when launch 2 starts, and none after a timeout or a first signal. Claude's and Codex's tests pass unchanged | the kit | `tests/test_workflow_evaluated_interactive_turn.py -k "agy and daemon"` | Providers: "Ending the client". Security: what the runtime ends |
 
 **Decisions the tasks take as given.**
 
@@ -552,7 +557,8 @@ none reads or writes the owner's store.
   T1's constants. A notice of a stalled rule is written after 30 s. They are module constants; a
   test may pass shorter ones.
 - The status says done when the last state that is not `idle` is `done`. If stage C contradicts
-  that (design E23), the rule falls back to `done` alone, by a ruling.
+  that (design E23), the rule falls back to `done` alone, by a ruling. Stage C did not: the rule
+  stands.
 - The trust dialog is refused and nothing passes trust, until the owner chooses (design, open
   decision 1).
 - The client is ended by `hang_up` alone, and the runtime types nothing into it.
@@ -579,7 +585,7 @@ none reads or writes the owner's store.
   with a reason, until the reader follows.
 - The turn imports the fork step's trust condition. A change to it for the fork must be run
   against the turn's tests.
-- The seam gains four additions that only `agy` uses. Every reader has to answer them, and any
+- The seam gains five additions that only `agy` uses. Every reader has to answer them, and any
   change to them must leave Claude's and Codex's tests unchanged.
 - A run with an interactive `agy` attempt cannot be resumed under a cap, and no later answer of L2
   changes that for `agy`.
@@ -610,11 +616,11 @@ their word. This plan makes none.
 
 | File | Change |
 | --- | --- |
-| `discuss/main.orc` | None: every call already has `:delivery :two-turn` and `:timeout-sec 2400`. The two `gemini-4-carbon` calls (draft and revise) stay headless unless T5 is built. The one-item maps that give the reviewers their working directory stay; each item gets its own terminal |
+| `discuss/main.orc` | None: every call already has `:delivery :two-turn` and `:timeout-sec 2400`. The two `gemini-4-carbon` calls (draft and revise) run interactive with T5 when their launch directory is one `agy` trusts (the trust table under T5); elsewhere they keep their open-input task launch. The one-item maps that give the reviewers their working directory stay; each item gets its own terminal |
 | `discuss/run.sh` | `run` gains `--chat`: `… python -B -m orchestrator run --chat "$kit/main.orc" --input "out=$out"` |
-| `referee/panel.orc` | Its four `provider-result` calls in source (three referee branches and the synthesis; five calls at run time) gain `:delivery :two-turn` and a `:timeout-sec`, for example 2400 as in `discuss` (recommended, design N5). The prompts already say what the result means ("your result is the path …"), which two-turn's task turn needs. In the parallel map each referee gets its own terminal; the two `agy` referees stay headless unless T5 is built, and with T5 as built too: each works in a directory made for the run, which `agy` does not trust, until the owner chooses a session-only trust (design, `agy` open decision 1) |
+| `referee/panel.orc` | Its four `provider-result` calls in source (three referee branches and the synthesis; five calls at run time) gain `:delivery :two-turn` and a `:timeout-sec`, for example 2400 as in `discuss` (recommended, design N5). The prompts already say what the result means ("your result is the path …"), which two-turn's task turn needs. In the parallel map each referee gets its own terminal; the two `agy` referees keep their task launch with T5 as built: each works in a directory made for the run, which `agy` does not trust, until the owner chooses a session-only trust (design, `agy` open decision 1) |
 | `referee/run.sh` | `run` gains `--chat`. The script runs `main.orc` by default; `ORC=panel.orc` selects this file |
-| `converge/main.orc` | The three calls (`fable`, `carbon`, `mediator`) gain `:delivery :two-turn`; they already have `:timeout-sec 2400`. Two-turn admits the prompt externs with `:inputs` and `:returns`. `carbon` (`agy`) stays headless unless T5 is built |
+| `converge/main.orc` | The three calls (`fable`, `carbon`, `mediator`) gain `:delivery :two-turn`; they already have `:timeout-sec 2400`. Two-turn admits the prompt externs with `:inputs` and `:returns`. `carbon` (`agy`) runs interactive with T5, in `/home/ollie/Documents/PtychoPINN`, which `agy` trusts |
 | `converge/run.sh` | `run` gains `--chat` |
 
 **Trust before a run**, read on this machine as booleans (design *Store*) and observed by L0
@@ -682,7 +688,7 @@ commit it runs on.
 
 ## Gated Live Checks
 
-L0, the registry probe, L1-Claude, the re-check of Claude's path after T3.0 and both stages of L1-Codex have run. A further L1-Codex call for its items 4, 5 and 10 is not approved; it needs the owner to sign in to Codex again and a ledger row of its own. L3's stages A and B have run; its stage C is not approved.
+L0, the registry probe, L1-Claude, the re-check of Claude's path after T3.0 and both stages of L1-Codex have run. A further L1-Codex call for its items 4, 5 and 10 is not approved; it needs the owner to sign in to Codex again and a ledger row of its own. L3's three stages have run.
 Each check needs a ledger row with the commit it runs on before its first call. The rules that apply to all of them:
 
 - Each reports measure-free figures only.
@@ -880,7 +886,7 @@ approved; the coordinator approves it in the ledger, with that commit, before it
 
 **L3-`agy`.** It establishes the facts of the design's
 [tables](../design/provider_interactive_calls.md#what-l3-has-established-and-what-is-left), in
-three stages. Stages A and B were run by hand before any T5 code was written; stage C runs the
+three stages. Stages A and B were run by hand before any T5 code was written; stage C ran the
 built turn.
 
 - *Where it stands.* Stages A and B ran on 2026-12-02, on three ledger rows of the coordinator:
@@ -890,16 +896,18 @@ built turn.
   answers are in the design, marked *Live*, and in the [ledger](#ledger); their own write-ups are
   untracked under `.tmp/agy-interactive-l3-2026-12-02/` of the main checkout. One step was not
   run: R6c, a headless launch on a conversation with a timer pending, because with the timer
-  pending the status read working and the rule would not have fired. Stage C is not approved: it
-  needs a ledger row of its own, naming the commit that completes T5.6.
-- *What the hand stages spent.*
+  pending the status read working and the rule would not have fired. Stage C then ran on its own
+  ledger row, on the commit that completes T5.6 with the review's revision, through the built
+  turn: both runs committed, with no terminal answer, and T5.8 is not built ([ledger](#ledger);
+  its write-up under `stage-c/`).
+- *What the stages spent.*
 
   | | `agy` launches | Model turns | Tokens |
   | --- | --- | --- | --- |
   | Stage A (cap 6, 0, 0) | 4 | 0 | 0 |
   | Stage B, step B1 and its two side starts (cap 11, 13, 500,000) | 3 | 2 | 37,959 |
   | Stage B, steps R1 to R7 (cap 10, 15, 400,000) | 8, and two starts of `agy conversations clean` | 13 | 301,408 |
-  | Stage C: proposed for the coordinator's row | 9 | 16 | 400,000 |
+  | Stage C, runs C1 and C2 (cap 9, 16, 400,000; C3 not needed) | 4 | 11 | 206,239 |
 
   The frozen price table has no Gemini row, so the caps are in launches, model turns and tokens,
   and no dollar figure is stated.
@@ -1003,9 +1011,8 @@ built turn.
   probe ([ledger](#ledger)).
 - **The live checks.** L0, the probe, L1-Claude, the re-check of Claude's path after T3.0 and
   both stages of L1-Codex have run. A further L1-Codex call for items 4, 5 and 10 needs the
-  owner to sign in to Codex again and a ledger row of its own. L3's stages A
-  and B have run on the coordinator's ledger rows, with no terminal answer left; its stage C needs
-  a row of its own.
+  owner to sign in to Codex again and a ledger row of its own. L3's three stages
+  have run on the coordinator's ledger rows, with no terminal answer.
 - **The migration** (T6) is a change in the owner's repository, made by the owner or with their
   word.
 
