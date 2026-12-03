@@ -245,10 +245,19 @@ def read_line():
         return line
     while mode == "ignore_hup":
         signal.pause()
-    raise SystemExit(0)
+    leave()
 
 
 def hang_up(_signal, _frame):
+    leave()
+
+
+def leave():
+    """Exit with status 0 through the exit's writes. A hang-up loses the terminal (the read sees its end) and the
+    kernel's SIGHUP follows a moment later, or the other way round: once an exit is under way, that signal must not
+    raise a second exit inside the writes, which would leave no exit record."""
+    for ending in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(ending, signal.SIG_IGN)
     raise SystemExit(0)
 
 
