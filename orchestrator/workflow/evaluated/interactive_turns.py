@@ -264,8 +264,9 @@ def _abandon_start(adapter, reservation, attempt_files, reader, error: BaseExcep
     _remove_reservation(reservation)
     try:
         taken = reader.taken_after_end()
-    except (NativeStoreError, InteractiveTurnError):
-        taken = True        # `_record` logs the store's failure
+    except (NativeStoreError, InteractiveTurnError) as unreadable:     # the error in flight stays the attempt's
+        logger.warning("[interactive_store_unreadable] a start cut short, taken as taken: %s", unreadable)
+        taken = True
     if taken:
         _record(attempt_files, reader, _ending(error), in_flight=True)
 
@@ -333,15 +334,13 @@ def _ending(error: BaseException) -> str:
 def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> None:
     """N9, once the client has ended: `session.jsonl`, a byte copy of the reader's session file (mode 0600), and
     `interactive-turn.json` with how the turn ended and the reader's facts. The copy comes before anything parses the
-    file; when the facts cannot be read from it, the record holds what the reader knows without reading
-    (`identity`), and the store's failure follows. A failure to write them while an error is in flight is logged;
-    that error stays the attempt's."""
+    file; when the file cannot be copied or the facts cannot be read from it, the record holds what the reader knows
+    without reading (`identity`), and the store's failure follows. A failure to write them while an error is in
+    flight is logged; that error stays the attempt's."""
     try:
-        path = reader.session_file()
-        if path is not None:
-            attempt_files.create("session.jsonl", path.read_bytes(), exclusive=True, mode=0o600)
+        unreadable = _copy_session(attempt_files, reader.session_file())
         try:
-            facts, unreadable = reader.facts(), None
+            facts = reader.facts() if unreadable is None else reader.identity()
         except NativeStoreError as error:
             facts, unreadable = reader.identity(), error
         attempt_files.create("interactive-turn.json", (json.dumps(
@@ -356,6 +355,19 @@ def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> No
             raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
         else:
             raise
+
+
+def _copy_session(attempt_files, path: Path | None) -> NativeStoreError | None:
+    """`session.jsonl`, the bytes of the session file at `path` (mode 0600); the store's failure when that file is
+    gone or cannot be read, None otherwise. A failure to write the attempt's file raises."""
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        return NativeStoreError(f"native store {path} is unreadable: {error}")
+    attempt_files.create("session.jsonl", data, exclusive=True, mode=0o600)
+    return None
 
 
 def recorded_turn(attempt: Path) -> dict | None:
@@ -441,8 +453,12 @@ class _ClaudeReader:
         return self.path is not None
 
     def taken_after_end(self) -> bool:
-        """Whether the client took the task, looked up in the store once it has ended; raises `NativeStoreError`."""
-        return claude_transcript(self.env, self.session_id) is not None
+        """Whether the client took the task, looked up in the store once it has ended; a store it cannot look in
+        raises `InteractiveTurnError` (`interactive_store_unreadable`)."""
+        try:
+            return claude_transcript(self.env, self.session_id) is not None
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
 
     def switched(self) -> bool:
         """Whether the client has left the pinned session (`/clear`, `/resume`)."""
@@ -508,15 +524,17 @@ class _CodexReader:
 
     def read(self, group: int) -> None:
         """Read what is new in the rollouts the client's session holds: before the claim, those of every process of
-        session `group` (the pane leader's pid), after it those of the pinned processes only. Every rollout read
-        before is read again also once nobody holds it, so an end written just before the client went is seen."""
+        session `group` (the pane leader's pid), after it those of the pinned processes only. The claimed session's
+        rollouts are read again also once nobody holds them, so an end written just before the client went is seen;
+        another rollout is read only while it is held."""
         try:
             holders = codex_held_rollouts(self.env, group)
             if self.path is not None:
                 holders = {pid: paths for pid, paths in holders.items() if pid in self.pids}
             self.held = frozenset(path for paths in holders.values() for path in paths)
             self.held_any = self.held_any or bool(self.held)
-            self.new = {path for path in self.held | set(self.threads) if self._read_lines(path)}
+            session = {path for path in self.threads if self._of_session(path)}
+            self.new = {path for path in self.held | session if self._read_lines(path)}
             if self.path is None:
                 self._claim(holders)
             else:

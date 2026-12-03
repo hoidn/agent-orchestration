@@ -1296,13 +1296,12 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
 
 
 def _unrelated_rollouts(codex: Path, elsewhere: Path) -> None:
-    """Rollouts the check before a headless run must step over: a first line that is not a `session_meta`, a line
-    that is not JSON after the header of another directory's rollout, and a file gone since the listing (a dangling
-    link)."""
+    """Rollouts the check before a headless run must step over: one with no complete first line, a line that is not
+    JSON after the header of another directory's rollout, and a file gone since the listing (a dangling link)."""
     day = codex / "sessions" / "2026" / "12" / "02"
     day.mkdir(parents=True, exist_ok=True)
     ids = [str(uuid.uuid4()) for _ in range(3)]
-    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "something_else", "payload": {}}\n')
+    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "session_meta", "payload"')
     meta = {"id": ids[1], "session_id": ids[1], "cwd": str(elsewhere), "timestamp": "2026-12-02T00:00:00.000Z",
             "originator": "codex-tui"}
     (day / f"rollout-2026-12-02T00-00-00-{ids[1]}.jsonl").write_text(
@@ -1326,6 +1325,22 @@ def test_codex_headless_check_steps_over_unrelated_rollouts(kits, codex, monkeyp
 
     assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (
         (1, ["interactive_client_exited"], 1) if candidate else (0, [], 3))
+
+
+def test_codex_headless_check_fails_closed_on_a_header_it_does_not_recognise(kits, codex, monkeypatch, capsys,
+                                                                            transport_root):
+    """A recent rollout whose first line is not a `session_meta` of its own id (a changed format) fails a `dialog`
+    call that did not take its task, rather than letting it run the task headless."""
+    kit = kits("dialog", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True)
+    (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+
+    code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["interactive_store_unreadable"], 1)
 
 
 def test_codex_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
@@ -1947,21 +1962,47 @@ def test_codex_record_of_a_turn_not_taken_has_no_session_id_and_no_copy(kits):
         None, [])
 
 
-@pytest.mark.parametrize("thread", ["claimed", "named"])
-def test_codex_reader_reads_the_session_s_rollouts_again_once_nobody_holds_them(reader, holder, thread):
-    """An end written in the last poll interval, after the client's processes have gone, is still read: of the
-    claimed rollout, and of a named sub-agent thread."""
+def test_codex_reader_reads_a_named_thread_again_once_nobody_holds_it(reader, holder):
+    """An end a sub-agent thread wrote in the last poll interval, after the client's processes had gone, is read."""
     home, made = reader
     named = str(uuid.uuid4())
-    root, path = _codex_rollout(home, ended=thread == "named", names=(named,) if thread == "named" else ())
+    root, path = _codex_rollout(home, names=(named,))
     _thread, child = _codex_rollout(home, session=root, thread=named, ended=False)
-    holder.hold(path, *([child] if thread == "named" else []))
+    holder.hold(path, child)
     made.read(holder.pid)
     holder.end()
-    _append(path if thread == "claimed" else child, _codex_row("task_complete", turn_id="t1"))
+    _append(child, _codex_row("task_complete", turn_id="t1"))
     made.read(holder.pid)
 
     assert made.ended_before_exit() is True
+
+
+def test_codex_reader_reads_the_claimed_rollout_again_once_nobody_holds_it(reader, holder):
+    """The claimed rollout's end written after the client's processes had gone is read (a rule older than the
+    session's other threads being read again)."""
+    home, made = reader
+    _root, path = _codex_rollout(home, ended=False)
+    holder.hold(path)
+    made.read(holder.pid)
+    holder.end()
+    _append(path, _codex_row("task_complete", turn_id="t1"))
+    made.read(holder.pid)
+
+    assert made.ended_before_exit() is True
+
+
+def test_codex_reader_does_not_read_again_a_rollout_of_no_thread_of_the_session(reader, holder):
+    """A rollout another process of the session held before the claim, and that is no thread of the claimed session,
+    is not read once it is no longer held: its truncation does not fail the turn."""
+    home, made = reader
+    _root, path = _codex_rollout(home)
+    _foreign, other = _codex_rollout(home, session=str(uuid.uuid4()), ended=False)
+    holder.hold(path)
+    holder.hold(other, child=True)          # a process of the session that does not hold the claimed rollout
+    made.read(holder.pid)
+    other.write_text("")
+
+    assert [_poll(made, holder.pid, now) for now in (0.0, interactive_turns.QUIET_SEC)] == [False, True]
 
 
 def test_codex_reader_a_rollout_held_before_a_claim_with_no_complete_line_counts_as_taken(reader, holder):
@@ -2005,3 +2046,93 @@ def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn
     assert sorted(record) == sorted(["schema_version", "ended", "session_id", *claude_only])
     assert record["ended"] == "interactive_store_unreadable"
     assert (report_code, "typed in the terminal" in report) == (0, False)
+
+
+# --- second review (S1 to S6) -----------------------------------------------------------------------------------
+
+def _claude_reader_of(tmp_path):
+    """A Claude reader whose pinned session has a transcript, and that transcript."""
+    session_id = str(uuid.uuid4())
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "-work" / f"{session_id}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(json.dumps({"type": "system", "subtype": "init"}) + "\n")
+    return interactive_turns._ClaudeReader({"CLAUDE_CONFIG_DIR": str(home)}, session_id), transcript
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+@pytest.mark.parametrize("change", ["removed", "unreadable"])
+def test_record_of_a_store_file_gone_or_unreadable_at_the_copy_fails_store_unreadable(tmp_path, holder, monkeypatch,
+                                                                                      cli, change):
+    """The store file the record copies is gone, or cannot be read, when the client has ended with no error in
+    flight: the attempt fails `interactive_store_unreadable`, and the turn's record is still written."""
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+    if cli == "claude":
+        made, path = _claude_reader_of(tmp_path)
+        monkeypatch.setattr(interactive_turns, "claude_transcript", lambda env, session_id: path)  # found, then gone
+    else:
+        made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(tmp_path / "codex")}, None, tmp_path, 0.0)
+        _root, path = _codex_rollout(tmp_path / "codex")
+        holder.hold(path)
+        made.read(holder.pid)
+        interactive_turns._CLAIMED.discard(made.session_id)
+    if change == "removed":
+        path.unlink()
+    else:
+        path.chmod(0)
+    (tmp_path / "attempt").mkdir()
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        interactive_turns._record(WorkspaceFiles(tmp_path / "attempt"), made, "idle")
+    assert raised.value.code == "interactive_store_unreadable"
+    assert json.loads((tmp_path / "attempt" / "interactive-turn.json").read_text())["ended"] == "idle"
+
+
+@pytest.mark.parametrize("store", ["clean", "unrecognised_header"])
+def test_codex_signal_during_the_client_start_leaves_no_server_and_its_records_by_the_store(
+        kits, codex, monkeypatch, capsys, caplog, transport_root, store):
+    """A run's signal while the adapter starts a Codex client ends the server and client (`_abandon_start`). With
+    nothing held and nothing new in the store, nothing ran and no record is left; when the store cannot be looked in
+    (a header it does not recognise), the start is taken as taken: the turn's record is left, ended `signal`, the
+    store's failure is logged once, and the run still exits by its signal."""
+    from orchestrator.providers import interactive_terminal as terminal
+    from orchestrator.providers.control import RunSignal
+    original = terminal._TmuxInteractiveTerminalBackend.start_pane
+
+    def start_pane(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raise RunSignal(signal.SIGINT)
+
+    monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
+    if store == "unrecognised_header":
+        day = codex / "sessions" / "2026" / "12" / "02"
+        day.mkdir(parents=True)
+        (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+    kit = kits("block", clis=("codex",))
+    with caplog.at_level("WARNING", logger=interactive_turns.__name__):
+        code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    turn = path.parent / "interactive-turn.json"
+    unreadable = [record for record in caplog.records if "interactive_store_unreadable" in record.getMessage()]
+
+    assert (code, _no_server_left(kit)) == (130, True)
+    _wait(lambda: call_processes(kit) == [], timeout=10)
+    if store == "clean":
+        assert (turn.exists(), unreadable) == (False, [])
+    else:
+        assert (json.loads(turn.read_text())["ended"], json.loads(turn.read_text())["session_id"], len(unreadable)) \
+            == ("signal", None, 1)
+
+
+def test_claude_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
+    """Two transcripts named for the pinned id: the lookup fails, and the attempt's failure is
+    `interactive_store_unreadable`, as Codex's is, not a bare store error."""
+    made, transcript = _claude_reader_of(tmp_path)
+    other = transcript.parent.parent / "-elsewhere" / transcript.name
+    other.parent.mkdir()
+    other.write_bytes(transcript.read_bytes())
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        made.taken_after_end()
+    assert raised.value.code == "interactive_store_unreadable"

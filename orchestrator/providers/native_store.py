@@ -771,25 +771,31 @@ def _codex_utc(stamp: Any) -> float:
 
 def _codex_recent_header(path: Path, since: float) -> dict[str, Any] | None:
     """The `session_meta` payload on the first complete line of a rollout last written since about `since`; None for
-    an older file, a file gone since the listing, one with no complete line yet, and one whose first line is not a
-    `session_meta` of its own UUID id. The store holds other directories', versions' and the owner's rollouts, so
-    none of them is a reason to fail the check before a headless run, and nothing past the header is read."""
-    # ponytail: the mtime screen spares parsing the whole store; a header stamped at or after `since - 1` was written
-    # after `since - 2`, which also covers the file system's clock coarseness
+    an older file, a file gone since the listing and one with no complete first line yet. A first line that is not
+    JSON, or not a `session_meta` of the file's own UUID id, raises NativeStoreError: a header of a changed format
+    fails the check (design N5). Nothing past the first line is read, so a later line of another session's rollout
+    cannot fail it."""
+    # ponytail: the written-time screen spares parsing the whole store; a header stamped at or after `since - 1` was
+    # written after `since - 2`, which also covers the file system's clock coarseness
     try:
         if path.stat().st_mtime < since - 2:
             return None
         with path.open("rb") as source:
             first = source.readline()
-        row = json.loads(first) if first.endswith(b"\n") else None
-        return _codex_header(path, row) if isinstance(row, dict) else None
-    except (OSError, ValueError, RecursionError, NativeStoreError):
+    except FileNotFoundError:
         return None
+    except OSError as error:
+        raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
+    if not first.endswith(b"\n"):
+        return None
+    row = _parse_row(path, first, "first line")
+    return _codex_header(path, row)
 
 
 def _codex_candidate(header: dict[str, Any], directory: str, since: float, claimed: Collection[str]) -> bool:
     """A root TUI thread of `directory` stamped at or after `since - 1` (a timestamp of whole seconds reads up to a
-    second early) whose id is not in `claimed`."""
+    second early) whose id is not in `claimed`. A timestamp that cannot be read counts: the rollout may be the
+    client's own, and the check fails closed."""
     cwd = header.get("cwd")
     if header["id"] != header.get("session_id") or header.get("originator") != "codex-tui" or header["id"] in claimed:
         return False
@@ -798,7 +804,7 @@ def _codex_candidate(header: dict[str, Any], directory: str, since: float, claim
     try:
         return _codex_utc(header.get("timestamp")) >= since - 1
     except NativeStoreError:
-        return False
+        return True
 
 
 def codex_rollouts_created_since(
@@ -806,9 +812,10 @@ def codex_rollouts_created_since(
 ) -> list[Path]:
     """The rollouts under `<home>/sessions/` that a TUI client may have started for a launch in `cwd` at wall-clock
     time `since` (design N5, the check before a headless run): roots with `originator` `codex-tui`, whose `cwd` is
-    `cwd` (real paths compared) and whose `session_meta.timestamp`, read as UTC, is at or after `since - 1`; less those
-    a live process with a controlling terminal holds open, and less those whose id is in `claimed`. Only each recent
-    file's header is read, and a file whose header cannot be read is skipped (`_codex_recent_header`)."""
+    `cwd` (real paths compared) and whose `session_meta.timestamp`, read as UTC, is at or after `since - 1` or cannot
+    be read; less those whose id is in `claimed`. Rollouts a live process with a controlling terminal holds open are
+    left out before any is read, and of the rest only each recent file's header is read (`_codex_recent_header`,
+    which raises NativeStoreError for a header it does not recognise)."""
     sessions = codex_home(env) / "sessions"
     from_terminal = {
         path for terminal, rollouts in _rollouts_held(os.path.realpath(sessions), None).values() if terminal
@@ -817,9 +824,10 @@ def codex_rollouts_created_since(
     directory = os.path.realpath(cwd)
     found = []
     for path in sorted(sessions.rglob("rollout-*.jsonl")):
+        if Path(os.path.realpath(path)) in from_terminal:
+            continue
         header = _codex_recent_header(path, since)
-        if header is not None and _codex_candidate(header, directory, since, claimed) \
-                and Path(os.path.realpath(path)) not in from_terminal:
+        if header is not None and _codex_candidate(header, directory, since, claimed):
             found.append(path)
     return found
 
