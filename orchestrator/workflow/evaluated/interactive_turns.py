@@ -10,8 +10,8 @@ window. For Codex, which pins no id: the rollout the client's session holds open
 has its end with every thread of the session at rest for the quiet window. For `agy` (design AG1 to AG9), which pins
 no id either: the conversation whose presence lock the CLI's own process holds is claimed, and the turn has ended when
 the status the CLI writes to its terminal (piped into a filter) says done, with the transcript and the conversation
-index as witnesses, for the quiet window; its trust dialog is refused by closing the pane. It then hangs the client
-up (N7) and
+index as witnesses, for the quiet window; its trust dialog is never answered: the reader reports it (`refused`), and
+the turn ends as not taken through the shared hang-up. It then hangs the client up (N7) and
 returns the session's id, which two-turn's contract and correction launches resume. A call that cannot run
 interactive gets a reason code and runs its task launch as before; so does a client that did not take the task (no
 store file within the start grace, or an exit before one), which is ended first. The deadline is the call's (N8): it
