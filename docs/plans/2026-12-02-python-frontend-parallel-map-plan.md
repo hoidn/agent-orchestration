@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** selected 2026-12-02 by the owner; planned, not built (see the [ledger](#ledger)).
+**Status:** selected 2026-12-02 by the owner; built (Tasks 1 to 8), the independent review pending, not merged (see the [ledger](#ledger)).
 
 **Goal:** a Python workflow that runs the items of a list side by side, each
 in its own directory, with `parallel_map`; reads the result with `first`,
@@ -302,7 +302,7 @@ Task 8, one. The independent review is one sitting more.
 **Interfaces:**
 - Produces: `a & b` and `a | b` give an `op` expression with the head `and` or `or` and the annotation `bool`, with either operand a Python `bool` (the reflected methods); `~a` gives the `op` expression `not`. Nothing is flattened: `a & b & c` is `(and (and a b) c)`.
 
-- [ ] **Step 1: Write the failing tests.** In the control module:
+- [x] **Step 1: Write the failing tests.** In the control module:
 
 ```python
 def test_boolean_operators_evaluate_as_and_or(tmp_path):
@@ -328,10 +328,10 @@ def test_or_between_loop_controls_is_still_refused(tmp_path):
   make the entry of `not` read `` "`not_` and `~`" ``, and give `FIXTURE` one
   `&` and one `|`.
 
-- [ ] **Step 2: Run.** `tests/test_workflow_python_control.py -k "boolean_operators or negation or without_parentheses or loop_controls"` and the coverage module. Expected: every new control test fails with Python's `TypeError` (in the chained case `1 & other` is evaluated first), and the third coverage test fails.
-- [ ] **Step 3: Implement.** Five methods on `Expr`, beside the comparison operators: `__and__` and `__or__` through `_binary(..., annotation=bool)`, `__rand__` and `__ror__` with `reverse=True`, `__invert__` as `not_` builds its expression. No change in `emit.py`: an `op` expression is already written as `(HEAD operand ...)`.
-- [ ] **Step 4: Run** the selectors of Step 2, then the control and coverage modules whole. Expected: pass.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** `tests/test_workflow_python_control.py -k "boolean_operators or negation or without_parentheses or loop_controls"` and the coverage module. Expected: every new control test fails with Python's `TypeError` (in the chained case `1 & other` is evaluated first), and the third coverage test fails.
+- [x] **Step 3: Implement.** Five methods on `Expr`, beside the comparison operators: `__and__` and `__or__` through `_binary(..., annotation=bool)`, `__rand__` and `__ror__` with `reverse=True`, `__invert__` as `not_` builds its expression. No change in `emit.py`: an `op` expression is already written as `(HEAD operand ...)`.
+- [x] **Step 4: Run** the selectors of Step 2, then the control and coverage modules whole. Expected: pass.
+- [x] **Step 5: Commit.**
 
 ### Task 2: `first`, `rest` and `or_else`
 
@@ -342,7 +342,7 @@ def test_or_between_loop_controls_is_still_refused(tmp_path):
 **Interfaces:**
 - Produces: `first(xs)` writes `(list/head xs)`, typed `T | None` when `xs` is a traced `list[T]` and untyped otherwise; `rest(xs)` writes `(list/rest xs)` with the annotation of `xs`; `or_else(value, fallback)` writes `(or-else value fallback)`, typed `T` when `value` is typed `T | None`, else by the fallback's annotation. `_item_type(annotation)` returns `T` for `list[T]` and `None` otherwise; Task 3 uses it. All three work at module level, as `length` does.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 def test_first_rest_and_or_else_read_a_list_of_records(tmp_path):
@@ -358,10 +358,10 @@ def test_or_else_reads_an_optional_parameter(tmp_path):
   `FORMS_WRITTEN` and use the three in `FIXTURE` (its local variable `first`
   takes another name).
 
-- [ ] **Step 2: Run.** `-k "first_rest or or_else"` in the control module, and the coverage module. Expected: `NameError` in the control tests; the third coverage test fails.
-- [ ] **Step 3: Implement** the three helpers and `_item_type`, and export `first`, `rest` and `or_else`.
-- [ ] **Step 4: Run** the selectors of Step 2, then the control, coverage and names modules. Expected: pass. If a record list or an absent optional cannot be given to `evaluate_closed_program` as plain values, build the input as `test_take_and_list_reductions_emit_the_list_operators` builds its lists; the assertion does not change.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** `-k "first_rest or or_else"` in the control module, and the coverage module. Expected: `NameError` in the control tests; the third coverage test fails.
+- [x] **Step 3: Implement** the three helpers and `_item_type`, and export `first`, `rest` and `or_else`.
+- [x] **Step 4: Run** the selectors of Step 2, then the control, coverage and names modules. Expected: pass. If a record list or an absent optional cannot be given to `evaluate_closed_program` as plain values, build the input as `test_take_and_list_reductions_emit_the_list_operators` builds its lists; the assertion does not change.
+- [x] **Step 5: Commit.**
 
 ### Task 3: `parallel_map`, traced and written
 
@@ -373,7 +373,7 @@ def test_or_else_reads_an_optional_parameter(tmp_path):
 - Consumes: `_item_type` and `first`, `or_else` of Task 2.
 - Produces: `parallel_map(items, body, *, max, parallel, workspace, name=None)`, exported. It returns the name of the bound map, typed `list[R]` when the work per item returns a value typed `R` and untyped otherwise. The expression kind is `parallel_map`, with the items as its first argument (the only one the parent trace validates) and then the body region `(trace, result, binder)`, the workspace expression, `max`, `parallel` and the item type. `Trace.region(..., binder=None)`: a binder already made, used in place of a fresh one.
 
-- [ ] **Step 1: Write the failing tests.** In the coverage module, move
+- [x] **Step 1: Write the failing tests.** In the coverage module, move
   `list/map-effect` to `FORMS_WRITTEN`, add its three keywords to
   `KEYWORDS_WRITTEN`, make the reason of `list/map` read that no reference
   workflow needs a pure map from Python, and give `FIXTURE` one map whose work
@@ -430,12 +430,12 @@ def test_a_map_nests_with_loops(tmp_path):
     # whose result length is the next state: both build
 ```
 
-- [ ] **Step 2: Run.** The coverage module and `-k "parallel_map or work_per_item or map_result or map_nests"` in the two others. Expected: every new test fails with `NameError`.
-- [ ] **Step 3: Implement in `trace.py`.** `Trace.region` takes `binder=None` and uses it where it made a fresh one. `parallel_map` validates the items in the parent; reads the item type (`_item_type` of a traced value's annotation; `_branch_annotation` of a Python list's values); reserves the map's name (`trace.reserve("parallel_map", name)`) before any callback runs, as `loop` does; traces the work per item with `binder_required=True`, `binder_prefix="item"`, `loop_owner=None` and `loop_state_type=None`; traces the workspace the same way under the binder the first region made; and binds the expression under the reserved name. The kind `parallel_map` joins `when` and `match` in the set of `Trace.expression` that chooses what the parent validates (not its set of tail controls) and `match` in the branch of `Trace.validate_value`, where only the first argument is validated. This task refuses nothing of its own; Task 4 does.
-- [ ] **Step 4: Implement in `emit.py`.** `emit_parallel_map(self, value, expected)` writes the form: the item binder; the items through `self.expression` with the list of the item type as the expected type; `:max` and `:parallel` as integer text; the workspace through `self.expression`; the work per item through `self.region`, with the element type of `expected`, or of the map's own annotation, as its expected type. One line in `_expression` calls it. `parallel_map_expectations(self, value, annotation, collect, collect_region)` collects the items against the list of the item type and the body region against that same element type; one line in `collect` calls it.
-- [ ] **Step 5: Run** the selectors of Step 2, then `tests/test_workflow_python_*.py` with `-n 8`. Expected: pass.
-- [ ] **Step 6: Run the fixture comparison** of [Before The First Task](#before-the-first-task) with this commit's code (`$S/now.txt`) and `cmp $S/base.txt $S/now.txt`. Expected: identical.
-- [ ] **Step 7: Commit.**
+- [x] **Step 2: Run.** The coverage module and `-k "parallel_map or work_per_item or map_result or map_nests"` in the two others. Expected: every new test fails with `NameError`.
+- [x] **Step 3: Implement in `trace.py`.** `Trace.region` takes `binder=None` and uses it where it made a fresh one. `parallel_map` validates the items in the parent; reads the item type (`_item_type` of a traced value's annotation; `_branch_annotation` of a Python list's values); reserves the map's name (`trace.reserve("parallel_map", name)`) before any callback runs, as `loop` does; traces the work per item with `binder_required=True`, `binder_prefix="item"`, `loop_owner=None` and `loop_state_type=None`; traces the workspace the same way under the binder the first region made; and binds the expression under the reserved name. The kind `parallel_map` joins `when` and `match` in the set of `Trace.expression` that chooses what the parent validates (not its set of tail controls) and `match` in the branch of `Trace.validate_value`, where only the first argument is validated. This task refuses nothing of its own; Task 4 does.
+- [x] **Step 4: Implement in `emit.py`.** `emit_parallel_map(self, value, expected)` writes the form: the item binder; the items through `self.expression` with the list of the item type as the expected type; `:max` and `:parallel` as integer text; the workspace through `self.expression`; the work per item through `self.region`, with the element type of `expected`, or of the map's own annotation, as its expected type. One line in `_expression` calls it. `parallel_map_expectations(self, value, annotation, collect, collect_region)` collects the items against the list of the item type and the body region against that same element type; one line in `collect` calls it.
+- [x] **Step 5: Run** the selectors of Step 2, then `tests/test_workflow_python_*.py` with `-n 8`. Expected: pass.
+- [x] **Step 6: Run the fixture comparison** of [Before The First Task](#before-the-first-task) with this commit's code (`$S/now.txt`) and `cmp $S/base.txt $S/now.txt`. Expected: identical.
+- [x] **Step 7: Commit.**
 
 ### Task 4: The refusals made while tracing
 
@@ -446,7 +446,7 @@ def test_a_map_nests_with_loops(tmp_path):
 **Interfaces:**
 - Produces: three codes, `python_parallel_map_bound_invalid`, `python_parallel_map_workspace_effect` and `python_parallel_map_items_untyped`, each raised from `parallel_map` at the Python line of the call.
 
-- [ ] **Step 1: Write the test.** One test, one case per row. The source of each case marks one line with the comment `# here`; the test asserts the code and that the line of the reported site holds the marker.
+- [x] **Step 1: Write the test.** One test, one case per row. The source of each case marks one line with the comment `# here`; the test asserts the code and that the line of the reported site holds the marker.
 
 ```python
 @pytest.mark.parametrize(("case", "code"), [...])
@@ -467,10 +467,10 @@ def test_parallel_map_refusals_while_tracing_name_the_python_line(tmp_path, case
 | The work per item, inside a loop body, returns `done(...)` of that loop; the same with `cont(...)` | `python_loop_control_owner_mismatch` | The `done(` or `cont(` call |
 | The item is kept in a Python list by the work per item and used after the map in an expression (`concat(kept[0], "!")`) | `python_scope_escape` | The line of that expression |
 
-- [ ] **Step 2: Run.** `-k refusals_while_tracing`. Expected: the cases of the three new codes fail (the bound and item cases reach the compiler or build; the workspace case writes a name that is not bound); the shape, loop-control and escape cases pass, since Task 3's regions already refuse them. If one of those passing cases reports another line than the table's, report it before changing anything.
-- [ ] **Step 3: Implement.** In `parallel_map`: a bound must be an `int` that is not a `bool` and is above zero; an item type that is `None` is refused; a workspace region that holds a binding is refused, with a message that says the workspace must be one pure expression of the item and that a step or a bound value was found. Each check is one function or one `if`; `parallel_map` stays at 6 or under.
-- [ ] **Step 4: Run** the selector of Step 2, then the control module. Expected: pass.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** `-k refusals_while_tracing`. Expected: the cases of the three new codes fail (the bound and item cases reach the compiler or build; the workspace case writes a name that is not bound); the shape, loop-control and escape cases pass, since Task 3's regions already refuse them. If one of those passing cases reports another line than the table's, report it before changing anything.
+- [x] **Step 3: Implement.** In `parallel_map`: a bound must be an `int` that is not a `bool` and is above zero; an item type that is `None` is refused; a workspace region that holds a binding is refused, with a message that says the workspace must be one pure expression of the item and that a step or a bound value was found. Each check is one function or one `if`; `parallel_map` stays at 6 or under.
+- [x] **Step 4: Run** the selector of Step 2, then the control module. Expected: pass.
+- [x] **Step 5: Commit.**
 
 ### Task 5: The compiler's refusals, shown at a Python line of the map
 
@@ -478,7 +478,7 @@ def test_parallel_map_refusals_while_tracing_name_the_python_line(tmp_path, case
 - Modify: `orchestrator/py/emit.py` (`emit_parallel_map`)
 - Test: `tests/test_workflow_python_build.py`
 
-- [ ] **Step 1: Write the test**, through `build(source, workspace_root=..., provider_externs_file=...)` as `test_provider_option_refusals_show_the_python_call_line` does, with `parallel_map(` on a line of its own and the workspace callback on another:
+- [x] **Step 1: Write the test**, through `build(source, workspace_root=..., provider_externs_file=...)` as `test_provider_option_refusals_show_the_python_call_line` does, with `parallel_map(` on a line of its own and the workspace callback on another:
 
 ```python
 @pytest.mark.parametrize(("work", "workspace", "code", "marker"), [
@@ -501,10 +501,10 @@ def test_parallel_map_compile_refusals_show_a_python_line_of_the_map(tmp_path, w
     assert (diagnostic.code, marker in line) == (code, True)
 ```
 
-- [ ] **Step 2: Run.** `-k parallel_map_compile_refusals`. Expected: the first four pass on Task 3's code; the fifth fails, showing the workflow's `def` line. If one of the four fails, the compiler reports that refusal elsewhere than the probes found: report it and stop, since [difference 4](#where-the-design-and-the-code-differ) then needs a ruling.
-- [ ] **Step 3: Implement.** In `emit_parallel_map`, a workspace that is not an `Expr` leaves no source-map entry of its own: note the number of entries, write it, and delete the entries that call appended, as `emit_provider_option` does.
-- [ ] **Step 4: Run** the selector, then the build module, then the fixture comparison of Task 3, Step 6. Expected: pass; identical.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** `-k parallel_map_compile_refusals`. Expected: the first four pass on Task 3's code; the fifth fails, showing the workflow's `def` line. If one of the four fails, the compiler reports that refusal elsewhere than the probes found: report it and stop, since [difference 4](#where-the-design-and-the-code-differ) then needs a ruling.
+- [x] **Step 3: Implement.** In `emit_parallel_map`, a workspace that is not an `Expr` leaves no source-map entry of its own: note the number of entries, write it, and delete the entries that call appended, as `emit_provider_option` does.
+- [x] **Step 4: Run** the selector, then the build module, then the fixture comparison of Task 3, Step 6. Expected: pass; identical.
+- [x] **Step 5: Commit.**
 
 Not tested, with the reason: `parallel_agent_boundary` and the run-reference
 rule, which no Python source can reach without an imported `.orc` module
@@ -538,7 +538,7 @@ def run() -> list[int]:
     return parallel_map(["a", "b"], work, max=2, parallel=2, workspace=lambda repo: repo)
 ```
 
-- [ ] **Step 1: Write the test.**
+- [x] **Step 1: Write the test.**
 
 ```python
 def test_parallel_map_killed_mid_map_resumes_and_dispatches_no_committed_step_again(tmp_path):
@@ -575,16 +575,16 @@ def test_parallel_map_killed_mid_map_resumes_and_dispatches_no_committed_step_ag
   named by a relative path, so a command found it only if it ran in its
   item's directory.
 
-- [ ] **Step 2: Run.** `tests/test_workflow_python_cli.py::test_parallel_map_killed_mid_map_resumes_and_dispatches_no_committed_step_again`. Expected: pass, since Task 3 is built.
-- [ ] **Step 3: Show once that it can fail.** Make `work` return `once` for every item: no step blocks, the run ends, and `kill_at` fails with "run missed its window marker". Restore it; commit nothing from this step.
-- [ ] **Step 4: Commit.**
+- [x] **Step 2: Run.** `tests/test_workflow_python_cli.py::test_parallel_map_killed_mid_map_resumes_and_dispatches_no_committed_step_again`. Expected: pass, since Task 3 is built.
+- [x] **Step 3: Show once that it can fail.** Make `work` return `once` for every item: no step blocks, the run ends, and `kill_at` fails with "run missed its window marker". Restore it; commit nothing from this step.
+- [x] **Step 4: Commit.**
 
 ### Task 7: The runtime's refusals, through `py run`
 
 **Files:**
 - Test: `tests/test_workflow_python_cli.py`
 
-- [ ] **Step 1: Write the test**, on the workspace `Batch(tmp_path, source=None, items=("a", "b"))` makes, with one command per item:
+- [x] **Step 1: Write the test**, on the workspace `Batch(tmp_path, source=None, items=("a", "b"))` makes, with one command per item:
 
 ```python
 @pytest.mark.parametrize(("call", "code"), [
@@ -597,8 +597,8 @@ def test_parallel_map_runtime_refusals_start_no_item(tmp_path, call, code):
     assert (result.returncode != 0, f"[{code}]" in result.stdout + result.stderr, batch.dispatches()) == (True, True, [])
 ```
 
-- [ ] **Step 2: Run.** `-k runtime_refusals_start_no_item`. Expected: pass; the runtime owns all three. A case that builds but does not refuse is a finding to report.
-- [ ] **Step 3: Commit.**
+- [x] **Step 2: Run.** `-k runtime_refusals_start_no_item`. Expected: pass; the runtime owns all three. A case that builds but does not refuse is a finding to report.
+- [x] **Step 3: Commit.**
 
 ### Task 8: The documents and the status lines
 
@@ -616,7 +616,7 @@ git -C /home/ollie/Documents/agent-orchestration diff -- README.md docs/index.md
 
 and report its output.
 
-- [ ] **Step 1: The guide**, `docs/python_workflow_drafting_guide.md`.
+- [x] **Step 1: The guide**, `docs/python_workflow_drafting_guide.md`.
   - A new section, "Run Items Side By Side", after "Call A Provider". Its
     recipe is the Lisp guide's parallel map example in Python: a record
     `Checked`, a command `check`, and
@@ -646,7 +646,7 @@ and report its output.
     serial frontend" becomes a sentence that leaves out parallel mapping and
     "serial" and names the serial map and the pure map among what Python
     does not write.
-- [ ] **Step 2: The capability matrix**, row "Typed Python authoring".
+- [x] **Step 2: The capability matrix**, row "Typed Python authoring".
   "Implemented serial subset" becomes "Implemented subset, with a parallel
   map"; "Yes within its serial declaration/control/import subset" loses
   "serial". The evidence cell gains this plan and the exit test. The limits
@@ -657,7 +657,7 @@ and report its output.
   resumed; "Agent, parallel-map, macro authoring" becomes "Agent, the serial
   and the pure map, macro authoring"; a program with a run reference cannot
   hold a Python map.
-- [ ] **Step 3: Versioning**, `specs/versioning.md`. The change list gains
+- [x] **Step 3: Versioning**, `specs/versioning.md`. The change list gains
   one entry after the three Python entries, "Python authoring: a parallel
   map, list readers and Boolean operators": `parallel_map`, `first`, `rest`,
   `or_else` and `&`, `|`, `~` write `list/map-effect` with `:parallel` and
@@ -667,7 +667,7 @@ and report its output.
   no Python source that builds today changes its generated text, source map
   or program digest; no target and no row in the compatibility table. No
   other passage of that file changes.
-- [ ] **Step 4: The design**, `docs/design/python_workflow_frontend.md`.
+- [x] **Step 4: The design**, `docs/design/python_workflow_frontend.md`.
   - Metadata: the status line loses "serial subset" and names the parallel
     map; the "Proposed update" bullet says three parts are built.
   - "Definitions And Symbolic Expressions": the paragraph that begins
@@ -693,13 +693,13 @@ and report its output.
     Save the sketch in a scratch directory with a `providers.json` that binds
     its three roles, run `py check` on it, and write what that shows: that it
     builds, or the first refusal.
-- [ ] **Step 5: The roadmap.** The heading of the extension reads "(tranches
+- [x] **Step 5: The roadmap.** The heading of the extension reads "(tranches
   A to C built, D and E proposed)"; its anchor is the explicit
   `extension-of-phase-4`, so no link changes. The status paragraph, row C
   ("selected 2026-12-02; built") and the Phase 4 line under "Routing and
   records" say tranche C is built under this plan. The roadmap records
   statuses and decisions; it passes no verdict on the project's aims.
-- [ ] **Step 6: The sentences that say "serial".** Each is changed as
+- [x] **Step 6: The sentences that say "serial".** Each is changed as
   stated; nothing else on its line is.
   - `README.md`: "generated from the [typed Python serial frontend]" loses
     "serial"; the table row "Author a serial workflow in typed Python (it
@@ -730,9 +730,9 @@ and report its output.
     `grep -rn -i "serial" README.md docs/*.md docs/design/README.md specs workflows/README.md | grep -i python`.
     Each remaining hit is either about host input ("one serial pending
     request") or is listed in the commit message as still true.
-- [ ] **Step 7: Links.** `PYTHONPATH=. $PY scripts/check_doc_links.py` on every `.md` file this task changed (with no argument the script checks nothing). Expected: `ok`.
-- [ ] **Step 8: The ledger** gains the "Built" row: the commits of Tasks 1 to 8, the recipe's run of Step 1, the sketch's check of Step 4, and spend, none.
-- [ ] **Step 9: Commit**, and run the apply check named at the head of this task.
+- [x] **Step 7: Links.** `PYTHONPATH=. $PY scripts/check_doc_links.py` on every `.md` file this task changed (with no argument the script checks nothing). Expected: `ok`.
+- [x] **Step 8: The ledger** gains the "Built" row: the commits of Tasks 1 to 8, the recipe's run of Step 1, the sketch's check of Step 4, and spend, none.
+- [x] **Step 9: Commit**, and run the apply check named at the head of this task.
 
 ## End-To-End Check
 

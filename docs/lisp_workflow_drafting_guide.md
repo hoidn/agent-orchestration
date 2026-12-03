@@ -13,7 +13,7 @@ Lisp frontend. It is about authoring choices, not runtime implementation.
 Normative DSL and runtime contracts live under `specs/`.
 
 For typed Python source generation into the same compiler/runtime, use
-[Typed Python Workflows](python_workflow_drafting_guide.md). Its serial subset
+[Typed Python Workflows](python_workflow_drafting_guide.md). Its subset
 does not expose every Lisp feature.
 
 Before choosing a review, revise, or select pattern, use the
@@ -3491,7 +3491,9 @@ python -m orchestrator resume <run_id>
 ```
 
 The run prints `start` and `commit` lines for `par-map:repo[0]` to `[2]` as
-they happen, then the three results in input order.
+they happen, then the three results in input order. The
+[Python guide](python_workflow_drafting_guide.md#run-items-side-by-side)
+writes the same form with `parallel_map`.
 
 What to rely on:
 
@@ -3540,7 +3542,7 @@ What to rely on:
   every item is checked before it starts, so a batch overshoots the cap by at
   most the metered calls already running.
 
-Not available inside a parallel map: Python `parallel_map`, an `Agent`
+Not available inside a parallel map: an `Agent`
 entering or leaving a worker (`parallel_agent_boundary`), phased providers,
 host input, and confined run-reference sites. A policy that picks its next
 candidate after seeing each result is not a batch and is not expressible

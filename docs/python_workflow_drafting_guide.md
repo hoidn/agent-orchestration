@@ -101,12 +101,18 @@ conditionals, iteration and coercions cannot consume symbolic runtime values.
 Use lazy when branches, exhaustive match arms and bounded loop with explicit
 continuation, completion and exhaustion. Branch callbacks are traced at build
 time; only the selected generated branch performs runtime effects. The example
-shows these controls without provider spend.
+shows these controls without provider spend. `&`, `|` and `~` combine traced
+Booleans and write `and`, `or` and `not`; Python's own `and`, `or` and `not` on
+a traced value are refused (`python_symbolic_coercion`). `&` binds tighter
+than `==`, so parenthesise each comparison, `(a == 1) & (b == 2)`; without the
+parentheses the build fails. `all_of` and `any_of` stay for conditions that
+perform effects, since they evaluate their callbacks only as needed.
 
 Generated step names follow the callee: the first `work(...)` call in a
 function binds `_work`, the next `_work_2`. Inserting a call of another callee
 leaves these names, and the steps' recorded identities, unchanged. Pass
-`name="x"` to an effect call, `when`, `match`, `loop` or `ask` to fix a step's
+`name="x"` to an effect call, `when`, `match`, `loop`, `ask` or
+`parallel_map` to fix a step's
 name against any insertion. A called workflow or procedure that has its own
 parameter `name` takes `name=` as that argument instead. The
 [design](design/python_workflow_frontend.md#branches-matching-and-loops)
@@ -197,6 +203,110 @@ A list such as `rules` is bound before each call that uses it as a fill. Name
 the entry after what it does: a workflow named `run` hides the imported `run`
 function in the same file.
 
+## Run Items Side By Side
+
+`parallel_map(items, body, *, max, parallel, workspace, name=None)` runs
+`body` once per item, at most `parallel` items at a time, each in its own
+directory. It writes the language's parallel map; for what the runtime does
+on failure, kill, resume and under a spend cap, follow the
+[Lisp guide's recipe](lisp_workflow_drafting_guide.md#173-parallel-map-target-237).
+This example needs no provider. Save it as `checks.py` in an empty directory:
+
+```python
+from orchestrator.py import Command, parallel_map, record, workflow
+
+
+@record
+class Checked:
+    repo: str
+    passed: bool
+
+
+check = Command("check", returns=Checked)
+
+
+@workflow
+def run(repos: list[str]) -> list[Checked]:
+    return parallel_map(repos, lambda repo: check("python", "check.py", repo),
+                        max=8, parallel=2, workspace=lambda repo: repo)
+```
+
+Beside it, `commands.json` is
+`{"check": {"stable_command": ["python", "check.py"], "closure": []}}`,
+`inputs.json` is `{"repos": ["repos/alpha", "repos/beta", "repos/gamma"]}`,
+and `check.py` writes a `Checked` value:
+
+```python
+import json, os, sys
+from pathlib import Path
+
+Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
+    json.dumps({"repo": sys.argv[1], "passed": Path("README.md").exists()}))
+```
+
+Every item needs its own directory, which must exist before the run; the
+runtime creates none. A command starts in its item's directory, so
+`check.py` is looked up there and each directory needs its own copy:
+
+```sh
+for r in alpha beta gamma; do mkdir -p repos/$r && cp check.py repos/$r/; done
+touch repos/beta/README.md
+python -m orchestrator py run checks.py --input-file inputs.json
+```
+
+The run prints a `start` and a `commit` line for `par-map:_item0[0]` to `[2]`
+as they happen, then the results in the order of the items, with `passed`
+true for `repos/beta` only. `python -m orchestrator resume RUN_ID` continues
+a run killed in the map, also with the Python source deleted, and dispatches
+no committed step again.
+
+- **The work per item is traced once.** It differs by item only through a
+  branch on the item, such as `when(r.lane == "fast", then=..., else_=...)`;
+  a provider per item is such a branch. A Python `for` over a Python list,
+  comprehensions included, is not a map: it writes one step after another,
+  and nothing warns.
+
+  ```python
+  checks = [check("python", "check.py", r) for r in REPOS]   # one step after another
+  checks = parallel_map(REPOS, lambda r: check("python", "check.py", r), max=8, parallel=2, workspace=lambda r: r)
+  ```
+
+- **The bounds.** `max` and `parallel` are positive Python integers, written
+  into the map as literals. A list longer than `max` is refused when the run
+  starts.
+- **The items.** A traced `list[T]`, or a non-empty Python list of values of
+  one type. For a list of enum members, or of mixed types, pass a typed
+  parameter instead.
+- **The workspace** is one pure expression of the item: a string or path,
+  relative to the run workspace or absolute. No prompt is rewritten, so a
+  prompt that names a file needs an absolute path.
+- **The result** is a list in the order of the items, typed `list[R]` when
+  the work returns `R`. `first(xs)` (typed `T | None`), `rest(xs)` and
+  `or_else(value, fallback)` read it, as in
+  `or_else(first(checks), Checked(repo="", passed=False)).passed`. Given a
+  Python list instead of a traced one, `first` and `rest` carry no type, and
+  `or_else` takes the fallback's.
+- **Names.** The map binds `_parallel_map`, or `name=`; the item is
+  `_item<n>`.
+
+| Code | When, and where it is shown | Meaning |
+| --- | --- | --- |
+| `python_match_binder_required` | While tracing, at the `parallel_map(` line | `body` or `workspace` is not a callable of one parameter |
+| `python_parallel_map_bound_invalid` | While tracing, at the map's line | `max` or `parallel` is not a positive Python integer: `0`, `True`, `2.0` or a traced value such as a workflow parameter |
+| `python_parallel_map_items_untyped` | While tracing, at the map's line | The item type cannot be read: an empty Python list, one of mixed types or of enum members, `rest` of a Python list, or a traced value not typed as a list |
+| `python_parallel_map_workspace_effect` | While tracing, at the map's line | The workspace calls a command or provider, or reads a field of a computed value; the message names the binder found |
+| `python_loop_control_owner_mismatch` | While tracing, at the `cont(` or `done(` | The work per item calls `cont` or `done` of a loop around the map. The message says "requires an active loop body" because the work per item is a region of its own with no loop; return a value from it and decide `cont` or `done` on the map's result. A loop written inside the work keeps its own |
+| `python_scope_escape` | While tracing, where the item is used | The item is used outside the work per item |
+| `parallel_provider_boundary`, `parallel_session_append_boundary`, `parallel_host_input_boundary` | At compile, at the `parallel_map(` line, not at the call that causes it | The work per item makes a phased provider call, passes `continue_session` or asks for host input |
+| `list_map_effect_body_unsupported` | At compile, at the map's line | The program also calls, through `import_orc`, a workflow that holds a run reference. Beside one, a map's body must be one call, and a Python map's body never is; the message, "body must be one ... call", says so. Write that map in the `.orc` module |
+| `pure_expr_operand_type_mismatch` | At compile, at the workspace callback's line or the map's | The workspace is not a string or path |
+| `list_map_effect_cap_exceeded`, `parallel_workspace_shared`, `parallel_workspace_missing` | When the run starts, before any item | More items than `max`; two items with one directory; a directory that does not exist |
+
+After a refusal at run the CLI still prints a `resume` line, but `resume`
+refuses again until the cause is fixed: a missing directory created afterwards
+lets it finish the run, while a list over `max` or a shared directory is in the
+run's inputs or source and needs a new run.
+
 ## Ask For A Durable Decision
 
 Use `ask` with a string or fully applied typed prompt and `returns=...` to bind
@@ -223,8 +333,9 @@ cannot waive document/producer divergence or unsafe paths. The
 [host CLI contract](../specs/cli.md#evaluated-host-input-target-240) owns strict
 JSON answers, principal attribution, cancellation and resume-only expiration.
 
-Agent sessions, parallel mapping, macro authoring and Python runtime callbacks
-or ProcRef construction are outside this serial frontend. Existing Lisp library
+Agent sessions, the serial `list/map-effect` and the pure `list/map`, macro
+authoring and Python runtime callbacks or ProcRef construction are outside this
+frontend. Existing Lisp library
 features do not automatically become Python APIs. The
 [language coverage test](../tests/test_workflow_python_language_coverage.py)
 lists, each with the reason, every public form of the form registry that
