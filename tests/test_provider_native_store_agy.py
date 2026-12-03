@@ -151,6 +151,17 @@ def test_filter_records_an_unended_value_over_256_bytes_as_too_long_and_goes_on(
     assert _values(lines) == ["too long", "state=idle:app=antigravity"]
 
 
+OVERSIZED_THEN_DONE = b"\x1b]7501;" + b"x" * 300 + b"\x1b]7501;state=done:app=antigravity\x07"
+
+
+@pytest.mark.parametrize("reads", [(OVERSIZED_THEN_DONE,), (OVERSIZED_THEN_DONE[:200], OVERSIZED_THEN_DONE[200:]),
+                                   (OVERSIZED_THEN_DONE[:270], OVERSIZED_THEN_DONE[270:])],
+                         ids=["one_read", "split_inside_the_limit", "split_past_the_limit"])
+def test_filter_finds_a_complete_sequence_after_an_oversized_one_however_it_is_read(tmp_path, reads):
+    lines, _ = _filter(tmp_path, *reads)
+    assert _values(lines) == ["too long", "state=done:app=antigravity"]
+
+
 def test_filter_writes_nothing_else(tmp_path):
     lines, done = _filter(tmp_path, b"screen \x1b]7501;state=working:app=antigravity\x07 text")
     assert (done.returncode, done.stdout, done.stderr, os.listdir(tmp_path / "status")) == (
@@ -210,6 +221,15 @@ def test_status_reader_reads_complete_lines_from_a_cursor(tmp_path):
 
 def test_status_reader_over_a_file_not_yet_written_sees_no_status(tmp_path):
     assert read_agy_statuses(tmp_path / "interactive-status.jsonl") == ([], 0)
+
+
+@pytest.mark.parametrize("line", ["not json", "[1, 2]", '"a string"'])
+def test_status_reader_reads_a_line_that_is_no_json_object_as_an_unknown_status(tmp_path, line):
+    """The file lies in the attempt directory, which the agent can write: such a line is a status the rule does not
+    know, which keeps the turn open, not a store that cannot be read."""
+    path = tmp_path / "interactive-status.jsonl"
+    path.write_text(line + "\n" + json.dumps({"time": 2.0, "value": "state=done:app=antigravity"}) + "\n")
+    assert read_agy_statuses(path)[0] == [AgyStatus(None), AgyStatus("done")]
 
 
 def test_filter_output_reads_back_as_statuses(tmp_path):
@@ -571,6 +591,39 @@ def test_new_taken_leaves_out_a_conversation_with_no_index_row(tmp_path, index_r
     _conversation(tmp_path, C, work, [USER, REPLY])
     _index(tmp_path)
     assert agy_new_taken(tmp_path, frozenset(), work, index_reader(tmp_path)) == ()
+
+
+def test_new_taken_with_the_index_held_by_an_exclusive_writer_raises(tmp_path, index_reader):
+    """A row the check cannot read is no answer: the call must not run headless beside a task the client may hold."""
+    work = tmp_path / "work"
+    work.mkdir()
+    _index(tmp_path, [_conversation(tmp_path, C, work, [USER, REPLY])])
+    writer = sqlite3.connect(tmp_path / INDEX)
+    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
+    writer.execute("UPDATE conversation_summaries SET not_fully_idle = 0")
+    writer.commit()
+    try:
+        with pytest.raises(NativeStoreError):
+            agy_new_taken(tmp_path, frozenset(), work, index_reader(tmp_path))
+    finally:
+        writer.close()
+
+
+def test_new_taken_with_the_conversations_unlistable_raises(tmp_path, index_reader):
+    work = tmp_path / "work"
+    work.mkdir()
+    _index(tmp_path, [_conversation(tmp_path, C, work, [USER, REPLY])])
+    (tmp_path / "conversations").chmod(0)
+    try:
+        with pytest.raises(NativeStoreError):
+            agy_new_taken(tmp_path, frozenset(), work, index_reader(tmp_path))
+    finally:
+        (tmp_path / "conversations").chmod(0o700)
+
+
+def test_new_taken_with_no_conversations_directory_names_none(tmp_path, index_reader):
+    _index(tmp_path)
+    assert agy_new_taken(tmp_path, frozenset(), tmp_path, index_reader(tmp_path)) == ()
 
 
 # --- the transcript ---

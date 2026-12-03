@@ -1762,10 +1762,12 @@ its input closed).
     attached: the hold applies to the end of a turn, not to the start. This call has printed its interactive line
     already, so it prints a second line with the fallback and this reason. Before a Codex or `agy` call falls back,
     the runtime checks the store once (below); a session it finds fails the attempt instead. `agy` has taken it once
-    the runtime has claimed a conversation whose transcript holds a `USER_INPUT` row. Its trust dialog ("Do you trust
+    the runtime has claimed a conversation whose transcript holds a `USER_INPUT` row; once the client has ended, a
+    claimed conversation counts as taken even before that row is read (below). Its trust dialog ("Do you trust
     the contents of this project?", in a directory the CLI does not trust; trust is not inherited from a parent) is
-    refused at once, long before the 60 seconds: the runtime closes the pane, never answers the dialog and never
-    passes trust, and the line names the directory and the remedy (open `agy` there once and answer it). A status
+    refused at once, long before the 60 seconds: the runtime ends the turn as not taken and hangs the client up as
+    any ending does (below), never answers the dialog and never passes trust, and the line names the directory and
+    the remedy (open `agy` there once and answer it). A status
     still blocked for a sign-in when the 60 seconds end makes the line say that a sign-in is needed.
 - **The task turn.** For Claude the runtime pins a new session id; Codex has no flag that fixes one, so its row
   takes none. The runtime creates `interactive.json` exclusively ([state](state.md#attempt-directories)), and
@@ -1786,8 +1788,12 @@ its input closed).
   `--settings`), with `AGY_CLI_OSC7501=on` and `AGY_CLI_OSC7501_MESSAGES=brief` added to the client's environment
   and to no other launch's, so the CLI reports its status to its terminal. Right after the start the runtime pipes
   the pane's output (`tmux pipe-pane -O`) into a filter of its own
-  (`python -m orchestrator.providers.native_store_agy <attempt>/interactive-status.jsonl`), which keeps nothing of
-  the screen and appends one line per OSC 7501 sequence (its time and value, or `too_long` past 256 bytes). The
+  (`python -P -m orchestrator.providers.native_store_agy <attempt>/interactive-status.jsonl`, the module found on
+  the `PYTHONPATH` the runtime gives it, never in the directory the job runs in; each `#` doubled for tmux), which
+  keeps nothing of the screen and appends one line per OSC 7501 sequence (its time and value, or `too_long` past
+  256 bytes; the bytes after a too-long sequence's opener are searched again, so a sequence among them is found
+  however the output was split into reads). A line of that file that is not a JSON object (the attempt directory is
+  the agent's to write) reads as an unknown status. The
   claim: the call's conversation `C` is the one canonical UUID whose `<home>/presence/<C>.lock` the pane wrapper's
   one child (the CLI's own process, never matched by its `exe` link) holds open (`/proc/<pid>/fd`) and whose
   `<C>.db` was not in the listing; two such ids fail the attempt `interactive_session_ambiguous` once the client
@@ -1863,9 +1869,13 @@ its input closed).
     file's `-wal` and `-shm` stay under its name (the held connection keeps them) may be read through that stale log,
     so the index may not object when it should; it is a witness only, and the status and the transcript still
     decide. A replacement that removes the old log with the file is read correctly.
-  - *agy: the check before a headless run.* Once a client that took nothing has ended, a conversation new since
-    the listing whose index row names the launch directory (real paths compared, the URI decoded) and whose
-    transcript holds a `USER_INPUT` row fails the attempt `interactive_client_exited`, so nothing runs twice.
+  - *agy: the check before a headless run.* Once a client that took nothing has ended, a claimed conversation (the
+    lock comes about half a second before the prompt is stored, and its rows land up to 3 seconds late), or a
+    conversation new since the listing whose transcript holds a `USER_INPUT` row and whose index row names the
+    launch directory (real paths compared, the URI decoded), fails the attempt `interactive_client_exited`, so
+    nothing runs twice. A check that cannot look fails the attempt `interactive_store_unreadable` and does not run
+    headless: `conversations/` that cannot be listed, or the unreadable index row (a locked index included) of a new
+    conversation with an input.
 - **Ending the client.** The runtime closes the pane (`kill-pane`), gives the client's process group 5 seconds to
   empty, then ends whatever is left and the server, with proof of absence (design N7). A cleanup it cannot prove
   fails the attempt `interactive_cleanup_incomplete`. It then writes `session.jsonl` and `interactive-turn.json`
@@ -1879,11 +1889,14 @@ its input closed).
   `interactive_session_switched` when the client has moved to another session and no read-write client holds it
   (the old session is not resumed): for Claude the registry names another session (`/clear`, `/resume`), for Codex
   a pinned process holds a root rollout of another id (`/new` followed by a prompt, a resumed or a forked session),
-  for `agy` the client's process holds another conversation's lock (`/fork`, `/resume`);
+  for `agy` the client's process has held another conversation's lock since the claim (`/fork`, `/resume`; a
+  return to the claimed conversation does not undo it);
   `interactive_session_ambiguous` (`agy`) when the client's process holds the locks of two new conversations;
-  `interactive_store_unreadable` when the store cannot be read: a line that is not JSON, a Codex rollout whose
+  `interactive_store_unreadable` when the store cannot be read: a line of a transcript or rollout that is not JSON
+  (one of `agy`'s status file reads as an unknown status), a Codex rollout whose
   first line is not a `session_meta` of its own id or whose turn event has no `turn_id`, a store file gone or
-  unreadable when it is copied, or a header the check before a headless run does not recognise. A run's signal
+  unreadable when it is copied, a header the check before a headless run does not recognise, or what the `agy`
+  check cannot read (above). A run's signal
   ends the turn as for a headless call (see [CLI](cli.md)).
 - **Typing.** A line a person submits during the task turn reaches the session as the CLI handles any typed line:
   it joins the running turn or starts a further one, and the contract waits for it (in Codex a line typed during a

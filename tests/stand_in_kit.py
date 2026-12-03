@@ -250,6 +250,10 @@ kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
 AGY = Path(sys.argv[0]).name == "agy"
 if AGY and sys.argv[1:] == ["--version"]:
+    if mode == "signal_at_version":     # the run's signal arrives while `agy --version` runs (its parent: the run)
+        (kit / f"version-{name}").write_text(str(os.getppid()))
+        os.kill(os.getppid(), signal.SIGINT)
+        time.sleep(10)
     os.execv(sys.executable, [sys.executable, AGY_TUI, "--version"])
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
 with (kit / f"argvs-{name}.jsonl").open("a") as argvs:

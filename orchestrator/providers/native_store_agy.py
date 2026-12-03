@@ -28,7 +28,6 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import quote, urlsplit
 from urllib.request import url2pathname
 
-from .agy_fork import _names
 from .native_store import NativeStoreError, read_complete_lines
 
 INDEX = "conversation_summaries.db"
@@ -54,7 +53,8 @@ def _sequences(buffer: bytes) -> tuple[list[bytes | None], bytes]:
     """The values of the complete OSC 7501 sequences in `buffer`, None for one over the limit, and the bytes to keep
     for the next read: an unended sequence, or a tail that may begin an opener. A sequence still unended past the
     limit (and a possible ESC of its ST) is recorded as too long at once, and the bytes after its opener are read as
-    other output."""
+    other output. A sequence whose first terminator lies past the limit is too long, and the bytes after its opener
+    are read as other output too, so an opener among them is found however the bytes were split into reads."""
     values: list[bytes | None] = []
     while (start := buffer.find(_OSC)) >= 0:
         body = buffer[start + len(_OSC):]
@@ -67,7 +67,7 @@ def _sequences(buffer: bytes) -> tuple[list[bytes | None], bytes]:
             continue
         end, width = min(ends)
         values.append(body[:end] if end <= STATUS_VALUE_LIMIT else None)
-        buffer = body[end + width:]
+        buffer = body[end + width:] if end <= STATUS_VALUE_LIMIT else body
     return values, buffer[-(len(_OSC) - 1):]
 
 
@@ -109,11 +109,26 @@ def agy_status(line: Mapping[str, Any]) -> AgyStatus:
 
 def read_agy_statuses(path: Path, cursor: int = 0) -> tuple[list[AgyStatus], int]:
     """The statuses of the status file's complete lines after byte `cursor`, and the cursor after them. A file not yet
-    created holds none. A line that is not a JSON object raises NativeStoreError (`read_complete_lines`)."""
-    if not path.exists():
+    created holds none. The file lies in the attempt directory, which the agent can write: a line that is not a JSON
+    object reads as an unknown status. A file that cannot be read raises NativeStoreError."""
+    try:
+        with path.open("rb") as source:
+            source.seek(cursor)
+            data = source.read()
+    except FileNotFoundError:
         return [], cursor
-    lines, cursor = read_complete_lines(path, cursor)
-    return [agy_status(line) for line in lines], cursor
+    except OSError as error:
+        raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
+    complete = data[: data.rfind(b"\n") + 1]
+    return [_status_of_line(raw) for raw in complete.split(b"\n")[:-1]], cursor + len(complete)
+
+
+def _status_of_line(raw: bytes) -> AgyStatus:
+    try:
+        line = json.loads(raw)
+    except (ValueError, RecursionError):
+        return AgyStatus(None)
+    return agy_status(line) if isinstance(line, dict) else AgyStatus(None)
 
 
 def last_not_idle(statuses: Sequence[AgyStatus]) -> AgyStatus | None:
@@ -287,12 +302,28 @@ def _names_directory(row: AgyIndexRow, real: str) -> bool:
 
 def agy_new_taken(home: Path, listing: frozenset[str], directory: Path, index: AgyIndex) -> tuple[str, ...]:
     """The ids of the conversations whose `<id>.db` is in `<home>/conversations/` and not in `listing` (the names
-    listed there before the client started), whose index row (read through `index`) names `directory`, compared as
-    real paths with each URI decoded, and whose transcript holds a `USER_INPUT` row."""
+    listed there before the client started), whose transcript holds a `USER_INPUT` row, and whose index row (read
+    through `index`, only for those) names `directory`, compared as real paths with each URI decoded. A check that
+    cannot look raises NativeStoreError: conversations that cannot be listed (none when the directory is missing), or
+    an unreadable row of a new conversation with an input."""
     real = os.path.realpath(directory)
-    new = sorted(name[:-3] for name in _names(home / "conversations") - listing if name.endswith(".db"))
-    return tuple(conversation for conversation in new if _names_directory(index.row(conversation), real)
-                 and agy_turn_facts(read_agy_transcript(agy_transcript(home, conversation))[0]).taken)
+    try:
+        names = frozenset(os.listdir(home / "conversations"))
+    except FileNotFoundError:
+        names = frozenset()
+    except OSError as error:
+        raise NativeStoreError(f"native store {home / 'conversations'} cannot be listed: {error}") from error
+    new = sorted(name[:-3] for name in names - listing if name.endswith(".db"))
+    with_input = [conversation for conversation in new
+                  if agy_turn_facts(read_agy_transcript(agy_transcript(home, conversation))[0]).taken]
+    return tuple(conversation for conversation in with_input if _names_directory(_readable(index, conversation), real))
+
+
+def _readable(index: AgyIndex, conversation: str) -> AgyIndexRow:
+    row = index.row(conversation)
+    if row.state == "unreadable":
+        raise NativeStoreError(f"native store {index.path}: the row of conversation {conversation} is unreadable")
+    return row
 
 
 # --- the transcript (AG2, AG3 condition 2, AG9) ---

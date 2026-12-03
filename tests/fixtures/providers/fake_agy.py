@@ -233,7 +233,8 @@ class Tui:
     - Index: `conversation_summaries.db`, SQLite in WAL mode, opened and closed for every write: `RUNNING` and
       `not_fully_idle` 1 while a turn runs, `IDLE` and 0 after it; `last_user_input_step_index` stays -1.
     - Terminal: a line typed during a turn runs as a turn of its own when the current one ends (with no done
-      between); `/fork` moves its lock to a new conversation; it stays alive until it is hung up (SIGHUP, SIGTERM or
+      between); `/fork` moves its lock to a new conversation, `/resume <id>` moves it back (each logged as
+      `{"holds": id}`); it stays alive until it is hung up (SIGHUP, SIGTERM or
       the loss of its terminal: exit 0); ended so while it asks a question, it first appends that call's result row
       with status `CANCELED` and writes the row idle.
 
@@ -257,7 +258,9 @@ class Tui:
     and the index replaced coherently, its old log checkpointed and its `-wal` and `-shm` removed first, by a new
     file whose row reads running, the old file's staying idle; 5 s later a turn of its own); `compacted` (mid-turn
     `transcript.jsonl` is replaced by a shorter one, a `CHECKPOINT` row, then appended to); `exit_early` (exits 3
-    after storing the input); `ignore_hup` (ignores SIGHUP and the loss of its terminal).
+    after storing the input); `ignore_hup` (ignores SIGHUP and the loss of its terminal); `late_rows` (the store as the
+    live CLI was seen to write it: the index row 1 s after the conversation's database and its lock, the transcript's
+    input row 3 s after the lock).
     """
 
     def __init__(self):
@@ -385,6 +388,7 @@ class Tui:
         if self.lock is not None:
             os.close(self.lock)
         self.lock = fd
+        self.log({"holds": cid})
 
     def start_conversation(self):
         self.cid = str(uuid.uuid4())
@@ -466,6 +470,10 @@ class Tui:
             line = self.lines.pop(0).strip()
             if line == "/fork":
                 self.fork()
+            elif line.startswith("/resume "):
+                self.cid = line.split(None, 1)[1]
+                self.hold(self.cid)
+                self.show("> " + line, "  ⎿  Resumed conversation.")
             else:
                 self.turn(line)
 
@@ -504,7 +512,12 @@ class Tui:
         if self.mode == "trust":
             self.wait_forever()
         self.start_conversation()
-        self.pause(0.5)             # the lock is held about half a second before the prompt is stored
+        if self.mode == "late_rows":
+            self.pause(1.0)
+            self.index(RUNNING_ROW, 1)
+            self.pause(2.0)
+        else:
+            self.pause(0.5)         # the lock is held about half a second before the prompt is stored
         if self.mode == "no_prompt":
             self.index(IDLE_ROW, 0)
             self.wait_forever()

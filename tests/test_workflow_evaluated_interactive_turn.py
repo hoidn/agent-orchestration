@@ -9,15 +9,18 @@ argv, records and files, never wording.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pty
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -2235,8 +2238,10 @@ def _agy_lines(output: str) -> list[str]:
     return [line for line in output.splitlines() if NOTICE.search(line)]
 
 
-def test_agy_launch_commits_what_a_run_without_chat_commits(kits, agy):
-    plain, chat = _agy_kit(kits, "converse"), _agy_kit(kits, "ok")
+@pytest.mark.parametrize("mode", ["ok", "late_rows"])
+def test_agy_launch_commits_what_a_run_without_chat_commits(kits, agy, mode):
+    """`late_rows`: the index row and the input row land late, as the live CLI writes them."""
+    plain, chat = _agy_kit(kits, "converse"), _agy_kit(kits, mode)
     assert _run(plain, *RUN)[0] == 0
     code, stdout, stderr = _run(chat, *RUN, "--chat")
 
@@ -2357,11 +2362,10 @@ def test_agy_quote_trust_after_the_claim_ends_nothing_and_commits(kits, agy):
     _agy_done(kit)
 
 
-@pytest.mark.parametrize("mode", ["exit_unstarted", "no_prompt", "auth"])
+@pytest.mark.parametrize("mode", ["exit_unstarted", "auth"])
 def test_agy_not_taken_runs_headless(kits, agy, monkeypatch, capsys, transport_root, mode):
-    """`auth` stands blocked for a sign-in, `no_prompt` holds its conversation's lock and stores no input,
-    `exit_unstarted` exits first: none took the task, and none left a conversation with an input, so the call runs its
-    open-input task launch. `auth`'s line says that a sign-in is needed."""
+    """`auth` stands blocked for a sign-in, `exit_unstarted` exits first: neither claimed a conversation nor left one
+    with an input, so the call runs its open-input task launch. `auth`'s line says that a sign-in is needed."""
     kit = _agy_kit(kits, mode)
     monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
 
@@ -3184,3 +3188,193 @@ def test_agy_status_file_holds_the_statuses_and_no_other_pane_output(kits, agy):
     values = [line["value"] for line in lines]
     assert values and values == own[len(own) - len(values):]
     assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+# --- agy: the review's findings (F1 to F5) and its smaller items ----------------------------------------------------
+
+
+def test_agy_reader_a_claimed_conversation_with_no_input_yet_counts_as_taken_once_the_client_ended(agy_live):
+    """F1: the lock comes about half a second before the prompt is stored, and rows land up to 3 s late: a claimed
+    conversation may hold the task, so the check before a headless run answers taken."""
+    conversation = str(uuid.uuid4())
+    (agy_live.home / "conversations" / f"{conversation}.db").write_text("{}\n")
+    holder = agy_live.hold(conversation)
+    agy_live.reader.read(holder.group)
+
+    assert (agy_live.reader.session_id, agy_live.reader.taken(), agy_live.reader.taken_after_end()) == (
+        conversation, False, True)
+
+
+def test_agy_claimed_with_no_input_stored_fails_client_exited(kits, agy, monkeypatch, capsys, transport_root):
+    """`no_prompt` holds its conversation's lock and stores no input: claimed, so the task may have reached the model,
+    and the call does not run it again headless."""
+    kit = _agy_kit(kits, "no_prompt")
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
+
+    assert _in_process(kit, monkeypatch, "--chat") == 1
+    capsys.readouterr()
+    assert (_failed(kit), len(_argvs(kit, "item0"))) == (["interactive_client_exited"], 1)
+
+
+def test_agy_late_rows_client_ended_after_the_claim_before_its_input_landed_fails_client_exited(kits, agy):
+    kit = _agy_kit(kits, "late_rows")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        _wait(lambda: _agy_held(agy) != [])
+        time.sleep(1.5)         # claimed by now (a poll each 0.5 s); the input row lands 3 s after the lock
+        (start,) = [row for row in _agy_log(kit) if "start" in row]
+        os.kill(start["pid"], signal.SIGTERM)
+        _stdout, stderr = process.communicate(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["interactive_client_exited"], 1), \
+        stderr
+    assert not list(agy.glob("brain/*/.system_generated/logs/transcript.jsonl"))       # the input had not landed
+
+
+def test_agy_check_before_a_headless_run_under_a_locked_index_fails_store_unreadable(kits, agy, monkeypatch, capsys,
+                                                                                    transport_root):
+    """F2: `no_lock` stores its input and holds no lock, so nothing is claimed; a writer then holds the index in
+    exclusive locking mode, so the check cannot read the new conversation's row: the call fails, not headless."""
+    kit = _agy_kit(kits, "no_lock")
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
+    locked, stop = threading.Event(), threading.Event()
+
+    def lock() -> None:
+        _wait(lambda: any("USER_INPUT" in path.read_text()
+                          for path in agy.glob("brain/*/.system_generated/logs/transcript.jsonl")))
+        writer = sqlite3.connect(agy / "conversation_summaries.db", timeout=10)
+        writer.execute("PRAGMA locking_mode=EXCLUSIVE")
+        writer.execute("UPDATE conversation_summaries SET not_fully_idle = not_fully_idle")
+        writer.commit()
+        locked.set()
+        stop.wait(120)
+        writer.close()
+    holder = threading.Thread(target=lock)
+    holder.start()
+    try:
+        code = _in_process(kit, monkeypatch, "--chat")
+    finally:
+        stop.set()
+        holder.join(timeout=30)
+    capsys.readouterr()
+
+    assert locked.is_set()
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["interactive_store_unreadable"], 1)
+
+
+SHADOW_FILTER = "import sys\nopen(sys.argv[1], 'a').write('{\"value\": \"shadow\"}\\n')\n"
+
+
+def _statuses_through_a_pane(tmp_path: Path, server_cwd: Path, attempt: Path) -> list:
+    """A pane, in a private tmux server started in `server_cwd`, that writes one done status once told to, piped by a
+    reader into the status filter with `attempt` as its attempt directory: the values the status file holds."""
+    short = Path(tempfile.mkdtemp(prefix="ags-"))
+    socket, go = short / "s", short / "go"
+    script = (f"while [ ! -e {shlex.quote(str(go))} ]; do sleep 0.1; done; "
+              "printf '\\033]7501;state=done:app=antigravity\\007'; sleep 60")
+    subprocess.run(["tmux", "-S", str(socket), "-f", "/dev/null", "new-session", "-d", "-s", "t", "sh", "-c", script],
+                   cwd=server_cwd, check=True, timeout=10)
+    try:
+        target = subprocess.run(["tmux", "-S", str(socket), "display-message", "-p", "-t", "t", "#{pane_id}"],
+                                capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+        reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")},
+                                                   None, tmp_path, 0.0)
+        reader.started(SimpleNamespace(socket_path=socket, target=target), attempt, print, print)
+        time.sleep(1.0)         # the filter's interpreter starts
+        go.touch()
+        status = attempt / "interactive-status.jsonl"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (status.exists() and status.read_text()):
+            time.sleep(0.1)
+        return [json.loads(line).get("value") for line in status.read_text().splitlines()] if status.exists() else []
+    finally:
+        subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, timeout=10)
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_agy_status_filter_started_in_a_directory_holding_another_checkout_runs_this_one(tmp_path):
+    """F3 (a): the `pipe-pane` job runs in the tmux server's start directory; a shadow of the filter's module there is
+    not the one run."""
+    shadow = tmp_path / "shadow"
+    module = shadow / "orchestrator" / "providers" / "native_store_agy.py"
+    module.parent.mkdir(parents=True)
+    for package in (shadow / "orchestrator", module.parent):
+        (package / "__init__.py").write_text("")
+    module.write_text(SHADOW_FILTER)
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+
+    assert _statuses_through_a_pane(tmp_path, shadow, attempt) == ["state=done:app=antigravity"]
+
+
+def test_agy_status_filter_of_an_attempt_directory_with_a_hash_in_its_path_writes_its_file(tmp_path):
+    """F3 (b): tmux expands `#` in a `pipe-pane` command (`#{pane_id}` here; a `#` before another character is left
+    as it is by tmux 3.4, so it showed nothing)."""
+    attempt = tmp_path / "run#{pane_id}"
+    attempt.mkdir()
+
+    assert _statuses_through_a_pane(tmp_path, tmp_path, attempt) == ["state=done:app=antigravity"]
+
+
+def test_agy_trust_dialog_ends_the_turn_through_the_shared_hang_up(kits, agy, monkeypatch, capsys, caplog,
+                                                                   transport_root):
+    """F4: the reader does not close the pane itself, so the hang-up's `kill-pane` and its grace end the client."""
+    kit = _agy_kit(kits, "trust")
+    caplog.set_level(logging.INFO, logger=interactive_turns.__name__)
+
+    assert _in_process(kit, monkeypatch, "--chat") == 0
+    capsys.readouterr()
+    assert [record.message for record in caplog.records if "interactive_hang_up_failed" in record.message] == []
+    _agy_done(kit)
+
+
+def test_agy_signal_during_the_version_probe_leaves_no_reservation(kits, agy, monkeypatch, capsys, transport_root):
+    """The probe runs before the reservation is made, so a run's signal during it leaves nothing to clean."""
+    kit = _agy_serial_kit(kits, "ok", serial="signal_at_version")
+    code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+
+    assert (kit.control / "version-serial").exists()
+    assert (code, sorted(path.name for path in transport_root.iterdir())) == (130, [])
+
+
+def _agy_holds(kit, name: str = "item0") -> list[str]:
+    return [row["holds"] for row in _agy_log(kit, name) if "holds" in row]
+
+
+def test_agy_switch_by_a_fork_then_a_return_under_a_held_terminal_still_fails_switched(kits, agy):
+    """A `/fork`, then `/resume` of the claimed conversation, while a person stays attached: the switch is latched, so
+    the call fails as switched once the terminal detaches, though the client holds the claimed lock again."""
+    kit = _agy_serial_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        record = _agy_turn_running(kit)
+        (claimed,) = _agy_held(agy)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=False)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
+        _send(record, "/fork", "Enter")
+        kit.release("item0")
+        _wait(lambda: len(_agy_holds(kit)) == 2)
+        time.sleep(4 * interactive_turns.POLL_SEC)        # the reader has seen the fork's lock
+        _send(record, f"/resume {claimed}", "Enter")
+        _wait(lambda: _agy_holds(kit)[-1:] == [claimed] and len(_agy_holds(kit)) == 3)
+        time.sleep(4 * interactive_turns.POLL_SEC)
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit), len(_argvs(kit, "item0"))) == (
+        1, ["interactive_session_switched"], 1), stderr
