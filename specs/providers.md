@@ -1750,8 +1750,8 @@ its input closed).
   - `interactive_task_too_long`: the pane command would be 16,000 bytes or more;
   - `interactive_task_not_taken`: the client did not take the task within 60 seconds of its start (a dialog at
     start, such as Claude's folder-trust question in a git repository it has never opened, or Codex's sign-in
-    screen), or exited before taking it. Claude has taken it once its transcript exists; Codex once the client's
-    session holds a rollout open (the end rule, below). The 60 seconds run whether or not a read-write client is
+    screen), or exited before taking it. Claude has taken it once its transcript exists; Codex once the runtime has
+    claimed a root rollout the client's session holds open (the end rule, below). The 60 seconds run whether or not a read-write client is
     attached: the hold applies to the end of a turn, not to the start. This call has printed its interactive line
     already, so it prints a second line with the fallback and this reason. Before a Codex call falls back, the
     runtime checks the store once (below); a rollout it finds fails the attempt instead.
