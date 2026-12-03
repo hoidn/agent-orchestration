@@ -333,15 +333,13 @@ def _ending(error: BaseException) -> str:
 def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> None:
     """N9, once the client has ended: `session.jsonl`, a byte copy of the reader's session file (mode 0600), and
     `interactive-turn.json` with how the turn ended and the reader's facts. The copy comes before anything parses the
-    file; when the facts cannot be read from it, the record holds what the reader knows without reading
-    (`identity`), and the store's failure follows. A failure to write them while an error is in flight is logged;
-    that error stays the attempt's."""
+    file; when the file cannot be copied or the facts cannot be read from it, the record holds what the reader knows
+    without reading (`identity`), and the store's failure follows. A failure to write them while an error is in
+    flight is logged; that error stays the attempt's."""
     try:
-        path = reader.session_file()
-        if path is not None:
-            attempt_files.create("session.jsonl", path.read_bytes(), exclusive=True, mode=0o600)
+        unreadable = _copy_session(attempt_files, reader.session_file())
         try:
-            facts, unreadable = reader.facts(), None
+            facts = reader.facts() if unreadable is None else reader.identity()
         except NativeStoreError as error:
             facts, unreadable = reader.identity(), error
         attempt_files.create("interactive-turn.json", (json.dumps(
@@ -356,6 +354,19 @@ def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> No
             raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
         else:
             raise
+
+
+def _copy_session(attempt_files, path: Path | None) -> NativeStoreError | None:
+    """`session.jsonl`, the bytes of the session file at `path` (mode 0600); the store's failure when that file is
+    gone or cannot be read, None otherwise. A failure to write the attempt's file raises."""
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        return NativeStoreError(f"native store {path} is unreadable: {error}")
+    attempt_files.create("session.jsonl", data, exclusive=True, mode=0o600)
+    return None
 
 
 def recorded_turn(attempt: Path) -> dict | None:

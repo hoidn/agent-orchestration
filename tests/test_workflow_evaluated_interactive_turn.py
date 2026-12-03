@@ -2005,3 +2005,43 @@ def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn
     assert sorted(record) == sorted(["schema_version", "ended", "session_id", *claude_only])
     assert record["ended"] == "interactive_store_unreadable"
     assert (report_code, "typed in the terminal" in report) == (0, False)
+
+
+# --- second review (S1 to S6) -----------------------------------------------------------------------------------
+
+def _claude_reader_of(tmp_path):
+    """A Claude reader whose pinned session has a transcript, and that transcript."""
+    session_id = str(uuid.uuid4())
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "-work" / f"{session_id}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(json.dumps({"type": "system", "subtype": "init"}) + "\n")
+    return interactive_turns._ClaudeReader({"CLAUDE_CONFIG_DIR": str(home)}, session_id), transcript
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+@pytest.mark.parametrize("change", ["removed", "unreadable"])
+def test_record_of_a_store_file_gone_or_unreadable_at_the_copy_fails_store_unreadable(tmp_path, holder, monkeypatch,
+                                                                                      cli, change):
+    """The store file the record copies is gone, or cannot be read, when the client has ended with no error in
+    flight: the attempt fails `interactive_store_unreadable`, and the turn's record is still written."""
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+    if cli == "claude":
+        made, path = _claude_reader_of(tmp_path)
+        monkeypatch.setattr(interactive_turns, "claude_transcript", lambda env, session_id: path)  # found, then gone
+    else:
+        made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(tmp_path / "codex")}, None, tmp_path, 0.0)
+        _root, path = _codex_rollout(tmp_path / "codex")
+        holder.hold(path)
+        made.read(holder.pid)
+        interactive_turns._CLAIMED.discard(made.session_id)
+    if change == "removed":
+        path.unlink()
+    else:
+        path.chmod(0)
+    (tmp_path / "attempt").mkdir()
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        interactive_turns._record(WorkspaceFiles(tmp_path / "attempt"), made, "idle")
+    assert raised.value.code == "interactive_store_unreadable"
+    assert json.loads((tmp_path / "attempt" / "interactive-turn.json").read_text())["ended"] == "idle"
