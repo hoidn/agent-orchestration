@@ -525,12 +525,19 @@ def loop(*, state, max, body, on_exhausted, name=None):
     ), binder=binder)
 
 
+def _described(value):
+    """`value` as a refusal names it: a traced value by its binder when it is a bare name, else by kind."""
+    if not isinstance(value, Expr):
+        return repr(value)
+    return f"the traced value `{value._args[0]}`" if value._kind in {"ref", "case_ref"} else "a traced value"
+
+
 def _require_positive_bound(name, value):
     """A bound of a parallel map is a positive Python integer: the language takes only a literal."""
     if type(value) is not int or value < 1:
         raise PythonFrontendError("python_parallel_map_bound_invalid",
             f"parallel_map {name}= must be a positive Python integer (a literal in the written map), "
-            f"not {value!r}", site=author_site())
+            f"not {_described(value)}", site=author_site())
 
 
 def _map_item_type(generator, items):

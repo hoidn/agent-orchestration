@@ -577,6 +577,19 @@ def run(dirs: list[str], limit: int, note: str) -> int:
     assert (error.value.code, "# here" in line) == (code, True)
 
 
+@pytest.mark.parametrize(("bound", "named"), [("limit", "`limit`"), ("limit + 1", "a traced value")])
+def test_a_traced_bound_is_described_not_printed(tmp_path, bound, named):
+    with pytest.raises(PythonFrontendError) as error:
+        compile_source(tmp_path, f'''
+    probe = Command("probe", returns=int)
+    @workflow
+    def run(dirs: list[str], limit: int) -> list[int]:
+        return parallel_map(dirs, lambda d: probe("python", "probe.py", d), max={bound}, parallel=2,
+                            workspace=lambda d: d)
+    ''')
+    assert ("Expr(" in error.value.message, named in error.value.message) == (False, True)
+
+
 @pytest.mark.parametrize("call", ["any_of(flag)", "all_of(count)", "all_of(True)"])
 def test_one_argument_that_is_not_a_list_keeps_the_thunk_hint(tmp_path, call):
     with pytest.raises(PythonFrontendError, match="python_when_thunk_required"):
