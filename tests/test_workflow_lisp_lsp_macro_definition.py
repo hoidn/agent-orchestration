@@ -108,9 +108,28 @@ def test_an_exported_macro_name_goes_to_its_defmacro(entry) -> None:
 
 
 def test_a_library_form_called_as_a_macro_goes_to_its_defmacro(names) -> None:
+    assert _target(names, NAMES, 29, "sp.review-revise-loop") == ("phase.orc", "(defmacro review-revise-loop")
+
+
+PHASE = STD / "phase.orc"
+PHASE_LINES = PHASE.read_text(encoding="utf-8").split("\n")
+LIBRARY_FORM_NAMES = {
+    "import-only-name": (NAMES, 4, "review-revise-loop"),
+    "export-name": (PHASE, next(n for n, text in enumerate(PHASE_LINES) if text.strip() == "review-revise-loop"),
+                    "review-revise-loop"),
+    "defmacro-name": (PHASE, next(n for n, text in enumerate(PHASE_LINES) if "(defmacro review-revise-loop" in text),
+                      "review-revise-loop"),
+}
+
+
+@pytest.mark.parametrize("case", LIBRARY_FORM_NAMES)
+def test_a_library_form_name_shows_the_text_its_call_head_shows(names, case: str) -> None:
     index, texts = names
-    found = definition_at_lsp_position(index, **_cursor(NAMES, 29, "sp.review-revise-loop"), accepted_text_by_path=texts)
-    assert (Path(found.start.path), found.start.line) == (STD / "phase.orc", 146)
+    head = hover_at_lsp_position(index, **_cursor(NAMES, 29, "sp.review-revise-loop"), accepted_text_by_path=texts,
+                                 roots=(HOVER_ROOT,))
+    path, line, token = LIBRARY_FORM_NAMES[case]
+    found = hover_at_lsp_position(index, **_cursor(path, line, token), accepted_text_by_path=texts, roots=(HOVER_ROOT,))
+    assert (found or (None,))[0] == head[0]
 
 
 # Each kind of name the standard library exports, used in an importing file (lsp_mdef/library.orc).

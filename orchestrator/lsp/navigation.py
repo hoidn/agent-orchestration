@@ -167,7 +167,7 @@ class SemanticToken:
 class HoverTarget:
     """What hover says about one definition span (language-server design, "Hover").
 
-    `kind` is `procedure`, `workflow`, `prompt`, `macro`, `module`, `record`, `union`, `enum`, `path`, `binding`,
+    `kind` is `procedure`, `workflow`, `prompt`, `macro`, `form` (a library form's registry text), `module`, `record`, `union`, `enum`, `path`, `binding`,
     `provider`, `prompt file` or `command`; `text` is a callable's compiler-rendered signature and effects, a
     prompt's decoded template (whose span `template_span` ends the prompt's header; a macro's ends its) or what an extern or a
     command is bound to.
@@ -808,12 +808,14 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
 
 
 def _macro_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tuple[SourceSpan, HoverTarget]]:
-    """Each `defmacro` of the compile but a library form's, whose head hover shows the form registry's text:
-    its header, up to its template (`template_span`)."""
+    """Each `defmacro` of the compile: its header, up to its template (`template_span`); a library form's
+    (`review-revise-loop`), the form registry's text (`form`), at its call heads and names alike."""
 
     for module_name, source in compile_result.graph.modules_by_name.items():
         for name, macro in collect_macro_catalog(source.syntax_module).definitions_by_name.items():
-            if not _library_form(module_name, name):
+            if _library_form(module_name, name) and name in FORM_TEXT:
+                yield macro.span, HoverTarget("form", name, _form_markdown(name, FORM_TEXT[name]))
+            else:
                 yield macro.span, HoverTarget("macro", name, template_span=macro.template.span)
 
 
@@ -861,7 +863,7 @@ def _builtin_hovers(
     first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
     name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
     called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
-    token that is a definition's own name or a link's reference keeps that answer, but for a macro call head. The file header and the
+    token that is a definition's own name or a link's reference keeps that answer. The file header and the
     directives answer from the reader's `header_tokens` (`_header_rows`). A built-in symbol written as a
     keyword's value (`relpath` after `:kind`, `_SYMBOL_VALUE_KEYWORDS`) shows that keyword's text.
     """
@@ -877,8 +879,7 @@ def _builtin_hovers(
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_header_rows(source.syntax_module))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
-    taken = {_span_key(span) for span in (*(name for _, name in own_names),
-                                          *(link.reference_span for link in links if link.reference_kind != "macro-call"))}
+    taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
     return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
 
 
@@ -1227,6 +1228,8 @@ _SUMMARY_KINDS = frozenset({"field", "slot"})  # `text` is one line naming the t
 def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None, source: str, roots: tuple[Path, ...]) -> str:
     """`**kind** name · file:line`, then what is there: authored text as `lisp`, compiler text as `text`."""
 
+    if target.kind == "form":  # a library form's registry text, as at a built-in head
+        return target.text
     if target.kind in (*_EXTERN_KINDS, "command"):  # bound in the manifest files: no source span
         return f"**{target.kind}** {_code_span(target.name)}\n\n{_fence('text', target.text)}"
     parts = [_fence("text", target.text)] if target.kind in _SUMMARY_KINDS else []
