@@ -275,6 +275,7 @@ class Tui:
         self.cid, self.lock, self.status = None, None, None
         self.steps, self.lines, self.typed = 0, [], ""
         self.busy, self.tasks, self.asking = False, 0, False
+        self.ending = False         # set before the first exit is raised: a later SIGHUP or SIGTERM changes nothing
         self.shown = [f"Antigravity CLI {version}", "Gemini 4 Hydrogen (Low)", os.getcwd()]
 
     # ---- the terminal ----
@@ -313,7 +314,7 @@ class Tui:
         """The terminal is gone: exit 0 (`ignore_hup`: wait for a signal that ends it)."""
         while self.mode == "ignore_hup":
             signal.pause()
-        raise SystemExit(0)
+        self.exit(0)
 
     def key(self, char):
         self.log({"key": char})
@@ -411,7 +412,7 @@ class Tui:
         self.record("USER_INPUT", source="USER_EXPLICIT", content=f"<USER_REQUEST>\n{text}{ADDED}")
         self.pause(STEP)
         if first and self.mode == "exit_early":
-            raise SystemExit(3)
+            self.exit(3)
         while first and self.mode == "block" and not (self.kit / f"release-{self.name}").exists():
             self.pause(0.05)
         special = FIRST.get(self.mode) if first else None
@@ -525,7 +526,15 @@ class Tui:
         self.serve()
 
     def signalled(self, *_):
-        raise SystemExit(0)
+        if not self.ending:
+            self.exit(0)
+
+    def exit(self, code):
+        """Exit with `code` through `end`. A hang-up loses the terminal first (the read sees its end) and the kernel's
+        SIGHUP follows a moment later: once an exit is under way, that signal must not raise a second exit inside
+        `end`, which would leave no end row."""
+        self.ending = True
+        raise SystemExit(code)
 
     def end(self):
         """On every exit: a question's call gets its `CANCELED` result row and the row reads idle."""
