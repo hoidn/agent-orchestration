@@ -318,7 +318,7 @@ def test_negation_and_a_python_bool_operand(tmp_path):
     _, _, built = compile_source(tmp_path, '''
     @workflow
     def run(a: bool, b: bool) -> bool:
-        return ~a | (True & b)
+        return (False | ~a) | (True & b)
     ''')
     cases = [(a, b) for a in (False, True) for b in (False, True)]
     assert [evaluate_closed_program(built.program, {"a": a, "b": b}).value for a, b in cases] == \
@@ -399,16 +399,79 @@ def test_a_binding_read_in_the_work_per_item_takes_its_type_from_that_use(tmp_pa
 
 
 def test_a_map_result_reads_as_a_list_of_the_work_type(tmp_path):
+    # The type of the negated value comes from the map alone: untyped, it would be written `(- 0 ...)`.
     _generated, built, _manifest = _compile_with_commands(tmp_path, '''
-    @record
-    class Checked:
-        passed: bool
-    check = Command("probe", returns=Checked)
+    score = Command("probe", returns=float)
     @workflow
-    def run(dirs: list[str]) -> bool:
-        checked = parallel_map(dirs, lambda d: check("python", "probe.py", d), max=4, parallel=2,
-                               workspace=lambda d: d)
-        return or_else(first(checked), Checked(passed=False)).passed
+    def run(dirs: list[str]) -> float:
+        scores = parallel_map(dirs, lambda d: score("python", "probe.py", d), max=4, parallel=2,
+                              workspace=lambda d: d)
+        return -or_else(first(scores), 0.5)
+    ''', _PROBE)
+    assert built.program.digest
+
+
+_UNIONS = '''
+@variant
+class Good:
+    n: int
+@variant
+class Bad:
+    why: str
+@variant
+class Other:
+    n: int
+Outcome = Good | Bad
+Second = Good | Other
+probe = Command("probe", returns=int)
+'''
+
+
+@pytest.mark.parametrize("run", [
+    # The items are written against the list of the item type.
+    '''def run() -> list[int]:
+    return parallel_map([Good(n=1), Bad(why="b")], lambda x: probe("python", "probe.py", "x"),
+                        max=2, parallel=2, workspace=lambda x: "w")''',
+    # The work per item is written against the element of the expected list.
+    '''def run(dirs: list[str]) -> list[Outcome]:
+    return parallel_map(dirs, lambda d: Good(n=probe("python", "probe.py", d)),
+                        max=2, parallel=2, workspace=lambda d: d)''',
+    # A binding read in the items takes its type from the list of the item type.
+    '''def run(flag: bool) -> list[int]:
+    choice = when(flag, then=lambda: Good(n=1), else_=lambda: Good(n=2))
+    return parallel_map([choice, Bad(why="b")], lambda x: probe("python", "probe.py", "x"),
+                        max=2, parallel=2, workspace=lambda x: "w")''',
+    # A binding returned by the work per item takes its type from the expected element.
+    '''def run(flag: bool, dirs: list[str]) -> list[Outcome]:
+    choice = when(flag, then=lambda: Good(n=1), else_=lambda: Good(n=2))
+    def work(d):
+        probe("python", "probe.py", d)
+        return choice
+    return parallel_map(dirs, work, max=2, parallel=2, workspace=lambda d: d)''',
+])
+def test_a_map_writes_a_variant_against_the_union_its_place_expects(tmp_path, run):
+    source = _UNIONS + "@workflow\n" + run + "\n"
+    _generated, built, _manifest = _compile_with_commands(tmp_path, source, _PROBE)
+    assert built.program.digest
+
+
+def test_the_list_readers_carry_the_element_type(tmp_path):
+    # Untyped, the negation would be written `(- 0 ...)` against a Float.
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(fs: list[float]) -> float:
+        return -or_else(first(rest(fs)), 0.5)
+    ''')
+    assert evaluate_closed_program(built.program, {"fs": [1.0, 2.0]}).value == -2.0
+
+
+def test_a_map_over_rest_of_a_list_reads_the_item_type(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    probe = Command("probe", returns=int)
+    @workflow
+    def run(dirs: list[str]) -> list[int]:
+        return parallel_map(rest(dirs), lambda d: probe("python", "probe.py", d), max=2, parallel=2,
+                            workspace=lambda d: d)
     ''', _PROBE)
     assert built.program.digest
 
