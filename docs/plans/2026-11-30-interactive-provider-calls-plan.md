@@ -2,10 +2,14 @@
 
 **Status: T1 and T2 on `main` (T2.1 and T2.2; owner decision 6, 2026-12-02), T2's owner's
 browser check T2.3 not recorded; T3 (the Codex client) on `main` (T3.6 not needed), L1-Codex run
-in two stages, items 4, 5 and 10 and the sub-agent call left to stand-ins; T5 (the `agy` client)
+in two stages and one further call (2026-12-03: items 5 and 10 answered, item 4 in part), the
+sub-agent call left to stand-ins; T5 (the `agy` client)
 built, on `main` (T5.1 to T5.3, T5.5 to T5.7; T5.8 not needed), its live check L3 run
 by hand and then through the built turn (stage C) with no terminal answer, what it did not show
-live left to stand-ins; T4 and T6 not started.**
+live left to stand-ins; the owner's answers of 2026-12-03 select two changes (`agy`'s
+session-only trust passed always; a hold of the start grace), not on `main`; T4 not started; of
+T6, `--chat` added to the paper repository's launch scripts (2026-12-03, outside this
+repository), the workflows' edits not recorded.**
 T1 (the Claude client) is built and merged, and its live check L1-Claude passed
 ([ledger](#ledger)). This plan orders the prerequisites of the
 [design](../design/provider_interactive_calls.md):
