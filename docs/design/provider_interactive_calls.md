@@ -1053,7 +1053,10 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 
 - No existing file is rewritten, and the memo gains no field. The files are evidence beside the
   attempt, not authority: the agent can write them, as it can write `phased-attempt.json`.
-- *Lines a person submitted* (`typed`) count only rows after `T1`, and exclude:
+- *Lines a person submitted* (`typed`) count only rows after `T1`. For Claude they include each
+  `queued_command` attachment row with `commandMode` `prompt` and `origin.kind` `human`: a line
+  submitted while the turn runs and absorbed by it, which has no `user` row (Claude Code, seen
+  from 2.1.302 to 2.1.336); such a row with `origin.kind` `peer` counts in `peer`. They exclude:
   - Claude submitted `user` rows that are `isMeta`, `isSidechain` or `isCompactSummary`, tool
     results, interrupt markers or `<task-notification>` rows, and rows with `turnOrigin` `peer`,
     which `peer` counts instead;

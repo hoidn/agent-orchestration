@@ -55,6 +55,26 @@ def test_interactive_typed_count_excludes_rows_no_person_submitted_and_counts_pe
     assert facts.models == ("claude-haiku-5-5", "claude-sonnet-5-5")
 
 
+def _queued(text, kind="human", mode="prompt"):
+    """Claude Code's row (seen from 2.1.302 to 2.1.336) for a prompt submitted while the turn runs and absorbed."""
+    return {"type": "attachment", "sessionId": CLAUDE_SID, "isSidechain": False, "attachment": {
+        "type": "queued_command", "prompt": text, "commandMode": mode, "origin": {"kind": kind}}}
+
+
+def test_interactive_counts_prompts_absorbed_mid_turn_by_origin():
+    rows = [_queued("before the task"), _user("the task"), _assistant(),
+            {"type": "queue-operation", "operation": "enqueue", "content": "typed mid-turn"},
+            {"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn", "content": "typed mid-turn"},
+            _queued("typed mid-turn"), _queued("from another session", kind="peer"),
+            _queued("<task-notification>done</task-notification>", kind="task-notification", mode="task-notification"),
+            _queued("auto", kind="auto-continuation"),
+            _assistant(), TURN_END, _user("typed after the turn"), _assistant(), TURN_END]
+
+    facts = claude_turn_facts(rows)
+
+    assert (facts.typed, facts.peer) == (2, 1)
+
+
 def test_interactive_reads_complete_lines_from_a_byte_cursor(tmp_path):
     path = tmp_path / "t.jsonl"
     first = json.dumps(_user("the task")) + "\n"

@@ -571,14 +571,29 @@ def _claude_model(row: dict[str, Any]) -> str | None:
     return model if isinstance(model, str) else None
 
 
+def _claude_absorbed_kind(row: dict[str, Any]) -> str | None:
+    """The origin kind (`human`, `peer`, ...) of a prompt submitted while the turn ran and absorbed by it, None for
+    any other row: Claude Code (seen from 2.1.302 to 2.1.336) writes such a prompt as a `queued_command` attachment
+    row with `commandMode` `prompt`, not as a `user` row."""
+    attachment = row.get("attachment") if row.get("type") == "attachment" else None
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return None
+    origin = attachment.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    return kind if attachment.get("commandMode") == "prompt" and isinstance(kind, str) else None
+
+
 def claude_turn_facts(rows: Sequence[dict[str, Any]]) -> ClaudeTurnFacts:
     """The facts of the task turn over a transcript's rows in order; the task's prompt row is the first prompt."""
     start = next((index for index, row in enumerate(rows) if _claude_prompt(row)), len(rows))
     after = rows[start + 1:]
     prompts = [row for row in after if _claude_prompt(row) and "<task-notification>" not in _claude_user_text(row)]
-    peer = sum(row.get("turnOrigin") == "peer" for row in prompts)
+    peer_rows = sum(row.get("turnOrigin") == "peer" for row in prompts)
+    absorbed = [_claude_absorbed_kind(row) for row in after]
+    typed = len(prompts) - peer_rows + absorbed.count("human")
     models = tuple(dict.fromkeys(model for row in rows if (model := _claude_model(row)) is not None))
-    return ClaudeTurnFacts(any(_claude_end_marker(row) for row in after), len(prompts) - peer, peer, models)
+    return ClaudeTurnFacts(any(_claude_end_marker(row) for row in after), typed, peer_rows + absorbed.count("peer"),
+                           models)
 
 
 @dataclass(frozen=True)
