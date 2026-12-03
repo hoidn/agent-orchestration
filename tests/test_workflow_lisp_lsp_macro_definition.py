@@ -142,6 +142,20 @@ def test_references_of_a_macro_list_its_defmacro_name_then_each_call_head(entry)
     assert [(span.start.line - 1, span.start.column - 1) for span in found] == [(6, 12), (9, 15)]
 
 
+def test_references_of_an_imported_macro_from_its_defmacro_name_list_imports_exports_and_heads(entry) -> None:
+    index, texts = entry
+    found = references_at_lsp_position(index, **_cursor(MACROS, 5, "twice"), accepted_text_by_path=texts,
+                                       include_declaration=False)
+    assert sorted((Path(span.start.path).name, span.start.line - 1, span.start.column - 1) for span in found) == [
+        ("entry.orc", 4, 39), ("entry.orc", 10, 15), ("entry.orc", 11, 15), ("macros.orc", 4, 10)]
+
+
+def test_hover_on_a_defmacro_name_shows_its_header(entry) -> None:
+    index, texts = entry
+    found = hover_at_lsp_position(index, **_cursor(MACROS, 5, "twice"), accepted_text_by_path=texts, roots=(ROOT,))
+    assert found[0] == "**macro** `twice` · `lsp_mdef/macros.orc:6`\n\n```lisp\n(defmacro twice (text)\n```"
+
+
 def test_hover_on_an_own_macro_head_shows_its_defmacro_header(entry) -> None:
     index, texts = entry
     found = hover_at_lsp_position(index, **_cursor(ENTRY, 9, "shout"), accepted_text_by_path=texts, roots=(ROOT,))
