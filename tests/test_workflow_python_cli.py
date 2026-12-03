@@ -577,3 +577,46 @@ def test_two_turn_and_forked_calls_match_the_hand_written_workflow(tmp_path: Pat
     for root in (orc, python):
         first, second, third = requests(root)
         assert (second["resumed"], third["argv"][-3:]) == (first["sid"], ["--resume", CLAUDE_ID, "--fork-session"])
+
+
+MAP_PY = '''from orchestrator.py import Command, parallel_map, when, workflow
+
+step = Command("step", returns=int)
+
+
+def work(repo):
+    once = step("python", "step.py", repo, "first")
+    return when(repo == "b",
+                then=lambda: step("python", "step.py", repo, "second", once),
+                else_=lambda: once)
+
+
+@workflow
+def run() -> list[int]:
+    return parallel_map(["a", "b"], work, max=2, parallel=2, workspace=lambda repo: repo)
+'''
+
+
+def test_parallel_map_killed_mid_map_resumes_and_dispatches_no_committed_step_again(tmp_path):
+    from collections import Counter
+    from tests.workflow_evaluated_parallel_kill_helpers import Batch, committed
+    from tests.workflow_evaluated_recovery_helpers import kill_at, resume
+
+    batch = Batch(tmp_path, source=None, items=("a", "b"), waits={("b", "first"): 1})
+    (batch.ws / "wf.py").write_text(MAP_PY, encoding="utf-8")
+    (batch.control / "hold.json").write_text(json.dumps([["b", "second"]]))
+    seen = {}
+    kill_at(batch.ws, batch.control, ["py", "run", "--no-chat", "wf.py"], None,
+            lambda _marker: seen.setdefault("kept", committed(batch.snapshot())))
+    (batch.control / "hold.json").unlink()
+    killed = batch.snapshot()
+    assert (sorted(row["value"] for row in seen["kept"]), killed.terminal, len(killed.pending_starts)) == \
+        ([1, 20], None, 1)
+    assert Counter(batch.dispatches()) == {("a", "first"): 1, ("b", "first"): 1, ("b", "second"): 1}
+
+    (batch.ws / "wf.py").unlink()
+    result = resume(batch.ws, batch.run_root().name)
+    resumed = batch.snapshot()
+    assert (result.returncode, resumed.terminal.data["value"]) == (0, [1, 21]), result.stdout + result.stderr
+    assert committed(resumed)[:2] == seen["kept"]
+    assert Counter(batch.dispatches()) == {("a", "first"): 1, ("b", "first"): 1, ("b", "second"): 2}
