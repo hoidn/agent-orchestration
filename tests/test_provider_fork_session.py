@@ -23,7 +23,7 @@ from orchestrator.contracts.closed_program.node_walk import _ast_nodes
 from orchestrator.contracts.closed_program.program import ClosedProgram, ClosedProgramInvalid
 from orchestrator.contracts.closed_program.sites import assign_sites
 from orchestrator.providers.executor import ProviderExecutor
-from orchestrator.providers.registry import ProviderRegistry, ProviderSessionRefusal
+from orchestrator.providers.registry import AGY_FORK_VERIFIED, ProviderRegistry, ProviderSessionRefusal
 from orchestrator.providers.types import InputMode, ProviderParams, ProviderTemplate
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
@@ -1222,7 +1222,7 @@ def test_step_refuses_a_new_screen_naming_both_versions(tmp_path, transport_root
     seen, the version last verified and the live check; nothing was typed."""
     outcome, _elapsed, root = fork_step(tmp_path, transport_root, "new_version_screen", ready=2.0)
     (tui,) = tuis(root)
-    assert (outcome.reason, "1.6.0" in str(outcome), "1.5.20" in str(outcome), "live check" in str(outcome),
+    assert (outcome.reason, "1.6.0" in str(outcome), AGY_FORK_VERIFIED in str(outcome), "live check" in str(outcome),
             tui["keys"], list(transport_root.iterdir())) == ("unexpected_screen", True, True, True, "", [])
 
 

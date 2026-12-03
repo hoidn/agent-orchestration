@@ -116,9 +116,11 @@ def forks_in_tui(template: Optional[ProviderTemplate]) -> bool:
 
 
 # The agy fork step (design D9): the TUI it opens on the source, with no model, effort or other flag and no prompt,
-# and the last `agy` release whose fork screens were verified, named in a refusal on a screen (no version pin).
+# and the last `agy` release on which the step was checked live, named in a refusal on a screen (no version pin):
+# L1 on 1.5.20, its screens captured by hand; L2 on 1.5.23, the step succeeding twice through the product with the
+# session-only trust, its own screens not captured (fork plan ledger).
 AGY_FORK_TUI = ("agy", "--conversation", "${SESSION_ID}")
-AGY_FORK_VERIFIED = "1.5.20"
+AGY_FORK_VERIFIED = "1.5.23"
 # The last `agy` release whose interactive task turn was checked live (design AG4): L3's full checks on 1.5.22, and
 # stage D's unattended turn with the session-only trust on 1.5.23. Named in the notices of a stalled rule, never a pin.
 AGY_INTERACTIVE_VERIFIED = "1.5.23"

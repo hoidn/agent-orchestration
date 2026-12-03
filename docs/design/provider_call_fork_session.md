@@ -20,7 +20,10 @@ offered (D5). The `agy` fork (D9) is built by its [plan](../plans/2026-11-30-agy
 and tested with stand-ins in real tmux and with the real TUI's screens as fixtures. The built step
 ran once against `agy 1.5.20` (the plan's live check L1): a two-turn `:fork-session` call in a
 `:parallel 2` map, one item from the source's directory and one from another, with an idle TUI open
-on the source. Not verified: a source with an active `/goal`, one whose owning process crashed
+on the source. It ran again on `agy 1.5.23` (live check L2, 2026-12-03) with the session-only
+trust: two items in parallel, one in the source's directory and one in a directory nobody had
+trusted; both forked and committed, and the owner's settings were unchanged; the step's own screens
+on 1.5.23 were not captured. Not verified: a source with an active `/goal`, one whose owning process crashed
 mid-turn, a queued-message file, the fork time of a large source against the step's bounds, a source
 mid-turn through the built step (P3c's check was by hand), and a correction launch on a fork. Points
 settled while building D9 and in L1: the real TUI frames its input line with rule rows, which the step
@@ -503,8 +506,8 @@ Keys are typed, as in the probes, not pasted, because the menu reacts to typed c
 next update with no remedy for the operator. Instead the screen conditions refuse when a release's
 screens differ. `agy --version`'s output is recorded in `session_source.json`. A refusal on a screen
 (`unexpected_screen`, `fork_not_confirmed`, `exit_not_seen`, `no_fork_id`) names the version seen and
-the last version the screens were verified against, a constant (`1.5.20`), and says to run the live
-check again.
+the last version the step was verified against, a constant (`AGY_FORK_VERIFIED`, `1.5.23`; the
+screens themselves were captured on `1.5.20`), and says to run the live check again.
 
 **How `F` is established.**
 
@@ -744,7 +747,20 @@ launches by `sum`.
   - the source's `.db` size and mtime unchanged by two forks beside an idle TUI;
   - what `duration_seconds` on a fork measures (above).
 - *P3c settled by hand:* a source mid-turn on a background shell task in another TUI.
-- *Not verified, and not covered by L1:*
+- *Settled by the plan's live check L2* (`agy 1.5.23`, 2026-12-03, through the product: two items
+  in parallel, one in the source's directory and one in a directory nobody had trusted):
+  - the session-only trust in the step's TUI: each step's argv carried `--settings` with that
+    item's launch directory as a real path, both steps succeeded, the forks were new and distinct,
+    both items committed, the owner's `settings.json` stayed byte-identical with its mtime and
+    named neither directory;
+  - by hand, in the untrusted directory with the setting and nothing typed: no trust dialog; the
+    1.5.23 notice ("Auto is now the default agent mode … esc to dismiss") shows about 1.9 s after
+    the start, on three rows directly above the input line's upper rule, and the step's ready
+    check still matches with it on screen (the saved captures fed through it);
+  - inferred, not seen: the step's own screens on 1.5.23 were not captured; that no dialog and no
+    notice disturbed the steps follows from their success (the step refuses a dialog on sight)
+    and from each step ending in about 1.4 s, before the notice shows.
+- *Not verified, and not covered by L1 or L2:*
   - a source with an active `/goal`;
   - a source whose owning process crashed mid-turn;
   - a queued-message file left by an unclean shutdown;
@@ -753,14 +769,10 @@ launches by `sum`.
   - whether a fork's model can write into the source's artifact folder;
   - what `/fork <project_id>` does to the workspace;
   - a source mid-turn through the built step (P3c's check was by hand);
-  - a correction launch on a fork.
-  - the session-only trust (`--settings`) in the step's TUI, against the real CLI (the interactive
-    task turn's has run live, on `agy` 1.5.23);
-  - on `agy` 1.5.23, a TUI started with no prompt showed a notice above the prompt 2.3 s after the
-    start ("Auto is now the default agent mode … esc to dismiss"; the interactive calls' live check,
-    stage D, by hand): whether the step's TUI, started with `--conversation S` and no prompt, shows
-    it, and whether the screen conditions then refuse, is not established. `AGY_FORK_VERIFIED` stays
-    `1.5.20`.
+  - a correction launch on a fork;
+  - on `agy 1.5.23`, a slow start that puts the start notice on screen during `/fork` (by hand its
+    rows sit above the input line, where the step's row conditions do not look);
+  - a launch directory holding `.agents/hooks.json` (the trust loads it; no check ran hooks).
 
 ## What This Makes Harder Later
 
@@ -777,7 +789,7 @@ launches by `sum`.
   fails closed (`provider_session_not_found`).
 - A provider node may now be `repeat: never`; any later recovery feature for provider calls must
   honour it, as commands already do.
-- The agy fork depends on the screens of the release last verified (`1.5.20`): the empty input
+- The agy fork depends on the screens captured on `1.5.20` and still matched on `1.5.23` (L2): the empty input
   line and status line, the completion row and its hint, the confirmation and the exit pair. A
   release whose screens differ refuses before typing, at no cost, with a message naming both
   versions, until the live check runs again. It also depends on tmux, and on the store's file naming

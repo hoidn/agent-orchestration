@@ -1201,7 +1201,7 @@ steps:
 | `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `codex --no-daemon --dangerously-bypass-approvals-and-sandbox --model M --config model_reasoning_effort=E --config check_for_update_on_startup=false T1` in a private tmux server, with no session id; then its resume command on the claimed session's id, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies. See [Interactive task turns](#interactive-task-turns-run---chat). |
 | `agy`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `agy --model M --effort E --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<launch directory>"]}' -i T1` in a private tmux server, with no conversation id; then its resume command on the claimed conversation's id, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies (among other conditions, a `:timeout-sec`). See [Interactive task turns](#interactive-task-turns-run---chat). |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
-| `agy` / `agy_metered` with `:fork-session ID` | first `agy --conversation ID` in a private tmux server (the fork step, no model request), then the template's `resume_command` on the fork's id `F` | as the template | A fork through the TUI's `/fork`; every launch of the call resumes `F`. `:continue-session ID` appends to the conversation instead. See [agy fork](#agy-fork). |
+| `agy` / `agy_metered` with `:fork-session ID` | first `agy --conversation ID --settings '{"trustedWorkspaces": ["<launch directory>"]}'` in a private tmux server (the fork step, no model request; the launch directory trusted for that session only), then the template's `resume_command` on the fork's id `F` | as the template | A fork through the TUI's `/fork`; every launch of the call resumes `F`. `:continue-session ID` appends to the conversation instead. See [agy fork](#agy-fork). |
 
 ## Metered templates and usage
 
@@ -1508,16 +1508,16 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   TUI did not submit. The call then launches as a resume of `F`
   (`ProviderSessionRequest(RESUME, F)`), so every launch names `--conversation F`, a stream naming
   another conversation fails the call, and no launch names `S`.
-- **agy fork screens and versions.** The screen conditions are those of `agy 1.5.20`
-  (`registry.AGY_FORK_VERIFIED`). There is no version pin: a release whose screens differ is refused at
+- **agy fork screens and versions.** The screen conditions are those `agy 1.5.20` showed (captured by
+  hand), and the step ran unchanged on `agy 1.5.23` (`registry.AGY_FORK_VERIFIED`, the last release the
+  step was verified against). There is no version pin: a release whose screens differ is refused at
   no cost, and the message of a screen refusal (`unexpected_screen`, `fork_not_confirmed`,
-  `exit_not_seen`, `no_fork_id`) names the version seen, `1.5.20`, and says to run the live check of the
-  [plan](../docs/plans/2026-11-30-agy-fork-session-plan.md#l1) again. No message quotes the screen,
-  which shows the source's transcript, and no screen text is recorded. Not established: on `agy` 1.5.23 a
-  TUI started with no prompt showed a notice above its prompt 2.3 s after the start ("Auto is now the default
-  agent mode … esc to dismiss"; stage D of the interactive calls' live check, by hand); whether the fork
-  step's TUI, started with `--conversation S` and no prompt, shows it, and whether the screen conditions then
-  refuse, has not been checked. The session-only trust in the fork step has not run against the real CLI.
+  `exit_not_seen`, `no_fork_id`) names the version seen and `AGY_FORK_VERIFIED`, and says to run the live
+  check of the [plan](../docs/plans/2026-11-30-agy-fork-session-plan.md#l1) again. No message quotes the
+  screen, which shows the source's transcript, and no screen text is recorded. On `agy 1.5.23` a TUI started
+  with no prompt shows a notice ("Auto is now the default agent mode … esc to dismiss") about 1.9 s after
+  the start, on three rows directly above the input line's upper rule; the ready check still matches with
+  it on screen. Not established: a slow start that puts the notice on screen during `/fork`.
 - **agy fork failures.** A step that fails after `started` fails the attempt `provider_preparation_failed`
   with `exit_info.error` `{"type": "agy_fork_failed", "reason": R}`, `R` one of `tmux_failed`,
   `trust_dialog`, `unexpected_screen`, `fork_not_confirmed`, `exit_not_seen`, `no_fork_id`,
@@ -1632,6 +1632,16 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
     and distinct, every launch named its own fork, the item from the other directory committed through
     the absolute result path, the source's `.db` size and mtime were unchanged, and each attempt's
     usage was complete.
+  - The fork step ran again against `agy 1.5.23` with the session-only trust (live check L2,
+    2026-12-03, plan ledger): two items in parallel, one in the source's directory and one in a directory
+    nobody had trusted. Both steps succeeded with forks new and distinct, each TUI's argv carried
+    `--settings` with that item's launch directory as a real path, both items committed, the owner's
+    `settings.json` was byte-identical with its mtime and named neither directory, `session_source.json`
+    recorded `agy_version` 1.5.23 with the source unchanged, usage was complete, and nothing was left.
+    By hand, in the untrusted directory with the setting, no trust dialog showed. The step's own
+    screens on 1.5.23 were not captured: that no dialog and no notice disturbed it is inferred from its
+    success and from each step ending in about 1.4 s, before the notice shows. Not run live: a launch
+    directory holding `.agents/hooks.json`.
 
   The [capability matrix](../docs/capability_status_matrix.md) row says what ran.
 
@@ -2012,8 +2022,9 @@ headless with its input closed).
   directory not among its trusted entries afterwards, the contract launch resuming the claimed conversation and
   committing a word given only in the task turn, nothing left at the hang-up or 30 seconds later. The runtime's
   working directory was already the real path there, so the resolving in the setting's value is pinned by a unit
-  test only. Covered by stand-in tests only (`tests/fixtures/providers/fake_agy.py`): the session-only trust
-  through the fork step, a dialog shown all the same refused through the built turn, a workspace holding
+  test only. The same trust through the fork step ran live on 1.5.23 too ([agy fork](#agy-fork), L2). Covered
+  by stand-in tests only (`tests/fixtures/providers/fake_agy.py`): a dialog shown all the same refused through
+  the built turn, a workspace holding
   `.agents/hooks.json` (no test runs hooks), a hold before the task is taken (for all three CLIs), the sign-in
   case, the notices of a stalled rule, a compacted transcript, the
   `finish` ending, a replaced index, signals and `resume` beside a client a killed run left, `/fork` through the

@@ -1777,8 +1777,9 @@ each call of a role bound from it is its own step with its own fork:
 through the TUI's `/fork`: before the call's first launch the runtime opens
 `agy --conversation <id>` in a private tmux server, types `/fork` and `/exit`,
 reads the fork's id, and every launch then resumes the fork; no model request is
-made and nothing else is typed. The fork step ran once against `agy` 1.5.20,
-as a two-turn call in a parallel map (the
+made and nothing else is typed. The fork step ran against `agy` 1.5.20 and
+again against 1.5.23, each time as a two-turn call in a parallel map, the second
+time with one item in a directory nobody had trusted (the
 [capability matrix](capability_status_matrix.md) says what ran and what did not).
 
 - Write the paths in the prompt as absolute paths. Where a fork's model puts a

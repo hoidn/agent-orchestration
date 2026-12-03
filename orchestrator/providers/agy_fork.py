@@ -11,7 +11,8 @@ vendor's `/fork` row, `/exit` and an Enter are ever typed, each only under the s
 path ends the TUI by the cleanup's signals, which discard any text it did not submit.
 
 The step is a sequence of awaited predicates (`_Tui.wait`), each given one screen look (`_Look`) and its bound. The
-bounds are `Bounds` fields; the screens are those of `agy` `AGY_FORK_VERIFIED`. The store is read by file name only
+bounds are `Bounds` fields; the screens are those `agy` 1.5.20 showed by hand (L1), and the step ran unchanged on
+`AGY_FORK_VERIFIED`. The store is read by file name only
 (`$HOME/.gemini/antigravity-cli/conversations/<id>.db`); no vendor file is opened.
 """
 
@@ -221,7 +222,7 @@ class _Screen:
 
     def refuse(self, reason: str, what: str) -> AgyForkFailed:
         if reason in _SCREEN_REASONS:
-            what += (f" (agy {self.version or 'version unknown'}; its screens were last verified against agy "
+            what += (f" (agy {self.version or 'version unknown'}; the step was last verified against agy "
                      f"{AGY_FORK_VERIFIED}: run the live check again)")
         return AgyForkFailed(reason, what)
 

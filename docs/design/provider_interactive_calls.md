@@ -27,8 +27,9 @@ owner's choice of 2026-12-03 ([open decision 1](#open-decisions-for-the-owner-or
 decided (b)), the launch directory is trusted for the TUI's session (AG1), in the interactive turn
 and in the fork step; and by the coordinator's decision of the same day, a read-write client holds
 the start grace (N5). Both are built. The session-only trust ran live through the built turn on
-`agy` 1.5.23 (L3 stage D, 2026-12-03); the hold of the start grace, the trust in the fork step and a
-dialog shown all the same are covered by stand-ins only.
+`agy` 1.5.23 (L3 stage D, 2026-12-03), and through the fork step on the same release (the fork
+plan's L2); the hold of the start grace and a dialog shown all the same are covered by stand-ins
+only.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.
@@ -97,8 +98,8 @@ owns the built behavior.
   dialog in a directory never trusted, the owner's `settings.json` byte-identical with the same
   mtime, the contract launch resuming and committing, nothing left at the hang-up.
 - For `agy`, covered by stand-ins only: a trust dialog shown all the same and refused through the
-  built turn (the hand steps saw the dialog with the CLI alone, without the setting), the
-  session-only trust in the fork step, a workspace holding `.agents/hooks.json`, a hold of the
+  built turn (the hand steps saw the dialog with the CLI alone, without the setting), a workspace
+  holding `.agents/hooks.json`, a hold of the
   start grace, the sign-in case, the notices of a stalled rule, a
   compacted transcript, the `finish` ending, a replaced index, signals and `resume` beside a
   client a killed run left, `/fork` through the built turn, two clients in one directory, and the
@@ -1674,8 +1675,9 @@ untracked.
 - *D2, the same run from a symlinked path:* the same result, the value naming the real path. The
   runtime's working directory was already the resolved path, so D2 does not show that the
   `realpath` in `agy_trust_settings` did the resolving; a unit test pins that.
-- Not run live: the setting in the fork step's TUI; a workspace holding `.agents/hooks.json`; a
-  dialog shown although trusted; the hold of the start grace, for any CLI.
+- Not run live in stage D: the setting in the fork step's TUI (run since, on 1.5.23, by the fork
+  plan's L2); a workspace holding `.agents/hooks.json`; a dialog shown although trusted; the hold of
+  the start grace, for any CLI.
 
 Not shown by any step:
 

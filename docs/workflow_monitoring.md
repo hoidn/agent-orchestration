@@ -398,10 +398,11 @@ What differs in an `agy` call:
 - The attempt also keeps `interactive-status.jsonl`, the statuses the CLI
   reported, and the conversation stays in your `agy` store, as a headless
   call's does (`agy conversations clean <id>` removes it).
-- The session-only trust ran live through `run --chat` on `agy` 1.5.23: no
-  question in a directory never trusted, and your `agy` settings unchanged.
-- What only stand-in tests cover so far: that trust in the fork step, a
-  workspace with `.agents/hooks.json`, a trust question shown all the same,
+- The session-only trust ran live on `agy` 1.5.23, through `run --chat` and
+  through the `:fork-session` step: no question in a directory never trusted,
+  and your `agy` settings unchanged.
+- What only stand-in tests cover so far: a workspace with
+  `.agents/hooks.json`, a trust question shown all the same,
   a hold before the task is taken, the sign-in case, the stalled-rule lines, a compacted
   conversation, signals and `resume` beside a terminal a killed run left, and
   `/fork` ([capability matrix](capability_status_matrix.md)).

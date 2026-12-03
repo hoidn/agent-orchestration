@@ -5,8 +5,9 @@
 `:fork-session` on the built-in `agy` and `agy_metered` templates forks the conversation through the
 TUI's `/fork` in a private tmux server, with no model request, and then runs the call as a resume of
 the fork. It owns the order of work, the tests, the documents that change, the gated live check and
-its ledger. The design owns the behavior. Status: built on the branch `agy/fork`, reviewed twice (A7, then
-rulings V1 to V7), and L1 passed on `agy 1.5.20` (ledger). Not verified: a source with an active
+its ledger. The design owns the behavior. Status: built and on `main`, reviewed twice (A7, then
+rulings V1 to V7); L1 passed on `agy 1.5.20`, and L2 passed on `agy 1.5.23` with the session-only
+trust (2026-12-03; the step's own screens on 1.5.23 not captured) (ledger). Not verified: a source with an active
 `/goal`; a source whose owning process crashed mid-turn; a queued-message file; a large source (such
 as the owner's 50 MB conversation), whose fork time against the step's bounds is not measured; a source
 mid-turn through the built step (P3c's mid-turn check was by hand); a correction launch on a fork. The coordinator's rulings, on its
