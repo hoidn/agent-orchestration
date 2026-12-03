@@ -9,9 +9,10 @@ by hand and then through the built turn (stage C) with no terminal answer, what 
 live left to stand-ins; the two changes the owner's answers of 2026-12-03 selected are built
 (`agy`'s launch directory trusted for the TUI's session, in the turn and the fork step; a
 read-write client holding the start grace, for all three CLIs); the session trust's live check (L3
-stage D, `agy` 1.5.23, 2026-12-03) passed, the hold covered by stand-ins only; merging; T4 not started; of
-T6, `--chat` added to the paper repository's launch scripts (2026-12-03, outside this
-repository), the workflows' edits not recorded.**
+stage D, `agy` 1.5.23, 2026-12-03) passed, the hold covered by stand-ins only; both on `main`, the
+whole suite passed after them; T4 not started; of T6, `--chat` added to the paper repository's
+five launch scripts and committed there (2026-12-03, outside this repository), the edits to the
+workflows' calls not made.**
 T1 (the Claude client) is built and merged, and its live check L1-Claude passed
 ([ledger](#ledger)). This plan orders the prerequisites of the
 [design](../design/provider_interactive_calls.md):

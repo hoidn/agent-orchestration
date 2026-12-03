@@ -38,7 +38,8 @@ owns the built behavior.
 - Under `run --chat`, a `:delivery :two-turn` call bound to `claude_unrestricted_workspace`,
   `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or the built-in `agy` runs
   its task turn in its CLI's TUI in a private tmux server, as N1 to N12 and, for `agy`, AG1 to
-  AG12 state; an `agy` call only with a `:timeout-sec` and in a directory `agy` trusts. Every
+  AG12 state; an `agy` call only with a `:timeout-sec`, in any directory, its launch directory
+  trusted for the TUI's session (AG1). Every
   other call runs as before: a two-turn `agy` call that cannot opens its task launch's input,
   other two-turn calls run headless, each with its console line and reason. A task of one word
   runs its task launch, for every row (N4).

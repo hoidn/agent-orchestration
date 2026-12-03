@@ -200,8 +200,19 @@ own. The rules are the
 this section is how to use it.
 
 You need `tmux` on `PATH`, the CLI installed and signed in, a run without
-`--max-cost-usd`, and for `agy` a `:timeout-sec` on the call. A call with one
-provider bound in `providers.json` beside the source:
+`--max-cost-usd`, and for `agy` a `:timeout-sec` on the call.
+
+**What an `agy` call trusts.** The runtime trusts each `agy` call's launch
+directory (its `:workspace`, else the workspace root) for that `agy` session,
+so `agy` asks no trust question there and nothing is written to your `agy`
+settings. Trust also makes `agy` run that directory's `.agents/hooks.json`,
+shell commands it starts on its own events whatever the model does, and load
+its project agents, with no question asked. Do not point an `agy` call under
+`--chat` (or an `agy` `:fork-session` call, whose fork step trusts the same
+way) at a repository from elsewhere whose `.agents/` you have not read
+([security](../specs/security.md)).
+
+A call with one provider bound in `providers.json` beside the source:
 
 ```lisp
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
@@ -299,11 +310,14 @@ Before you rely on it:
   If nobody answers it within 60 seconds, the call falls back to its task
   launch, and the console prints a second line,
   `open input [interactive_task_not_taken]` (Claude) or
-  `headless [interactive_task_not_taken]` (Codex). While you are attached
-  read-write the 60 seconds do not run out, so you can answer it; once you
-  detach they start again, and the call's `:timeout-sec` still bounds the
-  wait. A new directory outside git, or a new subdirectory of a trusted
-  repository, shows none.
+  `headless [interactive_task_not_taken]` (Codex). To answer it yourself,
+  attach with the type command of the call's first line (without `-r`)
+  within those 60 seconds: while you are attached the 60 seconds do not run
+  out, and once you detach they start again, so detach after answering. The
+  call's `:timeout-sec` still bounds the wait; a call without one waits as
+  long as you stay attached. A new directory outside git, or a new
+  subdirectory of a trusted repository, shows none. This hold before the
+  task is taken is covered by stand-in tests only.
 - The attempt's usage is incomplete (the terminal turn has no stream):
   `report` prints its tokens with `≥` and its cost as unknown, and the run can
   no longer be resumed with `--max-cost-usd`.
@@ -344,15 +358,16 @@ What differs in an `agy` call:
 
 - It gets a terminal only with a `:timeout-sec`, in any directory: the
   runtime trusts the call's launch directory for that `agy` session only
-  (`--settings '{"trustedWorkspaces": [...]}'`; nothing is written to your
-  `agy` settings), so `agy` asks no trust question and loads that
-  directory's `.agents/` hooks and agents. Run `agy` calls only in
-  directories whose `.agents/` you accept. If a release shows the question
-  all the same, the runtime never answers it: the call falls back at once,
-  with a second line `open input [interactive_task_not_taken]` that names the
-  directory. A status still asking for a sign-in after 60 seconds (with
-  nobody attached) makes the line say so: sign in with `agy` in a terminal,
-  then resume.
+  (`--settings '{"trustedWorkspaces": [...]}'`; what that trusts is
+  [above](#type-into-a-live-call)). If a release shows the question all the
+  same, the runtime never answers it: the call falls back at once, attached
+  or not, with a second line `open input [interactive_task_not_taken]` that
+  names the directory and says to open `agy` there once and answer it, which
+  trusts the directory in your `agy` settings for good. A screen the runtime
+  does not recognise waits while you are attached, like any other; answering
+  a trust question there writes the same lasting entry. A status still asking
+  for a sign-in after 60 seconds (with nobody attached) makes the line say
+  so: sign in with `agy` in a terminal, then resume.
 - The call goes on once the CLI reports in its terminal that it is done, the
   conversation shows the turn's reply, and nobody is attached to type. It
   waits for background commands, subagents and timers the agent set: a long

@@ -86,13 +86,20 @@ edit lands with the code.
 
 *Help* marks a statement taken from a CLI's `--help`.
 
-**Calls are one-shot.**
+**Some calls keep their input open; the rest are one-shot.**
 
 - The templates today's workflows use launch `claude -p ...` and `codex exec ...` with the prompt
   on standard input, and `agy ... -p ${PROMPT}` with it in argv (`claude_unrestricted_workspace`,
   `codex_unrestricted_workspace`, `agy`; `ProviderRegistry._load_builtin_providers`,
   `orchestrator/providers/registry.py`).
-- A writer thread writes the prompt and closes the pipe, and an unexpected broken pipe cancels
+- Under `run`, `py run` and `resume` without `--no-chat`, a plain call of
+  `claude_unrestricted_workspace` or `agy`, and the task launch of a two-turn call bound to either
+  that does not run in its CLI's terminal, launches with its CLI's input flags, writes the prompt
+  as the first input line and keeps the input open for operator messages (I1 to I6;
+  `ProviderRegistry.opens_input`, `open_input_argv`; the contract is
+  [Open-input calls](../../specs/providers.md#open-input-calls-run---chat)). Every other call is
+  one-shot.
+- For a one-shot call a writer thread writes the prompt and closes the pipe, and an unexpected broken pipe cancels
   the call (`_write_controlled_stdin`, `orchestrator/providers/executor.py`). A composed call's
   `:timeout-sec` is optional
   ([Providers](../../specs/providers.md#evaluated-phased-provider-delivery-target-239)).

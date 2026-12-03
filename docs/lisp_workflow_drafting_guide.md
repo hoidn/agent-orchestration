@@ -1787,7 +1787,8 @@ as a two-turn call in a parallel map (the
   already gives the result file's path absolute.
 - The step trusts its launch directory for the TUI's session only, as an
   interactive `agy` turn does, so it shows no trust dialog in any directory;
-  that directory's `.agents/` hooks and agents are loaded. A dialog shown all
+  that directory's `.agents/` hooks (shell commands) and agents are loaded with
+  no question ([security](../specs/security.md)). A dialog shown all
   the same is refused (`trust_dialog`): open `agy` once in that directory,
   answer it, and `resume`.
 - The step needs `tmux` and runs outside `:timeout-sec` (up to about four
