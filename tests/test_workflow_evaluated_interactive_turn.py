@@ -1350,7 +1350,7 @@ def test_codex_handed_off_client_fails_client_exited_without_a_headless_launch(k
 # The end rule (N5), pinned by when the client is hung up: `tui-exit` counts the root turns the client ended.
 
 def test_codex_end_waits_for_a_turn_the_session_starts_by_itself(kits):
-    kit = kits("self_start", clis=("codex",))
+    kit = kits("self_start", clis=("codex",), timeout=30)       # a rule that never ends fails, not hangs
     code, _stdout, stderr = _run(kit, *RUN, "--chat")
 
     assert code == 0, stderr
@@ -1477,7 +1477,7 @@ def test_codex_typed_line_after_the_end_starts_a_further_turn_the_contract_waits
     """Sent once the first turn has ended, inside the quiet window (made 6 s here, so the line is sure to land in
     it): the line starts a further turn, and the client is hung up only after that turn's end."""
     import threading
-    kit = kits("ok", clis=("codex",))
+    kit = kits("ok", clis=("codex",), timeout=30)       # a rule that never ends fails, not hangs
     monkeypatch.setattr(interactive_turns, "QUIET_SEC", 6.0)
 
     def type_after_the_end():
@@ -1586,9 +1586,9 @@ def _codex_row(kind, **payload):
 
 
 def _codex_rollout(home: Path, session: str | None = None, *, ended: bool = True, names: tuple[str, ...] = (),
-                   thread: str | None = None) -> tuple[str, Path]:
+                   thread: str | None = None, user: bool = True) -> tuple[str, Path]:
     """A rollout under `home`: a root (or, with `session`, a thread of that session) whose one turn holds its
-    `UserMessage`, a `SubAgentActivity` naming each of `names`, and its end when `ended`."""
+    `UserMessage` (unless not `user`), a `SubAgentActivity` naming each of `names`, and its end when `ended`."""
     thread = thread or str(uuid.uuid4())
     path = home / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T15-12-52-{thread}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1597,7 +1597,7 @@ def _codex_rollout(home: Path, session: str | None = None, *, ended: bool = True
     item = {"turn_id": "t1", "thread_id": thread}
     rows = [{"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta},
             _codex_row("task_started", turn_id="t1"),
-            _codex_row("item_completed", **item, item={"id": "u", "type": "UserMessage"}),
+            *([_codex_row("item_completed", **item, item={"id": "u", "type": "UserMessage"})] if user else []),
             *[_codex_row("item_completed", **item, item={"id": name, "type": "SubAgentActivity",
                                                          "agent_thread_id": name, "kind": "started"})
               for name in names],
@@ -1943,3 +1943,42 @@ def test_codex_record_of_a_turn_not_taken_has_no_session_id_and_no_copy(kits):
 
     assert (_turn_record(kit)["session_id"], list(kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl"))) == (
         None, [])
+
+
+@pytest.mark.parametrize("thread", ["claimed", "named"])
+def test_codex_reader_reads_the_session_s_rollouts_again_once_nobody_holds_them(reader, holder, thread):
+    """An end written in the last poll interval, after the client's processes have gone, is still read: of the
+    claimed rollout, and of a named sub-agent thread."""
+    home, made = reader
+    named = str(uuid.uuid4())
+    root, path = _codex_rollout(home, ended=thread == "named", names=(named,) if thread == "named" else ())
+    _thread, child = _codex_rollout(home, session=root, thread=named, ended=False)
+    holder.hold(path, *([child] if thread == "named" else []))
+    made.read(holder.pid)
+    holder.end()
+    _append(path if thread == "claimed" else child, _codex_row("task_complete", turn_id="t1"))
+    made.read(holder.pid)
+
+    assert made.ended_before_exit() is True
+
+
+def test_codex_reader_a_rollout_held_before_a_claim_with_no_complete_line_counts_as_taken(reader, holder):
+    """The client's session held a rollout, which may be the task's, so the call does not run the task again
+    headless."""
+    home, made = reader
+    path = home / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T15-12-52-{uuid.uuid4()}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"type": "session_meta"')
+    holder.hold(path)
+    made.read(holder.pid)
+    holder.end()
+    made.read(holder.pid)
+
+    assert (made.taken(), made.taken_after_end()) == (False, True)
+
+
+def test_codex_reader_a_turn_ended_with_no_user_message_is_not_the_task_s(reader, holder):
+    home, made = reader
+    holder.hold(_codex_rollout(home, user=False)[1])
+
+    assert [_poll(made, holder.pid, now) for now in (0.0, interactive_turns.QUIET_SEC + 1)] == [False, False]

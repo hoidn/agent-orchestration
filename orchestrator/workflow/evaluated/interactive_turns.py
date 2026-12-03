@@ -490,20 +490,22 @@ class _CodexReader:
         self.threads: dict[Path, object] = {}   # each rollout read: its `CodexThreadFacts`, None before a full line
         self.new: set[Path] = set()             # the rollouts that had new lines in the last read
         self.left = False
+        self.held_any = False                   # whether the session was ever seen holding a rollout
         self.logged: set[Path] = set()
         self.rest_since: float | None = None
         self.recorded_rows: list[dict] = []
 
     def read(self, group: int) -> None:
         """Read what is new in the rollouts the client's session holds: before the claim, those of every process of
-        session `group` (the pane leader's pid), after it those of the pinned processes only. The claimed rollout is
-        read also once nobody holds it."""
+        session `group` (the pane leader's pid), after it those of the pinned processes only. Every rollout read
+        before is read again also once nobody holds it, so an end written just before the client went is seen."""
         try:
             holders = codex_held_rollouts(self.env, group)
             if self.path is not None:
                 holders = {pid: paths for pid, paths in holders.items() if pid in self.pids}
             self.held = frozenset(path for paths in holders.values() for path in paths)
-            self.new = {path for path in self.held | ({self.path} - {None}) if self._read_lines(path)}
+            self.held_any = self.held_any or bool(self.held)
+            self.new = {path for path in self.held | set(self.threads) if self._read_lines(path)}
             if self.path is None:
                 self._claim(holders)
             else:
@@ -575,10 +577,10 @@ class _CodexReader:
 
     def taken_after_end(self) -> bool:
         """Whether the client may have taken the task, once it has ended (N5, the check before a headless run): a
-        claim, or a root TUI rollout of the launch directory created since the client's start that no live process
+        claim, a rollout the client's session was seen holding, or a root TUI rollout of the launch directory created since the client's start that no live process
         with a terminal holds and this run has not claimed; a store it cannot look in raises `InteractiveTurnError`
         (`interactive_store_unreadable`)."""
-        if self.path is not None:
+        if self.path is not None or self.held_any:      # a held rollout with no complete line may be the task's
             return True
         with _CLAIMED_LOCK:
             claimed = set(_CLAIMED)
