@@ -754,6 +754,13 @@ launches by `sum`.
   - what `/fork <project_id>` does to the workspace;
   - a source mid-turn through the built step (P3c's check was by hand);
   - a correction launch on a fork.
+  - the session-only trust (`--settings`) in the step's TUI, against the real CLI (the interactive
+    task turn's has run live, on `agy` 1.5.23);
+  - on `agy` 1.5.23, a TUI started with no prompt showed a notice above the prompt 2.3 s after the
+    start ("Auto is now the default agent mode … esc to dismiss"; the interactive calls' live check,
+    stage D, by hand): whether the step's TUI, started with `--conversation S` and no prompt, shows
+    it, and whether the screen conditions then refuse, is not established. `AGY_FORK_VERIFIED` stays
+    `1.5.20`.
 
 ## What This Makes Harder Later
 

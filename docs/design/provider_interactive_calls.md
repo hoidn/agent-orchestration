@@ -26,7 +26,9 @@ answer; what it did not show live is covered by stand-ins only (*What is true to
 owner's choice of 2026-12-03 ([open decision 1](#open-decisions-for-the-owner-or-the-coordinator),
 decided (b)), the launch directory is trusted for the TUI's session (AG1), in the interactive turn
 and in the fork step; and by the coordinator's decision of the same day, a read-write client holds
-the start grace (N5). Both are built and covered by stand-ins only until a live call runs them.
+the start grace (N5). Both are built. The session-only trust ran live through the built turn on
+`agy` 1.5.23 (L3 stage D, 2026-12-03); the hold of the start grace, the trust in the fork step and a
+dialog shown all the same are covered by stand-ins only.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.
@@ -89,9 +91,14 @@ owns the built behavior.
   typed during and after a turn, an Esc and a key typed after the end (nothing ended while it was
   attached; the rule ended the turn about 3 seconds after the detach); in both the contract
   launch resumed the claimed conversation and committed a word given only in the task turn, and
-  the records were as AG9 states.
-- For `agy`, covered by stand-ins only: the trust dialog refused through the built turn (the hand
-  steps saw the dialog with the CLI alone), the sign-in case, the notices of a stalled rule, a
+  the records were as AG9 states. Stage D on 1.5.23 (2026-12-03), two unattended calls, one from a
+  symlinked path: the launch directory trusted for the session through the built turn, with no
+  dialog in a directory never trusted, the owner's `settings.json` byte-identical with the same
+  mtime, the contract launch resuming and committing, nothing left at the hang-up.
+- For `agy`, covered by stand-ins only: a trust dialog shown all the same and refused through the
+  built turn (the hand steps saw the dialog with the CLI alone, without the setting), the
+  session-only trust in the fork step, a workspace holding `.agents/hooks.json`, a hold of the
+  start grace, the sign-in case, the notices of a stalled rule, a
   compacted transcript, the `finish` ending, a replaced index, signals and `resume` beside a
   client a killed run left, `/fork` through the built turn, two clients in one directory, and the
   fallbacks. Stated limits: an index replaced under another database's log, the agent's output
@@ -1320,8 +1327,10 @@ section says otherwise; it states only what differs. "As built" means the Claude
 - *Live*: L3's stages A and B, run by hand on 2026-12-02 in scratch directories: stage A and
   step B1 with `agy` 1.5.21 for the first launch and 1.5.22 for the others (the CLI updated
   itself during the first), and steps R1 to R7 with 1.5.22; then stage C, two calls through
-  `run --chat` on the built turn, with 1.5.22. The record is
-  `.tmp/agy-interactive-l3-2026-12-02/` of the main checkout, untracked (stage C under `stage-c/`).
+  `run --chat` on the built turn, with 1.5.22; on 2026-12-03 stage D, of the session-only trust, by
+  hand and through the built turn, with 1.5.23. The record is
+  `.tmp/agy-interactive-l3-2026-12-02/` of the main checkout, untracked (stage C under `stage-c/`,
+  stage D under `stage-d/`).
 - *Read (review)*: what the independent review of this draft read on this machine and reported:
   the CLI's embedded changelog, its log lines, and scratch measurements with SQLite 3.46.
 - *L3*: a fact only a live run can give, still open. Each is listed under
@@ -1643,6 +1652,30 @@ calls bound to `agy` with `:timeout-sec`, in a trusted scratch directory:
   the input row about half a second later, as the stand-in's `late_rows` mode models. No
   compaction and no replaced index were seen.
 
+Then stage D, on 1.5.23 with `gemini-4-hydrogen` at `low`, on 2026-12-03, of the session-only trust
+(AG1). The record is `.tmp/agy-interactive-l3-2026-12-02/stage-d/RESULT.md` of the main checkout,
+untracked.
+
+- *D0, by hand, no model turn, nothing typed.* Without `--settings` a directory never trusted showed
+  "Do you trust the contents of this project?" at 0.5 seconds, as on 1.5.22; with
+  `--settings '{"trustedWorkspaces": ["<dir>"]}'` it showed none and the prompt was ready at 0.5
+  seconds. `settings.json` was unchanged. New on 1.5.23: 2.3 seconds after a start with no prompt, a
+  notice above the prompt, "Auto is now the default agent mode … esc to dismiss". It did not appear
+  in D1 or D2, which started with `-i`.
+- *D1, through `run --chat`, unattended,* in a workspace root `agy` had never trusted: the console
+  line `interactive`; no dialog in 20 captures 0.25 seconds apart; the TUI's argv `agy --model
+  gemini-4-hydrogen --effort low --dangerously-skip-permissions --settings {"trustedWorkspaces":
+  ["<the launch directory's real path>"]} -i <task>`; `settings.json` byte-identical with the same
+  mtime, the directory not among its trusted entries afterwards; the contract launch resumed the
+  claimed conversation (`--conversation <id>`) and committed a word given only in the task turn;
+  `interactive-turn.json` with `agy_version` 1.5.23 and `ended` idle; nothing left at the hang-up
+  or 30 seconds later. 19 seconds.
+- *D2, the same run from a symlinked path:* the same result, the value naming the real path. The
+  runtime's working directory was already the resolved path, so D2 does not show that the
+  `realpath` in `agy_trust_settings` did the resolving; a unit test pins that.
+- Not run live: the setting in the fork step's TUI; a workspace holding `.agents/hooks.json`; a
+  dialog shown although trusted; the hold of the start grace, for any CLI.
+
 Not shown by any step:
 
 - a headless launch on a conversation with a timer pending: the rule waited for the timer, so
@@ -1683,8 +1716,9 @@ Not shown by any step:
   (`tui_command`, a sixth addition to the seam, AG11; `agy_fork.agy_trust_settings`), `<D>` the
   launch directory as an absolute real path, JSON-encoded so any name survives: a call's
   `:workspace` (a map item's directory), else the workspace root. The task stays the last word.
-  With it the CLI showed no dialog and left `settings.json` byte-identical (*Live*, E11, by hand);
-  through the built turn it is covered by stand-ins only. A directory below a trusted one does
+  With it the CLI showed no dialog and left `settings.json` byte-identical (*Live*, E11, by hand),
+  and through the built turn on 1.5.23 too, from a directory never trusted and from a symlinked
+  path (*Live*, stage D). A directory below a trusted one does
   not inherit its trust (*Live*), so without the setting every `agy` item of the referee panel,
   each in a directory made for the run, would show the dialog. The fork step passes the same
   setting for its launch directory
@@ -1700,8 +1734,11 @@ Not shown by any step:
   the dialog. Nothing was typed and no prompt was taken, so no work is lost or done twice.
   - Once a conversation is claimed, the pane is no longer searched for that text. The agent's
     own output can quote the sentence, and that must not end a turn that was taken.
-  - If the dialog's text is not recognized, the start grace of N5 gives the same outcome after 60
-    seconds: the screen only shortens the wait.
+  - If the dialog's text is not recognized and nobody is attached read-write, the start grace of
+    N5 gives the same outcome after 60 seconds: the screen only shortens the wait. With a person
+    attached read-write an unrecognized dialog is held like any other (N5), and that person can
+    answer it, which writes the directory into the owner's `trustedWorkspaces`; the runtime still
+    never answers it.
 - **The runtime never writes the owner's settings, and never answers the dialog.**
   `trustedWorkspaces` is written by the CLI when a person answers. Answering from the runtime
   would add the directory to the owner's file for good; the session setting writes nothing.
@@ -1966,8 +2003,9 @@ step (*Live*, E6).
   goes into `interactive-turn.json` (`agy_version`, `null` when unknown), by the coordinator's
   ruling; `interactive.json` does not carry it. It is the version of the
   binary that starts; that start may replace the binary for the next. A constant beside
-  `AGY_FORK_VERIFIED` names the last version L3 checked, 1.5.22, and the messages of a turn that
-  failed on the status or the store name both.
+  `AGY_FORK_VERIFIED` (`AGY_INTERACTIVE_VERIFIED`) names the last version checked live, 1.5.23
+  (L3's full checks on 1.5.22, stage D's unattended turn with the session trust on 1.5.23), and the
+  messages of a turn that failed on the status or the store name both.
 - **What no check catches:** a release in which the CLI reports done while work is outstanding,
   as the changelog says an earlier release did. Both witnesses would then have to fail too.
 
@@ -2193,7 +2231,7 @@ turn, and no answer of its stops it either.
 | E8 | The TUI's tools and background commands stay in the pane's process group | Does not hold: a background command and a daemon run in sessions of their own | A stated limit (AG12) |
 | E9 | `/exit` under the fork step's conditions, in a pane of 80 by 24, exits 0 and prints the pair after a model turn. A hang-up at an idle prompt leaves the conversation as `/exit` does | Holds, on 1.5.21 and 1.5.22. Closing the pane alone ended the client in 0.31 s; the row was unchanged and the lock released | AG6: the hang-up alone. The typed exit is not built |
 | E10 | A headless `--conversation C` launch after a TUI turn names `C` and knows a word given only in the task turn | Holds, after `/exit` and after a hang-up | AG7 |
-| E11 | Trust: inherited by a subdirectory; shown where never trusted; passed for the session without a write | Not inherited. Shown. The session-only setting shows no dialog and leaves `settings.json` unchanged | AG1 passes it (open decision 1, decided (b)); a dialog shown all the same is refused |
+| E11 | Trust: inherited by a subdirectory; shown where never trusted; passed for the session without a write | Not inherited. Shown. The session-only setting shows no dialog and leaves `settings.json` unchanged | AG1 passes it (open decision 1, decided (b)); a dialog shown all the same is refused. Through the built turn on 1.5.23 (stage D): no dialog, `settings.json` unchanged |
 | E12 | `transcript_full.jsonl` holds the turn's rows once the client has exited, and its token fields equal the stream's usage | Holds, field for field | AG9; a later tranche may meter from the copy (AG8) |
 | E14 | The index's reader does not disturb the CLI | Holds through both stages: no further `database is locked` line | AG3's held connection |
 | E15 | Another `agy` start does not change a running conversation's row to idle | **Does not hold** | The index is not the authority (AG3) |
@@ -2720,7 +2758,7 @@ terminal answer.
   taken the task even while a read-write client was attached (seen live in stage 2 on a sign-in
   screen). The coordinator decided on 2026-12-03 that a read-write client holds the start grace as
   it holds the end of a turn, for all three CLIs (N5, *Start grace*, with what it makes harder);
-  built, and covered by stand-ins only so far.
+  built, and covered by stand-ins only (stage D did not run it).
 - **Background work that never ends in a headless call.** The recorded headless run shows only
   work that ended. The interactive call holds such a turn until its timeout. No check is planned.
 - **`agy`,** after L3's hand stages and stage C. Their answers are in

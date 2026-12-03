@@ -365,8 +365,10 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
     choosing them (since 1.5.21 a `PostToolUse` hook can replace the tool output the model sees), and recognise
     its project agents (`.agents/agents/`). A workflow that runs an `agy` call in a repository from elsewhere (its
     `:workspace`, or the workspace root) runs that repository's hooks in the TUI with no question asked: an author
-    should know where each call runs. A dialog shown all the same is never answered (the call falls back as not
-    taken, the fork step refuses `trust_dialog`).
+    should know where each call runs. The runtime never answers a dialog shown all the same: one it recognises
+    ends the call as not taken (the fork step refuses `trust_dialog`). One it does not recognise is held, like any
+    dialog, while a person is attached read-write, and a person who answers it writes the directory into the
+    owner's `trustedWorkspaces`.
   - Stated limit: the status is written to the pane's terminal, which any process of the owner's account can write
     to, the agent's own commands included. A done written so is read as the CLI's and ends the turn early once the
     transcript and the index also agree; the TUI removed such a sequence from a tool's output before it reached the

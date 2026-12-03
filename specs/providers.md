@@ -1513,7 +1513,11 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   no cost, and the message of a screen refusal (`unexpected_screen`, `fork_not_confirmed`,
   `exit_not_seen`, `no_fork_id`) names the version seen, `1.5.20`, and says to run the live check of the
   [plan](../docs/plans/2026-11-30-agy-fork-session-plan.md#l1) again. No message quotes the screen,
-  which shows the source's transcript, and no screen text is recorded.
+  which shows the source's transcript, and no screen text is recorded. Not established: on `agy` 1.5.23 a
+  TUI started with no prompt showed a notice above its prompt 2.3 s after the start ("Auto is now the default
+  agent mode … esc to dismiss"; stage D of the interactive calls' live check, by hand); whether the fork
+  step's TUI, started with `--conversation S` and no prompt, shows it, and whether the screen conditions then
+  refuse, has not been checked. The session-only trust in the fork step has not run against the real CLI.
 - **agy fork failures.** A step that fails after `started` fails the attempt `provider_preparation_failed`
   with `exit_info.error` `{"type": "agy_fork_failed", "reason": R}`, `R` one of `tmux_failed`,
   `trust_dialog`, `unexpected_screen`, `fork_not_confirmed`, `exit_not_seen`, `no_fork_id`,
@@ -1768,7 +1772,10 @@ headless with its input closed).
     screen), or exited before taking it. Claude has taken it once its transcript exists; Codex once the runtime has
     claimed a root rollout the client's session holds open (the end rule, below). While a read-write client is
     attached the 60 seconds do not run out: the hold covers the start as it covers the end of a turn (below), and
-    when the client detaches the 60 seconds start again; the call's timeout still bounds it. This call has printed its interactive line
+    when the client detaches the 60 seconds start again; the call's timeout still bounds it. A hold tmux cannot
+    answer (its client listing fails or times out) reads as held, before the task is taken as after it, so the 60
+    seconds do not run out while that lasts; only `:timeout-sec` bounds it (always present for `agy`; a Claude or
+    Codex call without one is not bounded). This call has printed its interactive line
     already, so it prints a second line with the fallback and this reason. Before a Codex or `agy` call falls back,
     the runtime checks the store once (below); a session it finds fails the attempt instead. `agy` has taken it once
     the runtime has claimed a conversation whose transcript holds a `USER_INPUT` row; once the client has ended, a
@@ -1889,7 +1896,7 @@ headless with its input closed).
     someone answers it in the terminal or the timeout.
   - *agy: notices of a stalled rule.* Once the task has been taken, each once a turn, as one line to
     `activity.txt` and one to the console, `[<code>] Interactive task turn: <sentence>` naming the `agy` version and
-    the last one checked (1.5.22): `interactive_status_unseen` (no status 30 seconds after the claim),
+    the last one checked (1.5.23): `interactive_status_unseen` (no status 30 seconds after the claim),
     `interactive_status_unpiped` (the pane is no longer piped; written at once), `interactive_status_blocked` (a
     blocked status has stood 30 seconds; the line names its kind, and for `question` says where to answer),
     `interactive_status_unknown` (a state on no list, a value without a `state`, a value too long or a line that is
@@ -1996,11 +2003,19 @@ headless with its input closed).
   deleted: nothing ended while the client was attached, the attached terminal received no status sequence, and the
   rule ended the turn about 3 seconds after the detach. In both the contract launch resumed the claimed
   conversation and committed a word given only in the task turn, and the three record files and
-  `interactive-status.jsonl` were as [state](state.md#attempt-directories) states them. Covered by stand-in tests
-  only (`tests/fixtures/providers/fake_agy.py`): the launch directory trusted for the session through the built
-  turn and through the fork step (the hand steps saw the setting show no dialog and leave `settings.json`
-  unchanged, with the CLI alone), a dialog shown all the same refused through the built turn, a hold before the
-  task is taken, the sign-in case, the notices of a stalled rule, a compacted transcript, the
+  `interactive-status.jsonl` were as [state](state.md#attempt-directories) states them. The session-only trust,
+  against the real `agy` 1.5.23 with `gemini-4-hydrogen` on 2026-12-03 (stage D; plan ledger): by hand, with no
+  model turn, a directory never trusted showed the trust dialog without `--settings` and none with it, the
+  owner's `settings.json` unchanged; through `run --chat` on the code as built, unattended, in a workspace root
+  the CLI had never trusted and again from a symlinked path to it: no dialog, the TUI's argv carrying `--settings`
+  with the launch directory's real path before `-i`, `settings.json` byte-identical with the same mtime and the
+  directory not among its trusted entries afterwards, the contract launch resuming the claimed conversation and
+  committing a word given only in the task turn, nothing left at the hang-up or 30 seconds later. The runtime's
+  working directory was already the real path there, so the resolving in the setting's value is pinned by a unit
+  test only. Covered by stand-in tests only (`tests/fixtures/providers/fake_agy.py`): the session-only trust
+  through the fork step, a dialog shown all the same refused through the built turn, a workspace holding
+  `.agents/hooks.json` (no test runs hooks), a hold before the task is taken (for all three CLIs), the sign-in
+  case, the notices of a stalled rule, a compacted transcript, the
   `finish` ending, a replaced index, signals and `resume` beside a client a killed run left, `/fork` through the
   built turn, two clients in one directory, and the fallbacks. Not checked by either, and stated as limits above:
   an index replaced under another database's log, the agent's output quoting the trust sentence before the claim,

@@ -8,8 +8,8 @@ built, on `main` (T5.1 to T5.3, T5.5 to T5.7; T5.8 not needed), its live check L
 by hand and then through the built turn (stage C) with no terminal answer, what it did not show
 live left to stand-ins; the two changes the owner's answers of 2026-12-03 selected are built
 (`agy`'s launch directory trusted for the TUI's session, in the turn and the fork step; a
-read-write client holding the start grace, for all three CLIs), covered by stand-ins until a live
-call runs them; T4 not started; of
+read-write client holding the start grace, for all three CLIs); the session trust's live check (L3
+stage D, `agy` 1.5.23, 2026-12-03) passed, the hold covered by stand-ins only; merging; T4 not started; of
 T6, `--chat` added to the paper repository's launch scripts (2026-12-03, outside this
 repository), the workflows' edits not recorded.**
 T1 (the Claude client) is built and merged, and its live check L1-Claude passed
@@ -581,7 +581,7 @@ none reads or writes the owner's store.
 | --- | --- | --- |
 | `/home/ollie/Documents/PtychoPINN` | Yes | No dialog |
 | `/home/ollie/Documents/ptycho-2026` | Yes | No dialog |
-| A new directory under `/home/ollie/Documents/ptycho-referee` | No; a parent of it is listed | Trust is not inherited (L3, E11), but the turn passes the session-only trust for it (design, open decision 1, decided (b)): no dialog expected; covered by stand-ins until a live call |
+| A new directory under `/home/ollie/Documents/ptycho-referee` | No; a parent of it is listed | Trust is not inherited (L3, E11), but the turn passes the session-only trust for it (design, open decision 1, decided (b)): no dialog (L3 stage D showed none in a directory never trusted) |
 
 **What T5 makes harder.**
 
