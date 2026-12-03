@@ -525,18 +525,36 @@ def loop(*, state, max, body, on_exhausted, name=None):
     ), binder=binder)
 
 
+def _require_positive_bound(name, value):
+    """A bound of a parallel map is a positive Python integer: the language takes only a literal."""
+    if type(value) is not int or value < 1:
+        raise PythonFrontendError("python_parallel_map_bound_invalid",
+            f"parallel_map {name}= must be a positive Python integer (a literal in the written map), "
+            f"not {value!r}", site=author_site())
+
+
 def parallel_map(items, body, *, max, parallel, workspace, name=None):
     """`list/map-effect` with `:parallel`: `body` traced once with the item bound, `workspace` under the same binder."""
     trace = active_trace()
     trace.validate_value(items)
+    _require_positive_bound("max", max)
+    _require_positive_bound("parallel", parallel)
     item_type = (_item_type(items._annotation) if isinstance(items, Expr)
                  else _branch_annotation(trace.generator, items))
+    if item_type is None:
+        raise PythonFrontendError("python_parallel_map_items_untyped",
+            "parallel_map items must be a traced list[T] or a non-empty Python list of values of one type",
+            site=author_site())
     binder = trace.reserve("parallel_map", name)
     work = trace.region(body, binder_type=item_type, binder_required=True, binder_prefix="item",
                         loop_owner=None, loop_state_type=None)
-    _trace, directory, _binder = trace.region(
+    workspace_trace, directory, _binder = trace.region(
         workspace, binder_type=item_type, binder_required=True, binder=work[2],
         loop_owner=None, loop_state_type=None)
+    if workspace_trace.bindings:
+        raise PythonFrontendError("python_parallel_map_workspace_effect",
+            "parallel_map workspace must be one pure expression of the item; it bound a step or a value "
+            f"(`{workspace_trace.bindings[0][0]}`)", site=author_site())
     result_type = _branch_annotation(trace.generator, (work[1],))
     return trace.bind(trace.expression(
         "parallel_map", (items, work, directory, max, parallel, item_type),
