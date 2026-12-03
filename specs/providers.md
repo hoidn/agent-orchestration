@@ -1199,7 +1199,7 @@ steps:
 | `agy` under `run` / `resume` (by default; not under `--no-chat`) | its `_metered` command with `--input-format stream-json` added and `-p ""` in place of `-p ${PROMPT}` | stdin, as stream input kept open | As the row above. |
 | `claude_unrestricted_workspace`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `claude --model M --effort E --permission-mode bypassPermissions --session-id ID T1` in a private tmux server; then its resume command, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies. See [Interactive task turns](#interactive-task-turns-run---chat). |
 | `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `codex --no-daemon --dangerously-bypass-approvals-and-sandbox --model M --config model_reasoning_effort=E --config check_for_update_on_startup=false T1` in a private tmux server, with no session id; then its resume command on the claimed session's id, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies. See [Interactive task turns](#interactive-task-turns-run---chat). |
-| `agy`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `agy --model M --effort E --dangerously-skip-permissions -i T1` in a private tmux server, with no conversation id; then its resume command on the claimed conversation's id, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies (among other conditions, a `:timeout-sec` and a directory `agy` trusts). See [Interactive task turns](#interactive-task-turns-run---chat). |
+| `agy`, `:delivery :two-turn`, under `run --chat` / `resume --chat` (the flag given) | its task turn: `agy --model M --effort E --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<launch directory>"]}' -i T1` in a private tmux server, with no conversation id; then its resume command on the claimed conversation's id, twice at most | `T1` as the TUI's first prompt; `T2` as for two-turn | When the call qualifies (among other conditions, a `:timeout-sec`). See [Interactive task turns](#interactive-task-turns-run---chat). |
 | any `claude*` / `codex*` with `:fork-session ID` | `claude ... --resume ID --fork-session`; `codex exec fork ID ... -` | as the template (Codex: stdin) | A fork of an existing session. See [Provider calls from an existing session](#provider-calls-from-an-existing-session). |
 | `agy` / `agy_metered` with `:fork-session ID` | first `agy --conversation ID` in a private tmux server (the fork step, no model request), then the template's `resume_command` on the fork's id `F` | as the template | A fork through the TUI's `/fork`; every launch of the call resumes `F`. `:continue-session ID` appends to the conversation instead. See [agy fork](#agy-fork). |
 
@@ -1464,15 +1464,18 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
      `$HOME/.gemini/antigravity-cli/conversations/`, and the size and mtime of `<S>.db` and `<S>.db-wal`.
   2. A private tmux namespace under `/tmp`, a server started with the launch's environment (the
      executor's builder: the template's `env_unset` applied, the result locator and the site key set, the
-     launch's `PATH`), and one pane, 160 by 45, running exactly `agy --conversation S` in the call's launch
-     directory: no model, effort or other flag, no prompt.
+     launch's `PATH`), and one pane, 160 by 45, running exactly
+     `agy --conversation S --settings '{"trustedWorkspaces": ["<D>"]}'` in the call's launch directory `<D>`
+     (an absolute real path, JSON-encoded): the directory trusted for this session only, as the interactive task
+     turn trusts it, with nothing written to the owner's settings; no model, effort or other flag, no prompt.
   The screen is read as rows with surrounding spaces stripped; blank rows, rows of only `─` (the rules
   above and below the input line) and tmux's dead-pane notice are dropped, so "directly below" always
   means the next row with content.
   3. *Ready*: within the last 5 rows of the screen, an empty input line (`>` alone) and a status line
      beginning `? for shortcuts`, within 60 s; anything above may be anything (the transcript's tail, the
      "Conversation already open" notice, the promotional box). The trust dialog ("Do you trust the
-     contents of this project?") is refused on sight (`trust_dialog`) and never answered.
+     contents of this project?"), shown all the same despite the setting, is refused on sight
+     (`trust_dialog`) and never answered.
   4. The keys `/fork`, typed (`send-keys -l`); then, once the screen shows the vendor's completion row (a
      line beginning `> /fork  Create a branch of the current conversation`) and its hint
      (`↑/↓ Navigate · enter Select · tab Complete`) within 5 s, a separate Enter. The row must be
@@ -1533,8 +1536,8 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   moved or copied whole sees a committed agy fork step's input as changed. Authors write the paths in
   the prompt as absolute paths: relative ones, declared output slots included, and files the model
   chooses to write may land in either directory. Running the call from the source's
-  workspace is advice, not a requirement; from a directory the TUI has never trusted, the step refuses
-  `trust_dialog`.
+  workspace is advice, not a requirement: the step trusts its launch directory for the TUI's session, so a
+  directory the TUI has never trusted shows no dialog.
 - **agy fork limits.**
   - Opening the source in a second TUI is what the vendor does to it. Verified by hand (probes P3b,
     P3c) for an idle source and for a source mid-turn on a background shell task in another TUI; not
@@ -1733,7 +1736,8 @@ headless with its input closed).
   `_metered` and `_plain` names (`agy_metered` and `agy_plain` included), the built-in `codex` and `codex_gpt55`
   templates, a plain (one-turn) call, an agent turn, a phased call and a call of any other CLI never run
   interactive. An `agy` call runs interactive only with a `:timeout-sec` (`interactive_no_timeout` otherwise: its
-  end rule can stall, and only the timeout bounds it) and only in a directory the CLI trusts (below). When it falls
+  end rule can stall, and only the timeout bounds it), in any directory: its launch directory is trusted for the
+  TUI's session (below). When it falls
   back, a two-turn `agy` call keeps its open-input task launch. Its turn reads `/proc`, so it runs on Linux only;
   nothing refuses it on another system, where the attempt fails once the client has started. A two-turn `agy` fork
   ([agy fork](#agy-fork)) runs its fork step first, then its task launch headless, resuming the fork, with its
@@ -1762,16 +1766,18 @@ headless with its input closed).
   - `interactive_task_not_taken`: the client did not take the task within 60 seconds of its start (a dialog at
     start, such as Claude's folder-trust question in a git repository it has never opened, or Codex's sign-in
     screen), or exited before taking it. Claude has taken it once its transcript exists; Codex once the runtime has
-    claimed a root rollout the client's session holds open (the end rule, below). The 60 seconds run whether or not a read-write client is
-    attached: the hold applies to the end of a turn, not to the start. This call has printed its interactive line
+    claimed a root rollout the client's session holds open (the end rule, below). While a read-write client is
+    attached the 60 seconds do not run out: the hold covers the start as it covers the end of a turn (below), and
+    when the client detaches the 60 seconds start again; the call's timeout still bounds it. This call has printed its interactive line
     already, so it prints a second line with the fallback and this reason. Before a Codex or `agy` call falls back,
     the runtime checks the store once (below); a session it finds fails the attempt instead. `agy` has taken it once
     the runtime has claimed a conversation whose transcript holds a `USER_INPUT` row; once the client has ended, a
-    claimed conversation counts as taken even before that row is read (below). Its trust dialog ("Do you trust
-    the contents of this project?", in a directory the CLI does not trust; trust is not inherited from a parent) is
-    refused at once, long before the 60 seconds: the runtime ends the turn as not taken and hangs the client up as
-    any ending does (below), never answers the dialog and never passes trust, and the line names the directory and
-    the remedy (open `agy` there once and answer it). A status
+    claimed conversation counts as taken even before that row is read (below). The launch directory is trusted for
+    the TUI's session (below), so the CLI shows no trust dialog ("Do you trust the contents of this project?"); a
+    dialog shown all the same (a release that ignores the setting) is refused at once, long before the 60 seconds
+    and whether or not a person is attached: the runtime ends the turn as not taken and hangs the client up as any
+    ending does (below), never answers the dialog, and the line names the directory and the remedy (open `agy`
+    there once and answer it). A status
     still blocked for a sign-in when the 60 seconds end makes the line say that a sign-in is needed.
 - **The task turn.** For Claude the runtime pins a new session id; Codex has no flag that fixes one, so its row
   takes none. The runtime creates `interactive.json` exclusively ([state](state.md#attempt-directories)), and
@@ -1788,8 +1794,12 @@ headless with its input closed).
   stand-ins only). For `agy` the store is `.gemini/antigravity-cli` of the client's `HOME`.
 - **The `agy` task turn.** No flag fixes a new conversation's id, so the row pins none and `interactive.json` has
   no `session_id`. Before the start the runtime lists `<home>/conversations/` and runs `agy --version` (recorded;
-  `null` when it fails). The command is `agy --model M --effort E --dangerously-skip-permissions -i T1` (no
-  `--settings`), with `AGY_CLI_OSC7501=on` and `AGY_CLI_OSC7501_MESSAGES=brief` added to the client's environment
+  `null` when it fails). The command is
+  `agy --model M --effort E --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<D>"]}' -i T1`,
+  `<D>` being the launch directory as an absolute real path (a call with `:workspace`, a map item's included: that
+  directory; otherwise the workspace root), JSON-encoded, so any name survives; the CLI trusts it for this session
+  only and writes nothing to the owner's `settings.json` (the owner's choice; [security](security.md)). It is sent
+  with `AGY_CLI_OSC7501=on` and `AGY_CLI_OSC7501_MESSAGES=brief` added to the client's environment
   and to no other launch's, so the CLI reports its status to its terminal. Right after the start the runtime pipes
   the pane's output (`tmux pipe-pane -O`) into a filter of its own
   (`python -P -m orchestrator.providers.native_store_agy <attempt>/interactive-status.jsonl`, the module found on
@@ -1807,8 +1817,9 @@ headless with its input closed).
   the pane is not searched. The runtime types nothing into the client and ends it by the hang-up alone (below).
 - **The end rule.** Every 0.5 seconds the runtime reads the session's store, as complete lines from a byte cursor,
   never the pane's text. It ends the turn only when no read-write tmux client is attached. A read-write client holds
-  the turn while it is attached, once the task has been taken (the start grace is not held); the runtime shows it a notice and writes one line to `activity.txt` when a hold
-  starts and one when it ends. The 3-second quiet window below is counted from the end of the last hold, never
+  the turn while it is attached, before the task is taken as after (the start grace starts again when it detaches;
+  a refused `agy` dialog still ends the turn at once); the runtime shows it a notice and writes one line to
+  `activity.txt` when a hold starts and one when it ends. The 3-second quiet window below is counted from the end of the last hold, never
   across one.
   - *Claude.* The session's transcript (`<config home>/projects/<dir>/<ID>.jsonl`) and Claude's process registry
     (`<config home>/sessions/<pid>.json` of a pid in the client's process group). The task turn has ended when an
@@ -1986,8 +1997,10 @@ headless with its input closed).
   rule ended the turn about 3 seconds after the detach. In both the contract launch resumed the claimed
   conversation and committed a word given only in the task turn, and the three record files and
   `interactive-status.jsonl` were as [state](state.md#attempt-directories) states them. Covered by stand-in tests
-  only (`tests/fixtures/providers/fake_agy.py`): the trust dialog refused through the built turn (the hand steps saw
-  the dialog with the CLI alone), the sign-in case, the notices of a stalled rule, a compacted transcript, the
+  only (`tests/fixtures/providers/fake_agy.py`): the launch directory trusted for the session through the built
+  turn and through the fork step (the hand steps saw the setting show no dialog and leave `settings.json`
+  unchanged, with the CLI alone), a dialog shown all the same refused through the built turn, a hold before the
+  task is taken, the sign-in case, the notices of a stalled rule, a compacted transcript, the
   `finish` ending, a replaced index, signals and `resume` beside a client a killed run left, `/fork` through the
   built turn, two clients in one directory, and the fallbacks. Not checked by either, and stated as limits above:
   an index replaced under another database's log, the agent's output quoting the trust sentence before the claim,

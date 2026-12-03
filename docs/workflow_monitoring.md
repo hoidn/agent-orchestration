@@ -296,12 +296,13 @@ Before you rely on it:
 
 - A call started in a git repository Claude has never opened shows its
   folder-trust question first, and Codex may show a trust or sign-in screen.
-  Unless someone attaches and answers it within 60 seconds, the call falls
-  back to its task launch, and the console prints a second line,
+  If nobody answers it within 60 seconds, the call falls back to its task
+  launch, and the console prints a second line,
   `open input [interactive_task_not_taken]` (Claude) or
-  `headless [interactive_task_not_taken]` (Codex). Being attached does not
-  extend the 60 seconds: the call waits for you only once the task has been
-  taken. A new directory outside git, or a new subdirectory of a trusted
+  `headless [interactive_task_not_taken]` (Codex). While you are attached
+  read-write the 60 seconds do not run out, so you can answer it; once you
+  detach they start again, and the call's `:timeout-sec` still bounds the
+  wait. A new directory outside git, or a new subdirectory of a trusted
   repository, shows none.
 - The attempt's usage is incomplete (the terminal turn has no stream):
   `report` prints its tokens with `≥` and its cost as unknown, and the run can
@@ -341,13 +342,16 @@ What differs in a Codex call:
 
 What differs in an `agy` call:
 
-- It gets a terminal only with a `:timeout-sec`, and only in a directory
-  `agy` already trusts. The runtime never answers `agy`'s trust question: in
-  a directory it does not trust the call falls back at once, with a second
-  line `open input [interactive_task_not_taken]` that names the directory.
-  Trust is not inherited by a subdirectory; open `agy` in the directory once
-  by hand and answer the question there. A status still asking for a sign-in
-  after 60 seconds makes the line say so: sign in with `agy` in a terminal,
+- It gets a terminal only with a `:timeout-sec`, in any directory: the
+  runtime trusts the call's launch directory for that `agy` session only
+  (`--settings '{"trustedWorkspaces": [...]}'`; nothing is written to your
+  `agy` settings), so `agy` asks no trust question and loads that
+  directory's `.agents/` hooks and agents. Run `agy` calls only in
+  directories whose `.agents/` you accept. If a release shows the question
+  all the same, the runtime never answers it: the call falls back at once,
+  with a second line `open input [interactive_task_not_taken]` that names the
+  directory. A status still asking for a sign-in after 60 seconds (with
+  nobody attached) makes the line say so: sign in with `agy` in a terminal,
   then resume.
 - The call goes on once the CLI reports in its terminal that it is done, the
   conversation shows the turn's reply, and nobody is attached to type. It
@@ -379,8 +383,9 @@ What differs in an `agy` call:
 - The attempt also keeps `interactive-status.jsonl`, the statuses the CLI
   reported, and the conversation stays in your `agy` store, as a headless
   call's does (`agy conversations clean <id>` removes it).
-- What only stand-in tests cover so far: the trust question through the
-  runtime, the sign-in case, the stalled-rule lines, a compacted
+- What only stand-in tests cover so far: the session-only trust through the
+  runtime (no live call has run it yet), a trust question shown all the same,
+  a hold before the task is taken, the sign-in case, the stalled-rule lines, a compacted
   conversation, signals and `resume` beside a terminal a killed run left, and
   `/fork` ([capability matrix](capability_status_matrix.md)).
 

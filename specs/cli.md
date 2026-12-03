@@ -533,8 +533,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (its conversation index is missing, lacks a column the turn reads, or could not be read within about a second)
   and `interactive_fork_session` (a
   `:fork-session` call); a
-  call that started interactive and whose client did not take the task (for `agy`, among others, a directory it
-  does not trust, whose dialog is refused at once) prints a second line for its fallback. An interactive `agy` turn
+  call that started interactive and whose client did not take the task (for `agy`, among others, a trust dialog
+  shown although the launch directory is trusted for the session, refused at once) prints a second line for its
+  fallback. An interactive `agy` turn
   that stalls writes a `[interactive_status_<cause>]` line to the console and to `activity.txt`, once each.
   Without `--chat` no such line is printed. `--no-chat` launches every call with its input closed and never
   interactive; an experiment launcher passes it so that its command lines launch what was calibrated. The choice

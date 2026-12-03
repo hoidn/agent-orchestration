@@ -356,9 +356,17 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
   - The `agy` pane's output is piped (`tmux pipe-pane -O`) into the runtime's own filter, which keeps only the
     values of the CLI's OSC 7501 status sequences and appends them to `interactive-status.jsonl` in the attempt
     directory; nothing else of the screen is stored. Until a conversation is claimed, each poll reads the pane's
-    screen (`capture-pane`) for the trust dialog's sentence only. The runtime never answers that dialog and passes
-    no trust: an untrusted directory's call runs its task launch instead, and trusting a directory is the owner's
-    act in `agy` itself. Trust lets the CLI load the directory's own hooks and agents (`.agents/`).
+    screen (`capture-pane`) for the trust dialog's sentence only.
+  - The runtime trusts, for the TUI's session only, whatever directory the workflow launches an `agy` call in: the
+    interactive task turn and the `agy` fork step pass `--settings '{"trustedWorkspaces": ["<directory>"]}'` for
+    the launch directory, so the CLI shows no trust dialog there; this is the owner's choice. Nothing is written
+    to the owner's `settings.json`: the CLI does not save a session setting. Trust lets the CLI load that
+    directory's own `.agents/hooks.json`, whose hooks are shell commands the CLI runs on events without the model
+    choosing them (since 1.5.21 a `PostToolUse` hook can replace the tool output the model sees), and recognise
+    its project agents (`.agents/agents/`). A workflow that runs an `agy` call in a repository from elsewhere (its
+    `:workspace`, or the workspace root) runs that repository's hooks in the TUI with no question asked: an author
+    should know where each call runs. A dialog shown all the same is never answered (the call falls back as not
+    taken, the fork step refuses `trust_dialog`).
   - Stated limit: the status is written to the pane's terminal, which any process of the owner's account can write
     to, the agent's own commands included. A done written so is read as the CLI's and ends the turn early once the
     transcript and the index also agree; the TUI removed such a sequence from a tool's output before it reached the

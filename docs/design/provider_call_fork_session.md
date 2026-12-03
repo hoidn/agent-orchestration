@@ -479,7 +479,7 @@ to be tuned after the first fork of a large conversation.
 | # | What it does | Fails when |
 | --- | --- | --- |
 | 1 | Run `agy --version` (no model request) and keep its output. List the file names in `$HOME/.gemini/antigravity-cli/conversations/`. Take the size and mtime of the source's `.db` and `-wal` | |
-| 2 | Reserve a private tmux namespace under `/tmp` and start its server with the launch's environment, from the executor's existing builder: the template's `env_unset` applied (no Google key or cloud variable reaches the TUI), the result locator and the site key set. Start one pane, 160 by 45, running exactly `agy --conversation S` in the call's launch directory: no `--model`, no `--effort`, no other flag, no prompt | tmux or the pane cannot start (`tmux_failed`) |
+| 2 | Reserve a private tmux namespace under `/tmp` and start its server with the launch's environment, from the executor's existing builder: the template's `env_unset` applied (no Google key or cloud variable reaches the TUI), the result locator and the site key set. Start one pane, 160 by 45, running exactly `agy --conversation S --settings '{"trustedWorkspaces": ["<D>"]}'` in the call's launch directory `<D>` (an absolute real path, JSON-encoded; trusted for this session only, as since 2026-12-03, see below): no `--model`, no `--effort`, no other flag, no prompt | tmux or the pane cannot start (`tmux_failed`) |
 | 3 | Read the screen until it is *ready*: within its last 5 rows, an empty input line (`>` alone) and the status line beginning `? for shortcuts`. Anything above may be anything: the transcript's tail (on a real conversation the header has scrolled off), the notice "⚠ Conversation already open …", the promotional box "Introducing Gemini 4 Neon … esc to dismiss" | the trust dialog ("Do you trust the contents of this project?"), on sight, here or at any later step (`trust_dialog`); not ready within 60 s: a first-run or update screen, an error, an exited TUI (`unexpected_screen`). Nothing has been typed |
 | 4 | Type `/fork` as literal keys (`send-keys -l`). Read the screen until it shows, directly below the input line (the last line that is exactly `> /fork`), the vendor's completion row, a line beginning `> /fork  Create a branch of the current conversation`, then its hint, the line `↑/↓ Navigate · enter Select · tab Complete`, and no other `>`-led row below the input line. Then press Enter, a separate key | not within 5 s, or another row, such as a user command named `fork` with another description (`unexpected_screen`). Enter is never pressed, so the text is never submitted |
 | 5 | Read the screen until the two rows directly below the last line that is exactly `> /fork` are `Forked conversation.` and `To go back, use: /resume S`, and the first `>`-led row after them is the emptied input line `>` | not within 120 s, or the TUI exits first (`fork_not_confirmed`) |
@@ -553,11 +553,14 @@ In those states, opening the source might start work in it. The spec states this
 **Working directory and trust.** The step runs in the call's launch directory, the one every launch
 of the attempt uses (two-turn D3). The fork keeps the source's workspace whatever that directory
 is (vendor guide; probe P3b), so the directory decides only the TUI's trust state. In a folder its
-TUI has never trusted, `agy` first shows a trust dialog. The step refuses it on sight
-(`trust_dialog`) and does not answer it. Answering would add the directory to the owner's
-`trustedWorkspaces`, and nothing but `/fork` and `/exit` is typed. The message tells the operator to
-open `agy` once in that directory. No `--settings '{"trustedWorkspaces": [...]}'` is passed. A call
-launched from the source's own workspace runs in a folder the owner's session already uses.
+TUI has never trusted, `agy` first shows a trust dialog. Since 2026-12-03 the step passes
+`--settings '{"trustedWorkspaces": ["<launch directory>"]}'`, which trusts the directory for this TUI
+session only and writes nothing to the owner's settings (the owner's choice for interactive `agy`
+calls, aligned here; [interactive calls](provider_interactive_calls.md), open decision 1), so no
+dialog is shown. A dialog shown all the same is refused on sight (`trust_dialog`) and not answered:
+answering would add the directory to the owner's `trustedWorkspaces`, and nothing but `/fork` and
+`/exit` is typed. The message tells the operator to open `agy` once in that directory. Trust loads
+the directory's `.agents/` hooks and agents in the TUI ([security](../../specs/security.md)).
 
 **Result path and workspace: the rule for authors.** Where a fork's model places a relative path is
 not stable. Launched from another directory, P3b's fork wrote into the source's workspace (as the
@@ -719,7 +722,8 @@ launches by `sum`.
 - `--disable-slash-commands` (it sends `/fork` to the model as a turn of `S`).
 - ACP (no `session/fork`).
 - Copying the store files (D2).
-- Answering the trust dialog, or `--settings '{"trustedWorkspaces": [...]}'`.
+- Answering the trust dialog. (`--settings '{"trustedWorkspaces": [...]}'`, not chosen at first, is
+  passed since 2026-12-03.)
 - Reading `parent_references`.
 - Taking `F` from the store alone (a fork the owner makes at the same moment makes it ambiguous).
 - Typing `/exit` on a path without a confirmed fork.

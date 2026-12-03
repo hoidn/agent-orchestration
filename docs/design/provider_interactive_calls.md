@@ -22,9 +22,11 @@ answer; what it did not show live is
 covered by stand-ins only (*What is true today*). **Built for `agy`** (plan tranche T5,
 2026-12-02: [The `agy` Client](#the-agy-client), AG1 to AG12; T5.8 not needed). Its live check L3
 ran two hand stages and then stage C through the built turn on 2026-12-02, with no terminal
-answer; what it did not show live is covered by stand-ins only (*What is true today*). It is built
-with the trust dialog refused; the owner's choice on passing trust for a session
-([open decision 1](#open-decisions-for-the-owner-or-the-coordinator)) is open.
+answer; what it did not show live is covered by stand-ins only (*What is true today*). By the
+owner's choice of 2026-12-03 ([open decision 1](#open-decisions-for-the-owner-or-the-coordinator),
+decided (b)), the launch directory is trusted for the TUI's session (AG1), in the interactive turn
+and in the fork step; and by the coordinator's decision of the same day, a read-write client holds
+the start grace (N5). Both are built and covered by stand-ins only until a live call runs them.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.
@@ -74,8 +76,9 @@ owns the built behavior.
 - Observed live and not acted on: the contract launch reports the thread's running total over
   both turns (N12); a background command the agent started with `&` was never seen running after
   its tool call and its file never appeared, in both checks, so such a command appears to end with
-  its tool call (inferred, N5); and the start grace ended a client that had not taken the task
-  although a read-write client was attached (N5, *Start grace*).
+  its tool call (inferred, N5). The start grace ended a client that had not taken the task
+  although a read-write client was attached (N5, *Start grace*); acted on since 2026-12-03: a
+  hold now covers the start grace.
 - For `agy`, verified against the real `agy` 1.5.22 with `gemini-4-hydrogen` at `low` (L3,
   2026-12-02). By hand, on the CLI alone: the terminal status and its values, the lock the CLI's
   own process holds and its move after `/fork`, the hang-up, and a headless resume after it.
@@ -147,7 +150,7 @@ plan's [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
 - The program, its digests, the effect, the memo and the typed result are those of the same call
   run headless.
 - Claude Code first, then Codex, then `agy` ([The `agy` Client](#the-agy-client)), whose call
-  also needs a `:timeout-sec` and a directory `agy` already trusts.
+  also needs a `:timeout-sec`; its launch directory is trusted for the session (AG1).
 
 **Whether the coordinator's reading holds.** It holds that interactive mode is the provider's own
 interactive client in tmux, that a person can attach and type, and that the workflow still gets
@@ -546,7 +549,7 @@ turn.
 | --- | --- | --- | --- |
 | `claude_unrestricted_workspace` | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt on stdin) | `claude --model ${model} --effort ${effort} --permission-mode bypassPermissions --session-id ${SESSION_ID} ${PROMPT}` | Missing. Each flag is a general option (*Help*) |
 | `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` | `codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --model ${model} --config model_reasoning_effort=${reasoning_effort}` | `codex --no-daemon --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort} --config check_for_update_on_startup=false ${PROMPT}` | Built (T3). Each flag is an option of `codex [OPTIONS] [PROMPT]` (*Help*), and L0 started the TUI with this command without its prompt (*Live*); L1-Codex ran it with its prompt (*Live*). The row has no `${SESSION_ID}`: Codex pins no id (N6). The built-in `codex` template's phased command is close, but it lacks `--no-daemon` and it is not this template |
-| `agy` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -i ${PROMPT}` | Built (T5). L3 started the TUI with this command, and `-i` submitted the prompt (*Live*). No `--settings`: a trust dialog is refused, not answered ([AG1](#ag1-the-launch-and-the-trust-dialog)). The row has no `${SESSION_ID}`: `agy` pins no id (AG2) |
+| `agy` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -i ${PROMPT}` | Built (T5). L3 started the TUI with this command, and `-i` submitted the prompt (*Live*). The turn adds `--settings '{"trustedWorkspaces": ["<launch directory>"]}'` before `-i`: the directory is trusted for the session only; a dialog shown all the same is refused, not answered ([AG1](#ag1-the-launch-and-the-trust-dialog)). The row has no `${SESSION_ID}`: `agy` pins no id (AG2) |
 
 - **Working directory and policy.** The working directory is the launch directory, passed as
   tmux's `-c`; it is the same directory every launch of the attempt uses (two-turn D3). Model and
@@ -805,10 +808,14 @@ The task turn has ended when all four hold:
   work is lost and none is done twice: the task was never submitted. L0 saw no store file appear
   without a prompt (*Live*). Claude's registry file also appears only after any dialog, but the
   grace keeps to the transcript, because only the transcript shows that the task was taken.
-  The hold does not apply here: it applies to the end of a turn, and the grace ends a client
-  that has not taken the task even while a read-write client is attached, for both CLIs. L1-Codex
-  saw this on a sign-in screen (*Live*). Whether an attached person should be able to answer a
-  dialog past the grace is open ([Not Established](#not-established)).
+  The hold applies here too, by the coordinator's decision of 2026-12-03 for all three CLIs
+  (L1-Codex had seen the grace end a client on a sign-in screen while a person was attached,
+  *Live*): while a read-write client is attached the grace does not run out, and when the hold is
+  released the grace starts again, as the quiet window does (`_Watch._before_taken`). A dialog the
+  reader refuses (`agy`'s, AG1) still ends the turn at once, attached or not, and the call's
+  timeout still bounds everything. *What it makes harder:* a person who attaches to a client stuck
+  at a dialog and walks away holds the call until its timeout, or for ever when it has none; that
+  is what a hold is. The hold writes its two notices for this case too.
 - *The client exits.* If no store file exists at that moment, the call is likewise not taken and
   runs headless. Choosing the default of Claude's trust dialog, "No, exit", ends the client this
   way. If a store file exists and the turn has not ended, the attempt fails with
@@ -1082,7 +1089,8 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   the CLI handles any message typed during work. In Claude it joins the running turn or is queued
   for the next (*Store*; G1a and G1b showed a written line joining a running turn).
   - While the read-write client stays attached, the turn is held (N5), so the person can go on
-    after the agent stops.
+    after the agent stops; before the task is taken the start grace is held too, so the person
+    can answer a dialog (decided 2026-12-03).
   - Interrupting (Esc) ends the turn; the runtime proceeds once the person detaches and the
     session is idle. Not shown live: in L1 the key came after the turn had ended.
   - A line submitted after the turn has ended starts a further turn, which the call waits for
@@ -1223,7 +1231,7 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 - **`:workspace` outside the run workspace.** The client runs in the launch directory. Claude's
   transcript lands in the project directory derived from it and is found by id. A git repository
   the CLI has never opened shows a trust dialog, which the start grace turns into a headless run
-  (N5). A new directory outside git, or a new subdirectory of a trusted repository, shows none
+  (N5) unless a person attached read-write answers it. A new directory outside git, or a new subdirectory of a trusted repository, shows none
   (*Live*).
 - **Environment and secrets.**
   - The client gets the environment its headless launch would get: the run's environment, the
@@ -1653,7 +1661,8 @@ Not shown by any step:
   `-i` may do the same. Model and effort come from the call's policy. Nothing is typed into the
   pane to submit the task: `-i` submitted its argument, with these flags (*Live*).
 - **What the row does not carry.** No `--conversation`, since the conversation is new. No
-  `--output-format`, a print-mode flag. No `--settings`.
+  `--output-format`, a print-mode flag. The row itself carries no `--settings`: its value depends
+  on the launch directory, so the reader adds it (below).
 - **Which calls.** The built-in `agy` only. `agy_metered`, `agy_plain` and a template a workflow
   registers as `agy` have no row, as Claude's twins have none. By the coordinator's ruling, an
   `agy` call with no `:timeout-sec` runs its open-input task launch under `--chat`, with
@@ -1669,8 +1678,19 @@ Not shown by any step:
 - **The executor.** Plan task T3.2 selects an interactive row by a keyword of its own and passes
   a session id only into a row that has `${SESSION_ID}`. The `agy` row has none: no id is made
   for the launch, and `interactive.json` holds none (AG9).
-- **The trust dialog is refused, never answered.** In a directory whose trust the CLI does not
-  hold, the TUI shows its dialog and takes no prompt (*Live*). From the client's start until a
+- **Trust is passed for the session, by the owner's choice** (open decision 1, decided (b) on
+  2026-12-03). The reader adds `--settings '{"trustedWorkspaces": ["<D>"]}'` before `-i`
+  (`tui_command`, a sixth addition to the seam, AG11; `agy_fork.agy_trust_settings`), `<D>` the
+  launch directory as an absolute real path, JSON-encoded so any name survives: a call's
+  `:workspace` (a map item's directory), else the workspace root. The task stays the last word.
+  With it the CLI showed no dialog and left `settings.json` byte-identical (*Live*, E11, by hand);
+  through the built turn it is covered by stand-ins only. A directory below a trusted one does
+  not inherit its trust (*Live*), so without the setting every `agy` item of the referee panel,
+  each in a directory made for the run, would show the dialog. The fork step passes the same
+  setting for its launch directory
+  ([D9](provider_call_fork_session.md#d9-agy-fork-through-the-tuis-fork-then-resume-the-fork)).
+- **A dialog shown all the same is refused, never answered.** A release that ignores the setting
+  would show the dialog, and the TUI then takes no prompt (*Live*). From the client's start until a
   conversation is claimed (AG2), each poll looks at the pane for the dialog's text, by the fork
   step's `TRUST` condition, which the dialog met in L3. On sight the reader reports it (a fifth
   question of the seam, `refused`, AG11), the loop ends the turn as not taken, and the client is
@@ -1684,18 +1704,7 @@ Not shown by any step:
     seconds: the screen only shortens the wait.
 - **The runtime never writes the owner's settings, and never answers the dialog.**
   `trustedWorkspaces` is written by the CLI when a person answers. Answering from the runtime
-  would add the directory to the owner's file for good.
-- **Trust is not passed for the session either,** by the coordinator's ruling, until the owner
-  chooses ([Open decisions](#open-decisions-for-the-owner-or-the-coordinator), 1). A directory
-  below a trusted one does not inherit its trust (*Live*). So a workflow that gives each item a
-  new directory, as the referee panel does, shows the dialog in every `agy` item, and every such
-  item runs headless with its reason. If the owner later chooses to pass
-  `--settings '{"trustedWorkspaces": ["<launch directory>"]}'`, which showed no dialog and left
-  `settings.json` unchanged (*Live*), the change is one pair of words in the row, before `-i`,
-  whose value `interactive_turns._invocation` fills with the launch directory. The fork step
-  refuses the same dialog and passes no setting
-  ([D9](provider_call_fork_session.md#d9-agy-fork-through-the-tuis-fork-then-resume-the-fork));
-  that is not changed here.
+  would add the directory to the owner's file for good; the session setting writes nothing.
 - **A sign-in.** At every start the status reads `blocked` with `kind=auth` for about a second
   before it reads `idle` (*Live*). An `auth` block that still stands when the start grace ends
   means the CLI is waiting for a sign-in: the task was not taken, and the fallback's console line
@@ -2061,9 +2070,9 @@ it before the copy was made.
   time.
 - **A `:parallel` map with `:workspace` per item.** Each item has its own reservation, server and
   socket (N11). Each client's claim is its own process's lock, so items need no lock between them
-  and cannot take each other's conversation, in one directory or in several. Trust is per
-  directory: an item whose directory shows the dialog runs headless, and the others are not
-  affected.
+  and cannot take each other's conversation, in one directory or in several. Each item's turn
+  trusts its own directory for its session (AG1); an item that shows a dialog all the same runs
+  headless, and the others are not affected.
 - **The Chat tab** needs no change. A live row is an attempt with `interactive.json` and no
   `messages/`, whatever its CLI. An ended row's continue command is `INTERACTIVE_CONTINUE`'s `agy`
   row, read from the head of `stdout.txt`, where the contract launch names `C`.
@@ -2105,7 +2114,9 @@ it before the copy was made.
     of a stalled rule;
   - whether the client shows something the runtime never answers (`refused`): the trust dialog,
     which ends the turn as not taken at once, through the shared hang-up;
-  - a sentence for the console line when the task was not taken: the trust dialog, a sign-in.
+  - a sentence for the console line when the task was not taken: the trust dialog, a sign-in;
+  - words added to its launch row (`tui_command`): the session-only trust of the launch directory
+    (AG1).
 
   The Codex section names this cost: a CLI that needs more than those questions changes the
   loop. Ending the client is not among them: it is the shared `hang_up`.
@@ -2182,7 +2193,7 @@ turn, and no answer of its stops it either.
 | E8 | The TUI's tools and background commands stay in the pane's process group | Does not hold: a background command and a daemon run in sessions of their own | A stated limit (AG12) |
 | E9 | `/exit` under the fork step's conditions, in a pane of 80 by 24, exits 0 and prints the pair after a model turn. A hang-up at an idle prompt leaves the conversation as `/exit` does | Holds, on 1.5.21 and 1.5.22. Closing the pane alone ended the client in 0.31 s; the row was unchanged and the lock released | AG6: the hang-up alone. The typed exit is not built |
 | E10 | A headless `--conversation C` launch after a TUI turn names `C` and knows a word given only in the task turn | Holds, after `/exit` and after a hang-up | AG7 |
-| E11 | Trust: inherited by a subdirectory; shown where never trusted; passed for the session without a write | Not inherited. Shown. The session-only setting shows no dialog and leaves `settings.json` unchanged | AG1 refuses; open decision 1 |
+| E11 | Trust: inherited by a subdirectory; shown where never trusted; passed for the session without a write | Not inherited. Shown. The session-only setting shows no dialog and leaves `settings.json` unchanged | AG1 passes it (open decision 1, decided (b)); a dialog shown all the same is refused |
 | E12 | `transcript_full.jsonl` holds the turn's rows once the client has exited, and its token fields equal the stream's usage | Holds, field for field | AG9; a later tranche may meter from the copy (AG8) |
 | E14 | The index's reader does not disturb the CLI | Holds through both stages: no further `database is locked` line | AG3's held connection |
 | E15 | Another `agy` start does not change a running conversation's row to idle | **Does not hold** | The index is not the authority (AG3) |
@@ -2323,7 +2334,7 @@ Four ways to decide a turn's end were weighed again after E15.
   not see.
 - *Fork out of scope.* An author who wants to steer an `agy` call that forks a session cannot,
   and adding it later means the second launch shape and its own live check.
-- *The per-CLI seam.* `agy` adds five things to it that no other client uses (AG11). Each is one
+- *The per-CLI seam.* `agy` adds six things to it that no other client uses (AG11). Each is one
   more method that every reader must answer, and one more place a fourth CLI has to consider.
 - *No metering of the task turn.* A run with an interactive `agy` attempt cannot be resumed under
   a cap, and for `agy` no later answer of L2 lifts that: only a reader of the transcript's token
@@ -2331,9 +2342,12 @@ Four ways to decide a turn's end were weighed again after E15.
 
 ### Open decisions for the owner or the coordinator
 
-1. **The trust dialog, for the owner.** T5 is built with (a), the refusal, by the coordinator's
-   ruling, until the owner chooses. Trust is not inherited by a subdirectory (*Live*), so every
-   `agy` item of the referee panel, each in a directory made for the run, shows the dialog.
+1. **The trust dialog, for the owner: decided (b).** The owner, 2026-12-03 (plan ledger): "select
+   agy trust use yolo mode", read by the coordinator as (b): the session-only setting for the launch
+   directory is passed always, and the fork step's TUI is aligned in the same change. Built (AG1);
+   a dialog shown all the same is still refused. T5 had been built with (a). Trust is not inherited
+   by a subdirectory (*Live*), so under (a) every `agy` item of the referee panel, each in a
+   directory made for the run, showed the dialog. The options as they were weighed:
    - *What trust gives the CLI,* by the vendor's text: a trusted workspace's `.agents/hooks.json`
      is loaded, and its hooks are shell commands the CLI runs on events without the model
      choosing them; since 1.5.21 a `PostToolUse` hook can replace the tool output the model sees;
@@ -2357,11 +2371,12 @@ Four ways to decide a turn's end were weighed again after E15.
      change; a workspace that does carry its own agents or hooks still gets no `agy` terminal
      until a person trusts it; and the check looks at the launch directory only, so whether the
      CLI also reads an `.agents/` of a repository root above it is one more thing not known.
-   - *Recommended: (b′).* It serves the referee panel, whose directories are new and empty of
-     both, and it leaves the question with the owner wherever trust would load something.
-   - *Where a later switch goes:* one pair of words in the `agy` row and the value
-     `interactive_turns._invocation` gives it (AG1), with (b′)'s check beside the reader's other
-     reasons to run headless.
+   - *Recommended then: (b′).* It serves the referee panel, whose directories are new and empty of
+     both, and it leaves the question with the owner wherever trust would load something. The owner
+     chose (b); what it makes harder is (b)'s line above, and the spec states it
+     ([security](../../specs/security.md)).
+   - *Where it went:* the reader's `tui_command` adds the pair before `-i` (AG1); the row itself is
+     unchanged, since a row word cannot name the launch directory.
 2. **Built as recommended, unless the owner says otherwise:** the shape check with the version
    recorded, not a refusal by version (AG4); and no row for `agy_metered` (AG1).
 3. **If a later release stops reporting its status:** stop, or check the `Stop` hook, by the
@@ -2701,11 +2716,11 @@ terminal answer.
   - a usage limit reached inside a TUI turn: no local rollout records one (*Store*);
   - a task of one word reaching a command, which is read from the help and must not be tried
     with `logout`.
-- **Open: the start grace and an attached person.** The grace ends a client that has not taken
-  the task even while a read-write client is attached (N5, *Start grace*; seen live in stage 2
-  on a sign-in screen), for both CLIs, so a person who attaches to answer a dialog has 60
-  seconds from the start. Whether an attached person should hold the grace as they hold the end
-  of a turn is an open design question for the coordinator.
+- **Decided: the start grace and an attached person.** The grace ended a client that had not
+  taken the task even while a read-write client was attached (seen live in stage 2 on a sign-in
+  screen). The coordinator decided on 2026-12-03 that a read-write client holds the start grace as
+  it holds the end of a turn, for all three CLIs (N5, *Start grace*, with what it makes harder);
+  built, and covered by stand-ins only so far.
 - **Background work that never ends in a headless call.** The recorded headless run shows only
   work that ended. The interactive call holds such a turn until its timeout. No check is planned.
 - **`agy`,** after L3's hand stages and stage C. Their answers are in

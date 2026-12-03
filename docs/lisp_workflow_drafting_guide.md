@@ -1785,9 +1785,11 @@ as a two-turn call in a parallel map (the
   relative path is not stable (the source's workspace and the directory the call
   ran from have both been seen), declared output slots included; the runtime
   already gives the result file's path absolute.
-- Run the call from a directory the `agy` TUI already trusts, for example the
-  source's workspace. Elsewhere the step refuses `trust_dialog`: open `agy` once
-  in that directory, answer the dialog, and `resume`.
+- The step trusts its launch directory for the TUI's session only, as an
+  interactive `agy` turn does, so it shows no trust dialog in any directory;
+  that directory's `.agents/` hooks and agents are loaded. A dialog shown all
+  the same is refused (`trust_dialog`): open `agy` once in that directory,
+  answer it, and `resume`.
 - The step needs `tmux` and runs outside `:timeout-sec` (up to about four
   minutes). A `result`'s `duration_seconds` on a fork counts from the source
   conversation's start, not the launch's.
@@ -2477,18 +2479,21 @@ such a call a `:timeout-sec`: a person attached to type, background work a Claud
 started, or a Codex sub-agent, holds the turn open, and the timeout is what ends it. An `agy` call
 without one runs its task launch (`interactive_no_timeout`). A call started in a git
 repository Claude has never opened shows a folder-trust question (Codex may show a trust or sign-in
-screen) and falls back to its task launch unless someone answers it within 60 seconds. A task of one
+screen) and falls back to its task launch unless it is answered within 60 seconds; a person attached
+read-write holds those 60 seconds, which start again when they detach. A task of one
 word runs its task launch too, since a CLI could read the word as one of its commands. A Codex call
 does not wait for a shell command the agent left running in the background, and in the live check
 such a command appeared to end with the tool call that started it (seen once; inferred). Do not rely
 on one outliving its tool call: a task that needs a command's result should tell the agent to wait
 for it.
 
-An `agy` call also needs a directory `agy` already trusts. The runtime never answers `agy`'s trust
-question: in a directory the CLI does not trust, the call runs its task launch at once, and the console
-line names the directory. Trust is not inherited by a subdirectory, so a workflow that makes a new
-directory for each run or item gets its `agy` calls on their task launch; for a fixed directory, open
-`agy` there once by hand and answer the question. The call waits for background commands, subagents
+An `agy` call runs in its terminal in any directory: the runtime trusts the call's launch directory
+(its `:workspace`, or the workspace root) for that `agy` session only, and writes nothing to `agy`'s
+settings. Trust makes `agy` load that directory's `.agents/hooks.json`, shell commands it runs on events
+without the model choosing them, and its project agents, so point an `agy` call only at a directory
+whose `.agents/` you accept ([security](../specs/security.md)). A trust question shown all the same is
+never answered: the call runs its task launch at once and the console line names the directory. The
+call waits for background commands, subagents
 and timers the agent set, so a long or recurring timer holds it to its timeout: a task should not ask
 the agent to schedule work for later. It does not wait for a daemon (a command that never ends, such as
 a development server), so a task must not rely on one being alive for the contract turn. A foreground

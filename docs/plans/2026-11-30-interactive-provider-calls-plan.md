@@ -6,8 +6,10 @@ in two stages and one further call (2026-12-03: items 5 and 10 answered, item 4 
 sub-agent call left to stand-ins; T5 (the `agy` client)
 built, on `main` (T5.1 to T5.3, T5.5 to T5.7; T5.8 not needed), its live check L3 run
 by hand and then through the built turn (stage C) with no terminal answer, what it did not show
-live left to stand-ins; the owner's answers of 2026-12-03 select two changes (`agy`'s
-session-only trust passed always; a hold of the start grace), not on `main`; T4 not started; of
+live left to stand-ins; the two changes the owner's answers of 2026-12-03 selected are built
+(`agy`'s launch directory trusted for the TUI's session, in the turn and the fork step; a
+read-write client holding the start grace, for all three CLIs), covered by stand-ins until a live
+call runs them; T4 not started; of
 T6, `--chat` added to the paper repository's launch scripts (2026-12-03, outside this
 repository), the workflows' edits not recorded.**
 T1 (the Claude client) is built and merged, and its live check L1-Claude passed
@@ -38,8 +40,8 @@ its `gpt55` twin), and to `agy`.
 | **T2** browser link (owner decision 6) | Under `dashboard --terminal`, the Chat tab's live row links to the TUI in a browser tab, to type in; the call waits while that tab is open and goes on once it is closed | Unchanged | Unchanged |
 | **T3** Codex client | Unchanged, but a task of one word now runs headless | **The same as T1, for Codex,** with these differences. The call waits for sub-agents and for a goal's turns, but not for a shell command the agent left running in the background. A dialog at start makes the call fall back to its headless task launch, since Codex has no open input. `/new`, a resumed or a forked session inside the terminal fails the attempt. No other session can message the agent through a registry | Unchanged |
 | **T4** the rest | `activity.txt` shows each line typed in the terminal; if L2 requires it, usage includes the task turn | The same | Unchanged |
-| **T5** `agy` (owner decision 3, decided 2026-12-02) | Unchanged | Unchanged | Its TUI, as in T1, for a call that has a `:timeout-sec`, in a directory `agy` trusts. The call waits for background commands, subagents and timers the agent set, and not for a daemon. Elsewhere, without a timeout, and for a call that forks a session: headless with a reason |
-| **T6** migration | The three workflows run their calls this way when launched with `--chat` | The same | `agy` calls run this way where they have a `:timeout-sec` and a directory `agy` trusts (T5) |
+| **T5** `agy` (owner decision 3, decided 2026-12-02) | Unchanged | Unchanged | Its TUI, as in T1, for a call that has a `:timeout-sec`, in any directory: the launch directory is trusted for the TUI's session (owner, 2026-12-03). The call waits for background commands, subagents and timers the agent set, and not for a daemon. Elsewhere, without a timeout, and for a call that forks a session: headless with a reason |
+| **T6** migration | The three workflows run their calls this way when launched with `--chat` | The same | `agy` calls run this way where they have a `:timeout-sec` (T5; their launch directory is trusted for the session) |
 
 Not delivered by any tranche:
 
@@ -485,7 +487,7 @@ runs its task turn in the `agy` TUI, in the attempt's private tmux server. Then:
 - Two-turn's launches 2 and 3 resume the conversation headless.
 
 A person can attach, and processes, resume, the cap and the environment behave as N11 and N12
-state. A call in a directory that `agy` does not trust, a call with no `:timeout-sec`, a call
+state. A call whose `agy` shows a trust dialog despite the session setting, a call with no `:timeout-sec`, a call
 that forks a session and a CLI whose index has another shape run headless, each with its reason.
 
 **Prerequisites, as they stand.**
@@ -498,7 +500,7 @@ that forks a session and a CLI whose index has another shape run headless, each 
 | L3 stages A and B, with no terminal answer | Run on 2026-12-02 ([ledger](#ledger)) | Done |
 | T3.2: an interactive row is selected by `task_turn=True`, and an id is passed only into a row with `${SESSION_ID}` | On `main` (`48877a380`) | T5.2, T5.5 |
 | T3.4 on `main`: Codex's reader beside Claude's, and `interactive.json` with a `session_id` only where one is pinned | On `main` (`f507cb304`, revised) | T5.2, T5.5: they change the same module |
-| The owner's choice on trust (design, open decision 1) | Open; T5 is built with the refusal | Nothing: a later switch |
+| The owner's choice on trust (design, open decision 1) | Decided (b) on 2026-12-03 and built: the session-only trust passed always; T5 had been built with the refusal | Nothing: a later switch |
 | The coordinator's ledger row for stage C, naming its commit | Written ([ledger](#ledger)); stage C run | Stage C |
 | Linux `/proc` and tmux | On this machine | T5.1, T5.3, T5.5 |
 
@@ -563,8 +565,9 @@ none reads or writes the owner's store.
 - The status says done when the last state that is not `idle` is `done`. If stage C contradicts
   that (design E23), the rule falls back to `done` alone, by a ruling. Stage C did not: the rule
   stands.
-- The trust dialog is refused and nothing passes trust, until the owner chooses (design, open
-  decision 1).
+- The trust dialog is never answered; since the owner's choice of 2026-12-03 the launch directory
+  is trusted for the TUI's session (design, open decision 1, decided (b)), and a dialog shown all
+  the same is refused.
 - The client is ended by `hang_up` alone, and the runtime types nothing into it.
 - The call waits for a timer the agent set and not for a daemon, and no witness is added for
   either.
@@ -578,7 +581,7 @@ none reads or writes the owner's store.
 | --- | --- | --- |
 | `/home/ollie/Documents/PtychoPINN` | Yes | No dialog |
 | `/home/ollie/Documents/ptycho-2026` | Yes | No dialog |
-| A new directory under `/home/ollie/Documents/ptycho-referee` | No; a parent of it is listed | The dialog, in every run: trust is not inherited (L3, E11). The call runs headless with its reason, until the owner chooses a session-only trust (design, open decision 1) |
+| A new directory under `/home/ollie/Documents/ptycho-referee` | No; a parent of it is listed | Trust is not inherited (L3, E11), but the turn passes the session-only trust for it (design, open decision 1, decided (b)): no dialog expected; covered by stand-ins until a live call |
 
 **What T5 makes harder.**
 
@@ -620,11 +623,11 @@ their word. This plan makes none.
 
 | File | Change |
 | --- | --- |
-| `discuss/main.orc` | None: every call already has `:delivery :two-turn` and `:timeout-sec 2400`. The two `gemini-4-carbon` calls (draft and revise) run interactive with T5 when their launch directory is one `agy` trusts (the trust table under T5); elsewhere they keep their open-input task launch. The one-item maps that give the reviewers their working directory stay; each item gets its own terminal |
+| `discuss/main.orc` | None: every call already has `:delivery :two-turn` and `:timeout-sec 2400`. The two `gemini-4-carbon` calls (draft and revise) run interactive with T5 in their launch directory, which the turn trusts for the session (the trust table under T5). The one-item maps that give the reviewers their working directory stay; each item gets its own terminal |
 | `discuss/run.sh` | `run` gains `--chat`: `… python -B -m orchestrator run --chat "$kit/main.orc" --input "out=$out"` |
-| `referee/panel.orc` | Its four `provider-result` calls in source (three referee branches and the synthesis; five calls at run time) gain `:delivery :two-turn` and a `:timeout-sec`, for example 2400 as in `discuss` (recommended, design N5). The prompts already say what the result means ("your result is the path …"), which two-turn's task turn needs. In the parallel map each referee gets its own terminal; the two `agy` referees keep their task launch with T5 as built: each works in a directory made for the run, which `agy` does not trust, until the owner chooses a session-only trust (design, `agy` open decision 1) |
+| `referee/panel.orc` | Its four `provider-result` calls in source (three referee branches and the synthesis; five calls at run time) gain `:delivery :two-turn` and a `:timeout-sec`, for example 2400 as in `discuss` (recommended, design N5). The prompts already say what the result means ("your result is the path …"), which two-turn's task turn needs. In the parallel map each referee gets its own terminal, the two `agy` referees included: each works in a directory made for the run, which the turn trusts for its session (design, `agy` open decision 1, decided (b)) |
 | `referee/run.sh` | `run` gains `--chat`. The script runs `main.orc` by default; `ORC=panel.orc` selects this file |
-| `converge/main.orc` | The three calls (`fable`, `carbon`, `mediator`) gain `:delivery :two-turn`; they already have `:timeout-sec 2400`. Two-turn admits the prompt externs with `:inputs` and `:returns`. `carbon` (`agy`) runs interactive with T5, in `/home/ollie/Documents/PtychoPINN`, which `agy` trusts |
+| `converge/main.orc` | The three calls (`fable`, `carbon`, `mediator`) gain `:delivery :two-turn`; they already have `:timeout-sec 2400`. Two-turn admits the prompt externs with `:inputs` and `:returns`. `carbon` (`agy`) runs interactive with T5, in `/home/ollie/Documents/PtychoPINN` (trusted by the owner, and for the session) |
 | `converge/run.sh` | `run` gains `--chat` |
 
 **Trust before a run**, read on this machine as booleans (design *Store*) and observed by L0
