@@ -1861,5 +1861,7 @@ its input closed).
   a prompt) failing `interactive_session_switched` with no contract launch; a client that took nothing falling back
   headless (`interactive_task_not_taken`) after the start grace; and the record files. Covered by stand-in tests
   only: a line typed during or after a turn in a held call, and the record's typed count; a command left running
-  while a person holds the call; sub-agent threads; whether the agent's own commands carry the result locator; a
-  goal's turns; `codex queue`; and a store home taken from `CODEX_HOME` (the live check used `HOME`'s `.codex`).
+  while a person holds the call; sub-agent threads; a
+  goal's turns; `codex queue`; and a store home taken from `CODEX_HOME` (the live check used `HOME`'s `.codex`). Not
+  established by either: whether a command the agent starts carries the result locator in its environment (in the
+  live check no such command lived long enough to sample).
