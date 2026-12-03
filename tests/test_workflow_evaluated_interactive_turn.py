@@ -1245,8 +1245,9 @@ def _plant_rollout(codex: Path, cwd: Path, later: float = 0.0) -> tuple[str, Pat
     session = str(uuid.uuid4())
     path = codex / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T00-00-00-{session}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": (datetime.now(timezone.utc) + timedelta(seconds=later)).isoformat(),
-            "source": "cli", "originator": "codex-tui"}
+    stamp = (datetime.now(timezone.utc) + timedelta(seconds=later)).isoformat()
+    meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": stamp, "source": "cli",
+            "originator": "codex-tui"}
     path.write_text(json.dumps({"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta}) + "\n")
     return session, path
 
@@ -1875,7 +1876,8 @@ def test_codex_kill_then_the_printed_kill_server_lets_resume_rerun_the_call_and_
     code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
 
     assert code == 0, stderr
-    assert (kit.attempt_dir("item0").name, _committed(kit)) == ("attempt-2", ['"reviews/item0.md"', '"reviews/serial.md"'])
+    assert (kit.attempt_dir("item0").name, _committed(kit)) == (
+        "attempt-2", ['"reviews/item0.md"', '"reviews/serial.md"'])
 
 
 @pytest.mark.parametrize("mode, timeout, ended", [("ok", None, "idle"), ("block", 3, "timeout"),
@@ -1999,6 +2001,7 @@ def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn
 
     assert (code, _failed(kit)) == (1, ["interactive_store_unreadable"]), stderr
     assert copy.read_bytes() == store.read_bytes()
-    assert sorted(record) == sorted(["schema_version", "ended", "session_id", *(["registry"] if cli == "claude" else [])])
+    claude_only = ["registry"] if cli == "claude" else []
+    assert sorted(record) == sorted(["schema_version", "ended", "session_id", *claude_only])
     assert record["ended"] == "interactive_store_unreadable"
     assert (report_code, "typed in the terminal" in report) == (0, False)
