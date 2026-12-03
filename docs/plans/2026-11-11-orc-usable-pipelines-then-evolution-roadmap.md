@@ -284,7 +284,9 @@ full designs.
   the drafting guide.
 - **Effort:** 3–5 weeks if all items are pulled.
 
-#### Extension of Phase 4 (tranches A and B selected, C to E proposed)
+<a id="extension-of-phase-4"></a>
+
+#### Extension of Phase 4 (tranches A and B built, C selected, D and E proposed)
 
 **Status: drafted on 2026-12-02 at the owner's request ("draft an
 overhaul / update design / roadmap extension for the python api"). Tranches A
@@ -292,11 +294,16 @@ and B were selected on 2026-12-02 by the coordinator under the owner's
 instruction ("once the designs are complete kick off planning and
 execution"); they are built (2026-12-02) under the
 [provider options plan](2026-12-02-python-frontend-provider-options-plan.md).
-Tranches C, D and E, the replacement rule and the replacement exit test stay
-proposed and are not selected:** they wait for the owner's answer to the first
-decision in the table at the end of this subsection. The subsection authorizes
-no spend and changes no other phase; apart from tranches A and B, the bullets
-above are the selected Phase 4. The design behind it is the
+Tranche C was selected by the owner on 2026-12-02: asked the status of the
+Python parallel map and offered "If you want it built, say so and I'll select
+tranche C and plan it", the owner answered "build it". It is planned in the
+[parallel map plan](2026-12-02-python-frontend-parallel-map-plan.md) and not
+built. Tranches D and E, the replacement rule and the replacement exit test
+stay proposed and are not selected:** they wait for the owner's answer to the
+first decision in the table at the end of this subsection, which the selection
+of tranche C does not answer. The subsection authorizes no spend and changes
+no other phase; apart from tranches A, B and C, the bullets above are the
+selected Phase 4. The design behind it is the
 [proposed update](../design/python_workflow_frontend.md#proposed-update-provider-options-parallel-map-and-staying-current)
 of the Python frontend design. Tranche B's exit test is read as that plan
 states it: the call that is both forked and delivered in two turns is built and
@@ -332,7 +339,7 @@ because a Claude or Codex fork with two-turn delivery is refused before launch
 | --- | --- | --- | --- | --- | --- |
 | A. Coverage test (selected 2026-12-02) | One test module with two tables: every public form of the language, and every keyword of a form Python covers, is either written by a named Python construct or listed with the reason it is not. The `provider-result` keyword set becomes a module constant that the test and the hover-text test read. The stale sentence on the default target in `specs/versioning.md` is corrected | The test passes on `main`, and fails when a keyword is added to the `provider-result` parser without a line in the table (shown once with a temporary edit) | Every new form or keyword in the language needs a line in a Python test in the same change | 0.5 to 1 day | None |
 | B. Provider options and the one-file gaps (selected 2026-12-02) | `delivery`, `fork_session`, `continue_session` and `materialization_attempts` on `Provider` and on its call; a list or computed fill value is bound before the call; `build`, `check` and `run` find the manifests beside the source as the commands do; explicit keyword parameters on `build` and `check` | A Python source with a two-turn call forked from a session, a list fill and no manifest keyword builds; its program digest equals that of a hand-written mirror with the generator's names; run through `py run` against a stand-in, the two launches of the call name one session | A second list of provider options to keep in step, held by tranche A. An API caller with a manifest beside the source gets a different build key (a versioning change-list entry) | 2 days | None |
-| C. Parallel map (proposed) | `parallel_map(items, body, max=, parallel=, workspace=)`; `first`, `rest` and `or_else` to read its result; `&`, `\|` and `~` on traced Booleans | A Python workflow with a parallel map of two commands in two directories runs through `py run`, is killed mid-map, is resumed with `orchestrator resume`, and dispatches no committed item again; each trace-time refusal has a test; an independent review of the emitter change | A body traced once cannot be specialised per item; a later serial map needs a second function | 3 to 4 days | None |
+| C. Parallel map (selected 2026-12-02; [plan](2026-12-02-python-frontend-parallel-map-plan.md), not built) | `parallel_map(items, body, max=, parallel=, workspace=)`; `first`, `rest` and `or_else` to read its result; `&`, `\|` and `~` on traced Booleans | A Python workflow with a parallel map of two commands in two directories runs through `py run`, is killed mid-map, is resumed with `orchestrator resume`, and dispatches no committed item again; each trace-time refusal has a test; an independent review of the emitter change | A body traced once cannot be specialised per item; a later serial map needs a second function | 3 to 4 days | None |
 | D. Reference pair and guide (proposed) | The referee panel and one revise-until-accepted loop with parallel reviewers, each tracked as `.orc` and Python under `workflows/examples/` with generic prompts and registry rows; one test parametrized over the two sources; the Python guide rewritten for one file; the capability matrix row, the CLI contract, the README lines and the versioning change list; `py check` from an installed wheel in the packaging test | For each pair, both sources run through the public commands against stand-ins and give the same result and the same provider launches in every scripted scenario; the guide's example runs from an installed wheel in an empty directory | Each reference workflow is a pair to keep in step; two guides and two example sets describe one runtime | 3 to 4 days | None |
 | E. Authoring check in Python (optional; proposed) | Phase 1's authoring-check protocol with the Python guide as the only document and a provider-free task that needs a parallel map; a kit variant with its own task and check | Sessions passed out of sessions run, time and failed invocations, as measure-free figures; no quality claim and no comparison of rates | A second kit to keep; with six sessions it shows only whether the guide is enough for a task near its example | 2 days to build | Proposed cap, not approved: six `claude-haiku-5-5` sessions, USD 2 a session and USD 12 in all, no retry and no judge, the terms of Phase 1's check; subscription login only, and its plan would state how it pauses at a usage limit and how a session cut off by one is counted |
 
@@ -369,8 +376,10 @@ because a Claude or Codex fork with two-turn delivery is refused before launch
   engineer-weeks, inside the 3 to 5 weeks this phase is sized at. The weight
   table is not changed.
 - **Open owner decisions for this proposal**, each with the drafter's
-  recommendation. One is answered, as its row states. Tranches C, D and E wait
-  for the owner's answer to the first; no other row is recorded as answered.
+  recommendation. One is answered, as its row states. Tranche C was selected by
+  the owner on 2026-12-02 with the first row still open, and its work includes
+  the operators of the "Control flow" row; tranches D and E wait for the
+  owner's answer to the first row. No other row is recorded as answered.
 
 | Decision | Recommendation |
 | --- | --- |
@@ -1002,10 +1011,12 @@ After them come the [parked work](#parked-work), the
   3a and 3b are feasible; 3a is implemented by its [plan](2026-11-11-roadmap-phase-3a-script-fix-retry-plan.md); 3b has its [design](../design/workflow_lisp_edit_and_continue.md) and its [plan](2026-11-12-roadmap-phase-3b-edited-program-resume-plan.md), accepted; tasks T1 to T8 are done (2026-11-13): `resume` under an edited program prints a read-only plan with a token, and `resume --accept-changes=plan-<token>` continues the run under the edit; the lane has stopped (decision 13), with the H-G3 measurement not done and two items parked.
   Both plans are unchanged since 2026-11-13.
 - Phase 4, not started: it takes only what the consumer's friction log names. An
-  [extension](#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed), drafted 2026-12-02,
+  [extension](#extension-of-phase-4), drafted 2026-12-02,
   offers five tranches and a replacement for that rule. Tranches A and B were selected on 2026-12-02 and
-  are built under their [plan](2026-12-02-python-frontend-provider-options-plan.md) (Tasks 1 to 6, on the
-  branch `python-api/design`); tranches C to E and the replacement rule are not selected.
+  are built under their [plan](2026-12-02-python-frontend-provider-options-plan.md) (Tasks 1 to 6, on
+  `main` since `440677f53`); tranche C was selected by the owner on 2026-12-02 and has its
+  [plan](2026-12-02-python-frontend-parallel-map-plan.md), not built; tranches D and E and the
+  replacement rule are not selected.
 - Consumer thread, not started: the consumer is named (decision 3, 2026-11-17), and its first instance
   is the next campaign the owner starts. No plan exists; it is written with the session that runs that work.
 - Phase 5, the first study stopped at its calibration's gates, before any quality comparison, and a second study is built and frozen at zero spend: [seed-set calibration plan](2026-11-11-seed-set-calibration-plan.md), kit [README](../../experiments/seed_set/README.md). The third smoke passed on 2026-11-23 (the first stopped on an isolation incident, the second failed its check on scanner false positives), and the ladder probe, the plan's one redraw, chose the 20 calibration tasks (9 of T0, 11 of T2). The calibration restarted on 2026-11-26 under a 2,400 s call limit (ruling R19; the 20 runs made under 1,200 s are superseded) and ran 100 candidate runs and 60 judge calls. The calibration checks the instruments (whether the task set separates a stronger from a weaker model and whether a blind judge qualifies), not the workflows. Its readout is a stop (ledger row of 2026-11-26, `2c6c2aa3`): no judge passed its gate (both fail V2 and V4, the Haiku judge V3 as well), and the stronger arm's advantage that the gates require was not observed (on hidden tests Sonnet leads Haiku by 9.7 points against the 10-point line; by the judges, +0.04 and −0.24 points against 0.5). So no quality comparison of workflows has been run, and no seed is chosen. Spend for the line: 206 calls, USD 14.31 priced. A stop is final for the kit's ledger, so no seed evaluation can start on it. The [proposal](2026-11-26-seed-set-calibration-v2-proposal.md) (`19cdc968`, zero spend) sets out four options (end with a report; re-judge the 100 patches; redesign the task family behind an arm-separation probe; hidden tests primary) and recommends the third. On 2026-11-30 the coordinating session, under the owner's delegation, chose Option 3 behind the probe with Option 1 as its exit (the proposal's section 6) and planned the [second study](2026-11-30-seed-set-study-2-plan.md): Tasks 1 to 8 and 12 of its zero-spend build are built and reviewed, and the kit now serves that study only (the first study is read from its frozen runtime); Tasks 9 and 10 are done (22 tasks kept, so Task 11 is not needed); of Task 13, the stand-in rehearsal, the real-CLI check and the freeze are done (ledger rows of 2026-12-01); its rule paragraph is in `AGENTS.md`. No spend is approved: among the conditions of the plan's section 3, the probe still needs its spend row with a meter reading, 50 GB free on `/home`, and the usage meters' reset on 2026-12-04. The [seed evaluation apparatus plan](2026-11-25-seed-evaluation-apparatus-plan.md) has A1 to A4 and B1 to B4 on `main` (2026-11-26, `32fce11b`); C1 to C3, D1 and D2 are not started, and by that plan's own table nothing more is built after a stop.

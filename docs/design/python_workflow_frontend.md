@@ -13,7 +13,9 @@
   [Proposed Update](#proposed-update-provider-options-parallel-map-and-staying-current),
   is a draft for the owner (2026-12-02). Two parts of it were selected and
   are built (the coverage test, and the provider options with the one-file
-  gaps 1 and 2); the rest is not accepted and not built. Every other
+  gaps 1 and 2); a third, the parallel map with its list readers and the
+  operators on Booleans, was selected on 2026-12-02 and is planned, not
+  built; the rest is not accepted and not built. Every other
   section states the implemented contract; a sentence there that begins
   "Proposed" points into the draft.
 
@@ -727,10 +729,10 @@ there is no migration or deletion of the Lisp frontend.
 
 ## Proposed Update: Provider Options, Parallel Map And Staying Current
 
-**Status: proposed, with two parts selected and built. Drafted for the owner
-on 2026-12-02.** It answers the owner's request for an
+**Status: proposed, with two parts built and a third selected and planned.
+Drafted for the owner on 2026-12-02.** It answers the owner's request for an
 update of the Python API. The tranches and the owner's open decisions are in
-[the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed).
+[the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4).
 
 Tranches A and B of that extension were selected on 2026-12-02 by the
 coordinator under the owner's instruction ("once the designs are complete kick
@@ -745,10 +747,20 @@ parameters on `build` and `check` named under
 [plan](../plans/2026-12-02-python-frontend-provider-options-plan.md) built
 them, and its section "Where this plan departs from the design" lists what in
 those subsections could not be built as written; the subsections above and
-those named here state what is built. Every other subsection (the parallel
-map, the operators on Booleans, the reference pair, the packaging case, the
-authoring check, gap 3 of One-File Style apart from the guide's sentence)
-stays proposed and is not selected.
+those named here state what is built.
+
+Tranche C was selected by the owner on 2026-12-02 ("build it") and is
+planned, not built, in the
+[parallel map plan](../plans/2026-12-02-python-frontend-parallel-map-plan.md).
+It covers [Parallel Map](#parallel-map), with the list readers of "Reading
+the result", and the operators on Booleans, item 1 of the recommendation in
+[Control Flow](#control-flow). That plan's section "Where the design and the
+code differ" lists where those two subsections do not match the code; until
+the coordinator rules and the tranche is built, they stay as drafted.
+
+Every other subsection (the reference pair, the packaging case, the authoring
+check, gap 3 of One-File Style apart from the guide's sentence) stays proposed
+and is not selected.
 
 For the parts not built, the sections above are the contract, and the guide,
 the CLI contract and the capability matrix describe what is built. The Python
