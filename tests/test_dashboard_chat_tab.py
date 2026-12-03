@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -339,7 +340,6 @@ def test_omp_or_unknown_template_of_a_live_call_has_no_open_input(live, template
 # A live call that never opens its input, even under `--chat`, shows `no_open_input`, not `run_without_chat`.
 
 CLAUDE_ITEM = "(provider-result providers.claude :prompt prompts.item :inputs (task r.dir)"
-CODEX_ITEM = "(provider-result providers.codex :prompt prompts.item :inputs (task r.dir)"
 AGY_ITEM = "(provider-result providers.agy :prompt prompts.item :inputs (task r.dir)"
 SERIAL = "(provider-result providers.claude :prompt prompts.serial :inputs (task reports)"
 SOURCE_ID = "11111111-1111-4111-8111-111111111111"
@@ -388,8 +388,11 @@ def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tm
                         task=task) == []
 
 
-def test_reason_of_a_two_turn_codex_call_is_no_open_input(tmp_path):
-    assert _live_reason(tmp_path, "item1", item=CODEX_ITEM, operand=":delivery :two-turn") == ["no_open_input"]
+def test_reason_of_a_two_turn_codex_call_under_chat_is_interactive(interactive_live_codex):
+    """Its task turn runs in the Codex client (interactive provider calls plan T3.4), so the live row's reason is
+    `interactive`, as a Claude call's is."""
+    kit, run_root, _record, _process = interactive_live_codex
+    assert chat(_tab(kit.ws, run_root, _names(run_root)["item0"]))["reasons"] == ["interactive"]
 
 
 def test_reason_of_a_live_agy_call_under_chat_is_none_and_it_shows_the_message_line(tmp_path):
@@ -584,21 +587,20 @@ def test_message_a_run_page_whose_messages_directory_is_unreadable_still_renders
 # --- interactive: the live row of a two-turn call whose task turn runs in its CLI's terminal (design N10) ---------
 
 
-@pytest.fixture
-def interactive_live(tmp_path, homes):
-    """A `--chat` run whose one map item, a two-turn Claude call, has its task turn blocked in the stand-in TUI."""
+def _interactive_live(tmp_path, cli: str, taken):
+    """A `--chat` run whose one map item, a two-turn call of `cli`, has its task turn blocked in the stand-in TUI,
+    once `taken(record)` holds; yields the kit, the run root, the interactive record and the run's process."""
     from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers, _interactive, _wait
     if shutil.which("tmux") is None:
         pytest.skip("tmux is unavailable")
-    kit = build_kit(tmp_path, ("claude",))
+    kit = build_kit(tmp_path, (cli,))
     source = (kit.ws / "main.orc").read_text()
-    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="claude"),
-                                                    CALL.format(cli="claude") + " :delivery :two-turn"))
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli=cli),
+                                                    CALL.format(cli=cli) + " :delivery :two-turn"))
     kit.plan({"item0": "block", "serial": "converse"})
     process = start_cli(kit, *RUN, "--chat")
     try:
-        _wait(lambda: _interactive(kit) is not None
-              and any(homes.glob(f"projects/*/{_interactive(kit)['session_id']}.jsonl")))
+        _wait(lambda: _interactive(kit) is not None and taken(_interactive(kit)))
         (run_root,) = kit.ws.glob(".orchestrate/runs/*")
         yield kit, run_root, _interactive(kit), process
     finally:
@@ -606,6 +608,20 @@ def interactive_live(tmp_path, homes):
         process.communicate(timeout=120)
         _end_servers(kit)
         kill_call_processes(kit)
+
+
+@pytest.fixture
+def interactive_live(tmp_path, homes):
+    """A `--chat` run whose one map item, a two-turn Claude call, has its task turn blocked in the stand-in TUI."""
+    yield from _interactive_live(tmp_path, "claude",
+                                 lambda record: any(homes.glob(f"projects/*/{record['session_id']}.jsonl")))
+
+
+@pytest.fixture
+def interactive_live_codex(tmp_path, homes):
+    """The same with a two-turn Codex call, once the Codex stand-in has a rollout in the scratch `CODEX_HOME`."""
+    codex = homes.parent / ".codex"
+    yield from _interactive_live(tmp_path, "codex", lambda _record: any(codex.glob("sessions/**/rollout-*.jsonl")))
 
 
 def _state(page: str) -> list[str]:
@@ -723,3 +739,82 @@ def test_interactive_row_with_an_untrusted_record_says_so_without_promising_a_co
     page = _tab(kit.ws, run_root, identity)
 
     assert (chat(page)["reasons"], _state(page), _state_text(page) != running) == (["interactive"], [], True)
+
+
+# --- interactive, Codex: the rows of a Codex call (plan T3.5; design N9, N10) ---------------------------------------
+
+
+def test_interactive_codex_row_whose_client_did_not_take_the_task_shows_its_template_reason(tmp_path, homes,
+                                                                                            monkeypatch):
+    """A Codex client that did not take the task leaves `interactive.json` and a turn record that reads
+    `not_taken`, and no `messages/` (its template opens no input): its row is not an interactive one, so it shows
+    the template's reason, as the call's headless task launch runs."""
+    from orchestrator.cli.main import main
+    from orchestrator.workflow.evaluated import interactive_turns
+    from tests.agent_session_shims import closed_path
+    from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is unavailable")
+    kit = build_kit(tmp_path, ("codex",))
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="codex"),
+                                                    CALL.format(cli="codex") + " :delivery :two-turn"))
+    kit.plan({"item0": "dialog", "serial": "converse"})
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    monkeypatch.setattr(interactive_turns, "TRANSPORT_ROOT", Path(tempfile.mkdtemp(prefix="ir-")))
+    monkeypatch.chdir(kit.ws)
+    monkeypatch.setenv("PATH", closed_path(kit.bin))
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    try:
+        assert main([*RUN, "--chat", "--quiet"]) == 0
+    finally:
+        _end_servers(kit)
+        kill_call_processes(kit)
+        shutil.rmtree(interactive_turns.TRANSPORT_ROOT, ignore_errors=True)
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    (run,) = RunScanner([kit.ws]).scan().runs
+    payload = run.state["steps"][_names(run_root)["item0"]]
+    (turn,) = run_root.glob("effects/**/interactive-turn.json")
+
+    assert json.loads(turn.read_text())["ended"] == "not_taken"
+    assert chat_state(kit.ws, run_root, payload, live=True)[0] == "no_open_input"
+
+
+def test_interactive_codex_live_row_has_its_reason_then_the_watch_and_type_lines(interactive_live_codex):
+    kit, run_root, record, _process = interactive_live_codex
+    socket, target = f"/tmp/{record['reservation']['namespace']}/tmux.sock", \
+        f"{record['reservation']['namespace']}:provider-interactive"
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert chat(page)["reasons"] == ["interactive"]
+    assert chat(page)["commands"][-2:] == [["tmux", "-S", socket, "attach", "-r", "-t", target],
+                                           ["tmux", "-S", socket, "attach", "-t", target]]
+    assert _state(page) == ["running"]
+
+
+def test_interactive_codex_ended_row_continues_with_codex_fork_of_the_session_launch_two_printed(tmp_path, homes):
+    from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is unavailable")
+    kit = build_kit(tmp_path, ("codex",))
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="codex"),
+                                                    CALL.format(cli="codex") + " :delivery :two-turn"))
+    kit.plan({"item0": "ok", "serial": "converse"})
+    try:
+        done = start_cli(kit, *RUN, "--chat")
+        _out, err = done.communicate(timeout=120)
+    finally:
+        _end_servers(kit)
+        kill_call_processes(kit)
+    assert done.returncode == 0, err
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    (run,) = RunScanner([kit.ws]).scan().runs
+    payload = run.state["steps"][_names(run_root)["item0"]]
+    attempt = run_root / Path(payload["result_path"]).parent
+    printed = json.loads((attempt / "stdout.txt").read_text().splitlines()[0])["thread_id"]
+    reason, (command,) = chat_state(kit.ws, run_root, payload, live=False)
+
+    assert (reason, command.argv, command.cwd) == ("call_ended", ["codex", "fork", printed],
+                                                   kit.ws / "reviews" / "item0")
+    assert printed == json.loads((attempt / "interactive-turn.json").read_text())["session_id"]

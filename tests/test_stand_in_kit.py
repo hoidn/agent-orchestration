@@ -1,6 +1,7 @@
 """The stand-in kit itself, through the public command line."""
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import queue
@@ -600,3 +601,589 @@ def test_interactive_claude_with_p_keeps_the_stream_stand_in_and_names_a_resumed
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout.splitlines()[0])["session_id"] == session
     assert json.loads((tmp_path / "result.json").read_text()) == "reviews/serial.md"
+
+
+# The Codex-shaped TUI (interactive provider calls plan T3.1), driven in a real private tmux server with no
+# orchestrator: `codex` whose first argument is not `exec` runs `tests/fixtures/providers/fake_interactive_codex.py`.
+
+# The design's table "Codex Rollout Lines" (docs/design/provider_interactive_calls.md): for each kind, where its name
+# sits, whether it has `turn_id`, and the other payload keys the table names. Every line the stand-in writes has its
+# kind's envelope and no key the table does not name.
+CODEX_LINE_KEYS = {"timestamp", "ordinal", "type", "payload", "metadata"}
+CODEX_TABLE = {
+    "session_meta": ("type", False, {"id", "session_id", "cwd", "timestamp", "source", "originator", "thread_source",
+                                     "cli_version", "history_mode", "parent_thread_id"}),
+    "turn_context": ("type", True, {"model", "effort", "cwd", "approval_policy", "sandbox_policy"}),
+    "response_item": ("type", False, {"type", "role", "phase"}),
+    "token_usage_record": ("type", True, {"thread_id", "session_id", "usage", "turn_token_usage",
+                                          "thread_token_usage"}),
+    "inter_agent_communication_metadata": ("type", False, {"trigger_turn"}),
+    "world_state": ("type", False, {"full", "state"}),
+    "task_started": ("payload.type", True, {"turn_attribution", "root_turn_id", "started_at"}),
+    "task_complete": ("payload.type", True, {"root_turn_id", "completed_at", "last_agent_message"}),
+    "turn_aborted": ("payload.type", True, {"reason", "root_turn_id", "completed_at"}),
+    "item_completed": ("payload.type", True, {"thread_id", "item"}),
+    "token_count": ("payload.type", False, {"info", "rate_limits"}),
+    "thread_settings_applied": ("payload.type", False, {"thread_id", "thread_settings"}),
+    "thread_goal_updated": ("payload.type", False, {"threadId", "goal"}),
+}
+# The keys the table names inside a payload value ("`item` (with `id` and `type`)", the item kinds' own keys, ...),
+# and the usage figures the design's *Store* paragraph names for `total_token_usage` and `last_token_usage`.
+CODEX_NESTED = {"item": {"id", "type", "phase", "agent_thread_id", "kind"}, "turn_attribution": {"turn_trigger"},
+                "info": {"total_token_usage", "last_token_usage"}}
+CODEX_USAGE_KEYS = {"input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
+                    "reasoning_output_tokens", "total_tokens"}
+CODEX_ARGV = ["codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--model", "stand-in-model",
+              "--config", "model_reasoning_effort=low", "--config", "check_for_update_on_startup=false", "the task"]
+FIRST_TURN = ["task_started", "response_item/message/user", "world_state", "turn_context", "thread_settings_applied",
+              "response_item/message/user", "UserMessage", "response_item/reasoning", "token_count", "AgentMessage",
+              "task_complete"]
+ENDS = {"task_complete", "turn_aborted"}
+
+
+def _codex_kind(row) -> str:
+    """The kind's name where the table puts it; an item by its `item.type`, a `response_item` with its type and
+    role; `garbled` for a line that is not JSON."""
+    if not isinstance(row, dict):
+        return "garbled"
+    payload = row["payload"]
+    if row["type"] == "event_msg":
+        return payload["item"]["type"] if payload["type"] == "item_completed" else payload["type"]
+    if row["type"] == "response_item":
+        return "/".join(filter(None, ("response_item", payload["type"], payload.get("role"))))
+    return row["type"]
+
+
+def _codex_line_is_tabled(row: dict, thread_id: str) -> None:
+    assert {"timestamp", "ordinal", "type", "payload"} <= set(row) <= CODEX_LINE_KEYS, row
+    payload = row["payload"]
+    named = payload["type"] if row["type"] == "event_msg" else row["type"]
+    place, has_turn, keys = CODEX_TABLE[named]
+    assert place == ("payload.type" if row["type"] == "event_msg" else "type"), row
+    own = set(payload) - ({"type"} if place == "payload.type" else set())
+    assert ("turn_id" in own) == has_turn and own - {"turn_id"} <= keys, row
+    for key, allowed in CODEX_NESTED.items():
+        assert key not in payload or set(payload[key]) <= allowed, row
+    for usage in (payload.get("info") or {}).values():
+        assert set(usage) <= CODEX_USAGE_KEYS, row
+    if named == "item_completed":
+        assert payload["thread_id"] == thread_id, row
+    if isinstance(payload.get("source"), dict):
+        assert payload["source"] == {"subagent": {"thread_spawn": {"parent_thread_id": payload["parent_thread_id"]}}}
+
+
+def _codex_stat(pid: int) -> list[str]:
+    """`/proc/<pid>/stat` after the command: state, ppid, pgrp, session, tty_nr, ..."""
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+
+
+def _pids() -> list[int]:
+    return [int(entry.name) for entry in Path("/proc").iterdir() if entry.name.isdigit()]
+
+
+def _holders(path: Path) -> dict[int, list[str]]:
+    """The live processes that have `path` open, each with its stat fields."""
+    found = {}
+    for pid in _pids():
+        try:
+            if any(os.path.realpath(link) == str(path.resolve()) for link in
+                   (os.readlink(fd) for fd in Path(f"/proc/{pid}/fd").iterdir())):
+                found[pid] = _codex_stat(pid)
+        except OSError:
+            continue
+    return found
+
+
+class _CodexTui:
+    """The kit's `codex` stand-in as a TUI in a private tmux server, with `HOME` and `CODEX_HOME` scratch
+    directories and a `sh -c` wrapper that writes the client's exit status to `exit`."""
+
+    def __init__(self, kit, short: Path, home: Path, mode: str) -> None:
+        kit.plan({"serial": mode})
+        self.kit, self.home, self.samples = kit, home, []
+        short.mkdir(mode=0o700)
+        self.socket, self.exit = short / "s", short / "exit"
+        self.env = {"PATH": closed_path(kit.bin), "HOME": str(home.parent), "CODEX_HOME": str(home),
+                    "STAND_IN_KIT": str(kit.control), "LANG": "C.UTF-8"}
+        self.tmux("new-session", "-d", "-s", "t", "-x", "120", "-y", "30", "-c", str(kit.ws),
+                  "sh", "-c", '"$@"; echo $? > "$0"', str(self.exit), *CODEX_ARGV)
+        self.session = int(self.tmux("display-message", "-p", "-t", "t", "#{pane_pid}"))
+
+    def tmux(self, *args: str) -> str:
+        return subprocess.run(["tmux", "-S", str(self.socket), "-f", "/dev/null", *args], env=self.env, check=True,
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+
+    def type(self, line: str) -> None:
+        self.tmux("send-keys", "-t", "t", "-l", line)
+        self.tmux("send-keys", "-t", "t", "Enter")
+
+    @property
+    def pid(self) -> int:
+        """The TUI's pid, which the kit records before it runs the TUI in its own process."""
+        marker = self.kit.control / "tui-serial"
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            assert time.monotonic() < deadline, "the TUI did not start"
+            time.sleep(0.02)
+        return int(marker.read_text())
+
+    def rollouts(self) -> dict[Path, list]:
+        """Each rollout under `sessions/` and its complete lines (a line that is not JSON as its text)."""
+        found = {}
+        for path in sorted((self.home / "sessions").rglob("rollout-*.jsonl")):
+            rows = []
+            for raw in path.read_bytes().split(b"\n")[:-1]:
+                try:
+                    rows.append(json.loads(raw))
+                except ValueError:
+                    rows.append(raw.decode())
+            found[path] = rows
+        return found
+
+    def thread(self, rows: list) -> str:
+        return rows[0]["payload"]["id"]
+
+    def root(self) -> tuple[Path, list]:
+        """The one root rollout this TUI holds."""
+        held = [(path, rows) for path, rows in self.rollouts().items() if rows and _holders(path)
+                and rows[0]["payload"]["id"] == rows[0]["payload"]["session_id"]]
+        assert len(held) == 1, held
+        return held[0]
+
+    def watch(self, until, timeout: float = 20) -> dict:
+        """Sample the rollouts every 20 ms until `until(sample)`; returns the last sample."""
+        deadline = time.monotonic() + timeout
+        while True:
+            sample = {"at": time.time(), "files": self.rollouts()}
+            self.samples.append(sample)
+            if until(sample):
+                return sample
+            assert time.monotonic() < deadline, f"condition not reached; last sample {sample}"
+            time.sleep(0.02)
+
+    def exit_status(self, timeout: float = 10) -> str:
+        deadline = time.monotonic() + timeout
+        while not self.exit.exists() or not self.exit.read_text().strip():
+            assert time.monotonic() < deadline, "the client did not exit"
+            time.sleep(0.05)
+        return self.exit.read_text().strip()
+
+    def processes(self) -> list[int]:
+        """Every live process the kit started here: their environment names this kit."""
+        needle = f"STAND_IN_KIT={self.kit.control}".encode()
+        found = []
+        for pid in _pids():
+            try:
+                if needle in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                    found.append(pid)
+            except OSError:
+                continue
+        return found
+
+    def close(self) -> None:
+        for pid in self.processes():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        subprocess.run(["tmux", "-S", str(self.socket), "kill-server"], env=self.env, capture_output=True, timeout=10)
+
+
+@pytest.fixture
+def codex_tui(tmp_path):
+    started: list[_CodexTui] = []
+    short = Path(tempfile.mkdtemp(prefix="ctui-"))
+
+    def start(mode: str) -> _CodexTui:
+        root = tmp_path / f"{mode}{len(started)}"
+        started.append(_CodexTui(build_kit(root), short / str(len(started)), root / "home" / ".codex", mode))
+        return started[-1]
+
+    yield start
+    for each in started:
+        each.close()
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def _codex_rows(sample: dict) -> list:
+    """The lines of the sample's first root rollout (by file name), else none."""
+    return next((rows for rows in sample["files"].values() if rows and isinstance(rows[0], dict)
+                 and rows[0]["payload"]["id"] == rows[0]["payload"]["session_id"]), [])
+
+
+def _codex_ended(count: int = 1, kinds=ENDS):
+    return lambda sample: sum(_codex_kind(row) in kinds for row in _codex_rows(sample)) >= count
+
+
+def _codex_tabled(files: dict) -> None:
+    for rows in files.values():
+        for row in rows:
+            _codex_line_is_tabled(row, rows[0]["payload"]["id"])
+
+
+def _utc(text: str) -> float:
+    assert text.endswith("Z"), text
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def _at(row: dict) -> float:
+    return _utc(row["timestamp"])
+
+
+def _wait_quiet(client: _CodexTui, seconds: float) -> dict:
+    """The rollouts after `seconds` more."""
+    time.sleep(seconds)
+    return client.rollouts()
+
+
+@needs_tmux
+def test_codex_ok_writes_its_first_turn_in_the_order_and_envelopes_of_the_design(codex_tui):
+    client = codex_tui("ok")
+    rows = _codex_rows(client.watch(_codex_ended()))
+    meta = rows[0]["payload"]
+    path, _rows = client.root()
+    started, ended = rows[1]["payload"], rows[-1]["payload"]
+
+    assert [_codex_kind(row) for row in rows] == ["session_meta", *FIRST_TURN]
+    assert (meta["session_id"], meta["cwd"], meta["source"], meta["originator"], meta["history_mode"]) == (
+        meta["id"], str(client.kit.ws), "cli", "codex-tui", "paginated")
+    created = time.localtime(_utc(meta["timestamp"]))
+    assert path.relative_to(client.home / "sessions") == Path(
+        time.strftime("%Y/%m/%d", created), f"rollout-{time.strftime('%Y-%m-%dT%H-%M-%S', created)}-{meta['id']}.jsonl")
+    assert str(uuid.UUID(meta["id"])) == meta["id"]
+    assert (started["turn_attribution"], ended["turn_id"]) == ({"turn_trigger": "user"}, started["turn_id"])
+    context = next(row["payload"] for row in rows if row["type"] == "turn_context")
+    assert (context["turn_id"], context["model"], context["effort"], context["cwd"]) == (
+        started["turn_id"], "stand-in-model", "low", str(client.kit.ws))
+    usage = next(row["payload"]["info"] for row in rows if _codex_kind(row) == "token_count")
+    assert usage["total_token_usage"]["total_tokens"] > 0
+    _codex_tabled(client.rollouts())
+    assert json.loads((client.kit.control / "argv-serial.json").read_text()) == CODEX_ARGV[1:]
+
+
+@needs_tmux
+def test_codex_a_line_typed_at_rest_starts_a_turn_and_model_names_the_next_turns_model(codex_tui):
+    client = codex_tui("ok")
+    client.watch(_codex_ended())
+    client.type("/model other-model")
+    client.type("a typed line")
+    rows = _codex_rows(client.watch(_codex_ended(2)))
+    first_end = [_codex_kind(row) for row in rows].index("task_complete")
+    later = [_codex_kind(row) for row in rows[first_end + 1:]]
+
+    assert later[:3] == ["thread_settings_applied", "thread_settings_applied", "task_started"]
+    assert [row["payload"]["model"] for row in rows if row["type"] == "turn_context"] == ["stand-in-model",
+                                                                                         "other-model"]
+    totals = [row["payload"]["info"]["total_token_usage"]["total_tokens"] for row in rows
+              if _codex_kind(row) == "token_count"]
+    assert totals[1] > totals[0], "total_token_usage is cumulative"
+    _codex_tabled(client.rollouts())
+
+
+@needs_tmux
+def test_codex_creates_no_rollout_before_half_a_second_after_its_start(codex_tui):
+    client = codex_tui("ok")
+    client.watch(lambda sample: sample["files"])
+    start = (client.kit.control / "argv-serial.json").stat().st_mtime    # written as the stand-in starts
+    early = [sample for sample in client.samples if sample["at"] < start + 0.5]
+
+    assert early and not any(sample["files"] for sample in early)
+    assert _at(_codex_rows(client.samples[-1])[0]) >= start + 0.5
+
+
+@needs_tmux
+def test_codex_the_tui_process_holds_its_rollout_open_and_exits_0_with_its_ends_on_a_hang_up(codex_tui):
+    client = codex_tui("ok")
+    sample = client.watch(_codex_ended())
+    (path,) = sample["files"]
+    time.sleep(0.5)
+
+    assert list(_holders(path)) == [client.pid]
+    pid = client.pid
+    client.tmux("kill-pane", "-t", "t")
+    _wait_gone(pid)
+    exit_record = json.loads((client.kit.control / "tui-exit-serial.json").read_text())
+    assert exit_record["ends"] == 1 and exit_record["at"] > _at(_codex_rows(sample)[-1])
+
+
+@needs_tmux
+def test_codex_block_takes_a_line_typed_during_its_turn_as_a_further_user_message(codex_tui):
+    client = codex_tui("block")
+    client.watch(lambda sample: "UserMessage" in map(_codex_kind, _codex_rows(sample)))
+    time.sleep(1)
+    client.type("joined")
+    client.watch(lambda sample: list(map(_codex_kind, _codex_rows(sample))).count("UserMessage") == 2)
+    assert not any(_codex_kind(row) in ENDS for row in _codex_rows(client.samples[-1]))
+
+    client.kit.release("serial")
+    rows = _codex_rows(client.watch(_codex_ended()))
+    assert [_codex_kind(row) for row in rows].count("task_started") == 1
+    _codex_tabled(client.rollouts())
+
+
+@needs_tmux
+def test_codex_dialog_writes_no_file_until_a_line_is_typed(codex_tui):
+    client = codex_tui("dialog")
+    time.sleep(1.5)
+    assert not (client.home / "sessions").exists()
+
+    client.type("1")
+    client.watch(_codex_ended())
+
+
+@needs_tmux
+def test_codex_exit_unstarted_exits_1_before_any_file(codex_tui):
+    client = codex_tui("exit_unstarted")
+
+    assert client.exit_status() == "1"
+    assert not client.home.exists()
+
+
+@needs_tmux
+def test_codex_exit_early_exits_3_after_its_user_message_before_any_end(codex_tui):
+    client = codex_tui("exit_early")
+
+    assert client.exit_status() == "3"
+    kinds = [_codex_kind(row) for row in _codex_rows({"files": client.rollouts()})]
+    assert "UserMessage" in kinds and not ENDS & set(kinds)
+
+
+@needs_tmux
+def test_codex_abort_ends_its_turn_with_turn_aborted_and_no_task_complete(codex_tui):
+    client = codex_tui("abort")
+    client.watch(_codex_ended())
+    rows = _codex_rows({"files": _wait_quiet(client, 0.5)})
+
+    assert [_codex_kind(row) for row in rows if _codex_kind(row) in ENDS] == ["turn_aborted"]
+    assert rows[-1]["payload"]["turn_id"] == rows[1]["payload"]["turn_id"]
+    _codex_tabled(client.rollouts())
+
+
+@needs_tmux
+def test_codex_self_start_starts_a_goal_turn_a_second_after_its_end_and_ends_it_2_s_later(codex_tui):
+    client = codex_tui("self_start")
+    rows = _codex_rows(client.watch(_codex_ended(2), timeout=30))
+    ends = [row for row in rows if _codex_kind(row) in ENDS]
+    second = [row for row in rows if _codex_kind(row) == "task_started"][1]
+    between = rows[rows.index(ends[0]) + 1:rows.index(ends[1])]
+
+    assert second["payload"]["turn_attribution"] == {"turn_trigger": "goal"}
+    assert "UserMessage" not in map(_codex_kind, between) and _codex_kind(between[0]) == "task_started"
+    assert 0.9 <= _at(second) - _at(ends[0]) <= 1.6 and 1.9 <= _at(ends[1]) - _at(second) <= 2.6
+    assert ends[1]["payload"]["turn_id"] == second["payload"]["turn_id"]
+    _codex_tabled(client.rollouts())
+
+
+@needs_tmux
+@pytest.mark.parametrize(("mode", "after"), [("late_item", "CommandExecution"),
+                                             ("settings_only", "thread_settings_applied"),
+                                             ("unknown_after_end", "stand_in_unknown"),
+                                             ("work_after_end", "response_item/reasoning")])
+def test_codex_a_line_a_second_after_its_end_and_then_nothing(codex_tui, mode, after):
+    client = codex_tui(mode)
+    rows = _codex_rows(client.watch(_codex_ended()))
+    end = rows[-1]
+    rows = _codex_rows({"files": _wait_quiet(client, 3)})
+    tail = rows[rows.index(end) + 1:]
+
+    expected = {"work_after_end": ["response_item/reasoning", "token_count"]}.get(mode, [after])
+    assert [_codex_kind(row) for row in tail] == expected
+    assert 0.9 <= _at(tail[0]) - _at(end) <= 1.6
+    if mode == "late_item":
+        assert tail[0]["payload"]["turn_id"] == end["payload"]["turn_id"]
+    _codex_tabled({path: [row for row in lines if _codex_kind(row) != "stand_in_unknown"]
+                   for path, lines in client.rollouts().items()})
+
+
+def _subagent(client: _CodexTui) -> tuple[str, list, list | None]:
+    """The root's id, its rows, and the rows of the sub-agent thread its `SubAgentActivity` item names."""
+    path, rows = client.root()
+    (item,) = [row["payload"]["item"] for row in rows if _codex_kind(row) == "SubAgentActivity"]
+    threads = [lines for lines in client.rollouts().values() if lines[0]["payload"]["id"] == item["agent_thread_id"]]
+    return client.thread(rows), rows, (threads or [None])[0]
+
+
+@needs_tmux
+def test_codex_subagent_holds_a_thread_rollout_from_its_turn_and_ends_the_thread_4_s_after_the_root(codex_tui):
+    client = codex_tui("subagent")
+    client.watch(_codex_ended())
+    root, rows, thread = _subagent(client)
+    (item,) = [row for row in rows if _codex_kind(row) == "SubAgentActivity"]
+    assert item["payload"]["item"]["kind"] == "started" and rows.index(item) < len(rows) - 1
+    meta = thread[0]["payload"]
+    assert (meta["session_id"], meta["parent_thread_id"]) == (root, root) and meta["id"] != root
+    assert list(_holders(next(path for path, lines in client.rollouts().items() if lines == thread))) == [client.pid]
+
+    done = client.watch(lambda sample: any(sum(_codex_kind(row) in ENDS for row in lines) and
+                                           lines[0]["payload"]["id"] == meta["id"]
+                                           for lines in sample["files"].values()), timeout=15)
+    thread = next(lines for lines in done["files"].values() if lines[0]["payload"]["id"] == meta["id"])
+    assert 3.9 <= _at(thread[-1]) - _at(rows[-1]) <= 4.8
+    _codex_tabled(done["files"])
+
+
+@needs_tmux
+def test_codex_subagent_late_creates_the_thread_rollout_5_s_after_the_root_end_and_ends_it_2_s_later(codex_tui):
+    client = codex_tui("subagent_late")
+    client.watch(_codex_ended())
+    root, rows, thread = _subagent(client)
+    assert thread is None
+    name = next(row for row in rows if _codex_kind(row) == "SubAgentActivity")["payload"]["item"]["agent_thread_id"]
+
+    def thread_ended(sample):
+        return any(lines[0]["payload"]["id"] == name and ENDS & set(map(_codex_kind, lines))
+                   for lines in sample["files"].values())
+    done = client.watch(thread_ended, timeout=15)
+    created = min(sample["at"] for sample in client.samples if len(sample["files"]) > 1)
+    thread = next(lines for lines in done["files"].values() if lines[0]["payload"]["id"] == name)
+    assert 4.9 <= created - _at(rows[-1]) <= 5.8 and 1.9 <= _at(thread[-1]) - _at(thread[0]) <= 2.6
+    assert thread[0]["payload"]["session_id"] == root
+
+
+@needs_tmux
+def test_codex_subagent_never_leaves_the_thread_turn_open(codex_tui):
+    client = codex_tui("subagent_never")
+    client.watch(_codex_ended())
+    time.sleep(6)
+    _root, _rows, thread = _subagent(client)
+
+    assert [_codex_kind(row) for row in thread] == ["session_meta", "task_started"]
+
+
+@needs_tmux
+def test_codex_foreign_thread_holds_a_rollout_of_no_thread_of_its_session(codex_tui):
+    client = codex_tui("foreign_thread")
+    client.watch(_codex_ended())
+    root = client.thread(client.root()[1])
+    (foreign,) = [path for path, lines in client.rollouts().items() if client.thread(lines) != root]
+    meta = client.rollouts()[foreign][0]["payload"]
+
+    assert len({meta["id"], meta["session_id"], meta["parent_thread_id"], root}) == 4
+    assert list(_holders(foreign)) == [client.pid]
+
+
+@needs_tmux
+def test_codex_switch_opens_a_second_root_rollout_on_new_and_a_line(codex_tui):
+    client = codex_tui("switch")
+    client.watch(_codex_ended())
+    first = client.root()[0]
+    client.type("/new")
+    time.sleep(1)
+    assert list(client.rollouts()) == [first]
+
+    client.type("the next task")
+    done = client.watch(lambda sample: len(sample["files"]) == 2 and all(
+        ENDS & set(map(_codex_kind, lines)) for lines in sample["files"].values()))
+    (second,) = [path for path in done["files"] if path != first]
+    rows = done["files"][second]
+    assert rows[0]["payload"]["id"] == rows[0]["payload"]["session_id"] != client.thread(done["files"][first])
+    assert [_codex_kind(row) for row in rows] == ["session_meta", *FIRST_TURN]
+    assert client.pid in _holders(second)
+    _codex_tabled(done["files"])
+
+
+@needs_tmux
+def test_codex_decoy_writes_and_closes_a_later_root_rollout_before_its_own(codex_tui):
+    client = codex_tui("decoy")
+    done = client.watch(lambda sample: len(sample["files"]) == 2 and all(
+        ENDS & set(map(_codex_kind, lines)) for lines in sample["files"].values()))
+    own, own_rows = client.root()
+    (decoy,) = [path for path in done["files"] if path != own]
+    decoy_rows = done["files"][decoy]
+
+    assert not _holders(decoy)
+    assert decoy_rows[0]["payload"]["cwd"] == own_rows[0]["payload"]["cwd"]
+    assert _utc(decoy_rows[0]["payload"]["timestamp"]) > _utc(own_rows[0]["payload"]["timestamp"])
+    assert all(ENDS & set(map(_codex_kind, sample["files"].get(decoy, []))) for sample in client.samples
+               if own in sample["files"]), "the decoy is complete before its own rollout exists"
+    user = [[row["payload"]["item"]["type"] for row in rows if _codex_kind(row) == "UserMessage"][:1]
+            for rows in (decoy_rows, own_rows)]
+    assert user[0] == user[1] == ["UserMessage"]
+    _codex_tabled(done["files"])
+
+
+@needs_tmux
+@pytest.mark.parametrize("mode", ["child_writer", "handed_off"])
+def test_codex_a_child_writes_and_holds_the_rollout_and_exits_with_the_tui(codex_tui, mode):
+    client = codex_tui(mode)
+    sample = client.watch(_codex_ended())
+    (path,) = sample["files"]
+    holders = _holders(path)
+    (writer,) = holders
+    _state, _ppid, group, session, tty = holders[writer][:5]
+
+    assert writer != client.pid and client.pid not in holders
+    if mode == "child_writer":
+        assert int(session) == client.session and int(group) == writer != client.session
+    else:
+        assert int(session) == writer and int(tty) == 0 and int(session) != client.session
+    client.type("a typed line")
+    client.watch(_codex_ended(2))
+    client.tmux("kill-pane", "-t", "t")
+    _wait_gone(writer)
+    _wait_gone(client.pid)
+
+
+@needs_tmux
+def test_codex_ignore_hup_outlives_a_hang_up(codex_tui):
+    client = codex_tui("ignore_hup")
+    client.watch(_codex_ended())
+    pid = client.pid
+    client.tmux("kill-pane", "-t", "t")
+    time.sleep(2)
+
+    os.kill(pid, 0)     # still alive: ProcessLookupError otherwise
+    assert not client.exit.exists()
+
+
+@needs_tmux
+def test_codex_torn_writes_its_task_complete_in_two_parts(codex_tui):
+    client = codex_tui("torn")
+    path = next(iter(client.watch(lambda sample: sample["files"])["files"]))
+    client.watch(lambda sample: path.read_bytes() and not path.read_bytes().endswith(b"\n"))
+    rows = _codex_rows(client.watch(_codex_ended()))
+
+    assert _codex_kind(rows[-1]) == "task_complete" and path.read_bytes().endswith(b"\n")
+
+
+@needs_tmux
+def test_codex_garbled_writes_a_line_that_is_not_json(codex_tui):
+    client = codex_tui("garbled")
+    rows = _codex_rows(client.watch(_codex_ended()))
+
+    assert "garbled" in map(_codex_kind, rows) and _codex_kind(rows[0]) == "session_meta"
+
+
+# The kit's `codex exec --json`: a Codex-shaped stream (the two-turn tests' stand-in, tests/test_provider_two_turn.py)
+
+def _codex_exec(kit, *arguments: str) -> list[dict]:
+    env = {"PATH": closed_path(kit.bin), "STAND_IN_KIT": str(kit.control),
+           "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.root / "result.json")}
+    done = subprocess.run([str(kit.bin / "codex"), "exec", *arguments], cwd=kit.ws, env=env, input="the contract",
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return [json.loads(line) for line in done.stdout.splitlines()]
+
+
+def test_codex_exec_streams_a_new_thread_or_the_resumed_one_with_usage_cumulative_over_its_launches(tmp_path):
+    kit = build_kit(tmp_path)
+    fresh = _codex_exec(kit, "--json", "--model", "m")
+    thread = fresh[0]["thread_id"]
+    resumed = _codex_exec(kit, "resume", thread, "-", "--json", "--model", "m")
+
+    assert [event["type"] for event in fresh] == ["thread.started", "turn.started", "item.completed",
+                                                  "turn.completed"]
+    assert fresh[2]["item"]["type"] == "agent_message" and str(uuid.UUID(thread)) == thread
+    assert resumed[0] == {"type": "thread.started", "thread_id": thread}
+    assert {key: 2 * value for key, value in fresh[-1]["usage"].items()} == resumed[-1]["usage"]
+    assert json.loads((tmp_path / "result.json").read_text()) == "reviews/serial.md"
+    assert _codex_exec(kit, "--json")[0]["thread_id"] != thread
+
+
+def test_codex_exec_after_the_calls_tui_streams_in_a_tui_mode(tmp_path):
+    kit = build_kit(tmp_path)
+    kit.plan({"serial": "block"})
+    (kit.control / "tui-serial").write_text("1")
+    thread = str(uuid.uuid4())
+
+    assert _codex_exec(kit, "resume", thread, "-", "--json")[0]["thread_id"] == thread

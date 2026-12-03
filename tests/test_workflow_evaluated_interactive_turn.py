@@ -1,9 +1,10 @@
-"""The interactive task turn of a two-turn call under `run --chat` (interactive provider calls plan T1.5).
+"""The interactive task turn of a two-turn call under `run --chat` (interactive provider calls plan T1.5, T3.4).
 
 Runs go through `python -m orchestrator` (in-process `main` where a test shortens a duration of the module) with the
-stand-in kit on a closed `PATH`: `claude` without `-p` is the Claude-shaped TUI, run by the real tmux in a private
-server per attempt. Claude's homes are scratch directories (`HOME`, `CLAUDE_CONFIG_DIR`), so no test reads or writes
-a real home. Assertions read reason codes, argv, records and files, never wording.
+stand-in kit on a closed `PATH`: `claude` without `-p` is the Claude-shaped TUI and `codex` without `exec` the
+Codex-shaped one, run by the real tmux in a private server per attempt. The CLIs' homes are scratch directories
+(`HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`), so no test reads or writes a real home. Assertions read reason codes,
+argv, records and files, never wording.
 """
 from __future__ import annotations
 
@@ -14,8 +15,10 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,12 +38,21 @@ LINE = re.compile(r"two-turn task turn: (interactive|open input|headless) \[(\w+
 
 @pytest.fixture
 def homes(tmp_path, monkeypatch):
-    """Scratch homes for every process the test starts; the Claude config home the stand-in TUI writes."""
+    """Scratch homes for every process the test starts (`HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`); the Claude
+    config home the stand-in TUI writes."""
     home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
+    for name in (".claude", ".codex"):
+        (home / name).mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
     return home / ".claude"
+
+
+@pytest.fixture
+def codex(homes) -> Path:
+    """The scratch `CODEX_HOME` the Codex stand-in TUI writes its rollouts into."""
+    return homes.parent / ".codex"
 
 
 @pytest.fixture
@@ -72,8 +84,8 @@ def kits(tmp_path, homes):
         if task is not None:
             inputs = json.loads((kit.ws / "inputs.json").read_text())
             (kit.ws / "inputs.json").write_text(json.dumps({**inputs, "task": task}))
-        kit.plan({f"item{index}": mode if cli == "claude" else "converse" for index, cli in enumerate(clis)}
-                 | {"serial": serial})
+        kit.plan({f"item{index}": mode if cli in ("claude", "codex") else "converse"
+                  for index, cli in enumerate(clis)} | {"serial": serial})
         made.append(kit)
         return kit
 
@@ -1073,3 +1085,1054 @@ def test_launch_removes_the_reservation_directory_once_its_cleanup_is_proved(kit
     assert code == 0, stderr
     assert not (interactive_turns.TRANSPORT_ROOT / json.loads(path.read_text())["reservation"]["namespace"]).exists()
     assert interactive_turns.attempt_terminal(path.parent) is None
+
+
+# --- codex: the Codex client's task turn (plan T3.4; design N3 to N6 for Codex) ------------------------------------
+#
+# The kit's `codex` without `exec` is the Codex-shaped TUI (`tests/fixtures/providers/fake_interactive_codex.py`),
+# writing its rollouts under the scratch `CODEX_HOME` of `homes`. A Codex row pins no session id: the runtime claims
+# the rollout the client's session holds open, and the contract launch is `exec resume <id> - --json`.
+
+CODEX_ROW = ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--model", "stand-in", "--config",
+             "model_reasoning_effort=low", "--config", "check_for_update_on_startup=false"]
+
+
+def _rollouts(codex: Path) -> dict[Path, list[dict]]:
+    """Every rollout of the scratch store, by path, as its complete lines."""
+    return {path: [json.loads(line) for line in path.read_text().splitlines() if line.endswith("}")]
+            for path in sorted(codex.glob("sessions/**/rollout-*.jsonl"))}
+
+
+def _meta_of(rows: list[dict]) -> dict:
+    return rows[0]["payload"]
+
+
+def _roots(codex: Path) -> dict[str, list[dict]]:
+    """The root rollouts (`id` equals `session_id`), by id; one just created, with no complete line yet, is left
+    out."""
+    return {_meta_of(rows)["id"]: rows for rows in _rollouts(codex).values()
+            if rows and _meta_of(rows)["id"] == _meta_of(rows)["session_id"]}
+
+
+def _held_root(codex: Path) -> str:
+    """The id of the stand-in's own root rollout: the earliest `session_meta.timestamp` among the roots (a `decoy`
+    rollout, written and closed first, bears a timestamp 1 s later than the stand-in's own)."""
+    return min(_roots(codex).items(), key=lambda item: _meta_of(item[1])["timestamp"])[0]
+
+
+def _kinds(rows: list[dict]) -> list[str]:
+    return [row["payload"]["type"] if row["type"] == "event_msg" else row["type"] for row in rows]
+
+
+def _codex_items(rows: list[dict], item_type: str) -> int:
+    return sum(row["type"] == "event_msg" and row["payload"]["type"] == "item_completed"
+               and row["payload"]["item"]["type"] == item_type for row in rows)
+
+
+def _codex_done(kit, record: dict | None) -> bool:
+    """No process of the call and no tmux server of the attempt left."""
+    return call_processes(kit) == [] and (record is None or not _server_alive(record))
+
+
+def _codex_turn_running(kit, codex: Path, count: int = 1) -> dict:
+    """The latest interactive record, of `count`, once a root rollout exists in the store."""
+    _wait(lambda: _interactive(kit, count) is not None and len(_roots(codex)) >= count)
+    return _interactive(kit, count)
+
+
+def _contract_session(argv: list[str]) -> str:
+    """The session a Codex contract launch resumes: `exec resume <id> - ... --json`."""
+    assert (argv[:2], argv[3], "--json" in argv) == (["exec", "resume"], "-", True), argv
+    return argv[2]
+
+
+def test_codex_launch_commits_what_a_run_without_chat_commits(kits):
+    plain, chat = kits("ok", clis=("codex",)), kits("ok", clis=("codex",))
+    assert _run(plain, *RUN)[0] == 0
+    assert _run(chat, *RUN, "--chat")[0] == 0
+
+    def record(kit):
+        header = json.loads((_run_dir(kit) / "run.json").read_text())
+        prompt = (kit.attempt_dir("item0") / "prompt.txt").read_bytes().replace(_run_dir(kit).name.encode(), b"RUN")
+        return header["program_digest"], _committed(kit), prompt
+
+    assert record(plain) == record(chat)
+
+
+def test_codex_launch_prints_the_interactive_line_with_the_attach_command(kits):
+    kit = kits("ok", clis=("codex",))
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+    socket = _socket(_interactive(kit))
+    target = f"{_interactive(kit)['reservation']['namespace']}:{interactive_turns.WINDOW}"
+
+    assert code == 0, stderr
+    assert _codes(stdout + stderr) == [("interactive", "interactive")]
+    assert f"attach: tmux -S {socket} attach -t {target}" in stdout + stderr
+
+
+@pytest.mark.parametrize("mode", ["ok", "decoy", "child_writer"])
+def test_codex_launch_argv_is_the_row_and_the_contract_resumes_the_held_rollout(kits, codex, mode):
+    kit = kits(mode, clis=("codex",))
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    tui, contract = _argvs(kit, "item0")
+    prompt = (kit.attempt_dir("item0") / "prompt.txt").read_text()
+
+    assert code == 0, stderr
+    assert tui[:-1] == CODEX_ROW and prompt.startswith(tui[-1]) and len(tui[-1]) < len(prompt)
+    assert _contract_session(contract) == _held_root(codex)
+    assert _codex_done(kit, _interactive(kit))
+
+
+def test_codex_launch_records_no_pinned_id_in_interactive_json(kits):
+    kit = kits("ok", clis=("codex",))
+    assert _run(kit, *RUN, "--chat")[0] == 0
+
+    assert sorted(_interactive(kit)) == ["cli", "reservation", "schema_version"]
+
+
+def test_codex_launch_two_items_of_one_map_each_resume_their_own_claim(kits, codex):
+    kit = kits("ok", clis=("codex", "codex"))
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    resumed = [_contract_session(argvs[1]) for argvs in (_argvs(kit, "item0"), _argvs(kit, "item1"))]
+    records = [json.loads(path.read_text()) for path in kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")]
+
+    assert code == 0, stderr
+    assert len({json.dumps(record["reservation"], sort_keys=True) for record in records}) == 2
+    assert sorted(resumed) == sorted(_roots(codex)) and len(set(resumed)) == 2
+
+
+def test_codex_launch_two_calls_in_one_directory_with_one_prompt_each_resume_their_own_claim(kits, codex):
+    """A parallel map refuses two items in one directory (`parallel_workspace_shared`) and a workspace runs one run
+    at a time, so the two calls are the one item of two runs in two workspaces started together, the second
+    workspace's item directory a link to the first's: one launch directory, one prompt, two clients."""
+    first, second = kits("ok", clis=("codex",)), kits("ok", clis=("codex",))
+    (second.ws / "reviews" / "item0").rmdir()
+    (second.ws / "reviews" / "item0").symlink_to(first.ws / "reviews" / "item0")
+    processes = [start_cli(kit, *RUN, "--chat") for kit in (first, second)]
+    outcomes = [(process.communicate(timeout=180)[1], process.returncode) for process in processes]
+    resumed = [_contract_session(_argvs(kit, "item0")[1]) for kit in (first, second)]
+
+    assert [code for _stderr, code in outcomes] == [0, 0], outcomes
+    assert {Path(_meta_of(rows)["cwd"]) for rows in _roots(codex).values()} == {first.ws / "reviews" / "item0"}
+    assert sorted(resumed) == sorted(_roots(codex)) and len(set(resumed)) == 2
+
+
+def test_codex_launch_each_contract_resumes_the_rollout_of_its_own_directory(kits, codex):
+    kit = kits("ok", clis=("codex", "codex"))
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    directory = {Path(_meta_of(rows)["cwd"]).name: session for session, rows in _roots(codex).items()}
+
+    assert {name: _contract_session(_argvs(kit, name)[1]) for name in ("item0", "item1")} == directory
+
+
+@pytest.mark.parametrize("mode", ["dialog", "exit_unstarted"])
+def test_codex_headless_when_the_client_does_not_take_the_task(kits, codex, monkeypatch, capsys, transport_root, mode):
+    kit = kits(mode, clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+
+    assert _in_process(kit, monkeypatch, "--chat") == 0
+    out, err = capsys.readouterr()
+    task = _argvs(kit, "item0")[1]
+    assert _codes(out + err) == [("interactive", "interactive"), ("headless", "interactive_task_not_taken")]
+    assert task[:2] == ["exec", "--json"] or (task[0] == "exec" and "resume" not in task)
+    assert _committed(kit) == ['"reviews/item0.md"', '"reviews/serial.md"']
+    assert _codex_done(kit, _interactive(kit))
+
+
+def _plant_rollout(codex: Path, cwd: Path, later: float = 0.0) -> tuple[str, Path]:
+    """A root TUI rollout of `cwd`, timestamped now (or `later` seconds from now), held by nobody."""
+    from datetime import datetime, timedelta, timezone
+    session = str(uuid.uuid4())
+    path = codex / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T00-00-00-{session}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = (datetime.now(timezone.utc) + timedelta(seconds=later)).isoformat()
+    meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": stamp, "source": "cli",
+            "originator": "codex-tui"}
+    path.write_text(json.dumps({"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta}) + "\n")
+    return session, path
+
+
+@pytest.mark.parametrize("holder", ["nobody", "claimed", "pty"])
+def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_during_the_grace(
+        kits, codex, monkeypatch, capsys, transport_root, tmp_path, holder):
+    """The check before a headless run (N5): a root TUI rollout of the launch directory, created after the client's
+    start, may be the client's own; the attempt fails rather than run the task again. It is not when this run has
+    claimed it for another attempt, or when a process started under a pty holds it (another client's)."""
+    import threading
+    kit = kits("dialog", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
+    planted, pty_holder = {}, []
+
+    def plant():
+        _wait(lambda: (kit.control / "tui-item0").exists())
+        time.sleep(0.3)
+        planted["id"], path = _plant_rollout(codex, kit.ws / "reviews" / "item0")
+        if holder == "claimed":
+            interactive_turns._CLAIMED.add(planted["id"])
+        if holder == "pty":
+            master, slave = os.openpty()
+            pty_holder.append((subprocess.Popen(
+                [sys.executable, "-c", "import os, sys, time\nos.setsid()\nos.open(sys.argv[1], os.O_RDWR)\n"
+                 "held = open(sys.argv[2], 'a')\nprint('ready', flush=True)\ntime.sleep(120)",
+                 os.ttyname(slave), str(path)], stdout=subprocess.PIPE, text=True), master, slave))
+            assert pty_holder[0][0].stdout.readline().strip() == "ready"
+
+    thread = threading.Thread(target=plant)
+    thread.start()
+    try:
+        code = _in_process(kit, monkeypatch, "--chat")
+    finally:
+        thread.join(timeout=30)
+        interactive_turns._CLAIMED.discard(planted.get("id"))
+        for process, master, slave in pty_holder:
+            process.kill()
+            process.wait(timeout=10)
+            os.close(master)
+            os.close(slave)
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (
+        (1, ["interactive_client_exited"], 1) if holder == "nobody" else (0, [], 3))
+
+
+def _unrelated_rollouts(codex: Path, elsewhere: Path) -> None:
+    """Rollouts the check before a headless run must step over: one with no complete first line, a line that is not
+    JSON after the header of another directory's rollout, and a file gone since the listing (a dangling link)."""
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True, exist_ok=True)
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "session_meta", "payload"')
+    meta = {"id": ids[1], "session_id": ids[1], "cwd": str(elsewhere), "timestamp": "2026-12-02T00:00:00.000Z",
+            "originator": "codex-tui"}
+    (day / f"rollout-2026-12-02T00-00-00-{ids[1]}.jsonl").write_text(
+        json.dumps({"type": "session_meta", "payload": meta}) + "\nnot json\n")
+    (day / f"rollout-2026-12-02T00-00-00-{ids[2]}.jsonl").symlink_to(elsewhere / "gone.jsonl")
+
+
+@pytest.mark.parametrize("candidate", [False, True], ids=["unrelated_only", "with_a_candidate"])
+def test_codex_headless_check_steps_over_unrelated_rollouts(kits, codex, monkeypatch, capsys, transport_root, tmp_path,
+                                                            candidate):
+    """Unreadable rollouts of other sessions do not fail a `dialog` call that did not take its task: it runs
+    headless. A candidate beside them (this directory, since the start, the TUI's, a root) is still found."""
+    kit = kits("dialog", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    _unrelated_rollouts(codex, tmp_path)
+    if candidate:       # stamped a minute ahead, so it reads as created after the client's start
+        _plant_rollout(codex, kit.ws / "reviews" / "item0", later=60.0)
+
+    code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (
+        (1, ["interactive_client_exited"], 1) if candidate else (0, [], 3))
+
+
+def test_codex_headless_check_fails_closed_on_a_header_it_does_not_recognise(kits, codex, monkeypatch, capsys,
+                                                                            transport_root):
+    """A recent rollout whose first line is not a `session_meta` of its own id (a changed format) fails a `dialog`
+    call that did not take its task, rather than letting it run the task headless."""
+    kit = kits("dialog", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True)
+    (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+
+    code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["interactive_store_unreadable"], 1)
+
+
+def test_codex_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
+    made = interactive_turns._READERS["codex"]({}, None, tmp_path, 0.0)      # neither CODEX_HOME nor HOME
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        made.taken_after_end()
+    assert raised.value.code == "interactive_store_unreadable"
+
+
+def test_codex_handed_off_client_fails_client_exited_without_a_headless_launch(kits, codex, monkeypatch, capsys,
+                                                                              transport_root):
+    """`handed_off`: the rollout's writer is in a session of its own, which the claim does not reach, so the client
+    never takes the task in the runtime's sight; the check before a headless run finds its rollout."""
+    kit = kits("handed_off", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
+
+    assert _in_process(kit, monkeypatch, "--chat") == 1
+    capsys.readouterr()
+    assert (_failed(kit), len(_argvs(kit, "item0")), len(_roots(codex))) == (["interactive_client_exited"], 1, 1)
+
+
+# The end rule (N5), pinned by when the client is hung up: `tui-exit` counts the root turns the client ended.
+
+def test_codex_end_waits_for_a_turn_the_session_starts_by_itself(kits):
+    kit = kits("self_start", clis=("codex",), timeout=30)       # a rule that never ends fails, not hangs
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _tui_exit(kit)["ends"] == 2
+
+
+@pytest.mark.parametrize("mode", ["late_item", "settings_only", "abort"])
+def test_codex_end_after_one_turn_whose_later_lines_are_on_the_allowlist(kits, mode):
+    """`late_item` and `settings_only` write one allowlisted line after the end; `abort` ends with `turn_aborted`.
+    Each goes on to the contract launch (bounded, so a rule that waited fails here rather than hangs)."""
+    kit = kits(mode, clis=("codex",), timeout=30)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert (_tui_exit(kit)["ends"], len(_argvs(kit, "item0"))) == (1, 2)
+
+
+@pytest.mark.parametrize("mode", ["subagent", "subagent_late"])
+def test_codex_end_waits_for_the_sub_agent_thread(kits, codex, mode):
+    """`subagent`: the thread's rollout is held from the start and ends 4 s after the root; `subagent_late`: it
+    appears 5 s after the root's end. Either way the client is hung up only after the thread's end."""
+    kit = kits(mode, clis=("codex",))
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    (thread,) = [rows for rows in _rollouts(codex).values() if _meta_of(rows)["id"] != _meta_of(rows)["session_id"]]
+
+    assert code == 0, stderr
+    assert _kinds(thread)[-1] == "task_complete"
+
+
+@pytest.mark.parametrize("mode", ["unknown_after_end", "work_after_end", "subagent_never"])
+def test_codex_end_waits_until_the_timeout(kits, codex, mode):
+    kit = kits(mode, clis=("codex",), timeout=8)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    (root,) = _roots(codex).values()
+
+    assert code == 1, stderr
+    assert _failed(kit) == ["provider_timeout"]
+    assert "task_complete" in _kinds(root), "the task's turn had ended in the rollout"
+    assert _codex_done(kit, _interactive(kit))
+
+
+def test_codex_foreign_thread_commits_and_the_log_names_it_once(kits, codex):
+    kit = kits("foreign_thread", clis=("codex",))
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    (foreign,) = [_meta_of(rows)["id"] for rows in _rollouts(codex).values()
+                  if _meta_of(rows)["id"] != _meta_of(rows)["session_id"]]
+
+    assert code == 0, stderr
+    assert sum(foreign in line for line in stderr.splitlines()) == 1, stderr
+
+
+def test_codex_torn_end_is_read_once_whole(kits):
+    kit = kits("torn", clis=("codex",))
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert (_tui_exit(kit)["ends"], len(_argvs(kit, "item0"))) == (1, 2)
+
+
+@pytest.mark.parametrize("mode, timeout, failure", [("exit_early", None, "interactive_client_exited"),
+                                                     ("garbled", None, "interactive_store_unreadable"),
+                                                     ("block", 2, "provider_timeout")])
+def test_codex_failures_of_a_taken_turn_leave_no_process(kits, mode, timeout, failure):
+    kit = kits(mode, clis=("codex",), timeout=timeout)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, [failure], 1), stderr
+    assert _codex_done(kit, _interactive(kit))
+
+
+# Typing and the hold (N5, N6, N10): what a person does in the Codex client's terminal.
+
+@pytest.mark.parametrize("read_only", [False, True], ids=["read_write", "read_only"])
+def test_codex_hold_by_a_read_write_client_until_it_detaches(kits, codex, read_only):
+    kit = kits("ok", clis=("codex",))
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        _wait(lambda: _interactive(kit) is not None)
+        record = _interactive(kit)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == [str(int(read_only))])
+        _wait(lambda: any("task_complete" in _kinds(rows) for rows in _roots(codex).values()))
+        time.sleep(interactive_turns.QUIET_SEC + 3)
+        contracted = len(_argvs(kit, "item0")) > 1
+
+        assert contracted is read_only
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+        assert process.returncode == 0, stderr
+        assert len(_argvs(kit, "item0")) == 2
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+
+def test_codex_typed_line_during_the_turn_joins_it(kits, codex):
+    kit = kits("block", clis=("codex",))
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _codex_turn_running(kit, codex)
+        _send(record, "go on with the review", "Enter")
+        _wait(lambda: _codex_items(next(iter(_roots(codex).values())), "UserMessage") == 2)
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    (root,) = _roots(codex).values()
+
+    assert process.returncode == 0, stderr
+    assert (_kinds(root).count("task_started"), _tui_exit(kit)["ends"], len(_argvs(kit, "item0"))) == (1, 1, 2)
+
+
+def test_codex_typed_line_after_the_end_starts_a_further_turn_the_contract_waits_for(kits, codex, monkeypatch,
+                                                                                     transport_root):
+    """Sent once the first turn has ended, inside the quiet window (made 6 s here, so the line is sure to land in
+    it): the line starts a further turn, and the client is hung up only after that turn's end."""
+    import threading
+    kit = kits("ok", clis=("codex",), timeout=30)       # a rule that never ends fails, not hangs
+    monkeypatch.setattr(interactive_turns, "QUIET_SEC", 6.0)
+
+    def type_after_the_end():
+        _wait(lambda: any("task_complete" in _kinds(rows) for rows in _roots(codex).values()))
+        _send(_interactive(kit), "one more thing", "Enter")
+
+    thread = threading.Thread(target=type_after_the_end)
+    thread.start()
+    try:
+        assert _in_process(kit, monkeypatch, "--chat", "--quiet") == 0
+    finally:
+        thread.join(timeout=30)
+
+    assert (_tui_exit(kit)["ends"], len(_argvs(kit, "item0"))) == (2, 2)
+
+
+def test_codex_switch_by_new_fails_interactive_session_switched_once_the_terminal_detaches(kits, codex):
+    kit = kits("switch", clis=("codex",))
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        _wait(lambda: _interactive(kit) is not None)
+        record = _interactive(kit)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=False)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == ["0"])
+        _wait(lambda: any("task_complete" in _kinds(rows) for rows in _roots(codex).values()))
+        _send(record, "/new", "Enter")
+        _send(record, "a new thread", "Enter")
+        _wait(lambda: len(_roots(codex)) == 2)
+        time.sleep(interactive_turns.QUIET_SEC + 1)
+        assert process.poll() is None, "the run went on while a read-write terminal was attached"
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit)) == (1, ["interactive_session_switched"]), stderr
+    assert len(_argvs(kit, "item0")) == 1           # no contract launch resumes the old session
+    assert _codex_done(kit, record)
+    assert _turn_record(kit)["ended"] == "session_switched"
+
+
+# The one-word task, the cap and usage (N1, N4, N12).
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_one_word_task_runs_headless_with_interactive_task_one_word(kits, cli):
+    """The item prompt is one word, and the call takes no inputs and runs in the run's own workspace, in a serial
+    map, so no path block is appended: its task is one word. Its stand-in is then named `serial`, as the serial
+    call's is."""
+    kit = kits("ok", clis=(cli,), serial="ok")
+    source = (kit.ws / "main.orc").read_text().replace(" :parallel 4 :workspace r.dir", "")
+    without_inputs = f"(provider-result providers.{cli} :prompt prompts.item :inputs ()"
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli=cli), without_inputs))
+    (kit.ws / "item.md").write_text("Review")
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert [reason for _how, reason in _codes(stdout + stderr)] == ["interactive_task_one_word"]
+    assert _interactive(kit) is None
+
+
+def test_codex_headless_under_a_spend_cap_with_interactive_capped_run(kits):
+    kit = kits("ok", clis=("codex",), model="gpt-6-luna")
+    _code, stdout, stderr = _run(kit, *RUN, "--chat", "--max-cost-usd", "5")
+
+    assert ("headless", "interactive_capped_run") in _codes(stdout + stderr), stderr
+    assert _interactive(kit) is None
+
+
+def test_codex_usage_of_an_interactive_attempt_is_incomplete(kits):
+    kit = kits("ok", clis=("codex",))
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    usage = json.loads((kit.attempt_dir("item0") / "usage.json").read_text())
+
+    assert (usage["complete"], usage["reason"]) == (False, "interactive_task_turn")
+
+
+def test_codex_cap_resume_after_an_interactive_attempt_refuses_unmetered(kits):
+    kit = kits("ok", clis=("codex",), model="gpt-6-luna", serial="converse_exit_early")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    assert code == 1 and _interactive(kit) is not None, stderr
+    kit.plan({"item0": "ok", "serial": "converse"})
+
+    code, _stdout, refused = _run(kit, *resume_args(stderr), "--max-cost-usd", "5")
+
+    assert code != 0 and "spend_cap_unmetered" in refused and "attempt_unmetered" in refused
+
+
+def test_every_interactive_launch_row_has_a_reader():
+    from orchestrator.providers.registry import INTERACTIVE_LAUNCH
+    assert {row[0] for row in INTERACTIVE_LAUNCH.values()} == set(interactive_turns._READERS)
+
+
+# The Codex reader's rules (N5, N6), over synthesized rollouts held open by a helper process in a session of its
+# own: its pid is the session id the reader is given, as the pane leader's is.
+
+def _codex_row(kind, **payload):
+    return {"timestamp": "2026-12-02T15:12:52.000Z", "type": "event_msg", "payload": {"type": kind, **payload}}
+
+
+def _codex_rollout(home: Path, session: str | None = None, *, ended: bool = True, names: tuple[str, ...] = (),
+                   thread: str | None = None, user: bool = True) -> tuple[str, Path]:
+    """A rollout under `home`: a root (or, with `session`, a thread of that session) whose one turn holds its
+    `UserMessage` (unless not `user`), a `SubAgentActivity` naming each of `names`, and its end when `ended`."""
+    thread = thread or str(uuid.uuid4())
+    path = home / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T15-12-52-{thread}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = {"id": thread, "session_id": session or thread, "cwd": "/tmp/ws", "timestamp": "2026-12-02T15:12:52.000Z",
+            "source": "cli", "originator": "codex-tui"}
+    item = {"turn_id": "t1", "thread_id": thread}
+    rows = [{"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta},
+            _codex_row("task_started", turn_id="t1"),
+            *([_codex_row("item_completed", **item, item={"id": "u", "type": "UserMessage"})] if user else []),
+            *[_codex_row("item_completed", **item, item={"id": name, "type": "SubAgentActivity",
+                                                         "agent_thread_id": name, "kind": "started"})
+              for name in names],
+            *([_codex_row("task_complete", turn_id="t1")] if ended else [])]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return thread, path
+
+
+def _append(path: Path, row: dict) -> None:
+    with path.open("a") as rollout:
+        rollout.write(json.dumps(row) + "\n")
+
+
+HOLDER = """import subprocess, sys
+held = []
+for line in sys.stdin:
+    if line.startswith("child "):       # a child in this session that holds the path, as a tool the agent ran would
+        held.append(subprocess.Popen([sys.executable, "-c", "import sys, time\\nheld = open(sys.argv[1], 'a')\\n"
+                                      "print('ok', flush=True)\\ntime.sleep(120)", line[6:].strip()],
+                                     stdout=subprocess.PIPE, text=True))
+        held[-1].stdout.readline()
+    else:
+        held.append(open(line.strip(), "a"))
+    print("ok", flush=True)
+"""
+
+
+class _Holder:
+    """A helper process in a session of its own that opens, for appending, each path it is given (or has a child in
+    its session open it)."""
+
+    def __init__(self) -> None:
+        self.process = subprocess.Popen([sys.executable, "-c", HOLDER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        text=True, start_new_session=True)
+        self.pid = self.process.pid
+
+    def hold(self, *paths: Path, child: bool = False) -> None:
+        for path in paths:
+            self.process.stdin.write(f"{'child ' if child else ''}{path}\n")
+            self.process.stdin.flush()
+            assert self.process.stdout.readline().strip() == "ok"
+
+    def end(self) -> None:
+        """End it and any child it started (its process group); a second call finds nothing left."""
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.process.wait(timeout=10)
+
+
+@pytest.fixture
+def holder():
+    made = _Holder()
+    yield made
+    made.end()
+
+
+@pytest.fixture
+def reader(tmp_path):
+    home = tmp_path / "codex"
+    made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(home)}, None, tmp_path, 0.0)
+    yield home, made
+    interactive_turns._CLAIMED.discard(made.session_id)
+
+
+def _poll(made, group: int, now: float) -> bool:
+    """One poll of the loop's reads, as `_Watch.poll` makes them while the client lives; whether the turn is over."""
+    made.read(group)
+    made.read_live(group, now)
+    return made.quiet(now)
+
+
+def test_codex_reader_claims_the_one_root_rollout_its_session_holds(reader, holder):
+    home, made = reader
+    root, path = _codex_rollout(home)
+    holder.hold(path)
+    made.read(holder.pid)
+
+    assert (made.taken(), made.session_id, made.switched(), root in interactive_turns._CLAIMED) == (
+        True, root, False, True)
+
+
+def test_codex_reader_two_roots_held_before_a_claim_have_left_the_session(reader, holder):
+    home, made = reader
+    holder.hold(_codex_rollout(home)[1], _codex_rollout(home)[1])
+    made.read(holder.pid)
+
+    assert (made.switched(), made.session_id) == (True, None)
+
+
+def test_codex_reader_a_root_of_another_id_held_after_the_claim_has_left_the_session(reader, holder):
+    home, made = reader
+    holder.hold(_codex_rollout(home)[1])
+    made.read(holder.pid)
+    holder.hold(_codex_rollout(home)[1])
+    made.read(holder.pid)
+
+    assert made.switched() is True
+
+
+def test_codex_reader_reads_only_the_processes_that_held_the_claim(reader, holder):
+    """After the claim a later process of the session (a `codex` the agent ran as a tool, say) is not read, so the
+    root it holds is not a switch."""
+    home, made = reader
+    holder.hold(_codex_rollout(home)[1])
+    made.read(holder.pid)
+    holder.hold(_codex_rollout(home)[1], child=True)
+    made.read(holder.pid)
+
+    assert made.switched() is False
+
+
+def test_codex_reader_a_rollout_of_no_thread_of_the_session_is_logged_once_and_left_alone(reader, holder, caplog):
+    home, made = reader
+    _root, path = _codex_rollout(home)
+    _foreign, other = _codex_rollout(home, session=str(uuid.uuid4()), ended=False)
+    holder.hold(path, other)
+    with caplog.at_level("WARNING", logger=interactive_turns.__name__):
+        over = [_poll(made, holder.pid, now) for now in (0.0, 1.0, interactive_turns.QUIET_SEC)]
+
+    assert (over, made.switched()) == ([False, False, True], False)
+    assert sum(str(other.name) in record.getMessage() for record in caplog.records) == 1
+
+
+def test_codex_reader_waits_for_every_held_thread_of_the_session_to_be_at_rest(reader, holder):
+    home, made = reader
+    root, path = _codex_rollout(home)
+    _thread, child = _codex_rollout(home, session=root, ended=False)
+    holder.hold(path, child)
+    open_over = [_poll(made, holder.pid, now) for now in (0.0, 10.0)]
+    _append(child, _codex_row("task_complete", turn_id="t1"))
+
+    assert (open_over, _poll(made, holder.pid, 11.0), _poll(made, holder.pid, 11.0 + interactive_turns.QUIET_SEC)) \
+        == ([False, False], False, True)
+
+
+def test_codex_reader_waits_for_a_named_thread_to_be_held_and_at_rest(reader, holder):
+    home, made = reader
+    named = str(uuid.uuid4())
+    root, path = _codex_rollout(home, names=(named,))
+    holder.hold(path)
+    unheld = [_poll(made, holder.pid, now) for now in (0.0, 10.0)]
+    holder.hold(_codex_rollout(home, session=root, thread=named)[1])
+
+    assert (unheld, _poll(made, holder.pid, 11.0), _poll(made, holder.pid, 11.0 + interactive_turns.QUIET_SEC)) \
+        == ([False, False], False, True)
+
+
+def test_codex_reader_waits_while_the_claimed_rollout_is_no_longer_held(reader, holder):
+    home, made = reader
+    holder.hold(_codex_rollout(home)[1])
+    made.read(holder.pid)
+    holder.end()
+
+    assert [_poll(made, holder.pid, now) for now in (0.0, 10.0)] == [False, False]
+
+
+def test_codex_reader_a_new_line_of_the_session_restarts_the_quiet_clock(reader, holder):
+    home, made = reader
+    _root, path = _codex_rollout(home)
+    holder.hold(path)
+    _poll(made, holder.pid, 0.0)
+    _append(path, _codex_row("thread_settings_applied", thread_id=_root, thread_settings={}))   # allowlisted
+
+    assert (_poll(made, holder.pid, 2.0), made.quiet(2.0 + interactive_turns.QUIET_SEC - 0.1),
+            made.quiet(2.0 + interactive_turns.QUIET_SEC)) == (False, False, True)
+
+
+def test_codex_reader_a_released_hold_restarts_the_quiet_clock(reader, holder):
+    home, made = reader
+    holder.hold(_codex_rollout(home)[1])
+    _poll(made, holder.pid, 0.0)
+    made.restart_quiet()        # what the loop does in a poll that finds a read-write client attached
+
+    assert (_poll(made, holder.pid, 2.0), made.quiet(2.0 + interactive_turns.QUIET_SEC - 0.1),
+            made.quiet(2.0 + interactive_turns.QUIET_SEC)) == (False, False, True)
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_codex_reader_a_client_that_exited_had_ended_its_turn_by_its_rollouts(reader, holder, ended):
+    home, made = reader
+    holder.hold(_codex_rollout(home, ended=ended)[1])
+    made.read(holder.pid)
+    holder.end()
+    made.read(holder.pid)
+
+    assert made.ended_before_exit() is ended
+
+
+# --- codex: processes, the operator and the record of a Codex call (plan T3.5; design N9 to N11) -------------------
+
+CODEX_SERIAL = "(provider-result providers.codex :prompt prompts.serial :inputs (task reports)"
+
+
+def _codex_kit(kits, mode: str, *, serial: str | None = None, **options):
+    """The kit with one two-turn Codex map item in `mode`; with `serial`, the serial call is a two-turn Codex call
+    in that mode (its stand-in is named `serial`)."""
+    kit = kits(mode, clis=("codex",), serial=serial or "converse", **options)
+    if serial is not None:
+        source = (kit.ws / "main.orc").read_text()
+        (kit.ws / "main.orc").write_text(source.replace(SERIAL, CODEX_SERIAL + " :delivery :two-turn"))
+    return kit
+
+
+@pytest.mark.parametrize("serial", [False, True], ids=["map", "serial"])
+def test_codex_signal_ctrl_c_during_the_task_turn_exits_130_with_one_resume_line(kits, codex, serial):
+    kit = _codex_kit(kits, "ok" if serial else "block", serial="block" if serial else None)
+    process = start_cli(kit, *RUN, "--chat")
+    _codex_turn_running(kit, codex, 2 if serial else 1)
+    process.send_signal(signal.SIGINT)
+    _stdout, stderr = process.communicate(timeout=60)
+
+    assert process.returncode == 130, stderr
+    assert len(resume_lines(stderr)) == 1
+    assert (call_processes(kit), _no_server_left(kit)) == ([], True)
+
+
+def test_codex_signal_three_in_a_row_leave_no_server_and_no_process(kits, codex):
+    kit = _codex_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    _codex_turn_running(kit, codex)
+    for _ in range(3):
+        process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert process.returncode == 130
+    _wait(lambda: call_processes(kit) == [], timeout=10)
+    assert _no_server_left(kit)
+
+
+def _codex_killed(kits, codex, *, serial: bool = False):
+    """A `--chat` run SIGKILLed while its Codex call's turn is blocked: the client and its server live on."""
+    kit = _codex_kit(kits, "ok" if serial else "block", serial="block" if serial else None)
+    process = start_cli(kit, *RUN, "--chat")
+    record = _codex_turn_running(kit, codex, 2 if serial else 1)
+    process.send_signal(signal.SIGKILL)
+    process.communicate(timeout=30)
+    return kit, record
+
+
+def test_codex_kill_of_the_run_leaves_the_client_and_resume_refuses_with_its_lines(kits, codex):
+    kit, record = _codex_killed(kits, codex)
+    survivors = call_processes(kit)
+    socket = str(_socket(record))
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert _server_alive(record) and survivors
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    target = f"{record['reservation']['namespace']}:{interactive_turns.WINDOW}"
+    assert any(line.split()[-5:] == ["-S", socket, "attach", "-t", target] for line in stderr.splitlines()), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", socket, "kill-server"]]
+
+
+def test_codex_kill_then_invalidate_refuses_with_the_lines(kits, codex):
+    kit, record = _codex_killed(kits, codex, serial=True)
+    rows = [json.loads(line) for line in (_run_dir(kit) / "memo.jsonl").read_text().splitlines()]
+    first = next(row["identity"] for row in rows if row["record"] == "committed")
+
+    code, _stdout, stderr = _run(kit, "invalidate", _run_dir(kit).name, first)
+
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", str(_socket(record)), "kill-server"]]
+
+
+def test_codex_kill_then_the_printed_kill_server_lets_resume_rerun_the_call_and_commit(kits, codex):
+    kit, _record = _codex_killed(kits, codex)
+    _code, _stdout, refused = _run(kit, "resume", _run_dir(kit).name)
+    (command,) = _kill_server_line(refused)
+    subprocess.run(command, check=True, timeout=10)
+    _wait(lambda: call_processes(kit) == [], timeout=15)
+    kit.plan({"item0": "ok", "serial": "converse"})
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert code == 0, stderr
+    assert (kit.attempt_dir("item0").name, _committed(kit)) == (
+        "attempt-2", ['"reviews/item0.md"', '"reviews/serial.md"'])
+
+
+@pytest.mark.parametrize("mode, timeout, ended", [("ok", None, "idle"), ("block", 3, "timeout"),
+                                                  ("exit_early", None, "client_exited"),
+                                                  ("exit_unstarted", None, "not_taken")])
+def test_codex_record_names_how_the_turn_ended(kits, mode, timeout, ended):
+    """`session_switched` is read in the `/new` test above, `signal` below."""
+    kit = _codex_kit(kits, mode, timeout=timeout)
+    _run(kit, *RUN, "--chat")
+
+    assert _turn_record(kit)["ended"] == ended
+
+
+def test_codex_record_of_a_signal(kits, codex):
+    kit = _codex_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    _codex_turn_running(kit, codex)
+    process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert _turn_record(kit)["ended"] == "signal"
+
+
+def test_codex_record_copies_the_claimed_rollout_at_hang_up_with_mode_0600(kits, codex):
+    kit = _codex_kit(kits, "ok")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
+    (store,) = [path for path in _rollouts(codex) if _meta_of(_rollouts(codex)[path])["id"] == _held_root(codex)]
+
+    assert (copy.read_bytes(), oct(copy.stat().st_mode & 0o777)) == (store.read_bytes(), "0o600")
+
+
+def test_codex_record_holds_the_claimed_id_its_counts_and_models_and_no_registry(kits, codex, monkeypatch,
+                                                                                 transport_root):
+    """A `/model` typed during the turn names the model of the turn a line typed after its end starts (inside the
+    quiet window, made 6 s here so the line is sure to land in it)."""
+    import threading
+    kit = _codex_kit(kits, "block")
+    monkeypatch.setattr(interactive_turns, "QUIET_SEC", 6.0)
+
+    def type_in_the_terminal():
+        _codex_turn_running(kit, codex)
+        _send(_interactive(kit), "/model stand-in-other", "Enter")
+        _wait(lambda: _kinds(next(iter(_roots(codex).values()))).count("thread_settings_applied") == 2)
+        kit.release("item0")
+        _wait(lambda: "task_complete" in _kinds(next(iter(_roots(codex).values()))))
+        _send(_interactive(kit), "one more thing", "Enter")
+
+    thread = threading.Thread(target=type_in_the_terminal)
+    thread.start()
+    try:
+        assert _in_process(kit, monkeypatch, "--chat", "--quiet") == 0
+    finally:
+        thread.join(timeout=60)
+    record = _turn_record(kit)
+
+    assert sorted(record) == ["ended", "models", "peer", "schema_version", "session_id", "typed"]
+    assert (record["session_id"], record["typed"], record["peer"], record["models"]) == (
+        _contract_session(_argvs(kit, "item0")[1]), 1, 0, ["stand-in", "stand-in-other"])
+
+
+def test_codex_record_of_a_turn_not_taken_has_no_session_id_and_no_copy(kits):
+    kit = _codex_kit(kits, "exit_unstarted")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+
+    assert (_turn_record(kit)["session_id"], list(kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl"))) == (
+        None, [])
+
+
+def test_codex_reader_reads_a_named_thread_again_once_nobody_holds_it(reader, holder):
+    """An end a sub-agent thread wrote in the last poll interval, after the client's processes had gone, is read."""
+    home, made = reader
+    named = str(uuid.uuid4())
+    root, path = _codex_rollout(home, names=(named,))
+    _thread, child = _codex_rollout(home, session=root, thread=named, ended=False)
+    holder.hold(path, child)
+    made.read(holder.pid)
+    holder.end()
+    _append(child, _codex_row("task_complete", turn_id="t1"))
+    made.read(holder.pid)
+
+    assert made.ended_before_exit() is True
+
+
+def test_codex_reader_reads_the_claimed_rollout_again_once_nobody_holds_it(reader, holder):
+    """The claimed rollout's end written after the client's processes had gone is read (a rule older than the
+    session's other threads being read again)."""
+    home, made = reader
+    _root, path = _codex_rollout(home, ended=False)
+    holder.hold(path)
+    made.read(holder.pid)
+    holder.end()
+    _append(path, _codex_row("task_complete", turn_id="t1"))
+    made.read(holder.pid)
+
+    assert made.ended_before_exit() is True
+
+
+def test_codex_reader_does_not_read_again_a_rollout_of_no_thread_of_the_session(reader, holder):
+    """A rollout another process of the session held before the claim, and that is no thread of the claimed session,
+    is not read once it is no longer held: its truncation does not fail the turn."""
+    home, made = reader
+    _root, path = _codex_rollout(home)
+    _foreign, other = _codex_rollout(home, session=str(uuid.uuid4()), ended=False)
+    holder.hold(path)
+    holder.hold(other, child=True)          # a process of the session that does not hold the claimed rollout
+    made.read(holder.pid)
+    other.write_text("")
+
+    assert [_poll(made, holder.pid, now) for now in (0.0, interactive_turns.QUIET_SEC)] == [False, True]
+
+
+def test_codex_reader_a_rollout_held_before_a_claim_with_no_complete_line_counts_as_taken(reader, holder):
+    """The client's session held a rollout, which may be the task's, so the call does not run the task again
+    headless."""
+    home, made = reader
+    path = home / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T15-12-52-{uuid.uuid4()}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"type": "session_meta"')
+    holder.hold(path)
+    made.read(holder.pid)
+    holder.end()
+    made.read(holder.pid)
+
+    assert (made.taken(), made.taken_after_end()) == (False, True)
+
+
+def test_codex_reader_a_turn_ended_with_no_user_message_is_not_the_task_s(reader, holder):
+    home, made = reader
+    holder.hold(_codex_rollout(home, user=False)[1])
+
+    assert [_poll(made, holder.pid, now) for now in (0.0, interactive_turns.QUIET_SEC + 1)] == [False, False]
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_record_of_a_store_the_facts_cannot_read_keeps_the_copy_and_how_the_turn_ended(kits, homes, codex, cli):
+    """A line that is not JSON fails the attempt `interactive_store_unreadable` (unchanged) and still leaves the
+    copy, byte for byte, and a record with the ending and the session id, without the counts the facts would give;
+    `report` reads that record."""
+    kit = kits("garbled", clis=(cli,))
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    record = _turn_record(kit)
+    (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
+    (store,) = (homes.glob(f"projects/*/{record['session_id']}.jsonl") if cli == "claude"
+                else [path for path in _rollouts(codex) if record["session_id"] in path.name])
+    report_code, report, _err = _run(kit, "report", "--run-id", _run_dir(kit).name)
+
+    assert (code, _failed(kit)) == (1, ["interactive_store_unreadable"]), stderr
+    assert copy.read_bytes() == store.read_bytes()
+    claude_only = ["registry"] if cli == "claude" else []
+    assert sorted(record) == sorted(["schema_version", "ended", "session_id", *claude_only])
+    assert record["ended"] == "interactive_store_unreadable"
+    assert (report_code, "typed in the terminal" in report) == (0, False)
+
+
+# --- second review (S1 to S6) -----------------------------------------------------------------------------------
+
+def _claude_reader_of(tmp_path):
+    """A Claude reader whose pinned session has a transcript, and that transcript."""
+    session_id = str(uuid.uuid4())
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "-work" / f"{session_id}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(json.dumps({"type": "system", "subtype": "init"}) + "\n")
+    return interactive_turns._ClaudeReader({"CLAUDE_CONFIG_DIR": str(home)}, session_id), transcript
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+@pytest.mark.parametrize("change", ["removed", "unreadable"])
+def test_record_of_a_store_file_gone_or_unreadable_at_the_copy_fails_store_unreadable(tmp_path, holder, monkeypatch,
+                                                                                      cli, change):
+    """The store file the record copies is gone, or cannot be read, when the client has ended with no error in
+    flight: the attempt fails `interactive_store_unreadable`, and the turn's record is still written."""
+    from orchestrator.workflow.workspace_files import WorkspaceFiles
+    if cli == "claude":
+        made, path = _claude_reader_of(tmp_path)
+        monkeypatch.setattr(interactive_turns, "claude_transcript", lambda env, session_id: path)  # found, then gone
+    else:
+        made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(tmp_path / "codex")}, None, tmp_path, 0.0)
+        _root, path = _codex_rollout(tmp_path / "codex")
+        holder.hold(path)
+        made.read(holder.pid)
+        interactive_turns._CLAIMED.discard(made.session_id)
+    if change == "removed":
+        path.unlink()
+    else:
+        path.chmod(0)
+    (tmp_path / "attempt").mkdir()
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        interactive_turns._record(WorkspaceFiles(tmp_path / "attempt"), made, "idle")
+    assert raised.value.code == "interactive_store_unreadable"
+    assert json.loads((tmp_path / "attempt" / "interactive-turn.json").read_text())["ended"] == "idle"
+
+
+@pytest.mark.parametrize("store", ["clean", "unrecognised_header"])
+def test_codex_signal_during_the_client_start_leaves_no_server_and_its_records_by_the_store(
+        kits, codex, monkeypatch, capsys, caplog, transport_root, store):
+    """A run's signal while the adapter starts a Codex client ends the server and client (`_abandon_start`). With
+    nothing held and nothing new in the store, nothing ran and no record is left; when the store cannot be looked in
+    (a header it does not recognise), the start is taken as taken: the turn's record is left, ended `signal`, the
+    store's failure is logged once, and the run still exits by its signal."""
+    from orchestrator.providers import interactive_terminal as terminal
+    from orchestrator.providers.control import RunSignal
+    original = terminal._TmuxInteractiveTerminalBackend.start_pane
+
+    def start_pane(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raise RunSignal(signal.SIGINT)
+
+    monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
+    if store == "unrecognised_header":
+        day = codex / "sessions" / "2026" / "12" / "02"
+        day.mkdir(parents=True)
+        (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+    kit = kits("block", clis=("codex",))
+    with caplog.at_level("WARNING", logger=interactive_turns.__name__):
+        code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    turn = path.parent / "interactive-turn.json"
+    unreadable = [record for record in caplog.records if "interactive_store_unreadable" in record.getMessage()]
+
+    assert (code, _no_server_left(kit)) == (130, True)
+    _wait(lambda: call_processes(kit) == [], timeout=10)
+    if store == "clean":
+        assert (turn.exists(), unreadable) == (False, [])
+    else:
+        assert (json.loads(turn.read_text())["ended"], json.loads(turn.read_text())["session_id"], len(unreadable)) \
+            == ("signal", None, 1)
+
+
+def test_claude_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
+    """Two transcripts named for the pinned id: the lookup fails, and the attempt's failure is
+    `interactive_store_unreadable`, as Codex's is, not a bare store error."""
+    made, transcript = _claude_reader_of(tmp_path)
+    other = transcript.parent.parent / "-elsewhere" / transcript.name
+    other.parent.mkdir()
+    other.write_bytes(transcript.read_bytes())
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        made.taken_after_end()
+    assert raised.value.code == "interactive_store_unreadable"

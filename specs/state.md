@@ -548,18 +548,28 @@ commit, an attempt killed before its commit is run again in a new attempt that r
 the old attempt's messages, and `invalidate` runs the step again without them. A two-turn attempt whose task turn runs in its CLI's own terminal
 ([providers](providers.md#interactive-task-turns-run---chat)) has no `messages/` (unless its client did not
 take the task and its task launch then opened its input) and has three files of its own:
-`interactive.json` (`{"schema_version": "interactive_task_turn.v1", "cli", "reservation", "session_id"}`,
-created exclusively before the client starts: the tmux reservation, as `phased-attempt.json` holds one, and
-the pinned session id); and, once the client has ended, however its turn ended (a start cut short by a run's signal included, once the client has written its transcript; before that nothing ran, and neither file is written), `session.jsonl` (mode `0600`,
-created exclusively: a byte copy of the session's transcript as it stood at hang-up, unmasked provider
+`interactive.json` (`{"schema_version": "interactive_task_turn.v1", "cli", "reservation"}`, with
+`"session_id"` only for a row that pins one, Claude's; created exclusively before the client starts: the CLI's
+name, the tmux reservation, as `phased-attempt.json` holds one, and the pinned session id); and, once the client
+has ended, however its turn ended (a start cut short by a run's signal included, once the client may have taken
+the task; before that nothing ran, and neither file is written), `session.jsonl` (mode `0600`,
+created exclusively: a byte copy of the session's store file as it stood at hang-up, Claude's transcript or
+the Codex rollout the runtime claimed, without the rollouts of its sub-agent threads; unmasked provider
 content, labelled so where it is linked) and `interactive-turn.json`
 (`{"schema_version": "interactive_turn.v1", "session_id", "ended", "typed", "peer", "models", "registry"}`:
-how the turn ended: `idle` (the end rule held), `not_taken` (no transcript within the start grace, or the
-client exited before writing one), `client_exited`, `timeout`, `signal` (a run's signal, in the main thread or as a
+how the turn ended: `idle` (the end rule held), `not_taken` (the client did not take the task within the start
+grace, or exited before taking it), `client_exited`, `timeout`, `signal` (a run's signal, in the main thread or as a
 map item's latched cancellation), `session_switched`, `interactive_store_unreadable` (the failure's own code) or
-`error` (any other exception while the turn ran); the
-lines a person submitted after the task and the messages from other Claude sessions; the models the
-assistant rows name; the last `sessionId` and `status` the runtime read from Claude's process registry).
+`error` (any other exception while the turn ran); the session's id (Claude's pinned one; for Codex the claimed
+rollout's, and `null` when nothing was claimed, as after `not_taken`, which leaves no `session.jsonl`); the
+lines a person submitted after the task (Codex: the claimed rollout's `UserMessage` items after the first) and
+the messages from other Claude sessions (always 0 for Codex); the models the assistant rows (Claude) or the
+`turn_context` lines (Codex) name, in order of use; for Claude only, `registry`, the last `sessionId` and `status`
+the runtime read from Claude's process registry). When the store file cannot be copied (gone or unreadable) or
+its facts cannot be read, the record is still written, with `ended` and what the runtime knows without reading
+the file (`session_id`, and for Claude `registry`) and without `typed`, `peer` and `models`, and the attempt
+fails `interactive_store_unreadable` unless another failure is already its own; `session.jsonl` then exists only
+when the copy succeeded.
 Its `activity.txt` starts with the runtime's own lines (the attach commands, a line when a hold starts and
 when it ends, one when the turn ends) before the contract launch's readable stream. They are evidence like
 `messages/`: the agent can write them, readers treat them as untrusted, and no digest or memo record

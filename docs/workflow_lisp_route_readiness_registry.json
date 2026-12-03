@@ -434,6 +434,24 @@
       "surface_kind": "workflow_example"
     },
     {
+      "copy_safety": "preferred_current_guidance",
+      "entry_workflow": "panel_review::run",
+      "evidence": [
+        "tests/test_workflow_lisp_panel_review_example.py::test_documented_command_compiles_the_example_to_a_closed_program",
+        "tests/test_workflow_lisp_panel_review_example.py::test_panel_that_accepts_in_round_three_converges_with_that_round",
+        "tests/test_workflow_lisp_panel_review_example.py::test_panel_that_never_accepts_ends_not_converged_at_the_bound",
+        "tests/test_workflow_lisp_panel_review_example.py::test_the_three_reviewers_of_a_round_run_side_by_side",
+        "tests/test_workflow_lisp_panel_review_example.py::test_a_draft_path_that_does_not_exist_fails_before_any_review",
+        "tests/test_workflow_lisp_panel_review_example.py::test_invalid_verdict_fails_the_run_and_resume_reruns_only_that_review"
+      ],
+      "notes": "Second README example at target 2.40: one author writes a document under drafts/, three reviewers bound with std/ask on claude, codex and agy judge it in a parallel map, unanimity ends a loop bounded at four rounds, otherwise the author revises with the three verdicts; exhaustion is the typed outcome converged false. Run evidence with one stand-in script installed as the three CLIs on a closed PATH, an invalid verdict and resume included; no live provider run is recorded.",
+      "path": "workflows/examples/panel_review.orc",
+      "readiness_label": "leaf_runtime_candidate",
+      "route_label": "evaluated_execution",
+      "surface_id": "workflows.examples.panel_review",
+      "surface_kind": "workflow_example"
+    },
+    {
       "copy_safety": "not_current_guidance",
       "evidence": [
         "tests/fixtures/workflow_lisp/retired_examples/kiss_backlog_item.orc",

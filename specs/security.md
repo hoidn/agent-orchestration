@@ -330,10 +330,20 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
     template's `env_unset` names and without the exact names a surrounding Claude Code session sets
     (`SESSION_UNSET` but the locator); tmux adds `TMUX`, `TMUX_PANE` and `TERM`. No server outlives its attempt,
     except after a SIGKILL of the run, when `resume` and `invalidate` refuse until it is stopped.
-  - The task (`T1`) is an argument of the client, so it is in the process list, readable by every account on the
-    machine whose `/proc` is not hidden.
-  - `session.jsonl` is a copy of the session's transcript, unmasked provider content (tool arguments and results
-    included), mode `0600`, labelled so where the dashboard links it.
+  - The task (`T1`) is an argument of the client, Claude's and Codex's alike, so it is in the process list,
+    readable by every account on the machine whose `/proc` is not hidden. Their headless task launches send it on
+    standard input instead.
+  - `session.jsonl` is a copy of the session's transcript (Claude) or of the claimed rollout (Codex), unmasked
+    provider content (tool arguments and results included), mode `0600`, labelled so where the dashboard links it.
+  - For a Codex call the runtime reads `/proc/<pid>/fd` and `/proc/<pid>/stat` of the processes of the client's
+    session, to find the rollout they hold, and, once a client that took nothing has ended, of every process it
+    can read, to leave out rollouts a process with a controlling terminal holds; it reads which files are open,
+    never their contents, and skips a process it cannot read. Codex runs the agent's shell commands in sessions of
+    their own, outside the client's: the hang-up and the run's signals do not reach a command left running, as for
+    a headless Codex call.
+  - Another process of the owner that knows a Codex session's id can queue a message for it (`codex queue`), which
+    the agent, running with permission checks bypassed, may act on. No registry announces the session, and how
+    such a message appears in the rollout is not established.
   - Any Claude Code session of the owner on the machine can send the call's agent a message: the TUI registers
     in Claude's process registry as a peer (*Live*), and so does a headless `claude -p` launch while it runs, so
     this holds for headless Claude calls too. Such a message can make the agent do anything a typed line can.

@@ -133,10 +133,16 @@ INTERACTIVE_CONTINUE = {
 }
 # The interactive client that runs a built-in's two-turn task turn under `run --chat` (design
 # provider_interactive_calls N3), keyed by the built-in name; `ProviderRegistry.interactive_call` reads it. Not
-# `interactive_session_support`, which admits a template to phased delivery.
+# `interactive_session_support`, which admits a template to phased delivery. A row with `${SESSION_ID}` pins the
+# session's id (Claude); Codex's rows pin none (N6).
+_CODEX_INTERACTIVE = ("codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--model", "${model}",
+                      "--config", "model_reasoning_effort=${reasoning_effort}", "--config",
+                      "check_for_update_on_startup=false", "${PROMPT}")
 INTERACTIVE_LAUNCH = {
     "claude_unrestricted_workspace": ("claude", "--model", "${model}", "--effort", "${effort}", "--permission-mode",
                                       "bypassPermissions", "--session-id", "${SESSION_ID}", "${PROMPT}"),
+    "codex_unrestricted_workspace": _CODEX_INTERACTIVE,
+    "codex_gpt55_unrestricted_workspace": _CODEX_INTERACTIVE,
 }
 # The variables a surrounding Claude Code session sets (design dashboard_chat X9). The browser terminal unsets them
 # with the result locator (`dashboard/terminal.py` SESSION_UNSET); an interactive client's environment drops them

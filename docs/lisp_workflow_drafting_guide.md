@@ -2468,14 +2468,20 @@ To write the keyword once per role, carry it in your own role procedure and bind
   (provider-result who :model model :effort effort :timeout-sec timeout :delivery :two-turn :prompt prompt))
 ```
 
-Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace` runs its task turn in
-Claude Code's own terminal, which a person can attach to and type into
+Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace`,
+`codex_unrestricted_workspace` or `codex_gpt55_unrestricted_workspace` runs its task turn in its CLI's
+own terminal, which a person can attach to and type into
 ([providers](../specs/providers.md#interactive-task-turns-run---chat),
 [monitoring guide](workflow_monitoring.md#type-into-a-live-call)). Nothing in the source changes. Give
-such a call a `:timeout-sec`: a person attached to type, or background work the agent started, holds
-the turn open, and the timeout is what ends it. A call started in a git repository Claude has never
-opened shows a folder-trust question and falls back to the headless task launch unless someone
-answers it within 60 seconds.
+such a call a `:timeout-sec`: a person attached to type, background work a Claude agent started, or a
+Codex sub-agent, holds the turn open, and the timeout is what ends it. A call started in a git
+repository Claude has never opened shows a folder-trust question (Codex may show a trust or sign-in
+screen) and falls back to its task launch unless someone answers it within 60 seconds. A task of one
+word runs its task launch too, since a CLI could read the word as one of its commands. A Codex call
+does not wait for a shell command the agent left running in the background, and in the live check
+such a command appeared to end with the tool call that started it (seen once; inferred). Do not rely
+on one outliving its tool call: a task that needs a command's result should tell the agent to wait
+for it.
 
 A run interrupted between the launches runs the whole call again on `resume`, task included, over
 files the task may already have edited. A capped parallel map can overshoot its cap by every item

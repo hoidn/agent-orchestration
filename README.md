@@ -99,10 +99,72 @@ the same source runs against different agents.
 | `{"findings":["add tests", 7]}` | wrong element type; rejected |
 | `{}` | required field missing; rejected |
 
-Branching and loops are typed the same way: a reviewer that may approve or
-request changes returns a tagged union, `match` must cover every variant, and
-a loop is bounded with a typed exhaustion outcome. The bundled `std/improve`
-helper packages that review-and-revise loop; see the maintained
+A second example adds a loop and parallel calls. Claude writes a document;
+Claude, Codex and Gemini review it side by side; unless all three accept,
+Claude revises it with their verdicts, for at most four rounds. This is
+[`workflows/examples/panel_review.orc`](workflows/examples/panel_review.orc),
+and it compiles with the command in its header.
+
+```lisp
+(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule panel_review)
+  (import std/ask :only (ask))
+  (export run)
+
+  (defpath Doc :kind relpath :under "drafts" :must-exist true)
+  (defrecord Verdict (accept Bool) (findings List[String]))
+  (defrecord Outcome (converged Bool) (doc Doc) (rounds Int))
+
+  (defprompt write (:fills (task :text)) -> Doc
+    "Write the document this task asks for as a new file under drafts/. Your result is its path.\n\nTask: {task}")
+  (defprompt judge (:fills (task :text) (doc :doc Doc)) -> Verdict
+    "Review the injected document against the task. Accept it only if nothing needs to change. Change no files.\n\nTask: {task}")
+  (defprompt revise (:fills (task :text) (doc :doc Doc) (verdicts :value List[Verdict])) -> Doc
+    "Revise the injected document so that every finding is addressed, as a new file under drafts/. Your result is its path.\n\nTask: {task}\nReviews: {verdicts}")
+
+  (defworkflow run ((task String)) -> Outcome
+    (let* ((claude (bind-proc (proc-ref ask) :who providers.claude :model "claude-opus-5-5" :effort "high" :timeout 1800))
+           (codex (bind-proc (proc-ref ask) :who providers.codex :model "gpt-6.2-astra" :effort "high" :timeout 1800))
+           (gemini (bind-proc (proc-ref ask) :who providers.gemini :model "gemini-4-neon" :effort "high" :timeout 1800)))
+      (loop/recur :max 4
+        :state (loop-state (rounds Int 0) (doc Doc (claude (write :task task))))
+        :on-exhausted (record Outcome :converged false :doc s.doc :rounds s.rounds)
+        (fn (s)
+          (let* ((round (+ s.rounds 1))
+                 (verdicts
+                   (list/map-effect ((who (list "claude" "codex" "gemini"))) :max 3 :parallel 3
+                                    :workspace (string/concat "reviews/" who)
+                     (cond ((= who "claude") (claude (judge :task task :doc s.doc)))
+                           ((= who "codex") (codex (judge :task task :doc s.doc)))
+                           (else (gemini (judge :task task :doc s.doc)))))))
+            (if (list/all (list/map ((v verdicts)) v.accept))
+              (done (record Outcome :converged true :doc s.doc :rounds round))
+              (continue (loop-state :like s :rounds round
+                          :doc (claude (revise :task task :doc s.doc :verdicts verdicts))))))))))
+)
+```
+
+`:max 4` bounds the loop, and running out of rounds is not an error:
+`:on-exhausted` makes it an `Outcome` with `converged` false, carrying the
+author's last revision, which no reviewer has read. Compiling this module
+yields five effect sites, which the loop and the map run at most seventeen
+times: one draft, then four rounds of three reviews and one revision. The
+three reviews of a round run at the same time, each in its own directory
+under `reviews/`, which must exist before the run, and each verdict is
+validated against `Verdict` on its own: a verdict whose `accept` is not a
+boolean is not committed and fails the run, while the other two reviews
+finish and commit. `Doc` is a path type that must exist under `drafts/`, so a
+draft or revision naming a file that is not there is rejected before any
+reviewer is launched. If the run dies in round 3, `resume` takes the draft,
+the first two rounds and every round-3 verdict already committed from the
+memo, and launches only the calls that did not finish.
+
+Branching is typed the same way: a reviewer that may approve or request
+changes returns a tagged union, and `match` must cover every variant. The
+bundled `std/improve` helper packages a review-and-revise loop over such a
+union; see the maintained
 [`workflows/examples/improve_experiment_proposal.orc`](workflows/examples/improve_experiment_proposal.orc)
 and its [complete recipe](docs/lisp_library_reference.md#target-239-local-hooks).
 Procedure effects are inferred by default; optional restrictions remain
@@ -212,14 +274,23 @@ since been retired in favor of `.orc`.
 
 ## Roadmap
 
-Statuses follow the
+Current work follows the
+[roadmap](docs/plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md);
+statuses follow the
 [capability status matrix](docs/capability_status_matrix.md).
 
-- **Provider isolation** (versioned contract; run integration pending). The
-  contract launches agents under `bubblewrap` from a sealed, digest-verified
-  root filesystem snapshot, with the runtime's own state masked and every
-  mismatch failing closed. The backend exists; `run` and `resume` do not use
-  it yet. See [`specs/providers.md`](specs/providers.md).
+- **Interactive calls in more agent CLIs** (built for Claude Code and Codex;
+  `agy` designed, in progress). Under `run --chat`, a two-turn call runs its
+  task turn in the agent's own terminal UI, where a person can attach and
+  type, and its typed result is still collected and validated in a second,
+  headless turn of the same session. See
+  [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
+- **Provider isolation** (partial; integration not scheduled). A backend
+  launches agents under `bubblewrap` from a sealed, digest-verified root
+  filesystem snapshot, with the runtime's own state masked and every mismatch
+  failing closed. `run` and `resume` do not use it, and the current roadmap
+  does not schedule that integration. See
+  [`specs/providers.md`](specs/providers.md).
 
 ## Try it
 
@@ -287,6 +358,7 @@ Inspect a run:
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
 | Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Send a message to a running call, or reopen an ended call's conversation | while the run runs (its calls open their input unless it was started with `--no-chat`), `python -m orchestrator message <run_id> "text"`; the dashboard's Chat tab shows the command for each step, and `dashboard --terminal` adds a browser terminal; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
+| Work in the agent's own terminal during a call | start the run with `--chat`: a two-turn Claude call runs its task turn in Claude Code's terminal UI in a private tmux server, the console prints the command to attach, and `dashboard --terminal` links to it from the Chat tab; see [interactive task turns](specs/providers.md#interactive-task-turns-run---chat) |
 | Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
 
 If agent behavior looks wrong, read the composed prompt before changing
@@ -300,11 +372,13 @@ Releases are tagged. A workflow names its target in its header
 
 | Release | Executes |
 | --- | --- |
+| `v0.4.0` (2026-12-01) | Target 2.40. Eight compiler corrections change the compiled program of sources that use the affected forms; a run of such a source recorded by `v0.3.0` is refused by `resume` with `resume_program_changed` ([compatibility table](specs/versioning.md#compatibility-table)) |
+| `v0.3.0` | Target 2.40 only; the last release that resumes those runs as recorded |
 | `v0.2.1` | Targets 2.35 through 2.40; the last release that compiles 2.35 through 2.39 and continues runs recorded at them |
 | `v0.2.0` | Targets 2.35 and 2.36; 2.37 adds parallel `list/map-effect` and 2.38 adds agent sessions and command-only confined child workflows |
 | `v0.1.0` (2026-10-13) | Targets 2.14 through 2.34 on the earlier flat runtime, and 2.35 through 2.37 |
 
-The current checkout (package version 0.3.0) compiles one target, 2.40, and
+The current checkout (package version 0.4.0) compiles one target, 2.40, and
 Python generation defaults to it; the table above records release history.
 
 Compiling a workflow checks it against the installed release without running
@@ -330,9 +404,8 @@ what each target admits.
 | Map of the documentation | [`docs/index.md`](docs/index.md) |
 | Whether a surface is implemented, partial, designed, or legacy | [`docs/capability_status_matrix.md`](docs/capability_status_matrix.md) |
 | The execution model in prose | [`docs/orchestration_start_here.md`](docs/orchestration_start_here.md) |
-| Author a bounded Python workflow | [`docs/python_workflow_drafting_guide.md`](docs/python_workflow_drafting_guide.md) |
 | Author a `.orc` workflow | [`docs/lisp_workflow_drafting_guide.md`](docs/lisp_workflow_drafting_guide.md) |
-| Generate a serial workflow from typed Python | [`docs/python_workflow_drafting_guide.md`](docs/python_workflow_drafting_guide.md) |
+| Author a serial workflow in typed Python (it generates `.orc`) | [`docs/python_workflow_drafting_guide.md`](docs/python_workflow_drafting_guide.md) |
 | Which example to copy | [`workflows/README.md`](workflows/README.md#which-example-should-i-copy) |
 | Normative contracts | [`specs/index.md`](specs/index.md) |
 | Design principles behind the language | [`docs/design/workflow_language_design_principles.md`](docs/design/workflow_language_design_principles.md) |
