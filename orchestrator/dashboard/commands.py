@@ -15,7 +15,8 @@ from typing import Mapping, Optional
 from orchestrator.dashboard.files import FileReferenceResolver, UnsafePathError
 from orchestrator.dashboard.models import RunRecord
 from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
-from orchestrator.workflow.evaluated.interactive_turns import RECORD_LIMIT, Terminal, recorded_terminal, terminal_state
+from orchestrator.workflow.evaluated.interactive_turns import (RECORD_LIMIT, Terminal, recorded_terminal,
+                                                               recorded_turn, terminal_state)
 from orchestrator.providers.registry import INTERACTIVE_CONTINUE, ProviderRegistry
 from orchestrator.providers.session_transport import create_session_transport_accumulator
 from orchestrator.providers.types import InputMode
@@ -156,10 +157,12 @@ def chat_state(workspace_root: Path, run_root: Path, payload: Mapping, *, live: 
 
 
 def _interactive_attempt(run_root: Path, attempt: Path) -> bool:
-    """An attempt whose task turn runs (or ran) in its CLI's terminal: an `interactive.json` and no `messages/`
-    (a client that did not take the task falls back to open input, design provider_interactive_calls N1)."""
+    """An attempt whose task turn runs (or ran) in its CLI's terminal: an `interactive.json`, no `messages/` (a
+    client that did not take the task falls back to open input, design provider_interactive_calls N1), and no turn
+    record that reads `not_taken` (a Codex call's fallback opens no input, so only its record tells it apart)."""
     directory = Path(run_root) / attempt
-    return os.path.lexists(directory / "interactive.json") and not os.path.lexists(directory / "messages")
+    return (os.path.lexists(directory / "interactive.json") and not os.path.lexists(directory / "messages")
+            and (recorded_turn(directory) or {}).get("ended") != "not_taken")
 
 
 def interactive_terminal(workspace_root: Path, run_root: Path, payload: Mapping) -> Optional[Terminal]:

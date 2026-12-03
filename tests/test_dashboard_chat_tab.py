@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -738,3 +739,82 @@ def test_interactive_row_with_an_untrusted_record_says_so_without_promising_a_co
     page = _tab(kit.ws, run_root, identity)
 
     assert (chat(page)["reasons"], _state(page), _state_text(page) != running) == (["interactive"], [], True)
+
+
+# --- interactive, Codex: the rows of a Codex call (plan T3.5; design N9, N10) ---------------------------------------
+
+
+def test_interactive_codex_row_whose_client_did_not_take_the_task_shows_its_template_reason(tmp_path, homes,
+                                                                                            monkeypatch):
+    """A Codex client that did not take the task leaves `interactive.json` and a turn record that reads
+    `not_taken`, and no `messages/` (its template opens no input): its row is not an interactive one, so it shows
+    the template's reason, as the call's headless task launch runs."""
+    from orchestrator.cli.main import main
+    from orchestrator.workflow.evaluated import interactive_turns
+    from tests.agent_session_shims import closed_path
+    from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is unavailable")
+    kit = build_kit(tmp_path, ("codex",))
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="codex"),
+                                                    CALL.format(cli="codex") + " :delivery :two-turn"))
+    kit.plan({"item0": "dialog", "serial": "converse"})
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    monkeypatch.setattr(interactive_turns, "TRANSPORT_ROOT", Path(tempfile.mkdtemp(prefix="ir-")))
+    monkeypatch.chdir(kit.ws)
+    monkeypatch.setenv("PATH", closed_path(kit.bin))
+    monkeypatch.setenv("STAND_IN_KIT", str(kit.control))
+    try:
+        assert main([*RUN, "--chat", "--quiet"]) == 0
+    finally:
+        _end_servers(kit)
+        kill_call_processes(kit)
+        shutil.rmtree(interactive_turns.TRANSPORT_ROOT, ignore_errors=True)
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    (run,) = RunScanner([kit.ws]).scan().runs
+    payload = run.state["steps"][_names(run_root)["item0"]]
+    (turn,) = run_root.glob("effects/**/interactive-turn.json")
+
+    assert json.loads(turn.read_text())["ended"] == "not_taken"
+    assert chat_state(kit.ws, run_root, payload, live=True)[0] == "no_open_input"
+
+
+def test_interactive_codex_live_row_has_its_reason_then_the_watch_and_type_lines(interactive_live_codex):
+    kit, run_root, record, _process = interactive_live_codex
+    socket, target = f"/tmp/{record['reservation']['namespace']}/tmux.sock", \
+        f"{record['reservation']['namespace']}:provider-interactive"
+    page = _tab(kit.ws, run_root, _names(run_root)["item0"])
+
+    assert chat(page)["reasons"] == ["interactive"]
+    assert chat(page)["commands"][-2:] == [["tmux", "-S", socket, "attach", "-r", "-t", target],
+                                           ["tmux", "-S", socket, "attach", "-t", target]]
+    assert _state(page) == ["running"]
+
+
+def test_interactive_codex_ended_row_continues_with_codex_fork_of_the_session_launch_two_printed(tmp_path, homes):
+    from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is unavailable")
+    kit = build_kit(tmp_path, ("codex",))
+    source = (kit.ws / "main.orc").read_text()
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="codex"),
+                                                    CALL.format(cli="codex") + " :delivery :two-turn"))
+    kit.plan({"item0": "ok", "serial": "converse"})
+    try:
+        done = start_cli(kit, *RUN, "--chat")
+        _out, err = done.communicate(timeout=120)
+    finally:
+        _end_servers(kit)
+        kill_call_processes(kit)
+    assert done.returncode == 0, err
+    (run_root,) = kit.ws.glob(".orchestrate/runs/*")
+    (run,) = RunScanner([kit.ws]).scan().runs
+    payload = run.state["steps"][_names(run_root)["item0"]]
+    attempt = run_root / Path(payload["result_path"]).parent
+    printed = json.loads((attempt / "stdout.txt").read_text().splitlines()[0])["thread_id"]
+    reason, (command,) = chat_state(kit.ws, run_root, payload, live=False)
+
+    assert (reason, command.argv, command.cwd) == ("call_ended", ["codex", "fork", printed],
+                                                   kit.ws / "reviews" / "item0")
+    assert printed == json.loads((attempt / "interactive-turn.json").read_text())["session_id"]

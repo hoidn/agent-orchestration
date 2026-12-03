@@ -1108,9 +1108,10 @@ def _meta_of(rows: list[dict]) -> dict:
 
 
 def _roots(codex: Path) -> dict[str, list[dict]]:
-    """The root rollouts (`id` equals `session_id`), by id."""
+    """The root rollouts (`id` equals `session_id`), by id; one just created, with no complete line yet, is left
+    out."""
     return {_meta_of(rows)["id"]: rows for rows in _rollouts(codex).values()
-            if _meta_of(rows)["id"] == _meta_of(rows)["session_id"]}
+            if rows and _meta_of(rows)["id"] == _meta_of(rows)["session_id"]}
 
 
 def _held_root(codex: Path) -> str:
@@ -1482,6 +1483,7 @@ def test_codex_switch_by_new_fails_interactive_session_switched_once_the_termina
     assert (process.returncode, _failed(kit)) == (1, ["interactive_session_switched"]), stderr
     assert len(_argvs(kit, "item0")) == 1           # no contract launch resumes the old session
     assert _codex_done(kit, record)
+    assert _turn_record(kit)["ended"] == "session_switched"
 
 
 # The one-word task, the cap and usage (N1, N4, N12).
@@ -1743,3 +1745,160 @@ def test_codex_reader_a_client_that_exited_had_ended_its_turn_by_its_rollouts(re
     made.read(holder.pid)
 
     assert made.ended_before_exit() is ended
+
+
+# --- codex: processes, the operator and the record of a Codex call (plan T3.5; design N9 to N11) -------------------
+
+CODEX_SERIAL = "(provider-result providers.codex :prompt prompts.serial :inputs (task reports)"
+
+
+def _codex_kit(kits, mode: str, *, serial: str | None = None, **options):
+    """The kit with one two-turn Codex map item in `mode`; with `serial`, the serial call is a two-turn Codex call
+    in that mode (its stand-in is named `serial`)."""
+    kit = kits(mode, clis=("codex",), serial=serial or "converse", **options)
+    if serial is not None:
+        source = (kit.ws / "main.orc").read_text()
+        (kit.ws / "main.orc").write_text(source.replace(SERIAL, CODEX_SERIAL + " :delivery :two-turn"))
+    return kit
+
+
+@pytest.mark.parametrize("serial", [False, True], ids=["map", "serial"])
+def test_codex_signal_ctrl_c_during_the_task_turn_exits_130_with_one_resume_line(kits, codex, serial):
+    kit = _codex_kit(kits, "ok" if serial else "block", serial="block" if serial else None)
+    process = start_cli(kit, *RUN, "--chat")
+    _codex_turn_running(kit, codex, 2 if serial else 1)
+    process.send_signal(signal.SIGINT)
+    _stdout, stderr = process.communicate(timeout=60)
+
+    assert process.returncode == 130, stderr
+    assert len(resume_lines(stderr)) == 1
+    assert (call_processes(kit), _no_server_left(kit)) == ([], True)
+
+
+def test_codex_signal_three_in_a_row_leave_no_server_and_no_process(kits, codex):
+    kit = _codex_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    _codex_turn_running(kit, codex)
+    for _ in range(3):
+        process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert process.returncode == 130
+    _wait(lambda: call_processes(kit) == [], timeout=10)
+    assert _no_server_left(kit)
+
+
+def _codex_killed(kits, codex, *, serial: bool = False):
+    """A `--chat` run SIGKILLed while its Codex call's turn is blocked: the client and its server live on."""
+    kit = _codex_kit(kits, "ok" if serial else "block", serial="block" if serial else None)
+    process = start_cli(kit, *RUN, "--chat")
+    record = _codex_turn_running(kit, codex, 2 if serial else 1)
+    process.send_signal(signal.SIGKILL)
+    process.communicate(timeout=30)
+    return kit, record
+
+
+def test_codex_kill_of_the_run_leaves_the_client_and_resume_refuses_with_its_lines(kits, codex):
+    kit, record = _codex_killed(kits, codex)
+    survivors = call_processes(kit)
+    socket = str(_socket(record))
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert _server_alive(record) and survivors
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    target = f"{record['reservation']['namespace']}:{interactive_turns.WINDOW}"
+    assert any(line.split()[-5:] == ["-S", socket, "attach", "-t", target] for line in stderr.splitlines()), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", socket, "kill-server"]]
+
+
+def test_codex_kill_then_invalidate_refuses_with_the_lines(kits, codex):
+    kit, record = _codex_killed(kits, codex, serial=True)
+    rows = [json.loads(line) for line in (_run_dir(kit) / "memo.jsonl").read_text().splitlines()]
+    first = next(row["identity"] for row in rows if row["record"] == "committed")
+
+    code, _stdout, stderr = _run(kit, "invalidate", _run_dir(kit).name, first)
+
+    assert (code, "[resume_attempt_process_alive]" in stderr) == (2, True), stderr
+    assert _kill_server_line(stderr) == [["tmux", "-S", str(_socket(record)), "kill-server"]]
+
+
+def test_codex_kill_then_the_printed_kill_server_lets_resume_rerun_the_call_and_commit(kits, codex):
+    kit, _record = _codex_killed(kits, codex)
+    _code, _stdout, refused = _run(kit, "resume", _run_dir(kit).name)
+    (command,) = _kill_server_line(refused)
+    subprocess.run(command, check=True, timeout=10)
+    _wait(lambda: call_processes(kit) == [], timeout=15)
+    kit.plan({"item0": "ok", "serial": "converse"})
+
+    code, _stdout, stderr = _run(kit, "resume", _run_dir(kit).name)
+
+    assert code == 0, stderr
+    assert (kit.attempt_dir("item0").name, _committed(kit)) == ("attempt-2", ['"reviews/item0.md"', '"reviews/serial.md"'])
+
+
+@pytest.mark.parametrize("mode, timeout, ended", [("ok", None, "idle"), ("block", 3, "timeout"),
+                                                  ("exit_early", None, "client_exited"),
+                                                  ("exit_unstarted", None, "not_taken")])
+def test_codex_record_names_how_the_turn_ended(kits, mode, timeout, ended):
+    """`session_switched` is read in the `/new` test above, `signal` below."""
+    kit = _codex_kit(kits, mode, timeout=timeout)
+    _run(kit, *RUN, "--chat")
+
+    assert _turn_record(kit)["ended"] == ended
+
+
+def test_codex_record_of_a_signal(kits, codex):
+    kit = _codex_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    _codex_turn_running(kit, codex)
+    process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+
+    assert _turn_record(kit)["ended"] == "signal"
+
+
+def test_codex_record_copies_the_claimed_rollout_at_hang_up_with_mode_0600(kits, codex):
+    kit = _codex_kit(kits, "ok")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    (copy,) = kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl")
+    (store,) = [path for path in _rollouts(codex) if _meta_of(_rollouts(codex)[path])["id"] == _held_root(codex)]
+
+    assert (copy.read_bytes(), oct(copy.stat().st_mode & 0o777)) == (store.read_bytes(), "0o600")
+
+
+def test_codex_record_holds_the_claimed_id_its_counts_and_models_and_no_registry(kits, codex, monkeypatch,
+                                                                                 transport_root):
+    """A `/model` typed during the turn names the model of the turn a line typed after its end starts (inside the
+    quiet window, made 6 s here so the line is sure to land in it)."""
+    import threading
+    kit = _codex_kit(kits, "block")
+    monkeypatch.setattr(interactive_turns, "QUIET_SEC", 6.0)
+
+    def type_in_the_terminal():
+        _codex_turn_running(kit, codex)
+        _send(_interactive(kit), "/model stand-in-other", "Enter")
+        _wait(lambda: _kinds(next(iter(_roots(codex).values()))).count("thread_settings_applied") == 2)
+        kit.release("item0")
+        _wait(lambda: "task_complete" in _kinds(next(iter(_roots(codex).values()))))
+        _send(_interactive(kit), "one more thing", "Enter")
+
+    thread = threading.Thread(target=type_in_the_terminal)
+    thread.start()
+    try:
+        assert _in_process(kit, monkeypatch, "--chat", "--quiet") == 0
+    finally:
+        thread.join(timeout=60)
+    record = _turn_record(kit)
+
+    assert sorted(record) == ["ended", "models", "peer", "schema_version", "session_id", "typed"]
+    assert (record["session_id"], record["typed"], record["peer"], record["models"]) == (
+        _contract_session(_argvs(kit, "item0")[1]), 1, 0, ["stand-in", "stand-in-other"])
+
+
+def test_codex_record_of_a_turn_not_taken_has_no_session_id_and_no_copy(kits):
+    kit = _codex_kit(kits, "exit_unstarted")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+
+    assert (_turn_record(kit)["session_id"], list(kit.ws.glob(".orchestrate/runs/*/effects/**/session.jsonl"))) == (
+        None, [])

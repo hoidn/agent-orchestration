@@ -131,6 +131,7 @@ from tests.test_workflow_evaluated_interactive_turn import (_run as _kit_run, _r
 import time  # noqa: E402
 
 from tests.stand_in_kit import RUN, start_cli  # noqa: E402
+from tests.test_dashboard_chat_tab import interactive_live_codex  # noqa: E402,F401
 
 
 def test_report_of_an_interactive_attempt_with_a_typed_line_prints_its_count(kits, homes):
@@ -162,3 +163,42 @@ def test_report_of_an_interactive_attempt_without_typing_prints_no_line(kits):
     _code, text, _err = _kit_run(kit, "report", "--run-id", _run_dir(kit).name)
 
     assert "typed in the terminal" not in text
+
+
+# --- interactive, Codex (plan T3.5): the same lines for a Codex call ---------------------------------------------
+
+def test_report_of_an_interactive_codex_attempt_with_a_typed_line_prints_its_count(kits, homes):
+    from tests.test_workflow_evaluated_interactive_turn import _codex_turn_running, _codex_items, _roots
+    codex = homes.parent / ".codex"
+    kit = kits("block", clis=("codex",))
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _codex_turn_running(kit, codex)
+        _send(record, "go on", "Enter")
+        _wait_for(lambda: _codex_items(next(iter(_roots(codex).values())), "UserMessage") == 2)
+        kit.release("item0")
+        process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+    _code, text, _err = _kit_run(kit, "report", "--run-id", _run_dir(kit).name)
+
+    assert [line for line in text.splitlines() if "typed in the terminal" in line] == [
+        "- typed in the terminal: `1 (attempt 1)`"]
+
+
+def test_report_of_an_interactive_codex_row_in_flight_prints_the_type_line(interactive_live_codex):
+    kit, run_root, record, _process = interactive_live_codex
+    _code, text, _err = _kit_run(kit, "report", "--run-id", run_root.name)
+    socket = f"/tmp/{record['reservation']['namespace']}/tmux.sock"
+    flight = text.split("## In Flight", 1)[1].split("\n\n", 1)[0]
+
+    assert f"tmux -S {socket} attach -t {record['reservation']['namespace']}:provider-interactive" in flight
+
+
+def _wait_for(predicate, timeout: float = 30) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.05)
