@@ -725,7 +725,12 @@ class ModuleGenerator:
         w.write(f"(list/map-effect (({binder} ")
         self.expression(items, expected=None if item_type is None else list[item_type])
         w.write(f")) :max {maximum} :parallel {parallel} :workspace ")
+        # A Python literal would map to the definition line; without an entry of its own,
+        # a compiler refusal at it is shown at the map's line.
+        entries = len(self.source_map.entries)
         self.expression(directory)
+        if not isinstance(directory, Expr):
+            del self.source_map.entries[entries:]
         w.write(" ")
         self.region(work_trace, work_result, expected=_item_type(expected) or _item_type(value._annotation))
         w.write(")")

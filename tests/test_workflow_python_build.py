@@ -586,6 +586,36 @@ def test_provider_option_refusals_show_the_python_call_line(tmp_path, options, c
     assert (diagnostic.code, "agent(" in line) == (code, True)
 
 
+@pytest.mark.parametrize(("work", "workspace", "code", "marker"), [
+    ('agent(review(task=d), delivery="phased", timeout_sec=60)', "lambda d: d", "parallel_provider_boundary",
+     "parallel_map("),
+    ("agent(review(task=d), continue_session=session)", "lambda d: d", "parallel_session_append_boundary",
+     "parallel_map("),
+    ('match(ask("Go on?", returns=str), ANSWERED=lambda a: a.value, CANCELLED=lambda c: "no", '
+     'EXPIRED=lambda e: "no")', "lambda d: d", "parallel_host_input_boundary", "parallel_map("),
+    ("agent(review(task=d))", "lambda d: length(dirs)", "pure_expr_operand_type_mismatch", "workspace="),
+    ("agent(review(task=d))", "lambda d: 3", "pure_expr_operand_type_mismatch", "parallel_map("),
+])
+def test_parallel_map_compile_refusals_show_a_python_line_of_the_map(tmp_path, work, workspace, code, marker):
+    from orchestrator.py.build import build
+    source = authored(tmp_path, f'''
+    review = Prompt(text="Review {{task}}", fills={{"task": Text}}, returns=str)
+    agent = Provider("review")
+    @workflow
+    def run(dirs: list[str], session: str) -> list[str]:
+        return parallel_map(
+            dirs, lambda d: {work}, max=4, parallel=2,
+            workspace={workspace},
+        )
+    ''')
+    (tmp_path / "providers.json").write_text(json.dumps({"providers.review": "codex"}))
+    with pytest.raises(LispFrontendCompileError) as error:
+        build(source, workspace_root=tmp_path, provider_externs_file=tmp_path / "providers.json")
+    diagnostic = error.value.diagnostics[0]
+    line = source.read_text().splitlines()[diagnostic.span.start.line - 1]
+    assert (diagnostic.code, marker in line) == (code, True)
+
+
 def provider_source(project):
     return authored(project, '''
     review = Prompt(text="Review {task}", fills={"task": Text}, returns=str)
