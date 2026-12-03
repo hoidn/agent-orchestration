@@ -39,7 +39,9 @@ FORMS_WRITTEN = {
     ">=": "`>=` on a traced value",
     "int/div": "`//` on a traced integer",
     "int/mod": "`%` on a traced integer",
-    "not": "`not_`",
+    "not": "`not_` and `~`",
+    "and": "`&` on traced Booleans",
+    "or": "`|` on traced Booleans",
     "string/concat": "`concat`",
     "list/length": "`length`",
     "list/take": "`take`",
@@ -77,8 +79,6 @@ FORMS_WRITTEN = {
 FORMS_NOT_EXPOSED = {
     "agent": "No reference workflow needs one conversation across steps (design, Agent Sessions And "
              "Procedure References); " + _ORC_ONLY,
-    "and": "`all_of` on thunks writes nested `if`, which short-circuits the same way",
-    "or": "`any_of` on thunks writes nested `if`, which short-circuits the same way",
     "cond": "Nested `when` writes the same branches",
     "bind-proc": "A `Provider` with its options is the bound role; Python composes procedures by calling "
                  "Python functions (design, Agent Sessions And Procedure References)",
@@ -269,7 +269,7 @@ def run(task: str, notes: list[str], report: Report, target: Output, limit: int 
                                            else_=lambda: cont(State(count=current.count + 1))),
                  on_exhausted=lambda exhausted: exhausted.count)
     flag = all_of(lambda: first.ok, lambda: arithmetic(state, 1.5))
-    either = any_of(lambda: second.ok, lambda: not_(flag),
+    either = any_of(lambda: second.ok & flag, lambda: not_(flag) | flag,
                     lambda: any_of([flag, length(["a", task]) > 1, length(take(notes, 1)) == 0]))
     word = concat(answer, "!")
     return when(either, then=lambda: Ready(note=word, verdict=Verdict.ACCEPT), else_=lambda: Empty())

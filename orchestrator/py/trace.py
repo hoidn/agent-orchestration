@@ -68,6 +68,11 @@ class Expr:
     def __le__(self, other): return self._binary("<=", other, annotation=bool)
     def __gt__(self, other): return self._binary(">", other, annotation=bool)
     def __ge__(self, other): return self._binary(">=", other, annotation=bool)
+    def __and__(self, other): return self._binary("and", other, annotation=bool)
+    def __rand__(self, other): return self._binary("and", other, reverse=True, annotation=bool)
+    def __or__(self, other): return self._binary("or", other, annotation=bool)
+    def __ror__(self, other): return self._binary("or", other, reverse=True, annotation=bool)
+    def __invert__(self): return declaration_expression("op", ("not", self), bool)
 
     def _refuse(self, helper):
         raise PythonFrontendError("python_symbolic_coercion", f"Symbolic runtime values require {helper}")

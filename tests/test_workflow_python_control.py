@@ -302,6 +302,51 @@ def test_take_and_list_reductions_emit_the_list_operators(tmp_path):
     assert evaluate_closed_program(built.program, inputs).json_value() == {"first": [4, 5], "every": False, "some": True}
 
 
+def test_boolean_operators_evaluate_as_and_or(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(a: bool, b: bool, c: bool) -> bool:
+        return (a & b) | (a & c) | (b & c)
+    ''')
+    cases = [(a, b, c) for a in (False, True) for b in (False, True) for c in (False, True)]
+    assert [evaluate_closed_program(built.program, {"a": a, "b": b, "c": c}).value for a, b, c in cases] == \
+        [a + b + c >= 2 for a, b, c in cases]
+
+
+def test_negation_and_a_python_bool_operand(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(a: bool, b: bool) -> bool:
+        return ~a | (True & b)
+    ''')
+    cases = [(a, b) for a in (False, True) for b in (False, True)]
+    assert [evaluate_closed_program(built.program, {"a": a, "b": b}).value for a, b in cases] == \
+        [(not a) or b for a, b in cases]
+
+
+@pytest.mark.parametrize(("body", "error"), [
+    ("count == 1 & flag", LispFrontendCompileError),
+    ("count == 1 & other == 2", PythonFrontendError),
+])
+def test_a_comparison_beside_an_operator_without_parentheses_fails_at_build(tmp_path, body, error):
+    with pytest.raises(error):
+        compile_source(tmp_path, f'''
+    @workflow
+    def run(count: int, other: int, flag: bool) -> bool:
+        return {body}
+    ''')
+
+
+def test_or_between_loop_controls_is_still_refused(tmp_path):
+    with pytest.raises(PythonFrontendError) as error:
+        compile_source(tmp_path, '''
+    @workflow
+    def run() -> int:
+        return loop(state=0, max=2, body=lambda s: cont(s) | done(s), on_exhausted=lambda s: s)
+    ''')
+    assert error.value.code == "python_loop_control_not_tail"
+
+
 @pytest.mark.parametrize("call", ["any_of(flag)", "all_of(count)", "all_of(True)"])
 def test_one_argument_that_is_not_a_list_keeps_the_thunk_hint(tmp_path, call):
     with pytest.raises(PythonFrontendError, match="python_when_thunk_required"):
