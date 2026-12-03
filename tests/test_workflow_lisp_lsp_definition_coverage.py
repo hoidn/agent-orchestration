@@ -173,6 +173,9 @@ PROMPT_CASES = {
     "fill-in-a-let-proc-local": ((PROMPT_ENTRY, 37, 84), (PROMPT_ENTRY, 9, 31)),
     "fill-passed-to-a-macro": ((PROMPT_ENTRY, 40, 77), None),
     "provider-result-keyword": ((PROMPT_ENTRY, 23, 55), None),
+    # a macro call head goes to its `defmacro`; the names in its arguments still answer nothing
+    "macro-head": ((PROMPT_ENTRY, 39, 64), (PROMPT_ENTRY, 15, 2)),
+    "macro-head-around-a-prompt": ((PROMPT_ENTRY, 40, 63), (PROMPT_ENTRY, 16, 2)),
     "returns-type-from-other-module": ((PROMPT_ENTRY, 35, 50), (PROMPT_LIB, 6, 2)),
     "inputs-name": ((PROMPT_ENTRY, 35, 32), (PROMPT_ENTRY, 21, 26)),
     # the index holds a let-proc local, a macro-made application and one passed to a macro, and every
@@ -253,3 +256,11 @@ def test_definition_of_types_locals_and_imports(coverage_server: _Workspace, cas
 def test_definition_of_prompt_references(prompt_server: _Workspace, case: str) -> None:
     cursor, expected = PROMPT_CASES[case]
     assert prompt_server.definition(*cursor) == expected
+
+
+def test_a_macro_head_answers_the_location_of_its_defmacro(prompt_server: _Workspace) -> None:
+    path = prompt_server.root / PROMPT_ENTRY
+    location = prompt_server.session.request("textDocument/definition", {
+        "textDocument": {"uri": path.as_uri()}, "position": {"line": 39, "character": 65}})["result"]
+    assert location == {"uri": path.as_uri(), "range": {
+        "start": {"line": 15, "character": 2}, "end": {"line": 15, "character": 46}}}

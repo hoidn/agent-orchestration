@@ -167,9 +167,9 @@ class SemanticToken:
 class HoverTarget:
     """What hover says about one definition span (language-server design, "Hover").
 
-    `kind` is `procedure`, `workflow`, `prompt`, `module`, `record`, `union`, `enum`, `path`, `binding`,
+    `kind` is `procedure`, `workflow`, `prompt`, `macro`, `module`, `record`, `union`, `enum`, `path`, `binding`,
     `provider`, `prompt file` or `command`; `text` is a callable's compiler-rendered signature and effects, a
-    prompt's decoded template (whose span `template_span` ends the prompt's header) or what an extern or a
+    prompt's decoded template (whose span `template_span` ends the prompt's header; a macro's ends its) or what an extern or a
     command is bound to.
     """
 
@@ -506,8 +506,8 @@ def _own_names(
     syntax: Mapping[SourceSpan, object],
     symbols: tuple[tuple[Path, tuple[NavigationSymbol, ...]], ...],
 ) -> tuple[tuple[SourceSpan, SourceSpan], ...]:
-    """Each definition span with its name's: a symbol's selection, a `defprompt` or module name, a binder itself,
-    an authored `loop-state` seed field.
+    """Each definition span with its name's: a symbol's selection, a `defprompt`, `defmacro` or module name, a
+    binder itself, an authored `loop-state` seed field.
 
     A module's name belongs to its whole-file span, the target of `import` links, not to its `defmodule` symbol.
     """
@@ -525,6 +525,10 @@ def _own_names(
             names[declaration.span] = name.span
             names.update(_list_names(declaration.slots, syntax))
         names.update(_member_names(compiled.module, syntax))
+        for name, macro in collect_macro_catalog(source.syntax_module).definitions_by_name.items():
+            identifier = _identifier_at(syntax.get(macro.span), 1, name)
+            if identifier is not None:
+                names[macro.span] = identifier.span
     owners = tuple(owner for compiled in compile_result.compiled_results_by_name.values()
                    for owner in _authored_owners(compiled))
     names.update((span, span) for span in _binder_kinds(owners, syntax))
@@ -566,7 +570,7 @@ def _typed_hover_views(
                        for span, name, binding in _command_names(compiled, syntax))
     found: dict[SourceSpan, set[HoverTarget]] = {}
     for span, target in (*_callable_targets(definition_spans, completions), *_declared_targets(compile_result), *externs,
-                         *_loop_state_targets(compile_result)):
+                         *_loop_state_targets(compile_result), *_macro_targets(compile_result)):
         found.setdefault(span, set()).add(target)
     lines = _type_lines_by_span(tables, syntax)
     return {
@@ -803,6 +807,16 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
                 yield from ((slot.span, HoverTarget("slot", slot.name, _slot_line(slot))) for slot in declaration.slots)
 
 
+def _macro_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tuple[SourceSpan, HoverTarget]]:
+    """Each `defmacro` of the compile but a library form's, whose head hover shows the form registry's text:
+    its header, up to its template (`template_span`)."""
+
+    for module_name, source in compile_result.graph.modules_by_name.items():
+        for name, macro in collect_macro_catalog(source.syntax_module).definitions_by_name.items():
+            if not _library_form(module_name, name):
+                yield macro.span, HoverTarget("macro", name, template_span=macro.template.span)
+
+
 def _member_targets(module: object) -> Iterator[tuple[SourceSpan, HoverTarget]]:
     """Each record field of a module, with its `Record.field: Type` line as written (a variant's field:
     `Union.VARIANT.field: Type`); each variant and enum value."""
@@ -847,7 +861,7 @@ def _builtin_hovers(
     first atom is a name the author chose (a `loop-state` field, a binding, a slot) is none, even when that
     name is spelled like a form. Nothing inside a `defmacro` or a macro call's arguments; a library form
     called as a macro (`review-revise-loop`, any spelling the import allows) answers on its head only. A
-    token that is a definition's own name or a link's reference keeps that answer. The file header and the
+    token that is a definition's own name or a link's reference keeps that answer, but for a macro call head. The file header and the
     directives answer from the reader's `header_tokens` (`_header_rows`). A built-in symbol written as a
     keyword's value (`relpath` after `:kind`, `_SYMBOL_VALUE_KEYWORDS`) shows that keyword's text.
     """
@@ -863,7 +877,8 @@ def _builtin_hovers(
             rows.update(_form_rows(syntax_node_datum(form), (), walk))
         rows.update(_header_rows(source.syntax_module))
         rows.update(_builtin_type_rows(compiled, source.path, syntax))
-    taken = {_span_key(span) for span in (*(name for _, name in own_names), *(link.reference_span for link in links))}
+    taken = {_span_key(span) for span in (*(name for _, name in own_names),
+                                          *(link.reference_span for link in links if link.reference_kind != "macro-call"))}
     return tuple((span, text) for span, text in rows.items() if _span_key(span) not in taken)
 
 
@@ -903,11 +918,16 @@ def _macro_forms(compile_result: LinkedStage3CompileResult, source: object, comp
         return forms
     scope = build_import_scope(compiled.module, export_surfaces_by_name=compile_result.graph.export_surfaces_by_name)
     for name, binding in scope.macro_bindings.items():
-        spec = get_form_spec(binding.member_name)
-        library = spec is not None and spec.kind is FormKind.STDLIB_EXTENSION and (
-            spec.owner_module == f"stdlib_modules/{binding.module_name}.orc")
-        forms.setdefault(name, binding.member_name if library else None)
+        forms.setdefault(name, binding.member_name if _library_form(binding.module_name, binding.member_name) else None)
     return forms
+
+
+def _library_form(module_name: str, name: str) -> bool:
+    """Whether a macro of a module is a library form of the registry (`review-revise-loop` of `std/phase`)."""
+
+    spec = get_form_spec(name)
+    return spec is not None and spec.kind is FormKind.STDLIB_EXTENSION and (
+        spec.owner_module == f"stdlib_modules/{module_name}.orc")
 
 
 # Keywords whose value is a built-in symbol, not an author's name: there the symbol shows the keyword's text.
@@ -1217,6 +1237,8 @@ def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None,
         parts.append(_fence("text", target.text))
     elif target.kind in ("procedure", "workflow"):
         parts.append(_fence("text", target.text if call is None else f"{target.text}\n{call}"))
+    elif target.kind == "macro" and target.template_span is not None:
+        parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, target.template_span.start.offset)))
     elif target.kind != "module":
         line_end = source.find("\n", definition.end.offset)
         parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, len(source) if line_end < 0 else line_end)))
@@ -1592,6 +1614,24 @@ def _macro_semantic_tokens(
             yield SemanticToken(head.span, "macro")
 
 
+def _macro_call_links(
+    compile_result: LinkedStage3CompileResult,
+    syntax: Mapping[SourceSpan, object],
+) -> Iterator[DefinitionLink]:
+    """Each macro call head to the `defmacro` it calls, both from the expansion frames: the module's own macro,
+    an imported one, a library form called as a macro, under any spelling the import allows. A head inside a
+    `defmacro` or inside another macro call's arguments gets none."""
+
+    frames = _expansion_frames(compile_result)
+    placed = _placement(compile_result, syntax)
+    for frame in frames:
+        head = _identifier_at(syntax.get(frame.call_span), 0)
+        if head is None or not placed(head.span) or type(syntax.get(frame.definition_span)) is not SyntaxList:
+            continue
+        if not any(other.call_span != frame.call_span and _holds(other.call_span, head.span) for other in frames):
+            yield DefinitionLink("macro-call", head.span, frame.macro_name, "macro", frame.definition_span)
+
+
 def _expansion_frames(compile_result: LinkedStage3CompileResult) -> set[ExpansionFrame]:
     """The macro-expansion frames on the definitions and on the nodes of the unspecialized bodies."""
 
@@ -1852,6 +1892,7 @@ def _coverage_links(
     candidates.extend(_keyword_links(compile_result, syntax, keywords))
     candidates.extend(_member_links(compile_result, syntax))
     candidates.extend(_constructor_links_without_rows(compile_result, syntax, keywords))
+    candidates.extend(_macro_call_links(compile_result, syntax))
     targets: dict[tuple[str, int, int], set[SourceSpan]] = {}
     for link in candidates:
         targets.setdefault(_span_key(link.reference_span), set()).add(link.definition_span)
@@ -2467,6 +2508,7 @@ def _uses(
 def _import_links(compile_result: LinkedStage3CompileResult) -> Iterator[DefinitionLink]:
     """The module path of an `import` to its file, and each `:only` name to the exported definition."""
 
+    macros = _macro_spans(compile_result)
     for compiled in compile_result.compiled_results_by_name.values():
         for directive in compiled.module.imports:
             imported = compile_result.compiled_results_by_name.get(directive.module_name)
@@ -2478,7 +2520,7 @@ def _import_links(compile_result: LinkedStage3CompileResult) -> Iterator[Definit
             )
             for name, span in zip(directive.only, directive.only_spans, strict=True):
                 binding = surface.binding_for(name)
-                target = None if binding is None else _exported_definition_span(imported, binding)
+                target = None if binding is None else _exported_definition_span(imported, binding, macros)
                 if target is not None:
                     yield DefinitionLink("import-name", span, binding.canonical_name, "export", target)
 
@@ -2486,6 +2528,7 @@ def _import_links(compile_result: LinkedStage3CompileResult) -> Iterator[Definit
 def _export_links(compile_result: LinkedStage3CompileResult) -> Iterator[DefinitionLink]:
     """Each name of a module's `export` to the definition it exports, by `ExportDirective.name_spans`."""
 
+    macros = _macro_spans(compile_result)
     for module_name, source in compile_result.graph.modules_by_name.items():
         compiled = compile_result.compiled_results_by_name.get(module_name)
         surface = compile_result.graph.export_surfaces_by_name.get(module_name)
@@ -2494,13 +2537,25 @@ def _export_links(compile_result: LinkedStage3CompileResult) -> Iterator[Definit
             continue
         for name, span in zip(directive.names, directive.name_spans, strict=True):
             binding = surface.binding_for(name)
-            target = None if binding is None else _exported_definition_span(compiled, binding)
+            target = None if binding is None else _exported_definition_span(compiled, binding, macros)
             if target is not None:
                 yield DefinitionLink("export-name", span, binding.canonical_name, "export", target)
 
 
-def _exported_definition_span(imported: object, binding: object) -> SourceSpan | None:
-    """The definition an export-surface binding names: a procedure, workflow, prompt or type of its module."""
+def _macro_spans(compile_result: LinkedStage3CompileResult) -> dict[tuple[str, str], SourceSpan]:
+    """The `defmacro` form of each macro of the compile, by module and macro name."""
+
+    return {(module_name, name): macro.span for module_name, source in compile_result.graph.modules_by_name.items()
+            for name, macro in collect_macro_catalog(source.syntax_module).definitions_by_name.items()}
+
+
+def _exported_definition_span(
+    imported: object, binding: object, macros: Mapping[tuple[str, str], SourceSpan]
+) -> SourceSpan | None:
+    """The definition an export-surface binding names: a procedure, workflow, prompt, type or macro of its module."""
+
+    if binding.kind == "macro":
+        return macros.get((binding.module_name, binding.member_name))
 
     if binding.kind in ("procedure", "workflow"):
         catalog = imported.procedure_catalog if binding.kind == "procedure" else imported.workflow_catalog
@@ -3397,12 +3452,13 @@ _REFERENCE_KINDS = frozenset(
         "export-name",
         "field-name",
         "fill-keyword",
+        "macro-call",
         "argument-keyword",
         "member-name",
     }
 )
 _TARGET_KINDS = frozenset(
-    {"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field", "slot", "member"})
+    {"procedure", "workflow", "prompt", "type", "binding", "module", "export", "field", "slot", "member", "macro"})
 
 
 def _procedure_completion(

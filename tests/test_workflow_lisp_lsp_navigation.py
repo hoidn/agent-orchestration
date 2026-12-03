@@ -1360,6 +1360,7 @@ def test_macro_consumed_proc_refs_and_macro_heads_have_no_l5_rows() -> None:
     assert all(
         link.reference_span.start.offset not in excluded_offsets
         for link in index.definition_links
+        if link.reference_kind != "macro-call"  # the macro head goes to its `defmacro`, not an L5 row
     )
     direct_call = next(
         link

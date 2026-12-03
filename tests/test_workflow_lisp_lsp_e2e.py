@@ -572,6 +572,13 @@ def test_current_l5_authored_reference_navigation_is_read_only(
             "end": {"line": 8, "character": 30},
         },
     }
+    expected_macro_definition = {  # the module's own `defmacro review-revise-loop`, not the library form
+        "uri": entry_path.as_uri(),
+        "range": {
+            "start": {"line": 19, "character": 2},
+            "end": {"line": 19, "character": 56},
+        },
+    }
     expected_workflow_definition = {
         "uri": entry_path.as_uri(),
         "range": {
@@ -631,7 +638,7 @@ def test_current_l5_authored_reference_navigation_is_read_only(
             (prompt_reference_end, None),
             (fill_keyword_start + 1, expected_slot_definition),
             (adjacent_argument_start + 1, expected_parameter_definition),
-            (macro_reference_start + 1, None),
+            (macro_reference_start + 1, expected_macro_definition),
             (review_proc_ref_start + 1, None),
             (fix_proc_ref_start + 1, None),
             (direct_call_start + 1, expected_workflow_definition),

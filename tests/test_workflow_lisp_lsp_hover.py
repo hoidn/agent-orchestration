@@ -245,10 +245,12 @@ PROMPT_CASES = {
                 "**binding** `k` · `lsp_prompt_tokens/entry.orc:37`", ("lisp", "(local (let-proc ((g ((k String)) -> Note"))),
         ),
     ),
-    # answers nothing
     # a `let-proc` local's call: its type, never its generated name
     "let-proc-local-call-head": ((ENTRY, 38, 21), ((38, 21, 38, 22), _types("(g …): lsp_prompt_tokens/lib::Note"))),
-    "macro-head": ((ENTRY, 39, 64), None),
+    # a macro head: its `defmacro` header, up to the template
+    "macro-head": ((ENTRY, 39, 64), ((39, 64, 39, 70), _hover(
+        "**macro** `ask-it` · `lsp_prompt_tokens/entry.orc:16`", ("lisp", "(defmacro ask-it (m)")))),
+    # answers nothing
     "name-passed-to-a-macro": ((ENTRY, 39, 71), None),
     "prompt-passed-to-a-macro": ((ENTRY, 40, 69), None),
     "string-literal": ((ENTRY, 22, 77), None),
@@ -647,7 +649,8 @@ GENERIC_CASES = {
             ("text", f"{RELAY}\n{NOTE_CALL}")))),
     ),
     "name-inside-a-macro-expansion": ((ENTRY, 39, 71), None),
-    "macro-head": ((ENTRY, 39, 64), None),
+    "macro-head": ((ENTRY, 39, 64), ((39, 64, 39, 70), _hover(
+        "**macro** `ask-it` · `lsp_prompt_tokens/entry.orc:16`", ("lisp", "(defmacro ask-it (m)")))),
 }
 
 
