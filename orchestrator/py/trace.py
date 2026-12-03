@@ -168,7 +168,7 @@ class Trace:
 
     def expression(self, kind, args, annotation=None, *, site=None):
         site = site or author_site()
-        if kind in {"when", "match"}:
+        if kind in {"when", "match", "parallel_map"}:
             self.validate_value(args[0], site=site)
         elif kind == "loop":
             self.validate_value(args[:2], site=site)
@@ -191,7 +191,7 @@ class Trace:
             self._validate_scope(value._scope, site or value._site)
             if value._kind == "when":
                 self.validate_value(value._args[0], site=site)
-            elif value._kind == "match":
+            elif value._kind in {"match", "parallel_map"}:
                 self.validate_value(value._args[0], site=site)
             elif value._kind == "loop":
                 self.validate_value(value._args[:2], site=site)
@@ -230,7 +230,8 @@ class Trace:
 
     def region(self, function, *, binder_type=None, binder_prefix="case",
                binder_required=False, loop_owner=_INHERIT_LOOP_OWNER,
-               loop_state_type=_INHERIT_LOOP_STATE):
+               loop_state_type=_INHERIT_LOOP_STATE, binder=None):
+        """Trace `function` in a child scope; `binder`, if given, names its parameter in place of a fresh one."""
         has_binder = binder_type is not None or binder_required
         if not callable(function):
             code = "python_match_binder_required" if has_binder else "python_when_thunk_required"
@@ -250,10 +251,9 @@ class Trace:
             detail = "one named binder" if expected else "zero arguments"
             raise PythonFrontendError(code, f"Control callbacks require {detail}", site=author_site())
         child = self.child(loop_owner=loop_owner, loop_state_type=loop_state_type)
-        binder = None
         arguments = {}
         if has_binder:
-            binder = child.fresh(binder_prefix)
+            binder = binder or child.fresh(binder_prefix)
             arguments[parameters[0].name] = child.reference(binder, binder_type, kind="case_ref")
         result = child.run(function, arguments)
         return child, result, binder
@@ -522,6 +522,25 @@ def loop(*, state, max, body, on_exhausted, name=None):
     annotation = _branch_annotation(trace.generator, result_values)
     return trace.bind(trace.expression(
         "loop", (max, state, body_region, exhausted_region, owner), annotation,
+    ), binder=binder)
+
+
+def parallel_map(items, body, *, max, parallel, workspace, name=None):
+    """`list/map-effect` with `:parallel`: `body` traced once with the item bound, `workspace` under the same binder."""
+    trace = active_trace()
+    trace.validate_value(items)
+    item_type = (_item_type(items._annotation) if isinstance(items, Expr)
+                 else _branch_annotation(trace.generator, items))
+    binder = trace.reserve("parallel_map", name)
+    work = trace.region(body, binder_type=item_type, binder_required=True, binder_prefix="item",
+                        loop_owner=None, loop_state_type=None)
+    _trace, directory, _binder = trace.region(
+        workspace, binder_type=item_type, binder_required=True, binder=work[2],
+        loop_owner=None, loop_state_type=None)
+    result_type = _branch_annotation(trace.generator, (work[1],))
+    return trace.bind(trace.expression(
+        "parallel_map", (items, work, directory, max, parallel, item_type),
+        None if result_type is None else list[result_type],
     ), binder=binder)
 
 

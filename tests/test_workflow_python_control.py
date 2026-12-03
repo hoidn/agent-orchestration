@@ -10,6 +10,7 @@ from orchestrator.py.diagnostics import PythonFrontendError
 from orchestrator.py import concat
 from orchestrator.py.trace import Expr, TraceScope
 from tests.test_workflow_python_declarations import compile_source
+from tests.test_workflow_python_procedures import _compile_with_commands
 
 
 def _provider_run(program, inputs, events):
@@ -367,6 +368,68 @@ def test_or_else_reads_an_optional_parameter(tmp_path):
         return or_else(note, "none")
     ''')
     assert evaluate_closed_program(built.program, {"note": None}).value == "none"
+
+
+_PROBE = {"probe": {"stable_command": ["python", "probe.py"], "closure": ["probe.py"]}}
+
+
+def test_a_binding_read_in_the_work_per_item_takes_its_type_from_that_use(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    @variant
+    class A:
+        value: int
+    @variant
+    class B:
+        value: int
+    @variant
+    class C:
+        value: int
+    First = A | B
+    Second = A | C
+    probe = Command("probe", returns=int)
+    @workflow
+    def consume(value: First) -> int:
+        return match(value, A=lambda a: probe("python", "probe.py", a.value), B=lambda b: b.value)
+    @workflow
+    def run(flag: bool, dirs: list[str]) -> list[int]:
+        choice = when(flag, then=lambda: A(value=1), else_=lambda: A(value=2))
+        return parallel_map(dirs, lambda d: consume(choice), max=4, parallel=2, workspace=lambda d: d)
+    ''', _PROBE)
+    assert built.program.digest
+
+
+def test_a_map_result_reads_as_a_list_of_the_work_type(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    @record
+    class Checked:
+        passed: bool
+    check = Command("probe", returns=Checked)
+    @workflow
+    def run(dirs: list[str]) -> bool:
+        checked = parallel_map(dirs, lambda d: check("python", "probe.py", d), max=4, parallel=2,
+                               workspace=lambda d: d)
+        return or_else(first(checked), Checked(passed=False)).passed
+    ''', _PROBE)
+    assert built.program.digest
+
+
+def test_a_map_nests_with_loops(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    probe = Command("probe", returns=int)
+    def work(d):
+        return loop(state=probe("python", "probe.py", d), max=3,
+                    body=lambda s: when(s >= 2, then=lambda: done(s),
+                                        else_=lambda: cont(probe("python", "probe.py", d, s))),
+                    on_exhausted=lambda s: s)
+    @workflow
+    def run(dirs: list[str]) -> int:
+        return loop(state=0, max=2,
+                    body=lambda n: when(n >= 1, then=lambda: done(n),
+                                        else_=lambda: cont(length(parallel_map(
+                                            dirs, work, max=4, parallel=2, workspace=lambda d: d)))),
+                    on_exhausted=lambda n: n)
+    ''', _PROBE)
+    assert built.program.digest
 
 
 @pytest.mark.parametrize("call", ["any_of(flag)", "all_of(count)", "all_of(True)"])

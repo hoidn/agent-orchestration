@@ -53,6 +53,7 @@ FORMS_WRITTEN = {
     "if": "`when`, and `all_of`/`any_of` on thunks",
     "match": "`match`",
     "loop/recur": "`loop`",
+    "list/map-effect": "`parallel_map`",
     "fn": "the `body` callback of `loop`",
     "continue": "`cont`",
     "done": "`done`",
@@ -101,8 +102,7 @@ FORMS_NOT_EXPOSED = {
     "list/append": "No Python construct is mapped to it yet; " + _ORC_ONLY,
     "list/empty?": "No Python construct is mapped to it yet; `length(items) == 0` tests the same",
     "some?": "No Python construct is mapped to it yet; " + _ORC_ONLY,
-    "list/map": "Python has no pure list map; the parallel map is proposed and not selected; " + _ORC_ONLY,
-    "list/map-effect": "The parallel map is proposed and not selected (design, Parallel Map); " + _ORC_ONLY,
+    "list/map": "No reference workflow needs a pure map from Python (design, Parallel Map); " + _ORC_ONLY,
     "loop-state": "`loop` carries a constructed `@record` as its state",
     "record-update": "Construct the record again with every field",
     "string/empty?": "No Python construct is mapped to it yet; `concat` and `==` on \"\" test the same",
@@ -135,6 +135,9 @@ KEYWORDS_WRITTEN = {
     ("defworkflow", ":default"): "a default on a `@workflow` parameter",
     ("import", ":as"): "every import",
     ("loop/recur", ":max"): "`max=` on `loop`",
+    ("list/map-effect", ":max"): "`max=` on `parallel_map`",
+    ("list/map-effect", ":parallel"): "`parallel=` on `parallel_map`",
+    ("list/map-effect", ":workspace"): "`workspace=` on `parallel_map`",
     ("loop/recur", ":state"): "`state=` on `loop`",
     ("loop/recur", ":on-exhausted"): "`on_exhausted=` on `loop`",
     ("provider-result", ":prompt"): "the prompt application given to a `Provider` call",
@@ -261,6 +264,8 @@ def run(task: str, notes: list[str], report: Report, target: Output, limit: int 
           delivery="composed", continue_session=task)
     second = helper(task)
     counted = checked(task)
+    parallel_map(notes, lambda note: probe("python", "probe.py", note), max=2, parallel=2,
+                 workspace=lambda note: note)
     asked = ask("Review?", returns=str, timeout_sec=60, show=(report, Report("extra.md")))
     answer = match(asked, ANSWERED=lambda answered: answered.value,
                    CANCELLED=lambda cancelled: cancelled.by, EXPIRED=lambda _: "expired")
