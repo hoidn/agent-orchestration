@@ -526,6 +526,8 @@ _MAP_SOURCES = {
     "items []": _map_call(items="[]"),
     'items ["a", 1]': _map_call(items='["a", 1]'),
     "items a traced str": _map_call(items="note"),
+    "items a tuple": _map_call(items='("a", "b")'),
+    "items a generator": _map_call(items='(d for d in ["a", "b"])'),
     "done of the enclosing loop": _MAP_LOOP_CONTROL.format(control="done"),
     "cont of the enclosing loop": _MAP_LOOP_CONTROL.format(control="cont"),
     "item kept and used after the map": '''
@@ -557,6 +559,8 @@ _MAP_SOURCES = {
     ("items []", "python_parallel_map_items_untyped"),
     ('items ["a", 1]', "python_parallel_map_items_untyped"),
     ("items a traced str", "python_parallel_map_items_untyped"),
+    ("items a tuple", "python_parallel_map_items_untyped"),
+    ("items a generator", "python_parallel_map_items_untyped"),
     ("done of the enclosing loop", "python_loop_control_owner_mismatch"),
     ("cont of the enclosing loop", "python_loop_control_owner_mismatch"),
     ("item kept and used after the map", "python_scope_escape"),

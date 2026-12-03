@@ -533,14 +533,20 @@ def _require_positive_bound(name, value):
             f"not {value!r}", site=author_site())
 
 
+def _map_item_type(generator, items):
+    """The item type of a traced `list[T]` or of a Python list of values of one type; None for anything else."""
+    if isinstance(items, Expr):
+        return _item_type(items._annotation)
+    return _branch_annotation(generator, items) if isinstance(items, list) else None
+
+
 def parallel_map(items, body, *, max, parallel, workspace, name=None):
     """`list/map-effect` with `:parallel`: `body` traced once with the item bound, `workspace` under the same binder."""
     trace = active_trace()
     trace.validate_value(items)
     _require_positive_bound("max", max)
     _require_positive_bound("parallel", parallel)
-    item_type = (_item_type(items._annotation) if isinstance(items, Expr)
-                 else _branch_annotation(trace.generator, items))
+    item_type = _map_item_type(trace.generator, items)
     if item_type is None:
         raise PythonFrontendError("python_parallel_map_items_untyped",
             "parallel_map items must be a traced list[T] or a non-empty Python list of values of one type",
