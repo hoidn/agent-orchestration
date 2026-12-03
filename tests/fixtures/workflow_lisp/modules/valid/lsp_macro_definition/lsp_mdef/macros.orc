@@ -17,4 +17,5 @@
       a
       a
       a
-      a)))
+      a))
+  (defmacro last-in-file (text) text))

@@ -191,6 +191,9 @@ MACRO_HOVER_CASES = {
     "long-macro-cut": ((MACROS, 6, "long-concat"), _macro_hover(
         "long-concat", "lsp_mdef/macros.orc:7", "(defmacro long-concat (a)", "  (string/concat", *["    a"] * 9,
         "… (+3 lines)")),
+    # the last form of a file: the form alone, without the `)` that closes the file on the same line
+    "last-form-of-the-file": ((MACROS, 20, "last-in-file"), _macro_hover(
+        "last-in-file", "lsp_mdef/macros.orc:21", "(defmacro last-in-file (text) text)")),
 }
 
 

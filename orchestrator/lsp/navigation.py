@@ -1222,6 +1222,7 @@ def _typed_subject(
 
 
 _EXTERN_KINDS = frozenset({"provider", "prompt file"})
+_WHOLE_FORM_KINDS = frozenset({"record", "union", "enum", "path", "macro"})  # shown as the form written
 _SUMMARY_KINDS = frozenset({"field", "slot"})  # `text` is one line naming the type, shown first as types are
 
 
@@ -1240,6 +1241,8 @@ def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None,
         parts.append(_fence("text", target.text))
     elif target.kind in ("procedure", "workflow"):
         parts.append(_fence("text", target.text if call is None else f"{target.text}\n{call}"))
+    elif target.kind in _WHOLE_FORM_KINDS:  # the form alone: not the `)` that closes the file after a last form
+        parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, definition.end.offset)))
     elif target.kind != "module":
         line_end = source.find("\n", definition.end.offset)
         parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, len(source) if line_end < 0 else line_end)))
