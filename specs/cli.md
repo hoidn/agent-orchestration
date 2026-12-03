@@ -529,7 +529,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   template opens its input) or `headless` (Codex's task launch, and an `agy` fork's, whose input is closed), each
   with the reason the call is not interactive, among them `interactive_task_one_word` for a task of one word on any
   of those templates, and for `agy` `interactive_no_timeout` (no `:timeout-sec`), `interactive_store_unsupported`
-  (its conversation index is missing or lacks a column the turn reads) and `interactive_fork_session` (a
+  (its conversation index is missing, lacks a column the turn reads, or could not be read within about a second)
+  and `interactive_fork_session` (a
   `:fork-session` call); a
   call that started interactive and whose client did not take the task (for `agy`, among others, a directory it
   does not trust, whose dialog is refused at once) prints a second line for its fallback. An interactive `agy` turn

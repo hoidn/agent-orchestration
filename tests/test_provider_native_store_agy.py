@@ -12,6 +12,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from urllib.parse import quote
 
@@ -288,6 +289,48 @@ def test_index_shape_of_a_missing_index_is_unsupported_and_creates_nothing(tmp_p
 def test_index_shape_of_a_file_that_is_no_database_is_unsupported(tmp_path):
     (tmp_path / INDEX).write_bytes(b"not a database, just some bytes" * 10)
     assert agy_index_supported(tmp_path) is False
+
+
+def _held_index(home: Path, seconds: float) -> threading.Thread:
+    """A writer that holds the index in exclusive locking mode from now for `seconds`, as another `agy` start writing
+    it does for a moment."""
+    writer = sqlite3.connect(home / INDEX, check_same_thread=False)
+    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
+    writer.execute("UPDATE conversation_summaries SET status = status")
+    writer.commit()
+    release = threading.Timer(seconds, writer.close)
+    release.start()
+    return release
+
+
+def test_index_shape_held_by_a_writer_for_less_than_the_wait_is_read_and_supported(tmp_path):
+    _index(tmp_path)
+    release = _held_index(tmp_path, 0.4)
+    try:
+        assert agy_index_supported(tmp_path) is True
+    finally:
+        release.join(timeout=10)
+
+
+def test_index_shape_held_by_a_writer_for_longer_than_the_wait_is_unsupported_after_the_wait(tmp_path):
+    _index(tmp_path)
+    release = _held_index(tmp_path, 3.0)
+    started = time.monotonic()
+    try:
+        supported = agy_index_supported(tmp_path)
+        waited = time.monotonic() - started
+    finally:
+        release.join(timeout=10)
+    assert (supported, 0.8 <= waited <= 2.0) == (False, True), waited
+
+
+@pytest.mark.parametrize("columns", [None, "conversation_id TEXT PRIMARY KEY, status TEXT, workspace_uris TEXT"],
+                         ids=["missing_index", "missing_column"])
+def test_index_shape_missing_or_without_a_column_is_answered_at_once(tmp_path, columns):
+    if columns is not None:
+        _index(tmp_path, columns=columns)
+    started = time.monotonic()
+    assert (agy_index_supported(tmp_path), time.monotonic() - started < 0.3) == (False, True)
 
 
 def test_index_row_reads_status_and_not_fully_idle(tmp_path, index_reader):

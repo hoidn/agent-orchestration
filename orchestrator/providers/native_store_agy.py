@@ -209,11 +209,9 @@ class AgyIndex:
             raise
 
     def columns(self) -> frozenset[str]:
-        """The columns of `conversation_summaries`; none when the index is missing, unreadable or has no such table."""
-        try:
-            return frozenset(row[1] for row in self._read("PRAGMA table_info(conversation_summaries)"))
-        except (OSError, sqlite3.Error):
-            return frozenset()
+        """The columns of `conversation_summaries`, none without such a table; a missing index raises
+        `FileNotFoundError`, a failed read `OSError` or `sqlite3.Error`."""
+        return frozenset(row[1] for row in self._read("PRAGMA table_info(conversation_summaries)"))
 
     def row(self, conversation_id: str) -> AgyIndexRow:
         """The index row of `conversation_id`, by its primary key."""
@@ -232,12 +230,27 @@ class AgyIndex:
         return AgyIndexRow("present", status, not_fully_idle, workspace_uris)
 
 
+INDEX_BUSY_WAIT_SEC = 1.0      # how long the check before the start tries again an index it cannot read
+INDEX_BUSY_POLL_SEC = 0.1
+
+
 def agy_index_supported(home: Path) -> bool:
     """Whether the index exists with the columns the turn reads (`INDEX_COLUMNS`), read over an `AgyIndex` that is
-    closed again; a missing or unreadable index is not."""
+    closed again. A missing index or a missing column is an answer at once; a read that fails (another `agy` start
+    holding the index for a moment, as the items of one map do) is tried again every `INDEX_BUSY_POLL_SEC` for up to
+    `INDEX_BUSY_WAIT_SEC`, and an index still unreadable then is not supported."""
     index = AgyIndex(home)
+    deadline = time.monotonic() + INDEX_BUSY_WAIT_SEC
     try:
-        return INDEX_COLUMNS <= index.columns()
+        while True:
+            try:
+                return INDEX_COLUMNS <= index.columns()
+            except FileNotFoundError:
+                return False
+            except (OSError, sqlite3.Error):
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(INDEX_BUSY_POLL_SEC)
     finally:
         index.close()
 

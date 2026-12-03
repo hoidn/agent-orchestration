@@ -84,7 +84,8 @@ REASONS = {
     "interactive_tmux_unavailable": "tmux is not installed, or its private server's directory cannot be set up",
     "interactive_task_too_long": f"the tmux command would be {TMUX_COMMAND_LIMIT} bytes or more",
     "interactive_task_not_taken": "the client did not take the task (a dialog, or it exited first)",
-    "interactive_store_unsupported": "the CLI's conversation index does not have the columns the turn reads",
+    "interactive_store_unsupported": "the CLI's conversation index is missing, lacks the columns the turn reads, "
+                                     "or could not be read within a second",
     "interactive_fork_session": "the call forks a session, whose task turn is not run in a terminal",
     "interactive_no_timeout": "the call has no :timeout-sec, which bounds a turn whose end the CLI may never report",
 }
@@ -777,7 +778,8 @@ class _AgyReader:
     @staticmethod
     def headless_reason(env: Mapping[str, str], timeout_sec) -> str | None:
         """Asked before the reservation: no `:timeout-sec` (a rule that stalls would hold the call for ever), or a
-        conversation index without the columns the turn reads (AG4)."""
+        conversation index that is missing, lacks the columns the turn reads, or is still unreadable after about a
+        second (`agy_index_supported`, AG4)."""
         if timeout_sec is None:
             return "interactive_no_timeout"
         try:

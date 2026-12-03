@@ -1754,8 +1754,10 @@ headless with its input closed).
     be set up (nothing has launched yet);
   - `interactive_no_timeout` (`agy`): the call has no `:timeout-sec`;
   - `interactive_store_unsupported` (`agy`): the conversation index (`conversation_summaries.db` in the client's
-    `agy` home) is missing or its table `conversation_summaries` lacks a column the turn reads
-    (`conversation_id`, `status`, `not_fully_idle`, `workspace_uris`); no version is refused;
+    `agy` home) is missing, its table `conversation_summaries` lacks a column the turn reads
+    (`conversation_id`, `status`, `not_fully_idle`, `workspace_uris`), or it could not be read: a failed read (another
+    `agy` start holding the index for a moment, as the items of one map do) is tried again for about a second first;
+    a missing index or column is an answer at once; no version is refused;
   - `interactive_task_too_long`: the pane command would be 16,000 bytes or more;
   - `interactive_task_not_taken`: the client did not take the task within 60 seconds of its start (a dialog at
     start, such as Claude's folder-trust question in a git repository it has never opened, or Codex's sign-in

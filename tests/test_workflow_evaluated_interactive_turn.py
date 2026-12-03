@@ -2309,6 +2309,42 @@ def test_agy_headless_with_its_reason_when_the_index_lacks_a_column_the_turn_rea
     assert (_interactive(kit), (kit.control / "tui-item0").exists()) == (None, False)
 
 
+def _agy_index_held(home: Path) -> sqlite3.Connection:
+    writer = sqlite3.connect(home / "conversation_summaries.db", check_same_thread=False)
+    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
+    writer.execute("UPDATE conversation_summaries SET status = status")
+    writer.commit()
+    return writer
+
+
+@pytest.mark.parametrize("held, reason", [(0.4, None), (3.0, "interactive_store_unsupported")],
+                         ids=["shorter_than_the_wait", "longer_than_the_wait"])
+def test_agy_check_before_the_start_waits_briefly_for_an_index_another_start_holds(agy, held, reason):
+    """Items of one map start together, and another `agy` start may hold the index for a moment: the check waits
+    about a second for it; an index it still cannot read sends the call to its non-interactive launch."""
+    release = threading.Timer(held, _agy_index_held(agy).close)
+    release.start()
+    try:
+        answered = interactive_turns._READERS["agy"].headless_reason({"HOME": str(agy.parents[1])}, 40)
+    finally:
+        release.join(timeout=10)
+
+    assert answered == reason
+
+
+def test_agy_headless_with_its_reason_when_the_index_cannot_be_read(kits, agy, monkeypatch, capsys, transport_root):
+    kit = _agy_kit(kits, "ok")
+    writer = _agy_index_held(agy)
+    try:
+        assert _in_process(kit, monkeypatch, "--chat") == 0
+    finally:
+        writer.close()
+    out, err = capsys.readouterr()
+
+    assert _codes(out + err) == [("open input", "interactive_store_unsupported")]
+    assert (_interactive(kit), (kit.control / "tui-item0").exists()) == (None, False)
+
+
 def test_agy_headless_with_its_reason_when_the_call_has_no_timeout(kits, agy):
     kit = _agy_kit(kits, "ok", timeout=None)
     code, stdout, stderr = _run(kit, *RUN, "--chat")
