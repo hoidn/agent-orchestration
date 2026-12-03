@@ -18,9 +18,12 @@ X10), tested with the TUI stand-in and the real tmux and `ttyd`; the owner's che
 (plan T2.3) is not recorded. **Built for Codex** (plan tranche T3, 2026-12-02: the Codex
 statements of N3 to N12; T3.6 not needed). Its live check L1-Codex ran on 2026-12-02, stage 1
 by hand and stage 2 through the product, with no terminal answer; what it did not show live is
-covered by stand-ins only (*What is true today*). `agy` (T5) is not built. `agy`'s client is designed in [The `agy` Client](#the-agy-client) and
-selected for building as plan tranche T5; its live check L3 ran its two hand stages on 2026-12-02
-with no terminal answer left, and its stage C waits for the build.
+covered by stand-ins only (*What is true today*). **Built for `agy`** (plan tranche T5,
+2026-12-02: [The `agy` Client](#the-agy-client), AG1 to AG12; T5.8 not needed). Its live check L3
+ran two hand stages and then stage C through the built turn on 2026-12-02, with no terminal
+answer; what it did not show live is covered by stand-ins only (*What is true today*). It is built
+with the trust dialog refused; the owner's choice on passing trust for a session
+([open decision 1](#open-decisions-for-the-owner-or-the-coordinator)) is open.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.
@@ -28,10 +31,12 @@ owns the built behavior.
 **What is true today.**
 
 - Under `run --chat`, a `:delivery :two-turn` call bound to `claude_unrestricted_workspace`,
-  `codex_unrestricted_workspace` or `codex_gpt55_unrestricted_workspace` runs its task turn in its
-  CLI's TUI in a private tmux server, as N1 to N12 state. Every other call runs as before: a
-  two-turn `agy` call opens its task launch's input, other two-turn calls run headless, each with
-  its console line and reason. A task of one word runs its task launch, for every row (N4).
+  `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or the built-in `agy` runs
+  its task turn in its CLI's TUI in a private tmux server, as N1 to N12 and, for `agy`, AG1 to
+  AG12 state; an `agy` call only with a `:timeout-sec` and in a directory `agy` trusts. Every
+  other call runs as before: a two-turn `agy` call that cannot opens its task launch's input,
+  other two-turn calls run headless, each with its console line and reason. A task of one word
+  runs its task launch, for every row (N4).
 - Verified against the real `claude` 2.1.333 (*Live*: L0, the registry probe, and L1's two runs
   on 2026-11-30, on commit `ea8b87226`): the end rule with a background agent and a background
   shell command, the read-write hold, typing during and after a turn, the hang-up and its cleanup,
@@ -63,6 +68,26 @@ owns the built behavior.
   tool call and its file never appeared, so such a command appears to end with its tool call
   (inferred, N5); and the start grace ended a client that had not taken the task although a
   read-write client was attached (N5, *Start grace*).
+- For `agy`, verified against the real `agy` 1.5.22 with `gemini-4-hydrogen` at `low` (L3,
+  2026-12-02). By hand, on the CLI alone: the terminal status and its values, the lock the CLI's
+  own process holds and its move after `/fork`, the hang-up, and a headless resume after it.
+  Through `run --chat` on the code as built (stage C), two calls: an unattended one whose task
+  started a subagent and a daemon (the rule waited for the subagent's report turn and ended the
+  turn with the daemon running; nothing of the client, the daemon included, was alive half a
+  second after the hang-up, so T5.8 is not built), and one held by a read-write client with lines
+  typed during and after a turn, an Esc and a key typed after the end (nothing ended while it was
+  attached; the rule ended the turn about 3 seconds after the detach); in both the contract
+  launch resumed the claimed conversation and committed a word given only in the task turn, and
+  the records were as AG9 states.
+- For `agy`, covered by stand-ins only: the trust dialog refused through the built turn (the hand
+  steps saw the dialog with the CLI alone), the sign-in case, the notices of a stalled rule, a
+  compacted transcript, the `finish` ending, a replaced index, signals and `resume` beside a
+  client a killed run left, `/fork` through the built turn, two clients in one directory, and the
+  fallbacks. Stated limits: an index replaced under another database's log, the agent's output
+  quoting the trust sentence before the claim, a transcript rewritten in place.
+- For `agy`, observed live and stated as a limit: a turn interrupted with Esc never reads `done`
+  (the status read `idle` and the transcript ends on a `CANCELED` row), so the call stays open
+  until a further line's turn ends or the timeout (E13).
 
 **What it owns and what it consumes.** It owns the contracts N1 to N12 below. It consumes the
 following without changing what they promise:
@@ -107,14 +132,14 @@ plan's [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger).
   attempt. A person attaches with one `tmux` command, to watch it or to type into it.
 - The runtime ends the client once the task turn has an end marker in the session's transcript
   and Claude's own process registry has read `idle` for a few seconds (for Codex, its rollout's
-  turn end). While a person is attached with a read-write client, the turn is held open.
+  turn end; for `agy`, the status the CLI writes to its terminal, with two witnesses). While a
+  person is attached with a read-write client, the turn is held open.
 - It then sends the contract, and one correction if the result does not validate. Both are two-turn's
   existing headless launches that resume the same session.
 - The program, its digests, the effect, the memo and the typed result are those of the same call
   run headless.
-- Claude Code first, then Codex. `agy`'s client is designed in
-  [The `agy` Client](#the-agy-client) and selected for building; until it is built, an `agy` call
-  stays headless.
+- Claude Code first, then Codex, then `agy` ([The `agy` Client](#the-agy-client)), whose call
+  also needs a `:timeout-sec` and a directory `agy` already trusts.
 
 **Whether the coordinator's reading holds.** It holds that interactive mode is the provider's own
 interactive client in tmux, that a person can attach and type, and that the workflow still gets
@@ -513,7 +538,7 @@ turn.
 | --- | --- | --- | --- |
 | `claude_unrestricted_workspace` | `claude -p --model ${model} --effort ${effort} --permission-mode bypassPermissions` (prompt on stdin) | `claude --model ${model} --effort ${effort} --permission-mode bypassPermissions --session-id ${SESSION_ID} ${PROMPT}` | Missing. Each flag is a general option (*Help*) |
 | `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` | `codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --model ${model} --config model_reasoning_effort=${reasoning_effort}` | `codex --no-daemon --dangerously-bypass-approvals-and-sandbox --model ${model} --config model_reasoning_effort=${reasoning_effort} --config check_for_update_on_startup=false ${PROMPT}` | Built (T3). Each flag is an option of `codex [OPTIONS] [PROMPT]` (*Help*), and L0 started the TUI with this command without its prompt (*Live*); L1-Codex ran it with its prompt (*Live*). The row has no `${SESSION_ID}`: Codex pins no id (N6). The built-in `codex` template's phased command is close, but it lacks `--no-daemon` and it is not this template |
-| `agy` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -i ${PROMPT}` | Not built (T5, selected). L3 started the TUI with this command, and `-i` submitted the prompt (*Live*). No `--settings`: a trust dialog is refused, not answered ([AG1](#ag1-the-launch-and-the-trust-dialog)). The row has no `${SESSION_ID}`: `agy` pins no id (AG2) |
+| `agy` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -p ${PROMPT}` | `agy --model ${model} --effort ${effort} --dangerously-skip-permissions -i ${PROMPT}` | Built (T5). L3 started the TUI with this command, and `-i` submitted the prompt (*Live*). No `--settings`: a trust dialog is refused, not answered ([AG1](#ag1-the-launch-and-the-trust-dialog)). The row has no `${SESSION_ID}`: `agy` pins no id (AG2) |
 
 - **Working directory and policy.** The working directory is the launch directory, passed as
   tmux's `-c`; it is the same directory every launch of the attempt uses (two-turn D3). Model and
@@ -819,8 +844,7 @@ The task turn has ended when all four hold:
   fails with `interactive_store_unreadable` after the runtime has ended the client. The guide
   recommends `:timeout-sec` on interactive calls, because a stalled rule waits for it.
 
-**`agy` runs headless until tranche T5 is built.** Until then its calls run headless under
-`--chat` (`interactive_unsupported_template`). The proxy's reader is not adopted: it reads
+**`agy` has a client of its own** (tranche T5). The proxy's reader is not adopted: it reads
 protobuf field numbers inferred from bytes, and its end rule, a finished reply with no tool call,
 is followed in the local store by turns the session started itself
 ([The `agy` Client](#the-agy-client), "What is known"). The client designed there takes the end
@@ -1241,22 +1265,23 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
   the task turn from `session.jsonl`:
   - Claude: `message.usage` once per `message.id`;
   - Codex: the last `total_token_usage` before the contract launch.
-- **`agy`** has no interactive turn until tranche T5 is built, and its Gemini models are unpriced,
-  so a capped run refuses them already. What T5 records is in
+- **`agy`**'s Gemini models are unpriced, so a capped run refuses them before the interactive
+  turn is considered. What T5 records is in
   [AG8](#ag8-usage-and-the-spend-cap).
 
 ## The `agy` Client
 
 **What this section is.** The design of an interactive task turn for a `:delivery :two-turn` call
-bound to the built-in `agy`. It is selected for building as plan tranche
-[T5](../plans/2026-11-30-interactive-provider-calls-plan.md#t5-agy-owner-decision-3-gated), and
-none of it is built. Its live check L3 ran its two hand stages on 2026-12-02, with the real CLI
-driven by hand in scratch directories. One answer was terminal for the end rule as first drafted,
-which took the conversation index as its authority. The rule below (AG3) takes the status the CLI
+bound to the built-in `agy`. It is built as plan tranche
+[T5](../plans/2026-11-30-interactive-provider-calls-plan.md#t5-agy-owner-decision-3-gated); the
+[providers spec](../../specs/providers.md#interactive-task-turns-run---chat) owns the built
+behavior. Its live check L3 ran its two hand stages on 2026-12-02, with the real CLI driven by
+hand in scratch directories. One answer was terminal for the end rule as first drafted, which
+took the conversation index as its authority. The rule below (AG3) takes the status the CLI
 reports to its terminal, and the hand steps that followed gave it no terminal answer. The client
-is ended by the hang-up alone, as Claude's is (AG6). Stage C of
-L3 runs the built turn. N1 to N12 apply to `agy` except where this section says otherwise; it
-states only what differs. "As built" means the Claude client's code,
+is ended by the hang-up alone, as Claude's is (AG6). Stage C of L3 then ran the built turn through
+`run --chat`, and gave no terminal answer either. N1 to N12 apply to `agy` except where this
+section says otherwise; it states only what differs. "As built" means the Claude client's code,
 `orchestrator/workflow/evaluated/interactive_turns.py`, with the reader seam of plan task T3.0.
 
 **How its statements are grounded.**
@@ -1274,8 +1299,9 @@ states only what differs. "As built" means the Claude client's code,
   (`/home/ollie/Documents/agent-webui` at `de4dda3`).
 - *Live*: L3's stages A and B, run by hand on 2026-12-02 in scratch directories: stage A and
   step B1 with `agy` 1.5.21 for the first launch and 1.5.22 for the others (the CLI updated
-  itself during the first), and steps R1 to R7 with 1.5.22. The record is
-  `.tmp/agy-interactive-l3-2026-12-02/` of the main checkout, untracked.
+  itself during the first), and steps R1 to R7 with 1.5.22; then stage C, two calls through
+  `run --chat` on the built turn, with 1.5.22. The record is
+  `.tmp/agy-interactive-l3-2026-12-02/` of the main checkout, untracked (stage C under `stage-c/`).
 - *Read (review)*: what the independent review of this draft read on this machine and reported:
   the CLI's embedded changelog, its log lines, and scratch measurements with SQLite 3.46.
 - *L3*: a fact only a live run can give, still open. Each is listed under
@@ -1561,15 +1587,50 @@ Then steps R1 to R7, on 1.5.22, with the status variables set and the pane's out
 - *At a start,* the CLI's own children included a short-lived `agy` in a session of its own and
   a tmux client.
 
+Then stage C, on 1.5.22, through `python -m orchestrator run --chat` on the built turn, two
+calls bound to `agy` with `:timeout-sec`, in a trusted scratch directory:
+
+- *C1, unattended.* The task gave a code word, started a background subagent and a daemon
+  (`sleep 100000`), and ended its turn. The status read `working` through the reply, the 34.5
+  seconds in which the transcript ended on a reply with the subagent outstanding, and the
+  subagent's report turn, then `done` (E18). With the daemon running the status read `done` and
+  the record's last index read idle and fully idle, and the rule ended the turn; the pane was gone
+  3.98 seconds after its conditions first held (E21). The daemon ran as the CLI's child in a
+  session of its own, with a terminal, carrying the attempt's result locator. At the hang-up the
+  wrapper ended first and the CLI lived about half a second more, its parent 1; half a second
+  after the hang-up the CLI and the daemon were both gone, and 30 seconds later nothing of the
+  check was alive and nothing carried the locator (E22). The contract launch resumed the claimed
+  conversation, its stream named only that one, and it committed the word (E10). The start's
+  `blocked` status was written before the pipe attached and is missing from the status file.
+- *C2, held by a read-write client attached from the start.* The task ran `sleep 25` in the
+  foreground; after about 3 seconds the CLI wrote the tool's result row as `RUNNING` and went on:
+  it moves a foreground command to the background, and the command's end started a turn. A line
+  typed during the tool call became a turn of its own about 2 seconds after the first turn's
+  reply, with the status `working` throughout and no `done` between the turns (E7). Nothing ended
+  while the client was attached; `done` stood for 8 seconds. A further line started a turn; Esc
+  during it turned the running tool row `CANCELED` at once and the status `idle` within 0.05
+  seconds, with no reply after the input (E13). After another line's turn and `done`, a key typed
+  at the prompt turned the status `idle`, deleting it wrote nothing, the status stayed `idle` for
+  30 seconds, and the rule ended the turn about 3 seconds after the detach (E23). The attached
+  terminal received no status sequence. The record counted 3 typed lines.
+- *Records, both runs.* `interactive.json` with `cli` `agy` and no `session_id`;
+  `interactive-turn.json` `ended` `idle`, with the claimed id equal to the contract launch's,
+  `peer` 0, the model, the last status, the index row idle and fully idle, and the version;
+  `session.jsonl` byte-equal to `transcript_full.jsonl` at the hang-up, mode 0600;
+  `interactive-status.jsonl` one line a sequence; no stalled-rule notice; `usage.json`
+  `complete: false`.
+- *Against the stand-in.* The lock came first, the transcript pair existed empty at the claim and
+  the input row about half a second later, as the stand-in's `late_rows` mode models. No
+  compaction and no replaced index were seen.
+
 Not shown by any step:
 
-- whether a daemon outlives the client: it left the pane's process tree when the CLI exited, and
-  the scan for it came 30 seconds later;
 - a headless launch on a conversation with a timer pending: the rule waited for the timer, so
   the step that would have made that launch was not run;
-- done followed by a turn the session starts itself: in every step the status stayed working
-  until the last turn had ended;
-- a failed turn, a cancelled turn, and the status after a key is typed and the input cleared.
+- done followed by a turn the session starts itself, or by a queued line's turn: in every run
+  the status stayed working until the last turn had ended, so E7's gap with a done before it was
+  not measured;
+- a failed turn, and the index row after an Esc (stage C read no index but the product's).
 
 ### AG1. The launch and the trust dialog
 
@@ -1581,10 +1642,11 @@ Not shown by any step:
   pane to submit the task: `-i` submitted its argument, with these flags (*Live*).
 - **What the row does not carry.** No `--conversation`, since the conversation is new. No
   `--output-format`, a print-mode flag. No `--settings`.
-- **Which calls.** The built-in `agy` only. `agy_metered` and `agy_plain` have no row, as
-  Claude's twins have none. By the coordinator's ruling, an `agy` call with no `:timeout-sec`
-  runs headless under `--chat`, with `interactive_no_timeout` on its console line: a rule that
-  stalls (AG3) would otherwise hold such a call for ever.
+- **Which calls.** The built-in `agy` only. `agy_metered`, `agy_plain` and a template a workflow
+  registers as `agy` have no row, as Claude's twins have none. By the coordinator's ruling, an
+  `agy` call with no `:timeout-sec` runs its open-input task launch under `--chat`, with
+  `interactive_no_timeout` on its console line: a rule that stalls (AG3) would otherwise hold
+  such a call for ever.
 - **Environment.** `prepare_interactive_invocation` already drops the template's `env_unset` for
   any interactive row (*Read*), so no Google key or cloud variable reaches the TUI, and it signs in
   with the subscription login. The adapter creates the pane with the attempt's environment
@@ -1598,8 +1660,10 @@ Not shown by any step:
 - **The trust dialog is refused, never answered.** In a directory whose trust the CLI does not
   hold, the TUI shows its dialog and takes no prompt (*Live*). From the client's start until a
   conversation is claimed (AG2), each poll looks at the pane for the dialog's text, by the fork
-  step's `TRUST` condition, which the dialog met in L3. On sight the runtime ends the client, and
-  the call runs its headless open-input task launch with `interactive_task_not_taken`; the
+  step's `TRUST` condition, which the dialog met in L3. On sight the reader reports it (a fifth
+  question of the seam, `refused`, AG11), the loop ends the turn as not taken, and the client is
+  ended through the shared hang-up, as every ending is; the call runs its open-input task launch
+  with `interactive_task_not_taken`; the
   console line names the directory and the remedy, which is to open `agy` there once and answer
   the dialog. Nothing was typed and no prompt was taken, so no work is lost or done twice.
   - Once a conversation is claimed, the pane is no longer searched for that text. The agent's
@@ -1666,6 +1730,14 @@ own process, not by anything the agent writes:
   as real paths, the URI decoded and both sides resolved; the CLI stores the launch directory
   there (*Live*). A subagent's conversation does not match: its transcript begins with a system
   row, not a user input (*Measured (store)*).
+  - *A claimed conversation counts as taken once the client has ended,* whether or not its input
+    row was read: the lock comes before the prompt is stored, and the rows land late (*Live*,
+    stage C: the input row about half a second after the claim). Without this, a client that
+    exited between the claim and the input row would let the task run a second time headless
+    (the review of T5, F1).
+  - *The check fails closed.* It reads each new conversation's transcript first and its index row
+    only for one with an input; a listing, a transcript line or an index row it cannot read fails
+    the attempt `interactive_store_unreadable` and nothing runs headless (the review, F2).
 - **No claim by directory or text is built.** The draft kept one in reserve for a lock that
   failed; the lock held in every step. The first input's text would not have served as an
   equality anyway: its stored content was `<USER_REQUEST>`, a newline, the prompt and 406 further
@@ -1737,8 +1809,9 @@ step (*Live*, E6).
     was attached was not in it; an attached client's terminal received the pane's text and no
     7501 sequence; `#{pane_pipe}` read 1 while the filter ran and 0 once it had exited.
   - So output from before the pipe is not seen. That can only delay the first status, and a turn
-    is never ended on a status that was not seen. A person who attaches sees nothing of the
-    sequence.
+    is never ended on a status that was not seen. In stage C the start's `blocked` status was
+    missing from one of the two status files (*Live*). A person who attaches sees nothing of the
+    sequence; the attached terminal of stage C received none (*Live*).
   - The status file is in the attempt's directory, where the agent can append to it as it can
     write the other attempt files. That adds nothing to the limit below: the agent can write the
     sequence itself.
@@ -1754,14 +1827,11 @@ step (*Live*, E6).
     still over then: the last state that is not `idle` is `done`. So a person who types at the
     prompt after the turn has ended, and submits nothing, does not hold the call. A line they do
     submit turns the status to `working`, and the rule waits for that turn.
-    - *What it rests on.* In L3 a typed `/exit` and a typed `/fork` each turned done to `idle`,
-      and each was followed at once by the exit or the fork. A key typed and the input cleared,
-      with the status then left to stand, was not seen. Stage C records it with the built turn
-      (E23).
-    - *If stage C contradicts it,* by any state but `idle` after such a key, or by `idle` read
-      after a done while work is outstanding: condition 1 falls back to `done` alone, and the
-      limit is stated that a key typed after the end holds the call until a line is submitted or
-      the timeout.
+    - *What it rests on.* In the hand steps a typed `/exit` and a typed `/fork` each turned done
+      to `idle`, and each was followed at once by the exit or the fork. In stage C, with the
+      built turn, a key typed after a done turned the status `idle`, deleting it wrote nothing,
+      the status stayed `idle` for 30 seconds, and the rule ended the turn about 3 seconds after
+      the detach (*Live*, E23). So the rule stands as built.
   - `blocked` with `kind=question`, while the agent asks a question. The call waits for a
     person to answer in the terminal, or for its timeout.
 - *Why this is not the screen.* N5 rejects pane text as an authority because a screen depends on
@@ -1793,8 +1863,11 @@ step (*Live*, E6).
   in L3 it did so for 42.5 seconds, and the status kept the turn open (*Live*).
 - *A cancelled turn, and a failed one.* A person attached read-write holds the turn while they
   are attached. After an Esc, or after a turn that ended in an error, the transcript does not end
-  on a reply: the call waits for a further message or its timeout. What the status and the row
-  read after an Esc is *L3* (E13, stage C). No failed turn was seen in L3; whatever state it
+  on a reply: the call waits for a further message or its timeout. After an Esc the running tool
+  row read `CANCELED` at once and the status `idle`, neither `done` nor `working` (*Live*, E13),
+  so condition 1 keeps the turn open as well. A stated limit, by the coordinator's ruling: a turn
+  interrupted with Esc never reaches `done`, so the call stays open until a further line's turn
+  ends or the timeout; the guide says so. No failed turn was seen in L3; whatever state it
   reads, it is not `done`, and condition 1 keeps the turn open.
 - *A stalled rule tells the operator.* A rule that cannot fire holds the call to its
   `:timeout-sec`, which every interactive `agy` call has (AG1). Each of these writes one line to
@@ -1813,9 +1886,15 @@ step (*Live*, E6).
   detach the window must pass in full (AG5).
 - *A turn that ends and starts again* without a person: a queued message, or a report from
   background work. The second is covered by condition 1: the status stays on working until the
-  report's turn has ended (*Live*). The first is covered by the quiet window, whose size against
-  the measured gap is *L3* (E7, stage C). L3 never saw done followed by a turn the session
-  started itself.
+  report's turn has ended (*Live*). The first is covered by the quiet window. Stage C saw a line
+  typed during a tool call start its turn about 2 seconds after the first turn's reply, under the
+  window, but with no `done` between the turns, since a command the CLI had moved to the
+  background kept the status working (*Live*, E7): not a clean measurement of the gap, and the
+  window stays 3 seconds. L3 never saw done followed by a turn the session started itself.
+- *A foreground command moved to the background.* The CLI moves a foreground command that runs
+  longer than about 3 seconds to the background (its result row reads `RUNNING`), and the
+  command's end starts a turn (*Live*, stage C). The status reads working meanwhile, so the call
+  waits for it as for any background command.
 - *The hole the first review found in Claude's rule,* rows of a new turn after an apparent end,
   cannot open here in the same way: no row shape is read as an end. Condition 2 is a witness
   only. The rule can end a turn early only if the CLI itself reports done while the conversation
@@ -1863,7 +1942,8 @@ step (*Live*, E6).
   check of its own. No `state` is ever read, the turn is held to its timeout, the first notice of
   AG3 says so after 30 seconds, and the failure's message names the versions.
 - **The version is recorded.** `agy --version`, run before the launch as the fork step runs it,
-  goes into `interactive.json` (`agy_version`, `null` when unknown). It is the version of the
+  goes into `interactive-turn.json` (`agy_version`, `null` when unknown), by the coordinator's
+  ruling; `interactive.json` does not carry it. It is the version of the
   binary that starts; that start may replace the binary for the next. A constant beside
   `AGY_FORK_VERIFIED` names the last version L3 checked, 1.5.22, and the messages of a turn that
   failed on the status or the store name both.
@@ -1899,8 +1979,10 @@ a timeout, on a signal and on any failure. The runtime types nothing into the cl
   replaces it. `C` rests on the lock the CLI's own process held at the last poll before the end,
   which L3 saw move with a `/fork`, and on the executor's check that the contract launch's
   stream names `C` (AG7).
-- *A daemon at the client's end.* What a hang-up leaves when the task started a daemon is not
-  shown; stage C records it (E22), and AG12 says what follows.
+- *A daemon at the client's end.* In stage C the CLI and the daemon its task started were both
+  gone half a second after the hang-up, and nothing carried the attempt's result locator 30
+  seconds later (*Live*, E22). So plan task T5.8, a step that ends the client's leftover
+  processes, is not built; AG12 says what a survivor would mean.
 
 ### AG7. The contract turn
 
@@ -1942,9 +2024,9 @@ a timeout, on a signal and on any failure. The runtime types nothing into the cl
 
 | File | For `agy` |
 | --- | --- |
-| `interactive.json` | As N9, with `"cli": "agy"` and `"agy_version"`. No `session_id`: it is not known before the client starts |
+| `interactive.json` | As N9, with `"cli": "agy"`. No `session_id`: it is not known before the client starts. The version is in `interactive-turn.json` (AG4) |
 | `session.jsonl` | A byte copy, mode 0600, of `transcript_full.jsonl` as it stands when the client has ended; `transcript.jsonl` when only that exists; no file when neither does. Never the database: it can be tens of megabytes (the largest here is 63 MB), it is protobuf, and a byte copy of a SQLite file with a WAL is not a consistent copy. The largest local transcript is 9.3 MB, the median 29 kB |
-| `interactive-status.jsonl` | Appended by the status filter while the client lives: one line for each status the CLI wrote to its terminal, with its time and its value. In every value seen the `msg` field held a fixed phrase and no command or question text (*Live*). The filter writes nothing else of the pane's output |
+| `interactive-status.jsonl` | Appended by the status filter while the client lives: one line for each status the CLI wrote to its terminal, with its time and its value. In every value seen the `msg` field held a fixed phrase and no command or question text (*Live*). The filter writes nothing else of the pane's output. The pipe attaches after the client has started, so the start's first status can be missing (*Live*, stage C) |
 | `interactive-turn.json` | `session_id` (`C`, or `null`), `ended` (N9's values), `typed` (the `USER_INPUT` rows with `source` `USER_EXPLICIT` after the first), `peer` 0, `models` (the `model` of the `PLANNER_RESPONSE` rows), `status` (the `state` and `kind` of the last terminal status seen), `index` (the last `status` and `not_fully_idle` the poll saw) and `agy_version`. It has no `registry` |
 | `activity.txt`, `stdout.txt`, `stderr.txt`, `usage.json`, `prompt.txt`, `result.json` | As N9 |
 
@@ -1961,8 +2043,8 @@ it before the copy was made.
   its headless launches. An interactive task turn on a fork would need a second launch shape
   (`--conversation F -i T1`, not verified), a "taken" rule for a conversation that already has
   history, and two TUI sessions in one attempt. Its console line reads
-  `headless [interactive_fork_session]`. Today it reads `interactive_unsupported_template`, whose
-  sentence would be untrue once the template has a client.
+  `headless [interactive_fork_session]`, a code of its own: `interactive_unsupported_template`,
+  which it read before T5, would be untrue now that the template has a client.
 - **`:continue-session`** never reaches the turn: with two-turn delivery it is refused at compile
   time.
 - **A `:parallel` map with `:workspace` per item.** Each item has its own reservation, server and
@@ -2009,6 +2091,8 @@ it before the copy was made.
     that write to `activity.txt` and to the console. With them the reader pipes the pane into the
     status filter, looks at the pane for the trust dialog until the claim, and writes the notices
     of a stalled rule;
+  - whether the client shows something the runtime never answers (`refused`): the trust dialog,
+    which ends the turn as not taken at once, through the shared hang-up;
   - a sentence for the console line when the task was not taken: the trust dialog, a sign-in.
 
   The Codex section names this cost: a CLI that needs more than those questions changes the
@@ -2038,13 +2122,15 @@ it before the copy was made.
   - *What the hang-up reaches.* The hang-up and its proof cover the pane's group only. A command
     that is still running when the client is ended, a daemon after a normal end or any background
     command after a timeout or a signal, is not signalled and is not in the proof. If it lives
-    on, it carries the attempt's result locator, so P2 finds it: `resume` and `invalidate` refuse
-    while it lives, and name its pid. This is the limit a headless call has.
-  - *Whether anything does live on is not shown.* In L3 no process of a launch was left after
-    any step, but the one scan that followed an exit with a daemon running came 30 seconds late.
-    By the coordinator's ruling, stage C records what the client's end leaves when the task
-    started a daemon, and a step that ends the client's leftover processes is built only if
-    something is left (plan T5.8), as T3.6 is for Codex.
+    on, it carries the attempt's result locator. After a SIGKILL of the run the attempt is
+    pending, so P2 finds it: `resume` and `invalidate` refuse while it lives, and name its pid.
+    After an attempt that failed, a timeout for one, the refusal as built does not cover it (it
+    covers pending attempts only), as for Claude and Codex; the coordinator left that unchanged.
+    This is the limit a headless call has.
+  - *What does live on.* In stage C nothing did: half a second after the hang-up the CLI and the
+    daemon its task started were gone, and 30 seconds later nothing carried the locator (*Live*,
+    E22). So the step that would end the client's leftover processes (plan T5.8) is not built,
+    by the coordinator's ruling, as T3.6 is not for Codex.
 - **P2.** After a SIGKILL of the run the client and its server live on with the result locator,
   and `resume` and `invalidate` refuse with the attach and `kill-server` lines from
   `interactive.json`, as built. The conversation the orphan made is named by no record;
@@ -2068,8 +2154,8 @@ it before the copy was made.
 
 The stages are those of the plan's
 [L3](../plans/2026-11-30-interactive-provider-calls-plan.md#gated-live-checks). Stages A and B,
-the hand stages, have run (*Live*), and no answer of theirs stops T5. Stage C runs the built
-turn.
+the hand stages, have run (*Live*), and no answer of theirs stops T5. Stage C ran the built
+turn, and no answer of its stops it either.
 
 **Answered by the hand stages.**
 
@@ -2095,17 +2181,18 @@ turn.
 | E20 | A timer pending when the client is ended does not hold or enter the headless launch that follows | Not reached: with a timer pending the status read working, so the rule waited and the timer's turn ran in the TUI | The call waits for a timer; no third witness (AG3) |
 | E21 | With only a daemon running: the status reads done, and the index row fully idle | Holds, for 90 s | The call does not wait for a daemon (AG3) |
 
-**Left for stage C.**
+**Answered by stage C,** through the built turn.
 
-| # | Fact | If it holds | If it does not |
+| # | Fact | Answer | What the design does with it |
 | --- | --- | --- | --- |
-| E7 | The gap between a turn's end and the start of a queued message's turn is under the quiet window | The window stays 3 seconds | The window is raised above the measured gap, by a ruling |
-| E13 | After an Esc on a running turn: the status, the row's statuses, and whether a reply follows the input | Recorded in AG3 | Stated as not shown |
-| E22 | When the task started a daemon: nothing of the client is left after the hang-up and its cleanup | AG12 stands; plan task T5.8 is not built | T5.8 is built |
-| E23 | After a key typed at the prompt of a finished turn and the input cleared, the status reads `idle` and stays so with nothing outstanding; with nobody attached, the built rule then ends the turn | AG3's condition 1 stands | Condition 1 falls back to `done` alone, and the limit is stated: a key typed after the end holds the call until a line is submitted or the timeout |
+| E7 | The gap between a turn's end and the start of a queued message's turn is under the quiet window | A line typed during a tool call started its turn about 2 s after the first turn's reply, under the window; but a command the CLI had moved to the background kept the status working, so no done stood between the turns. Not a clean measurement of the gap | The window stays 3 seconds |
+| E13 | After an Esc on a running turn: the status, the row's statuses, and whether a reply follows the input | The running tool row read `CANCELED` at once, the status `idle` (neither `done` nor `working`), and no reply followed. The index after the Esc was not read | A stated limit: the call stays open until a further line's turn ends or the timeout (AG3) |
+| E22 | When the task started a daemon: nothing of the client is left after the hang-up and its cleanup | Holds: the CLI and the daemon were gone half a second after the hang-up, and nothing carried the locator 30 s later | AG12 stands; plan task T5.8 is not built |
+| E23 | After a key typed at the prompt of a finished turn and the input cleared, the status reads `idle` and stays so with nothing outstanding; with nobody attached, the built rule then ends the turn | Holds: `idle` at the key, nothing at its deletion, `idle` for 30 s, the end about 3 s after the detach | AG3's condition 1 stands |
 
-Stage C also runs the built turn through what the hand stages showed by hand: the rule waiting
-for a subagent (E18), the hang-up (E9), and the contract turn knowing the task turn's word (E10).
+Stage C also ran the built turn through what the hand stages showed by hand, and each held: the
+rule waiting for a subagent's report turn (E18), the end with only a daemon running (E21), the
+hang-up (E9), and the contract turn knowing the task turn's word (E10).
 
 ### Not chosen
 
@@ -2197,9 +2284,12 @@ Four ways to decide a turn's end were weighed again after E15.
   gets it headless under `--chat`, with a reason, and has to learn why.
 - *A timer holds the call.* An agent that sets a long timer makes its call fail by timeout,
   where the same task run headless might have ended sooner. The guide has to say so.
-- *`idle` after a done counts as done.* It rests on two observations, each followed at once by
-  an exit or a fork, until stage C records it. A release in which `idle` follows a done while
-  work is outstanding would end a turn early if both witnesses failed with it.
+- *`idle` after a done counts as done.* It rests on the hand steps' two observations and stage C's
+  one through the built turn. A release in which `idle` follows a done while work is outstanding
+  would end a turn early if both witnesses failed with it.
+- *An Esc leaves the call open.* A turn interrupted with Esc never reports done, so the call waits
+  for a further line's turn or its timeout. A person who interrupts the agent has to submit a
+  line for the call to go on.
 - *No second confirmation of the conversation.* The id rests on the lock alone until the
   contract launch names it. A CLI that held another conversation's lock would be resumed on that
   conversation.
@@ -2214,12 +2304,14 @@ Four ways to decide a turn's end were weighed again after E15.
   reads rows must be run against the turn's tests too.
 - *The shape check instead of a version check.* A release that keeps the columns and changes what
   they mean runs unnoticed until someone reads a wrongly ended turn's record.
-- *Background commands outside the pane's group.* A daemon the task starts may outlive the call.
-  If it does, it blocks a later `resume` of the run until someone stops it, or until the step of
-  plan task T5.8 is built.
+- *Background commands outside the pane's group.* A daemon the task starts is not signalled by
+  the hang-up. In stage C none outlived it, so plan task T5.8 is not built; a release whose
+  daemon does outlive it leaves a process with the result locator, which blocks a `resume` after
+  a SIGKILL of the run until someone stops it, and which a `resume` after a failed attempt does
+  not see.
 - *Fork out of scope.* An author who wants to steer an `agy` call that forks a session cannot,
   and adding it later means the second launch shape and its own live check.
-- *The per-CLI seam.* `agy` adds four things to it that no other client uses (AG11). Each is one
+- *The per-CLI seam.* `agy` adds five things to it that no other client uses (AG11). Each is one
   more method that every reader must answer, and one more place a fourth CLI has to consider.
 - *No metering of the task turn.* A run with an interactive `agy` attempt cannot be resumed under
   a cap, and for `agy` no later answer of L2 lifts that: only a reader of the transcript's token
@@ -2268,7 +2360,8 @@ leaves the turn over (AG3), and the client is ended by the hang-up alone (AG6).
 
 ### Spec passages T5 changes
 
-The implementer changes these with the code; this design changes none.
+Written with the code (plan tasks T5.2, T5.5 and T5.6) and completed with stage C's result (plan
+task T5.7); this design changes none.
 
 - [Providers](../../specs/providers.md#interactive-task-turns-run---chat): "Which calls" (the
   `agy` row; that the `agy` turn is Linux only, since it reads `/proc`; a two-turn `agy` call no
@@ -2285,7 +2378,7 @@ The implementer changes these with the code; this design changes none.
   [agy fork](../../specs/providers.md#agy-fork) paragraphs that quote the fork call's console
   line.
 - [CLI](../../specs/cli.md): `--chat`'s reasons and failure codes.
-- [State](../../specs/state.md#attempt-directories): `interactive.json`'s `agy_version`,
+- [State](../../specs/state.md#attempt-directories): `interactive-turn.json`'s `agy_version`,
   `interactive-status.jsonl`, `session.jsonl`'s source for `agy`, and the `agy` keys of
   `interactive-turn.json`.
 - [Security](../../specs/security.md): the runtime types nothing into the client; it pipes the
@@ -2302,25 +2395,25 @@ The implementer changes these with the code; this design changes none.
 
 ## Per CLI: What Is Built And What Is Missing
 
-The Claude and Codex columns say what is built; the `agy` column says what is built today and
-where [The `agy` Client](#the-agy-client) designs the rest; nothing of T5 is built.
+Each column says what is built; the `agy` column's design is [The `agy` Client](#the-agy-client)
+(T5).
 
 | Step | Claude Code | Codex | `agy` |
 | --- | --- | --- | --- |
 | Private tmux server, pane, process group record, cleanup | Built (adapter, CLI-agnostic) | Built | Built |
 | A task over tmux's limit (about 16 KiB) | Runs headless (`interactive_task_too_long`); the three workflows are under it | Same | Same |
-| Interactive command with model, effort, directory and permissions | Built (N3, `INTERACTIVE_LAUNCH`) | Built (N3, `INTERACTIVE_LAUNCH`: both unrestricted templates, with `--no-daemon`); run live (L1-Codex) | Not built; designed (AG1): `-i` with the headless flags, run by hand in L3 |
-| Environment: `env_unset`, Claude Code session names | Built (N11) | Built: one function applies the rule to every interactive launch (`executor._interactive_env`) | Built: the same function; reached once `agy` has a row. The two status variables of AG3 are not built |
-| Submitting the task | Built: initial prompt `[prompt]` (*Help*, *Live*); a one-word task runs its task launch (N4) | Built: initial prompt `[PROMPT]` (*Help*, *Live*); a one-word task runs headless (N4) | Not built; `-i` submitted the task in L3 (*Live*) |
-| End of the task turn | Built: end marker plus registry `idle` (N5); verified live (L1) | Built: the claimed rollout's turn end, every thread held and at rest, the quiet window (N5); verified live for an unattended turn and a held one (L1-Codex); typing, a command left running and sub-agents by stand-ins only | Not built; designed (AG3): the CLI's terminal status with two witnesses, shown by hand in L3 |
-| Hold while a read-write client is attached | Built (N5; tmux `list-clients`); verified live (L1) | Built: the hold asks tmux and reads no store (`_Watch._held`); held and released live (L1-Codex) | Built: the hold reads no store; reached once `agy` has a row |
-| Session id | Built: `--session-id` pin, which names the transcript live, and the registry check (N6) | Built: the claim of the root rollout the client's session holds open (N6), and the switch check; verified live (L1-Codex) | Not built; designed (AG2): the lock the CLI's own process holds, shown by hand in L3 |
-| Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session verified (L1) | Built, probed; resuming a TUI-made session verified (L1-Codex) | Built, probed; resuming a TUI-made conversation shown by hand in L3 |
+| Interactive command with model, effort, directory and permissions | Built (N3, `INTERACTIVE_LAUNCH`) | Built (N3, `INTERACTIVE_LAUNCH`: both unrestricted templates, with `--no-daemon`); run live (L1-Codex) | Built (AG1, `INTERACTIVE_LAUNCH`): `-i` with the headless flags; run live (L3) |
+| Environment: `env_unset`, Claude Code session names | Built (N11) | Built: one function applies the rule to every interactive launch (`executor._interactive_env`) | Built: the same function, and the two status variables of AG3 for the TUI only |
+| Submitting the task | Built: initial prompt `[prompt]` (*Help*, *Live*); a one-word task runs its task launch (N4) | Built: initial prompt `[PROMPT]` (*Help*, *Live*); a one-word task runs headless (N4) | Built: `-i` submits the task (*Live*); a one-word task runs its task launch (N4) |
+| End of the task turn | Built: end marker plus registry `idle` (N5); verified live (L1) | Built: the claimed rollout's turn end, every thread held and at rest, the quiet window (N5); verified live for an unattended turn and a held one (L1-Codex); typing, a command left running and sub-agents by stand-ins only | Built (AG3): the CLI's terminal status with two witnesses; verified live for an unattended turn and a held one (L3 stage C); the stalled-rule notices by stand-ins only |
+| Hold while a read-write client is attached | Built (N5; tmux `list-clients`); verified live (L1) | Built: the hold asks tmux and reads no store (`_Watch._held`); held and released live (L1-Codex) | Built: the hold reads no store; held and released live (L3 stage C) |
+| Session id | Built: `--session-id` pin, which names the transcript live, and the registry check (N6) | Built: the claim of the root rollout the client's session holds open (N6), and the switch check; verified live (L1-Codex) | Built (AG2): the lock the CLI's own process holds, and the switch check; the claim verified live (L3), `/fork` through the built turn by stand-ins only |
+| Contract turn and correction | Built: two-turn launches 2 and 3, probed; resuming a TUI-made session verified (L1) | Built, probed; resuming a TUI-made session verified (L1-Codex) | Built, probed; resuming a TUI-made conversation verified (L3) |
 | Contract typed into the client instead | Missing: submit keys undeclared; the proxy's paste and one Enter worked | Declared `ENTER ENTER` on the built-in `codex` template, never run live; the proxy's single Enter worked | Missing |
 | Reading the result | Built (`provider_result`) | Built | Built |
-| Timeout | Built (N8) | Built (N8) | Pieces built; wiring missing; a call with no timeout runs headless (AG1) |
-| Ending the client | Built: hang-up and a start without a turn queue (N7) | Built: hang-up, as for Claude (N7); verified live (L1-Codex); `/exit` unused | Not built; designed (AG6): the hang-up alone, as for Claude, shown by hand in L3 |
-| Record of the task turn | Built: `session.jsonl`, `interactive-turn.json` (N9) | Built: `session.jsonl`, `interactive-turn.json` (N9); verified live (L1-Codex) | Not built; designed (AG9) |
+| Timeout | Built (N8) | Built (N8) | Built (N8); a call with no timeout runs its task launch (AG1) |
+| Ending the client | Built: hang-up and a start without a turn queue (N7) | Built: hang-up, as for Claude (N7); verified live (L1-Codex); `/exit` unused | Built: the hang-up alone, as for Claude (AG6); verified live (L3); T5.8 not needed |
+| Record of the task turn | Built: `session.jsonl`, `interactive-turn.json` (N9) | Built: `session.jsonl`, `interactive-turn.json` (N9); verified live (L1-Codex) | Built: `session.jsonl`, `interactive-turn.json`, `interactive-status.jsonl` (AG9); verified live (L3 stage C) |
 | Usage of the task turn | Missing; possibly covered by the resumed launch's totals (L2) | Missing; live, the contract launch reported the thread's running total over both turns (N12) | Unpriced, and not metered (AG8) |
 
 ### The Codex Client: What It Shares With Claude's And What Is Its Own
@@ -2601,14 +2694,11 @@ terminal answer.
   of a turn is an open design question for the coordinator.
 - **Background work that never ends in a headless call.** The recorded headless run shows only
   work that ended. The interactive call holds such a turn until its timeout. No check is planned.
-- **`agy`,** after L3's hand stages. Their answers are in
-  [The `agy` Client](#the-agy-client), marked *Live*. Not shown by them, and left to stage C or
-  stated there as limits:
-  - whether a daemon the task started outlives the client's hang-up (E22);
-  - an Esc on a running turn (E13), a failed turn, and the gap before a queued message's turn
+- **`agy`,** after L3's hand stages and stage C. Their answers are in
+  [The `agy` Client](#the-agy-client), marked *Live*. Not shown by them, and stated there as
+  limits:
+  - a failed turn, and the gap before a queued message's turn with a done between the turns
     (E7);
-  - the status after a key is typed at the prompt of a finished turn and the input cleared
-    (E23);
   - done followed by a turn the session starts itself: in every step the status stayed on
     working until the last turn had ended;
   - a headless launch on a conversation with a timer pending: the rule waits for a timer, so the
@@ -2637,8 +2727,7 @@ The review agreed with recommendations 1 to 7.
    terminal status, and the steps that followed gave no terminal answer
    (plan [ledger](../plans/2026-11-30-interactive-provider-calls-plan.md#ledger)). So T5 is
    built. The client reads no protobuf; the status's form, the index's columns and the lock files
-   it relies on are undocumented. Until T5 is on `main` an `agy` call stays headless under
-   `--chat`.
+   it relies on are undocumented. Stage C then ran the built turn with no terminal answer.
 4. **The attach line for typing:** show the read-write line beside the read-only one, or only the
    read-only one. *Recommended: both, read-only first.* Typing is the point of the request, the
    record counts it, and a read-write client holds the turn.
@@ -2695,6 +2784,8 @@ In the change that lands each tranche:
     rollout, that the runtime reads `/proc/<pid>/fd` of the processes of the client's session
     and, before a headless run, of the user's other processes, and that another process of
     the owner can queue a message for a Codex session.
+- With the `agy` client (T5): the passages under
+  [Spec passages T5 changes](#spec-passages-t5-changes).
 
 ## Evidence Required Before Promotion
 
@@ -2712,4 +2803,4 @@ In the change that lands each tranche:
   - the committed value, the program digest and `prompt.txt` equal to the headless run's;
   - `complete: false` and the cap's refusal on resume.
 - **L1 per CLI**, before the capability matrix calls a CLI's row run against the real CLI. L0 and
-  the registry probe have run.
+  the registry probe have run; so have L1-Claude, L1-Codex and, for `agy`, L3.
