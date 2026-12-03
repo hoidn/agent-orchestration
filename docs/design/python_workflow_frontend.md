@@ -1089,7 +1089,7 @@ turn. What keeps it out now:
 - a turn costs more than a plain handoff, and a committed turn cannot be
   invalidated (capability matrix, "Stable agent instances");
 - the session surface is still moving: an agent that forks a session is
-  designed and not built, interactive calls are designed and not built, and
+  designed and not built, interactive task turns are new and still changing, and
   `agy` has no agent turns.
 
 It opens when a reference workflow needs one conversation across steps.

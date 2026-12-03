@@ -210,6 +210,12 @@ function in the same file.
 directory. It writes the language's parallel map; for what the runtime does
 on failure, kill, resume and under a spend cap, follow the
 [Lisp guide's recipe](lisp_workflow_drafting_guide.md#173-parallel-map-target-237).
+Write the map in `.orc` instead (and call it through `import_orc` if the rest
+stays Python) when the work must differ by item beyond a branch on the item,
+when the map is to be serial, or when the program holds a run reference; the
+limits are below. [`panel_review.orc`](../workflows/examples/panel_review.orc)
+is a complete `.orc` map of provider calls, a provider per item, inside a
+bounded review loop.
 This example needs no provider. Save it as `checks.py` in an empty directory:
 
 ```python
