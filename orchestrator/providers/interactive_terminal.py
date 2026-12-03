@@ -873,7 +873,7 @@ class _TmuxInteractiveTerminalBackend:
             "provider-interactive",
         ]
         if cwd is not None:
-            args.extend(("-c", str(cwd)))
+            args.extend(("-c", str(cwd).replace("#", "##")))  # tmux expands formats in `-c`; `##` is `#`
         helper = (
             'status_path=$1; shift; "$@"; status=$?; '
             'temporary="${status_path}.tmp.$$"; '

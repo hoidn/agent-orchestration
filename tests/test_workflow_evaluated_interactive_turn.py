@@ -2296,8 +2296,8 @@ def test_agy_serial_call_trusts_the_workspace_root_for_its_session_and_writes_no
     assert (settings.read_bytes(), settings.stat().st_mtime_ns) == before
 
 
-@pytest.mark.parametrize("name, real", [('it"em \\ 0', None), ("link0", "real0")], ids=["quote_backslash_space",
-                                                                                         "symlink"])
+@pytest.mark.parametrize("name, real", [('it"em \\ 0', None), ("link0", "real0"), ("it#Sem#{pane_id}", None)],
+                         ids=["quote_backslash_space", "symlink", "tmux_format"])
 def test_agy_item_directory_is_trusted_as_its_absolute_real_path(kits, agy, name, real):
     """The value is JSON, so the CLI reads the directory back whatever its name holds; a directory reached through
     a link is passed as its real path, which is what the CLI's own working directory reads; the task stays last."""
