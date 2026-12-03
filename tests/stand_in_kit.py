@@ -43,6 +43,13 @@ that module's docstring) with the call's name and mode (a mode it does not know 
 in `ok` or after the call's TUI ran (`kit/tui-<name>`), runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
 `kit/argvs-<name>.jsonl`.
 
+`codex` whose first argument is not `exec` is Codex's TUI: it runs `tests/fixtures/providers/fake_interactive_codex.py`
+(its modes are in that module's docstring; it writes its rollouts under `CODEX_HOME`, else `$HOME/.codex`). A
+`codex exec ... --json` launch in `ok`, in a mode only that TUI has, or after the call's TUI ran, reads its prompt from
+stdin and prints a Codex-shaped stream: `thread.started` with a new id (or the id after `exec resume`),
+`turn.started`, an `agent_message` item and `turn.completed`, whose `usage` is cumulative over the launches of one
+thread (`kit/codex-usage-<id>.json`); then it writes the report and the result bundle, and exits 0.
+
 Every launch writes its arguments to `kit/argv-<name>.json` first, and `kit/started-<name>` (its pid) after reading
 stdin to EOF (a `converse` launch: after its `system/init` line) and after starting its descendant, so
 `Kit.wait_started(name)` proves the call is running; `Kit.attempt_dir(name)` is the attempt directory of its latest launch. `start_cli(kit, *args)` starts `python -m orchestrator ARGS` in `ws` with `closed_path(bin)` and
@@ -65,6 +72,7 @@ from tests.agent_session_shims import closed_path
 
 REPO = Path(__file__).parents[1]
 TUI = REPO / "tests/fixtures/providers/fake_interactive_claude.py"
+CODEX_TUI = REPO / "tests/fixtures/providers/fake_interactive_codex.py"
 CLIS = ("claude", "codex", "agy")
 TEMPLATES = {"claude": "claude_unrestricted_workspace", "codex": "codex_unrestricted_workspace", "agy": "agy"}
 
@@ -200,6 +208,34 @@ def converse():
     sys.exit(0)
 '''
 
+CODEX_EXEC = r'''
+CODEX_TUI_MODES = {"dialog", "exit_unstarted", "exit_early", "abort", "self_start", "late_item", "settings_only",
+                   "unknown_after_end", "work_after_end", "subagent", "subagent_late", "subagent_never",
+                   "foreign_thread", "switch", "decoy", "child_writer", "handed_off", "ignore_hup", "torn", "garbled"}
+CODEX_OWN = {"input_tokens": 3, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 1,
+             "reasoning_output_tokens": 0}
+def codex_exec():
+    """`codex exec [resume ID] --json`: the prompt from stdin; a Codex-shaped stream for a new thread or the resumed
+    one, whose `turn.completed.usage` is cumulative over the thread's launches (as codex-cli 0.172.0 reports it);
+    then the report and the result bundle."""
+    sys.stdin.read()
+    thread = sys.argv[3] if sys.argv[2:3] == ["resume"] else str(uuid.uuid4())
+    totals = kit / f"codex-usage-{thread}.json"
+    before = json.loads(totals.read_text()) if totals.exists() else {}
+    usage = {key: before.get(key, 0) + value for key, value in CODEX_OWN.items()}
+    totals.write_text(json.dumps(usage))
+    (kit / f"attempt-{name}").write_text(os.path.abspath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]))
+    (kit / f"started-{name}").write_text(str(os.getpid()))
+    for event in ({"type": "thread.started", "thread_id": thread}, {"type": "turn.started"},
+                  {"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": f"{name}: done"}},
+                  {"type": "turn.completed", "usage": usage}):
+        emit(event)
+    report = Path("reviews") / f"{name}.md"
+    (root / report).write_text(f"{name} done\n")
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(str(report)))
+    sys.exit(0)
+'''
+
 STAND_IN = r'''import json, os, signal, subprocess, sys, time
 from pathlib import Path
 root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
@@ -220,11 +256,15 @@ def wait_release(limit, path=release):
     deadline = time.monotonic() + limit
     while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
-''' + CONVERSE + r'''
-if Path(sys.argv[0]).name == "claude" and "--session-id" in sys.argv and "-p" not in sys.argv:  # the TUI, any mode
+''' + CONVERSE + CODEX_EXEC + r'''
+tui = {"claude": TUI if "--session-id" in sys.argv and "-p" not in sys.argv else None,
+       "codex": CODEX_TUI if sys.argv[1:2] != ["exec"] else None}.get(CLI)
+if tui is not None:     # the CLI's TUI, any mode
     (kit / f"tui-{name}").write_text(str(os.getpid()))
     os.environ.update(STAND_IN_NAME=name, STAND_IN_MODE=mode)
-    os.execv(sys.executable, [sys.executable, TUI, *sys.argv[1:]])
+    os.execv(sys.executable, [sys.executable, tui, *sys.argv[1:]])
+if CLI == "codex" and "--json" in sys.argv and (mode in CODEX_TUI_MODES or mode == "ok" or tui_ran):
+    codex_exec()
 if mode.startswith("converse") or (mode == "ok" and "--input-format" in sys.argv):
     converse()
 sys.stdin.read()
@@ -315,7 +355,8 @@ def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False
     for directory in (kit.bin, kit.control, kit.ws / "reviews"):
         directory.mkdir(parents=True, exist_ok=True)
     for cli in CLIS:
-        (kit.bin / cli).write_text(f"#!{sys.executable}\nTUI = {str(TUI)!r}\n" + STAND_IN, encoding="utf-8")
+        (kit.bin / cli).write_text(f"#!{sys.executable}\nTUI = {str(TUI)!r}\nCODEX_TUI = {str(CODEX_TUI)!r}\n"
+                                   + STAND_IN, encoding="utf-8")
         (kit.bin / cli).chmod(0o700)
     items = [{"dir": f"reviews/item{index}", "cli": cli} for index, cli in enumerate(clis)]
     for item in items:
