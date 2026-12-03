@@ -316,16 +316,19 @@ renamed definition) and the old answer would then be wrong.
 | a type name written as a type: parameters, `->` results, prompt slot types, record and union fields, `loop-state` seed fields (`Doc` in `(outline Doc first)`), `record` and `variant` forms, `List[T]` and other type arguments | the `defrecord`, `defunion`, `defenum` or `defpath` form, when the type holds exactly one such definition (`List[Change]` goes to `Change`; `Map[A B]` with two answers `null`) |
 | a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; in `plan.steps` only the root `plan` goes to `plan` (a part after the dot: the field row, or nothing). Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
 | the module path in `(import M …)` | the top of `M`'s file |
-| a name in `:only (…)` or in `(export …)` | the exported procedure, workflow, prompt or type |
+| a name in `:only (…)` or in `(export …)` | the exported procedure, workflow, prompt, type or macro |
+| a macro call's head: a macro of the file, an imported one, or a library form called as a macro (`review-revise-loop`, `with-phase`, `phase-scope`), bare or alias-qualified (`sp.review-revise-loop`) | the `defmacro` form (a library form's is in `orchestrator/workflow_lisp/stdlib_modules/std/phase.orc`). Not a head inside a `defmacro` or inside another macro call's arguments |
 | a field: a part after a dot (`steps` in `plan.steps`, each part of `a.b.c`, `reasons` in `gap.reasons` of a `match` binder, `round` in `state.round` of a `loop/recur` `:state` binder), a keyword of `(record Plan :steps …)`, `(variant Verdict NOT_MET :reasons …)` or `(loop-state :like state :round …)` | the field in its `defrecord`, in its variant in the `defunion` (`(reasons List[String])`), or in the `loop-state` seed (`(round Int 0)`), when the compiler typed what comes before it (the root, the constructor) as an authored record, a variant of an authored union, or the record of a `loop-state` seed. `:like` answers `null` |
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
 | a variant name in a `match` pattern or in `(variant U MEMBER …)`; the member after the dot of `Enum.MEMBER`, the enum local or imported | the member in its `defunion` or `defenum` |
 | a provider extern (`providers.claude`) or prompt extern (`prompts.review`), any part of it, also where it is passed to a `Provider` or `Prompt[T]` parameter; the step name of `(command-result dev-check …)`, or with `:adapter` the adapter's name (the command the compiler binds) | its key (`"providers.claude"`, `"dev-check"`) in the provider, prompt or command manifest the server was started with (`provider_externs_path`, `prompt_externs_path`, `command_boundaries_path`), not the prompt file the key names. The manifest is read at each request, but an edited manifest first latches the restart-required state ([Freshness And Restart Rules](#freshness-and-restart-rules)); with no such manifest, or no such key in its top-level object (a key nested in another entry's value does not count), the answer is `null` |
 
-Everything else answers `null`: a standard operator (`list/take`), a form head, a macro head, a built-in
-form's keyword (`:max`, `:prompt`, `:model` of `provider-result`) and a slot's
-kind (`:text`), the enum name of `Enum.MEMBER`, a name inside a macro's
+Everything else answers `null`: a standard operator (`list/take`), a form head, a built-in
+form's keyword (`:max`, `:prompt`, `:model` of `provider-result`, `:like`), a slot's
+kind (`:text`) and a built-in type (`String`). A built-in has no `.orc` definition: the
+compiler implements it, and its hover is its documentation ([Hover](#hover)). Also
+`null`: the enum name of `Enum.MEMBER`, a name inside a macro's
 arguments or a macro's expansion, a name at its own binding or definition, the
 command name in a `(uses-command …)` effect declaration (the compiler keeps no
 span for it), and anything the compiler generated. A part after a dot answers `null` too when the
@@ -354,8 +357,11 @@ go-to-definition and is an empty list without one (never `null`, which some
 Neovim builds fail on). The cursor is on a name the table
 above links, or on a definition's own name: a `defproc`, `defworkflow`,
 `defprompt`, `defrecord`, `defunion`, `defenum`, `defpath` or `defmodule`
-name, a field (a variant's or a `loop-state` seed's included), slot, variant
+name, a `defmacro` name, a field (a variant's or a `loop-state` seed's included), slot, variant
 or enum value where it is declared, a binder, or an extern or command name.
+A macro's uses are its call heads (and `:only` and `export` names). A built-in
+(a form head, an operator, a keyword, a type) has no definition and answers an
+empty list.
 The answer is every name the table links to that same definition, in file and
 source order, with the definition's own name first when the request includes
 the declaration (Neovim's does); a use under a dotted name is its root's
@@ -406,6 +412,7 @@ characters is itself cut there and ends in `…`.
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
+| a macro call's head, the name in its own `defmacro`, an `:only` or `export` macro (not a library form) | `**macro** shout · file:line` and the `defmacro` header up to its template, `(defmacro shout (text)` |
 
 The text of built-in forms and types is kept in the form registry
 (`orchestrator/workflow_lisp/form_registry.py`, `FORM_TEXT` and
@@ -423,10 +430,10 @@ name that already answers keeps its answer: a fill keyword spelled like a
 form's keyword (`:model` filling a slot `model`) shows its slot.
 
 It answers nothing (`null`, which Neovim reports as "No information
-available") on a literal, a macro head or anything inside a macro's
+available") on a literal or anything inside a macro's
 arguments or expansion or a `defmacro` (a library form called as a macro,
 `review-revise-loop` or `sp.review-revise-loop` under its import's alias,
-answers on its head only), on the forms inside a `defun` body (the compiler
+shows the form registry's text on its head only), on the forms inside a `defun` body (the compiler
 inlines it at each call, so no form keeps the body's span), and on a field or
 input keyword (of `record`, `record-update`, `variant`, a `(loop-state :like
 …)` update or `call`) that the table above does not give a field or
