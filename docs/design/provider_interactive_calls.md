@@ -1646,7 +1646,11 @@ every poll for the quiet window of 3 seconds:
 2. *The transcript ends on a reply.* Its last row is a `PLANNER_RESPONSE` row with status `DONE`
    and no tool call, and it follows the last `USER_INPUT` row. Or its last two rows are a
    `PLANNER_RESPONSE` whose only tool call is `finish` and that call's result row with status
-   `DONE`: the owner's transcripts hold 114 turns that end so. A transcript that ends on any
+   `DONE`: the owner's transcripts hold 114 turns that end so. A call is an element of
+   `tool_calls` with the keys `name` and `args`, and it has no id: its result is the row that
+   follows, one for each call in order, with `source` `MODEL` and `type` `GENERIC` (*Live*: the
+   17 tool calls of L3's seven transcripts, none of them a `finish`). So the result is matched
+   by its place. A transcript that ends on any
    other tool row, a system row, an error row, a `CANCELED` row or the input itself keeps the
    turn open, and so does one that is missing.
 3. *The index does not object.* `C`'s row reads `CASCADE_RUN_STATUS_IDLE` with `not_fully_idle`
