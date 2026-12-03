@@ -119,9 +119,9 @@ def forks_in_tui(template: Optional[ProviderTemplate]) -> bool:
 # and the last `agy` release whose fork screens were verified, named in a refusal on a screen (no version pin).
 AGY_FORK_TUI = ("agy", "--conversation", "${SESSION_ID}")
 AGY_FORK_VERIFIED = "1.5.20"
-# The last `agy` release whose interactive task turn L3 checked (design AG4): named in the notices of a stalled rule,
-# never a pin.
-AGY_INTERACTIVE_VERIFIED = "1.5.22"
+# The last `agy` release whose interactive task turn was checked live (design AG4): L3's full checks on 1.5.22, and
+# stage D's unattended turn with the session-only trust on 1.5.23. Named in the notices of a stalled rule, never a pin.
+AGY_INTERACTIVE_VERIFIED = "1.5.23"
 
 
 # The interactive command that continues an ended plain call's conversation in an operator's own terminal (the
@@ -146,8 +146,8 @@ INTERACTIVE_LAUNCH = {
                                       "bypassPermissions", "--session-id", "${SESSION_ID}", "${PROMPT}"),
     "codex_unrestricted_workspace": _CODEX_INTERACTIVE,
     "codex_gpt55_unrestricted_workspace": _CODEX_INTERACTIVE,
-    # The headless flags with `-i` for `-p`, the task last; no `--settings`: an untrusted directory's dialog is
-    # refused, never passed (design AG1).
+    # The headless flags with `-i` for `-p`, the task last. No `--settings` here: its value names the launch
+    # directory, so the reader adds it before `-i` (`tui_command`, design AG1).
     "agy": ("agy", "--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions", "-i",
             "${PROMPT}"),
 }

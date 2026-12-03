@@ -767,6 +767,17 @@ def _trusts(directory: Path) -> str:
     return json.dumps({"trustedWorkspaces": [os.path.realpath(directory)]})
 
 
+def test_agy_trust_settings_names_the_real_path_of_a_linked_directory(tmp_path):
+    """The CLI matches trust against its own working directory, which is the real path: a launch directory reached
+    through a link (a recorded launch directory is lexical) is passed resolved."""
+    from orchestrator.providers import agy_fork
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to("real")
+
+    assert json.loads(agy_fork.agy_trust_settings(tmp_path / "link")) == {
+        "trustedWorkspaces": [str((tmp_path / "real").resolve())]}
+
+
 def headless_launches(root: Path) -> list[list[str]]:
     return [row["argv"] for row in _kit_rows(root, "headless.jsonl")]
 
