@@ -519,15 +519,17 @@ class _CodexReader:
 
     def read(self, group: int) -> None:
         """Read what is new in the rollouts the client's session holds: before the claim, those of every process of
-        session `group` (the pane leader's pid), after it those of the pinned processes only. Every rollout read
-        before is read again also once nobody holds it, so an end written just before the client went is seen."""
+        session `group` (the pane leader's pid), after it those of the pinned processes only. The claimed session's
+        rollouts are read again also once nobody holds them, so an end written just before the client went is seen;
+        another rollout is read only while it is held."""
         try:
             holders = codex_held_rollouts(self.env, group)
             if self.path is not None:
                 holders = {pid: paths for pid, paths in holders.items() if pid in self.pids}
             self.held = frozenset(path for paths in holders.values() for path in paths)
             self.held_any = self.held_any or bool(self.held)
-            self.new = {path for path in self.held | set(self.threads) if self._read_lines(path)}
+            session = {path for path in self.threads if self._of_session(path)}
+            self.new = {path for path in self.held | session if self._read_lines(path)}
             if self.path is None:
                 self._claim(holders)
             else:

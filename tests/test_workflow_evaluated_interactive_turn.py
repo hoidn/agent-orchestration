@@ -1962,21 +1962,47 @@ def test_codex_record_of_a_turn_not_taken_has_no_session_id_and_no_copy(kits):
         None, [])
 
 
-@pytest.mark.parametrize("thread", ["claimed", "named"])
-def test_codex_reader_reads_the_session_s_rollouts_again_once_nobody_holds_them(reader, holder, thread):
-    """An end written in the last poll interval, after the client's processes have gone, is still read: of the
-    claimed rollout, and of a named sub-agent thread."""
+def test_codex_reader_reads_a_named_thread_again_once_nobody_holds_it(reader, holder):
+    """An end a sub-agent thread wrote in the last poll interval, after the client's processes had gone, is read."""
     home, made = reader
     named = str(uuid.uuid4())
-    root, path = _codex_rollout(home, ended=thread == "named", names=(named,) if thread == "named" else ())
+    root, path = _codex_rollout(home, names=(named,))
     _thread, child = _codex_rollout(home, session=root, thread=named, ended=False)
-    holder.hold(path, *([child] if thread == "named" else []))
+    holder.hold(path, child)
     made.read(holder.pid)
     holder.end()
-    _append(path if thread == "claimed" else child, _codex_row("task_complete", turn_id="t1"))
+    _append(child, _codex_row("task_complete", turn_id="t1"))
     made.read(holder.pid)
 
     assert made.ended_before_exit() is True
+
+
+def test_codex_reader_reads_the_claimed_rollout_again_once_nobody_holds_it(reader, holder):
+    """The claimed rollout's end written after the client's processes had gone is read (a rule older than the
+    session's other threads being read again)."""
+    home, made = reader
+    _root, path = _codex_rollout(home, ended=False)
+    holder.hold(path)
+    made.read(holder.pid)
+    holder.end()
+    _append(path, _codex_row("task_complete", turn_id="t1"))
+    made.read(holder.pid)
+
+    assert made.ended_before_exit() is True
+
+
+def test_codex_reader_does_not_read_again_a_rollout_of_no_thread_of_the_session(reader, holder):
+    """A rollout another process of the session held before the claim, and that is no thread of the claimed session,
+    is not read once it is no longer held: its truncation does not fail the turn."""
+    home, made = reader
+    _root, path = _codex_rollout(home)
+    _foreign, other = _codex_rollout(home, session=str(uuid.uuid4()), ended=False)
+    holder.hold(path)
+    holder.hold(other, child=True)          # a process of the session that does not hold the claimed rollout
+    made.read(holder.pid)
+    other.write_text("")
+
+    assert [_poll(made, holder.pid, now) for now in (0.0, interactive_turns.QUIET_SEC)] == [False, True]
 
 
 def test_codex_reader_a_rollout_held_before_a_claim_with_no_complete_line_counts_as_taken(reader, holder):
