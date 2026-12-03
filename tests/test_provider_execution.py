@@ -2671,7 +2671,7 @@ def _prepare_interactive(registry, tmp_path, name="claude_unrestricted_workspace
 
 
 def test_interactive_call_argv_equals_the_table_row_with_the_call_values(tmp_path):
-    invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, session_id="u")
+    invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, task_turn=True, session_id="u")
 
     assert error is None, error
     assert (invocation.resolved_command, invocation.support) == (CLAUDE_ROW, None)
@@ -2680,12 +2680,11 @@ def test_interactive_call_argv_equals_the_table_row_with_the_call_values(tmp_pat
 def test_interactive_call_is_a_built_in_row_only(tmp_path):
     registry = ProviderRegistry()
     assert registry.interactive_call("claude_unrestricted_workspace")[-2:] == ("${SESSION_ID}", "${PROMPT}")
-    assert registry.interactive_call("codex_unrestricted_workspace") is None
     registry.register(ProviderTemplate(name="claude_unrestricted_workspace", command=["claude", "-p"],
                                        input_mode=InputMode.STDIN))
 
     assert registry.interactive_call("claude_unrestricted_workspace") is None
-    _invocation, error = _prepare_interactive(registry, tmp_path, session_id="u")
+    _invocation, error = _prepare_interactive(registry, tmp_path, task_turn=True, session_id="u")
     assert error["type"] == "interactive_unsupported_template"
 
 
@@ -2713,7 +2712,8 @@ def test_interactive_invocation_environment_drops_env_unset_and_claude_session_n
             command=("tool", "${PROMPT}"), message_submit_keys=("ENTER",), graceful_close_text="/exit",
             graceful_close_submit_keys=("ENTER",))))
 
-    for (invocation, error), unset in ((_prepare_interactive(registry, tmp_path, session_id="u"), set()),
+    for (invocation, error), unset in ((_prepare_interactive(registry, tmp_path, task_turn=True, session_id="u"),
+                                        set()),
                                        (_prepare_interactive(registry, tmp_path, name="queued", policy=None),
                                         {"TEMPLATE_SECRET"})):
         assert error is None, error
@@ -2721,3 +2721,83 @@ def test_interactive_invocation_environment_drops_env_unset_and_claude_session_n
         assert dropped.isdisjoint(invocation.env) and dropped <= set(os.environ)
         assert invocation.env[LOCATOR] == os.environ[LOCATOR]
         assert invocation.env["CLAUDE_CODE_NOT_A_SESSION_NAME"] == "kept"
+
+
+# The Codex rows and how a row is selected (design N3, N6; plan T3.2).
+
+CODEX_ROWS = ("codex_unrestricted_workspace", "codex_gpt55_unrestricted_workspace")
+CODEX_ROW = ("codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--model", "m", "--config",
+             "model_reasoning_effort=e", "--config", "check_for_update_on_startup=false", "the task")
+
+
+@pytest.mark.parametrize("session_id", [None, "u"])
+@pytest.mark.parametrize("name", CODEX_ROWS)
+def test_interactive_codex_argv_equals_the_table_row_with_no_id(tmp_path, name, session_id):
+    invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, name=name, task_turn=True,
+                                             session_id=session_id)
+
+    assert error is None, error
+    assert (invocation.resolved_command, invocation.support) == (CODEX_ROW, None)
+
+
+def test_interactive_row_with_a_session_placeholder_and_no_id_is_a_preparation_error(tmp_path):
+    _invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, task_turn=True)
+
+    assert (error["type"], error["context"]["missing_placeholders"]) == ("validation_error", ["SESSION_ID"])
+
+
+@pytest.mark.parametrize("name", CODEX_ROWS)
+def test_interactive_codex_template_without_the_keyword_is_not_admitted_to_phased_delivery(tmp_path, name):
+    """A session id alone no longer selects the launch row."""
+    assert ProviderRegistry().get(name).interactive_session_support is None
+    _invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, name=name, session_id="u")
+    assert error["type"] == "interactive_session_capability_invalid"
+
+
+@pytest.mark.parametrize("name", CODEX_ROWS)
+def test_interactive_codex_row_is_a_built_in_row_only(tmp_path, name):
+    registry = ProviderRegistry()
+    assert registry.interactive_call(name) is not None
+    registry.register(ProviderTemplate(name=name, command=["codex", "exec"], input_mode=InputMode.STDIN))
+
+    assert registry.interactive_call(name) is None
+    assert _prepare_interactive(registry, tmp_path, name=name, task_turn=True)[1]["type"] \
+        == "interactive_unsupported_template"
+
+
+def test_interactive_builtin_codex_template_keeps_its_phased_capability(tmp_path):
+    registry = ProviderRegistry()
+    invocation, error = _prepare_interactive(registry, tmp_path, name="codex")
+
+    assert error is None, error
+    assert (invocation.resolved_command, invocation.support) == (
+        ("codex", "--model", "m", "--config", "model_reasoning_effort=e", "--dangerously-bypass-approvals-and-sandbox",
+         "the task"), registry.get("codex").interactive_session_support)
+    assert _prepare_interactive(registry, tmp_path, name="codex", task_turn=True)[1]["type"] \
+        == "interactive_unsupported_template"
+
+
+@pytest.mark.parametrize("name", CODEX_ROWS)
+def test_interactive_codex_invocation_environment_drops_the_session_names_but_the_locator(tmp_path, monkeypatch,
+                                                                                          name):
+    from orchestrator.dashboard.terminal import LOCATOR, SESSION_UNSET
+
+    for variable in SESSION_UNSET:
+        monkeypatch.setenv(variable, f"value-of-{variable}")
+    invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, name=name, task_turn=True)
+
+    assert error is None, error
+    assert ({*SESSION_UNSET} - {LOCATOR}).isdisjoint(invocation.env)
+    assert invocation.env[LOCATOR] == os.environ[LOCATOR]
+
+
+def test_interactive_codex_rows_leave_template_data_unchanged():
+    """The row's own words are in no template (headless, session or phased command), so template data and the
+    program digest built from it do not change."""
+    registry = ProviderRegistry()
+    assert [name for name in registry.list_providers()
+            if "--no-daemon" in repr(registry.get(name)) or "check_for_update_on_startup" in repr(registry.get(name))] \
+        == []
+    assert registry.get("codex_unrestricted_workspace").command == [
+        "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--model", "${model}",
+        "--config", "model_reasoning_effort=${reasoning_effort}"]
