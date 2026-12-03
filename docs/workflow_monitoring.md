@@ -93,7 +93,8 @@ Every view below is read-only; the run's memo is the only authority
   (the default of `run` and `resume`; `--no-chat` launches it closed); so
   does a `:delivery :two-turn` call of either in its task turn, until its
   contract turn starts. Under `--chat` given explicitly, a two-turn Claude
-  call runs its task turn in Claude's own terminal instead: type into it there
+  or `agy` call that can runs its task turn in its CLI's own terminal instead:
+  type into it there
   ([Type into a live call](#type-into-a-live-call)). From
   a second terminal, in the workspace:
 
@@ -142,7 +143,7 @@ Every view below is read-only; the run's memo is the only authority
   `tmux -L orc-chat kill-server`; the dashboard prints
   these when it stops on Ctrl-C, and its sessions outlive it. A link with a changed
   value shows one refusal line, `orc-chat: refused: <code>`. The Chat tab of
-  a live call whose task turn runs in Claude's own terminal also has a link
+  a live call whose task turn runs in its CLI's own terminal also has a link
   while it shows the attach commands: it opens that terminal at once, with no
   question, to type into, and the call waits while the browser tab is open
   ([Type into a live call](#type-into-a-live-call)).
@@ -191,9 +192,10 @@ implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
 
 In a run started with `run --chat` (or continued with `resume --chat`), the flag
 given explicitly, a `:delivery :two-turn` call bound to
-`claude_unrestricted_workspace`, `codex_unrestricted_workspace` or
-`codex_gpt55_unrestricted_workspace` runs its task in its CLI's own terminal
-(Claude Code's or Codex's), in a tmux server of its own. As it starts, the
+`claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
+`codex_gpt55_unrestricted_workspace` or `agy` runs its task in its CLI's own
+terminal (Claude Code's, Codex's or Antigravity's), in a tmux server of its
+own. As it starts, the
 console prints one line for it, with the command that attaches to type:
 
 ```text
@@ -204,9 +206,11 @@ Every other two-turn call prints the same kind of line with `open input` or
 `headless` and a reason code (`interactive_capped_run` under
 `--max-cost-usd`, `interactive_tmux_unavailable` without `tmux` on `PATH`,
 `interactive_task_too_long`, `interactive_task_one_word` for a task of a
-single word, ...). Only those three templates have a terminal: a two-turn
-`agy` call keeps its open input, so message it with `orchestrator message`
-([above](#watch-a-running-run)), and other Codex templates run headless.
+single word, `interactive_no_timeout` for an `agy` call without a
+`:timeout-sec`, ...). Only those four templates have a terminal: a two-turn
+`agy` call that does not get one keeps its open input, so message it with
+`orchestrator message` ([above](#watch-a-running-run)), and other Codex
+templates run headless.
 Plain calls, agent turns and phased calls never get one. The Chat tab and
 `report`'s `## In Flight` show the commands too, the read-only one first:
 
@@ -239,8 +243,10 @@ any other. Text left in the input box when the terminal closes is lost, and
 nobody can type into the contract turn. Quitting the CLI (`/exit`, Ctrl-C
 twice) before the turn has ended fails the attempt
 (`interactive_client_exited`); `/clear` or `/resume` in Claude, or `/new`
-followed by a line, a resumed or a forked session in Codex, moves it to
-another session and fails it once you detach (`interactive_session_switched`). The
+followed by a line, a resumed or a forked session in Codex, or `/fork` or
+`/resume` in `agy` (also when you return to the first conversation), moves it
+to another session and fails it once you detach
+(`interactive_session_switched`). The
 runtime itself never types into the terminal: your own settings decide what
 keys do there. In the first live check, the owner's vi-mode keys took a typed
 line as editor commands, so nothing was submitted; a runtime typing the
@@ -295,6 +301,50 @@ What differs in a Codex call:
   while you hold the call, the record's typed count, a command left running
   while you hold the call, and sub-agents
   ([capability matrix](capability_status_matrix.md)).
+
+What differs in an `agy` call:
+
+- It gets a terminal only with a `:timeout-sec`, and only in a directory
+  `agy` already trusts. The runtime never answers `agy`'s trust question: in
+  a directory it does not trust the call falls back at once, with a second
+  line `open input [interactive_task_not_taken]` that names the directory.
+  Trust is not inherited by a subdirectory; open `agy` in the directory once
+  by hand and answer the question there. A status still asking for a sign-in
+  after 60 seconds makes the line say so: sign in with `agy` in a terminal,
+  then resume.
+- The call goes on once the CLI reports in its terminal that it is done, the
+  conversation shows the turn's reply, and nobody is attached to type. It
+  waits for background commands, subagents and timers the agent set: a long
+  or recurring timer holds it until its timeout. It does not wait for a
+  daemon (a command that never ends), which may be stopped with the
+  terminal. The CLI moves a foreground command that runs longer than about 3
+  seconds to the background, and its end starts a turn the call waits for.
+- A line you submit while the agent works runs as a turn of its own after
+  the current one. A key you type at the prompt after the turn has ended,
+  without submitting it, does not hold the call once you detach; a submitted
+  line does, until its turn ends.
+- Esc stops the running turn, but such a turn never reports done: the call
+  stays open until a line you submit has had its turn, or until its timeout.
+  After an Esc, submit a line (for example, that the agent should finish) if
+  the call is to go on.
+- A question the agent asks holds the call until you answer it in the
+  terminal, or until its timeout.
+- When the end rule stalls, the console and `activity.txt` get one line, once,
+  naming the cause: `interactive_status_unseen` (no status from the CLI 30
+  seconds after it took the task), `interactive_status_unpiped` (the status
+  is no longer read), `interactive_status_blocked` (the CLI has waited 30
+  seconds on a question, which the line says to answer in the terminal, or on
+  a sign-in), `interactive_status_unknown` (a state the runtime does not know)
+  and `interactive_status_held` (the CLI reports done, but the conversation or
+  its index has not followed for 30 seconds). Each names the `agy` version and
+  the last one checked. The call still waits for its timeout.
+- The attempt also keeps `interactive-status.jsonl`, the statuses the CLI
+  reported, and the conversation stays in your `agy` store, as a headless
+  call's does (`agy conversations clean <id>` removes it).
+- What only stand-in tests cover so far: the trust question through the
+  runtime, the sign-in case, the stalled-rule lines, a compacted
+  conversation, signals and `resume` beside a terminal a killed run left, and
+  `/fork` ([capability matrix](capability_status_matrix.md)).
 
 ## Monitoring And Recovery Tools
 

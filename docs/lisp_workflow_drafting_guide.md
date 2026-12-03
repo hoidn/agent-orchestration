@@ -2469,12 +2469,13 @@ To write the keyword once per role, carry it in your own role procedure and bind
 ```
 
 Under `run --chat`, a two-turn call bound to `claude_unrestricted_workspace`,
-`codex_unrestricted_workspace` or `codex_gpt55_unrestricted_workspace` runs its task turn in its CLI's
-own terminal, which a person can attach to and type into
+`codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or `agy` runs its task turn in its
+CLI's own terminal, which a person can attach to and type into
 ([providers](../specs/providers.md#interactive-task-turns-run---chat),
 [monitoring guide](workflow_monitoring.md#type-into-a-live-call)). Nothing in the source changes. Give
-such a call a `:timeout-sec`: a person attached to type, background work a Claude agent started, or a
-Codex sub-agent, holds the turn open, and the timeout is what ends it. A call started in a git
+such a call a `:timeout-sec`: a person attached to type, background work a Claude or `agy` agent
+started, or a Codex sub-agent, holds the turn open, and the timeout is what ends it. An `agy` call
+without one runs its task launch (`interactive_no_timeout`). A call started in a git
 repository Claude has never opened shows a folder-trust question (Codex may show a trust or sign-in
 screen) and falls back to its task launch unless someone answers it within 60 seconds. A task of one
 word runs its task launch too, since a CLI could read the word as one of its commands. A Codex call
@@ -2482,6 +2483,17 @@ does not wait for a shell command the agent left running in the background, and 
 such a command appeared to end with the tool call that started it (seen once; inferred). Do not rely
 on one outliving its tool call: a task that needs a command's result should tell the agent to wait
 for it.
+
+An `agy` call also needs a directory `agy` already trusts. The runtime never answers `agy`'s trust
+question: in a directory the CLI does not trust, the call runs its task launch at once, and the console
+line names the directory. Trust is not inherited by a subdirectory, so a workflow that makes a new
+directory for each run or item gets its `agy` calls on their task launch; for a fixed directory, open
+`agy` there once by hand and answer the question. The call waits for background commands, subagents
+and timers the agent set, so a long or recurring timer holds it to its timeout: a task should not ask
+the agent to schedule work for later. It does not wait for a daemon (a command that never ends, such as
+a development server), so a task must not rely on one being alive for the contract turn. A foreground
+command that runs longer than about 3 seconds is moved to the background by the CLI, and its end
+starts a turn the call waits for.
 
 A run interrupted between the launches runs the whole call again on `resume`, task included, over
 files the task may already have edited. A capped parallel map can overshoot its cap by every item
