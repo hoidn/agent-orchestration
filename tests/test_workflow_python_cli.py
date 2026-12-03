@@ -620,3 +620,25 @@ def test_parallel_map_killed_mid_map_resumes_and_dispatches_no_committed_step_ag
     assert (result.returncode, resumed.terminal.data["value"]) == (0, [1, 21]), result.stdout + result.stderr
     assert committed(resumed)[:2] == seen["kept"]
     assert Counter(batch.dispatches()) == {("a", "first"): 1, ("b", "first"): 1, ("b", "second"): 2}
+
+
+@pytest.mark.parametrize(("call", "code"), [
+    ('parallel_map(["a", "b"], work, max=1, parallel=2, workspace=lambda repo: repo)', "list_map_effect_cap_exceeded"),
+    ('parallel_map(["a", "b"], work, max=2, parallel=2, workspace=lambda repo: "a")', "parallel_workspace_shared"),
+    ('parallel_map(["a", "missing"], work, max=2, parallel=2, workspace=lambda repo: repo)',
+     "parallel_workspace_missing"),
+])
+def test_parallel_map_runtime_refusals_start_no_item(tmp_path, call, code):
+    from tests.workflow_evaluated_parallel_kill_helpers import Batch
+
+    batch = Batch(tmp_path, source=None, items=("a", "b"))
+    (batch.ws / "wf.py").write_text(
+        "from orchestrator.py import Command, parallel_map, workflow\n"
+        "step = Command('step', returns=int)\n"
+        "def work(repo):\n"
+        "    return step('python', 'step.py', repo, 'first')\n"
+        "@workflow\n"
+        f"def run() -> list[int]:\n    return {call}\n", encoding="utf-8")
+    result = _cli(batch.ws, "py", "run", "--no-chat", "wf.py")
+    assert (result.returncode != 0, f"[{code}]" in result.stdout + result.stderr, batch.dispatches()) == \
+        (True, True, []), result.stdout + result.stderr
