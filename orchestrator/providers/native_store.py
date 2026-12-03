@@ -769,13 +769,36 @@ def _codex_utc(stamp: Any) -> float:
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
 
 
-def _codex_recent(path: Path, since: float) -> bool:
-    # ponytail: an mtime screen so the scan parses only files written since about `since`, not the whole store; a
-    # file whose session_meta.timestamp is at or after `since` was last written after it, 1 s covers clock coarseness
+def _codex_recent_header(path: Path, since: float) -> dict[str, Any] | None:
+    """The `session_meta` payload on the first complete line of a rollout last written since about `since`; None for
+    an older file, a file gone since the listing, one with no complete line yet, and one whose first line is not a
+    `session_meta` of its own UUID id. The store holds other directories', versions' and the owner's rollouts, so
+    none of them is a reason to fail the check before a headless run, and nothing past the header is read."""
+    # ponytail: the mtime screen spares parsing the whole store; a header stamped at or after `since - 1` was written
+    # after `since - 2`, which also covers the file system's clock coarseness
     try:
-        return path.stat().st_mtime >= since - 1
-    except OSError as error:
-        raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
+        if path.stat().st_mtime < since - 2:
+            return None
+        with path.open("rb") as source:
+            first = source.readline()
+        row = json.loads(first) if first.endswith(b"\n") else None
+        return _codex_header(path, row) if isinstance(row, dict) else None
+    except (OSError, ValueError, RecursionError, NativeStoreError):
+        return None
+
+
+def _codex_candidate(header: dict[str, Any], directory: str, since: float, claimed: Collection[str]) -> bool:
+    """A root TUI thread of `directory` stamped at or after `since - 1` (a timestamp of whole seconds reads up to a
+    second early) whose id is not in `claimed`."""
+    cwd = header.get("cwd")
+    if header["id"] != header.get("session_id") or header.get("originator") != "codex-tui" or header["id"] in claimed:
+        return False
+    if not isinstance(cwd, str) or os.path.realpath(cwd) != directory:
+        return False
+    try:
+        return _codex_utc(header.get("timestamp")) >= since - 1
+    except NativeStoreError:
+        return False
 
 
 def codex_rollouts_created_since(
@@ -783,8 +806,9 @@ def codex_rollouts_created_since(
 ) -> list[Path]:
     """The rollouts under `<home>/sessions/` that a TUI client may have started for a launch in `cwd` at wall-clock
     time `since` (design N5, the check before a headless run): roots with `originator` `codex-tui`, whose `cwd` is
-    `cwd` (real paths compared) and whose `session_meta.timestamp`, read as UTC, is at or after `since`; less those a
-    live process with a controlling terminal holds open, and less those whose id is in `claimed`."""
+    `cwd` (real paths compared) and whose `session_meta.timestamp`, read as UTC, is at or after `since - 1`; less those
+    a live process with a controlling terminal holds open, and less those whose id is in `claimed`. Only each recent
+    file's header is read, and a file whose header cannot be read is skipped (`_codex_recent_header`)."""
     sessions = codex_home(env) / "sessions"
     from_terminal = {
         path for terminal, rollouts in _rollouts_held(os.path.realpath(sessions), None).values() if terminal
@@ -793,12 +817,9 @@ def codex_rollouts_created_since(
     directory = os.path.realpath(cwd)
     found = []
     for path in sorted(sessions.rglob("rollout-*.jsonl")):
-        facts = codex_thread_facts(path, read_complete_lines(path)[0]) if _codex_recent(path, since) else None
-        if (
-            facts is not None and facts.root and facts.originator == "codex-tui" and facts.id not in claimed
-            and isinstance(facts.cwd, str) and os.path.realpath(facts.cwd) == directory
-            and _codex_utc(facts.timestamp) >= since and Path(os.path.realpath(path)) not in from_terminal
-        ):
+        header = _codex_recent_header(path, since)
+        if header is not None and _codex_candidate(header, directory, since, claimed) \
+                and Path(os.path.realpath(path)) not in from_terminal:
             found.append(path)
     return found
 

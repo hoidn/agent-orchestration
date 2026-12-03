@@ -417,3 +417,34 @@ def test_codex_created_since_finds_root_tui_rollouts_of_the_directory_not_held_f
 
     assert tty_nr != 0
     assert sorted(result) == sorted([found, held_without_terminal])
+
+
+# --- the check before a headless run reads only each recent file's header (review R1, R2) -------------------------
+
+def test_codex_created_since_skips_files_whose_header_is_unreadable_and_still_finds_a_candidate(tmp_path):
+    """Other directories', versions' and the owner's rollouts share the store: one whose first line is not a
+    `session_meta` of its own id, one with a line that is not JSON after its header, one still without a complete line
+    and one gone between the listing and the read (a dangling link) do not fail the check; a candidate is found."""
+    home, ws = tmp_path / "codex", _touch(tmp_path / "ws" / "x").parent
+    ids = [f"01a23909-0000-7000-8000-00000000002{n}" for n in range(5)]
+    found = _created(home, ids[0], cwd=str(ws), timestamp=STAMP)
+    _jsonl(_rollout_path(home, ids[1]), [{"type": "something_else", "payload": {}}])
+    garbled = _created(home, ids[2], cwd=str(tmp_path / "elsewhere"), timestamp=STAMP)
+    with garbled.open("a") as rollout:
+        rollout.write("not json\n")
+    _rollout_path(home, ids[3]).write_text('{"type": "session_meta", "payload"')
+    _rollout_path(home, ids[4]).symlink_to(tmp_path / "gone.jsonl")
+    since = datetime(2026, 12, 2, 15, 12, 52, tzinfo=timezone.utc).timestamp()
+
+    assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, since, set()) == [found]
+
+
+@pytest.mark.parametrize("stamp, counted", [("2026-12-02T15:12:51Z", True), ("2026-12-02T15:12:50.899Z", False)],
+                         ids=["whole_second_below", "more_than_a_second_before"])
+def test_codex_created_since_allows_a_second_for_a_coarse_timestamp(tmp_path, stamp, counted):
+    """A `session_meta.timestamp` coarser than the start (whole seconds) can read up to a second before it."""
+    home, ws = tmp_path / "codex", _touch(tmp_path / "ws" / "x").parent
+    path = _created(home, ROOT, cwd=str(ws), timestamp=stamp)
+    since = datetime(2026, 12, 2, 15, 12, 51, 900000, tzinfo=timezone.utc).timestamp()
+
+    assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, since, set()) == ([path] if counted else [])

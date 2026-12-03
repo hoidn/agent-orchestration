@@ -264,7 +264,7 @@ def _abandon_start(adapter, reservation, attempt_files, reader, error: BaseExcep
     _remove_reservation(reservation)
     try:
         taken = reader.taken_after_end()
-    except NativeStoreError:
+    except (NativeStoreError, InteractiveTurnError):
         taken = True        # `_record` logs the store's failure
     if taken:
         _record(attempt_files, reader, _ending(error), in_flight=True)
@@ -576,12 +576,16 @@ class _CodexReader:
     def taken_after_end(self) -> bool:
         """Whether the client may have taken the task, once it has ended (N5, the check before a headless run): a
         claim, or a root TUI rollout of the launch directory created since the client's start that no live process
-        with a terminal holds and this run has not claimed; raises `NativeStoreError`."""
+        with a terminal holds and this run has not claimed; a store it cannot look in raises `InteractiveTurnError`
+        (`interactive_store_unreadable`)."""
         if self.path is not None:
             return True
         with _CLAIMED_LOCK:
             claimed = set(_CLAIMED)
-        return bool(codex_rollouts_created_since(self.env, self.cwd, self.since, claimed))
+        try:
+            return bool(codex_rollouts_created_since(self.env, self.cwd, self.since, claimed))
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
 
     def switched(self) -> bool:
         """Whether the client has left the claimed session."""

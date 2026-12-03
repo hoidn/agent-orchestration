@@ -1239,13 +1239,13 @@ def test_codex_headless_when_the_client_does_not_take_the_task(kits, codex, monk
     assert _codex_done(kit, _interactive(kit))
 
 
-def _plant_rollout(codex: Path, cwd: Path) -> tuple[str, Path]:
-    """A root TUI rollout of `cwd`, timestamped now, held by nobody."""
-    from datetime import datetime, timezone
+def _plant_rollout(codex: Path, cwd: Path, later: float = 0.0) -> tuple[str, Path]:
+    """A root TUI rollout of `cwd`, timestamped now (or `later` seconds from now), held by nobody."""
+    from datetime import datetime, timedelta, timezone
     session = str(uuid.uuid4())
     path = codex / "sessions" / "2026" / "12" / "02" / f"rollout-2026-12-02T00-00-00-{session}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": datetime.now(timezone.utc).isoformat(),
+    meta = {"id": session, "session_id": session, "cwd": str(cwd), "timestamp": (datetime.now(timezone.utc) + timedelta(seconds=later)).isoformat(),
             "source": "cli", "originator": "codex-tui"}
     path.write_text(json.dumps({"timestamp": meta["timestamp"], "type": "session_meta", "payload": meta}) + "\n")
     return session, path
@@ -1292,6 +1292,47 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
 
     assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (
         (1, ["interactive_client_exited"], 1) if holder == "nobody" else (0, [], 3))
+
+
+def _unrelated_rollouts(codex: Path, elsewhere: Path) -> None:
+    """Rollouts the check before a headless run must step over: a first line that is not a `session_meta`, a line
+    that is not JSON after the header of another directory's rollout, and a file gone since the listing (a dangling
+    link)."""
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True, exist_ok=True)
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "something_else", "payload": {}}\n')
+    meta = {"id": ids[1], "session_id": ids[1], "cwd": str(elsewhere), "timestamp": "2026-12-02T00:00:00.000Z",
+            "originator": "codex-tui"}
+    (day / f"rollout-2026-12-02T00-00-00-{ids[1]}.jsonl").write_text(
+        json.dumps({"type": "session_meta", "payload": meta}) + "\nnot json\n")
+    (day / f"rollout-2026-12-02T00-00-00-{ids[2]}.jsonl").symlink_to(elsewhere / "gone.jsonl")
+
+
+@pytest.mark.parametrize("candidate", [False, True], ids=["unrelated_only", "with_a_candidate"])
+def test_codex_headless_check_steps_over_unrelated_rollouts(kits, codex, monkeypatch, capsys, transport_root, tmp_path,
+                                                            candidate):
+    """Unreadable rollouts of other sessions do not fail a `dialog` call that did not take its task: it runs
+    headless. A candidate beside them (this directory, since the start, the TUI's, a root) is still found."""
+    kit = kits("dialog", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    _unrelated_rollouts(codex, tmp_path)
+    if candidate:       # stamped a minute ahead, so it reads as created after the client's start
+        _plant_rollout(codex, kit.ws / "reviews" / "item0", later=60.0)
+
+    code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (
+        (1, ["interactive_client_exited"], 1) if candidate else (0, [], 3))
+
+
+def test_codex_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
+    made = interactive_turns._READERS["codex"]({}, None, tmp_path, 0.0)      # neither CODEX_HOME nor HOME
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        made.taken_after_end()
+    assert raised.value.code == "interactive_store_unreadable"
 
 
 def test_codex_handed_off_client_fails_client_exited_without_a_headless_launch(kits, codex, monkeypatch, capsys,
