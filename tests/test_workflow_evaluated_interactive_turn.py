@@ -2086,3 +2086,40 @@ def test_record_of_a_store_file_gone_or_unreadable_at_the_copy_fails_store_unrea
         interactive_turns._record(WorkspaceFiles(tmp_path / "attempt"), made, "idle")
     assert raised.value.code == "interactive_store_unreadable"
     assert json.loads((tmp_path / "attempt" / "interactive-turn.json").read_text())["ended"] == "idle"
+
+
+@pytest.mark.parametrize("store", ["clean", "unrecognised_header"])
+def test_codex_signal_during_the_client_start_leaves_no_server_and_its_records_by_the_store(
+        kits, codex, monkeypatch, capsys, caplog, transport_root, store):
+    """A run's signal while the adapter starts a Codex client ends the server and client (`_abandon_start`). With
+    nothing held and nothing new in the store, nothing ran and no record is left; when the store cannot be looked in
+    (a header it does not recognise), the start is taken as taken: the turn's record is left, ended `signal`, the
+    store's failure is logged once, and the run still exits by its signal."""
+    from orchestrator.providers import interactive_terminal as terminal
+    from orchestrator.providers.control import RunSignal
+    original = terminal._TmuxInteractiveTerminalBackend.start_pane
+
+    def start_pane(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raise RunSignal(signal.SIGINT)
+
+    monkeypatch.setattr(terminal._TmuxInteractiveTerminalBackend, "start_pane", start_pane)
+    if store == "unrecognised_header":
+        day = codex / "sessions" / "2026" / "12" / "02"
+        day.mkdir(parents=True)
+        (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+    kit = kits("block", clis=("codex",))
+    with caplog.at_level("WARNING", logger=interactive_turns.__name__):
+        code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+    (path,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive.json")
+    turn = path.parent / "interactive-turn.json"
+    unreadable = [record for record in caplog.records if "interactive_store_unreadable" in record.getMessage()]
+
+    assert (code, _no_server_left(kit)) == (130, True)
+    _wait(lambda: call_processes(kit) == [], timeout=10)
+    if store == "clean":
+        assert (turn.exists(), unreadable) == (False, [])
+    else:
+        assert (json.loads(turn.read_text())["ended"], json.loads(turn.read_text())["session_id"], len(unreadable)) \
+            == ("signal", None, 1)

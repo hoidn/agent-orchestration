@@ -264,8 +264,9 @@ def _abandon_start(adapter, reservation, attempt_files, reader, error: BaseExcep
     _remove_reservation(reservation)
     try:
         taken = reader.taken_after_end()
-    except (NativeStoreError, InteractiveTurnError):
-        taken = True        # `_record` logs the store's failure
+    except (NativeStoreError, InteractiveTurnError) as unreadable:     # the error in flight stays the attempt's
+        logger.warning("[interactive_store_unreadable] a start cut short, taken as taken: %s", unreadable)
+        taken = True
     if taken:
         _record(attempt_files, reader, _ending(error), in_flight=True)
 
