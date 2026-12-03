@@ -247,9 +247,9 @@ PROMPT_CASES = {
     ),
     # a `let-proc` local's call: its type, never its generated name
     "let-proc-local-call-head": ((ENTRY, 38, 21), ((38, 21, 38, 22), _types("(g …): lsp_prompt_tokens/lib::Note"))),
-    # a macro head: its `defmacro` header, up to the template
+    # a macro head: its `defmacro` form as written
     "macro-head": ((ENTRY, 39, 64), ((39, 64, 39, 70), _hover(
-        "**macro** `ask-it` · `lsp_prompt_tokens/entry.orc:16`", ("lisp", "(defmacro ask-it (m)")))),
+        "**macro** `ask-it` · `lsp_prompt_tokens/entry.orc:16`", ("lisp", "(defmacro ask-it (m) (local-ask :message m))")))),
     # answers nothing
     "name-passed-to-a-macro": ((ENTRY, 39, 71), None),
     "prompt-passed-to-a-macro": ((ENTRY, 40, 69), None),
@@ -650,7 +650,7 @@ GENERIC_CASES = {
     ),
     "name-inside-a-macro-expansion": ((ENTRY, 39, 71), None),
     "macro-head": ((ENTRY, 39, 64), ((39, 64, 39, 70), _hover(
-        "**macro** `ask-it` · `lsp_prompt_tokens/entry.orc:16`", ("lisp", "(defmacro ask-it (m)")))),
+        "**macro** `ask-it` · `lsp_prompt_tokens/entry.orc:16`", ("lisp", "(defmacro ask-it (m) (local-ask :message m))")))),
 }
 
 

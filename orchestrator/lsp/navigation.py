@@ -169,7 +169,7 @@ class HoverTarget:
 
     `kind` is `procedure`, `workflow`, `prompt`, `macro`, `form` (a library form's registry text), `module`, `record`, `union`, `enum`, `path`, `binding`,
     `provider`, `prompt file` or `command`; `text` is a callable's compiler-rendered signature and effects, a
-    prompt's decoded template (whose span `template_span` ends the prompt's header; a macro's ends its) or what an extern or a
+    prompt's decoded template (whose span `template_span` ends the prompt's header) or what an extern or a
     command is bound to.
     """
 
@@ -808,7 +808,7 @@ def _declared_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tup
 
 
 def _macro_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tuple[SourceSpan, HoverTarget]]:
-    """Each `defmacro` of the compile: its header, up to its template (`template_span`); a library form's
+    """Each `defmacro` of the compile, shown as written like any authored form; a library form's
     (`review-revise-loop`), the form registry's text (`form`), at its call heads and names alike."""
 
     for module_name, source in compile_result.graph.modules_by_name.items():
@@ -816,7 +816,7 @@ def _macro_targets(compile_result: LinkedStage3CompileResult) -> Iterator[tuple[
             if _library_form(module_name, name) and name in FORM_TEXT:
                 yield macro.span, HoverTarget("form", name, _form_markdown(name, FORM_TEXT[name]))
             else:
-                yield macro.span, HoverTarget("macro", name, template_span=macro.template.span)
+                yield macro.span, HoverTarget("macro", name)
 
 
 def _member_targets(module: object) -> Iterator[tuple[SourceSpan, HoverTarget]]:
@@ -1240,8 +1240,6 @@ def _render_hover(target: HoverTarget, definition: SourceSpan, call: str | None,
         parts.append(_fence("text", target.text))
     elif target.kind in ("procedure", "workflow"):
         parts.append(_fence("text", target.text if call is None else f"{target.text}\n{call}"))
-    elif target.kind == "macro" and target.template_span is not None:
-        parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, target.template_span.start.offset)))
     elif target.kind != "module":
         line_end = source.find("\n", definition.end.offset)
         parts.append(_fence("lisp", _authored_lines(source, definition.start.offset, len(source) if line_end < 0 else line_end)))

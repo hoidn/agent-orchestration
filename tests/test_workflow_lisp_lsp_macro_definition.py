@@ -169,16 +169,45 @@ def test_references_of_an_imported_macro_from_its_defmacro_name_list_imports_exp
         ("entry.orc", 4, 39), ("entry.orc", 10, 15), ("entry.orc", 11, 15), ("macros.orc", 4, 10)]
 
 
-def test_hover_on_a_defmacro_name_shows_its_header(entry) -> None:
-    index, texts = entry
-    found = hover_at_lsp_position(index, **_cursor(MACROS, 5, "twice"), accepted_text_by_path=texts, roots=(ROOT,))
-    assert found[0] == "**macro** `twice` · `lsp_mdef/macros.orc:6`\n\n```lisp\n(defmacro twice (text)\n```"
+def _macro_hover(name: str, place: str, *lines: str) -> str:
+    """A macro's hover: its kind, name and place, then its `defmacro` form as written."""
+
+    body = "\n".join(lines)
+    return f"**macro** `{name}` · `{place}`\n\n```lisp\n{body}\n```"
 
 
-def test_hover_on_an_own_macro_head_shows_its_defmacro_header(entry) -> None:
+SHOUT = _macro_hover("shout", "lsp_mdef/entry.orc:7", '(defmacro shout (text) (string/concat text "!"))')
+TWICE = _macro_hover("twice", "lsp_mdef/macros.orc:6", "(defmacro twice (text) (string/concat text text))")
+MACRO_HOVER_CASES = {
+    # the whole form: the reader sees what a short macro expands to; no line about this call (the compiler
+    # keeps no type at a macro call's span)
+    "own-macro-head": ((ENTRY, 9, "shout"), SHOUT),
+    "imported-macro-head": ((ENTRY, 10, "twice"), TWICE),
+    "alias-qualified-head": ((ENTRY, 11, "m.twice"), TWICE),
+    "import-only-name": ((ENTRY, 4, "twice"), TWICE),
+    "export-name": ((MACROS, 4, "twice"), TWICE),
+    "defmacro-own-name": ((MACROS, 5, "twice"), TWICE),
+    # a form longer than the block: 11 lines, then what is cut
+    "long-macro-cut": ((MACROS, 6, "long-concat"), _macro_hover(
+        "long-concat", "lsp_mdef/macros.orc:7", "(defmacro long-concat (a)", "  (string/concat", *["    a"] * 9,
+        "… (+3 lines)")),
+}
+
+
+@pytest.mark.parametrize("case", MACRO_HOVER_CASES)
+def test_hover_on_a_macro_shows_its_defmacro_form(entry, case: str) -> None:
+    (path, line, token), expected = MACRO_HOVER_CASES[case]
     index, texts = entry
-    found = hover_at_lsp_position(index, **_cursor(ENTRY, 9, "shout"), accepted_text_by_path=texts, roots=(ROOT,))
-    assert found[0] == "**macro** `shout` · `lsp_mdef/entry.orc:7`\n\n```lisp\n(defmacro shout (text)\n```"
+    found = hover_at_lsp_position(index, **_cursor(path, line, token), accepted_text_by_path=texts, roots=(ROOT,))
+    assert found[0] == expected
+
+
+def test_hover_on_a_standard_library_macro_shows_its_template(library) -> None:
+    index, texts = library
+    found = hover_at_lsp_position(index, **_cursor(LIBRARY, 14, "with-phase"), accepted_text_by_path=texts,
+                                  roots=(ROOT, STD.parent))
+    assert found[0] == _macro_hover("with-phase", "std/phase.orc:164", "(defmacro with-phase (ctx phase-name body)",
+                                    "  (__with-phase__ ctx phase-name body))")
 
 
 # A built-in has no `.orc` definition: go-to-definition answers nothing and hover is its documentation.
