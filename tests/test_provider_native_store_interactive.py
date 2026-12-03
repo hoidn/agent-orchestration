@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -421,22 +422,92 @@ def test_codex_created_since_finds_root_tui_rollouts_of_the_directory_not_held_f
 
 # --- the check before a headless run reads only each recent file's header (review R1, R2) -------------------------
 
-def test_codex_created_since_skips_files_whose_header_is_unreadable_and_still_finds_a_candidate(tmp_path):
-    """Other directories', versions' and the owner's rollouts share the store: one whose first line is not a
-    `session_meta` of its own id, one with a line that is not JSON after its header, one still without a complete line
-    and one gone between the listing and the read (a dangling link) do not fail the check; a candidate is found."""
+def test_codex_created_since_skips_files_gone_or_unfinished_and_reads_no_further_than_a_header(tmp_path):
+    """One gone between the listing and the read (a dangling link), one with no complete first line, and another
+    directory's rollout with a line that is not JSON after its header are skipped; a candidate is found."""
     home, ws = tmp_path / "codex", _touch(tmp_path / "ws" / "x").parent
-    ids = [f"01a23909-0000-7000-8000-00000000002{n}" for n in range(5)]
+    ids = [f"01a23909-0000-7000-8000-00000000002{n}" for n in range(4)]
     found = _created(home, ids[0], cwd=str(ws), timestamp=STAMP)
-    _jsonl(_rollout_path(home, ids[1]), [{"type": "something_else", "payload": {}}])
-    garbled = _created(home, ids[2], cwd=str(tmp_path / "elsewhere"), timestamp=STAMP)
+    garbled = _created(home, ids[1], cwd=str(tmp_path / "elsewhere"), timestamp=STAMP)
     with garbled.open("a") as rollout:
         rollout.write("not json\n")
-    _rollout_path(home, ids[3]).write_text('{"type": "session_meta", "payload"')
-    _rollout_path(home, ids[4]).symlink_to(tmp_path / "gone.jsonl")
+    _rollout_path(home, ids[2]).write_text('{"type": "session_meta", "payload"')
+    _rollout_path(home, ids[3]).symlink_to(tmp_path / "gone.jsonl")
     since = datetime(2026, 12, 2, 15, 12, 52, tzinfo=timezone.utc).timestamp()
 
     assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, since, set()) == [found]
+
+
+def test_codex_created_since_finds_a_candidate_with_a_line_that_is_not_json_after_its_header(tmp_path):
+    """Only the header is read: a candidate whose later line is garbled gives the answer a clean one gives."""
+    home, ws = tmp_path / "codex", _touch(tmp_path / "ws" / "x").parent
+    found = _created(home, ROOT, cwd=str(ws), timestamp=STAMP)
+    with found.open("a") as rollout:
+        rollout.write("not json\n")
+    since = datetime(2026, 12, 2, 15, 12, 52, tzinfo=timezone.utc).timestamp()
+
+    assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, since, set()) == [found]
+
+
+BAD_HEADERS = {"not_json": "{not json\n", "not_a_session_meta": json.dumps({"type": "turn_context", "payload": {}}) + "\n",
+               "id_not_the_file_name": json.dumps(_meta(CHILD)) + "\n"}
+
+
+@pytest.mark.parametrize("header", BAD_HEADERS)
+def test_codex_created_since_fails_on_a_recent_file_whose_first_line_is_not_its_own_session_meta(tmp_path, header):
+    """Design N5: a header of a changed format fails the check (the call fails closed) rather than being skipped."""
+    home = tmp_path / "codex"
+    path = _rollout_path(home, ROOT)
+    path.parent.mkdir(parents=True)
+    path.write_text(BAD_HEADERS[header])
+
+    with pytest.raises(NativeStoreError):
+        codex_rollouts_created_since({"CODEX_HOME": str(home)}, tmp_path, 0.0, set())
+
+
+def test_codex_created_since_reads_no_rollout_held_from_a_terminal(tmp_path, hold):
+    """The owner's own live sessions (held by a process with a controlling terminal) are left out before any header
+    is read, so even one whose first line could not be read does not fail the check."""
+    home = tmp_path / "codex"
+    path = _rollout_path(home, ROOT)
+    path.parent.mkdir(parents=True)
+    path.write_text(BAD_HEADERS["not_json"])
+    master, slave = os.openpty()
+    try:
+        hold("--pty", os.ttyname(slave), path, new_session=False)
+        result = codex_rollouts_created_since({"CODEX_HOME": str(home)}, tmp_path, 0.0, set())
+    finally:
+        os.close(master)
+        os.close(slave)
+
+    assert result == []
+
+
+@pytest.mark.parametrize("stamp", [None, 1764688372, "yesterday"], ids=["missing", "number", "not_iso"])
+def test_codex_created_since_counts_a_candidate_whose_timestamp_cannot_be_read(tmp_path, stamp):
+    """A rollout of this directory's root TUI thread, written since the start, whose time cannot be read may be the
+    client's own: it counts (fails closed) rather than letting the task run a second time."""
+    home, ws = tmp_path / "codex", _touch(tmp_path / "ws" / "x").parent
+    path = _rollout_path(home, ROOT)
+    meta = _meta(cwd=str(ws))
+    if stamp is None:
+        del meta["payload"]["timestamp"]
+    else:
+        meta["payload"]["timestamp"] = stamp
+    _jsonl(path, [meta])
+
+    assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, time.time() - 60, set()) == [path]
+
+
+def test_codex_created_since_screens_by_written_time_two_seconds_before_the_start(tmp_path):
+    """A header stamped up to a second before the start counts, and its file can have been written a little before
+    that stamp: the written-time screen keeps it."""
+    home, ws = tmp_path / "codex", _touch(tmp_path / "ws" / "x").parent
+    since = datetime(2026, 12, 2, 15, 12, 52, tzinfo=timezone.utc).timestamp()
+    path = _created(home, ROOT, cwd=str(ws), timestamp="2026-12-02T15:12:51.500Z")
+    os.utime(path, (since - 1.5, since - 1.5))
+
+    assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, since, set()) == [path]
 
 
 @pytest.mark.parametrize("stamp, counted", [("2026-12-02T15:12:51Z", True), ("2026-12-02T15:12:50.899Z", False)],

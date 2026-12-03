@@ -1296,13 +1296,12 @@ def test_codex_headless_never_after_a_rollout_appears_in_the_launch_directory_du
 
 
 def _unrelated_rollouts(codex: Path, elsewhere: Path) -> None:
-    """Rollouts the check before a headless run must step over: a first line that is not a `session_meta`, a line
-    that is not JSON after the header of another directory's rollout, and a file gone since the listing (a dangling
-    link)."""
+    """Rollouts the check before a headless run must step over: one with no complete first line, a line that is not
+    JSON after the header of another directory's rollout, and a file gone since the listing (a dangling link)."""
     day = codex / "sessions" / "2026" / "12" / "02"
     day.mkdir(parents=True, exist_ok=True)
     ids = [str(uuid.uuid4()) for _ in range(3)]
-    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "something_else", "payload": {}}\n')
+    (day / f"rollout-2026-12-02T00-00-00-{ids[0]}.jsonl").write_text('{"type": "session_meta", "payload"')
     meta = {"id": ids[1], "session_id": ids[1], "cwd": str(elsewhere), "timestamp": "2026-12-02T00:00:00.000Z",
             "originator": "codex-tui"}
     (day / f"rollout-2026-12-02T00-00-00-{ids[1]}.jsonl").write_text(
@@ -1326,6 +1325,22 @@ def test_codex_headless_check_steps_over_unrelated_rollouts(kits, codex, monkeyp
 
     assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (
         (1, ["interactive_client_exited"], 1) if candidate else (0, [], 3))
+
+
+def test_codex_headless_check_fails_closed_on_a_header_it_does_not_recognise(kits, codex, monkeypatch, capsys,
+                                                                            transport_root):
+    """A recent rollout whose first line is not a `session_meta` of its own id (a changed format) fails a `dialog`
+    call that did not take its task, rather than letting it run the task headless."""
+    kit = kits("dialog", clis=("codex",))
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 2.0)
+    day = codex / "sessions" / "2026" / "12" / "02"
+    day.mkdir(parents=True)
+    (day / f"rollout-2026-12-02T00-00-00-{uuid.uuid4()}.jsonl").write_text('{"type": "something_else"}\n')
+
+    code = _in_process(kit, monkeypatch, "--chat")
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["interactive_store_unreadable"], 1)
 
 
 def test_codex_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
