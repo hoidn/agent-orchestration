@@ -1,5 +1,7 @@
 # Agent Orchestration
 
+<img src="docs/assets/orc-mark.svg" alt="The Workflow Lisp (.orc) logo: an orc's head with a pointed ear and a single tusk" width="96" align="right">
+
 A compiler and runtime that turns LLM-agent workflows into typed, checked,
 replayable programs.
 
@@ -12,6 +14,11 @@ the agents produce, commits no result that fails its contract, and can resume
 a run from its last committed effect. There is no service: a run is a directory
 under `.orchestrate/runs/<run_id>/` holding state, composed prompts, logs,
 and the checked program with the source location of every node.
+
+A 90-second tour: the language, a run that fails and is resumed, and the
+dashboard's artifacts and chat (recorded with stand-in agents, time compressed).
+
+https://github.com/user-attachments/assets/f3ea7408-5625-4f22-b3c8-b86d9ced6d80
 
 ## Motivation
 
