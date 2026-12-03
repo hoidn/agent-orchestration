@@ -347,6 +347,28 @@ def test_or_between_loop_controls_is_still_refused(tmp_path):
     assert error.value.code == "python_loop_control_not_tail"
 
 
+def test_first_rest_and_or_else_read_a_list_of_records(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @record
+    class Verdict:
+        accept: bool
+    @workflow
+    def run(xs: list[Verdict]) -> bool:
+        return or_else(first(rest(xs)), Verdict(accept=False)).accept
+    ''')
+    assert [evaluate_closed_program(built.program, {"xs": xs}).value
+            for xs in ([{"accept": False}, {"accept": True}], [{"accept": True}])] == [True, False]
+
+
+def test_or_else_reads_an_optional_parameter(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(note: str | None) -> str:
+        return or_else(note, "none")
+    ''')
+    assert evaluate_closed_program(built.program, {"note": None}).value == "none"
+
+
 @pytest.mark.parametrize("call", ["any_of(flag)", "all_of(count)", "all_of(True)"])
 def test_one_argument_that_is_not_a_list_keeps_the_thunk_hint(tmp_path, call):
     with pytest.raises(PythonFrontendError, match="python_when_thunk_required"):

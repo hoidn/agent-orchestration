@@ -473,6 +473,33 @@ def concat(*values): return declaration_expression("op", ("string/concat", *valu
 def not_(value): return declaration_expression("op", ("not", value), bool)
 
 
+def _item_type(annotation):
+    """`T` for `list[T]`, else None."""
+    args = get_args(annotation)
+    return args[0] if get_origin(annotation) is list and len(args) == 1 else None
+
+
+def _present_type(annotation):
+    """`T` for `T | None`, else None."""
+    args = get_args(annotation)
+    if get_origin(annotation) in {UnionType, Union} and len(args) == 2 and type(None) in args:
+        return next(arg for arg in args if arg is not type(None))
+    return None
+
+
+def first(value):
+    item = _item_type(getattr(value, "_annotation", None))
+    return declaration_expression("op", ("list/head", value), None if item is None else Union[item, None])
+
+
+def rest(value): return declaration_expression("op", ("list/rest", value), getattr(value, "_annotation", None))
+
+
+def or_else(value, fallback):
+    annotation = _present_type(getattr(value, "_annotation", None)) or getattr(fallback, "_annotation", None)
+    return declaration_expression("op", ("or-else", value, fallback), annotation)
+
+
 def loop(*, state, max, body, on_exhausted, name=None):
     trace = active_trace()
     trace.validate_value(max)

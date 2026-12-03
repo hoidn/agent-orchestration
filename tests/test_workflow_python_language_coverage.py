@@ -45,6 +45,9 @@ FORMS_WRITTEN = {
     "string/concat": "`concat`",
     "list/length": "`length`",
     "list/take": "`take`",
+    "list/head": "`first`",
+    "list/rest": "`rest`",
+    "or-else": "`or_else`",
     "list/all": "`all_of` on one list of Booleans",
     "list/any": "`any_of` on one list of Booleans",
     "if": "`when`, and `all_of`/`any_of` on thunks",
@@ -97,9 +100,6 @@ FORMS_NOT_EXPOSED = {
     "min": "No Python construct is mapped to it yet; " + _ORC_ONLY,
     "list/append": "No Python construct is mapped to it yet; " + _ORC_ONLY,
     "list/empty?": "No Python construct is mapped to it yet; `length(items) == 0` tests the same",
-    "list/head": "`first` and `or_else` are proposed and not selected (design, Control Flow); " + _ORC_ONLY,
-    "list/rest": "`rest` is proposed and not selected (design, Control Flow); " + _ORC_ONLY,
-    "or-else": "`or_else` is proposed and not selected (design, Control Flow); " + _ORC_ONLY,
     "some?": "No Python construct is mapped to it yet; " + _ORC_ONLY,
     "list/map": "Python has no pure list map; the parallel map is proposed and not selected; " + _ORC_ONLY,
     "list/map-effect": "The parallel map is proposed and not selected (design, Parallel Map); " + _ORC_ONLY,
@@ -252,7 +252,7 @@ def helper(task: str) -> Result:
 
 @workflow
 def run(task: str, notes: list[str], report: Report, target: Output, limit: int = 3) -> Outcome:
-    first = agent(inspect(task=task, rules=notes, report=report, where=report, out=target))
+    inspected = agent(inspect(task=task, rules=notes, report=report, where=report, out=target))
     agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
           delivery="two-turn", fork_session=task)
     agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
@@ -268,10 +268,10 @@ def run(task: str, notes: list[str], report: Report, target: Output, limit: int 
                  body=lambda current: when(current.count >= 2, then=lambda: done(current.count),
                                            else_=lambda: cont(State(count=current.count + 1))),
                  on_exhausted=lambda exhausted: exhausted.count)
-    flag = all_of(lambda: first.ok, lambda: arithmetic(state, 1.5))
+    flag = all_of(lambda: inspected.ok, lambda: arithmetic(state, 1.5))
     either = any_of(lambda: second.ok & flag, lambda: not_(flag) | flag,
                     lambda: any_of([flag, length(["a", task]) > 1, length(take(notes, 1)) == 0]))
-    word = concat(answer, "!")
+    word = concat(or_else(first(rest(notes)), answer), "!")
     return when(either, then=lambda: Ready(note=word, verdict=Verdict.ACCEPT), else_=lambda: Empty())
 '''
 
