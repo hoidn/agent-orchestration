@@ -2123,3 +2123,16 @@ def test_codex_signal_during_the_client_start_leaves_no_server_and_its_records_b
     else:
         assert (json.loads(turn.read_text())["ended"], json.loads(turn.read_text())["session_id"], len(unreadable)) \
             == ("signal", None, 1)
+
+
+def test_claude_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unreadable(tmp_path):
+    """Two transcripts named for the pinned id: the lookup fails, and the attempt's failure is
+    `interactive_store_unreadable`, as Codex's is, not a bare store error."""
+    made, transcript = _claude_reader_of(tmp_path)
+    other = transcript.parent.parent / "-elsewhere" / transcript.name
+    other.parent.mkdir()
+    other.write_bytes(transcript.read_bytes())
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        made.taken_after_end()
+    assert raised.value.code == "interactive_store_unreadable"

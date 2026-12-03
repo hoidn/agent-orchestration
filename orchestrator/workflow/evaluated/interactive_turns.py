@@ -453,8 +453,12 @@ class _ClaudeReader:
         return self.path is not None
 
     def taken_after_end(self) -> bool:
-        """Whether the client took the task, looked up in the store once it has ended; raises `NativeStoreError`."""
-        return claude_transcript(self.env, self.session_id) is not None
+        """Whether the client took the task, looked up in the store once it has ended; a store it cannot look in
+        raises `InteractiveTurnError` (`interactive_store_unreadable`)."""
+        try:
+            return claude_transcript(self.env, self.session_id) is not None
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
 
     def switched(self) -> bool:
         """Whether the client has left the pinned session (`/clear`, `/resume`)."""
