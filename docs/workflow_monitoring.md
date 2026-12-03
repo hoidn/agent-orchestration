@@ -317,8 +317,9 @@ What differs in an `agy` call:
   waits for background commands, subagents and timers the agent set: a long
   or recurring timer holds it until its timeout. It does not wait for a
   daemon (a command that never ends); in the live check the daemon ended
-  with the terminal, so do not rely on one for the contract turn. The CLI moves a foreground command that runs longer than about 3
-  seconds to the background, and its end starts a turn the call waits for.
+  with the terminal, so do not rely on one for the contract turn. The CLI
+  moves a foreground command that runs longer than about 3 seconds to the
+  background, and its end starts a turn the call waits for.
 - A line you submit while the agent works runs as a turn of its own after
   the current one. A key you type at the prompt after the turn has ended,
   without submitting it, does not hold the call once you detach; a submitted

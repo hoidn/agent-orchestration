@@ -1795,9 +1795,9 @@ headless with its input closed).
   keeps nothing of the screen and appends one line per OSC 7501 sequence (its time and value, or `too_long` past
   256 bytes; the bytes after a too-long sequence's opener are searched again, so a sequence among them is found
   however the output was split into reads). The pipe is attached after the client has started, so what the CLI
-  writes before it, such as the start's `blocked` status for a sign-in, can be missing from the file; the rule needs none of it.
-  A line of that file that is not a JSON object (the attempt directory is the agent's to write) reads as an unknown
-  status. The
+  writes before it, such as the start's `blocked` status for a sign-in, can be missing from the file; the rule
+  needs none of it. A line of that file that is not a JSON object (the attempt directory is the agent's to write)
+  reads as an unknown status. The
   claim: the call's conversation `C` is the one canonical UUID whose `<home>/presence/<C>.lock` the pane wrapper's
   one child (the CLI's own process, never matched by its `exe` link) holds open (`/proc/<pid>/fd`) and whose
   `<C>.db` was not in the listing; two such ids fail the attempt `interactive_session_ambiguous` once the client
@@ -1929,8 +1929,8 @@ headless with its input closed).
   unsubmitted is lost when the client ends, and nobody can type into the contract turn. `orchestrator message`
   refuses such a call `no_open_input`. In `agy` a line typed during a turn runs as a turn of its own once the
   current one ends (the CLI's default), and its record's `peer` is 0. No registry announces a Codex session to
-  other sessions, so its record's `peer` is 0; another process of the owner that knows the session's id can still queue a message for it
-  (`codex queue`).
+  other sessions, so its record's `peer` is 0; another process of the owner that knows the session's id can still
+  queue a message for it (`codex queue`).
 - **Usage.** The task turn has no stream, so `usage.json` is two-turn's merge of the contract launches, marked
   `complete: false` with `reason: interactive_task_turn`; `report` prints the step's tokens as a lower bound and
   its cost as unknown, and a later `--max-cost-usd` of the run refuses `spend_cap_unmetered` (cause
