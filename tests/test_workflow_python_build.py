@@ -595,6 +595,7 @@ def test_provider_option_refusals_show_the_python_call_line(tmp_path, options, c
      'EXPIRED=lambda e: "no")', "lambda d: d", "parallel_host_input_boundary", "parallel_map("),
     ("agent(review(task=d))", "lambda d: length(dirs)", "pure_expr_operand_type_mismatch", "workspace="),
     ("agent(review(task=d))", "lambda d: 3", "pure_expr_operand_type_mismatch", "parallel_map("),
+    ("agent(review(task=d))", "lambda d: count", "pure_expr_operand_type_mismatch", "parallel_map("),
 ])
 def test_parallel_map_compile_refusals_show_a_python_line_of_the_map(tmp_path, work, workspace, code, marker):
     from orchestrator.py.build import build
@@ -602,7 +603,7 @@ def test_parallel_map_compile_refusals_show_a_python_line_of_the_map(tmp_path, w
     review = Prompt(text="Review {{task}}", fills={{"task": Text}}, returns=str)
     agent = Provider("review")
     @workflow
-    def run(dirs: list[str], session: str) -> list[str]:
+    def run(dirs: list[str], session: str, count: int) -> list[str]:
         return parallel_map(
             dirs, lambda d: {work}, max=4, parallel=2,
             workspace={workspace},
