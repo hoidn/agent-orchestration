@@ -99,10 +99,72 @@ the same source runs against different agents.
 | `{"findings":["add tests", 7]}` | wrong element type; rejected |
 | `{}` | required field missing; rejected |
 
-Branching and loops are typed the same way: a reviewer that may approve or
-request changes returns a tagged union, `match` must cover every variant, and
-a loop is bounded with a typed exhaustion outcome. The bundled `std/improve`
-helper packages that review-and-revise loop; see the maintained
+A second example adds a loop and parallel calls. Claude writes a document;
+Claude, Codex and Gemini review it side by side; unless all three accept,
+Claude revises it with their verdicts, for at most four rounds. This is
+[`workflows/examples/panel_review.orc`](workflows/examples/panel_review.orc),
+and it compiles with the command in its header.
+
+```lisp
+(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule panel_review)
+  (import std/ask :only (ask))
+  (export run)
+
+  (defpath Doc :kind relpath :under "drafts" :must-exist true)
+  (defrecord Verdict (accept Bool) (findings List[String]))
+  (defrecord Outcome (converged Bool) (doc Doc) (rounds Int))
+
+  (defprompt write (:fills (task :text)) -> Doc
+    "Write the document this task asks for as a new file under drafts/. Your result is its path.\n\nTask: {task}")
+  (defprompt judge (:fills (task :text) (doc :doc Doc)) -> Verdict
+    "Review the injected document against the task. Accept it only if nothing needs to change. Change no files.\n\nTask: {task}")
+  (defprompt revise (:fills (task :text) (doc :doc Doc) (verdicts :value List[Verdict])) -> Doc
+    "Revise the injected document so that every finding is addressed, as a new file under drafts/. Your result is its path.\n\nTask: {task}\nReviews: {verdicts}")
+
+  (defworkflow run ((task String)) -> Outcome
+    (let* ((claude (bind-proc (proc-ref ask) :who providers.claude :model "claude-opus-5-5" :effort "high" :timeout 1800))
+           (codex (bind-proc (proc-ref ask) :who providers.codex :model "gpt-6.2-astra" :effort "high" :timeout 1800))
+           (gemini (bind-proc (proc-ref ask) :who providers.gemini :model "gemini-4-neon" :effort "high" :timeout 1800)))
+      (loop/recur :max 4
+        :state (loop-state (rounds Int 0) (doc Doc (claude (write :task task))))
+        :on-exhausted (record Outcome :converged false :doc s.doc :rounds s.rounds)
+        (fn (s)
+          (let* ((round (+ s.rounds 1))
+                 (verdicts
+                   (list/map-effect ((who (list "claude" "codex" "gemini"))) :max 3 :parallel 3
+                                    :workspace (string/concat "reviews/" who)
+                     (cond ((= who "claude") (claude (judge :task task :doc s.doc)))
+                           ((= who "codex") (codex (judge :task task :doc s.doc)))
+                           (else (gemini (judge :task task :doc s.doc)))))))
+            (if (list/all (list/map ((v verdicts)) v.accept))
+              (done (record Outcome :converged true :doc s.doc :rounds round))
+              (continue (loop-state :like s :rounds round
+                          :doc (claude (revise :task task :doc s.doc :verdicts verdicts))))))))))
+)
+```
+
+`:max 4` bounds the loop, and running out of rounds is not an error:
+`:on-exhausted` makes it an `Outcome` with `converged` false, carrying the
+author's last revision, which no reviewer has read. Compiling this module
+yields five effect sites, which the loop and the map run at most seventeen
+times: one draft, then four rounds of three reviews and one revision. The
+three reviews of a round run at the same time, each in its own directory
+under `reviews/`, which must exist before the run, and each verdict is
+validated against `Verdict` on its own: a verdict whose `accept` is not a
+boolean is not committed and fails the run, while the other two reviews
+finish and commit. `Doc` is a path type that must exist under `drafts/`, so a
+draft or revision naming a file that is not there is rejected before any
+reviewer is launched. If the run dies in round 3, `resume` takes the draft,
+the first two rounds and every round-3 verdict already committed from the
+memo, and launches only the calls that did not finish.
+
+Branching is typed the same way: a reviewer that may approve or request
+changes returns a tagged union, and `match` must cover every variant. The
+bundled `std/improve` helper packages a review-and-revise loop over such a
+union; see the maintained
 [`workflows/examples/improve_experiment_proposal.orc`](workflows/examples/improve_experiment_proposal.orc)
 and its [complete recipe](docs/lisp_library_reference.md#target-239-local-hooks).
 Procedure effects are inferred by default; optional restrictions remain
