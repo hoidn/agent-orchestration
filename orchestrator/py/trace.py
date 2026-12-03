@@ -68,6 +68,11 @@ class Expr:
     def __le__(self, other): return self._binary("<=", other, annotation=bool)
     def __gt__(self, other): return self._binary(">", other, annotation=bool)
     def __ge__(self, other): return self._binary(">=", other, annotation=bool)
+    def __and__(self, other): return self._binary("and", other, annotation=bool)
+    def __rand__(self, other): return self._binary("and", other, reverse=True, annotation=bool)
+    def __or__(self, other): return self._binary("or", other, annotation=bool)
+    def __ror__(self, other): return self._binary("or", other, reverse=True, annotation=bool)
+    def __invert__(self): return declaration_expression("op", ("not", self), bool)
 
     def _refuse(self, helper):
         raise PythonFrontendError("python_symbolic_coercion", f"Symbolic runtime values require {helper}")
@@ -163,7 +168,7 @@ class Trace:
 
     def expression(self, kind, args, annotation=None, *, site=None):
         site = site or author_site()
-        if kind in {"when", "match"}:
+        if kind in {"when", "match", "parallel_map"}:
             self.validate_value(args[0], site=site)
         elif kind == "loop":
             self.validate_value(args[:2], site=site)
@@ -184,9 +189,7 @@ class Trace:
         from .declarations import PromptApplication
         if isinstance(value, Expr):
             self._validate_scope(value._scope, site or value._site)
-            if value._kind == "when":
-                self.validate_value(value._args[0], site=site)
-            elif value._kind == "match":
+            if value._kind in {"when", "match", "parallel_map"}:
                 self.validate_value(value._args[0], site=site)
             elif value._kind == "loop":
                 self.validate_value(value._args[:2], site=site)
@@ -225,7 +228,8 @@ class Trace:
 
     def region(self, function, *, binder_type=None, binder_prefix="case",
                binder_required=False, loop_owner=_INHERIT_LOOP_OWNER,
-               loop_state_type=_INHERIT_LOOP_STATE):
+               loop_state_type=_INHERIT_LOOP_STATE, binder=None):
+        """Trace `function` in a child scope; `binder`, if given, names its parameter in place of a fresh one."""
         has_binder = binder_type is not None or binder_required
         if not callable(function):
             code = "python_match_binder_required" if has_binder else "python_when_thunk_required"
@@ -245,10 +249,9 @@ class Trace:
             detail = "one named binder" if expected else "zero arguments"
             raise PythonFrontendError(code, f"Control callbacks require {detail}", site=author_site())
         child = self.child(loop_owner=loop_owner, loop_state_type=loop_state_type)
-        binder = None
         arguments = {}
         if has_binder:
-            binder = child.fresh(binder_prefix)
+            binder = binder or child.fresh(binder_prefix)
             arguments[parameters[0].name] = child.reference(binder, binder_type, kind="case_ref")
         result = child.run(function, arguments)
         return child, result, binder
@@ -468,6 +471,33 @@ def concat(*values): return declaration_expression("op", ("string/concat", *valu
 def not_(value): return declaration_expression("op", ("not", value), bool)
 
 
+def _item_type(annotation):
+    """`T` for `list[T]`, else None."""
+    args = get_args(annotation)
+    return args[0] if get_origin(annotation) is list and len(args) == 1 else None
+
+
+def _present_type(annotation):
+    """`T` for `T | None`, else None."""
+    args = get_args(annotation)
+    if get_origin(annotation) in {UnionType, Union} and len(args) == 2 and type(None) in args:
+        return next(arg for arg in args if arg is not type(None))
+    return None
+
+
+def first(value):
+    item = _item_type(getattr(value, "_annotation", None))
+    return declaration_expression("op", ("list/head", value), None if item is None else Union[item, None])
+
+
+def rest(value): return declaration_expression("op", ("list/rest", value), getattr(value, "_annotation", None))
+
+
+def or_else(value, fallback):
+    annotation = _present_type(getattr(value, "_annotation", None)) or getattr(fallback, "_annotation", None)
+    return declaration_expression("op", ("or-else", value, fallback), annotation)
+
+
 def loop(*, state, max, body, on_exhausted, name=None):
     trace = active_trace()
     trace.validate_value(max)
@@ -490,6 +520,54 @@ def loop(*, state, max, body, on_exhausted, name=None):
     annotation = _branch_annotation(trace.generator, result_values)
     return trace.bind(trace.expression(
         "loop", (max, state, body_region, exhausted_region, owner), annotation,
+    ), binder=binder)
+
+
+def _described(value):
+    """`value` as a refusal names it: a traced value by its binder when it is a bare name, else by kind."""
+    if not isinstance(value, Expr):
+        return repr(value)
+    return f"the traced value `{value._args[0]}`" if value._kind in {"ref", "case_ref"} else "a traced value"
+
+
+def _require_positive_bound(name, value):
+    """A bound of a parallel map is a positive Python integer: the language takes only a literal."""
+    if type(value) is not int or value < 1:
+        raise PythonFrontendError("python_parallel_map_bound_invalid",
+            f"parallel_map {name}= must be a positive Python integer (a literal in the written map), "
+            f"not {_described(value)}", site=author_site())
+
+
+def _map_item_type(generator, items):
+    """The item type of a traced `list[T]` or of a Python list of values of one type; None for anything else."""
+    if isinstance(items, Expr):
+        return _item_type(items._annotation)
+    return _branch_annotation(generator, items) if isinstance(items, list) else None
+
+
+def parallel_map(items, body, *, max, parallel, workspace, name=None):
+    """`list/map-effect` with `:parallel`: `body` traced once with the item bound, `workspace` under the same binder."""
+    trace = active_trace()
+    _require_positive_bound("max", max)
+    _require_positive_bound("parallel", parallel)
+    item_type = _map_item_type(trace.generator, items)
+    if item_type is None:
+        raise PythonFrontendError("python_parallel_map_items_untyped",
+            "parallel_map items must be a traced list[T] or a non-empty Python list of values of one type",
+            site=author_site())
+    binder = trace.reserve("parallel_map", name)
+    work = trace.region(body, binder_type=item_type, binder_required=True, binder_prefix="item",
+                        loop_owner=None)
+    workspace_trace, directory, _binder = trace.region(
+        workspace, binder_type=item_type, binder_required=True, binder=work[2], loop_owner=None)
+    if workspace_trace.bindings:
+        raise PythonFrontendError("python_parallel_map_workspace_effect",
+            "parallel_map workspace must be one pure expression of the item; it bound a step or a value "
+            f"(`{workspace_trace.bindings[0][0]}`)", site=author_site())
+    result_type = _branch_annotation(trace.generator, (work[1],))
+    return trace.bind(trace.expression(
+        "parallel_map", (items, work, directory, max, parallel, item_type),
+        None if result_type is None else list[result_type],
     ), binder=binder)
 
 

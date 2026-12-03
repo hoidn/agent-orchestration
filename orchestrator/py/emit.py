@@ -18,7 +18,7 @@ from orchestrator.contracts.closed_program.targets import CURRENT_TARGET_DSL_VER
 from .declarations import Definition, Fill, MISSING, Prompt, fields_of, validate_field_names
 from .diagnostics import (PythonFrontendError, PythonSite, PythonSourceMap,
                           SourceMapEntry, definition_site, python_span, remap_compiler_error)
-from .trace import Expr, Trace
+from .trace import Expr, Trace, _item_type
 from .imports import (CompilerCase, CompilerType, ImportedCallable, ImportedPrompt,
                       OrcMember, OrcModule, _GENERATOR)
 
@@ -502,6 +502,7 @@ class ModuleGenerator:
                     for argument in value._args[1:]: collect(argument, operand_type, loop_state_type)
                 elif value._kind == "path":
                     collect(value._args[1], str, loop_state_type)
+                elif value._kind == "parallel_map": self.parallel_map_expectations(value, annotation, collect, collect_region)
             elif isinstance(value, list):
                 arguments = get_args(annotation)
                 child_type = arguments[0] if get_origin(annotation) is list and arguments else None
@@ -713,8 +714,32 @@ class ModuleGenerator:
             w.write(")")
         elif value._kind in {"all_of", "any_of"}:
             self.emit_boolean_thunks(value._kind, value._args)
+        elif value._kind == "parallel_map": self.emit_parallel_map(value, expected)
         else:
             raise PythonFrontendError("python_expression_unsupported", f"Unsupported expression {value._kind}", site=value._site)
+
+    def emit_parallel_map(self, value, expected):
+        """`(list/map-effect ((ITEM items)) :max N :parallel K :workspace E REGION)`."""
+        items, (work_trace, work_result, binder), directory, maximum, parallel, item_type = value._args
+        w = self.writer
+        w.write(f"(list/map-effect (({binder} ")
+        self.expression(items, expected=None if item_type is None else list[item_type])
+        w.write(f")) :max {maximum} :parallel {parallel} :workspace ")
+        # A Python literal or a bare reference would map to the line that made the value (a parameter's is
+        # the definition's); without an entry of its own, a compiler refusal at it is shown at the map's line.
+        entries = len(self.source_map.entries)
+        self.expression(directory)
+        if not isinstance(directory, Expr) or directory._kind == "ref":
+            del self.source_map.entries[entries:]
+        w.write(" ")
+        self.region(work_trace, work_result, expected=_item_type(expected) or _item_type(value._annotation))
+        w.write(")")
+
+    def parallel_map_expectations(self, value, annotation, collect, collect_region):
+        """The items against the list of the item type; the work per item against the result's element type."""
+        items, work, _directory, _maximum, _parallel, item_type = value._args
+        collect(items, None if item_type is None else list[item_type])
+        collect_region(*work[:2], expected=_item_type(annotation) or _item_type(value._annotation))
 
     def require_current_loop_owner(self, owner, value):
         if not self.loop_binders or next(reversed(self.loop_binders)) is not owner:

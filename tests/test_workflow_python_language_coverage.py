@@ -39,15 +39,21 @@ FORMS_WRITTEN = {
     ">=": "`>=` on a traced value",
     "int/div": "`//` on a traced integer",
     "int/mod": "`%` on a traced integer",
-    "not": "`not_`",
+    "not": "`not_` and `~`",
+    "and": "`&` on traced Booleans",
+    "or": "`|` on traced Booleans",
     "string/concat": "`concat`",
     "list/length": "`length`",
     "list/take": "`take`",
+    "list/head": "`first`",
+    "list/rest": "`rest`",
+    "or-else": "`or_else`",
     "list/all": "`all_of` on one list of Booleans",
     "list/any": "`any_of` on one list of Booleans",
     "if": "`when`, and `all_of`/`any_of` on thunks",
     "match": "`match`",
     "loop/recur": "`loop`",
+    "list/map-effect": "`parallel_map`",
     "fn": "the `body` callback of `loop`",
     "continue": "`cont`",
     "done": "`done`",
@@ -77,8 +83,6 @@ FORMS_WRITTEN = {
 FORMS_NOT_EXPOSED = {
     "agent": "No reference workflow needs one conversation across steps (design, Agent Sessions And "
              "Procedure References); " + _ORC_ONLY,
-    "and": "`all_of` on thunks writes nested `if`, which short-circuits the same way",
-    "or": "`any_of` on thunks writes nested `if`, which short-circuits the same way",
     "cond": "Nested `when` writes the same branches",
     "bind-proc": "A `Provider` with its options is the bound role; Python composes procedures by calling "
                  "Python functions (design, Agent Sessions And Procedure References)",
@@ -97,12 +101,8 @@ FORMS_NOT_EXPOSED = {
     "min": "No Python construct is mapped to it yet; " + _ORC_ONLY,
     "list/append": "No Python construct is mapped to it yet; " + _ORC_ONLY,
     "list/empty?": "No Python construct is mapped to it yet; `length(items) == 0` tests the same",
-    "list/head": "`first` and `or_else` are proposed and not selected (design, Control Flow); " + _ORC_ONLY,
-    "list/rest": "`rest` is proposed and not selected (design, Control Flow); " + _ORC_ONLY,
-    "or-else": "`or_else` is proposed and not selected (design, Control Flow); " + _ORC_ONLY,
     "some?": "No Python construct is mapped to it yet; " + _ORC_ONLY,
-    "list/map": "Python has no pure list map; the parallel map is proposed and not selected; " + _ORC_ONLY,
-    "list/map-effect": "The parallel map is proposed and not selected (design, Parallel Map); " + _ORC_ONLY,
+    "list/map": "No reference workflow needs a pure map from Python (design, Parallel Map); " + _ORC_ONLY,
     "loop-state": "`loop` carries a constructed `@record` as its state",
     "record-update": "Construct the record again with every field",
     "string/empty?": "No Python construct is mapped to it yet; `concat` and `==` on \"\" test the same",
@@ -135,6 +135,9 @@ KEYWORDS_WRITTEN = {
     ("defworkflow", ":default"): "a default on a `@workflow` parameter",
     ("import", ":as"): "every import",
     ("loop/recur", ":max"): "`max=` on `loop`",
+    ("list/map-effect", ":max"): "`max=` on `parallel_map`",
+    ("list/map-effect", ":parallel"): "`parallel=` on `parallel_map`",
+    ("list/map-effect", ":workspace"): "`workspace=` on `parallel_map`",
     ("loop/recur", ":state"): "`state=` on `loop`",
     ("loop/recur", ":on-exhausted"): "`on_exhausted=` on `loop`",
     ("provider-result", ":prompt"): "the prompt application given to a `Provider` call",
@@ -252,7 +255,7 @@ def helper(task: str) -> Result:
 
 @workflow
 def run(task: str, notes: list[str], report: Report, target: Output, limit: int = 3) -> Outcome:
-    first = agent(inspect(task=task, rules=notes, report=report, where=report, out=target))
+    inspected = agent(inspect(task=task, rules=notes, report=report, where=report, out=target))
     agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
           delivery="two-turn", fork_session=task)
     agent(inspect(task=task, rules=notes, report=report, where=report, out=target),
@@ -261,6 +264,8 @@ def run(task: str, notes: list[str], report: Report, target: Output, limit: int 
           delivery="composed", continue_session=task)
     second = helper(task)
     counted = checked(task)
+    parallel_map(notes, lambda note: probe("python", "probe.py", note), max=2, parallel=2,
+                 workspace=lambda note: note)
     asked = ask("Review?", returns=str, timeout_sec=60, show=(report, Report("extra.md")))
     answer = match(asked, ANSWERED=lambda answered: answered.value,
                    CANCELLED=lambda cancelled: cancelled.by, EXPIRED=lambda _: "expired")
@@ -268,10 +273,10 @@ def run(task: str, notes: list[str], report: Report, target: Output, limit: int 
                  body=lambda current: when(current.count >= 2, then=lambda: done(current.count),
                                            else_=lambda: cont(State(count=current.count + 1))),
                  on_exhausted=lambda exhausted: exhausted.count)
-    flag = all_of(lambda: first.ok, lambda: arithmetic(state, 1.5))
-    either = any_of(lambda: second.ok, lambda: not_(flag),
+    flag = all_of(lambda: inspected.ok, lambda: arithmetic(state, 1.5))
+    either = any_of(lambda: second.ok & flag, lambda: not_(flag) | flag,
                     lambda: any_of([flag, length(["a", task]) > 1, length(take(notes, 1)) == 0]))
-    word = concat(answer, "!")
+    word = concat(or_else(first(rest(notes)), answer), "!")
     return when(either, then=lambda: Ready(note=word, verdict=Verdict.ACCEPT), else_=lambda: Empty())
 '''
 

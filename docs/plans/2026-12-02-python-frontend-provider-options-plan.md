@@ -24,7 +24,7 @@ runtime, stand-in provider scripts on a closed `PATH`.
 subsections its section
 [Proposed Update](../design/python_workflow_frontend.md#proposed-update-provider-options-parallel-map-and-staying-current)
 names as selected, and tranches A and B of the
-[roadmap's extension of Phase 4](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed).
+[roadmap's extension of Phase 4](2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4).
 Where the two disagree with the code, [this plan's corrections](#where-this-plan-departs-from-the-design) govern.
 
 ## Scope

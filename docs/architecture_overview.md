@@ -96,7 +96,7 @@ records the retired predecessor. The [capability matrix](capability_status_matri
 owns current availability, copy-safety and remaining gates for each surface.
 
 The [Python frontend](design/python_workflow_frontend.md) generates inspectable
-ordinary `.orc` for a serial subset, using the same compiler and runtime.
+ordinary `.orc` for a subset of the language, using the same compiler and runtime.
 Its imports and tracing execute trusted Python; the build worker is not a
 sandbox. Retained snapshots let ordinary resume work without importing Python.
 It also includes [typed durable host input](design/workflow_lisp_durable_host_input.md)

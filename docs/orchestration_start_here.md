@@ -10,7 +10,7 @@ Normative behavior lives in `specs/`. This file is explanatory.
 1. `docs/orchestration_start_here.md` (this file)
 2. `docs/runtime_execution_lifecycle.md` (what happens at runtime)
 3. [Workflow Lisp guide](lisp_workflow_drafting_guide.md) (direct `.orc` authoring)
-   or [typed Python guide](python_workflow_drafting_guide.md) (serial generation into `.orc`)
+   or [typed Python guide](python_workflow_drafting_guide.md) (generation into `.orc`)
 4. `specs/index.md` (normative contracts)
 
 ## One-Screen Model

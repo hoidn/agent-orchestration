@@ -2,7 +2,7 @@
 
 Status: retired YAML authoring guide; historical translation/reference only
 New-author start: [Workflow Lisp Drafting Guide](lisp_workflow_drafting_guide.md)
-or [Typed Python Workflows](python_workflow_drafting_guide.md) (serial generation into `.orc`)
+or [Typed Python Workflows](python_workflow_drafting_guide.md) (generation into `.orc`)
 
 This guide is informative. The normative contracts live under `specs/` (start at `specs/index.md`).
 The production YAML parser is retired. Fresh `run` accepts only a path whose

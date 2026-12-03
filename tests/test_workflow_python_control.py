@@ -10,6 +10,7 @@ from orchestrator.py.diagnostics import PythonFrontendError
 from orchestrator.py import concat
 from orchestrator.py.trace import Expr, TraceScope
 from tests.test_workflow_python_declarations import compile_source
+from tests.test_workflow_python_procedures import _compile_with_commands
 
 
 def _provider_run(program, inputs, events):
@@ -300,6 +301,306 @@ def test_take_and_list_reductions_emit_the_list_operators(tmp_path):
 
     assert [form for form in ("(list/take xs 2)", "(list/all flags)", "(list/any flags)") if form not in text] == []
     assert evaluate_closed_program(built.program, inputs).json_value() == {"first": [4, 5], "every": False, "some": True}
+
+
+def test_boolean_operators_evaluate_as_and_or(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(a: bool, b: bool, c: bool) -> bool:
+        return (a & b) | (a & c) | (b & c)
+    ''')
+    cases = [(a, b, c) for a in (False, True) for b in (False, True) for c in (False, True)]
+    assert [evaluate_closed_program(built.program, {"a": a, "b": b, "c": c}).value for a, b, c in cases] == \
+        [a + b + c >= 2 for a, b, c in cases]
+
+
+def test_negation_and_a_python_bool_operand(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(a: bool, b: bool) -> bool:
+        return (False | ~a) | (True & b)
+    ''')
+    cases = [(a, b) for a in (False, True) for b in (False, True)]
+    assert [evaluate_closed_program(built.program, {"a": a, "b": b}).value for a, b in cases] == \
+        [(not a) or b for a, b in cases]
+
+
+@pytest.mark.parametrize(("body", "error"), [
+    ("count == 1 & flag", LispFrontendCompileError),
+    ("count == 1 & other == 2", PythonFrontendError),
+])
+def test_a_comparison_beside_an_operator_without_parentheses_fails_at_build(tmp_path, body, error):
+    with pytest.raises(error):
+        compile_source(tmp_path, f'''
+    @workflow
+    def run(count: int, other: int, flag: bool) -> bool:
+        return {body}
+    ''')
+
+
+def test_or_between_loop_controls_is_still_refused(tmp_path):
+    with pytest.raises(PythonFrontendError) as error:
+        compile_source(tmp_path, '''
+    @workflow
+    def run() -> int:
+        return loop(state=0, max=2, body=lambda s: cont(s) | done(s), on_exhausted=lambda s: s)
+    ''')
+    assert error.value.code == "python_loop_control_not_tail"
+
+
+def test_first_rest_and_or_else_read_a_list_of_records(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @record
+    class Verdict:
+        accept: bool
+    @workflow
+    def run(xs: list[Verdict]) -> bool:
+        return or_else(first(rest(xs)), Verdict(accept=False)).accept
+    ''')
+    assert [evaluate_closed_program(built.program, {"xs": xs}).value
+            for xs in ([{"accept": False}, {"accept": True}], [{"accept": True}])] == [True, False]
+
+
+def test_or_else_reads_an_optional_parameter(tmp_path):
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(note: str | None) -> str:
+        return or_else(note, "none")
+    ''')
+    assert evaluate_closed_program(built.program, {"note": None}).value == "none"
+
+
+_PROBE = {"probe": {"stable_command": ["python", "probe.py"], "closure": ["probe.py"]}}
+
+
+def test_a_binding_read_in_the_work_per_item_takes_its_type_from_that_use(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    @variant
+    class A:
+        value: int
+    @variant
+    class B:
+        value: int
+    @variant
+    class C:
+        value: int
+    First = A | B
+    Second = A | C
+    probe = Command("probe", returns=int)
+    @workflow
+    def consume(value: First) -> int:
+        return match(value, A=lambda a: probe("python", "probe.py", a.value), B=lambda b: b.value)
+    @workflow
+    def run(flag: bool, dirs: list[str]) -> list[int]:
+        choice = when(flag, then=lambda: A(value=1), else_=lambda: A(value=2))
+        return parallel_map(dirs, lambda d: consume(choice), max=4, parallel=2, workspace=lambda d: d)
+    ''', _PROBE)
+    assert built.program.digest
+
+
+def test_a_map_result_reads_as_a_list_of_the_work_type(tmp_path):
+    # The type of the negated value comes from the map alone: untyped, it would be written `(- 0 ...)`.
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    score = Command("probe", returns=float)
+    @workflow
+    def run(dirs: list[str]) -> float:
+        scores = parallel_map(dirs, lambda d: score("python", "probe.py", d), max=4, parallel=2,
+                              workspace=lambda d: d)
+        return -or_else(first(scores), 0.5)
+    ''', _PROBE)
+    assert built.program.digest
+
+
+_UNIONS = '''
+@variant
+class Good:
+    n: int
+@variant
+class Bad:
+    why: str
+@variant
+class Other:
+    n: int
+Outcome = Good | Bad
+Second = Good | Other
+probe = Command("probe", returns=int)
+'''
+
+
+@pytest.mark.parametrize("run", [
+    # The items are written against the list of the item type.
+    '''def run() -> list[int]:
+    return parallel_map([Good(n=1), Bad(why="b")], lambda x: probe("python", "probe.py", "x"),
+                        max=2, parallel=2, workspace=lambda x: "w")''',
+    # The work per item is written against the element of the expected list.
+    '''def run(dirs: list[str]) -> list[Outcome]:
+    return parallel_map(dirs, lambda d: Good(n=probe("python", "probe.py", d)),
+                        max=2, parallel=2, workspace=lambda d: d)''',
+    # A binding read in the items takes its type from the list of the item type.
+    '''def run(flag: bool) -> list[int]:
+    choice = when(flag, then=lambda: Good(n=1), else_=lambda: Good(n=2))
+    return parallel_map([choice, Bad(why="b")], lambda x: probe("python", "probe.py", "x"),
+                        max=2, parallel=2, workspace=lambda x: "w")''',
+    # A binding returned by the work per item takes its type from the expected element.
+    '''def run(flag: bool, dirs: list[str]) -> list[Outcome]:
+    choice = when(flag, then=lambda: Good(n=1), else_=lambda: Good(n=2))
+    def work(d):
+        probe("python", "probe.py", d)
+        return choice
+    return parallel_map(dirs, work, max=2, parallel=2, workspace=lambda d: d)''',
+])
+def test_a_map_writes_a_variant_against_the_union_its_place_expects(tmp_path, run):
+    source = _UNIONS + "@workflow\n" + run + "\n"
+    _generated, built, _manifest = _compile_with_commands(tmp_path, source, _PROBE)
+    assert built.program.digest
+
+
+def test_a_workflow_called_per_item_through_a_lambda_writes_its_call(tmp_path):
+    generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    probe = Command("probe", returns=int)
+    @workflow
+    def worker(repo: str) -> int:
+        return probe("python", "probe.py", repo)
+    @workflow
+    def run(repos: list[str]) -> list[int]:
+        return parallel_map(repos, lambda r: worker(r), max=2, parallel=2, workspace=lambda r: r)
+    ''', _PROBE)
+    assert "(call worker :repo _item0)" in generated.source_path.read_text(encoding="utf-8")
+
+
+def test_the_list_readers_carry_the_element_type(tmp_path):
+    # Untyped, the negation would be written `(- 0 ...)` against a Float.
+    _, _, built = compile_source(tmp_path, '''
+    @workflow
+    def run(fs: list[float]) -> float:
+        return -or_else(first(rest(fs)), 0.5)
+    ''')
+    assert evaluate_closed_program(built.program, {"fs": [1.0, 2.0]}).value == -2.0
+
+
+def test_a_map_over_rest_of_a_list_reads_the_item_type(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    probe = Command("probe", returns=int)
+    @workflow
+    def run(dirs: list[str]) -> list[int]:
+        return parallel_map(rest(dirs), lambda d: probe("python", "probe.py", d), max=2, parallel=2,
+                            workspace=lambda d: d)
+    ''', _PROBE)
+    assert built.program.digest
+
+
+def test_a_map_nests_with_loops(tmp_path):
+    _generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    probe = Command("probe", returns=int)
+    def work(d):
+        return loop(state=probe("python", "probe.py", d), max=3,
+                    body=lambda s: when(s >= 2, then=lambda: done(s),
+                                        else_=lambda: cont(probe("python", "probe.py", d, s))),
+                    on_exhausted=lambda s: s)
+    @workflow
+    def run(dirs: list[str]) -> int:
+        return loop(state=0, max=2,
+                    body=lambda n: when(n >= 1, then=lambda: done(n),
+                                        else_=lambda: cont(length(parallel_map(
+                                            dirs, work, max=4, parallel=2, workspace=lambda d: d)))),
+                    on_exhausted=lambda n: n)
+    ''', _PROBE)
+    assert built.program.digest
+
+
+def _map_call(items="dirs", body='lambda d: probe("python", "probe.py", d)', bound="max=2, parallel=2",
+              workspace="lambda d: d"):
+    return (f"    return length(parallel_map({items}, {body}, {bound}, workspace={workspace}))  # here\n")
+
+
+_MAP_LOOP_CONTROL = '''
+    return loop(state=0, max=2,
+                body=lambda n: length(parallel_map(
+                    dirs,
+                    lambda d: {control}(n),  # here
+                    max=2, parallel=2, workspace=lambda d: d)),
+                on_exhausted=lambda n: n)
+'''
+
+_MAP_SOURCES = {
+    "body not callable": _map_call(body="3"),
+    "body takes no parameter": _map_call(body="lambda: 1"),
+    "body takes two": _map_call(body="lambda a, b: a"),
+    "workspace not callable": _map_call(workspace='"reviews"'),
+    "workspace takes no parameter": _map_call(workspace='lambda: "reviews"'),
+    "max=0": _map_call(bound="max=0, parallel=2"),
+    "max=True": _map_call(bound="max=True, parallel=1"),
+    "max=2.0": _map_call(bound="max=2.0, parallel=2"),
+    "max traced": _map_call(bound="max=limit, parallel=2"),
+    "parallel=0": _map_call(bound="max=2, parallel=0"),
+    "parallel traced": _map_call(bound="max=2, parallel=limit"),
+    'parallel="2"': _map_call(bound='max=2, parallel="2"'),
+    "workspace calls a command": _map_call(workspace='lambda d: concat("r", probe("python", "probe.py", d))'),
+    "items []": _map_call(items="[]"),
+    'items ["a", 1]': _map_call(items='["a", 1]'),
+    "items a traced str": _map_call(items="note"),
+    "items a tuple": _map_call(items='("a", "b")'),
+    "items a generator": _map_call(items='(d for d in ["a", "b"])'),
+    "done of the enclosing loop": _MAP_LOOP_CONTROL.format(control="done"),
+    "cont of the enclosing loop": _MAP_LOOP_CONTROL.format(control="cont"),
+    "item kept and used after the map": '''
+    kept = []
+    def work(d):
+        kept.append(d)
+        return probe("python", "probe.py", d)
+    parallel_map(dirs, work, max=2, parallel=2, workspace=lambda d: d)
+    word = concat(kept[0], "!")  # here
+    return length(dirs)
+''',
+}
+
+
+@pytest.mark.parametrize(("case", "code"), [
+    ("body not callable", "python_match_binder_required"),
+    ("body takes no parameter", "python_match_binder_required"),
+    ("body takes two", "python_match_binder_required"),
+    ("workspace not callable", "python_match_binder_required"),
+    ("workspace takes no parameter", "python_match_binder_required"),
+    ("max=0", "python_parallel_map_bound_invalid"),
+    ("max=True", "python_parallel_map_bound_invalid"),
+    ("max=2.0", "python_parallel_map_bound_invalid"),
+    ("max traced", "python_parallel_map_bound_invalid"),
+    ("parallel=0", "python_parallel_map_bound_invalid"),
+    ("parallel traced", "python_parallel_map_bound_invalid"),
+    ('parallel="2"', "python_parallel_map_bound_invalid"),
+    ("workspace calls a command", "python_parallel_map_workspace_effect"),
+    ("items []", "python_parallel_map_items_untyped"),
+    ('items ["a", 1]', "python_parallel_map_items_untyped"),
+    ("items a traced str", "python_parallel_map_items_untyped"),
+    ("items a tuple", "python_parallel_map_items_untyped"),
+    ("items a generator", "python_parallel_map_items_untyped"),
+    ("done of the enclosing loop", "python_loop_control_owner_mismatch"),
+    ("cont of the enclosing loop", "python_loop_control_owner_mismatch"),
+    ("item kept and used after the map", "python_scope_escape"),
+])
+def test_parallel_map_refusals_while_tracing_name_the_python_line(tmp_path, case, code):
+    source = ('''
+probe = Command("probe", returns=int)
+@workflow
+def run(dirs: list[str], limit: int, note: str) -> int:
+''' + _MAP_SOURCES[case])
+    with pytest.raises(PythonFrontendError) as error:
+        compile_source(tmp_path, source)
+    line = (tmp_path / "sample.py").read_text().splitlines()[error.value.site.line - 1]
+    assert (error.value.code, "# here" in line) == (code, True)
+
+
+@pytest.mark.parametrize(("bound", "named"), [("limit", "`limit`"), ("limit + 1", "a traced value")])
+def test_a_traced_bound_is_described_not_printed(tmp_path, bound, named):
+    with pytest.raises(PythonFrontendError) as error:
+        compile_source(tmp_path, f'''
+    probe = Command("probe", returns=int)
+    @workflow
+    def run(dirs: list[str], limit: int) -> list[int]:
+        return parallel_map(dirs, lambda d: probe("python", "probe.py", d), max={bound}, parallel=2,
+                            workspace=lambda d: d)
+    ''')
+    assert ("Expr(" in error.value.message, named in error.value.message) == (False, True)
 
 
 @pytest.mark.parametrize("call", ["any_of(flag)", "all_of(count)", "all_of(True)"])

@@ -463,6 +463,62 @@ def test_generated_mirror_with_provider_options_and_a_list_fill(tmp_path):
     assert (built.program.digest, built.program.sites) == (mirrored.program.digest, mirrored.program.sites)
 
 
+def test_generated_mirror_with_parallel_maps(tmp_path):
+    command = {"probe": {"stable_command": ["python", "probe.py"], "closure": ["probe.py"]}}
+    _generated, built, _manifest = _compile_with_commands(tmp_path / "generated", '''
+    @record
+    class Referee:
+        dir: str
+        lane: str
+    probe = Command("probe", returns=int)
+    PANEL = [Referee(dir="reviews/r1", lane="fast"), Referee(dir="reviews/r2", lane="slow")]
+    def review(r):
+        once = probe("python", "probe.py", r.dir)
+        return when(r.lane == "fast", then=lambda: once,
+                    else_=lambda: probe("python", "probe.py", r.dir, once))
+    @workflow
+    def run(extra: list[Referee]) -> int:
+        counts = parallel_map(PANEL, review, max=4, parallel=2, workspace=lambda r: r.dir)
+        more = parallel_map(extra, review, max=4, parallel=1,
+                            workspace=lambda r: concat("reviews/", r.lane), name="more")
+        return length(counts) + length(more)
+    ''', command)
+    mirror_root = tmp_path / "mirror"
+    mirror = mirror_root / "py" / "sample.orc"
+    mirror.parent.mkdir(parents=True)
+    mirror.write_text('''
+    (workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule py/sample) (export Referee run)
+      (defrecord Referee (dir String) (lane String))
+      (defworkflow run ((extra List[Referee])) -> Int
+        (let* ((_parallel_map
+                 (list/map-effect ((_item0 (list (record Referee :dir "reviews/r1" :lane "fast")
+                                                 (record Referee :dir "reviews/r2" :lane "slow"))))
+                   :max 4 :parallel 2 :workspace _item0.dir
+                   (let* ((_probe (command-result probe :argv ("python" "probe.py" _item0.dir) :returns Int))
+                          (_when (if (= _item0.lane "fast") _probe
+                                   (let* ((_probe_2 (command-result probe
+                                                      :argv ("python" "probe.py" _item0.dir _probe) :returns Int)))
+                                     _probe_2))))
+                     _when)))
+               (more
+                 (list/map-effect ((_item1 extra))
+                   :max 4 :parallel 1 :workspace (string/concat "reviews/" _item1.lane)
+                   (let* ((_probe_3 (command-result probe :argv ("python" "probe.py" _item1.dir) :returns Int))
+                          (_when_2 (if (= _item1.lane "fast") _probe_3
+                                     (let* ((_probe_4 (command-result probe
+                                                        :argv ("python" "probe.py" _item1.dir _probe_3) :returns Int)))
+                                       _probe_4))))
+                     _when_2))))
+          (+ (list/length _parallel_map) (list/length more)))))
+    ''', encoding="utf-8")
+    (mirror_root / "commands.json").write_text(json.dumps(command), encoding="utf-8")
+    mirrored = build_closed_program_bundle(FrontendBuildRequest(
+        source_path=mirror, source_roots=(mirror_root,), workspace_root=mirror_root,
+        entry_workflow="run", command_boundaries_path=mirror_root / "commands.json"))
+    assert (built.program.digest, built.program.sites) == (mirrored.program.digest, mirrored.program.sites)
+
+
 @pytest.mark.parametrize("discarded", [
     'done(agent(p()))',
     'cont(state + 1)',

@@ -1917,6 +1917,14 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   until a normal build. No pair of source and manifests changes its digest. A recorded run resumes
   as before, because its recipe holds the paths its build used and `resume` reads no default. No
   target and no row in the compatibility table ([CLI](cli.md#python-authoring-frontend)).
+- **Python authoring: a parallel map, list readers and Boolean operators.** `parallel_map`,
+  `first`, `rest`, `or_else` and `&`, `|`, `~` write `list/map-effect` with `:parallel` and
+  `:workspace`, `list/head`, `list/rest`, `or-else`, `and`, `or` and `not` (before: `ImportError`
+  or Python's `TypeError`, reported as `python_import_or_trace_error`). Three codes are refused
+  while tracing: `python_parallel_map_bound_invalid`, `python_parallel_map_workspace_effect` and
+  `python_parallel_map_items_untyped`. No Python source that builds today changes its generated
+  text, source map or program digest. No target and no row in the compatibility table
+  ([frontend design](../docs/design/python_workflow_frontend.md#parallel-map)).
 
 ### Run-time corrections without a new target
 

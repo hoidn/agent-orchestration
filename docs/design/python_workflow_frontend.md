@@ -3,17 +3,18 @@
 ## Metadata
 
 - **Kind:** frontend architecture and authoring contract
-- **Status:** accepted; serial subset implemented, with provider options, fill
-  binding and the functions' manifest default
+- **Status:** accepted; subset implemented, with provider options, fill
+  binding, the functions' manifest default and a parallel map
 - **Implementation target:** Python 3.11+, generated Workflow Lisp target
   2.40 (the default and only admitted `TARGET`)
 - **Authority:** this document owns Python authoring and generation only. The
   contracts below continue to own compilation, execution and recovery.
 - **Proposed update:** the last section,
   [Proposed Update](#proposed-update-provider-options-parallel-map-and-staying-current),
-  is a draft for the owner (2026-12-02). Two parts of it were selected and
-  are built (the coverage test, and the provider options with the one-file
-  gaps 1 and 2); the rest is not accepted and not built. Every other
+  is a draft for the owner (2026-12-02). Three parts of it were selected and
+  are built (the coverage test; the provider options with the one-file gaps
+  1 and 2; the parallel map with its list readers and the operators on
+  Booleans); the rest is not accepted and not built. Every other
   section states the implemented contract; a sentence there that begins
   "Proposed" points into the draft.
 
@@ -330,10 +331,20 @@ procedures retain their own lowering declaration.
 
 Supported operator overloads map only to existing operators: numeric arithmetic
 and ordering, supported equality, and field projections admitted by the
-compiler. Generic list indexing is refused because it has no existing source
+compiler. `&`, `|` and `~` on traced Booleans write `and`, `or` and `not`,
+with a Python `bool` admitted as either operand; nothing is flattened, so
+`a & b & c` is `(and (and a b) c)`. Python gives `&` higher precedence than
+`==`, so a comparison beside one needs parentheses; a forgotten pair fails at
+build, as a non-Boolean operand at compile or as `python_symbolic_coercion`.
+Generic list indexing is refused because it has no existing source
 operator. Explicit helpers cover boolean combination, list length, a list's
-first elements and string construction: `all_of`, `any_of`, `not_`, `length`,
-`take(xs, n)` (`list/take`), and `concat`. `all_of(*thunks)` and
+first elements, its head and tail, a fallback for an absent value and string
+construction: `all_of`, `any_of`, `not_`, `length`, `take(xs, n)`
+(`list/take`), `first(xs)` (`list/head`, typed `T | None` for a traced
+`list[T]`), `rest(xs)` (`list/rest`, typed as `xs`), `or_else(value,
+fallback)` (`or-else`, typed `T` for a value typed `T | None`, else as the
+fallback) and `concat`. Given a Python list, `first` and `rest` carry no type,
+as `take` does, and the compiler checks the result. `all_of(*thunks)` and
 `any_of(*thunks)` over zero-argument callbacks, including for pure operands,
 are the short-circuiting forms; given one list argument instead (a Python list,
 or a value typed as a list, which the compiler requires to be `List[Bool]`),
@@ -355,7 +366,9 @@ created.
 `bool`, `if`, `while`, `and`, `or`, `not`, iteration, `len`, `str`, formatting,
 membership and Python collection mutation over symbolic values fail early.
 Python protocols cannot overload these into arbitrary symbolic values safely.
-Provide a diagnostic naming the corresponding helper. Ordinary Python can
+Provide a diagnostic naming the corresponding helper. The keywords `and`, `or`
+and `not` stay refused (`python_symbolic_coercion`); the operators `&`, `|`
+and `~` above are their traced form. Ordinary Python can
 factor **concrete build-time** values; this cannot express runtime branching.
 
 ### Branches, Matching And Loops
@@ -394,7 +407,7 @@ results. Both Python thunks run while building, but only the selected generated
 branch executes at runtime. Build-time Python IO in either thunk remains author
 code and is not made safe by symbolic tracing.
 
-A callback of `when`, `match` or `loop` is any callable with the required
+A callback of `when`, `match`, `loop` or `parallel_map` is any callable with the required
 parameters: a lambda, or a function defined in the workflow body when an arm
 needs more than one expression. The proposed update
 [weighs the alternatives to callbacks](#control-flow) and recommends keeping
@@ -423,16 +436,16 @@ ordinary `.orc` meaning.
 A binder names its callee, so inserting a step renames only later uses of the
 same callee. Within one workflow function, the first use of a command, prompt
 (through its provider call), called definition, `when`, `match`, `loop`, `ask`,
-`all_of` or `any_of` binds `_<callee>`; later uses bind `_<callee>_2`,
+`parallel_map`, `all_of` or `any_of` binds `_<callee>`; later uses bind `_<callee>_2`,
 `_<callee>_3` and so on, skipping names already taken. A `when`, `match`,
-`loop`, `all_of` or `any_of` takes its name before its arms are traced, so a
+`loop`, `parallel_map`, `all_of` or `any_of` takes its name before its arms are traced, so a
 form nested in an arm never renames the enclosing form. A `when` or `match`
 that ends a loop body with `cont`/`done` still reserves its name although it
 emits no binder, so the next `when` in that function is `_when_2`. Characters outside
 `[A-Za-z0-9_]` become `_`, and callees that become the same identifier (`a-b`
 and `a_b`, a command `loop` and the `loop` form) share one counter, so
 inserting one renames later uses of the other. Effect calls, `when`, `match`,
-`loop` and `ask` accept `name="x"`, which is the binder verbatim. At its Python
+`loop`, `ask` and `parallel_map` accept `name="x"`, which is the binder verbatim. At its Python
 line, the call is refused with `python_binder_name_taken` when the name is
 already used in the function (parameters included), `python_binder_name_reserved`
 for an `.orc` literal or form name such as `true` or `if`,
@@ -441,8 +454,9 @@ for an `.orc` literal or form name such as `true` or `if`,
 `cont`/`done` and so has no binder. `all_of` and `any_of` refuse `name=` with
 `python_binder_name_unsupported`. A called definition whose own parameter is
 `name` receives `name=` as that argument, and its binder follows the callee
-rule. The Python variable never names a binder. Match payload and loop state
-binders keep their `_case<n>`, `_loop<n>` and `_exhausted<n>` counters. A
+rule. The Python variable never names a binder. Match payload, loop state and
+map item binders keep their `_case<n>`, `_loop<n>`, `_exhausted<n>` and
+`_item<n>` counters. A
 changed rule changes the program digest of an unchanged source once, so a
 rebuild starts a new run; an existing run resumes from its retained `.orc`
 snapshot.
@@ -700,20 +714,17 @@ source map or freeze mechanism. Existing owner tests include
 `test_workflow_lisp_closed_program_names.py`, and the public CLI/resume suites.
 The implementation plan tracks the public cross-boundary checks above.
 
-The frontend has no parallel map, no `Agent`, and no way to pass a Python
-procedure where an imported `.orc` procedure takes a `ProcRef`. The reason
-first given for leaving out the parallel map, that the runtime's parallel
-admission was not qualified, no longer holds: `list/map-effect ... :parallel N
-:workspace E` is qualified through the public command line and has run against
-real providers ([capability matrix](../capability_status_matrix.md), row
-"Evaluated-execution Phase 5 parallel map"). The proposed update designs
-[a Python parallel map](#parallel-map) and keeps `Agent` and procedure
-references out, with [today's reasons](#agent-sessions-and-procedure-references).
-A Python workflow reaches the parallel map now by calling, through
-`import_orc`, an `.orc` workflow that holds one. The same route should serve
-the other two when the imported signature carries no `Agent` or `ProcRef`;
-that was not checked. None of these omissions limits the serial workflow,
-procedure, branch or loop contracts in this design.
+The frontend writes the parallel map, `list/map-effect ... :parallel N
+:workspace E`, through [`parallel_map`](#parallel-map); the
+[parallel map plan](../plans/2026-12-02-python-frontend-parallel-map-plan.md)
+owns its evidence, with stand-in commands only. It has no `Agent`, and no way
+to pass a Python procedure where an imported `.orc` procedure takes a
+`ProcRef`; the proposed update keeps both out, with
+[today's reasons](#agent-sessions-and-procedure-references). A Python workflow
+may reach either by calling, through `import_orc`, an `.orc` workflow whose
+signature carries no `Agent` or `ProcRef`; that was not checked. None of these
+omissions limits the workflow, procedure, branch, loop or map contracts in
+this design.
 
 Python imports and tracing execute trusted local code with the caller's
 permissions, including during `check` and `--frozen`. These commands do not
@@ -727,10 +738,10 @@ there is no migration or deletion of the Lisp frontend.
 
 ## Proposed Update: Provider Options, Parallel Map And Staying Current
 
-**Status: proposed, with two parts selected and built. Drafted for the owner
-on 2026-12-02.** It answers the owner's request for an
+**Status: proposed, with three parts built. Drafted for the owner on
+2026-12-02.** It answers the owner's request for an
 update of the Python API. The tranches and the owner's open decisions are in
-[the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4-tranches-a-and-b-selected-c-to-e-proposed).
+[the extension of roadmap Phase 4](../plans/2026-11-11-orc-usable-pipelines-then-evolution-roadmap.md#extension-of-phase-4).
 
 Tranches A and B of that extension were selected on 2026-12-02 by the
 coordinator under the owner's instruction ("once the designs are complete kick
@@ -745,10 +756,20 @@ parameters on `build` and `check` named under
 [plan](../plans/2026-12-02-python-frontend-provider-options-plan.md) built
 them, and its section "Where this plan departs from the design" lists what in
 those subsections could not be built as written; the subsections above and
-those named here state what is built. Every other subsection (the parallel
-map, the operators on Booleans, the reference pair, the packaging case, the
-authoring check, gap 3 of One-File Style apart from the guide's sentence)
-stays proposed and is not selected.
+those named here state what is built.
+
+Tranche C was selected by the owner on 2026-12-02 ("build it") and is
+built under the
+[parallel map plan](../plans/2026-12-02-python-frontend-parallel-map-plan.md).
+It covers [Parallel Map](#parallel-map), with the list readers of "Reading
+the result", and the operators on Booleans, item 1 of the recommendation in
+[Control Flow](#control-flow). Those two subsections are corrected to the
+coordinator's rulings on that plan's section "Where the design and the code
+differ", and state what is built.
+
+Every other subsection (the reference pair, the packaging case, the authoring
+check, gap 3 of One-File Style apart from the guide's sentence) stays proposed
+and is not selected.
 
 For the parts not built, the sections above are the contract, and the guide,
 the CLI contract and the capability matrix describe what is built. The Python
@@ -950,20 +971,28 @@ sentence, but it is a cost on every language change.
 
 ### Parallel Map
 
+**Built.** The [guide](../python_workflow_drafting_guide.md#run-items-side-by-side)
+has the recipe and the errors an author meets.
+
 ```python
 reports = parallel_map(items, body, *, max, parallel, workspace, name=None)
 ```
 
-writes `(list/map-effect ((ITEM items)) :max N :parallel K :workspace E BODY)`.
+writes `(list/map-effect ((ITEM items)) :max N :parallel K :workspace E BODY)`,
+bound as `_parallel_map`; `BODY` is a region as every region is written,
+`(let* (...) result)`.
 
-- `items` is a traced `list[T]`, or a Python list of values of one type, which
-  is written as a list literal.
+- `items` is a traced `list[T]`, or a non-empty Python list of values of one
+  type, which is written as a list literal. The frontend needs `T` to give the
+  item its fields.
 - `body` is a callable of one parameter. It is traced once, in its own region,
-  with the item bound, exactly as a `loop` body is traced with its state. Its
-  effects stay in that region. If it returns `R`, the map returns `list[R]` in
-  the order of `items`.
-- `workspace` is a callable of the item that returns its directory, a pure
-  `str` or path expression: `workspace=lambda r: r.dir`.
+  with the item bound, as a `loop` body is traced with its state, and with no
+  loop owner, so `cont` and `done` of an enclosing loop are refused in it; a
+  loop written inside it keeps its own. Its effects stay in that region. If it
+  returns `R`, the map returns `list[R]` in the order of `items`.
+- `workspace` is a callable of the item that returns its directory, one pure
+  `str` or path expression: `workspace=lambda r: r.dir`. It is traced under
+  the item binder of the body, so the map writes `:workspace _item0.dir`.
 - `max` and `parallel` are positive Python integers; the language requires
   literals for both in a parallel map.
 - The map's binder is `_parallel_map` by the callee rule, or `name=`. The item
@@ -971,9 +1000,22 @@ writes `(list/map-effect ((ITEM items)) :max N :parallel K :workspace E BODY)`.
 
 | Refused | By | Cases |
 | --- | --- | --- |
-| While tracing | The frontend, at the Python line | `body` or `workspace` is not a callable of one parameter; `max` or `parallel` is not a positive integer; `workspace` performs an effect; the item type cannot be read (an empty Python list); `cont` or `done` of an enclosing loop inside the body; the item used outside the body (`python_scope_escape`) |
-| At compile | The compiler, shown at the Python line | A workspace that is not a pure `String` or path; in the body, a phased provider call (`parallel_provider_boundary`), host input (`parallel_host_input_boundary`), `continue_session` (`parallel_session_append_boundary`), an agent entering or leaving (`parallel_agent_boundary`), and the run-reference restrictions |
-| At run, before any item starts | The runtime | A list longer than `max` (`list_map_effect_cap_exceeded`); two items with one directory (`parallel_workspace_shared`); a directory that does not exist (`parallel_workspace_missing`) |
+| While tracing | The frontend, at the `parallel_map(` line unless stated | `body` or `workspace` not a callable of one parameter (`python_match_binder_required`, as `loop` gives); `max` or `parallel` not a positive Python integer, a traced value included (`python_parallel_map_bound_invalid`); a workspace that binds a step or a value, which includes a field of a computed value (`python_parallel_map_workspace_effect`, naming the binder); an item type that cannot be read: an empty Python list, one of mixed types or of enum members, or a traced value not typed as a list (`python_parallel_map_items_untyped`); `cont` or `done` of an enclosing loop inside the body, at that call (`python_loop_control_owner_mismatch`, whose message, "requires an active loop body", is unchanged); the item used outside the body, where it is used (`python_scope_escape`) |
+| At compile | The compiler, shown at a Python line of the map | In the body, a phased provider call (`parallel_provider_boundary`), host input (`parallel_host_input_boundary`) and `continue_session` (`parallel_session_append_boundary`), shown at the `parallel_map(` line, since the compiler reports them at the map form and not at the call inside it. A workspace that is not a pure `String` or path (`pure_expr_operand_type_mismatch`), shown at the workspace callback's line when the expression is made there and at the `parallel_map(` line when it begins with the item or is a Python literal |
+| At run, before any item starts | The runtime | A list longer than `max` (`list_map_effect_cap_exceeded`), a literal list included; two items with one directory (`parallel_workspace_shared`); a directory that does not exist (`parallel_workspace_missing`) |
+
+Two refusals of the table repeat the compiler's (`list_map_effect_workspace_invalid`
+and `list_empty_type_context_required`); the frontend makes them because it
+needs the item's type and because a workspace that binds a step cannot be
+written as one expression. Two compile-time refusals of the language are not
+in the table. `parallel_agent_boundary` cannot be reached from Python, which
+holds no agent value. The run-reference restrictions reach Python only through
+`import_orc` of a workflow that holds a run reference, and there they refuse
+every Python map: beside a run reference a map's body must be one call, and
+the frontend writes every body as a `let*` region, so the program is refused
+with `list_map_effect_body_unsupported` at the map's line. Writing a one-step
+body in place would lift this; it changes the generated text and the step
+identities of every map and is not selected.
 
 **The runtime's bounds today.** The frontend adds none and removes none; the
 [Lisp guide's recipe](../lisp_workflow_drafting_guide.md#173-parallel-map-target-237)
@@ -994,7 +1036,9 @@ run of five calls against a real provider, and one forked two-turn call in a
 **Reading the result.** `first(xs)` writes `list/head` and has type `T |
 None`; `rest(xs)` writes `list/rest`; `or_else(value, fallback)` writes
 `or-else`. They sit beside `length` and `take`. The paper workflows read each
-reviewer's verdict this way.
+reviewer's verdict this way. Given a Python list rather than a traced one,
+`first` and `rest` carry no type, as `take` does, and `or_else` takes the
+fallback's.
 
 **Not included.** The serial `list/map-effect` and the pure `list/map`: no
 reference workflow needs them from Python. The item's index. A provider chosen
@@ -1003,22 +1047,33 @@ build, so a provider per item is a branch in the body. In Python an ordinary
 function can build that branch chain from a dictionary while the workflow is
 traced; that needs no API.
 
-**Footprint, by the sibling `loop`.** One function in `trace.py`; one branch
-each in `emit.py`'s `_expression` and `binding_expectations` and in
-`Trace.validate_value`; three one-line helpers; the exports. No new module.
+**Footprint, by the sibling `loop`.** In `trace.py`: `parallel_map` and its
+bound check, the three readers with `_item_type` and `_present_type`, five operator methods on
+`Expr`, a `binder=` parameter on `Trace.region` so that the workspace reads
+the body's item binder, and the kind `parallel_map` added to the sets of
+`Trace.expression` and `Trace.validate_value` that choose what the parent
+validates (the items only). In `emit.py`: `emit_parallel_map` and
+`parallel_map_expectations`, each with one line of dispatch, in `_expression`
+and in the closure `collect` of `binding_expectations`. The exports. No new
+module and no change outside `orchestrator/py`.
 
-**Feasibility.** The `.orc` this would write for the panel was written by hand
-and builds through the closed compiler today, reached from a Python source
-through `import_orc`: a literal list of records as the map's source, a `let*`
-body with nested `if` whose arms each bind a provider call, and two-turn
-delivery on one arm.
+**Tests.** A parallel map cannot be evaluated in process with an effect
+handler, so the cases sit where they can run: the trace-time refusals and the
+pure cases in the control module; the map's text against a hand-written
+mirror by program digest in the procedures module; the compiler's refusals
+and the line they are shown at in the build module; the kill and resume and
+the run-time refusals through `py run` in the CLI module.
 
 **What this makes harder.** The body is traced once, so Python cannot
 specialise it per item even when the list is literal. An author who writes
 `for r in PANEL:` over a Python list gets four serial calls and no diagnostic,
 because that is legal Python; only a `for` over a traced list is refused. A
 later serial map needs a second function, or optional arguments on a function
-named "parallel".
+named "parallel". The text of a generated map (the direct workspace, the
+`let*` body, `_item<n>` and `_parallel_map`) is covered by the program digest,
+so changing it moves the digest of every Python source with a map. A
+compiler refusal inside the body is shown at the map's line, and the author
+must find the call in the body.
 
 ### Agent Sessions And Procedure References
 
@@ -1205,7 +1260,7 @@ decision rules out, and the reasons given there hold.
 **Recommendation: keep callbacks as the one mechanism, and remove the lambdas
 that carry no information.**
 
-1. `&`, `|` and `~` on traced Booleans write `and`, `or` and `not`. The
+1. **Built.** `&`, `|` and `~` on traced Booleans write `and`, `or` and `not`. The
    two-of-three majority in the paper's improve workflows is nine lambdas with
    `all_of` and `any_of`, and one line with operators: `(f.accept & a.accept)
    | (f.accept & n.accept) | (a.accept & n.accept)`. `all_of` and `any_of`
@@ -1400,33 +1455,40 @@ points made for this draft: `ModuleGenerator._expression` 46,
 existing chain. This update does not restructure those functions. Splitting
 them is separate work that would change no generated text.
 
-Passages a later implementation must change, none of which this draft edits:
+Passages a later implementation must change. A mark such as "changed (C)"
+names the tranche whose build changed the passage; an unmarked passage is
+unchanged:
 
-- the [Python guide](../python_workflow_drafting_guide.md): its example, its
-  paragraph on branches and loops, and its last paragraph ("Agent sessions,
-  parallel mapping ... are outside this serial frontend");
+- the [Python guide](../python_workflow_drafting_guide.md): its example; its
+  paragraph on branches and loops, changed (C); and its last paragraph
+  ("Agent sessions, parallel mapping ... are outside this serial frontend"),
+  changed (C);
 - the [capability matrix](../capability_status_matrix.md) row "Typed Python
   authoring" ("Implemented serial subset"; "Agent, parallel-map ... are
-  excluded");
+  excluded"), changed (C);
 - the [CLI contract](../../specs/cli.md#python-authoring-frontend), for the
-  Python functions' manifest default;
+  Python functions' manifest default, changed (B);
 - [versioning](../../specs/versioning.md#target-240-typed-host-input-and-bounded-python-authoring):
-  a change-list entry for each tranche, and the sentence "emits ordinary
-  source at targets 2.35–2.40 (default 2.39)", which is stale today: 2.40 is
-  the default and the only admitted target;
+  a change-list entry for each tranche, changed (B, C), and the sentence
+  "emits ordinary source at targets 2.35–2.40 (default 2.39)", changed (A):
+  2.40 is the default and the only admitted target;
 - the README's "typed Python serial frontend" and "Generate a serial workflow
   from typed Python", the documentation hub's "serial Python generation" and
   "serial frontend limits", and the design index's "Serial subset
-  implemented";
+  implemented", changed (C);
 - the Lisp guide's parallel-map recipe, whose list of what is unavailable
-  names Python `parallel_map`;
+  names Python `parallel_map`, changed (C);
 - the example registry in `workflows/README.md`, for the reference pair;
-- this document: the sentences marked "Proposed", and the status line.
+- this document: the sentences marked "Proposed", and the status line,
+  changed (C).
 
 ### Sketch: The Referee Panel
 
-In the proposed API. It parses as Python and does not run today: the frontend
-has no `parallel_map`. The prompts are shortened.
+It builds: `py check` passes with a `providers.json` beside it that binds
+`providers.claude`, `providers.codex` and `providers.agy` to the
+`claude_unrestricted_workspace`, `codex` and `agy` templates. It has not been
+run; a run launches four providers and spends provider usage. The prompts are
+shortened.
 
 ```python
 """The referee panel in one file: four referees in parallel, each in its own directory, then one synthesis.

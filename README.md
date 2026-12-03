@@ -6,7 +6,7 @@ A compiler and runtime that turns LLM-agent workflows into typed, checked,
 replayable programs.
 
 A workflow is a program in Workflow Lisp (`.orc`), authored directly or generated
-from the [typed Python serial frontend](docs/python_workflow_drafting_guide.md).
+from the [typed Python frontend](docs/python_workflow_drafting_guide.md).
 Its steps invoke coding agents and shell commands. The compiler checks, before
 anything runs, what each step must produce, which provider and command effects
 it can invoke, and how its outcome routes the rest of the program. The runtime validates what
@@ -405,7 +405,7 @@ what each target admits.
 | Whether a surface is implemented, partial, designed, or legacy | [`docs/capability_status_matrix.md`](docs/capability_status_matrix.md) |
 | The execution model in prose | [`docs/orchestration_start_here.md`](docs/orchestration_start_here.md) |
 | Author a `.orc` workflow | [`docs/lisp_workflow_drafting_guide.md`](docs/lisp_workflow_drafting_guide.md) |
-| Author a serial workflow in typed Python (it generates `.orc`) | [`docs/python_workflow_drafting_guide.md`](docs/python_workflow_drafting_guide.md) |
+| Author a workflow in typed Python (it generates `.orc`) | [`docs/python_workflow_drafting_guide.md`](docs/python_workflow_drafting_guide.md) |
 | Which example to copy | [`workflows/README.md`](workflows/README.md#which-example-should-i-copy) |
 | Normative contracts | [`specs/index.md`](specs/index.md) |
 | Design principles behind the language | [`docs/design/workflow_language_design_principles.md`](docs/design/workflow_language_design_principles.md) |

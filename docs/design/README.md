@@ -44,7 +44,7 @@ Read the one for a feature when you use it.
 | [workflow_lisp_provider_call_policy.md](workflow_lisp_provider_call_policy.md) | Provider policy and registry binding | Implemented |
 | [workflow_lisp_provider_prompt_dependencies.md](workflow_lisp_provider_prompt_dependencies.md) | `:prompt-dependencies` | Implemented |
 | [provider_result_delivery.md](provider_result_delivery.md) | Result type shapes, delivery rendering, the inability channel | Implemented |
-| [python_workflow_frontend.md](python_workflow_frontend.md) | Typed Python generation into checked `.orc` | Serial subset implemented; [guide](../python_workflow_drafting_guide.md) |
+| [python_workflow_frontend.md](python_workflow_frontend.md) | Typed Python generation into checked `.orc` | Subset implemented, with a parallel map; [guide](../python_workflow_drafting_guide.md) |
 | [omp_provider_and_native_continuation.md](omp_provider_and_native_continuation.md) | OMP provider calls and native-session continuation | Partial; creation and import routes retired |
 | [verified_iteration_drain.md](verified_iteration_drain.md) | The verified-iteration drain workflow | Implemented |
 | [workflow_lisp_program_search_boundaries.md](workflow_lisp_program_search_boundaries.md) | Boundary invariants for program search and evolution | Adopted position statement |
