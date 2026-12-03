@@ -41,7 +41,12 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 `claude --session-id ID` without `-p` is Claude's TUI: it runs `tests/fixtures/providers/fake_interactive_claude.py` (its modes are in
 that module's docstring) with the call's name and mode (a mode it does not know is `ok`). A `-p` launch in a mode only the TUI has, or with `--resume ID`
 in `ok` or after the call's TUI ran (`kit/tui-<name>`), runs as `converse`, whose stream names the resumed ID. Every launch also appends its arguments to
-`kit/argvs-<name>.jsonl`.
+`kit/argvs-<name>.jsonl`, and the names of its environment's variables that begin `AGY_` to `kit/envs-<name>.jsonl`.
+
+`agy -i PROMPT` without `--conversation` is `agy`'s TUI: the wrapper runs `tests/fixtures/providers/fake_agy.py` by `exec`
+(its modes are in its `Tui` docstring; it reads and writes `$HOME/.gemini/antigravity-cli`), so the TUI is the pane
+wrapper's one child; `agy --version` is answered by the same file, before any log. An `agy -p` launch after the call's
+TUI ran, or with `--conversation` in `ok`, converses, its stream naming the conversation it resumes.
 
 `codex` whose first argument is not `exec` is Codex's TUI: it runs `tests/fixtures/providers/fake_interactive_codex.py`
 (its modes are in that module's docstring; it writes its rollouts under `CODEX_HOME`, else `$HOME/.codex`). A
@@ -73,6 +78,7 @@ from tests.agent_session_shims import closed_path
 REPO = Path(__file__).parents[1]
 TUI = REPO / "tests/fixtures/providers/fake_interactive_claude.py"
 CODEX_TUI = REPO / "tests/fixtures/providers/fake_interactive_codex.py"
+AGY_TUI = REPO / "tests/fixtures/providers/fake_agy.py"
 CLIS = ("claude", "codex", "agy")
 TEMPLATES = {"claude": "claude_unrestricted_workspace", "codex": "codex_unrestricted_workspace", "agy": "agy"}
 
@@ -242,14 +248,20 @@ root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 name = "serial" if Path.cwd() == root else Path.cwd().name
 kit = Path(os.environ["STAND_IN_KIT"])
 mode = json.loads((kit / "plan.json").read_text()).get(name, "ok")
+AGY = Path(sys.argv[0]).name == "agy"
+if AGY and sys.argv[1:] == ["--version"]:
+    os.execv(sys.executable, [sys.executable, AGY_TUI, "--version"])
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
 with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
     argvs.write(json.dumps(sys.argv[1:]) + "\n")
+with (kit / f"envs-{name}.jsonl").open("a") as envs:     # the `AGY_` names each launch's environment holds
+    envs.write(json.dumps(sorted(key for key in os.environ if key.startswith("AGY_"))) + "\n")
 TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
              "unknown_status", "peer", "switch", "exit_early", "ignore_hup", "torn", "garbled", "slow_busy",
              "exit_after_prompt", "pre_row", "short_idle", "exit_after_end", "registry_gone"}
 tui_ran = (kit / f"tui-{name}").exists()       # the call's task turn ran in the TUI: its resumed launch converses
-if "-p" in sys.argv[1:] and (mode in TUI_MODES or ((mode == "ok" or tui_ran) and "--resume" in sys.argv)):
+if "-p" in sys.argv[1:] and (mode in TUI_MODES or ((mode == "ok" or tui_ran) and "--resume" in sys.argv)
+                             or (AGY and (tui_ran or (mode == "ok" and "--conversation" in sys.argv)))):
     mode = "converse"       # a headless launch of a TUI call, or a resumed one: an answered stream
 release, release2 = kit / f"release-{name}", kit / f"release2-{name}"
 def wait_release(limit, path=release):
@@ -258,7 +270,8 @@ def wait_release(limit, path=release):
         time.sleep(0.05)
 ''' + CONVERSE + CODEX_EXEC + r'''
 tui = {"claude": TUI if "--session-id" in sys.argv and "-p" not in sys.argv else None,
-       "codex": CODEX_TUI if sys.argv[1:2] != ["exec"] else None}.get(CLI)
+       "codex": CODEX_TUI if sys.argv[1:2] != ["exec"] else None,
+       "agy": AGY_TUI if "-i" in sys.argv and "--conversation" not in sys.argv else None}.get(CLI)
 if tui is not None:     # the CLI's TUI, any mode
     (kit / f"tui-{name}").write_text(str(os.getpid()))
     os.environ.update(STAND_IN_NAME=name, STAND_IN_MODE=mode)
@@ -356,7 +369,7 @@ def build_kit(root: Path, clis: tuple[str, ...] = CLIS, *, metered: bool = False
         directory.mkdir(parents=True, exist_ok=True)
     for cli in CLIS:
         (kit.bin / cli).write_text(f"#!{sys.executable}\nTUI = {str(TUI)!r}\nCODEX_TUI = {str(CODEX_TUI)!r}\n"
-                                   + STAND_IN, encoding="utf-8")
+                                   f"AGY_TUI = {str(AGY_TUI)!r}\n" + STAND_IN, encoding="utf-8")
         (kit.bin / cli).chmod(0o700)
     items = [{"dir": f"reviews/item{index}", "cli": cli} for index, cli in enumerate(clis)]
     for item in items:

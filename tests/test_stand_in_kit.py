@@ -1187,3 +1187,70 @@ def test_codex_exec_after_the_calls_tui_streams_in_a_tui_mode(tmp_path):
     thread = str(uuid.uuid4())
 
     assert _codex_exec(kit, "resume", thread, "-", "--json")[0]["thread_id"] == thread
+
+
+# The kit's `agy` (interactive provider calls plan T5.5): `-i` without `--conversation` runs the TUI of
+# `tests/fixtures/providers/fake_agy.py` by `exec`, so it is the pane wrapper's one child; `--version` is answered by
+# the same file; a `-p` launch keeps its stream behaviour, and after the call's TUI ran it converses on the
+# conversation it resumes.
+
+AGY_ARGV = ["agy", "--model", "m", "--effort", "low", "--dangerously-skip-permissions", "-i", "the task here"]
+
+
+def _agy_env(kit, home: Path) -> dict[str, str]:
+    return {"PATH": closed_path(kit.bin), "HOME": str(home), "STAND_IN_KIT": str(kit.control), "LANG": "C.UTF-8",
+            "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.root / "result.json")}
+
+
+@needs_tmux
+def test_agy_dash_i_runs_the_tui_as_the_wrappers_one_child(tmp_path):
+    kit = build_kit(tmp_path / "k")
+    home = tmp_path / "home"
+    home.mkdir()
+    short = Path(tempfile.mkdtemp(prefix="atui-"))
+    env = _agy_env(kit, home)
+    tmux = ["tmux", "-S", str(short / "s"), "-f", "/dev/null"]
+    try:
+        subprocess.run([*tmux, "new-session", "-d", "-s", "t", "-x", "120", "-y", "30", "-c", str(kit.ws), "sh", "-c",
+                        '"$@"; echo $? > "$0"', str(short / "exit"), *AGY_ARGV], env=env, check=True, timeout=10)
+        wrapper = int(subprocess.run([*tmux, "display-message", "-p", "-t", "t", "#{pane_pid}"], env=env,
+                                     capture_output=True, text=True, check=True, timeout=10).stdout)
+        log = kit.control / "agy-tui-serial.jsonl"
+        deadline = time.monotonic() + 30
+        while not (log.exists() and any("status" in json.loads(line) for line in log.read_text().splitlines())):
+            assert time.monotonic() < deadline, "the TUI did not start"
+            time.sleep(0.05)
+        (start, *_rest) = [json.loads(line) for line in log.read_text().splitlines()]
+        tui = int((kit.control / "tui-serial").read_text())
+
+        assert (start["argv"], start["pid"], tui) == (AGY_ARGV[1:], tui, tui)
+        assert int(Path(f"/proc/{tui}/stat").read_text().rsplit(")", 1)[1].split()[1]) == wrapper
+        assert start["env"]["STAND_IN_MODE"] == "ok"
+    finally:
+        subprocess.run([*tmux, "kill-server"], env=env, capture_output=True, timeout=10)
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_agy_version_is_answered_by_the_stand_in_with_no_log(tmp_path):
+    kit = build_kit(tmp_path)
+    done = subprocess.run([str(kit.bin / "agy"), "--version"], cwd=kit.ws, env=_agy_env(kit, tmp_path),
+                          capture_output=True, text=True, timeout=30)
+
+    assert (done.returncode, done.stdout.strip()) == (0, "1.5.20")
+    assert not (kit.control / "argvs-serial.jsonl").exists()
+
+
+@pytest.mark.parametrize("tui_ran", [False, True])
+def test_agy_p_keeps_its_stream_and_after_the_tui_converses_on_the_resumed_conversation(tmp_path, tui_ran):
+    kit = build_kit(tmp_path)
+    kit.plan({"serial": "timer"})       # a mode only the `agy` TUI has
+    if tui_ran:
+        (kit.control / "tui-serial").write_text("1")
+    conversation = str(uuid.uuid4())
+    done = subprocess.run([str(kit.bin / "agy"), "--output-format", "stream-json", "--conversation", conversation,
+                           "-p", "the contract"], cwd=kit.ws, env=_agy_env(kit, tmp_path), capture_output=True,
+                          text=True, timeout=30)
+
+    assert done.returncode == 0, done.stderr
+    lines = [json.loads(line) for line in done.stdout.splitlines()]
+    assert ([line.get("conversation_id") for line in lines[:1]] == [conversation]) is tui_ran
