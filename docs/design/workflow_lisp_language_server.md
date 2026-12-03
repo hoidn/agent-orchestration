@@ -951,8 +951,8 @@ reads the manifest it was initialized with to place the key:
 | go-to-definition | a provider or prompt extern token (also one passed to a `Provider` or `Prompt[T]` parameter, joined at each call through the call's list and the specialization's bindings) and the command a `command-result` binds (its step name, or with `:adapter` the adapter's name), each recorded with its kind and name in `NavigationIndex.extern_names`; not the name in `(uses-command …)` (no span kept) nor one inside a macro's arguments | the key in the provider, prompt or command manifest the server was initialized with, read by the server at the request: a key of the manifest's top-level object only (one scan that skips strings and tracks nesting), the last of duplicates; `null` without the manifest or the key. A manifest is part of the frozen configuration, so an edited one latches the restart-required state ([Immutable initialization configuration](#immutable-initialization-configuration)) |
 | find-references | the link under the cursor (the innermost), or a definition whose own name is under the cursor: `NavigationIndex.own_names` maps each definition span to its name (an authored symbol's selection, a `defprompt` or module name, a field, slot or variant list's first identifier, a variant's field and a `loop-state` seed field, an enum value, a binder itself, a `defmacro` name) (slice B) | the definition is read from the requesting document's index; the answer is every link with that definition span in the index of each open document with a current snapshot (each through the same `_current_navigation` gate, one cached index per open document), without duplicates, in path and source order, the definition's name first when `includeDeclaration` is true; an open document without a current snapshot adds nothing; an empty list, never null, when there is nothing to list: no current snapshot of the requesting document, or no definition under the cursor (a built-in form or type). Some Neovim builds raise on a null answer to this request. A use in a file that is not open is not listed |
 | find-references | an extern or command name (the extern row above) | every token in the `extern_names` of each open document's index naming the same kind and name, in path and source order, the manifest key first when `includeDeclaration` is true and the manifest has it; empty when a token cannot be placed in its accepted text |
-| hover | the head of a list headed by a public registered form, a keyword whose nearest enclosing list headed by an identifier is a registered form's (or, under a list headed by a name the author chose, the next such form's nested keyword), a compiler-kept written type naming built-in types; read from the original syntax of each module, not inside a `defmacro` or a macro call's arguments, and not at a link's reference or a definition's own name (H4); the root `workflow-lisp`, the header keywords, each directive's head and `import`'s `:as` and `:only`, from the syntax module's tooling-only `header_tokens`; a built-in symbol written as the value of a keyword on an allowlist (`relpath` after `:kind` of `defpath`) | the form's, keyword's or type's text from `form_registry.FORM_TEXT` and `BUILTIN_TYPE_TEXT` ([Hover](#hover)); a library form called as a macro keeps this text at its head, though its head has a `macro-call` link |
-| hover | a `macro-call` link whose `defmacro` is not a library form | `**macro** name · file:line` and the `defmacro` header up to its template |
+| hover | the head of a list headed by a public registered form, a keyword whose nearest enclosing list headed by an identifier is a registered form's (or, under a list headed by a name the author chose, the next such form's nested keyword), a compiler-kept written type naming built-in types; read from the original syntax of each module, not inside a `defmacro` or a macro call's arguments, and not at a link's reference or a definition's own name (H4); the root `workflow-lisp`, the header keywords, each directive's head and `import`'s `:as` and `:only`, from the syntax module's tooling-only `header_tokens`; a built-in symbol written as the value of a keyword on an allowlist (`relpath` after `:kind` of `defpath`) | the form's, keyword's or type's text from `form_registry.FORM_TEXT` and `BUILTIN_TYPE_TEXT` ([Hover](#hover)); a library form called as a macro (`review-revise-loop`) shows this text at its head, its `defmacro` name and its `:only` and `export` names, through the hover target of its `defmacro` |
+| hover | a `macro-call` link, a `defmacro` name, an `:only` or `export` macro name, the macro not a library form (a standard-library macro such as `with-phase` included) | `**macro** name · file:line` and the `defmacro` header up to its template |
 | any other node, identifier, definition kind, built-in form head, keyword or type (other than its hover), erased/expanded/generated-owner/specialized-owner `proc-ref`, or position | unsupported | null / no item |
 
 For target-2.39 procedure contracts, procedure-completion detail distinguishes
@@ -982,7 +982,8 @@ parse, or server-side name resolution is allowed.
 A definition is a place in `.orc` source: built-in forms, operators, their
 keywords and the built-in types are implemented by the compiler, so they have
 hover (their registry text) and no definition, while a library form written as
-a `defmacro` goes to it like any other macro.
+a standard-library `defmacro` (`review-revise-loop`) goes to it like any other
+macro and keeps its registry text in hover.
 
 The coverage rows (prompt references beyond L5, type names, local names,
 imports; [plan](../plans/2026-11-29-lsp-go-to-definition-coverage-plan.md))
@@ -997,9 +998,11 @@ as direct calls. It therefore remains null for unavailable, unreadable, dirty,
 compile-pending, dependency-invalidated, language-failed, server-failed,
 superseded, closed, unassociated, configuration-stale, source-stale,
 source/configuration-stale, clean-idle, malformed, internally inconsistent,
-or navigation-index-failed state. Macro heads remain null shape-wide because
-the retained expansion facts do not prove a canonical/module-qualified
-own-definition identity. Macro-consumed, erased, expanded, generated-owner,
+or navigation-index-failed state. The exact L5 rows give a macro head no
+row, because the retained expansion facts do not prove a
+canonical/module-qualified own-definition identity; the lenient `macro-call`
+coverage row covers it, from the expansion frame's `definition_span`.
+Macro-consumed, erased, expanded, generated-owner,
 and specialized-owner proc-refs likewise remain null. Existing direct
 procedure/workflow behavior is unchanged, and WCC-reconstructed/generated
 calls remain excluded.
@@ -1099,7 +1102,8 @@ original syntax; the answer's `range` is that token.
 | a built-in symbol as a keyword's value: `relpath` after `:kind` in `defpath` (an allowlist; an author's name after a keyword gets no keyword text) | that keyword's text | utility plan, fifth round |
 | a type in a `loop-state` seed field (`Doc` in `(outline Doc first)`); a keyword or variant name of a `record` or `variant` with no typechecker row | what a type name, a field or a member shows elsewhere | utility plan, fifth round |
 | a macro call's head (its `macro-call` link), a `defmacro`'s own name, an `:only` or `export` macro name, the macro not a library form | `**macro** name · file:line` and the `defmacro` header up to its template | coverage plan, 2026-12-03 |
-| anything inside a `defmacro` or a macro call's arguments (a library form called as a macro answers on its head only, with its registry text), a name inside `List[A B]`, a literal | nothing | not built |
+| the same places for a library form called as a macro (`review-revise-loop`) | the form registry's text, as at a built-in head | coverage plan, 2026-12-03 |
+| anything inside a `defmacro` or a macro call's arguments, a name inside `List[A B]`, a literal | nothing | not built |
 
 In H1 the target of a definition link decides the answer: a `defprompt`
 declaration, a procedure or workflow definition, a module, or any other span

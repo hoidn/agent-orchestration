@@ -317,7 +317,7 @@ renamed definition) and the old answer would then be wrong.
 | a local name: a parameter (a `Prompt[T]` one included, and a `let-proc` local's own parameters), a `let*`, `list/map`, `list/map-effect` or `match` binder, a `loop/recur` binder (`((s 0))` or the `:state` form's `(fn (state) …)`; its uses in `:on-exhausted` included), at each use | the binding name, the innermost binding in scope; in `plan.steps` only the root `plan` goes to `plan` (a part after the dot: the field row, or nothing). Not covered: a name a `let-proc` local captures from the enclosing scope (the compiler passes it as a hidden parameter with no binding span), which answers `null` |
 | the module path in `(import M …)` | the top of `M`'s file |
 | a name in `:only (…)` or in `(export …)` | the exported procedure, workflow, prompt, type or macro |
-| a macro call's head: a macro of the file, an imported one, or a library form called as a macro (`review-revise-loop`, `with-phase`, `phase-scope`), bare or alias-qualified (`sp.review-revise-loop`) | the `defmacro` form (a library form's is in `orchestrator/workflow_lisp/stdlib_modules/std/phase.orc`). Not a head inside a `defmacro` or inside another macro call's arguments |
+| a macro call's head: a macro of the file, an imported one, a standard-library macro (`with-phase`, `phase-scope`), or a library form called as a macro (`review-revise-loop`, a form of the form registry written as a standard-library `defmacro`), bare or alias-qualified (`sp.review-revise-loop`) | the `defmacro` form (the standard library's are in `orchestrator/workflow_lisp/stdlib_modules/std/phase.orc`). Not a head inside a `defmacro` or inside another macro call's arguments |
 | a field: a part after a dot (`steps` in `plan.steps`, each part of `a.b.c`, `reasons` in `gap.reasons` of a `match` binder, `round` in `state.round` of a `loop/recur` `:state` binder), a keyword of `(record Plan :steps …)`, `(variant Verdict NOT_MET :reasons …)` or `(loop-state :like state :round …)` | the field in its `defrecord`, in its variant in the `defunion` (`(reasons List[String])`), or in the `loop-state` seed (`(round Int 0)`), when the compiler typed what comes before it (the root, the constructor) as an authored record, a variant of an authored union, or the record of a `loop-state` seed. `:like` answers `null` |
 | a prompt fill keyword (`:task` in `(plan-steps :task task)`), in place or in a prompt passed to a role or wrapper | the slot `(task :text)` in the `defprompt` |
 | a keyword of `(bind-proc (proc-ref p) :who …)` or of a workflow `(call w :task …)` | the parameter's binding name in `p`'s `defproc` or `w`'s `defworkflow` |
@@ -412,7 +412,8 @@ characters is itself cut there and ends in `…`.
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
-| a macro call's head, the name in its own `defmacro`, an `:only` or `export` macro (not a library form) | `**macro** shout · file:line` and the `defmacro` header up to its template, `(defmacro shout (text)` |
+| a macro call's head, the name in its own `defmacro`, an `:only` or `export` macro: a macro of the file, an imported one or a standard-library macro (`with-phase`) | `**macro** shout · file:line` and the `defmacro` header up to its template, `(defmacro shout (text)` |
+| the same places for a library form called as a macro (`review-revise-loop`, `sp.review-revise-loop`) | the form registry's text, as at a built-in form's head |
 
 The text of built-in forms and types is kept in the form registry
 (`orchestrator/workflow_lisp/form_registry.py`, `FORM_TEXT` and
@@ -431,9 +432,8 @@ form's keyword (`:model` filling a slot `model`) shows its slot.
 
 It answers nothing (`null`, which Neovim reports as "No information
 available") on a literal or anything inside a macro's
-arguments or expansion or a `defmacro` (a library form called as a macro,
-`review-revise-loop` or `sp.review-revise-loop` under its import's alias,
-shows the form registry's text on its head only), on the forms inside a `defun` body (the compiler
+arguments or expansion or a `defmacro` (a macro's head and its own name
+answer, as in the table above), on the forms inside a `defun` body (the compiler
 inlines it at each call, so no form keeps the body's span), and on a field or
 input keyword (of `record`, `record-update`, `variant`, a `(loop-state :like
 …)` update or `call`) that the table above does not give a field or
