@@ -16,8 +16,9 @@ import math
 import os
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Collection, Mapping, Protocol, Sequence
 
 from .native_store_claude import (
     _claude_descendants,
@@ -618,6 +619,188 @@ def read_claude_registry(env: Mapping[str, str], pgid: int) -> ClaudeRegistry:
     if not isinstance(value, dict) or value.get("pid") != ours[0] or not isinstance(value.get("sessionId"), str):
         return ClaudeRegistry("unreadable")
     return ClaudeRegistry("present", value["sessionId"], value.get("status"))
+
+
+# --- Codex's interactive client: the rollout reads of a task turn (design provider_interactive_calls N5, N6, N9) ---
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+_CODEX_ENDS = ("task_complete", "turn_aborted")
+_CODEX_AFTER_END_ITEMS = ("CommandExecution", "SubAgentActivity")
+
+
+def codex_home(env: Mapping[str, str]) -> Path:
+    """The Codex home of a client given `env`: its `CODEX_HOME`, else `.codex` under its `HOME`. Never the
+    orchestrator's own environment."""
+    if env.get("CODEX_HOME"):
+        return Path(env["CODEX_HOME"])
+    if not env.get("HOME"):
+        raise NativeStoreError("the client's environment names neither CODEX_HOME nor HOME")
+    return Path(env["HOME"]) / ".codex"
+
+
+def _proc_session_tty(pid: str) -> tuple[int, int]:
+    """The session id and `tty_nr` (0: no controlling terminal) of a process, from `/proc/<pid>/stat`."""
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return int(fields[3]), int(fields[4])
+
+
+def _fd_target(link: str) -> str:
+    try:
+        return os.readlink(link)
+    except FileNotFoundError:  # the descriptor was closed after the listing: not held
+        return ""
+
+
+def _rollouts_held(sessions: str, session_id: int | None) -> dict[int, tuple[bool, frozenset[Path]]]:
+    """By pid, whether the process has a controlling terminal and the `rollout-*.jsonl` files under the real path
+    `sessions` it holds open; over the processes of session `session_id`, or of every process when None. A process
+    whose `/proc` entries cannot be read (gone, or another user's) is skipped; a process holding none is left out."""
+    held: dict[int, tuple[bool, frozenset[Path]]] = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            session, tty = _proc_session_tty(pid)
+            descriptors = os.listdir(f"/proc/{pid}/fd") if session_id in (None, session) else []
+            targets = [_fd_target(f"/proc/{pid}/fd/{fd}") for fd in descriptors]
+        except OSError:
+            continue
+        rollouts = frozenset(
+            Path(t) for t in targets if t.startswith(sessions + os.sep) and Path(t).match("rollout-*.jsonl"))
+        if rollouts:
+            held[int(pid)] = (tty != 0, rollouts)
+    return held
+
+
+def codex_held_rollouts(env: Mapping[str, str], session_id: int) -> dict[int, frozenset[Path]]:
+    """By pid, the real paths of the rollouts under `<home>/sessions/` that each process of session `session_id` (the
+    client's: its pane leader's pid) holds open, read from `/proc/<pid>/fd`. Pids holding none are left out."""
+    held = _rollouts_held(os.path.realpath(codex_home(env) / "sessions"), session_id)
+    return {pid: rollouts for pid, (_terminal, rollouts) in held.items()}
+
+
+@dataclass(frozen=True)
+class CodexThreadFacts:
+    """What one rollout's rows say. Identity from its `session_meta` (`id`, `session_id`, `cwd`, `timestamp`,
+    `originator`; `root` when `id` equals `session_id`); `task_ended`, whether a turn end (`task_complete` or
+    `turn_aborted`) follows the first `UserMessage` item; `at_rest` (design N5): the last `task_started` has an end
+    with its `turn_id`, and every line after the last such end is a `thread_settings_applied` or the `item_completed`
+    of a `CommandExecution` or `SubAgentActivity`; `named_threads`, the `agent_thread_id` values of its
+    `SubAgentActivity` items; `user_messages`, its `UserMessage` items; `models`, the `turn_context` models in order
+    of use."""
+
+    id: str
+    session_id: Any
+    cwd: Any
+    timestamp: Any
+    originator: Any
+    root: bool
+    task_ended: bool
+    at_rest: bool
+    named_threads: tuple[str, ...]
+    user_messages: int
+    models: tuple[str, ...]
+
+
+def _codex_header(path: Path, row: dict[str, Any]) -> dict[str, Any]:
+    payload = row.get("payload")
+    thread_id = payload.get("id") if row.get("type") == "session_meta" and isinstance(payload, dict) else None
+    if not isinstance(thread_id, str) or not _UUID.fullmatch(thread_id) or not path.name.endswith(f"-{thread_id}.jsonl"):
+        raise NativeStoreError(f"rollout {path} does not begin with a session_meta whose UUID id is its file name's")
+    return payload
+
+
+def _codex_item_type(kind: str, payload: dict[str, Any]) -> Any:
+    item = payload.get("item")
+    return item.get("type") if kind == "item_completed" and isinstance(item, dict) else None
+
+
+def _codex_quiet_after_end(row: dict[str, Any]) -> bool:
+    """A line that may follow a turn's end with the rollout still at rest (design N5's allowlist)."""
+    payload = row.get("payload")
+    if row.get("type") != "event_msg" or not isinstance(payload, dict):
+        return False
+    kind = payload.get("type")
+    return kind == "thread_settings_applied" or _codex_item_type(kind, payload) in _CODEX_AFTER_END_ITEMS
+
+
+def _codex_at_rest(rows: Sequence[dict[str, Any]], events: Events) -> bool:
+    starts = [(line, payload["turn_id"]) for line, kind, payload in events if kind == "task_started"]
+    if not starts:
+        return False
+    start, turn = starts[-1]
+    ends = [line for line, kind, payload in events if kind in _CODEX_ENDS and line > start and payload["turn_id"] == turn]
+    return bool(ends) and all(_codex_quiet_after_end(row) for row in rows[ends[-1]:])
+
+
+def _strings(values: Any) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(value for value in values if isinstance(value, str)))
+
+
+def codex_thread_facts(path: Path, rows: Sequence[dict[str, Any]]) -> CodexThreadFacts | None:
+    """The facts of the rollout at `path` over its rows in order (`read_complete_lines` from byte 0 on); None while it
+    has no complete line. A first line that is not a `session_meta` with a UUID `id` equal to the file name's, or a
+    `task_started`, `task_complete` or `turn_aborted` with no string `turn_id`, raises NativeStoreError."""
+    if not rows:
+        return None
+    header = _codex_header(path, rows[0])
+    events = _codex_events(list(enumerate(rows, start=1)))
+    if any(kind in ("task_started", *_CODEX_ENDS) and not isinstance(p.get("turn_id"), str) for _, kind, p in events):
+        raise NativeStoreError(f"rollout {path} has a turn event with no string turn_id")
+    users = [line for line, kind, payload in events if _codex_item_type(kind, payload) == "UserMessage"]
+    agents = (p["item"].get("agent_thread_id") for _, kind, p in events if _codex_item_type(kind, p) == "SubAgentActivity")
+    contexts = (row["payload"] for row in rows if row.get("type") == "turn_context" and isinstance(row.get("payload"), dict))
+    models = (context.get("model") for context in contexts)
+    return CodexThreadFacts(
+        header["id"], header.get("session_id"), header.get("cwd"), header.get("timestamp"), header.get("originator"),
+        root=header["id"] == header.get("session_id"),
+        task_ended=bool(users) and any(kind in _CODEX_ENDS and line > users[0] for line, kind, _ in events),
+        at_rest=_codex_at_rest(rows, events),
+        named_threads=_strings(agents),
+        user_messages=len(users),
+        models=_strings(models),
+    )
+
+
+def _codex_utc(stamp: Any) -> float:
+    """A `session_meta.timestamp` as seconds since the epoch; a time with no zone is read as UTC."""
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError) as error:
+        raise NativeStoreError(f"rollout timestamp {stamp!r} is not an ISO time") from error
+    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _codex_recent(path: Path, since: float) -> bool:
+    # ponytail: an mtime screen so the scan parses only files written since about `since`, not the whole store; a
+    # file whose session_meta.timestamp is at or after `since` was last written after it, 1 s covers clock coarseness
+    try:
+        return path.stat().st_mtime >= since - 1
+    except OSError as error:
+        raise NativeStoreError(f"native store {path} is unreadable: {error}") from error
+
+
+def codex_rollouts_created_since(
+    env: Mapping[str, str], cwd: Path, since: float, claimed: Collection[str],
+) -> list[Path]:
+    """The rollouts under `<home>/sessions/` that a TUI client may have started for a launch in `cwd` at wall-clock
+    time `since` (design N5, the check before a headless run): roots with `originator` `codex-tui`, whose `cwd` is
+    `cwd` (real paths compared) and whose `session_meta.timestamp`, read as UTC, is at or after `since`; less those a
+    live process with a controlling terminal holds open, and less those whose id is in `claimed`."""
+    sessions = codex_home(env) / "sessions"
+    from_terminal = {
+        path for terminal, rollouts in _rollouts_held(os.path.realpath(sessions), None).values() if terminal
+        for path in rollouts
+    }
+    directory = os.path.realpath(cwd)
+    found = []
+    for path in sorted(sessions.rglob("rollout-*.jsonl")):
+        facts = codex_thread_facts(path, read_complete_lines(path)[0]) if _codex_recent(path, since) else None
+        if (
+            facts is not None and facts.root and facts.originator == "codex-tui" and facts.id not in claimed
+            and isinstance(facts.cwd, str) and os.path.realpath(facts.cwd) == directory
+            and _codex_utc(facts.timestamp) >= since and Path(os.path.realpath(path)) not in from_terminal
+        ):
+            found.append(path)
+    return found
 
 
 def native_store_adapter(metadata_mode: str | None) -> NativeStoreAdapter | None:
