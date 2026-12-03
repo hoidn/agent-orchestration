@@ -189,9 +189,7 @@ class Trace:
         from .declarations import PromptApplication
         if isinstance(value, Expr):
             self._validate_scope(value._scope, site or value._site)
-            if value._kind == "when":
-                self.validate_value(value._args[0], site=site)
-            elif value._kind in {"match", "parallel_map"}:
+            if value._kind in {"when", "match", "parallel_map"}:
                 self.validate_value(value._args[0], site=site)
             elif value._kind == "loop":
                 self.validate_value(value._args[:2], site=site)
@@ -550,7 +548,6 @@ def _map_item_type(generator, items):
 def parallel_map(items, body, *, max, parallel, workspace, name=None):
     """`list/map-effect` with `:parallel`: `body` traced once with the item bound, `workspace` under the same binder."""
     trace = active_trace()
-    trace.validate_value(items)
     _require_positive_bound("max", max)
     _require_positive_bound("parallel", parallel)
     item_type = _map_item_type(trace.generator, items)
@@ -560,10 +557,9 @@ def parallel_map(items, body, *, max, parallel, workspace, name=None):
             site=author_site())
     binder = trace.reserve("parallel_map", name)
     work = trace.region(body, binder_type=item_type, binder_required=True, binder_prefix="item",
-                        loop_owner=None, loop_state_type=None)
+                        loop_owner=None)
     workspace_trace, directory, _binder = trace.region(
-        workspace, binder_type=item_type, binder_required=True, binder=work[2],
-        loop_owner=None, loop_state_type=None)
+        workspace, binder_type=item_type, binder_required=True, binder=work[2], loop_owner=None)
     if workspace_trace.bindings:
         raise PythonFrontendError("python_parallel_map_workspace_effect",
             "parallel_map workspace must be one pure expression of the item; it bound a step or a value "
