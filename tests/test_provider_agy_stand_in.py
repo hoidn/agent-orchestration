@@ -462,14 +462,23 @@ def test_compacted_rewrites_the_transcript_shorter_then_appends(pane):
 
 
 def test_index_replaced_leaves_the_old_file_idle_and_the_new_one_running(pane):
+    """A coherent replacement: the old file's `-wal` and `-shm` are removed by name with it, so a reader that held a
+    read-only connection to the old file (which keeps that log in place) reads the new file's row once it opens the
+    path again."""
     p = pane("index_replaced")
     cid = p.conversation()
     p.wait(lambda: p.row(cid), "the index row")
     old = p.root / "old-index.db"
     os.link(p.index, old)
     inode = os.stat(old).st_ino
-    p.wait(lambda: os.stat(p.index).st_ino != inode, "the replacement")
-    assert (p.statuses()[-1], p.state(cid), p.row(cid, old)["status"]) == (DONE, (RUNNING_ROW, 1), IDLE_ROW)
+    held = sqlite3.connect(f"file:{p.index}?mode=ro", uri=True, timeout=5)
+    try:
+        held.execute("SELECT count(*) FROM conversation_summaries").fetchall()
+        p.wait(lambda: os.stat(p.index).st_ino != inode, "the replacement")
+        assert (p.statuses()[-1], p.state(cid)) == (DONE, (RUNNING_ROW, 1))
+    finally:
+        held.close()
+    assert p.row(cid, old)["status"] == IDLE_ROW
     p.wait(lambda: p.statuses().count(DONE) == 2, "the turn of its own")
     assert (p.statuses(), p.state(cid), p.labels(cid)[-2:]) == (
         [AUTH, IDLE, WORKING, DONE, WORKING, DONE], (IDLE_ROW, 0), ["SYSTEM_MESSAGE", REPLY])

@@ -2401,18 +2401,12 @@ def test_agy_exit_early_fails_client_exited(kits, agy):
 OWN_TURN = ["SYSTEM_MESSAGE", "PLANNER_RESPONSE"]
 
 
-# Stopped on, for a ruling: the index reader's inode guard opens the new file, but the old file's `-wal` and `-shm`,
-# which the held connection kept in place, are read with it, so the replaced index still reads the old row.
-INDEX_REPLACED = pytest.param("index_replaced", marks=pytest.mark.xfail(
-    strict=True, reason="a replaced index is read with the old file's write-ahead log (reported, not chosen)"))
-
-
-@pytest.mark.parametrize("mode", ["bg_after_end", "reconciled", "timer", "subagent", "early_done", INDEX_REPLACED])
+@pytest.mark.parametrize("mode", ["bg_after_end", "reconciled", "timer", "subagent", "early_done", "index_replaced"])
 def test_agy_end_waits_for_the_turn_the_session_starts_itself(kits, agy, mode):
     """`bg_after_end`, `timer`, `subagent`: the status reads working through the wait. `reconciled`: the row reads
     idle and fully idle through most of it, and the status holds the turn. `early_done`: the status reads done, and
-    the row holds it. `index_replaced`: the old index file reads idle; the new one, read after the inode changed,
-    holds it."""
+    the row holds it. `index_replaced`: the old index file reads idle; the new one, which replaced it coherently (its
+    old `-wal` and `-shm` removed with it) and is read after the inode changed, holds it."""
     kit = _agy_kit(kits, mode)
     code, _stdout, stderr = _run(kit, *RUN, "--chat")
 
@@ -2455,11 +2449,14 @@ REPLY = {"type": "PLANNER_RESPONSE", "status": "DONE"}
 INDEX_AT_REST = ("CASCADE_RUN_STATUS_IDLE", 0)
 
 
+USER_INPUT = {"type": "USER_INPUT", "status": "DONE", "source": "USER_EXPLICIT"}
+
+
 def _agy_reader_at_rest(tmp_path: Path, statuses: list[dict], last: tuple[dict, ...] = (REPLY,),
-                        index: tuple | None = INDEX_AT_REST):
-    """A reader whose claimed conversation's transcript is a user input and the rows `last`, whose index row reads
-    `index` (`status`, `not_fully_idle`; None for no row), with `statuses` as the status filter's lines; read once
-    over a parent holding no lock."""
+                        index: tuple | None = INDEX_AT_REST, first: tuple[dict, ...] = (USER_INPUT,)):
+    """A reader whose claimed conversation's transcript is the rows `first` (a user input) and `last`, whose index row
+    reads `index` (`status`, `not_fully_idle`; None for no row), with `statuses` as the status filter's lines; read
+    once over a parent holding no lock."""
     home = tmp_path / ".gemini" / "antigravity-cli"
     (home / "conversations").mkdir(parents=True)
     _agy_index(home, AGY_SCHEMA)
@@ -2472,8 +2469,7 @@ def _agy_reader_at_rest(tmp_path: Path, statuses: list[dict], last: tuple[dict, 
     connection.close()
     transcript = home / "brain" / conversation / ".system_generated" / "logs" / "transcript.jsonl"
     transcript.parent.mkdir(parents=True)
-    transcript.write_text("".join(json.dumps(row) + "\n" for row in (
-        {"type": "USER_INPUT", "status": "DONE", "source": "USER_EXPLICIT"}, *last)))
+    transcript.write_text("".join(json.dumps(row) + "\n" for row in (*first, *last)))
     reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
                                                tmp_path, 0.0)
     reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
@@ -2510,6 +2506,203 @@ def test_agy_reader_the_status_says_done_when_the_last_state_that_is_not_idle_is
     """Condition 1 of the end rule, over a transcript that ends on a reply and an index row at rest: read through the
     question a client that exited answers (whether its turn had ended)."""
     assert _agy_reader_at_rest(tmp_path, statuses).ended_before_exit() is over
+
+
+@pytest.mark.parametrize("statuses, last", [([{"value": "state=working:app=antigravity"}], (REPLY,)),
+                                            ([DONE_VALUE], ({**REPLY, "tool_calls": [{"name": "run_command"}]},))],
+                         ids=["status_working", "transcript_on_a_tool_call"])
+def test_agy_reader_an_index_replaced_under_a_stale_log_does_not_end_the_turn(tmp_path, statuses, last):
+    """A stated limit of the held connection: an index file replaced while the old file's `-wal` and `-shm` stay
+    under its name (the held connection keeps them) may be read through that stale log, so the reader may see the
+    old row, here idle and fully idle, where the new file reads running. Only what is safe is asserted: the index is
+    a witness, so such a read does not end the turn while the status or the transcript objects."""
+    reader = _agy_reader_at_rest(tmp_path, statuses, last)
+    index = reader.home / "conversation_summaries.db"
+    reader.index = interactive_turns.AgyIndex(reader.home)
+    childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        _agy_set_row(index, reader.session_id, ("CASCADE_RUN_STATUS_RUNNING", 1))
+        reader.read(childless.pid)                  # the held connection opens the old file
+        _agy_set_row(index, reader.session_id, INDEX_AT_REST)       # its frames stay in the old log
+        fresh = index.with_name("conversation_summaries.new")
+        connection = sqlite3.connect(fresh)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute(AGY_SCHEMA)
+        connection.commit()
+        connection.close()
+        _agy_set_row(fresh, reader.session_id, ("CASCADE_RUN_STATUS_RUNNING", 1))
+        os.replace(fresh, index)
+        reader.read(childless.pid)
+
+        assert reader.ended_before_exit() is False
+    finally:
+        childless.kill()
+        childless.wait(timeout=10)
+        reader.index.close()
+
+
+def _agy_set_row(index: Path, conversation: str, row: tuple) -> None:
+    connection = sqlite3.connect(index, timeout=5)
+    try:
+        connection.execute("INSERT INTO conversation_summaries (conversation_id, status, not_fully_idle, "
+                           "workspace_uris) VALUES (?, ?, ?, '[]') ON CONFLICT(conversation_id) DO UPDATE SET "
+                           "status = excluded.status, not_fully_idle = excluded.not_fully_idle", (conversation, *row))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+CHECKPOINT_ROW = {"type": "CHECKPOINT", "status": "DONE", "source": "SYSTEM"}
+
+
+def _agy_read_again(reader, rows: tuple[dict, ...]) -> None:
+    """Rewrite the claimed transcript shorter, as the CLI's compaction does, and read once more."""
+    transcript = reader.home / "brain" / reader.session_id / ".system_generated" / "logs" / "transcript.jsonl"
+    transcript.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    reader.index = interactive_turns.AgyIndex(reader.home)
+    childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        reader.read(childless.pid)
+    finally:
+        childless.kill()
+        childless.wait(timeout=10)
+        reader.index.close()
+
+
+@pytest.mark.parametrize("after, over", [((CHECKPOINT_ROW, REPLY), True),
+                                         ((CHECKPOINT_ROW, {**REPLY, "tool_calls": [{"name": "run_command"}]}), False),
+                                         ((CHECKPOINT_ROW,), False)], ids=["reply", "tool_call", "checkpoint_only"])
+def test_agy_reader_a_transcript_compacted_after_the_input_was_seen_ends_after_its_checkpoint(tmp_path, after, over):
+    reader = _agy_reader_at_rest(tmp_path, [DONE_VALUE], ({**REPLY, "tool_calls": [{"name": "run_command"}]},))
+    _agy_read_again(reader, after)
+
+    assert reader.ended_before_exit() is over
+
+
+def test_agy_reader_a_transcript_compacted_before_the_input_was_seen_ends_nothing(tmp_path):
+    reader = _agy_reader_at_rest(tmp_path, [DONE_VALUE], (CHECKPOINT_ROW, REPLY), first=())
+
+    assert (reader.taken(), reader.ended_before_exit()) == (False, False)
+
+
+# The claim and condition 4 (AG2, AG7), at the reader, with a real pane piped into the status filter and a real
+# `sh` wrapper whose one child holds presence locks, as the pane's wrapper and the CLI do.
+
+LOCK_HOLDER = """import fcntl, os, sys
+fds = [os.open(path, os.O_RDWR | os.O_CREAT, 0o600) for path in sys.argv[2:]]
+for fd in fds:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[1], "w").close()
+sys.stdin.readline()
+for fd in fds:
+    os.close(fd)
+open(sys.argv[1] + ".released", "w").close()
+sys.stdin.readline()
+"""
+
+
+class _Holder:
+    """`sh` (whose pid is the reader's `group`) and its one child, a Python process holding `ids`' presence locks
+    until `release`, then living on with none."""
+
+    def __init__(self, home: Path, root: Path, *ids: str) -> None:
+        (home / "presence").mkdir(parents=True, exist_ok=True)
+        self.ready = root / f"held-{uuid.uuid4().hex}"
+        self.process = subprocess.Popen(
+            ["sh", "-c", '"$@"; true', "sh", sys.executable, "-c", LOCK_HOLDER, str(self.ready),
+             *(str(home / "presence" / f"{held}.lock") for held in ids)], stdin=subprocess.PIPE, text=True)
+        _wait(self.ready.exists, timeout=10)
+
+    @property
+    def group(self) -> int:
+        return self.process.pid
+
+    def release(self) -> None:
+        self.process.stdin.write("\n")
+        self.process.stdin.flush()
+        _wait(Path(f"{self.ready}.released").exists, timeout=10)
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait(timeout=10)
+
+
+@pytest.fixture
+def agy_live(tmp_path):
+    """A reader of a scratch `agy` home told a real pane (running `sleep`, in a private tmux server), and a factory of
+    lock holders; the store's files are the test's to write."""
+    short = Path(tempfile.mkdtemp(prefix="agl-"))
+    socket = short / "s"
+    subprocess.run(["tmux", "-S", str(socket), "-f", "/dev/null", "new-session", "-d", "-s", "t", "sleep", "300"],
+                   check=True, timeout=10)
+    target = subprocess.run(["tmux", "-S", str(socket), "display-message", "-p", "-t", "t", "#{pane_id}"],
+                            capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+    home = tmp_path / ".gemini" / "antigravity-cli"
+    (home / "conversations").mkdir(parents=True)
+    _agy_index(home, AGY_SCHEMA)
+    holders: list[_Holder] = []
+    reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
+                                               tmp_path, 0.0)
+    notes: list[str] = []
+    reader.started(SimpleNamespace(socket_path=socket, target=target), tmp_path, notes.append, notes.append)
+    live = SimpleNamespace(reader=reader, home=home, notes=notes,
+                           hold=lambda *ids: holders.append(_Holder(home, short, *ids)) or holders[-1])
+    yield live
+    for holder in holders:
+        holder.close()
+    if reader.index is not None:
+        reader.index.close()
+    subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, timeout=10)
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def _agy_conversation_at_rest(home: Path, root: Path) -> str:
+    """A new conversation whose transcript ends on a reply and whose index row is at rest, and a done status."""
+    conversation = str(uuid.uuid4())
+    (home / "conversations" / f"{conversation}.db").write_text("{}\n")
+    _agy_set_row(home / "conversation_summaries.db", conversation, INDEX_AT_REST)
+    transcript = home / "brain" / conversation / ".system_generated" / "logs" / "transcript.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("".join(json.dumps(row) + "\n" for row in (USER_INPUT, REPLY)))
+    (root / "interactive-status.jsonl").write_text(json.dumps({"time": 0, **DONE_VALUE}) + "\n")
+    return conversation
+
+
+def test_agy_reader_a_claimed_client_that_no_longer_holds_its_lock_keeps_the_turn_open(agy_live, tmp_path):
+    """Condition 4: the turn is over only while the client's process holds `C`'s lock; with no lock held (a client
+    that decides nothing for the moment) the quiet window does not run."""
+    conversation = _agy_conversation_at_rest(agy_live.home, tmp_path)
+    holder = agy_live.hold(conversation)
+    reader, start = agy_live.reader, 1000.0
+    reader.read(holder.group)
+    reader.read_live(holder.group, start)
+    held = reader.quiet(start + interactive_turns.QUIET_SEC)
+    holder.release()
+    reader.read(holder.group)
+    reader.read_live(holder.group, start + 10)
+
+    assert (reader.session_id, held, reader.quiet(start + 10 + interactive_turns.QUIET_SEC), reader.switched()) == (
+        conversation, True, False, False)
+
+
+def test_agy_reader_two_new_conversations_held_at_the_claim_fail_session_ambiguous(agy_live, tmp_path):
+    first, second = (_agy_conversation_at_rest(agy_live.home, tmp_path) for _ in range(2))
+    holder = agy_live.hold(first, second)
+
+    with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
+        agy_live.reader.read(holder.group)
+    assert (raised.value.code, agy_live.reader.session_id) == ("interactive_session_ambiguous", None)
+
+
+def test_agy_reader_a_conversation_that_existed_before_the_start_is_not_claimed(agy_live, tmp_path):
+    """The listing is taken before the start: a conversation already there is never the call's, whoever holds it."""
+    conversation = _agy_conversation_at_rest(agy_live.home, tmp_path)
+    reader = type(agy_live.reader)(agy_live.reader.env, None, tmp_path, 0.0)       # its listing names it
+    reader.started(agy_live.reader.pane, tmp_path, agy_live.notes.append, agy_live.notes.append)
+    holder = agy_live.hold(conversation)
+    reader.read(holder.group)
+
+    assert (reader.session_id, reader.taken()) == (None, False)
 
 
 def _call(name: str) -> dict:
@@ -2550,10 +2743,7 @@ def test_agy_end_does_not_wait_for_a_daemon(kits, agy):
 
 @pytest.mark.parametrize("mode, last", [("written_done", ["GENERIC", "PLANNER_RESPONSE"]),
                                         ("queued", ["USER_INPUT", "PLANNER_RESPONSE"]),
-                                        pytest.param("compacted", ["CHECKPOINT", "PLANNER_RESPONSE"],
-                                                     marks=pytest.mark.xfail(strict=True, reason=(
-                                                         "a transcript compacted to a CHECKPOINT holds no USER_INPUT, "
-                                                         "so it never ends on a reply (reported, not chosen)"))),
+                                        ("compacted", ["CHECKPOINT", "PLANNER_RESPONSE"]),
                                         ("finish", ["PLANNER_RESPONSE+finish", "GENERIC"])])
 def test_agy_end_after_the_turns_last_step(kits, agy, mode, last):
     """`written_done`: a done value another process writes to the pane during a tool step ends nothing. `queued`:
@@ -2564,7 +2754,7 @@ def test_agy_end_after_the_turns_last_step(kits, agy, mode, last):
 
     assert code == 0, stderr
     assert labels[-2:] == last
-    assert labels.count("USER_INPUT") == (2 if mode == "queued" else 1)
+    assert labels.count("USER_INPUT") == {"queued": 2, "compacted": 0}.get(mode, 1)     # compacted: rewritten away
     _agy_done(kit)
 
 

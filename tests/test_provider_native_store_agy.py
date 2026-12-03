@@ -635,6 +635,41 @@ def test_transcript_finish_not_ending_on_a_reply(rows):
     assert agy_turn_facts(rows).ends_on_reply is False
 
 
+# A transcript the CLI compacted (ruling of 2026-12-02 on `compacted`): no `USER_INPUT` row is left, it begins with
+# a `CHECKPOINT` row, and its last row (or last two) after that checkpoint is a reply that ends the turn.
+
+CHECKPOINT = {"step_index": 0, "type": "CHECKPOINT", "status": "DONE", "source": "SYSTEM"}
+
+
+@pytest.mark.parametrize("rows", [[CHECKPOINT, REPLY], [CHECKPOINT, CALLING, _tool(), REPLY],
+                                  [CHECKPOINT, FINISH, _result()]], ids=["reply", "tools_then_reply", "finish"])
+def test_transcript_compacted_to_a_checkpoint_then_a_reply_ends_after_the_checkpoint(rows):
+    assert (agy_turn_facts(rows).ends_after_checkpoint, agy_turn_facts(rows).ends_on_reply) == (True, False)
+
+
+COMPACTED_NOT_ENDING = {
+    "checkpoint then a tool row": [CHECKPOINT, CALLING, _tool()],
+    "checkpoint then a running reply": [CHECKPOINT, {**REPLY, "status": "RUNNING"}],
+    "checkpoint then a reply calling a tool": [CHECKPOINT, CALLING],
+    "checkpoint then nothing": [CHECKPOINT],
+    "a reply then a checkpoint": [REPLY, CHECKPOINT, REPLY],
+    "nothing": [],
+}
+
+
+@pytest.mark.parametrize("rows", COMPACTED_NOT_ENDING.values(), ids=COMPACTED_NOT_ENDING.keys())
+def test_transcript_compacted_not_ending_after_the_checkpoint(rows):
+    assert agy_turn_facts(rows).ends_after_checkpoint is False
+
+
+@pytest.mark.parametrize("rows, ends", [([USER, REPLY, CHECKPOINT, REPLY], True), ([USER, REPLY, CHECKPOINT], False),
+                                        ([CHECKPOINT, USER, REPLY], True), ([CHECKPOINT, USER, CALLING], False)],
+                         ids=["checkpoint_later_then_reply", "checkpoint_last", "checkpoint_first_then_input",
+                              "checkpoint_first_then_input_then_a_call"])
+def test_transcript_with_a_user_input_uses_the_ordinary_rule_and_not_the_checkpoint_one(rows, ends):
+    assert (agy_turn_facts(rows).ends_on_reply, agy_turn_facts(rows).ends_after_checkpoint) == (ends, False)
+
+
 def test_transcript_holding_a_user_input_is_taken():
     assert agy_turn_facts([USER]).taken is True
 

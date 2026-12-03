@@ -254,10 +254,10 @@ class Tui:
     ends on a call of the ask tool, the status blocked with `kind=question`); `finish` (the turn ends on a reply whose
     only call is `finish` and that call's `DONE` result row); `no_row` (the index table and no row); `queued` (a line
     queued during the first turn, as if typed; done for 1 s before its turn); `index_replaced` (after the reply, done,
-    and the index replaced by a new file whose row reads running, the old file's staying idle; 5 s later a turn of
-    its own); `compacted` (mid-turn `transcript.jsonl` is replaced by a shorter one, a `CHECKPOINT` row, then
-    appended to); `exit_early` (exits 3 after storing the input); `ignore_hup` (ignores SIGHUP and the loss of its
-    terminal).
+    and the index replaced coherently, its old log checkpointed and its `-wal` and `-shm` removed first, by a new
+    file whose row reads running, the old file's staying idle; 5 s later a turn of its own); `compacted` (mid-turn
+    `transcript.jsonl` is replaced by a shorter one, a `CHECKPOINT` row, then appended to); `exit_early` (exits 3
+    after storing the input); `ignore_hup` (ignores SIGHUP and the loss of its terminal).
     """
 
     def __init__(self):
@@ -618,11 +618,20 @@ def queued(tui):
 
 
 def index_replaced(tui):
-    """After the reply: done, and the index replaced by a new file whose row reads running."""
+    """After the reply: done, and the index replaced by a new file whose row reads running. The replacement is coherent:
+    the old file's log is checkpointed into it, and its `-wal` and `-shm` are removed by name before the new database
+    is written."""
     tui.answer()
     tui.busy = False
     tui.index(IDLE_ROW, 0)
     tui.emit(DONE)
+    connection = sqlite3.connect(tui.index_path, timeout=5)
+    try:
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    finally:
+        connection.close()
+    for suffix in ("-wal", "-shm"):
+        Path(f"{tui.index_path}{suffix}").unlink(missing_ok=True)
     fresh = tui.index_path.with_name("conversation_summaries.new")
     tui.index(RUNNING_ROW, 1, path=fresh)
     os.replace(fresh, tui.index_path)

@@ -852,9 +852,14 @@ class _AgyReader:
     def _objections(self) -> tuple[str, ...]:
         """The conditions of the end rule that do not hold now, by name."""
         return tuple(name for name, holds in (
-            ("status", self.piped and self._done()), ("transcript", self.turn.ends_on_reply),
+            ("status", self.piped and self._done()), ("transcript", self._transcript_ends()),
             ("index", self.row.idle and self.row.fully_idle),
             ("lock", self.session_id in self.held and not self.left)) if not holds)
+
+    def _transcript_ends(self) -> bool:
+        """Condition 2: the transcript ends on a reply, or, compacted after the task's input was seen, it ends so
+        after its first `CHECKPOINT` row."""
+        return self.turn.ends_on_reply or (self.inputs_seen and self.turn.ends_after_checkpoint)
 
     def _stalled(self, now: float, objections: tuple[str, ...]) -> list[tuple[str, str]]:
         """The notices of a stalled rule due now (AG3), each with its sentence."""

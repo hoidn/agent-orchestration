@@ -1844,7 +1844,9 @@ its input closed).
     key typed at the prompt gives, leaves it so; `working`, `blocked` of any kind, a state on no list, a value
     without a `state`, no status yet and a pane no longer piped, `#{pane_pipe}` 0, keep the turn open); the
     transcript's last row is a `PLANNER_RESPONSE` with status `DONE` and no tool call after a `USER_INPUT` row, or
-    its last two rows are a reply whose only call is `finish` and that call's `DONE` result row; the index row reads
+    its last two rows are a reply whose only call is `finish` and that call's `DONE` result row, or (a transcript
+    the CLI compacted after the runtime read the task's input) it holds no `USER_INPUT` row, begins with a
+    `CHECKPOINT` row and ends so after it; the index row reads
     `CASCADE_RUN_STATUS_IDLE` with `not_fully_idle` 0 (a missing row, a NULL and a failed read keep it open); and
     the client's process holds `C`'s lock and no other conversation's. So the call waits for a background command,
     a subagent and a timer the agent set, for which the status reads working, and not for a daemon, for which it
@@ -1856,8 +1858,11 @@ its input closed).
     and for `question` says where to answer), `interactive_status_unknown` (a state on no list has stood 30 seconds;
     the line names it), `interactive_status_held` (done has stood 30 seconds while the transcript or the index
     objects; the line names which).
-  - *agy: a stated limit.* Any process of the owner's account can write a status sequence to the pane's terminal,
-    and a written done is read as the CLI's; the witnesses must still agree.
+  - *agy: stated limits.* Any process of the owner's account can write a status sequence to the pane's terminal,
+    and a written done is read as the CLI's; the witnesses must still agree. An index file replaced while the old
+    file's `-wal` and `-shm` stay under its name (the held connection keeps them) may be read through that stale log,
+    so the index may not object when it should; it is a witness only, and the status and the transcript still
+    decide. A replacement that removes the old log with the file is read correctly.
   - *agy: the check before a headless run.* Once a client that took nothing has ended, a conversation new since
     the listing whose index row names the launch directory (real paths compared, the URI decoded) and whose
     transcript holds a `USER_INPUT` row fails the attempt `interactive_client_exited`, so nothing runs twice.

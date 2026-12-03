@@ -335,12 +335,15 @@ class AgyTurnFacts:
     the last row is a `PLANNER_RESPONSE` with status `DONE` and no tool call, or the last two are such a reply whose
     only tool call is named `finish` and that call's `MODEL` `GENERIC` result row with status `DONE`; `typed`, the `USER_INPUT` rows
     after the first whose `source` is `USER_EXPLICIT`; `models`, the `model` of the `PLANNER_RESPONSE` rows in order of
-    first use."""
+    first use; `ends_after_checkpoint`, a transcript the CLI compacted: no `USER_INPUT` row, a first row `CHECKPOINT`,
+    and after it a last row (or last two) that would end a turn as in `ends_on_reply` (whether the task's input was
+    seen before the rewrite is the reader's to know)."""
 
     taken: bool
     ends_on_reply: bool
     typed: int
     models: tuple[str, ...]
+    ends_after_checkpoint: bool = False
 
 
 def _done_reply(row: dict[str, Any]) -> bool:
@@ -360,10 +363,17 @@ def _finish_ended(call: dict[str, Any], result: dict[str, Any]) -> bool:
 def _ends_on_reply(rows: Sequence[dict[str, Any]], inputs: list[dict[str, Any]]) -> bool:
     """A last `DONE` reply with no tool call, or a `finish` call and its `DONE` result as the last two rows; either
     after a `USER_INPUT` row (the last two rows are never one, by their types)."""
-    if not inputs:
-        return False
+    return bool(inputs) and _ending(rows)
+
+
+def _ending(rows: Sequence[dict[str, Any]]) -> bool:
     last = rows[-1]
     return (_done_reply(last) and not last.get("tool_calls")) or (len(rows) >= 2 and _finish_ended(rows[-2], last))
+
+
+def _ends_after_checkpoint(rows: Sequence[dict[str, Any]], inputs: list[dict[str, Any]]) -> bool:
+    """No `USER_INPUT` row, a first row `CHECKPOINT`, and an ending (`_ending`) among the rows after it."""
+    return not inputs and len(rows) >= 2 and rows[0].get("type") == "CHECKPOINT" and _ending(rows[1:])
 
 
 def agy_turn_facts(rows: Sequence[dict[str, Any]]) -> AgyTurnFacts:
@@ -375,6 +385,7 @@ def agy_turn_facts(rows: Sequence[dict[str, Any]]) -> AgyTurnFacts:
         ends_on_reply=_ends_on_reply(rows, inputs),
         typed=sum(row.get("source") == "USER_EXPLICIT" for row in inputs[1:]),
         models=tuple(dict.fromkeys(model for model in replies if isinstance(model, str))),
+        ends_after_checkpoint=_ends_after_checkpoint(rows, inputs),
     )
 
 
