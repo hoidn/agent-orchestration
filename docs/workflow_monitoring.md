@@ -234,10 +234,10 @@ orchestrator run review.orc --chat --input task="Find dead code in src/."
 Bind `codex_unrestricted_workspace` or `agy` (with a model that CLI serves)
 for the other two CLIs; the source does not change. As the call starts, the
 console prints one line for it, with the command that attaches to type (inside
-a parallel map the line starts with the item's label):
+a parallel map the line starts with the item's label, such as `r[0] | `):
 
 ```text
-r[0] | two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-peer-<token>/tmux.sock attach -t orc-peer-<token>:provider-interactive
+two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-peer-<token>/tmux.sock attach -t orc-peer-<token>:provider-interactive
 ```
 
 Paste that command into a second terminal to type into the agent's own
