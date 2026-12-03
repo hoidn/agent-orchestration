@@ -279,7 +279,7 @@ Current work follows the
 statuses follow the
 [capability status matrix](docs/capability_status_matrix.md).
 
-- **Interactive calls in more agent CLIs** (built for Claude Code; Codex and
+- **Interactive calls in more agent CLIs** (built for Claude Code and Codex;
   `agy` designed, in progress). Under `run --chat`, a two-turn call runs its
   task turn in the agent's own terminal UI, where a person can attach and
   type, and its typed result is still collected and validated in a second,

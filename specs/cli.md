@@ -523,10 +523,13 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
   every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
   launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
-  (bound to `claude_unrestricted_workspace`, the task turn runs in Claude's own terminal in a private tmux server,
+  (bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace` or
+  `codex_gpt55_unrestricted_workspace`, the task turn runs in its CLI's own terminal in a private tmux server,
   which the line's command attaches to; [providers](providers.md#interactive-task-turns-run---chat)), else
-  `open input` (the template opens its input) or `headless`, each with the reason the call is not interactive; a
-  call that started interactive and whose client did not take the task prints a second line for its fallback.
+  `open input` (the template opens its input) or `headless` (Codex's task launch, whose input is closed), each with
+  the reason the call is not interactive, among them `interactive_task_one_word` for a task of one word on any of
+  those templates; a call that started interactive and whose client did not take the task prints a second line for
+  its fallback.
   Without `--chat` no such line is printed. `--no-chat` launches every call with its input closed and never
   interactive; an experiment launcher passes it so that its command lines launch what was calibrated. The choice
   belongs to the invocation: it is not stored, changes no digest and no committed value, and a run started under
@@ -840,8 +843,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the input of the calls still to run) and
   `input_closed` (its `messages/closed` exists; a two-turn call's from its
   contract launch on). Before those, a live row whose attempt has an
-  `interactive.json` and no `messages/` has `interactive` (its task turn runs
-  in its CLI's terminal; `orchestrator message` refuses it `no_open_input`),
+  `interactive.json`, no `messages/` and no `interactive-turn.json` whose
+  `ended` reads `not_taken` has `interactive` (its task turn runs in its CLI's
+  terminal; `orchestrator message` refuses it `no_open_input`; a call whose
+  client did not take the task is judged as its template's call instead: a
+  Codex one, whose fallback opens no input, has `no_open_input`),
   and its state line carries `data-state`: `running`, `held` (the last hold
   notice the runtime wrote in its `activity.txt` starts a hold) or `ended`
   (its `interactive-turn.json` exists), read from those files. A workflow template registered under a built-in's
@@ -861,7 +867,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   this user's private directory with the recorded device and inode; for a live
   `interactive` row whose state is not `ended`, the same read-only line, then
   the line without `-r` that attaches to type, both built the same way from its
-  `interactive.json`; for an ended plain
+  `interactive.json`; once the call has ended, an interactive row gets the
+  continue command below, with the id its contract launch printed (for Codex
+  the claimed session's, `codex fork <id>`); for an ended plain
   provider call on a Claude, Codex or `agy` template,
   `cd <launch directory> && claude --resume <id> --fork-session`,
   `codex fork <id>` or `agy --conversation <id>` (with a note that `agy`

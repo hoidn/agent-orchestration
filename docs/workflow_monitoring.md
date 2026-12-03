@@ -190,10 +190,11 @@ implemented). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
 ## Type Into A Live Call
 
 In a run started with `run --chat` (or continued with `resume --chat`), the flag
-given explicitly, a
-`:delivery :two-turn` call bound to `claude_unrestricted_workspace` runs its
-task in Claude Code's own terminal, in a tmux server of its own. As it starts,
-the console prints one line for it, with the command that attaches to type:
+given explicitly, a `:delivery :two-turn` call bound to
+`claude_unrestricted_workspace`, `codex_unrestricted_workspace` or
+`codex_gpt55_unrestricted_workspace` runs its task in its CLI's own terminal
+(Claude Code's or Codex's), in a tmux server of its own. As it starts, the
+console prints one line for it, with the command that attaches to type:
 
 ```text
 r[0] | two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-peer-<token>/tmux.sock attach -t orc-peer-<token>:provider-interactive
@@ -202,11 +203,11 @@ r[0] | two-turn task turn: interactive [interactive] attach: tmux -S /tmp/orc-pe
 Every other two-turn call prints the same kind of line with `open input` or
 `headless` and a reason code (`interactive_capped_run` under
 `--max-cost-usd`, `interactive_tmux_unavailable` without `tmux` on `PATH`,
-`interactive_task_too_long`, ...). Only `claude_unrestricted_workspace`
-has a terminal: a two-turn `agy` call keeps its open input, so message it
-with `orchestrator message` ([above](#watch-a-running-run)), and a Codex
-call runs headless (its client is designed, not built). Plain calls, agent
-turns and phased calls never get one. The Chat tab and
+`interactive_task_too_long`, `interactive_task_one_word` for a task of a
+single word, ...). Only those three templates have a terminal: a two-turn
+`agy` call keeps its open input, so message it with `orchestrator message`
+([above](#watch-a-running-run)), and other Codex templates run headless.
+Plain calls, agent turns and phased calls never get one. The Chat tab and
 `report`'s `## In Flight` show the commands too, the read-only one first:
 
 - **Watch** with `tmux -S <socket> attach -r -t <session>:provider-interactive`.
@@ -227,7 +228,7 @@ turns and phased calls never get one. The Chat tab and
   browser tab, at once and with no question, to type into: it is the type
   command, run for you. While that tab is open the call waits, even after
   the agent has stopped. Leave by closing the tab, or with Ctrl-b d; ending
-  the dashboard leaves it too. Quitting Claude there fails the call, as it
+  the dashboard leaves it too. Quitting the CLI there fails the call, as it
   does in your own terminal. Once the turn has ended the same link is
   refused (`no_terminal`), and once the call has ended it opens its continued
   conversation, as for any ended call.
@@ -235,10 +236,11 @@ turns and phased calls never get one. The Chat tab and
 What typing does to the result: the call still commits only the typed result
 the contract asks for, validated as always, so a steered result commits like
 any other. Text left in the input box when the terminal closes is lost, and
-nobody can type into the contract turn. Quitting Claude (`/exit`, Ctrl-C
+nobody can type into the contract turn. Quitting the CLI (`/exit`, Ctrl-C
 twice) before the turn has ended fails the attempt
-(`interactive_client_exited`); `/clear` or `/resume` moves it to another
-session and fails it once you detach (`interactive_session_switched`). The
+(`interactive_client_exited`); `/clear` or `/resume` in Claude, or `/new`
+followed by a line, a resumed or a forked session in Codex, moves it to
+another session and fails it once you detach (`interactive_session_switched`). The
 runtime itself never types into the terminal: your own settings decide what
 keys do there. In the first live check, the owner's vi-mode keys took a typed
 line as editor commands, so nothing was submitted; a runtime typing the
@@ -246,18 +248,21 @@ contract would meet the same.
 
 Before you rely on it:
 
-- Any of your Claude Code sessions on this machine can send this agent a
-  message, as it can any Claude session of yours, and the agent runs with
+- Any of your Claude Code sessions on this machine can send a Claude call's
+  agent a message, as it can any Claude session of yours, and the agent runs with
   permission checks bypassed: such a message can make it do anything a line
   typed here can. `interactive-turn.json` counts those that reached the task
   turn (`peer`).
 
 - A call started in a git repository Claude has never opened shows its
-  folder-trust question first. Unless someone attaches and answers it within
-  60 seconds, the call falls back to its headless task launch, and the console
-  prints a second line, `open input [interactive_task_not_taken]`. A new
-  directory outside git, or a new subdirectory of a trusted repository, shows
-  none.
+  folder-trust question first, and Codex may show a trust or sign-in screen.
+  Unless someone attaches and answers it within 60 seconds, the call falls
+  back to its task launch, and the console prints a second line,
+  `open input [interactive_task_not_taken]` (Claude) or
+  `headless [interactive_task_not_taken]` (Codex). Being attached does not
+  extend the 60 seconds: the call waits for you only once the task has been
+  taken. A new directory outside git, or a new subdirectory of a trusted
+  repository, shows none.
 - The attempt's usage is incomplete (the terminal turn has no stream):
   `report` prints its tokens with `≥` and its cost as unknown, and the run can
   no longer be resumed with `--max-cost-usd`.
@@ -265,9 +270,31 @@ Before you rely on it:
   run they keep running, and `resume` refuses with the command that attaches
   and `tmux -S <socket> kill-server`; run that, then `resume`.
 - Afterwards the attempt keeps `session.jsonl`, a copy of the conversation
-  (unmasked provider output), and `interactive-turn.json`, which says how the
-  turn ended and how many lines were typed; `report` prints
+  (unmasked provider output; for Codex the main thread's rollout, without its
+  sub-agents'), and `interactive-turn.json`, which says how the turn ended and
+  how many lines were typed; `report` prints
   `typed in the terminal: N (attempt K)` when N is above 0.
+
+What differs in a Codex call:
+
+- The call waits for sub-agents the agent started and for the turns a goal
+  starts, but it neither waits for nor ends a shell command the agent left
+  running in the background: Codex runs the agent's commands outside its
+  terminal's session. In the live check such a command was never seen running
+  after the tool call that started it, and the file it was to write never
+  appeared, so it appears to end with its tool call (seen once; inferred).
+  Do not rely on a background command outliving its tool call: a task that
+  needs the command's result should tell the agent to wait for it.
+- The Chat tab's continue command of the ended call is `codex fork <id>` in
+  the launch directory. A Codex call whose client did not take the task shows
+  its template's reason (`no_open_input`), not `interactive`.
+- No other session messages the agent through a registry, so the record's
+  `peer` is 0; a process of yours that knows the session's id can still queue
+  a message for it with `codex queue`.
+- What only stand-in tests cover so far: a line typed during or after a turn
+  while you hold the call, the record's typed count, a command left running
+  while you hold the call, and sub-agents
+  ([capability matrix](capability_status_matrix.md)).
 
 ## Monitoring And Recovery Tools
 
