@@ -449,7 +449,8 @@ def test_codex_created_since_finds_a_candidate_with_a_line_that_is_not_json_afte
     assert codex_rollouts_created_since({"CODEX_HOME": str(home)}, ws, since, set()) == [found]
 
 
-BAD_HEADERS = {"not_json": "{not json\n", "not_a_session_meta": json.dumps({"type": "turn_context", "payload": {}}) + "\n",
+BAD_HEADERS = {"not_json": "{not json\n",
+               "not_a_session_meta": json.dumps({"type": "turn_context", "payload": {}}) + "\n",
                "id_not_the_file_name": json.dumps(_meta(CHILD)) + "\n"}
 
 
