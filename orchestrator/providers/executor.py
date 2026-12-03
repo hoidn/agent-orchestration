@@ -1246,14 +1246,16 @@ class ProviderExecutor:
         timeout_sec: Optional[int] = None,
         provider_call_policy: Optional[Mapping[str, object]] = None,
         session_id: Optional[str] = None,
+        task_turn: bool = False,
     ) -> Tuple[
         Optional[InteractiveMemberInvocation],
         Optional[Dict[str, Any]],
     ]:
         """Resolve one interactive provider invocation: the declared queued-interactive capability (phased
-        delivery), or with `session_id` the built-in's interactive launch row pinned to that session, with no turn
-        queue (an interactive task turn, design provider_interactive_calls N3). Either way the client's environment
-        drops the template's `env_unset` and the names a surrounding Claude Code session sets (N11)."""
+        delivery), or with `task_turn` the built-in's interactive launch row, with no turn queue (an interactive
+        task turn, design provider_interactive_calls N3). `session_id` fills only a row that has `${SESSION_ID}`,
+        and such a row without one is a `validation_error`. Either way the client's environment drops the
+        template's `env_unset` and the names a surrounding Claude Code session sets (N11)."""
 
         provider = self.registry.get(provider_name)
         if provider is None:
@@ -1262,7 +1264,7 @@ class ProviderExecutor:
                 "message": f"Provider '{provider_name}' not found",
                 "context": {"provider": provider_name},
             }
-        command_template, support, command_error = self._interactive_command(provider, provider_name, session_id)
+        command_template, support, command_error = self._interactive_command(provider, provider_name, task_turn)
         if command_error is not None:
             return None, command_error
 
@@ -1436,11 +1438,11 @@ class ProviderExecutor:
         self,
         provider: ProviderTemplate,
         provider_name: str,
-        session_id: Optional[str],
+        task_turn: bool,
     ) -> Tuple[Optional[List[str]], Optional[InteractiveSessionSupport], Optional[Dict[str, Any]]]:
-        """(command template, turn queue, error): with `session_id` the built-in's interactive launch row and no
+        """(command template, turn queue, error): with `task_turn` the built-in's interactive launch row and no
         turn queue; otherwise the declared queued-interactive capability."""
-        if session_id is not None:
+        if task_turn:
             row = self.registry.interactive_call(provider_name)
             if row is None:
                 return None, None, {

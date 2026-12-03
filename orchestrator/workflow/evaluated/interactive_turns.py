@@ -356,7 +356,7 @@ def _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root
         member_id="task", attempt_scope_key=identity, attempt_ordinal=0, cwd=cwd, env=dict(env), secrets=None,
         timeout_sec=resolved.policy.get("timeout_sec"),
         provider_call_policy={key: resolved.policy[key] for key in ("model", "effort") if key in resolved.policy},
-        session_id=session_id)
+        session_id=session_id, task_turn=True)
     if error is not None or invocation is None:
         raise InteractiveTurnError("provider_preparation_failed", str(error or "interactive invocation missing"))
     child = {name: value for name, value in invocation.env.items() if name != "ORCHESTRATOR_WORKSPACE_ROOT"}
