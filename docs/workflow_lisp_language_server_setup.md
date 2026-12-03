@@ -412,7 +412,7 @@ characters is itself cut there and ends in `…`.
 | a provider extern (`providers.claude`) or prompt extern | its type and what the extern file binds it to |
 | the step name of `(command-result dev-check …)`, or the name after its `:adapter` | `**command** dev-check` and what the command manifest binds it to (`stable_command: python dev_check.py`) |
 | the module path in `(import M …)`, the name in its own `defmodule` | `module M` and its file |
-| a macro call's head, the name in its own `defmacro`, an `:only` or `export` macro: a macro of the file, an imported one or a standard-library macro (`with-phase`) | `**macro** shout · file:line` and the `defmacro` header up to its template, `(defmacro shout (text)` |
+| a macro call's head, the name in its own `defmacro`, an `:only` or `export` macro: a macro of the file, an imported one or a standard-library macro (`with-phase`) | `**macro** shout · file:line` and the `defmacro` form as written, under the block limits above: `(defmacro shout (text) (string/concat text "!"))`, so a short macro shows what it expands to. Nothing about the call itself (the compiler keeps no type for a macro call), and no comment written above the `defmacro` |
 | the same places for a library form called as a macro (`review-revise-loop`, `sp.review-revise-loop`) | the form registry's text, as at a built-in form's head |
 
 The text of built-in forms and types is kept in the form registry
