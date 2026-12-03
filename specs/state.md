@@ -553,7 +553,8 @@ take the task and its task launch then opened its input) and has three files of 
 name, the tmux reservation, as `phased-attempt.json` holds one, and the pinned session id); for `agy`,
 `interactive-status.jsonl` (mode `0600`, appended by the status filter while the client lives: one line
 `{"time", "value"}`, or `{"time", "too_long": true}`, for each status the CLI wrote to its terminal, and nothing
-else of the pane's output); and, once the client
+else of the pane's output; the pipe is attached after the client has started, so the first status, the start's
+`blocked` for a sign-in, can be missing); and, once the client
 has ended, however its turn ended (a start cut short by a run's signal included, once the client may have taken
 the task; before that nothing ran, and neither file is written), `session.jsonl` (mode `0600`,
 created exclusively: a byte copy of the session's store file as it stood at hang-up, Claude's transcript,

@@ -330,17 +330,47 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
     template's `env_unset` names and without the exact names a surrounding Claude Code session sets
     (`SESSION_UNSET` but the locator); tmux adds `TMUX`, `TMUX_PANE` and `TERM`. No server outlives its attempt,
     except after a SIGKILL of the run, when `resume` and `invalidate` refuse until it is stopped.
-  - The task (`T1`) is an argument of the client, Claude's and Codex's alike, so it is in the process list,
-    readable by every account on the machine whose `/proc` is not hidden. Their headless task launches send it on
-    standard input instead.
-  - `session.jsonl` is a copy of the session's transcript (Claude) or of the claimed rollout (Codex), unmasked
-    provider content (tool arguments and results included), mode `0600`, labelled so where the dashboard links it.
+  - The task (`T1`) is an argument of the client, Claude's, Codex's and `agy`'s alike, so it is in the process list,
+    readable by every account on the machine whose `/proc` is not hidden. Claude's and Codex's headless task
+    launches send it on standard input instead, and so does `agy`'s open-input task launch; `agy`'s other headless
+    launches carry their prompt as an argument too.
+  - `session.jsonl` is a copy of the session's transcript (Claude), of the claimed rollout (Codex) or of the claimed
+    conversation's transcript (`agy`), unmasked provider content (tool arguments and results included), mode `0600`,
+    labelled so where the dashboard links it.
   - For a Codex call the runtime reads `/proc/<pid>/fd` and `/proc/<pid>/stat` of the processes of the client's
     session, to find the rollout they hold, and, once a client that took nothing has ended, of every process it
     can read, to leave out rollouts a process with a controlling terminal holds; it reads which files are open,
     never their contents, and skips a process it cannot read. Codex runs the agent's shell commands in sessions of
     their own, outside the client's: the hang-up and the run's signals do not reach a command left running, as for
     a headless Codex call.
+  - For an `agy` call the runtime reads, in the CLI's home under the client's `HOME`
+    (`.gemini/antigravity-cli`): the names in `conversations/`; the conversation index
+    (`conversation_summaries.db`) over read-only SQLite connections (`mode=ro`, one statement at a time, no
+    transaction left open), one for its columns before the start and one held from the claim to the client's end,
+    which leave the index's `-wal` and `-shm` files beside it until the CLI next closes the index; the claimed
+    conversation's transcripts, and in the check before a headless run those of conversations new since the start.
+    It never opens a conversation's own database, and it writes nothing there: not `settings.json`, no hook file,
+    no row. To claim the conversation it reads `/proc/<pid>/stat` of every process it can read, to find the pane
+    wrapper's one child, and that child's `/proc/<pid>/fd`, to see which `presence/*.lock` files it holds open; it
+    reads which files are open, never their contents. It runs `agy --version` before the start.
+  - The `agy` pane's output is piped (`tmux pipe-pane -O`) into the runtime's own filter, which keeps only the
+    values of the CLI's OSC 7501 status sequences and appends them to `interactive-status.jsonl` in the attempt
+    directory; nothing else of the screen is stored. Until a conversation is claimed, each poll reads the pane's
+    screen (`capture-pane`) for the trust dialog's sentence only. The runtime never answers that dialog and passes
+    no trust: an untrusted directory's call runs its task launch instead, and trusting a directory is the owner's
+    act in `agy` itself. Trust lets the CLI load the directory's own hooks and agents (`.agents/`).
+  - Stated limit: the status is written to the pane's terminal, which any process of the owner's account can write
+    to, the agent's own commands included. A done written so is read as the CLI's and ends the turn early once the
+    transcript and the index also agree; the TUI removed such a sequence from a tool's output before it reached the
+    pane in the live check. The status file lies in the attempt directory, which the agent can write; that gives it
+    nothing writing the sequence does not.
+  - `agy` runs the agent's background commands and daemons as the CLI's own children in sessions of their own,
+    outside the client's process group, with the attempt's result locator in their environment; the hang-up and
+    the run's signals do not signal them. In the live check a daemon was gone half a second after the hang-up. One
+    that lives on after a SIGKILL of the run makes `resume` and `invalidate` refuse, as the client does; one that
+    lives on after an attempt that failed (a timeout) does not, since the refusal covers a pending attempt only.
+  - Each interactive `agy` attempt leaves its conversation in the owner's store, as a headless call does; after a
+    SIGKILL of the run no record names it (`agy conversations list` shows it).
   - Another process of the owner that knows a Codex session's id can queue a message for it (`codex queue`), which
     the agent, running with permission checks bypassed, may act on. No registry announces the session, and how
     such a message appears in the rollout is not established.
