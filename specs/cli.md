@@ -523,13 +523,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   same on `run`, `py run`, `resume` and the REPL's `:run`: with neither flag, the calls above open their input and
   every call runs headless; `--chat` given explicitly also lets a `:delivery :two-turn` call choose among three
   launch kinds for its task turn, and print one console line saying which, with a reason code: `interactive`
-  (bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace` or
-  `codex_gpt55_unrestricted_workspace`, the task turn runs in its CLI's own terminal in a private tmux server,
-  which the line's command attaches to; [providers](providers.md#interactive-task-turns-run---chat)), else
-  `open input` (the template opens its input) or `headless` (Codex's task launch, whose input is closed), each with
-  the reason the call is not interactive, among them `interactive_task_one_word` for a task of one word on any of
-  those templates; a call that started interactive and whose client did not take the task prints a second line for
-  its fallback.
+  (bound to `claude_unrestricted_workspace`, `codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace`
+  or the built-in `agy`, the task turn runs in its CLI's own terminal in a private tmux server, which the line's
+  command attaches to; [providers](providers.md#interactive-task-turns-run---chat)), else `open input` (the
+  template opens its input) or `headless` (Codex's task launch, and an `agy` fork's, whose input is closed), each
+  with the reason the call is not interactive, among them `interactive_task_one_word` for a task of one word on any
+  of those templates, and for `agy` `interactive_no_timeout` (no `:timeout-sec`), `interactive_store_unsupported`
+  (its conversation index lacks a column the turn reads) and `interactive_fork_session` (a `:fork-session` call); a
+  call that started interactive and whose client did not take the task (for `agy`, among others, a directory it
+  does not trust, whose dialog is refused at once) prints a second line for its fallback. An interactive `agy` turn
+  that stalls writes a `[interactive_status_<cause>]` line to the console and to `activity.txt`, once each.
   Without `--chat` no such line is printed. `--no-chat` launches every call with its input closed and never
   interactive; an experiment launcher passes it so that its command lines launch what was calibrated. The choice
   belongs to the invocation: it is not stored, changes no digest and no committed value, and a run started under

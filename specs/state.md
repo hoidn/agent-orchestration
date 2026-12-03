@@ -550,24 +550,34 @@ the old attempt's messages, and `invalidate` runs the step again without them. A
 take the task and its task launch then opened its input) and has three files of its own:
 `interactive.json` (`{"schema_version": "interactive_task_turn.v1", "cli", "reservation"}`, with
 `"session_id"` only for a row that pins one, Claude's; created exclusively before the client starts: the CLI's
-name, the tmux reservation, as `phased-attempt.json` holds one, and the pinned session id); and, once the client
+name, the tmux reservation, as `phased-attempt.json` holds one, and the pinned session id); for `agy`,
+`interactive-status.jsonl` (mode `0600`, appended by the status filter while the client lives: one line
+`{"time", "value"}`, or `{"time", "too_long": true}`, for each status the CLI wrote to its terminal, and nothing
+else of the pane's output); and, once the client
 has ended, however its turn ended (a start cut short by a run's signal included, once the client may have taken
 the task; before that nothing ran, and neither file is written), `session.jsonl` (mode `0600`,
-created exclusively: a byte copy of the session's store file as it stood at hang-up, Claude's transcript or
-the Codex rollout the runtime claimed, without the rollouts of its sub-agent threads; unmasked provider
+created exclusively: a byte copy of the session's store file as it stood at hang-up, Claude's transcript,
+the Codex rollout the runtime claimed, without the rollouts of its sub-agent threads, or the claimed `agy`
+conversation's `transcript_full.jsonl` (else `transcript.jsonl`; never its database); unmasked provider
 content, labelled so where it is linked) and `interactive-turn.json`
 (`{"schema_version": "interactive_turn.v1", "session_id", "ended", "typed", "peer", "models", "registry"}`:
 how the turn ended: `idle` (the end rule held), `not_taken` (the client did not take the task within the start
 grace, or exited before taking it), `client_exited`, `timeout`, `signal` (a run's signal, in the main thread or as a
-map item's latched cancellation), `session_switched`, `interactive_store_unreadable` (the failure's own code) or
+map item's latched cancellation), `session_switched`, `interactive_store_unreadable` or
+`interactive_session_ambiguous` (`agy`) (the failure's own code) or
 `error` (any other exception while the turn ran); the session's id (Claude's pinned one; for Codex the claimed
-rollout's, and `null` when nothing was claimed, as after `not_taken`, which leaves no `session.jsonl`); the
+rollout's, for `agy` the claimed conversation's, and `null` when nothing was claimed, as after `not_taken`, which leaves no `session.jsonl`); the
 lines a person submitted after the task (Codex: the claimed rollout's `UserMessage` items after the first) and
 the messages from other Claude sessions (always 0 for Codex); the models the assistant rows (Claude) or the
 `turn_context` lines (Codex) name, in order of use; for Claude only, `registry`, the last `sessionId` and `status`
-the runtime read from Claude's process registry). When the store file cannot be copied (gone or unreadable) or
+the runtime read from Claude's process registry; for `agy` only, `status` (the `state` and `kind` of the last
+terminal status read, or `null`), `index` (the last `status` and `not_fully_idle` of the conversation's index row
+the poll read) and `agy_version` (`agy --version` before the start, `null` when unknown), with `typed` the
+transcript's `USER_INPUT` rows from a person after the first, `peer` 0 and `models` the `PLANNER_RESPONSE` rows'
+models). When the store file cannot be copied (gone or unreadable) or
 its facts cannot be read, the record is still written, with `ended` and what the runtime knows without reading
-the file (`session_id`, and for Claude `registry`) and without `typed`, `peer` and `models`, and the attempt
+the file (`session_id`, for Claude `registry`, for `agy` `status`, `index` and `agy_version`) and without
+`typed`, `peer` and `models`, and the attempt
 fails `interactive_store_unreadable` unless another failure is already its own; `session.jsonl` then exists only
 when the copy succeeded.
 Its `activity.txt` starts with the runtime's own lines (the attach commands, a line when a hold starts and

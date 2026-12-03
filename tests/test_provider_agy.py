@@ -272,6 +272,20 @@ def test_no_google_credential_variable_reaches_the_child(standin, name, session)
     assert _calls(standin)[0]["keys"] == ["GOOGLE_UNLISTED_SETTING"]
 
 
+def test_env_of_the_interactive_row_holds_no_agy_env_unset_name(standin):
+    """The TUI of an interactive task turn (design AG1, AG12): every name of `AGY_ENV_UNSET` is set in the parent and
+    in the call's own environment, and none reaches the invocation's environment."""
+    executor = ProviderExecutor(standin, ProviderRegistry())
+    invocation, error = executor.prepare_interactive_invocation(
+        provider_name="agy", params={}, context={}, prompt_content="the task", invocation_id="invocation",
+        member_id="task", attempt_scope_key="scope", attempt_ordinal=1, cwd=standin,
+        env={key: "step-secret" for key in KEYS}, provider_call_policy={"model": "m", "effort": "e"}, task_turn=True)
+
+    assert error is None, error
+    assert (invocation.resolved_command[-2:], set(KEYS) & set(invocation.env)) == (("-i", "the task"), set())
+    assert invocation.env["GOOGLE_UNLISTED_SETTING"] == "kept"
+
+
 def test_session_fresh_then_resume_binds_one_conversation(standin):
     executor, fresh = _prepare("agy", session=FRESH)
     first = executor.execute(fresh, cwd=standin)

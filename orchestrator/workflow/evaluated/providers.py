@@ -595,12 +595,12 @@ def _task_session(node, resolved, task: str, launch, output: _AttemptOutput, *, 
     TUI when the call qualifies (design provider_interactive_calls N1), else the task launch as below, with one
     console line saying which and why. Otherwise the task launch with its input open under `chat` when the
     template opens it, else the plain task launch, and no console line. A `fork` (an agy fork's resume) never runs
-    interactive: only an agy fork reaches two-turn delivery, and agy has no interactive client; its input stays
-    closed, as every fork's."""
+    interactive (`interactive_fork_session`, design AG10): only an agy fork reaches two-turn delivery, and an
+    interactive turn on a fork is not built; its input stays closed, as every fork's."""
     say = partial(_say, output, stream_output)
     turn = interactive_turns.TaskTurn(None, "")
     if interactive and fork is not None:
-        turn = interactive_turns.TaskTurn(None, "interactive_unsupported_template")
+        turn = interactive_turns.TaskTurn(None, "interactive_fork_session")
     elif interactive:
         turn = _interactive_task_turn(node, resolved, task, output, executor=executor, capped=capped,
                                       deadline=deadline, cwd=cwd, identity=identity,
@@ -610,7 +610,8 @@ def _task_session(node, resolved, task: str, launch, output: _AttemptOutput, *, 
     output.incomplete = None        # a refusal, or a client that did not take the task: nothing ran unmetered
     messages = _chat_messages(executor, node, resolved, output.attempt_files, None) if chat else None
     if interactive:
-        say(interactive_turns.console_line("open input" if messages is not None else "headless", turn.code))
+        say(interactive_turns.console_line("open input" if messages is not None else "headless", turn.code,
+                                           turn.detail))
     first = _task_launch(launch, task, messages, _open_input(executor, node, messages,
                                                              partial(_show_operator, output, stream_output)),
                          fork or ProviderSessionRequest(mode=ProviderSessionMode.FRESH))

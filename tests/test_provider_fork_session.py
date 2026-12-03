@@ -957,7 +957,7 @@ def test_two_turn_agy_fork_under_chat_runs_headless_with_its_input_closed(tmp_pa
     assert (done.returncode, len(launches), {conversation(argv) for argv in launches} - {AGY_ID} != set(),
             AGY_ID in {conversation(argv) for argv in launches}, any("--input-format" in argv for argv in launches),
             (attempt / "messages").exists(), [tui["keys"] for tui in tuis(root)], len(lines),
-            "headless [interactive_unsupported_template]" in "".join(lines)) == (
+            "headless [interactive_fork_session]" in "".join(lines)) == (
         0, 2, True, False, False, False, [KEYS], 1, True), done.stderr
 
 

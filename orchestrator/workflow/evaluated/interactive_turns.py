@@ -7,12 +7,18 @@ row (N3) with the task as its first prompt (N4) in a private tmux server through
 store every half second until the end rule holds (N5) and no read-write tmux client is attached. For Claude: an end
 marker after the task's prompt row, and the registry naming the pinned session and reading `idle` for the quiet
 window. For Codex, which pins no id: the rollout the client's session holds open is claimed (N6), and the task's turn
-has its end with every thread of the session at rest for the quiet window. It then hangs the client up (N7) and
+has its end with every thread of the session at rest for the quiet window. For `agy` (design AG1 to AG9), which pins
+no id either: the conversation whose presence lock the CLI's own process holds is claimed, and the turn has ended when
+the status the CLI writes to its terminal (piped into a filter) says done, with the transcript and the conversation
+index as witnesses, for the quiet window; its trust dialog is refused by closing the pane. It then hangs the client
+up (N7) and
 returns the session's id, which two-turn's contract and correction launches resume. A call that cannot run
 interactive gets a reason code and runs its task launch as before; so does a client that did not take the task (no
 store file within the start grace, or an exit before one), which is ended first. The deadline is the call's (N8): it
 bounds the whole turn, a hold included. Every read of the CLI's store goes through the reader of the launch row's
-first word (`_READERS`).
+first word (`_READERS`); a reader also answers what `agy` needs beyond the reads (AG11): reasons of its own to run
+headless (`headless_reason`), variables for the client's environment (`tui_env`), the started pane (`started`) and
+the sentence of a fallback's line (`not_taken_detail`), which Claude's and Codex's answer with nothing.
 
 While the turn runs, the client's process group and its tmux server are in the run's live calls (N11 P1): a run's
 first signal ends the turn and hangs the client up, its third SIGKILLs both. `attempt_terminal` gives the commands
@@ -30,20 +36,29 @@ import json
 import logging
 import os
 from pathlib import Path
+import shlex
 import stat
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from typing import Callable, Mapping
 import uuid
 
+import orchestrator
 from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
+from orchestrator.providers.agy_fork import BOUNDS as AGY_FORK_BOUNDS, TRUST, _UUID, _names, _rows, _version
 from orchestrator.providers.control import live_invocation
 from orchestrator.providers.interactive_terminal import InteractiveTerminalError, InteractiveTerminalTurnQueueAdapter
 from orchestrator.providers.native_store import (NativeStoreError, claude_transcript, claude_turn_facts,
                                                  codex_held_rollouts, codex_rollouts_created_since,
                                                  codex_thread_facts, read_claude_registry, read_complete_lines)
+from orchestrator.providers.native_store_agy import (AgyIndex, AgyIndexRow, agy_held_conversations, agy_home,
+                                                     agy_index_supported, agy_new_taken, agy_session_source,
+                                                     agy_transcript, agy_turn_facts, last_not_idle, read_agy_statuses,
+                                                     read_agy_transcript)
+from orchestrator.providers.registry import AGY_INTERACTIVE_ENV, AGY_INTERACTIVE_VERIFIED
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +71,7 @@ ADAPTER_BOUND_SEC = 20.0    # the adapter's own start and cleanup operations
 TMUX_COMMAND_LIMIT = 16_000     # bytes of the pane command tmux is sent
 PANE_WORDS_ALLOWANCE = 1_536    # the adapter's helper and wrapper words beside the CLI's argv (design N4: about 1 KB)
 TRANSPORT_ROOT = Path("/tmp")   # the private socket directories, as phased delivery's
+NOTICE_SEC = 30.0           # a stalled `agy` rule's condition stands this long before its notice (design AG3)
 WINDOW = "provider-interactive"
 
 REASONS = {
@@ -67,6 +83,9 @@ REASONS = {
     "interactive_tmux_unavailable": "tmux is not installed, or its private server's directory cannot be set up",
     "interactive_task_too_long": f"the tmux command would be {TMUX_COMMAND_LIMIT} bytes or more",
     "interactive_task_not_taken": "the client did not take the task (a dialog, or it exited first)",
+    "interactive_store_unsupported": "the CLI's conversation index does not have the columns the turn reads",
+    "interactive_fork_session": "the call forks a session, whose task turn is not run in a terminal",
+    "interactive_no_timeout": "the call has no :timeout-sec, which bounds a turn whose end the CLI may never report",
 }
 
 
@@ -81,10 +100,12 @@ class InteractiveTurnError(RuntimeError):
 @dataclass(frozen=True)
 class TaskTurn:
     """`session_id`: the pinned session the contract launches resume, or None when the task launch runs instead;
-    `code`: `interactive`, or the reason the call is not."""
+    `code`: `interactive`, or the reason the call is not; `detail`: the console line's sentence when the reader has
+    one of its own (a dialog refused, a sign-in), else the code's."""
 
     session_id: str | None
     code: str
+    detail: str = ""
 
 
 def console_line(how: str, code: str, detail: str = "") -> str:
@@ -207,6 +228,9 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     session_id = str(uuid.uuid4()) if pinned else None
     invocation = _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id)
     make_reader = _READERS[invocation.resolved_command[0]]
+    code = make_reader.headless_reason(invocation.env, resolved.policy.get("timeout_sec"))
+    if code is not None:
+        return TaskTurn(None, code)
     if sum(len(word.encode("utf-8")) + 1 for word in invocation.resolved_command) + PANE_WORDS_ALLOWANCE \
             >= TMUX_COMMAND_LIMIT:
         return TaskTurn(None, "interactive_task_too_long")
@@ -224,16 +248,17 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
     reader = make_reader(invocation.env, session_id, cwd, time.time())     # the client's start, on the store's clock
     try:
-        outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
+        outcome = adapter.start(replace(invocation, env={**invocation.env, **reader.tui_env}),
+                                deadline=time.monotonic() + ADAPTER_BOUND_SEC)
     except BaseException as error:  # a run's signal mid-start: nothing is registered yet, so end what the start made
         _abandon_start(adapter, reservation, attempt_files, reader, error)
         raise
     if outcome.status != "started":
         return _failed_start(outcome, reservation, attempt_files, reader, note)
-    ended = _started_turn(adapter, outcome.handle, reservation, attempt_files, reader, deadline, note)
+    ended = _started_turn(adapter, outcome.handle, reservation, attempt_files, reader, deadline, note, say)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
     return TaskTurn(reader.session_id, "interactive") if ended == "idle" \
-        else TaskTurn(None, "interactive_task_not_taken")
+        else TaskTurn(None, "interactive_task_not_taken", reader.not_taken_detail())
 
 
 def _transport(workspace: Path):
@@ -295,16 +320,18 @@ def _failed_start(outcome, reservation, attempt_files, reader, note) -> TaskTurn
     return TaskTurn(None, "interactive_task_not_taken")
 
 
-def _started_turn(adapter, handle, reservation, attempt_files, reader, deadline, note) -> str:
+def _started_turn(adapter, handle, reservation, attempt_files, reader, deadline, note, say) -> str:
     """From a started client to its hang-up and the turn's record (N9), with its process group and tmux server in the
-    run's live calls through the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal
-    included, hangs the client up and writes the record first."""
+    run's live calls through the hang-up (N11 P1): how the turn ended (`_Watch.run`). The reader is told the pane
+    once the client is registered (`started`). Any exception, a run's signal included, hangs the client up and writes
+    the record first."""
     with ExitStack() as live:
         try:
             registered = [_Live(pgid) for pgid in (adapter.client_process_group(), adapter.server_pid())
                           if pgid is not None]
             for registration in registered:
                 live.enter_context(live_invocation(registration))
+            reader.started(handle, attempt_files.workspace, note, say)
             watch = _Watch(adapter, handle, reader, deadline, note,
                            cancelled=lambda: any(registration.cancellation_requested for registration in registered))
             ended = watch.run()
@@ -417,7 +444,8 @@ class _ClaudeReader:
     cursor, and the registry file of the client's process. A reader for another CLI answers the same questions with
     the same methods (design, "The Codex Client: What It Shares With Claude's And What Is Its Own")."""
 
-    def __init__(self, env: Mapping[str, str], session_id: str) -> None:
+    def __init__(self, env: Mapping[str, str], session_id: str, _cwd: Path | None = None,
+                 _since: float | None = None) -> None:
         self.env, self.session_id = env, session_id
         self.path: Path | None = None
         self.rows: list[dict] = []
@@ -492,6 +520,21 @@ class _ClaudeReader:
         the complete lines of the file `session_file` named; raises `NativeStoreError`."""
         facts = claude_turn_facts([] if self.recorded_path is None else read_complete_lines(self.recorded_path)[0])
         return {**self.identity(), "typed": facts.typed, "peer": facts.peer, "models": list(facts.models)}
+
+    # What `agy`'s client needs beyond the seven questions (design AG11), answered with nothing.
+    tui_env: Mapping[str, str] = {}
+
+    @staticmethod
+    def headless_reason(env: Mapping[str, str], timeout_sec) -> str | None:
+        """A reason of its own to run headless, asked before the reservation: none."""
+        return None
+
+    def started(self, pane, attempt: Path, note: Callable[[str], None], say: Callable[[str], None]) -> None:
+        """Told the started pane: nothing to do with it."""
+
+    def not_taken_detail(self) -> str:
+        """The console line's sentence when the task was not taken: the code's own."""
+        return ""
 
 
 # The Codex session ids this run's readers have claimed (N5's check before a headless run leaves them out); a
@@ -650,10 +693,266 @@ class _CodexReader:
         return {**self.identity(), "typed": max(facts.user_messages - 1, 0) if facts else 0, "peer": 0,
                 "models": list(facts.models) if facts else []}
 
+    # What `agy`'s client needs beyond the seven questions (design AG11), answered with nothing.
+    tui_env: Mapping[str, str] = {}
+
+    @staticmethod
+    def headless_reason(env: Mapping[str, str], timeout_sec) -> str | None:
+        """A reason of its own to run headless, asked before the reservation: none."""
+        return None
+
+    def started(self, pane, attempt: Path, note: Callable[[str], None], say: Callable[[str], None]) -> None:
+        """Told the started pane: nothing to do with it."""
+
+    def not_taken_detail(self) -> str:
+        """The console line's sentence when the task was not taken: the code's own."""
+        return ""
+
+
+# The `agy` status filter's package root, put on its `PYTHONPATH` so it runs the same orchestrator as the turn.
+_ROOT = Path(orchestrator.__file__).resolve().parent.parent
+_STATUS_FILTER = "orchestrator.providers.native_store_agy"
+AGY_SIGN_IN = "agy waits for a sign-in: run `agy` once in a terminal and sign in, then resume the run"
+_AGY_STATES = frozenset({"working", "idle", "done", "blocked"})
+
+
+def _tmux_on(socket: Path, *args: str) -> subprocess.CompletedProcess | None:
+    """A tmux command on a private server; None when it times out or cannot run."""
+    try:
+        return subprocess.run(["tmux", "-S", str(socket), *args], capture_output=True, text=True,
+                              timeout=ADAPTER_BOUND_SEC)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+
+
+class _AgyReader:
+    """What the task turn asks of an `agy` client (design AG1 to AG9, AG11). No id is pinned: before the start the
+    reader lists `conversations/` and records `agy --version` (`AGY_FORK_BOUNDS.version` seconds at most); the claim is
+    the one conversation, a canonical UUID new since that listing, whose presence lock the pane wrapper's one child
+    holds (AG2). Told the pane (`started`), it pipes the pane's output into the status filter
+    (`interactive-status.jsonl` in the attempt directory) and, until the claim, looks at the pane for the trust
+    dialog: on sight it closes the pane, so the loop reads the client gone and not taken; nothing is ever typed.
+
+    The end rule (AG3): the last status that is not `idle` reads `done` while the pane is still piped, the claimed
+    transcript ends on a reply, `C`'s index row reads idle and fully idle, and the client still holds `C`'s lock (and
+    no other), at every poll for the quiet window. A stalled condition writes its notice once a turn, to `activity.txt`
+    and the console. The index is read over one read-only connection, opened at the claim and closed when the session
+    file is asked for (the client has ended by then)."""
+
+    tui_env: Mapping[str, str] = AGY_INTERACTIVE_ENV
+
+    def __init__(self, env: Mapping[str, str], _session_id: str | None, cwd: Path, _since: float) -> None:
+        self.env, self.cwd, self.home = env, cwd, agy_home(env)
+        self.listing = _names(self.home / "conversations")
+        self.version = _version(env, cwd, AGY_FORK_BOUNDS.version)
+        self.session_id: str | None = None
+        self.index: AgyIndex | None = None
+        self.rows: list[dict] = []
+        self.position = None
+        self.turn = agy_turn_facts([])
+        self.inputs_seen = False                # a user input was read, before any rewrite of the transcript
+        self.row = AgyIndexRow("missing")
+        self.held: frozenset[str] = frozenset()
+        self.left = self.dialog = False
+        self.pane = self.status_path = self.recorded = None
+        self.note = self.say = None
+        self.cursor = 0
+        self.last = self.done = None        # the last status, and the last whose state is not `idle`
+        self.changed = self.done_since = self.claimed_at = self.over_since = None      # monotonic times
+        self.piped = True
+        self.noticed: set[str] = set()
+
+    @staticmethod
+    def headless_reason(env: Mapping[str, str], timeout_sec) -> str | None:
+        """Asked before the reservation: no `:timeout-sec` (a rule that stalls would hold the call for ever), or a
+        conversation index without the columns the turn reads (AG4)."""
+        if timeout_sec is None:
+            return "interactive_no_timeout"
+        try:
+            supported = agy_index_supported(agy_home(env))
+        except NativeStoreError:
+            supported = False
+        return None if supported else "interactive_store_unsupported"
+
+    def started(self, pane, attempt: Path, note: Callable[[str], None], say: Callable[[str], None]) -> None:
+        """Pipe the started pane's output into the status filter; a pipe that fails reads as not piped."""
+        self.pane, self.note, self.say = pane, note, say
+        self.status_path = attempt / "interactive-status.jsonl"
+        command = f"PYTHONPATH={shlex.quote(str(_ROOT))} " + shlex.join(
+            [sys.executable, "-m", _STATUS_FILTER, str(self.status_path)])
+        _tmux_on(pane.socket_path, "pipe-pane", "-O", "-t", pane.target, command)
+
+    def read(self, group: int) -> None:
+        """The lock the wrapper's one child holds (`group` is the wrapper's pid), the claim or the switch, the claimed
+        transcript's new lines, its index row and the new statuses, whether or not the client lives."""
+        try:
+            held = agy_held_conversations(self.home, group)
+            if self.session_id is None:
+                self._claim(held)
+            else:
+                self.held, self.left = held, self.left or bool(held - {self.session_id})
+            if self.session_id is not None:
+                self.rows, self.position = read_agy_transcript(agy_transcript(self.home, self.session_id), self.rows,
+                                                               self.position)
+                self.turn, self.row = agy_turn_facts(self.rows), self.index.row(self.session_id)
+                self.inputs_seen = self.inputs_seen or self.turn.taken
+            self._read_statuses()
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+
+    def _claim(self, held: frozenset[str]) -> None:
+        new = sorted(held_id for held_id in held if _UUID.fullmatch(held_id) and f"{held_id}.db" not in self.listing
+                     and (self.home / "conversations" / f"{held_id}.db").exists())
+        if len(new) > 1:
+            raise InteractiveTurnError("interactive_session_ambiguous", f"evaluated provider failed: the client holds "
+                                       f"the locks of {len(new)} new conversations")
+        if new:
+            self.session_id, self.held, self.claimed_at = new[0], held, time.monotonic()
+            self.index = AgyIndex(self.home)
+        elif not self.dialog and self._dialog_shown():     # refused, never answered: the client is ended
+            self.dialog = True
+            _tmux_on(self.pane.socket_path, "kill-pane", "-t", self.pane.target)
+
+    def _dialog_shown(self) -> bool:
+        captured = _tmux_on(self.pane.socket_path, "capture-pane", "-p", "-J", "-t", self.pane.target)
+        return captured is not None and captured.returncode == 0 and any(TRUST in row for row in _rows(captured.stdout))
+
+    def _read_statuses(self) -> None:
+        statuses, self.cursor = read_agy_statuses(self.status_path, self.cursor)
+        if not statuses:
+            return
+        now, was_done = time.monotonic(), self._done()
+        if statuses[-1] != self.last:
+            self.changed = now
+        self.last, self.done = statuses[-1], last_not_idle([self.done, *statuses])
+        if self._done() and not was_done:
+            self.done_since = now
+
+    def _done(self) -> bool:
+        """The last status whose state is not `idle` reads `done`: an `idle` after a done leaves it so."""
+        return self.done is not None and self.done.state == "done"
+
+    def read_live(self, group: int, now: float) -> None:
+        """Whether the pane is still piped (else the status is unknown), the quiet window's clock, and the notices."""
+        piped = _tmux_on(self.pane.socket_path, "display-message", "-p", "-t", self.pane.target, "#{pane_pipe}")
+        self.piped = piped is not None and piped.returncode == 0 and piped.stdout.strip() == "1"
+        objections = self._objections()
+        if objections:
+            self.over_since = None
+        elif self.over_since is None:
+            self.over_since = now
+        for code, sentence in self._stalled(now, objections):
+            if code not in self.noticed:
+                self.noticed.add(code)
+                line = (f"[{code}] Interactive task turn: {sentence} (agy {self.version or 'version unknown'}; the "
+                        f"turn was last checked against agy {AGY_INTERACTIVE_VERIFIED})")
+                self.note(line)
+                self.say(line)
+
+    def _objections(self) -> tuple[str, ...]:
+        """The conditions of the end rule that do not hold now, by name."""
+        return tuple(name for name, holds in (
+            ("status", self.piped and self._done()), ("transcript", self.turn.ends_on_reply),
+            ("index", self.row.idle and self.row.fully_idle),
+            ("lock", self.session_id in self.held and not self.left)) if not holds)
+
+    def _stalled(self, now: float, objections: tuple[str, ...]) -> list[tuple[str, str]]:
+        """The notices of a stalled rule due now (AG3), each with its sentence."""
+        stood = self.changed is not None and now - self.changed >= NOTICE_SEC
+        state, kind = (None, None) if self.last is None else (self.last.state, self.last.kind)
+        witnesses = [name for name in objections if name in ("transcript", "index")]
+        due = [("interactive_status_unseen", self.last is None and now - self.claimed_at >= NOTICE_SEC,
+                "agy has written no terminal status since the claim; the call waits until its timeout"),
+               ("interactive_status_unpiped", not self.piped,
+                "the pane is no longer piped to the status filter, so the status is unknown until the timeout"),
+               ("interactive_status_blocked", stood and state == "blocked", _blocked(kind)),
+               ("interactive_status_unknown", stood and self.last is not None and state not in _AGY_STATES,
+                f"agy reports the state {state!r}, which the end rule does not know; the call waits"),
+               ("interactive_status_held", self._done() and witnesses and now - self.done_since >= NOTICE_SEC,
+                f"agy reports done, and the {' and the '.join(witnesses)} still objects")]
+        return [(code, sentence) for code, now_due, sentence in due if now_due]
+
+    def taken(self) -> bool:
+        """Whether the client has taken the task: a claimed conversation whose transcript has held a user input
+        (once taken, a transcript the CLI rewrites shorter does not make it untaken)."""
+        return self.session_id is not None and self.inputs_seen
+
+    def taken_after_end(self) -> bool:
+        """Whether the client may have taken the task, once it has ended (AG2, the check before a headless run): taken
+        in the reads, or a conversation new since the listing whose index row names the launch directory and whose
+        transcript holds a user input; a store it cannot look in raises `InteractiveTurnError`."""
+        if self.taken():
+            return True
+        index = self.index or AgyIndex(self.home)
+        try:
+            return bool(agy_new_taken(self.home, self.listing, self.cwd, index))
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+        finally:
+            if index is not self.index:
+                index.close()
+
+    def switched(self) -> bool:
+        """Whether the client's process has held another conversation's lock since the claim (AG7)."""
+        return self.left
+
+    def restart_quiet(self) -> None:
+        """A hold restarts the quiet window's clock."""
+        self.over_since = None
+
+    def quiet(self, now: float) -> bool:
+        """Every condition of the end rule held at every poll for the whole quiet window."""
+        return self.over_since is not None and now - self.over_since >= QUIET_SEC
+
+    def ended_before_exit(self) -> bool:
+        """Whether a client that exited had ended its turn, by the rule's conditions at the last reads: all but the
+        lock, which no ended client holds, and no switch."""
+        return not self.left and set(self._objections()) <= {"lock"}
+
+    def session_file(self) -> Path | None:
+        """`transcript_full.jsonl`, else `transcript.jsonl`, of the claimed conversation (AG9); None when there is
+        none. The client has ended: the index's connection is closed."""
+        if self.index is not None:
+            self.index.close()
+        self.recorded = None if self.session_id is None else agy_session_source(self.home, self.session_id)
+        return self.recorded
+
+    def identity(self) -> dict:
+        """The record's facts that need no read of the transcript: the claimed id, the `state` and `kind` of the last
+        status, the last index row the poll saw, and the version."""
+        return {"session_id": self.session_id,
+                "status": None if self.last is None else {"state": self.last.state, "kind": self.last.kind},
+                "index": {"status": self.row.status, "not_fully_idle": self.row.not_fully_idle},
+                "agy_version": self.version}
+
+    def facts(self) -> dict:
+        """The record's facts (AG9), asked after the copy: `identity`, the typed lines after the task's, no peer and
+        the models, over the copied file's complete lines; raises `NativeStoreError`."""
+        facts = agy_turn_facts(read_agy_transcript(self.recorded)[0] if self.recorded is not None else [])
+        return {**self.identity(), "typed": facts.typed, "peer": 0, "models": list(facts.models)}
+
+    def not_taken_detail(self) -> str:
+        """The console line's sentence when the task was not taken: the trust dialog refused, or a sign-in."""
+        if self.dialog:
+            return (f"agy asks whether to trust {self.cwd}: open `agy` once in that directory and answer it there, "
+                    "so later runs can use its terminal")
+        if self.last is not None and (self.last.state, self.last.kind) == ("blocked", "auth"):
+            return AGY_SIGN_IN
+        return ""
+
+
+def _blocked(kind: str | None) -> str:
+    if kind == "question":
+        return "agy asks a question (kind question): answer it in the terminal (the attach line above), or the call " \
+               "waits until its timeout"
+    if kind == "auth":
+        return "agy wants a sign-in (kind auth); the call waits until its timeout"
+    return f"agy is blocked (kind {kind}); the call waits until its timeout"
+
 
 # The reader of each interactive launch row, by the row's first word, made with the client's environment, the
 # pinned id (None for a row that pins none), the launch directory and the wall-clock time just before the start.
-_READERS = {"claude": lambda env, session_id, _cwd, _since: _ClaudeReader(env, session_id), "codex": _CodexReader}
+_READERS = {"claude": _ClaudeReader, "codex": _CodexReader, "agy": _AgyReader}
 
 
 class _Watch:

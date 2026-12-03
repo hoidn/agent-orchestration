@@ -1350,7 +1350,7 @@ Under `run`, `py run` or `resume`, unless the invocation passes `--no-chat` (des
 `:continue-session`) of a built-in name whose prompt travels on standard input, or as the trailing
 `-p ${PROMPT}` of `agy`, and whose CLI has input flags (`ProviderRegistry.opens_input`). Today those are
 `claude_unrestricted_workspace` and `agy`. The task launch (the first) of a `:delivery :two-turn` call bound to
-`agy`, or to `claude_unrestricted_workspace` when its task turn does not run in Claude's own terminal
+either, when its task turn does not run in its CLI's own terminal
 ([Interactive task turns](#interactive-task-turns-run---chat)), is an open-input call too, by its fresh-session
 command with the same input flags; its contract and correction launches are not
 ([Two-turn contract delivery](#two-turn-contract-delivery)). Every other call, a
@@ -1716,9 +1716,10 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
 ## Interactive task turns (`run --chat`)
 
 Under `run --chat` or `resume --chat`, a `:delivery :two-turn` call bound to `claude_unrestricted_workspace`,
-`codex_unrestricted_workspace` or `codex_gpt55_unrestricted_workspace` runs its task turn in its CLI's own terminal
-(its TUI: Claude Code's or Codex's), which a person can attach to, watch and type into
-([design](../docs/design/provider_interactive_calls.md) N1 to N12). The contract and correction launches stay
+`codex_unrestricted_workspace`, `codex_gpt55_unrestricted_workspace` or the built-in `agy` runs its task turn in its
+CLI's own terminal (its TUI: Claude Code's, Codex's or Antigravity's), which a person can attach to, watch and type
+into ([design](../docs/design/provider_interactive_calls.md) N1 to N12; for `agy`, "The `agy` Client", AG1 to
+AG12). The contract and correction launches stay
 two-turn's headless resumes of the same session. The program, its digests, the step's input digest, the effect, the
 memo and the committed value are those of the same call run without the flag; only the transport of the task turn
 differs. No call keyword or binding selects it, and the default of `run` and `resume` does not: the flag must be
@@ -1726,13 +1727,15 @@ given ([CLI](cli.md)); without it the call keeps its task launch (Claude's with 
 its input closed).
 
 - **Which calls.** A call bound to a built-in with a row in `INTERACTIVE_LAUNCH`
-  (`orchestrator/providers/registry.py`: `claude_unrestricted_workspace`, `codex_unrestricted_workspace` and
-  `codex_gpt55_unrestricted_workspace`). A template a workflow registers under one of those names, the `_metered`
-  and `_plain` names, the built-in `codex` and `codex_gpt55` templates, a plain (one-turn) call, an agent turn, a
-  phased call and a call of any other CLI never run interactive; a two-turn `agy` call keeps its open-input task
-  launch. A two-turn `agy` fork ([agy fork](#agy-fork)) runs its fork step first, then its task launch headless,
-  resuming the fork, with its input closed as every fork's: its line reads
-  `headless [interactive_unsupported_template]`.
+  (`orchestrator/providers/registry.py`: `claude_unrestricted_workspace`, `codex_unrestricted_workspace`,
+  `codex_gpt55_unrestricted_workspace` and `agy`). A template a workflow registers under one of those names, the
+  `_metered` and `_plain` names (`agy_metered` and `agy_plain` included), the built-in `codex` and `codex_gpt55`
+  templates, a plain (one-turn) call, an agent turn, a phased call and a call of any other CLI never run
+  interactive. An `agy` call runs interactive only with a `:timeout-sec` (`interactive_no_timeout` otherwise: its
+  end rule can stall, and only the timeout bounds it) and only on Linux, since its turn reads `/proc`; elsewhere,
+  and when it falls back, a two-turn `agy` call keeps its open-input task launch. A two-turn `agy` fork
+  ([agy fork](#agy-fork)) runs its fork step first, then its task launch headless, resuming the fork, with its
+  input closed as every fork's: its line reads `headless [interactive_fork_session]`.
 - **One line per call.** Under `--chat` (given) each two-turn call prints, as it starts, one console line (its standard
   error, labelled inside a parallel map, not under `--quiet`): `two-turn task turn: <how> [<code>] <sentence>`,
   `<how>` being `interactive`, `open input` or `headless`. The interactive line ends with the command that attaches
@@ -1747,14 +1750,23 @@ its input closed).
     (`codex logout`, `claude update`), so such a task travels on the task launch's standard input instead;
   - `interactive_tmux_unavailable`: `tmux` is not on `PATH`, or its private server's reservation or adapter cannot
     be set up (nothing has launched yet);
+  - `interactive_no_timeout` (`agy`): the call has no `:timeout-sec`;
+  - `interactive_store_unsupported` (`agy`): the conversation index (`conversation_summaries.db` in the client's
+    `agy` home) is missing or its table `conversation_summaries` lacks a column the turn reads
+    (`conversation_id`, `status`, `not_fully_idle`, `workspace_uris`); no version is refused;
   - `interactive_task_too_long`: the pane command would be 16,000 bytes or more;
   - `interactive_task_not_taken`: the client did not take the task within 60 seconds of its start (a dialog at
     start, such as Claude's folder-trust question in a git repository it has never opened, or Codex's sign-in
     screen), or exited before taking it. Claude has taken it once its transcript exists; Codex once the runtime has
     claimed a root rollout the client's session holds open (the end rule, below). The 60 seconds run whether or not a read-write client is
     attached: the hold applies to the end of a turn, not to the start. This call has printed its interactive line
-    already, so it prints a second line with the fallback and this reason. Before a Codex call falls back, the
-    runtime checks the store once (below); a rollout it finds fails the attempt instead.
+    already, so it prints a second line with the fallback and this reason. Before a Codex or `agy` call falls back,
+    the runtime checks the store once (below); a session it finds fails the attempt instead. `agy` has taken it once
+    the runtime has claimed a conversation whose transcript holds a `USER_INPUT` row. Its trust dialog ("Do you trust
+    the contents of this project?", in a directory the CLI does not trust; trust is not inherited from a parent) is
+    refused at once, long before the 60 seconds: the runtime closes the pane, never answers the dialog and never
+    passes trust, and the line names the directory and the remedy (open `agy` there once and answer it). A status
+    still blocked for a sign-in when the 60 seconds end makes the line say that a sign-in is needed.
 - **The task turn.** For Claude the runtime pins a new session id; Codex has no flag that fixes one, so its row
   takes none. The runtime creates `interactive.json` exclusively ([state](state.md#attempt-directories)), and
   starts the row in a new tmux server on a private socket (`/tmp/orc-peer-<token>/tmux.sock`, window
@@ -1767,7 +1779,20 @@ its input closed).
   session sets (`SESSION_UNSET` but the locator). `activity.txt` gets the watch and type commands. The CLI's store
   is found from the client's environment, never the orchestrator's: Claude's `CLAUDE_CONFIG_DIR`, else `.claude`
   of its `HOME`; Codex's `CODEX_HOME`, else `.codex` of its `HOME` (the first branch of each is covered by
-  stand-ins only).
+  stand-ins only). For `agy` the store is `.gemini/antigravity-cli` of the client's `HOME`.
+- **The `agy` task turn.** No flag fixes a new conversation's id, so the row pins none and `interactive.json` has
+  no `session_id`. Before the start the runtime lists `<home>/conversations/` and runs `agy --version` (recorded;
+  `null` when it fails). The command is `agy --model M --effort E --dangerously-skip-permissions -i T1` (no
+  `--settings`), with `AGY_CLI_OSC7501=on` and `AGY_CLI_OSC7501_MESSAGES=brief` added to the client's environment
+  and to no other launch's, so the CLI reports its status to its terminal. Right after the start the runtime pipes
+  the pane's output (`tmux pipe-pane -O`) into a filter of its own
+  (`python -m orchestrator.providers.native_store_agy <attempt>/interactive-status.jsonl`), which keeps nothing of
+  the screen and appends one line per OSC 7501 sequence (its time and value, or `too_long` past 256 bytes). The
+  claim: the call's conversation `C` is the one canonical UUID whose `<home>/presence/<C>.lock` the pane wrapper's
+  one child (the CLI's own process, never matched by its `exe` link) holds open (`/proc/<pid>/fd`) and whose
+  `<C>.db` was not in the listing; two such ids fail the attempt `interactive_session_ambiguous` once the client
+  is ended. Until the claim each poll looks at the pane for the trust dialog; after it, the pane is not searched.
+  The runtime types nothing into the client.
 - **The end rule.** Every 0.5 seconds the runtime reads the session's store, as complete lines from a byte cursor,
   never the pane's text. It ends the turn only when no read-write tmux client is attached. A read-write client holds
   the turn while it is attached, once the task has been taken (the start grace is not held); the runtime shows it a notice and writes one line to `activity.txt` when a hold
@@ -1810,17 +1835,47 @@ its input closed).
     the call `interactive_store_unreadable`. A candidate fails the attempt `interactive_client_exited` and nothing
     runs headless, so a task that may have been taken is not run twice. A rollout the client's session was seen
     holding counts as taken in the same way, claimed or not.
+  - *agy.* The authority is the status the CLI writes to its own terminal; the transcript
+    (`<home>/brain/C/.system_generated/logs/transcript.jsonl`, complete lines from a byte cursor, read again from
+    its start when it is shorter or has another inode) and `C`'s row of the conversation index (one `mode=ro`
+    connection held from the claim to the client's end, opened again when the index's inode changes; never
+    `immutable=1`) are witnesses that can only keep the turn open. The task turn has ended when, at every poll for
+    3 seconds: the last status whose `state` field is not `idle` has the state `done` (an `idle` after a done, as a
+    key typed at the prompt gives, leaves it so; `working`, `blocked` of any kind, a state on no list, a value
+    without a `state`, no status yet and a pane no longer piped, `#{pane_pipe}` 0, keep the turn open); the
+    transcript's last row is a `PLANNER_RESPONSE` with status `DONE` and no tool call after a `USER_INPUT` row, or
+    its last two rows are a reply whose only call is `finish` and that call's `DONE` result row; the index row reads
+    `CASCADE_RUN_STATUS_IDLE` with `not_fully_idle` 0 (a missing row, a NULL and a failed read keep it open); and
+    the client's process holds `C`'s lock and no other conversation's. So the call waits for a background command,
+    a subagent and a timer the agent set, for which the status reads working, and not for a daemon, for which it
+    reads done. A task taken stays taken when the CLI rewrites its transcript shorter.
+  - *agy: notices of a stalled rule.* Each once a turn, as one line to `activity.txt` and one to the console,
+    `[<code>] Interactive task turn: <sentence>` naming the `agy` version and the last one checked (1.5.22):
+    `interactive_status_unseen` (no status 30 seconds after the claim), `interactive_status_unpiped` (the pane is
+    no longer piped), `interactive_status_blocked` (a blocked status has stood 30 seconds; the line names its kind,
+    and for `question` says where to answer), `interactive_status_unknown` (a state on no list has stood 30 seconds;
+    the line names it), `interactive_status_held` (done has stood 30 seconds while the transcript or the index
+    objects; the line names which).
+  - *agy: a stated limit.* Any process of the owner's account can write a status sequence to the pane's terminal,
+    and a written done is read as the CLI's; the witnesses must still agree.
+  - *agy: the check before a headless run.* Once a client that took nothing has ended, a conversation new since
+    the listing whose index row names the launch directory (real paths compared, the URI decoded) and whose
+    transcript holds a `USER_INPUT` row fails the attempt `interactive_client_exited`, so nothing runs twice.
 - **Ending the client.** The runtime closes the pane (`kill-pane`), gives the client's process group 5 seconds to
   empty, then ends whatever is left and the server, with proof of absence (design N7). A cleanup it cannot prove
   fails the attempt `interactive_cleanup_incomplete`. It then writes `session.jsonl` and `interactive-turn.json`
-  ([state](state.md#attempt-directories)) and runs the contract launch, resuming the pinned id (Claude) or the
-  claimed rollout's id (Codex: `codex exec resume ID - --json`), under what remains of the call's one deadline.
+  ([state](state.md#attempt-directories)) and runs the contract launch, resuming the pinned id (Claude), the
+  claimed rollout's id (Codex: `codex exec resume ID - --json`) or the claimed conversation (`agy`:
+  `--conversation C`), under what remains of the call's one deadline. The `agy` client is ended the same way, by
+  the hang-up alone, and the status filter, a child of the tmux server, ends with it.
 - **Failures.** `provider_timeout` when the call's deadline passes during the turn (a hold included);
   `interactive_client_exited` when the client exits after taking the task and before the rule held (quitting
   it, for one), and, for Codex, when the check before a headless run finds a candidate;
   `interactive_session_switched` when the client has moved to another session and no read-write client holds it
   (the old session is not resumed): for Claude the registry names another session (`/clear`, `/resume`), for Codex
-  a pinned process holds a root rollout of another id (`/new` followed by a prompt, a resumed or a forked session);
+  a pinned process holds a root rollout of another id (`/new` followed by a prompt, a resumed or a forked session),
+  for `agy` the client's process holds another conversation's lock (`/fork`, `/resume`);
+  `interactive_session_ambiguous` (`agy`) when the client's process holds the locks of two new conversations;
   `interactive_store_unreadable` when the store cannot be read: a line that is not JSON, a Codex rollout whose
   first line is not a `session_meta` of its own id or whose turn event has no `turn_id`, a store file gone or
   unreadable when it is copied, or a header the check before a headless run does not recognise. A run's signal
@@ -1840,7 +1895,9 @@ its input closed).
   `usage.json` is `{"status": "unknown", "reason": "interactive_task_turn"}`, `report` shows its cost as unknown, and
   a later `--max-cost-usd` of the run, or a capped `resume`, refuses `spend_cap_unmetered` likewise. A call that
   dispatched nothing (its interactive launch could not be prepared, or it fell back before its client started)
-  keeps the usage of an attempt that dispatched nothing. Live, Claude's contract launch reported totals at least
+  keeps the usage of an attempt that dispatched nothing. An `agy` call's task turn is not metered either (its
+  merge rule is `sum`, so no contract launch covers it), and under a cap a Gemini model is refused as unpriced
+  before the `interactive_capped_run` line. Live, Claude's contract launch reported totals at least
   the transcript's sum for both turns, and Codex's contract launch reported the thread's running total over both
   turns, equal to the rollout's last count after the contract turn; no exact reconciliation is made, and the usage
   stays `complete: false` for both CLIs.
@@ -1865,3 +1922,5 @@ its input closed).
   goal's turns; `codex queue`; and a store home taken from `CODEX_HOME` (the live check used `HOME`'s `.codex`). Not
   established by either: whether a command the agent starts carries the result locator in its environment (in the
   live check no such command lived long enough to sample).
+  **agy:** covered by stand-in tests only (`tests/fixtures/providers/fake_agy.py`, after L3's hand steps on
+  `agy` 1.5.22); the live check of the built turn (L3 stage C) has not run.

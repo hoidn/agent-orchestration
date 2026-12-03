@@ -14,6 +14,7 @@ import pty
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,16 @@ def homes(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
     return home / ".claude"
+
+
+@pytest.fixture
+def agy(homes) -> Path:
+    """The scratch `agy` home under `HOME`, with the conversation index the shape check before the launch reads (the
+    stand-in creates it only at its first write)."""
+    home = homes.parent / ".gemini" / "antigravity-cli"
+    home.mkdir(parents=True)
+    _agy_index(home, AGY_SCHEMA)
+    return home
 
 
 @pytest.fixture
@@ -84,8 +95,7 @@ def kits(tmp_path, homes):
         if task is not None:
             inputs = json.loads((kit.ws / "inputs.json").read_text())
             (kit.ws / "inputs.json").write_text(json.dumps({**inputs, "task": task}))
-        kit.plan({f"item{index}": mode if cli in ("claude", "codex") else "converse"
-                  for index, cli in enumerate(clis)} | {"serial": serial})
+        kit.plan({f"item{index}": mode for index in range(len(clis))} | {"serial": serial})
         made.append(kit)
         return kit
 
@@ -318,15 +328,14 @@ def test_headless_with_open_input_when_the_task_is_too_long_for_tmux(kits):
     assert _interactive(kit) is None and (kit.attempt_dir("item0") / "messages").is_dir()
 
 
-def test_headless_precedence_for_claude_and_agy_items_of_one_map(kits):
-    kit = kits("ok", clis=("claude", "agy"))
+def test_launch_claude_and_agy_items_of_one_map_each_run_interactive(kits, agy):
+    kit = kits("ok", clis=("claude", "agy"), timeout=60)
     code, stdout, stderr = _run(kit, *RUN, "--chat")
 
     assert code == 0, stderr
-    assert sorted(_codes(stdout + stderr)) == [("interactive", "interactive"),
-                                               ("open input", "interactive_unsupported_template")]
-    agy = _argvs(kit, "item1")
-    assert "--input-format" in agy[0] and (kit.attempt_dir("item1") / "messages").is_dir()
+    assert sorted(_codes(stdout + stderr)) == [("interactive", "interactive"), ("interactive", "interactive")]
+    tui = _argvs(kit, "item1")[0]
+    assert "-i" in tui and not (kit.attempt_dir("item1") / "messages").exists()
 
 
 def test_headless_under_a_spend_cap_with_interactive_capped_run(kits):
@@ -2136,3 +2145,592 @@ def test_claude_reader_a_store_it_cannot_look_in_once_the_client_ended_is_unread
     with pytest.raises(interactive_turns.InteractiveTurnError) as raised:
         made.taken_after_end()
     assert raised.value.code == "interactive_store_unreadable"
+
+
+# --- agy: the `agy` client's task turn (plan T5.5; design AG1 to AG9) -----------------------------------------------
+#
+# The kit's `agy -i` is the `agy`-shaped TUI (`tests/fixtures/providers/fake_agy.py`, its `Tui`), writing its store
+# under the scratch `HOME` of `homes`; the `agy` fixture seeds the conversation index the shape check reads. The row
+# pins no id: the runtime claims the conversation whose presence lock the client's own process holds, and the contract
+# launch is `-p` with `--conversation <id>`. Every run has a `:timeout-sec`, so a rule that never ends fails the test
+# instead of hanging it.
+
+AGY_ROW = ["--model", "stand-in", "--effort", "low", "--dangerously-skip-permissions", "-i"]
+AGY_STATUS_NAMES = ["AGY_CLI_OSC7501", "AGY_CLI_OSC7501_MESSAGES"]
+AGY_SCHEMA = ("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, "
+              "not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, last_user_input_step_index INTEGER, "
+              "workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)")
+NOTICE = re.compile(r"\[(interactive_status_\w+)\]")
+
+
+def _agy_index(home: Path, schema: str) -> None:
+    connection = sqlite3.connect(home / "conversation_summaries.db")
+    try:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute(schema)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _agy_kit(kits, mode: str, **options):
+    options.setdefault("timeout", 40)
+    return kits(mode, clis=("agy",), **options)
+
+
+def _agy_log(kit, name: str = "item0") -> list[dict]:
+    path = kit.control / f"agy-tui-{name}.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def _agy_keys(kit, name: str = "item0") -> list[str]:
+    return [row["key"] for row in _agy_log(kit, name) if "key" in row]
+
+
+def _agy_statuses(kit, name: str = "item0") -> list[str]:
+    """The `state` (and `kind`) of each status the stand-in set, in order."""
+    return [":".join(field for field in row["status"].split(":") if field.startswith(("state=", "kind=")))
+            for row in _agy_log(kit, name) if "status" in row]
+
+
+def _agy_held(agy: Path) -> list[str]:
+    """The conversations that have a presence lock file: those whose lock a client of the stand-in held."""
+    return sorted(path.stem for path in (agy / "presence").glob("*.lock"))
+
+
+def _agy_labels(agy: Path, conversation: str) -> list[str]:
+    path = agy / "brain" / conversation / ".system_generated" / "logs" / "transcript.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    return [row["type"] + ("+" + ",".join(call["name"] for call in row["tool_calls"]) if row.get("tool_calls") else "")
+            for row in rows]
+
+
+def _conversation_of(argv: list[str]) -> str:
+    return argv[argv.index("--conversation") + 1]
+
+
+def _filters(kit) -> list[int]:
+    """Live status filters writing a file under the kit's workspace (their command line names it)."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            words = (entry / "cmdline").read_bytes().split(b"\0") if entry.name.isdigit() else []
+        except OSError:
+            continue
+        if b"orchestrator.providers.native_store_agy" in words and any(str(kit.ws).encode() in w for w in words):
+            found.append(int(entry.name))
+    return found
+
+
+def _agy_done(kit, keys: tuple[str, ...] = ()) -> None:
+    """The stand-in received only `keys` (never one from the runtime) and ended; no process of the call, no server
+    and no status filter is left."""
+    assert _agy_keys(kit) == list(keys)
+    assert all(any("end" in row for row in _agy_log(kit)) for _start in _agy_log(kit)[:1]), "the stand-in lives"
+    assert (call_processes(kit), _filters(kit)) == ([], [])
+    assert _no_server_left(kit)
+
+
+def _agy_lines(output: str) -> list[str]:
+    return [line for line in output.splitlines() if NOTICE.search(line)]
+
+
+def test_agy_launch_commits_what_a_run_without_chat_commits(kits, agy):
+    plain, chat = _agy_kit(kits, "converse"), _agy_kit(kits, "ok")
+    assert _run(plain, *RUN)[0] == 0
+    code, stdout, stderr = _run(chat, *RUN, "--chat")
+
+    def record(kit):
+        header = json.loads((_run_dir(kit) / "run.json").read_text())
+        prompt = (kit.attempt_dir("item0") / "prompt.txt").read_bytes().replace(_run_dir(kit).name.encode(), b"RUN")
+        return header["program_digest"], _committed(kit), prompt
+
+    assert code == 0, stderr
+    assert record(plain) == record(chat)
+    assert _codes(stdout + stderr) == [("interactive", "interactive")]
+    _agy_done(chat)
+
+
+def test_agy_launch_argv_is_the_row_and_the_contract_resumes_the_conversation_whose_lock_the_client_held(kits, agy):
+    kit = _agy_kit(kits, "ok")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    tui, *contracts = _argvs(kit, "item0")
+    tui_env, *contract_envs = [json.loads(line) for line in (kit.control / "envs-item0.jsonl").read_text().splitlines()]
+    prompt = (kit.attempt_dir("item0") / "prompt.txt").read_text()
+    (start,) = [row for row in _agy_log(kit) if "start" in row]
+
+    assert code == 0, stderr
+    assert tui[:-1] == AGY_ROW and prompt.startswith(tui[-1]) and len(tui[-1]) < len(prompt)
+    assert start["env"]["PATH"] == closed_path(kit.bin)
+    assert (tui_env, contract_envs) == (AGY_STATUS_NAMES, [[]] * len(contracts))
+    assert sorted(_interactive(kit)) == ["cli", "reservation", "schema_version"]
+    assert contracts and {_conversation_of(argv) for argv in contracts} == set(_agy_held(agy))
+    assert _turn_record(kit)["session_id"] == _agy_held(agy)[0]
+    _agy_done(kit)
+
+
+def test_agy_launch_ok_ends_on_a_done_with_its_msg_and_the_start_writes_no_notice(kits, agy):
+    """The start's statuses (sign-in for a second, then idle) end nothing and stand too briefly for a notice; the
+    turn ends on the done value, which carries `app` and `msg`."""
+    kit = _agy_kit(kits, "ok")
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+    record = _turn_record(kit)
+
+    assert code == 0, stderr
+    assert _agy_statuses(kit)[:2] == ["state=blocked:kind=auth", "state=idle"]
+    assert (record["status"], record["index"]) == ({"state": "done", "kind": None},
+                                                   {"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": 0})
+    assert _agy_lines(stdout + stderr) == [] and _agy_lines("\n".join(_activity_lines(kit))) == []
+    _agy_done(kit)
+
+
+def test_agy_usage_of_an_interactive_attempt_is_incomplete(kits, agy):
+    kit = _agy_kit(kits, "ok")
+    assert _run(kit, *RUN, "--chat")[0] == 0
+    usage = json.loads((kit.attempt_dir("item0") / "usage.json").read_text())
+
+    assert (usage["complete"], usage["reason"]) == (False, "interactive_task_turn")
+
+
+def test_agy_headless_with_its_reason_when_the_index_lacks_a_column_the_turn_reads(kits, homes):
+    home = homes.parent / ".gemini" / "antigravity-cli"
+    home.mkdir(parents=True)
+    _agy_index(home, AGY_SCHEMA.replace("not_fully_idle INTEGER, ", ""))
+    kit = _agy_kit(kits, "ok")
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _codes(stdout + stderr) == [("open input", "interactive_store_unsupported")]
+    assert (_interactive(kit), (kit.control / "tui-item0").exists()) == (None, False)
+
+
+def test_agy_headless_with_its_reason_when_the_call_has_no_timeout(kits, agy):
+    kit = _agy_kit(kits, "ok", timeout=None)
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _codes(stdout + stderr) == [("open input", "interactive_no_timeout")]
+    assert (_interactive(kit), (kit.control / "tui-item0").exists()) == (None, False)
+
+
+def test_agy_headless_under_a_spend_cap_with_interactive_capped_run(kits, agy):
+    """A model the price table prices (the stand-in answers any): a Gemini model is refused by the cap before."""
+    kit = _agy_kit(kits, "ok", model="claude-haiku-5-5")
+    _code, stdout, stderr = _run(kit, *RUN, "--chat", "--max-cost-usd", "5")
+
+    assert ("open input", "interactive_capped_run") in _codes(stdout + stderr), stderr
+    assert _interactive(kit) is None
+
+
+def test_agy_trust_dialog_runs_headless_long_before_the_grace_and_no_key_is_sent(kits, agy):
+    kit = _agy_kit(kits, "trust")
+    started = time.monotonic()
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+    lines = [line for line in (stdout + stderr).splitlines() if "interactive_task_not_taken" in line]
+
+    assert code == 0, stderr
+    assert time.monotonic() - started < interactive_turns.START_GRACE_SEC / 2
+    assert _codes(stdout + stderr) == [("interactive", "interactive"), ("open input", "interactive_task_not_taken")]
+    assert len(lines) == 1 and str(kit.ws / "reviews" / "item0") in lines[0]
+    assert "--input-format" in _argvs(kit, "item0")[1]
+    assert _committed(kit) == ['"reviews/item0.md"', '"reviews/serial.md"']
+    _agy_done(kit)
+
+
+def _done_to_end(kit) -> float:
+    """Seconds from the first done the status filter recorded to the stand-in's end."""
+    (status,) = kit.ws.glob(".orchestrate/runs/*/effects/**/interactive-status.jsonl")
+    done = next(row["time"] for row in map(json.loads, status.read_text().splitlines())
+                if row.get("value", "").startswith("state=done"))
+    return next(row["end"] for row in _agy_log(kit) if "end" in row) - done
+
+
+def test_agy_quote_trust_after_the_claim_ends_nothing_and_commits(kits, agy):
+    """The reply shows the dialog's sentence on the pane: the client is ended by the rule, after the quiet window,
+    not on sight of the text."""
+    kit = _agy_kit(kits, "quote_trust")
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _codes(stdout + stderr) == [("interactive", "interactive")]
+    assert _done_to_end(kit) >= interactive_turns.QUIET_SEC
+    _agy_done(kit)
+
+
+@pytest.mark.parametrize("mode", ["exit_unstarted", "no_prompt", "auth"])
+def test_agy_not_taken_runs_headless(kits, agy, monkeypatch, capsys, transport_root, mode):
+    """`auth` stands blocked for a sign-in, `no_prompt` holds its conversation's lock and stores no input,
+    `exit_unstarted` exits first: none took the task, and none left a conversation with an input, so the call runs its
+    open-input task launch. `auth`'s line says that a sign-in is needed."""
+    kit = _agy_kit(kits, mode)
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
+
+    assert _in_process(kit, monkeypatch, "--chat") == 0
+    out, err = capsys.readouterr()
+    (line,) = [line for line in (out + err).splitlines() if "interactive_task_not_taken" in line]
+    assert _codes(out + err) == [("interactive", "interactive"), ("open input", "interactive_task_not_taken")]
+    assert (interactive_turns.AGY_SIGN_IN in line) is (mode == "auth")
+    assert "--input-format" in _argvs(kit, "item0")[1]
+    _agy_done(kit)
+
+
+@pytest.mark.parametrize("mode", ["no_lock", "child_lock"])
+def test_agy_not_claimed_but_an_input_stored_in_the_directory_fails_client_exited(kits, agy, monkeypatch, capsys,
+                                                                                  transport_root, mode):
+    """No lock the client's own process holds, so nothing is claimed and the task is not taken in the runtime's
+    sight; the check before a headless run finds the conversation with the input in the launch directory, so the
+    attempt fails and nothing runs twice."""
+    kit = _agy_kit(kits, mode)
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", 3.0)
+
+    assert _in_process(kit, monkeypatch, "--chat") == 1
+    capsys.readouterr()
+    assert (_failed(kit), len(_argvs(kit, "item0"))) == (["interactive_client_exited"], 1)
+
+
+def test_agy_exit_early_fails_client_exited(kits, agy):
+    kit = _agy_kit(kits, "exit_early")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["interactive_client_exited"], 1), stderr
+
+
+# The end rule (AG3), pinned by when the client is hung up: the transcript of the claimed conversation shows whether
+# the turn the stand-in starts itself (a `SYSTEM_MESSAGE` row, then its reply) ran before the hang-up.
+
+OWN_TURN = ["SYSTEM_MESSAGE", "PLANNER_RESPONSE"]
+
+
+# Stopped on, for a ruling: the index reader's inode guard opens the new file, but the old file's `-wal` and `-shm`,
+# which the held connection kept in place, are read with it, so the replaced index still reads the old row.
+INDEX_REPLACED = pytest.param("index_replaced", marks=pytest.mark.xfail(
+    strict=True, reason="a replaced index is read with the old file's write-ahead log (reported, not chosen)"))
+
+
+@pytest.mark.parametrize("mode", ["bg_after_end", "reconciled", "timer", "subagent", "early_done", INDEX_REPLACED])
+def test_agy_end_waits_for_the_turn_the_session_starts_itself(kits, agy, mode):
+    """`bg_after_end`, `timer`, `subagent`: the status reads working through the wait. `reconciled`: the row reads
+    idle and fully idle through most of it, and the status holds the turn. `early_done`: the status reads done, and
+    the row holds it. `index_replaced`: the old index file reads idle; the new one, read after the inode changed,
+    holds it."""
+    kit = _agy_kit(kits, mode)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert _agy_labels(agy, _agy_held(agy)[0])[-2:] == OWN_TURN
+    _agy_done(kit)
+
+
+def test_agy_reader_a_transcript_rewritten_without_the_input_stays_taken(tmp_path):
+    """The CLI rewrites the transcript shorter when it compacts it, and the rewrite need not keep the task's input
+    row: the task stays taken, so a start grace that runs out later cannot send the task to a headless launch too."""
+    home = tmp_path / ".gemini" / "antigravity-cli"
+    (home / "conversations").mkdir(parents=True)
+    _agy_index(home, AGY_SCHEMA)
+    reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
+                                               tmp_path, 0.0)
+    conversation = str(uuid.uuid4())
+    transcript = home / "brain" / conversation / ".system_generated" / "logs" / "transcript.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("".join(json.dumps(row) + "\n" for row in (
+        {"type": "USER_INPUT", "status": "DONE", "source": "USER_EXPLICIT"},
+        {"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "run_command", "args": {}}]})))
+    reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
+    reader.status_path = tmp_path / "interactive-status.jsonl"
+    childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])     # holds no lock
+    try:
+        reader.read(childless.pid)
+        before = reader.taken()
+        transcript.write_text(json.dumps({"type": "CHECKPOINT", "status": "DONE", "source": "SYSTEM"}) + "\n")
+        reader.read(childless.pid)
+
+        assert (before, reader.taken()) == (True, True)
+    finally:
+        childless.kill()
+        childless.wait(timeout=10)
+        reader.index.close()
+
+
+REPLY = {"type": "PLANNER_RESPONSE", "status": "DONE"}
+INDEX_AT_REST = ("CASCADE_RUN_STATUS_IDLE", 0)
+
+
+def _agy_reader_at_rest(tmp_path: Path, statuses: list[dict], last: tuple[dict, ...] = (REPLY,),
+                        index: tuple | None = INDEX_AT_REST):
+    """A reader whose claimed conversation's transcript is a user input and the rows `last`, whose index row reads
+    `index` (`status`, `not_fully_idle`; None for no row), with `statuses` as the status filter's lines; read once
+    over a parent holding no lock."""
+    home = tmp_path / ".gemini" / "antigravity-cli"
+    (home / "conversations").mkdir(parents=True)
+    _agy_index(home, AGY_SCHEMA)
+    conversation = str(uuid.uuid4())
+    connection = sqlite3.connect(home / "conversation_summaries.db")
+    if index is not None:
+        connection.execute("INSERT INTO conversation_summaries (conversation_id, status, not_fully_idle, "
+                           "workspace_uris) VALUES (?, ?, ?, '[]')", (conversation, *index))
+    connection.commit()
+    connection.close()
+    transcript = home / "brain" / conversation / ".system_generated" / "logs" / "transcript.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("".join(json.dumps(row) + "\n" for row in (
+        {"type": "USER_INPUT", "status": "DONE", "source": "USER_EXPLICIT"}, *last)))
+    reader = interactive_turns._READERS["agy"]({"HOME": str(tmp_path), "PATH": closed_path(tmp_path / "bin")}, None,
+                                               tmp_path, 0.0)
+    reader.session_id, reader.index = conversation, interactive_turns.AgyIndex(home)
+    reader.status_path = tmp_path / "interactive-status.jsonl"
+    reader.status_path.write_text("".join(json.dumps({"time": 0, **line}) + "\n" for line in statuses))
+    childless = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        reader.read(childless.pid)
+    finally:
+        childless.kill()
+        childless.wait(timeout=10)
+        reader.index.close()
+    return reader
+
+
+DONE_VALUE = {"value": "state=done:app=antigravity:msg=VGFzayBjb21wbGV0ZQ=="}
+IDLE_VALUE = {"value": "state=idle:app=antigravity"}
+
+
+@pytest.mark.parametrize("statuses, over", [
+    ([DONE_VALUE], True),
+    ([DONE_VALUE, IDLE_VALUE], True),                     # a key typed at the prompt after the done
+    ([{"value": "state=blocked:kind=auth:app=antigravity"}, IDLE_VALUE], False),      # the start: no done before
+    ([], False),
+    ([{"value": "state=working:app=antigravity"}], False),
+    ([DONE_VALUE, {"value": "state=working:app=antigravity"}, IDLE_VALUE], False),
+    ([DONE_VALUE, {"value": "state=blocked:kind=question:app=antigravity"}], False),
+    ([DONE_VALUE, {"value": "state=failed:app=antigravity"}], False),
+    ([DONE_VALUE, {"value": "app=antigravity"}], False),
+    ([DONE_VALUE, {"too_long": True}], False)],
+    ids=["done", "idle_after_done", "idle_without_done", "none", "working", "working_after_done", "blocked",
+         "unknown_state", "no_state_field", "too_long"])
+def test_agy_reader_the_status_says_done_when_the_last_state_that_is_not_idle_is_done(tmp_path, statuses, over):
+    """Condition 1 of the end rule, over a transcript that ends on a reply and an index row at rest: read through the
+    question a client that exited answers (whether its turn had ended)."""
+    assert _agy_reader_at_rest(tmp_path, statuses).ended_before_exit() is over
+
+
+def _call(name: str) -> dict:
+    return {"name": name, "args": {}}
+
+
+@pytest.mark.parametrize("last, index, over", [
+    ((REPLY,), INDEX_AT_REST, True),
+    (({**REPLY, "tool_calls": [_call("run_command")]}, {"type": "GENERIC", "status": "DONE", "source": "MODEL"}),
+     INDEX_AT_REST, False),
+    (({**REPLY, "tool_calls": [_call("finish")]}, {"type": "GENERIC", "status": "DONE", "source": "MODEL"}),
+     INDEX_AT_REST, True),
+    ((REPLY, {"type": "SYSTEM_MESSAGE", "status": "DONE", "source": "SYSTEM"}), INDEX_AT_REST, False),
+    ((), INDEX_AT_REST, False),
+    ((REPLY,), ("CASCADE_RUN_STATUS_IDLE", 1), False),
+    ((REPLY,), ("CASCADE_RUN_STATUS_RUNNING", 0), False),
+    ((REPLY,), None, False)],
+    ids=["reply", "tool_row", "finish", "system_row", "input_only", "not_fully_idle", "running", "no_row"])
+def test_agy_reader_the_transcript_and_the_index_are_witnesses_that_keep_a_done_turn_open(tmp_path, last, index,
+                                                                                           over):
+    """Conditions 2 and 3 of the end rule, with the status done: the transcript must end on a reply (or a `finish`
+    call and its result) and the index row read idle and fully idle."""
+    assert _agy_reader_at_rest(tmp_path, [DONE_VALUE], last, index).ended_before_exit() is over
+
+
+def test_agy_end_does_not_wait_for_a_daemon(kits, agy):
+    kit = _agy_kit(kits, "daemon")
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    daemons = [pid for pid in call_processes(kit) if b"time.sleep(300)" in Path(f"/proc/{pid}/cmdline").read_bytes()]
+    try:
+        assert code == 0, stderr
+        assert len(daemons) == 1, "the stand-in's daemon is still running"
+        assert _agy_labels(agy, _agy_held(agy)[0])[-1] == "PLANNER_RESPONSE"
+    finally:
+        for pid in daemons:
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("mode, last", [("written_done", ["GENERIC", "PLANNER_RESPONSE"]),
+                                        ("queued", ["USER_INPUT", "PLANNER_RESPONSE"]),
+                                        pytest.param("compacted", ["CHECKPOINT", "PLANNER_RESPONSE"],
+                                                     marks=pytest.mark.xfail(strict=True, reason=(
+                                                         "a transcript compacted to a CHECKPOINT holds no USER_INPUT, "
+                                                         "so it never ends on a reply (reported, not chosen)"))),
+                                        ("finish", ["PLANNER_RESPONSE+finish", "GENERIC"])])
+def test_agy_end_after_the_turns_last_step(kits, agy, mode, last):
+    """`written_done`: a done value another process writes to the pane during a tool step ends nothing. `queued`:
+    the queued line's turn runs before the end. `compacted` and `finish` end after their turn."""
+    kit = _agy_kit(kits, mode)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+    labels = _agy_labels(agy, _agy_held(agy)[0])
+
+    assert code == 0, stderr
+    assert labels[-2:] == last
+    assert labels.count("USER_INPUT") == (2 if mode == "queued" else 1)
+    _agy_done(kit)
+
+
+@pytest.mark.parametrize("mode", ["bg_never", "no_status", "unknown_state", "question", "no_row"])
+def test_agy_end_waits_until_the_timeout(kits, agy, mode):
+    kit = _agy_kit(kits, mode, timeout=10)
+    code, _stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 1, stderr
+    assert (_failed(kit), len(_argvs(kit, "item0"))) == (["provider_timeout"], 1)
+    assert _agy_labels(agy, _agy_held(agy)[0])[-1].startswith("PLANNER_RESPONSE") or mode == "question"
+    _agy_done(kit)
+
+
+def _wait_status(kit, state: str, timeout: float = 30) -> None:
+    _wait(lambda: f"state={state}" in _agy_statuses(kit), timeout=timeout)
+
+
+def _kill_filters(kit) -> None:
+    _wait(lambda: _filters(kit) != [])
+    for pid in _filters(kit):
+        os.kill(pid, signal.SIGKILL)
+
+
+def test_agy_end_waits_until_the_timeout_once_the_status_filter_is_killed(kits, agy):
+    """`early_done`: the filter is killed after it recorded the done while the row holds the turn; the turn the
+    stand-in then starts, and its end, are never recorded, so the status is unknown and the call waits for its
+    timeout, though every other condition holds once that turn has ended."""
+    kit = _agy_kit(kits, "early_done", timeout=14)
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        _wait_status(kit, "done")
+        _kill_filters(kit)
+        _stdout, stderr = process.communicate(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit)) == (1, ["provider_timeout"]), stderr
+    assert _agy_labels(agy, _agy_held(agy)[0])[-2:] == OWN_TURN
+
+
+@pytest.mark.parametrize("mode, code, named", [("no_status", "interactive_status_unseen", None),
+                                               ("question", "interactive_status_blocked", "question"),
+                                               ("unknown_state", "interactive_status_unknown", "stand-in-unknown"),
+                                               ("early_done", "interactive_status_held", "index"),
+                                               ("filter_killed", "interactive_status_unpiped", None)])
+def test_agy_notice_of_a_stalled_rule_is_one_line_to_activity_and_one_to_the_console(kits, agy, monkeypatch, capsys,
+                                                                                     transport_root, mode, code,
+                                                                                     named):
+    import threading
+    kit = _agy_kit(kits, "block" if mode == "filter_killed" else mode, timeout=9)
+    monkeypatch.setattr(interactive_turns, "NOTICE_SEC", 2.0)
+    killer = threading.Thread(target=lambda: (_wait_status(kit, "working"), _kill_filters(kit),
+                                              kit.release("item0")) if mode == "filter_killed" else None)
+    killer.start()
+    try:
+        _in_process(kit, monkeypatch, "--chat")
+    finally:
+        killer.join(timeout=60)
+    out, err = capsys.readouterr()
+    console, activity = _agy_lines(out + err), _agy_lines("\n".join(_activity_lines(kit)))
+
+    assert [NOTICE.search(line).group(1) for line in console] == [code]
+    assert [NOTICE.search(line).group(1) for line in activity] == [code]
+    assert named is None or named in activity[0]
+
+
+@pytest.mark.parametrize("submitted", [False, True], ids=["key_only", "key_and_line"])
+def test_agy_typing_after_the_done(kits, agy, monkeypatch, transport_root, submitted):
+    """Sent once the turn's done stands, inside the quiet window (made 6 s here): a key alone turns the status to
+    `idle`, which still ends the turn; a submitted line turns it to `working`, and the client is hung up only after
+    that turn's end."""
+    import threading
+    kit = _agy_kit(kits, "ok", timeout=40)
+    monkeypatch.setattr(interactive_turns, "QUIET_SEC", 6.0)
+
+    def type_after_the_done():
+        _wait_status(kit, "done")
+        _send(_interactive(kit), *(["more", "Enter"] if submitted else ["x"]))
+
+    thread = threading.Thread(target=type_after_the_done)
+    thread.start()
+    try:
+        assert _in_process(kit, monkeypatch, "--chat", "--quiet") == 0
+    finally:
+        thread.join(timeout=60)
+
+    labels = _agy_labels(agy, _agy_held(agy)[0])
+    assert _agy_statuses(kit)[-1] == ("state=done" if submitted else "state=idle")
+    assert (labels.count("USER_INPUT"), labels[-1], len(_argvs(kit, "item0"))) == (
+        2 if submitted else 1, "PLANNER_RESPONSE", 2)
+
+
+@pytest.mark.parametrize("read_only", [False, True], ids=["read_write", "read_only"])
+def test_agy_hold_by_a_read_write_client_until_it_detaches(kits, agy, read_only):
+    kit = _agy_kit(kits, "ok")
+    process = start_cli(kit, *RUN, "--chat")
+    client = primary = None
+    try:
+        _wait(lambda: _interactive(kit) is not None)
+        record = _interactive(kit)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only)
+        _wait(lambda: _tmux(record, "list-clients", "-F", "#{client_readonly}").split() == [str(int(read_only))])
+        _wait_status(kit, "done")
+        time.sleep(interactive_turns.QUIET_SEC + 3)
+        contracted = len(_argvs(kit, "item0")) > 1
+
+        assert contracted is read_only
+        client.terminate()
+        _stdout, stderr = process.communicate(timeout=120)
+        assert process.returncode == 0, stderr
+        assert len(_argvs(kit, "item0")) == 2
+    finally:
+        if client is not None:
+            client.kill()
+            client.wait(timeout=10)
+            os.close(primary)
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+
+def test_agy_switch_by_a_typed_fork_fails_interactive_session_switched(kits, agy):
+    kit = _agy_kit(kits, "block")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        _wait_status(kit, "working")
+        _send(_interactive(kit), "/fork", "Enter")
+        _wait(lambda: "/" in _agy_keys(kit))
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert (process.returncode, _failed(kit)) == (1, ["interactive_session_switched"]), stderr
+    assert (len(_argvs(kit, "item0")), len(_agy_held(agy))) == (1, 2)       # the source is not resumed
+    assert _turn_record(kit)["ended"] == "session_switched"
+
+
+def test_agy_two_items_in_one_directory_with_one_prompt_each_resume_their_own_conversation(kits, agy):
+    """Two runs in two workspaces started together, the second's item directory a link to the first's: one launch
+    directory, one prompt, two clients, each claiming the conversation its own process holds."""
+    first, second = _agy_kit(kits, "ok"), _agy_kit(kits, "ok")
+    (second.ws / "reviews" / "item0").rmdir()
+    (second.ws / "reviews" / "item0").symlink_to(first.ws / "reviews" / "item0")
+    processes = [start_cli(kit, *RUN, "--chat") for kit in (first, second)]
+    outcomes = [(process.communicate(timeout=180)[1], process.returncode) for process in processes]
+    resumed = [_conversation_of(_argvs(kit, "item0")[1]) for kit in (first, second)]
+
+    assert [code for _stderr, code in outcomes] == [0, 0], outcomes
+    assert sorted(resumed) == _agy_held(agy) and len(set(resumed)) == 2
+    assert [_turn_record(kit)["session_id"] for kit in (first, second)] == resumed
+
+
+def test_agy_map_item_in_an_untrusted_directory_runs_headless_and_the_other_interactive(kits, agy):
+    kit = kits("ok", clis=("agy", "agy"), timeout=40)
+    kit.plan({"item0": "trust", "item1": "ok", "serial": "converse"})
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+
+    assert code == 0, stderr
+    assert sorted(_codes(stdout + stderr)) == [("interactive", "interactive"), ("interactive", "interactive"),
+                                               ("open input", "interactive_task_not_taken")]
+    assert ("--input-format" in _argvs(kit, "item0")[1], _conversation_of(_argvs(kit, "item1")[1])) == (
+        True, _agy_held(agy)[0])

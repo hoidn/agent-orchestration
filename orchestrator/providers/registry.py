@@ -119,6 +119,9 @@ def forks_in_tui(template: Optional[ProviderTemplate]) -> bool:
 # and the last `agy` release whose fork screens were verified, named in a refusal on a screen (no version pin).
 AGY_FORK_TUI = ("agy", "--conversation", "${SESSION_ID}")
 AGY_FORK_VERIFIED = "1.5.20"
+# The last `agy` release whose interactive task turn L3 checked (design AG4): named in the notices of a stalled rule,
+# never a pin.
+AGY_INTERACTIVE_VERIFIED = "1.5.22"
 
 
 # The interactive command that continues an ended plain call's conversation in an operator's own terminal (the
@@ -134,7 +137,7 @@ INTERACTIVE_CONTINUE = {
 # The interactive client that runs a built-in's two-turn task turn under `run --chat` (design
 # provider_interactive_calls N3), keyed by the built-in name; `ProviderRegistry.interactive_call` reads it. Not
 # `interactive_session_support`, which admits a template to phased delivery. A row with `${SESSION_ID}` pins the
-# session's id (Claude); Codex's rows pin none (N6).
+# session's id (Claude); Codex's rows and `agy`'s pin none (N6, AG2).
 _CODEX_INTERACTIVE = ("codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--model", "${model}",
                       "--config", "model_reasoning_effort=${reasoning_effort}", "--config",
                       "check_for_update_on_startup=false", "${PROMPT}")
@@ -143,7 +146,13 @@ INTERACTIVE_LAUNCH = {
                                       "bypassPermissions", "--session-id", "${SESSION_ID}", "${PROMPT}"),
     "codex_unrestricted_workspace": _CODEX_INTERACTIVE,
     "codex_gpt55_unrestricted_workspace": _CODEX_INTERACTIVE,
+    # The headless flags with `-i` for `-p`, the task last; no `--settings`: an untrusted directory's dialog is
+    # refused, never passed (design AG1).
+    "agy": ("agy", "--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions", "-i",
+            "${PROMPT}"),
 }
+# The `agy` TUI's own environment, for its terminal status (design AG3), and no other launch's.
+AGY_INTERACTIVE_ENV = {"AGY_CLI_OSC7501": "on", "AGY_CLI_OSC7501_MESSAGES": "brief"}
 # The variables a surrounding Claude Code session sets (design dashboard_chat X9). The browser terminal unsets them
 # with the result locator (`dashboard/terminal.py` SESSION_UNSET); an interactive client's environment drops them
 # (design provider_interactive_calls N11). Exact names only: headless launches strip no prefix.

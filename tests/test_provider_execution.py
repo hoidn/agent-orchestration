@@ -2791,6 +2791,43 @@ def test_interactive_codex_invocation_environment_drops_the_session_names_but_th
     assert invocation.env[LOCATOR] == os.environ[LOCATOR]
 
 
+# The `agy` row (design AG1; plan T5.2): `-i` with the headless flags, the task last, no session id.
+
+AGY_ROW = ("agy", "--model", "m", "--effort", "e", "--dangerously-skip-permissions", "-i", "the task")
+
+
+@pytest.mark.parametrize("session_id", [None, "u"])
+def test_interactive_agy_argv_equals_the_table_row_with_the_task_last_and_no_id(tmp_path, session_id):
+    invocation, error = _prepare_interactive(ProviderRegistry(), tmp_path, name="agy", task_turn=True,
+                                             session_id=session_id)
+
+    assert error is None, error
+    assert (invocation.resolved_command, invocation.support) == (AGY_ROW, None)
+
+
+@pytest.mark.parametrize("name", ["agy_metered", "agy_plain", "agy"])
+def test_interactive_agy_row_is_the_built_in_agy_only(tmp_path, name):
+    registry = ProviderRegistry()
+    if name == "agy":       # a template a workflow registers under the built-in's name
+        registry.register(ProviderTemplate(name="agy", command=["agy", "-p", "${PROMPT}"], input_mode=InputMode.ARGV))
+
+    assert registry.interactive_call(name) is None
+    assert _prepare_interactive(registry, tmp_path, name=name, task_turn=True)[1]["type"] \
+        == "interactive_unsupported_template"
+
+
+def test_interactive_agy_row_leaves_template_data_unchanged():
+    """`-i` is in no template, and the built-in `agy`'s commands are as before, so template data and the program
+    digest built from it do not change."""
+    registry = ProviderRegistry()
+    assert [name for name in registry.list_providers() if "'-i'" in repr(registry.get(name))] == []
+    template = registry.get("agy")
+    flags = ["--model", "${model}", "--effort", "${effort}", "--dangerously-skip-permissions"]
+    assert (template.command, template.session_support.resume_command) == (
+        ["agy", *flags, "-p", "${PROMPT}"],
+        ["agy", *flags, "--output-format", "stream-json", "--conversation", "${SESSION_ID}", "-p", "${PROMPT}"])
+
+
 def test_interactive_codex_rows_leave_template_data_unchanged():
     """The row's own words are in no template (headless, session or phased command), so template data and the
     program digest built from it do not change."""
