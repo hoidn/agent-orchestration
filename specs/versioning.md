@@ -1401,9 +1401,10 @@ Requests in transitive parallel workers or child `run-ref` programs are refused;
 public provider, confinement, parallel and LSP qualification gates stay separate.
 
 The bounded `orchestrator.py` authoring package traces once at explicit build,
-emits ordinary source at targets 2.35–2.40 (default 2.39), captures supplied
+emits ordinary source at target 2.40, the default and the only admitted
+`TARGET`, captures supplied
 extern manifests without changing their binding meaning, and invokes the
-checked compiler. Native `ask` requires explicit target 2.40. Immutable sources,
+checked compiler. Native `ask` requires target 2.40. Immutable sources,
 configuration and source maps are retained under `.orchestrate/python/` through
 the canonical isolated-worker and frozen-pin build protocol. It adds no executor,
 checkpoint format, provider adapter, Python resume or old-target bypass.
@@ -1891,6 +1892,31 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
     name in a `match` arm, `pure_expr_operand_type_mismatch` to `name_unknown`; one hook call of a
     `let-proc` local without declared types, `proc_ref_binding_parameter_unsupported` to
     `name_unknown`; and one program of three modules, to `procedure_call_unknown`.
+- **Python authoring: delivery and session options on a provider call.** `Provider` and its call
+  take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
+  the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
+  `python_import_or_trace_error`). A `delivery` that is not one plain token is refused while
+  tracing (`python_provider_delivery_invalid`). No Python source that builds today changes its
+  generated text, source map or program digest. The compiler's refusals are unchanged; a refusal
+  at the value of one of the four new options is shown at the Python call line, and one at the
+  value of `model`, `effort` or `timeout_sec` at the workflow's `def` line, as before ([frontend design](../docs/design/python_workflow_frontend.md#provider-call-options)).
+- **Python authoring: a fill the compiler cannot take in place is bound before the call.** A
+  prompt fill, of a provider call or a host question, that is not a Python `str`, `int`, `float`
+  or `bool`, a traced name or a field of one (a Python list, an enum member, a computed value) is
+  bound in `let*` before the call, as `_<fill>` by the callee rule, and the fill reads that name
+  (before: `prompt_fill_identity_unsupported`). No Python source that builds today changes its
+  generated text, source map or program digest
+  ([frontend design](../docs/design/python_workflow_frontend.md#prompts-and-effects)).
+- **Python functions find the manifests beside the source.** `orchestrator.py.build`, `check` and
+  `run` use the `commands.json`, `providers.json` or `prompts.json` beside the source when its
+  keyword is absent, as `py build`, `py check` and `py run` do, and `build` and `check` take
+  explicit keyword parameters. This is a change of behaviour, not only source admitted: a call
+  that passed no keyword and has such a file beside its source now captures it, so a build that
+  failed for a missing binding succeeds, and a build that succeeded without the file gets another
+  build key, program digest and snapshot, and its frozen pin refuses (`python_frozen_changed`)
+  until a normal build. No pair of source and manifests changes its digest. A recorded run resumes
+  as before, because its recipe holds the paths its build used and `resume` reads no default. No
+  target and no row in the compatibility table ([CLI](cli.md#python-authoring-frontend)).
 
 ### Run-time corrections without a new target
 

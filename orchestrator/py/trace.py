@@ -271,6 +271,13 @@ class Trace:
         self.bindings.append((binder, expression))
         return self.reference(binder, expression._annotation, site=expression._site)
 
+    def bind_value(self, value, annotation, *, callee: str, site) -> Expr:
+        """Bind a Python value (a list, an enum member) as the next `_<callee>`; the name is typed `annotation`."""
+        self.validate_value(value, site=site)
+        binder = self.reserve(callee, site=site)
+        self.bindings.append((binder, value))
+        return self.reference(binder, annotation, site=site)
+
     def run(self, function, arguments):
         token = _ACTIVE.set(self)
         try:
@@ -423,10 +430,11 @@ def match(value, *, name=None, **cases):
 
 
 def ask(question, *, returns, timeout_sec=None, show=(), name=None):
-    from .declarations import HostReply, PromptApplication
+    from .declarations import HostReply, PromptApplication, bind_fills
     trace = active_trace()
     if isinstance(question, PromptApplication) and question.prompt.extern_name is not None:
         raise PythonFrontendError("python_host_prompt_extern", "Host questions require a declared prompt application, not Prompt.extern")
+    if isinstance(question, PromptApplication): question = bind_fills(trace, question)
     return trace.bind(trace.expression("ask", (question, returns, timeout_sec, tuple(show)), HostReply[returns]),
                       callee="ask", name=name)
 

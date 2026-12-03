@@ -9,7 +9,8 @@ naming the pinned session and reading `idle` for the quiet window, and no read-w
 hangs the client up (N7) and returns the pinned id, which two-turn's contract and correction launches resume. A call
 that cannot run interactive gets a reason code and runs its task launch as before; so does a client that did not
 take the task (no transcript within the start grace, or an exit before one), which is ended first. The deadline is
-the call's (N8): it bounds the whole turn, a hold included.
+the call's (N8): it bounds the whole turn, a hold included. Every read of the CLI's store goes through the reader of
+the launch row's first word (`_READERS`).
 
 While the turn runs, the client's process group and its tmux server are in the run's live calls (N11 P1): a run's
 first signal ends the turn and hangs the client up, its third SIGKILLs both. `attempt_terminal` gives the commands
@@ -197,6 +198,7 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
         return TaskTurn(None, code)
     session_id = str(uuid.uuid4())
     invocation = _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id)
+    reader = _READERS[invocation.resolved_command[0]](invocation.env, session_id)
     if sum(len(word.encode("utf-8")) + 1 for word in invocation.resolved_command) + PANE_WORDS_ALLOWANCE \
             >= TMUX_COMMAND_LIMIT:
         return TaskTurn(None, "interactive_task_too_long")
@@ -214,14 +216,14 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     try:
         outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
     except BaseException as error:  # a run's signal mid-start: nothing is registered yet, so end what the start made
-        _abandon_start(adapter, reservation, attempt_files, invocation.env, session_id, error)
+        _abandon_start(adapter, reservation, attempt_files, reader, error)
         raise
     if outcome.status != "started":
-        return _failed_start(outcome, reservation, attempt_files, invocation.env, session_id, note)
-    ended = _started_turn(adapter, outcome.handle, reservation, attempt_files, invocation.env, session_id, deadline,
-                          note)
+        return _failed_start(outcome, reservation, attempt_files, reader, note)
+    ended = _started_turn(adapter, outcome.handle, reservation, attempt_files, reader, deadline, note)
     note("Interactive task turn ended" if ended == "idle" else "Interactive task turn: the client did not take it")
-    return TaskTurn(session_id, "interactive") if ended == "idle" else TaskTurn(None, "interactive_task_not_taken")
+    return TaskTurn(reader.session_id, "interactive") if ended == "idle" \
+        else TaskTurn(None, "interactive_task_not_taken")
 
 
 def _transport(workspace: Path):
@@ -241,7 +243,7 @@ def _transport(workspace: Path):
         return None
 
 
-def _abandon_start(adapter, reservation, attempt_files, env, session_id: str, error: BaseException) -> None:
+def _abandon_start(adapter, reservation, attempt_files, reader, error: BaseException) -> None:
     """End the server and client of a start cut short (N11 P1), through the reservation's records as the adapter
     ends a failed start; the error in flight stays the attempt's. Once they are gone, a client that had written its
     transcript leaves the turn's records (N9), as every ending does; one that had not leaves none: nothing ran."""
@@ -251,11 +253,11 @@ def _abandon_start(adapter, reservation, attempt_files, env, session_id: str, er
         return
     _remove_reservation(reservation)
     try:
-        taken = claude_transcript(env, session_id) is not None
+        taken = reader.taken_after_end()
     except NativeStoreError:
         taken = True        # `_record` logs the store's failure
     if taken:
-        _record(attempt_files, env, session_id, _ending(error), (None, None), in_flight=True)
+        _record(attempt_files, reader, _ending(error), in_flight=True)
 
 
 def _remove_reservation(reservation) -> None:
@@ -267,44 +269,43 @@ def _remove_reservation(reservation) -> None:
         logger.warning("[interactive_reservation_not_removed] %s: %s", reservation.path, error)
 
 
-def _failed_start(outcome, reservation, attempt_files, env, session_id: str, note) -> TaskTurn:
+def _failed_start(outcome, reservation, attempt_files, reader, note) -> TaskTurn:
     """A start that did not reach a running client: not taken unless the client wrote the task's transcript before
     it ended (then the task was taken, and the call fails as after any exit, N5)."""
     if not outcome.provider_zero_survivor_proven:
         raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's start failed "
                                    f"({outcome.error_code}) and its cleanup is incomplete")
     _remove_reservation(reservation)
-    if claude_transcript(env, session_id) is not None:
-        _record(attempt_files, env, session_id, "client_exited", (None, None))
+    if reader.taken_after_end():
+        _record(attempt_files, reader, "client_exited")
         raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
-    _record(attempt_files, env, session_id, "not_taken", (None, None))
+    _record(attempt_files, reader, "not_taken")
     note("Interactive task turn: the client did not take it")
     return TaskTurn(None, "interactive_task_not_taken")
 
 
-def _started_turn(adapter, handle, reservation, attempt_files, env, session_id: str, deadline, note) -> str:
+def _started_turn(adapter, handle, reservation, attempt_files, reader, deadline, note) -> str:
     """From a started client to its hang-up and the turn's record (N9), with its process group and tmux server in the
     run's live calls through the hang-up (N11 P1): how the turn ended (`_Watch.run`). Any exception, a run's signal
     included, hangs the client up and writes the record first."""
-    watch = None
     with ExitStack() as live:
         try:
             registered = [_Live(pgid) for pgid in (adapter.client_process_group(), adapter.server_pid())
                           if pgid is not None]
             for registration in registered:
                 live.enter_context(live_invocation(registration))
-            watch = _Watch(adapter, handle, env, session_id, deadline, note,
+            watch = _Watch(adapter, handle, reader, deadline, note,
                            cancelled=lambda: any(registration.cancellation_requested for registration in registered))
             ended = watch.run()
         except BaseException as error:
             _hang_up(adapter, handle, reservation, in_flight=True)
-            _record(attempt_files, env, session_id, _ending(error), _seen(watch), in_flight=True)
+            _record(attempt_files, reader, _ending(error), in_flight=True)
             raise
         _hang_up(adapter, handle, reservation)
-    if ended == "not_taken" and claude_transcript(env, session_id) is not None:
-        _record(attempt_files, env, session_id, "client_exited", _seen(watch))
+    if ended == "not_taken" and reader.taken_after_end():
+        _record(attempt_files, reader, "client_exited")
         raise InteractiveTurnError("interactive_client_exited", "the client ended after taking the task")
-    _record(attempt_files, env, session_id, ended, _seen(watch))
+    _record(attempt_files, reader, ended)
     return ended
 
 
@@ -319,26 +320,17 @@ def _ending(error: BaseException) -> str:
     return "signal" if isinstance(error, KeyboardInterrupt) else "error"
 
 
-def _seen(watch) -> tuple:
-    return (None, None) if watch is None else watch.last_registry
-
-
-def _record(attempt_files, env, session_id: str, ended: str, registry: tuple, *, in_flight: bool = False) -> None:
-    """N9, once the client has ended: `session.jsonl`, a byte copy of the transcript (mode 0600), and
-    `interactive-turn.json` with how the turn ended, its typed and peer counts, its models and the last registry
-    `sessionId` and `status` the poll saw. A failure to write them while an error is in flight is logged; that
-    error stays the attempt's."""
+def _record(attempt_files, reader, ended: str, *, in_flight: bool = False) -> None:
+    """N9, once the client has ended: `session.jsonl`, a byte copy of the reader's session file (mode 0600), and
+    `interactive-turn.json` with how the turn ended and the reader's facts. A failure to write them while an error
+    is in flight is logged; that error stays the attempt's."""
     try:
-        path = claude_transcript(env, session_id)
-        rows = [] if path is None else read_complete_lines(path)[0]
+        path = reader.session_file()
         if path is not None:
             attempt_files.create("session.jsonl", path.read_bytes(), exclusive=True, mode=0o600)
-        facts = claude_turn_facts(rows)
         attempt_files.create("interactive-turn.json", (json.dumps(
-            {"schema_version": "interactive_turn.v1", "session_id": session_id, "ended": ended,
-             "typed": facts.typed, "peer": facts.peer, "models": list(facts.models),
-             "registry": {"session_id": registry[0], "status": registry[1]}}, sort_keys=True) + "\n").encode(),
-            exclusive=True)
+            {"schema_version": "interactive_turn.v1", "ended": ended, **reader.facts()}, sort_keys=True) + "\n"
+        ).encode(), exclusive=True)
     except (OSError, NativeStoreError) as error:
         if in_flight:
             logger.warning("[interactive_record_incomplete] %s", error)
@@ -390,21 +382,99 @@ def _hang_up(adapter, handle, reservation, *, in_flight: bool = False) -> None:
     raise InteractiveTurnError("interactive_cleanup_incomplete", f"the client's cleanup is incomplete: {proof}")
 
 
-class _Watch:
-    """The end rule's poll (N5): the transcript and the registry, never the pane's text."""
+class _ClaudeReader:
+    """What the task turn asks of Claude's store (N5, N6, N9): the pinned session's transcript, read from a byte
+    cursor, and the registry file of the client's process. A reader for another CLI answers the same questions with
+    the same methods (design, "The Codex Client: What It Shares With Claude's And What Is Its Own")."""
 
-    def __init__(self, adapter, handle, env, session_id, deadline, note, cancelled) -> None:
-        self.adapter, self.handle, self.env, self.session_id = adapter, handle, env, session_id
-        self.deadline, self.note, self.cancelled = deadline, note, cancelled
-        self.group = adapter.client_process_group()
-        self.started = time.monotonic()
+    def __init__(self, env: Mapping[str, str], session_id: str) -> None:
+        self.env, self.session_id = env, session_id
         self.path: Path | None = None
         self.rows: list[dict] = []
         self.cursor = 0
         self.idle_since: float | None = None
         self.last_registry: tuple[str | None, object] = (None, None)
+        self.recorded_rows: list[dict] = []
+
+    def read(self, group: int) -> None:
+        """Read what is new in the transcript, whether or not the client lives. The pinned id names the transcript,
+        so Claude's read needs no `group` (the client's process group); a reader that claims its session from the
+        client's processes does."""
+        try:
+            self.path = self.path or claude_transcript(self.env, self.session_id)
+            if self.path is not None:
+                rows, self.cursor = read_complete_lines(self.path, self.cursor)
+                self.rows += rows
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+
+    def read_live(self, group: int, now: float) -> None:
+        """Read only while the client lives: the CLI removes the file when it ends (N6)."""
+        registry = read_claude_registry(self.env, group)
+        if registry.state == "present":
+            self.last_registry = (registry.session_id, registry.status)
+        if self.last_registry == (self.session_id, "idle") and registry.state == "present":
+            self.idle_since = self.idle_since if self.idle_since is not None else now
+        else:
+            self.idle_since = None
+
+    def taken(self) -> bool:
+        """Whether the client has taken the task, by the reads so far while it lives."""
+        return self.path is not None
+
+    def taken_after_end(self) -> bool:
+        """Whether the client took the task, looked up in the store once it has ended; raises `NativeStoreError`."""
+        return claude_transcript(self.env, self.session_id) is not None
+
+    def switched(self) -> bool:
+        """Whether the client has left the pinned session (`/clear`, `/resume`)."""
+        return self.last_registry[0] not in (None, self.session_id)
+
+    def restart_quiet(self) -> None:
+        """A hold restarts the quiet window's clock."""
+        self.idle_since = None
+
+    def quiet(self, now: float) -> bool:
+        """An end marker after the task's prompt row, and the registry `idle` for the whole quiet window."""
+        return claude_turn_facts(self.rows).ended and self.idle_since is not None and now - self.idle_since >= QUIET_SEC
+
+    def ended_before_exit(self) -> bool:
+        """Whether a client that exited had ended its turn, by the rule's last reads."""
+        return claude_turn_facts(self.rows).ended and self.last_registry == (self.session_id, "idle")
+
+    def session_file(self) -> Path | None:
+        """The file `session.jsonl` copies, None when there is none; its complete lines are kept for `facts`."""
+        path = claude_transcript(self.env, self.session_id)
+        self.recorded_rows = [] if path is None else read_complete_lines(path)[0]
+        return path
+
+    def facts(self) -> dict:
+        """The record's facts over the rows `session_file` read, asked after the copy: the session id, the typed and
+        peer counts, the models and the last registry `sessionId` and `status` the poll saw (N9)."""
+        facts = claude_turn_facts(self.recorded_rows)
+        return {"session_id": self.session_id, "typed": facts.typed, "peer": facts.peer, "models": list(facts.models),
+                "registry": {"session_id": self.last_registry[0], "status": self.last_registry[1]}}
+
+
+# The reader of each interactive launch row, by the row's first word.
+_READERS = {"claude": _ClaudeReader}
+
+
+class _Watch:
+    """The end rule's poll (N5): the reader's store and the hold, never the pane's text."""
+
+    def __init__(self, adapter, handle, reader, deadline, note, cancelled) -> None:
+        self.adapter, self.handle, self.reader = adapter, handle, reader
+        self.deadline, self.note, self.cancelled = deadline, note, cancelled
+        self.group = adapter.client_process_group()
+        self.started = time.monotonic()
         self.held = False
         self.hold_unknown = False
+
+    @property
+    def session_id(self) -> str | None:
+        """The reader's session id."""
+        return self.reader.session_id
 
     def run(self) -> str:
         """`idle` once the turn has ended, `not_taken` when the client did not take the task."""
@@ -420,32 +490,19 @@ class _Watch:
         if self.deadline is not None and now >= self.deadline:
             raise InteractiveTurnError("provider_timeout", "evaluated provider failed: the interactive task turn "
                                        "reached the call's timeout")
-        self._read_transcript()
+        self.reader.read(self.group)
         if not self._client_alive():
             return self._exited()
-        if self.path is None:
+        if not self.reader.taken():
             return "not_taken" if now - self.started >= START_GRACE_SEC else None
-        self._read_registry(now)
+        self.reader.read_live(self.group, now)
         held = self._held()
         if held:        # the quiet window starts again once the hold is released: a line typed just before a
-            self.idle_since = None      # detach may reach the session after the detach
-        if self.last_registry[0] not in (None, self.session_id) and not held:
+            self.reader.restart_quiet()     # detach may reach the session after the detach
+        if self.reader.switched() and not held:
             raise InteractiveTurnError("interactive_session_switched", "evaluated provider failed: the client moved "
                                        "to another session (/clear or /resume), so its task turn is not resumed")
-        return "idle" if self._quiet(now) and not held else None
-
-    def _quiet(self, now: float) -> bool:
-        """An end marker after the task's prompt row, and the registry `idle` for the whole quiet window."""
-        return claude_turn_facts(self.rows).ended and self.idle_since is not None and now - self.idle_since >= QUIET_SEC
-
-    def _read_transcript(self) -> None:
-        try:
-            self.path = self.path or claude_transcript(self.env, self.session_id)
-            if self.path is not None:
-                rows, self.cursor = read_complete_lines(self.path, self.cursor)
-                self.rows += rows
-        except NativeStoreError as error:
-            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+        return "idle" if self.reader.quiet(now) and not held else None
 
     def _client_alive(self) -> bool:
         try:
@@ -457,21 +514,11 @@ class _Watch:
     def _exited(self) -> str:
         """The client ended by itself: not taken without a transcript, on to the contract once the turn had ended
         by the rule's last reads, else `interactive_client_exited` (N5)."""
-        if self.path is None:
+        if not self.reader.taken():
             return "not_taken"
-        if claude_turn_facts(self.rows).ended and self.last_registry == (self.session_id, "idle"):
+        if self.reader.ended_before_exit():
             return "idle"
         raise InteractiveTurnError("interactive_client_exited", "the client ended before its task turn did")
-
-    def _read_registry(self, now: float) -> None:
-        """Read only while the client lives: the CLI removes the file when it ends (N6)."""
-        registry = read_claude_registry(self.env, self.group)
-        if registry.state == "present":
-            self.last_registry = (registry.session_id, registry.status)
-        if self.last_registry == (self.session_id, "idle") and registry.state == "present":
-            self.idle_since = self.idle_since if self.idle_since is not None else now
-        else:
-            self.idle_since = None
 
     def _held(self) -> bool:
         """Whether a read-write tmux client is attached to the private server (tmux state, not pane text; the server

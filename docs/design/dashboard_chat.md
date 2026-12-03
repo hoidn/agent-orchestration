@@ -30,8 +30,8 @@ launches of that `agy` ([`agy` Stream Input, As Captured](#agy-stream-input-as-c
 and tmux rest on their help and manual pages and on probes run on this machine with a stand-in
 command ([`ttyd` And tmux, As Probed](#ttyd-and-tmux-as-probed)). What none of these says is under
 [Not Established](#not-established), and no contract assumes it. `codex` was not
-called. Until a tranche lands, the dashboard is read-only and a running call cannot
-be sent anything; a person follows it with `tail -f` on the path `report` prints. This page is
+called. How to use what is built: the monitoring guide's
+[Watch a running run](../workflow_monitoring.md#watch-a-running-run). This page is
 not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the contracts I, O, A, B, S and X below. It consumes
@@ -728,8 +728,8 @@ shell (*observed*).
     offers no link where the wrapper would refuse (X10). After
     entering it, the wrapper refuses unless the directory it is in is the one it checked, so a
     directory swapped for a symlink while the question waits is refused (*tested*). It resolves
-    `tmux` to an absolute path before it enters the directory, so a `tmux` planted there is not
-    run. These checks are the wrapper's; the last one, against a swap after them, is the pane's
+    `tmux` to an absolute path among the absolute entries of `PATH` (an empty or relative entry is
+    skipped) before it enters the directory, so a `tmux` planted there is not run. These checks are the wrapper's; the last one, against a swap after them, is the pane's
     own (X6). When the directory lies outside the run's workspace root, the question says so on
     its directory line, `in <directory> (outside the run's workspace)`;
   - the only values from the run's records among tmux's arguments have a checked shape: the
@@ -742,7 +742,7 @@ shell (*observed*).
   `tmux.sock` is a socket, else it refuses `no_terminal`. It discards input that is already
   waiting (`termios.tcflush`), so that keys typed while the page connected do not reach the
   agent. Then it replaces itself with the type line, word for word, with `tmux` resolved to an
-  absolute path on `PATH`:
+  absolute path among the absolute entries of `PATH`, as for an ended row:
 
   ```text
   tmux -S /tmp/orc-peer-<token>/tmux.sock attach -t orc-peer-<token>:provider-interactive

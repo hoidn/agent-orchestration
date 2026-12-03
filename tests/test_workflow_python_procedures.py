@@ -430,6 +430,39 @@ def test_generated_mirror_preserves_digest_and_sites(tmp_path):
     assert built.program.sites == mirrored.program.sites
 
 
+def test_generated_mirror_with_provider_options_and_a_list_fill(tmp_path):
+    providers = {"providers.review": "codex"}
+    _module, generated, request = generate(tmp_path / "generated", '''
+    @prompt(returns=str)
+    def work(task: Text, rules: Value[list[str]]) -> str:
+        return "Review {task} {rules}"
+    agent = Provider("review", delivery="two-turn")
+    @workflow
+    def run(task: str, session: str) -> str:
+        return agent(work(task=task, rules=["a", "b"]), fork_session=session)
+    ''', providers=providers)
+    built = build_closed_program_bundle(request)
+    mirror_root = tmp_path / "mirror"
+    mirror = mirror_root / "py" / "sample.orc"
+    mirror.parent.mkdir(parents=True)
+    mirror.write_text('''
+    (workflow-lisp (:language "0.1") (:target-dsl "2.40")
+      (defmodule py/sample) (export work run)
+      (defprompt work (:fills (task :text) (rules :value List[String])) -> String
+        "Review {task} {rules}")
+      (defworkflow run ((task String) (session String)) -> String
+        (let* ((_rules (list "a" "b"))
+               (_work (provider-result providers.review :delivery :two-turn :fork-session session
+                        :prompt (work :task task :rules _rules))))
+          _work)))
+    ''', encoding="utf-8")
+    (mirror_root / "providers.json").write_text(json.dumps(providers), encoding="utf-8")
+    mirrored = build_closed_program_bundle(FrontendBuildRequest(
+        source_path=mirror, source_roots=(mirror_root,), workspace_root=mirror_root,
+        entry_workflow="run", provider_externs_path=mirror_root / "providers.json"))
+    assert (built.program.digest, built.program.sites) == (mirrored.program.digest, mirrored.program.sites)
+
+
 @pytest.mark.parametrize("discarded", [
     'done(agent(p()))',
     'cont(state + 1)',

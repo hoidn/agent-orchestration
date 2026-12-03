@@ -33,7 +33,10 @@ session id, in its registry file and a new transcript); `exit_early` (exits 3 be
 registry `busy` 1.5 s after it is read, not at once, as a person's line may reach the real client a moment late).
 `exit_after_prompt` (exits 3 right after writing the task's prompt row, before answering); `pre_row` (writes a
 meta row into its transcript and reads `idle` for 5 s before the task's prompt row); `short_idle` (after its first
-`turn_duration` it reads `idle` for 1 s, then starts a turn of its own with its own `turn_duration`). When it exits it writes `kit/tui-exit-<name>.json`: the number of `turn_duration` rows it wrote by then (`ends`) and
+`turn_duration` it reads `idle` for 1 s, then starts a turn of its own with its own `turn_duration`);
+`exit_after_end` (exits 0 by itself 1.5 s after its `turn_duration`, inside the quiet window); `registry_gone`
+(after its `turn_duration` it reads `idle` for 1 s, then removes its registry file for 5 s, then starts a turn of its own with its own
+`turn_duration`). When it exits it writes `kit/tui-exit-<name>.json`: the number of `turn_duration` rows it wrote by then (`ends`) and
 its exit time (`at`, Unix seconds).
 """
 import json
@@ -187,7 +190,26 @@ def short_idle():
     end()
 
 
-FIRST["short_idle"] = short_idle
+def exit_after_end():
+    answer()
+    end()
+    time.sleep(1.5)
+    raise SystemExit(0)
+
+
+def registry_gone():
+    answer()
+    end()
+    time.sleep(1.0)
+    registry.unlink(missing_ok=True)
+    time.sleep(5.0)
+    set_status("busy")
+    user("<task-notification><status>completed</status></task-notification>", origin="task_notification")
+    answer()
+    end()
+
+
+FIRST.update(short_idle=short_idle, exit_after_end=exit_after_end, registry_gone=registry_gone)
 
 
 def turn(text, first=False):

@@ -4781,6 +4781,25 @@ def _elaborate_generated_relpath_seed(
     )
 
 
+# The keywords `provider-result` admits; the form registry's text for the form contains them.
+_PROVIDER_RESULT_KEYWORDS = (
+    ":prompt",
+    ":inputs",
+    ":returns",
+    ":model",
+    ":effort",
+    ":timeout-sec",
+    ":fork-session",
+    ":continue-session",
+    ":delivery",
+    ":materialization-attempts",
+    ":session-artifact",
+    ":prompt-dependencies",
+    ":context",
+    ":capture-context",
+)
+
+
 def _elaborate_provider_result(
     datum: SyntaxList,
     *,
@@ -4804,23 +4823,7 @@ def _elaborate_provider_result(
         session_state=session_state,
     )
     sections = _keyword_sections(datum.items[2:], form_path=form_path, label="`provider-result`")
-    allowed_sections = {
-        ":prompt",
-        ":inputs",
-        ":returns",
-        ":model",
-        ":effort",
-        ":timeout-sec",
-        ":fork-session",
-        ":continue-session",
-        ":delivery",
-        ":materialization-attempts",
-        ":session-artifact",
-        ":prompt-dependencies",
-        ":context",
-        ":capture-context",
-    }
-    invalid_section = next((name for name in sections if name not in allowed_sections), None)
+    invalid_section = next((name for name in sections if name not in _PROVIDER_RESULT_KEYWORDS), None)
     if invalid_section is not None:
         keyword_node = next(
             item

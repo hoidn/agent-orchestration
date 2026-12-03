@@ -388,14 +388,45 @@ def _build(source_file, *, entry_workflow=None, source_roots=(), workspace_root=
         if root_fd is not None: os.close(root_fd)
 
 
-def build(source_file, **kwargs):
-    """Build source in a fresh process and pin the successful retained recipe."""
-    return _build(source_file, **kwargs)
+def _manifests_beside(source_file, **manifests) -> dict[str, object]:
+    """The three manifest keywords, each absent one filled from its file beside the source.
+
+    The commands' own defaults (`MANIFEST_DEFAULTS`): `commands.json`, `providers.json` and
+    `prompts.json`. An explicit value wins; nothing is printed and `inputs.json` is not read.
+    """
+    from argparse import Namespace
+    from orchestrator.cli.defaults import apply_manifest_defaults
+    args = Namespace(workflow=str(source_file), **manifests)
+    apply_manifest_defaults(args)
+    return {name: getattr(args, name) for name in manifests}
 
 
-def check(source_file, **kwargs):
-    """Trace and compile without executing effects or changing the entry pin."""
-    return _build(source_file, update_pin=False, **kwargs)
+def build(source_file, *, entry_workflow=None, source_roots=(), workspace_root=None,
+          provider_externs_file=None, prompt_externs_file=None, command_boundaries_file=None,
+          imported_workflow_bundles_file=None, frozen=False) -> PythonBuildResult:
+    """Build source in a fresh process and pin the successful retained recipe.
+
+    A manifest keyword left `None` uses the file of the default name beside the source, as
+    `py build` does.
+    """
+    manifests = _manifests_beside(source_file, provider_externs_file=provider_externs_file,
+                                  prompt_externs_file=prompt_externs_file,
+                                  command_boundaries_file=command_boundaries_file)
+    return _build(source_file, entry_workflow=entry_workflow, source_roots=source_roots,
+                  workspace_root=workspace_root, imported_workflow_bundles_file=imported_workflow_bundles_file,
+                  frozen=frozen, **manifests)
+
+
+def check(source_file, *, entry_workflow=None, source_roots=(), workspace_root=None,
+          provider_externs_file=None, prompt_externs_file=None, command_boundaries_file=None,
+          imported_workflow_bundles_file=None, frozen=False) -> PythonBuildResult:
+    """Trace and compile without executing effects or changing the entry pin; manifests as `build`."""
+    manifests = _manifests_beside(source_file, provider_externs_file=provider_externs_file,
+                                  prompt_externs_file=prompt_externs_file,
+                                  command_boundaries_file=command_boundaries_file)
+    return _build(source_file, entry_workflow=entry_workflow, source_roots=source_roots,
+                  workspace_root=workspace_root, imported_workflow_bundles_file=imported_workflow_bundles_file,
+                  frozen=frozen, update_pin=False, **manifests)
 
 
 def _cli_input_items(inputs: Mapping[str, Any] | None) -> list[str]:
