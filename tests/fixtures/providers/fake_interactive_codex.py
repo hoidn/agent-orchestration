@@ -30,11 +30,11 @@ after its end); `work_after_end` (a reasoning `response_item` and a `token_count
 thread's turn ends 4 s after the root's); `subagent_late` (the thread's rollout is created 5 s after the root's end
 and its turn ends 2 s after that); `subagent_never` (the thread's turn never ends); `foreign_thread` (it also holds a
 rollout whose `id`, `session_id` and `parent_thread_id` are of no thread of its session); `switch` (a typed `/new`,
-then a line, opens a second root rollout and writes a first turn there); `decoy` (before its own rollout it writes
-and closes a root rollout with the same `cwd`, a `session_meta.timestamp` 1 s later than its own and a first
-`UserMessage`); `child_writer` (a child in its session, in a process group of its own, writes and holds the rollout,
-the TUI passing it the typed lines, and exits when the TUI does); `handed_off` (the same, with the child in a session
-of its own and no terminal); `ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its
+then a line, opens a second root rollout and writes a first turn there); `decoy` (before its own rollout a child in a
+session of its own writes and closes a root rollout with the same `cwd`, a `session_meta.timestamp` 1 s later than
+its own and a first `UserMessage`, as another client would); `child_writer` (a child in its session, in a process
+group of its own, writes and holds the rollout, the TUI passing it the typed lines, and exits when the TUI does);
+`handed_off` (the same, with the child in a session of its own and no terminal); `ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its
 `task_complete` in two parts, a second apart); `garbled` (writes a line that is not JSON after its `UserMessage`).
 """
 import json
@@ -288,14 +288,27 @@ def hand_over():
         os.waitpid(child, 0)
 
 
+def write_decoy(created):
+    """`decoy`: another client's root rollout, written and closed by a child in a session of its own (so no process
+    of this client's session ever holds it), before this client's own rollout exists."""
+    global STEP
+    child = os.fork()
+    if child == 0:
+        os.setsid()
+        STEP = 0        # no pause: a pause reads the terminal
+        decoy = Rollout(created=created + 1)
+        turn(decoy, fresh=True)
+        decoy.file.close()
+        os._exit(0)
+    os.waitpid(child, 0)
+
+
 def start():
     """The rollout (after a `decoy`'s), with the first turn."""
     time.sleep(0.5)
     created = time.time()
     if mode == "decoy":
-        decoy = Rollout(created=created + 1)
-        turn(decoy, fresh=True)
-        decoy.file.close()
+        write_decoy(created)
     state["root"] = Rollout(created=created)
     if mode == "foreign_thread":
         Rollout(session=str(uuid.uuid4()), parent=str(uuid.uuid4()))

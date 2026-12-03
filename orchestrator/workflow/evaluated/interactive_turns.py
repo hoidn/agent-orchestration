@@ -2,15 +2,17 @@
 N8, plan T1.5).
 
 `task_turn` decides whether the call's task turn runs interactive (N1) and, when it does, runs it: it pins a fresh
-session id, writes `interactive.json`, starts the built-in's interactive launch row (N3) with the task as its first
-prompt (N4) in a private tmux server through the adapter, and polls the session's transcript and Claude's process
-registry every half second until the end rule holds (N5): an end marker after the task's prompt row, the registry
-naming the pinned session and reading `idle` for the quiet window, and no read-write tmux client attached. It then
-hangs the client up (N7) and returns the pinned id, which two-turn's contract and correction launches resume. A call
-that cannot run interactive gets a reason code and runs its task launch as before; so does a client that did not
-take the task (no transcript within the start grace, or an exit before one), which is ended first. The deadline is
-the call's (N8): it bounds the whole turn, a hold included. Every read of the CLI's store goes through the reader of
-the launch row's first word (`_READERS`).
+session id for a row that takes one (Claude's), writes `interactive.json`, starts the built-in's interactive launch
+row (N3) with the task as its first prompt (N4) in a private tmux server through the adapter, and polls the CLI's
+store every half second until the end rule holds (N5) and no read-write tmux client is attached. For Claude: an end
+marker after the task's prompt row, and the registry naming the pinned session and reading `idle` for the quiet
+window. For Codex, which pins no id: the rollout the client's session holds open is claimed (N6), and the task's turn
+has its end with every thread of the session at rest for the quiet window. It then hangs the client up (N7) and
+returns the session's id, which two-turn's contract and correction launches resume. A call that cannot run
+interactive gets a reason code and runs its task launch as before; so does a client that did not take the task (no
+store file within the start grace, or an exit before one), which is ended first. The deadline is the call's (N8): it
+bounds the whole turn, a hold included. Every read of the CLI's store goes through the reader of the launch row's
+first word (`_READERS`).
 
 While the turn runs, the client's process group and its tmux server are in the run's live calls (N11 P1): a run's
 first signal ends the turn and hangs the client up, its third SIGKILLs both. `attempt_terminal` gives the commands
@@ -31,6 +33,7 @@ from pathlib import Path
 import stat
 import shutil
 import subprocess
+import threading
 import time
 from typing import Callable, Mapping
 import uuid
@@ -39,7 +42,8 @@ from orchestrator.providers._interactive_terminal_lifecycle import trusted_reser
 from orchestrator.providers.control import live_invocation
 from orchestrator.providers.interactive_terminal import InteractiveTerminalError, InteractiveTerminalTurnQueueAdapter
 from orchestrator.providers.native_store import (NativeStoreError, claude_transcript, claude_turn_facts,
-                                                 read_claude_registry, read_complete_lines)
+                                                 codex_held_rollouts, codex_rollouts_created_since,
+                                                 codex_thread_facts, read_claude_registry, read_complete_lines)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,7 @@ REASONS = {
     "interactive_unsupported_template": "the template has no interactive client",
     "interactive_capped_run": "the run has a spend cap",
     "interactive_task_leading_dash": "the task begins with '-', which the CLI could read as an option",
+    "interactive_task_one_word": "the task is one word, which the CLI could read as one of its commands",
     "interactive_tmux_unavailable": "tmux is not installed, or its private server's directory cannot be set up",
     "interactive_task_too_long": f"the tmux command would be {TMUX_COMMAND_LIMIT} bytes or more",
     "interactive_task_not_taken": "the client did not take the task (a dialog, or it exited first)",
@@ -182,6 +187,8 @@ def _refusal(executor, node, task: str, capped: bool) -> str | None:
         return "interactive_capped_run"
     if task.startswith("-"):
         return "interactive_task_leading_dash"
+    if len(task.split()) < 2:       # no whitespace inside it (N4): a CLI could read a lone word as its command
+        return "interactive_task_one_word"
     if shutil.which("tmux") is None:
         return "interactive_tmux_unavailable"
     return None
@@ -196,9 +203,10 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     code = _refusal(executor, node, task, capped)
     if code is not None:
         return TaskTurn(None, code)
-    session_id = str(uuid.uuid4())
+    pinned = "${SESSION_ID}" in executor.registry.interactive_call(node["provider"])     # Claude's row; not Codex's
+    session_id = str(uuid.uuid4()) if pinned else None
     invocation = _invocation(node, resolved, task, executor, cwd, env, logical_workspace_root, identity, session_id)
-    reader = _READERS[invocation.resolved_command[0]](invocation.env, session_id)
+    make_reader = _READERS[invocation.resolved_command[0]]
     if sum(len(word.encode("utf-8")) + 1 for word in invocation.resolved_command) + PANE_WORDS_ALLOWANCE \
             >= TMUX_COMMAND_LIMIT:
         return TaskTurn(None, "interactive_task_too_long")
@@ -206,13 +214,15 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     if transport is None:
         return TaskTurn(None, "interactive_tmux_unavailable")
     reservation, adapter = transport
-    attempt_files.create("interactive.json", (json.dumps(
-        {"schema_version": "interactive_task_turn.v1", "cli": invocation.resolved_command[0],
-         "reservation": reservation.to_dict(), "session_id": session_id}, sort_keys=True) + "\n").encode(),
-        exclusive=True)
+    record = {"schema_version": "interactive_task_turn.v1", "cli": invocation.resolved_command[0],
+              "reservation": reservation.to_dict()}
+    if session_id is not None:      # only a pinned id is known before the client starts (N9)
+        record["session_id"] = session_id
+    attempt_files.create("interactive.json", (json.dumps(record, sort_keys=True) + "\n").encode(), exclusive=True)
     watch_line, type_line = attach_lines(reservation.path / "tmux.sock", reservation.session)
     say(console_line("interactive", "interactive", f"attach: {type_line}"))
     note(f"Interactive task turn: watch with `{watch_line}`, type with `{type_line}` (detach: C-b d)")
+    reader = make_reader(invocation.env, session_id, cwd, time.time())     # the client's start, on the store's clock
     try:
         outcome = adapter.start(invocation, deadline=time.monotonic() + ADAPTER_BOUND_SEC)
     except BaseException as error:  # a run's signal mid-start: nothing is registered yet, so end what the start made
@@ -456,8 +466,155 @@ class _ClaudeReader:
                 "registry": {"session_id": self.last_registry[0], "status": self.last_registry[1]}}
 
 
-# The reader of each interactive launch row, by the row's first word.
-_READERS = {"claude": _ClaudeReader}
+# The Codex session ids this run's readers have claimed (N5's check before a headless run leaves them out); a
+# parallel map's items add to it from their own threads.
+_CLAIMED: set[str] = set()
+_CLAIMED_LOCK = threading.Lock()
+
+
+class _CodexReader:
+    """What the task turn asks of Codex's store (N5, N6, N9). No id is pinned: the reader claims the one root rollout
+    that the processes of the client's session hold open, pins those processes, and from then on reads the rollouts
+    they hold, each from a byte cursor of its own. The session's threads are the held rollouts whose `session_id` is
+    the claimed id, and every thread a `SubAgentActivity` item names. `cwd` is the launch directory and `since` the
+    wall-clock time just before the client's start, for the check once the client has ended."""
+
+    def __init__(self, env: Mapping[str, str], session_id: str | None, cwd: Path, since: float) -> None:
+        self.env, self.cwd, self.since = env, cwd, since
+        self.session_id: str | None = None      # the claimed rollout's id
+        self.path: Path | None = None           # the claimed rollout
+        self.pids: frozenset[int] = frozenset()
+        self.held: frozenset[Path] = frozenset()
+        self.rows: dict[Path, list[dict]] = {}
+        self.cursors: dict[Path, int] = {}
+        self.threads: dict[Path, object] = {}   # each rollout read: its `CodexThreadFacts`, None before a full line
+        self.new: set[Path] = set()             # the rollouts that had new lines in the last read
+        self.left = False
+        self.logged: set[Path] = set()
+        self.rest_since: float | None = None
+        self.recorded_rows: list[dict] = []
+
+    def read(self, group: int) -> None:
+        """Read what is new in the rollouts the client's session holds: before the claim, those of every process of
+        session `group` (the pane leader's pid), after it those of the pinned processes only. The claimed rollout is
+        read also once nobody holds it."""
+        try:
+            holders = codex_held_rollouts(self.env, group)
+            if self.path is not None:
+                holders = {pid: paths for pid, paths in holders.items() if pid in self.pids}
+            self.held = frozenset(path for paths in holders.values() for path in paths)
+            self.new = {path for path in self.held | ({self.path} - {None}) if self._read_lines(path)}
+            if self.path is None:
+                self._claim(holders)
+            else:
+                self._check_held()
+        except NativeStoreError as error:
+            raise InteractiveTurnError("interactive_store_unreadable", str(error)) from error
+
+    def _read_lines(self, path: Path) -> bool:
+        rows, self.cursors[path] = read_complete_lines(path, self.cursors.get(path, 0))
+        if rows or path not in self.threads:
+            self.rows[path] = self.rows.get(path, []) + rows
+            self.threads[path] = codex_thread_facts(path, self.rows[path])
+        return bool(rows)
+
+    def _claim(self, holders: Mapping[int, frozenset[Path]]) -> None:
+        """N6: exactly one root rollout held by the session is the claim; two have left it before any claim."""
+        roots = [path for path in self.held if self.threads[path] is not None and self.threads[path].root]
+        if len(roots) > 1:
+            self.left = True
+        elif roots:
+            self.path, self.session_id = roots[0], self.threads[roots[0]].id
+            self.pids = frozenset(pid for pid, paths in holders.items() if self.path in paths)
+            self.held = frozenset(path for pid in self.pids for path in holders[pid])
+            with _CLAIMED_LOCK:
+                _CLAIMED.add(self.session_id)
+
+    def _check_held(self) -> None:
+        """A pinned process holding a root of another id has left the session (`/new`, a resume, a fork); a rollout
+        that is neither of the session nor a root is logged once and otherwise left alone."""
+        for path in self.held:
+            facts = self.threads[path]
+            if facts is None or facts.session_id == self.session_id:
+                continue
+            if facts.root:
+                self.left = True
+            elif path not in self.logged:
+                self.logged.add(path)
+                logger.warning("[interactive_rollout_ignored] %s is held by the client but is no thread of session %s",
+                               path, self.session_id)
+
+    def _rests(self, live: bool) -> bool:
+        """N5's first two conditions: the task's turn has an end, and every thread of the session is at rest: the
+        claimed rollout and the session's other rollouts (those the pinned processes hold when `live`, else every
+        one read), with each thread a `SubAgentActivity` item names among them."""
+        if self.path is None:
+            return False
+        session = {path: facts for path, facts in self.threads.items()
+                   if facts is not None and facts.session_id == self.session_id}
+        named = {thread for facts in session.values() for thread in facts.named_threads}
+        resting = {facts.id: facts.at_rest for path, facts in session.items() if not live or path in self.held}
+        return (session[self.path].task_ended and self.session_id in resting and all(resting.values())
+                and named <= resting.keys())
+
+    def read_live(self, group: int, now: float) -> None:
+        """The quiet window's clock: it runs while the session is at rest, and a new line of the session starts it
+        again."""
+        if not self._rests(live=True):
+            self.rest_since = None
+        elif self.rest_since is None or any(self._of_session(path) for path in self.new):
+            self.rest_since = now
+
+    def _of_session(self, path: Path) -> bool:
+        facts = self.threads.get(path)
+        return facts is not None and facts.session_id == self.session_id
+
+    def taken(self) -> bool:
+        """Whether the client has taken the task: a rollout is claimed, or two roots were held before a claim."""
+        return self.path is not None or self.left
+
+    def taken_after_end(self) -> bool:
+        """Whether the client may have taken the task, once it has ended (N5, the check before a headless run): a
+        claim, or a root TUI rollout of the launch directory created since the client's start that no live process
+        with a terminal holds and this run has not claimed; raises `NativeStoreError`."""
+        if self.path is not None:
+            return True
+        with _CLAIMED_LOCK:
+            claimed = set(_CLAIMED)
+        return bool(codex_rollouts_created_since(self.env, self.cwd, self.since, claimed))
+
+    def switched(self) -> bool:
+        """Whether the client has left the claimed session."""
+        return self.left
+
+    def restart_quiet(self) -> None:
+        """A hold restarts the quiet window's clock."""
+        self.rest_since = None
+
+    def quiet(self, now: float) -> bool:
+        """The task's turn ended and every thread at rest for the whole quiet window, with no new line in it."""
+        return self.rest_since is not None and now - self.rest_since >= QUIET_SEC
+
+    def ended_before_exit(self) -> bool:
+        """Whether a client that exited had ended its turn, by every rollout of the session read."""
+        return self._rests(live=False)
+
+    def session_file(self) -> Path | None:
+        """The claimed rollout, None when nothing was claimed; its complete lines are kept for `facts`."""
+        self.recorded_rows = [] if self.path is None else read_complete_lines(self.path)[0]
+        return self.path
+
+    def facts(self) -> dict:
+        """The record's facts over the rows `session_file` read, asked after the copy: the claimed id, the
+        `UserMessage` items after the task's (`typed`), no peer and the models of the `turn_context` lines (N9)."""
+        facts = codex_thread_facts(self.path, self.recorded_rows) if self.path is not None else None
+        return {"session_id": self.session_id, "typed": max(facts.user_messages - 1, 0) if facts else 0, "peer": 0,
+                "models": list(facts.models) if facts else []}
+
+
+# The reader of each interactive launch row, by the row's first word, made with the client's environment, the
+# pinned id (None for a row that pins none), the launch directory and the wall-clock time just before the start.
+_READERS = {"claude": lambda env, session_id, _cwd, _since: _ClaudeReader(env, session_id), "codex": _CodexReader}
 
 
 class _Watch:

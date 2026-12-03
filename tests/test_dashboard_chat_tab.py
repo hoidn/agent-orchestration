@@ -339,7 +339,6 @@ def test_omp_or_unknown_template_of_a_live_call_has_no_open_input(live, template
 # A live call that never opens its input, even under `--chat`, shows `no_open_input`, not `run_without_chat`.
 
 CLAUDE_ITEM = "(provider-result providers.claude :prompt prompts.item :inputs (task r.dir)"
-CODEX_ITEM = "(provider-result providers.codex :prompt prompts.item :inputs (task r.dir)"
 AGY_ITEM = "(provider-result providers.agy :prompt prompts.item :inputs (task r.dir)"
 SERIAL = "(provider-result providers.claude :prompt prompts.serial :inputs (task reports)"
 SOURCE_ID = "11111111-1111-4111-8111-111111111111"
@@ -388,8 +387,11 @@ def test_reason_of_a_two_turn_call_of_a_template_that_opens_its_input_is_none(tm
                         task=task) == []
 
 
-def test_reason_of_a_two_turn_codex_call_is_no_open_input(tmp_path):
-    assert _live_reason(tmp_path, "item1", item=CODEX_ITEM, operand=":delivery :two-turn") == ["no_open_input"]
+def test_reason_of_a_two_turn_codex_call_under_chat_is_interactive(interactive_live_codex):
+    """Its task turn runs in the Codex client (interactive provider calls plan T3.4), so the live row's reason is
+    `interactive`, as a Claude call's is."""
+    kit, run_root, _record, _process = interactive_live_codex
+    assert chat(_tab(kit.ws, run_root, _names(run_root)["item0"]))["reasons"] == ["interactive"]
 
 
 def test_reason_of_a_live_agy_call_under_chat_is_none_and_it_shows_the_message_line(tmp_path):
@@ -584,21 +586,20 @@ def test_message_a_run_page_whose_messages_directory_is_unreadable_still_renders
 # --- interactive: the live row of a two-turn call whose task turn runs in its CLI's terminal (design N10) ---------
 
 
-@pytest.fixture
-def interactive_live(tmp_path, homes):
-    """A `--chat` run whose one map item, a two-turn Claude call, has its task turn blocked in the stand-in TUI."""
+def _interactive_live(tmp_path, cli: str, taken):
+    """A `--chat` run whose one map item, a two-turn call of `cli`, has its task turn blocked in the stand-in TUI,
+    once `taken(record)` holds; yields the kit, the run root, the interactive record and the run's process."""
     from tests.test_workflow_evaluated_interactive_turn import CALL, _end_servers, _interactive, _wait
     if shutil.which("tmux") is None:
         pytest.skip("tmux is unavailable")
-    kit = build_kit(tmp_path, ("claude",))
+    kit = build_kit(tmp_path, (cli,))
     source = (kit.ws / "main.orc").read_text()
-    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli="claude"),
-                                                    CALL.format(cli="claude") + " :delivery :two-turn"))
+    (kit.ws / "main.orc").write_text(source.replace(CALL.format(cli=cli),
+                                                    CALL.format(cli=cli) + " :delivery :two-turn"))
     kit.plan({"item0": "block", "serial": "converse"})
     process = start_cli(kit, *RUN, "--chat")
     try:
-        _wait(lambda: _interactive(kit) is not None
-              and any(homes.glob(f"projects/*/{_interactive(kit)['session_id']}.jsonl")))
+        _wait(lambda: _interactive(kit) is not None and taken(_interactive(kit)))
         (run_root,) = kit.ws.glob(".orchestrate/runs/*")
         yield kit, run_root, _interactive(kit), process
     finally:
@@ -606,6 +607,20 @@ def interactive_live(tmp_path, homes):
         process.communicate(timeout=120)
         _end_servers(kit)
         kill_call_processes(kit)
+
+
+@pytest.fixture
+def interactive_live(tmp_path, homes):
+    """A `--chat` run whose one map item, a two-turn Claude call, has its task turn blocked in the stand-in TUI."""
+    yield from _interactive_live(tmp_path, "claude",
+                                 lambda record: any(homes.glob(f"projects/*/{record['session_id']}.jsonl")))
+
+
+@pytest.fixture
+def interactive_live_codex(tmp_path, homes):
+    """The same with a two-turn Codex call, once the Codex stand-in has a rollout in the scratch `CODEX_HOME`."""
+    codex = homes.parent / ".codex"
+    yield from _interactive_live(tmp_path, "codex", lambda _record: any(codex.glob("sessions/**/rollout-*.jsonl")))
 
 
 def _state(page: str) -> list[str]:

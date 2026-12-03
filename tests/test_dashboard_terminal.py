@@ -22,7 +22,7 @@ from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests.dashboard_html import chat
 from tests.stand_in_kit import RUN, build_kit, kill_call_processes, start_cli
 from tests.test_dashboard_chat_tab import (BYPASS, CLAUDE_ID, CLAUDE_STREAM, _names, _state, _tab, ended,  # noqa: F401
-                                           interactive_live, live, phased_live)
+                                           interactive_live, interactive_live_codex, live, phased_live)
 from tests.test_workflow_evaluated_dashboard_previews import _agent_turn_run
 from tests.test_workflow_evaluated_interactive_turn import homes  # noqa: F401
 from tests.workflow_evaluated_phased_helpers import (public_case, public_cli, public_phased_cleanup,  # noqa: F401
@@ -1580,6 +1580,36 @@ def test_interactive_wrapper_hung_up_leaves_no_client_and_the_call_commits(inter
         _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
     finally:
         _hang_up(wrapper)                       # what `ttyd` does when the browser tab closes
+    _until(lambda: _clients(record) == [], "the client's end")
+    _until(lambda: _interactive_tab_state(kit, run_root) == ["running"], "the release")
+    kit.release("item0")
+    _out, err = process.communicate(timeout=120)
+    assert process.returncode == 0, err
+
+
+def test_interactive_wrapper_s_client_is_read_write_and_holds_the_turn_of_a_codex_call(interactive_live_codex,
+                                                                                         tmp_path):
+    """T2.1's hold for a Codex row (plan T3.4): the browser terminal's wrapper attaches read-write to the Codex
+    client's live pane and holds its turn."""
+    from orchestrator.workflow.evaluated.interactive_turns import HELD_NOTE
+    kit, run_root, record, _process = interactive_live_codex
+    (path,) = run_root.glob("effects/**/interactive.json")
+    wrapper = _attach_wrapper(kit, run_root, tmp_path)
+    try:
+        clients = _until(lambda: _clients(record), "the wrapper's client")
+        _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+    finally:
+        _hang_up(wrapper)
+    assert (clients, HELD_NOTE in (path.parent / "activity.txt").read_text().splitlines()) == (["0"], True)
+
+
+def test_interactive_wrapper_hung_up_releases_a_codex_call_which_commits(interactive_live_codex, tmp_path):
+    kit, run_root, record, process = interactive_live_codex
+    wrapper = _attach_wrapper(kit, run_root, tmp_path)
+    try:
+        _until(lambda: _interactive_tab_state(kit, run_root) == ["held"], "the hold")
+    finally:
+        _hang_up(wrapper)
     _until(lambda: _clients(record) == [], "the client's end")
     _until(lambda: _interactive_tab_state(kit, run_root) == ["running"], "the release")
     kit.release("item0")
