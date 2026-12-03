@@ -455,6 +455,19 @@ def test_a_map_writes_a_variant_against_the_union_its_place_expects(tmp_path, ru
     assert built.program.digest
 
 
+def test_a_workflow_called_per_item_through_a_lambda_writes_its_call(tmp_path):
+    generated, built, _manifest = _compile_with_commands(tmp_path, '''
+    probe = Command("probe", returns=int)
+    @workflow
+    def worker(repo: str) -> int:
+        return probe("python", "probe.py", repo)
+    @workflow
+    def run(repos: list[str]) -> list[int]:
+        return parallel_map(repos, lambda r: worker(r), max=2, parallel=2, workspace=lambda r: r)
+    ''', _PROBE)
+    assert "(call worker :repo _item0)" in generated.source_path.read_text(encoding="utf-8")
+
+
 def test_the_list_readers_carry_the_element_type(tmp_path):
     # Untyped, the negation would be written `(- 0 ...)` against a Float.
     _, _, built = compile_source(tmp_path, '''

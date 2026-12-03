@@ -291,7 +291,7 @@ no committed step again.
 
 | Code | When, and where it is shown | Meaning |
 | --- | --- | --- |
-| `python_match_binder_required` | While tracing, at the `parallel_map(` line | `body` or `workspace` is not a callable of one parameter |
+| `python_match_binder_required` | While tracing, at the `parallel_map(` line | `body` or `workspace` is not a callable of one parameter. A `@workflow` given as `body` is refused this way; to call a workflow per item, wrap it, `lambda r: worker(r)` |
 | `python_parallel_map_bound_invalid` | While tracing, at the map's line | `max` or `parallel` is not a positive Python integer: `0`, `True`, `2.0` or a traced value such as a workflow parameter |
 | `python_parallel_map_items_untyped` | While tracing, at the map's line | The item type cannot be read: an empty Python list, one of mixed types or of enum members, `rest` of a Python list, or a traced value not typed as a list |
 | `python_parallel_map_workspace_effect` | While tracing, at the map's line | The workspace calls a command or provider, or reads a field of a computed value; the message names the binder found |
