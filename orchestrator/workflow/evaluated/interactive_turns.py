@@ -17,7 +17,8 @@ interactive gets a reason code and runs its task launch as before; so does a cli
 store file within the start grace, or an exit before one), which is ended first. The deadline is the call's (N8): it
 bounds the whole turn, a hold included. Every read of the CLI's store goes through the reader of the launch row's
 first word (`_READERS`); a reader also answers what `agy` needs beyond the reads (AG11): reasons of its own to run
-headless (`headless_reason`), variables for the client's environment (`tui_env`), the started pane (`started`), a
+headless (`headless_reason`), variables for the client's environment (`tui_env`), words added to its launch row
+(`tui_command`: `agy`'s session-only trust of the launch directory), the started pane (`started`), a
 dialog that ends the turn as not taken at once (`refused`) and the sentence of a fallback's line
 (`not_taken_detail`), which Claude's and Codex's answer with nothing.
 
@@ -49,7 +50,8 @@ import uuid
 
 import orchestrator
 from orchestrator.providers._interactive_terminal_lifecycle import trusted_reservation
-from orchestrator.providers.agy_fork import BOUNDS as AGY_FORK_BOUNDS, TRUST, _UUID, _names, _rows, _version
+from orchestrator.providers.agy_fork import (BOUNDS as AGY_FORK_BOUNDS, TRUST, _UUID, _names, _rows, _version,
+                                             agy_trust_settings)
 from orchestrator.providers.control import live_invocation
 from orchestrator.providers.interactive_terminal import InteractiveTerminalError, InteractiveTerminalTurnQueueAdapter
 from orchestrator.providers.native_store import (NativeStoreError, claude_transcript, claude_turn_facts,
@@ -233,6 +235,7 @@ def task_turn(node, resolved, task: str, *, executor, attempt_files, cwd: Path, 
     code = make_reader.headless_reason(invocation.env, resolved.policy.get("timeout_sec"))
     if code is not None:
         return TaskTurn(None, code)
+    invocation = replace(invocation, resolved_command=make_reader.tui_command(invocation.resolved_command, cwd))
     if sum(len(word.encode("utf-8")) + 1 for word in invocation.resolved_command) + PANE_WORDS_ALLOWANCE \
             >= TMUX_COMMAND_LIMIT:
         return TaskTurn(None, "interactive_task_too_long")
@@ -533,6 +536,11 @@ class _ClaudeReader:
     tui_env: Mapping[str, str] = {}
 
     @staticmethod
+    def tui_command(command: tuple[str, ...], _cwd: Path) -> tuple[str, ...]:
+        """The launch row as resolved: nothing is added for this client."""
+        return command
+
+    @staticmethod
     def headless_reason(env: Mapping[str, str], timeout_sec) -> str | None:
         """A reason of its own to run headless, asked before the reservation: none."""
         return None
@@ -709,6 +717,11 @@ class _CodexReader:
     tui_env: Mapping[str, str] = {}
 
     @staticmethod
+    def tui_command(command: tuple[str, ...], _cwd: Path) -> tuple[str, ...]:
+        """The launch row as resolved: nothing is added for this client."""
+        return command
+
+    @staticmethod
     def headless_reason(env: Mapping[str, str], timeout_sec) -> str | None:
         """A reason of its own to run headless, asked before the reservation: none."""
         return None
@@ -753,6 +766,12 @@ class _AgyReader:
     file is asked for (the client has ended by then)."""
 
     tui_env: Mapping[str, str] = AGY_INTERACTIVE_ENV
+
+    @staticmethod
+    def tui_command(command: tuple[str, ...], cwd: Path) -> tuple[str, ...]:
+        """The row with the launch directory trusted for the TUI's session only (`--settings`, AG1), before `-i`:
+        the task stays the last word, and nothing is written to the owner's settings."""
+        return (*command[:-2], "--settings", agy_trust_settings(cwd), *command[-2:])
 
     def __init__(self, env: Mapping[str, str], _session_id: str | None, cwd: Path, _since: float) -> None:
         self.env, self.cwd, self.home = env, cwd, agy_home(env)
@@ -988,7 +1007,7 @@ class _Watch:
         self.adapter, self.handle, self.reader = adapter, handle, reader
         self.deadline, self.note, self.cancelled = deadline, note, cancelled
         self.group = adapter.client_process_group()
-        self.started = time.monotonic()
+        self.grace_from = time.monotonic()      # the start grace counts from here: the start, or a hold's release
         self.held = False
         self.hold_unknown = False
 
@@ -1015,7 +1034,7 @@ class _Watch:
         if not self._client_alive():
             return self._exited()
         if not self.reader.taken():
-            return "not_taken" if self.reader.refused() or now - self.started >= START_GRACE_SEC else None
+            return self._before_taken(now)
         self.reader.read_live(self.group, now)
         held = self._held()
         if held:        # the quiet window starts again once the hold is released: a line typed just before a
@@ -1024,6 +1043,16 @@ class _Watch:
             raise InteractiveTurnError("interactive_session_switched", "evaluated provider failed: the client moved "
                                        "to another session (/clear or /resume), so its task turn is not resumed")
         return "idle" if self.reader.quiet(now) and not held else None
+
+    def _before_taken(self, now: float) -> str | None:
+        """The start grace (N5): a dialog the reader refuses ends the turn at once, attached or not; a read-write
+        client holds the grace, which starts again when it is released, as the quiet window does."""
+        if self.reader.refused():
+            return "not_taken"
+        if self._held():
+            self.grace_from = now
+            return None
+        return "not_taken" if now - self.grace_from >= START_GRACE_SEC else None
 
     def _client_alive(self) -> bool:
         try:

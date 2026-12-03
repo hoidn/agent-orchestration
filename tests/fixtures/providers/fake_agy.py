@@ -87,6 +87,18 @@ def headless():
         value = {"ok": "no"} if step.get("result") == "invalid" else plan.get("value", {"ok": True})
         result.write_text(json.dumps(value), encoding="utf-8")
 
+def trusted_here():
+    """Whether the launch's `--settings` trusts this directory for the session, as the real CLI honours it (E11): no
+    dialog, and nothing written to `settings.json`. Every scratch directory is one the CLI never trusted."""
+    if "--settings" not in argv:
+        return False
+    try:
+        settings = json.loads(argv[argv.index("--settings") + 1])
+    except (IndexError, ValueError):
+        return False
+    return os.getcwd() in {os.path.realpath(path) for path in settings.get("trustedWorkspaces", [])}
+
+
 def tui():
     import tty
     source = argv[argv.index("--conversation") + 1]
@@ -114,7 +126,7 @@ def tui():
     state = {"typed": "", "fork": None, "promo": mode != "no_promo"}
 
     def screen():
-        if mode == "trust" or (mode == "late_trust" and state["typed"]):
+        if mode == "trust" or not trusted_here() or (mode == "late_trust" and state["typed"]):
             return list(TRUST_DIALOG)
         rows = list(transcript)
         if mode == "open_notice":
@@ -238,9 +250,13 @@ class Tui:
       the loss of its terminal: exit 0); ended so while it asks a question, it first appends that call's result row
       with status `CANCELED` and writes the row idle.
 
-    Modes (the first turn unless stated): `ok`; `block` (the reply waits for the release); `trust` (the trust dialog,
-    no store write); `quote_trust` (the reply prints the dialog's sentence); `auth` (the status stays blocked for
-    sign-in, no conversation); `exit_unstarted` (exits 1 before any write); `no_prompt` (the conversation and its lock,
+    Trust: the trust dialog is shown, and nothing written, unless the launch's `--settings` trusts the directory for
+    the session (`trusted_here`), as the real CLI does; `trust` shows it regardless, as a release that ignored the
+    setting would.
+
+    Modes (the first turn unless stated): `ok`; `block` (the reply waits for the release); `trust` (the trust dialog
+    whatever the settings, no store write); `quote_trust` (the reply prints the dialog's sentence); `auth` (the
+    status stays blocked for sign-in, no conversation); `exit_unstarted` (exits 1 before any write); `no_prompt` (the conversation and its lock,
     no input stored); `no_lock` (holds no lock); `child_lock` (holds none; a child it starts holds a new
     conversation's); `bg_after_end` (a background command in a session of its own: after the reply the status stays
     working, the row idle with `not_fully_idle` 1 and the screen shows `1 task(s)` for 5 s; then a `SYSTEM_MESSAGE`
@@ -509,8 +525,9 @@ class Tui:
             self.wait_forever()
         self.pause(1.0)
         self.emit(IDLE)
-        self.draw(TRUST_DIALOG if self.mode == "trust" else None)
-        if self.mode == "trust":
+        untrusted = self.mode == "trust" or not trusted_here()
+        self.draw(TRUST_DIALOG if untrusted else None)
+        if untrusted:
             self.wait_forever()
         self.start_conversation()
         if self.mode == "late_rows":

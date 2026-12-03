@@ -18,6 +18,7 @@ bounds are `Bounds` fields; the screens are those of `agy` `AGY_FORK_VERIFIED`. 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import logging
 import os
 from pathlib import Path
@@ -59,6 +60,13 @@ POLL_SEC = 0.1
 PANE_SIZE = "160x45"
 READY_ROWS = 5
 TRUST = "Do you trust the contents of this project?"
+
+
+def agy_trust_settings(directory: Path) -> str:
+    """The value of `--settings` that trusts `directory`, as an absolute real path, for the TUI's session only: the
+    CLI then shows no trust dialog there and writes nothing to the owner's `settings.json` (the owner's choice,
+    design provider_interactive_calls, open decision 1 (b); seen live, E11). JSON, so any name survives."""
+    return json.dumps({"trustedWorkspaces": [os.path.realpath(directory)]})
 MENU_ROW = "> /fork  Create a branch of the current conversation"
 MENU_HINT = "↑/↓ Navigate · enter Select · tab Complete"
 FORK_LINE = "> /fork"
@@ -325,7 +333,8 @@ class _Tui:
         # tmux gives a pane started from a detached client that client's `PATH`, not the server's environment, so
         # `env` sets the launch's own `PATH` before `agy` is looked up; the TUI's argv is then exactly the template's.
         argv = ["env", "PATH=" + self.env.get("PATH", os.defpath),
-                *(session_id if word == "${SESSION_ID}" else word for word in AGY_FORK_TUI)]
+                *(session_id if word == "${SESSION_ID}" else word for word in AGY_FORK_TUI),
+                "--settings", agy_trust_settings(cwd)]
         try:
             self.backend.start_server(self.socket, self.reservation.session, env=self.env,
                                       timeout_sec=deadline - time.monotonic())

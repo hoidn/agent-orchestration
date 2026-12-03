@@ -2265,13 +2265,59 @@ def test_agy_launch_argv_is_the_row_and_the_contract_resumes_the_conversation_wh
     (start,) = [row for row in _agy_log(kit) if "start" in row]
 
     assert code == 0, stderr
-    assert tui[:-1] == AGY_ROW and prompt.startswith(tui[-1]) and len(tui[-1]) < len(prompt)
+    assert tui[:-1] == [*AGY_ROW[:-1], "--settings", _agy_trusts(kit.ws / "reviews" / "item0"), "-i"]
+    assert prompt.startswith(tui[-1]) and len(tui[-1]) < len(prompt)
     assert start["env"]["PATH"] == closed_path(kit.bin)
     assert (tui_env, contract_envs) == (AGY_STATUS_NAMES, [[]] * len(contracts))
     assert sorted(_interactive(kit)) == ["cli", "reservation", "schema_version"]
     assert contracts and {_conversation_of(argv) for argv in contracts} == set(_agy_held(agy))
     assert _turn_record(kit)["session_id"] == _agy_held(agy)[0]
     _agy_done(kit)
+
+
+def _agy_trusts(directory: Path) -> str:
+    """The `--settings` value that trusts `directory`, as an absolute real path, for the TUI's session only."""
+    return json.dumps({"trustedWorkspaces": [os.path.realpath(directory)]})
+
+
+def test_agy_serial_call_trusts_the_workspace_root_for_its_session_and_writes_no_settings(kits, agy):
+    """A call with no `:workspace` is launched in the workspace root, which is what it trusts; the owner's
+    `settings.json` (here the scratch home's) is not touched."""
+    settings = agy / "settings.json"
+    settings.write_text('{"trustedWorkspaces": ["/somewhere"]}\n')
+    before = (settings.read_bytes(), settings.stat().st_mtime_ns)
+    kit = _agy_serial_kit(kits, "ok", serial="ok")
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+    tui = _argvs(kit, "serial")[0]
+
+    assert code == 0, stderr
+    assert tui[tui.index("--settings") + 1:tui.index("--settings") + 3] == [_agy_trusts(kit.ws), "-i"]
+    assert _codes(stdout + stderr).count(("interactive", "interactive")) == 2
+    assert (settings.read_bytes(), settings.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("name, real", [('it"em \\ 0', None), ("link0", "real0")], ids=["quote_backslash_space",
+                                                                                         "symlink"])
+def test_agy_item_directory_is_trusted_as_its_absolute_real_path(kits, agy, name, real):
+    """The value is JSON, so the CLI reads the directory back whatever its name holds; a directory reached through
+    a link is passed as its real path, which is what the CLI's own working directory reads; the task stays last."""
+    kit = _agy_kit(kits, "ok")
+    if real is None:
+        (kit.ws / "reviews" / name).mkdir()
+    else:
+        (kit.ws / "reviews" / real).mkdir()
+        (kit.ws / "reviews" / name).symlink_to(real)
+    inputs = json.loads((kit.ws / "inputs.json").read_text())
+    inputs["items"][0]["dir"] = f"reviews/{name}"
+    (kit.ws / "inputs.json").write_text(json.dumps(inputs))
+    kit.plan({real or name: "ok", "serial": "converse"})       # the stand-in names itself by its real directory
+    code, stdout, stderr = _run(kit, *RUN, "--chat")
+    tui = _argvs(kit, real or name)[0]
+    trusted = json.loads(tui[tui.index("--settings") + 1])
+
+    assert code == 0, stderr
+    assert (trusted, tui[-2]) == ({"trustedWorkspaces": [str((kit.ws / "reviews" / (real or name)).resolve())]}, "-i")
+    assert _codes(stdout + stderr) == [("interactive", "interactive")]
 
 
 def test_agy_launch_ok_ends_on_a_done_with_its_msg_and_the_start_writes_no_notice(kits, agy):
@@ -3414,3 +3460,148 @@ def test_agy_switch_by_a_fork_then_a_return_under_a_held_terminal_still_fails_sw
 
     assert (process.returncode, _failed(kit), len(_argvs(kit, "item0"))) == (
         1, ["interactive_session_switched"], 1), stderr
+
+
+# --- the hold before the task is taken (all three CLIs): a read-write client holds the start grace ----------------
+#
+# Each client sits where it cannot take the task by itself (Claude's and Codex's stand-in `dialog`, `agy`'s `auth`).
+# The runs are in-process, with the grace shortened; a thread attaches to the pane as a person would.
+
+NEVER_TAKES = {"claude": "dialog", "codex": "dialog", "agy": "auth"}
+HELD_NOTE, RELEASED_NOTE = interactive_turns.HELD_NOTE, interactive_turns.RELEASED_NOTE
+GRACE = 2.0
+
+
+class _Person(threading.Thread):
+    """Attaches to the call's pane once it exists (read-write unless `read_only`), types `typed` after `type_at`
+    seconds if given, and detaches after `hold` seconds or once the server has gone. Times are Unix seconds."""
+
+    def __init__(self, kit, *, read_only: bool = False, hold: float, typed: str | None = None,
+                 type_at: float = 0.0) -> None:
+        super().__init__(daemon=True)
+        self.kit, self.read_only, self.hold, self.typed, self.type_at = kit, read_only, hold, typed, type_at
+        self.attached = self.detached = None
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            self._attend()
+        except BaseException as error:      # reported by the test, not lost in the thread
+            self.error = error
+
+    def _attend(self) -> None:
+        _wait(lambda: _interactive(self.kit) is not None, timeout=60)
+        record = _interactive(self.kit)
+        _wait(lambda: interactive_turns.WINDOW in _tmux(record, "list-windows", "-F", "#{window_name}"))
+        client, primary = _attach(record, read_only=self.read_only)
+        os.set_blocking(primary, False)
+        try:
+            _wait(lambda: _drained(primary) and _tmux(record, "list-clients", "-F", "#{client_readonly}").split()
+                  == ["1" if self.read_only else "0"])
+            self.attached = time.time()
+            typed = self.typed
+            while time.time() - self.attached < self.hold and _server_alive(record):
+                if typed is not None and time.time() - self.attached >= self.type_at:
+                    _send(record, typed, "Enter")
+                    typed = None
+                _drained(primary)
+                time.sleep(0.1)
+        finally:
+            client.terminate()
+            client.wait(timeout=10)
+            os.close(primary)
+            self.detached = time.time()
+
+
+def _drained(primary: int) -> bool:
+    """Read what the attached terminal was sent, so tmux never waits on a full terminal; always true."""
+    try:
+        while os.read(primary, 65536):
+            pass
+    except OSError:         # nothing more to read now (or the terminal closed)
+        pass
+    return True
+
+
+def _held_run(kits, monkeypatch, cli: str, mode: str, person_options: dict, timeout: int = 60):
+    """An in-process `--chat` run of one two-turn call of `cli` in `mode`, with a person attending its pane."""
+    kit = kits(mode, clis=(cli,), timeout=timeout)
+    monkeypatch.setattr(interactive_turns, "START_GRACE_SEC", GRACE)
+    person = _Person(kit, **person_options)
+    person.start()
+    try:
+        code = _in_process(kit, monkeypatch, "--chat")
+    finally:
+        person.join(timeout=60)
+    assert person.error is None, person.error
+    return kit, code, person
+
+
+def _client_end(kit, cli: str) -> float:
+    """When the stand-in client of `item0` ended (Unix seconds), by its own record."""
+    if cli == "agy":
+        return next(row["end"] for row in _agy_log(kit) if "end" in row)
+    return _tui_exit(kit)["at"]
+
+
+@pytest.mark.parametrize("cli", sorted(NEVER_TAKES))
+def test_hold_before_the_task_is_taken_holds_the_start_grace_and_a_release_starts_it_again(
+        kits, agy, codex, monkeypatch, capsys, transport_root, cli):
+    kit, code, person = _held_run(kits, monkeypatch, cli, NEVER_TAKES[cli], {"hold": 3 * GRACE})
+    out, err = capsys.readouterr()
+    ended = _client_end(kit, cli)
+
+    assert code == 0, err
+    assert _codes(out + err)[-1][1] == "interactive_task_not_taken"
+    assert person.detached + GRACE - 0.5 <= ended, (ended - person.attached, person.detached - person.attached)
+    assert [_activity_lines(kit).count(line) for line in (HELD_NOTE, RELEASED_NOTE)] == [1, 1]
+
+
+@pytest.mark.parametrize("cli", sorted(NEVER_TAKES))
+def test_hold_read_only_before_the_task_is_taken_leaves_the_start_grace_running(
+        kits, agy, codex, monkeypatch, capsys, transport_root, cli):
+    kit, code, person = _held_run(kits, monkeypatch, cli, NEVER_TAKES[cli], {"read_only": True, "hold": 4 * GRACE})
+    out, err = capsys.readouterr()
+
+    assert code == 0, err
+    assert _codes(out + err)[-1][1] == "interactive_task_not_taken"
+    assert _client_end(kit, cli) < person.attached + GRACE + 1.5
+    assert HELD_NOTE not in _activity_lines(kit)
+
+
+TAKES_LATE = {"claude": ("dialog", "go on"), "codex": ("dialog", "go on"), "agy": ("late_rows", None)}
+
+
+@pytest.mark.parametrize("cli", sorted(TAKES_LATE))
+def test_hold_before_the_task_is_taken_then_the_client_takes_it_and_the_turn_ends_as_usual(
+        kits, agy, codex, monkeypatch, capsys, transport_root, cli):
+    """Claude's and Codex's dialog is answered by the attached person past the grace; `agy`'s input row lands 3 s
+    after its lock, past the grace. Without the hold each would be ended at the grace."""
+    mode, typed = TAKES_LATE[cli]
+    kit, code, _person = _held_run(kits, monkeypatch, cli, mode,
+                                   {"hold": 3 * GRACE, "typed": typed, "type_at": GRACE + 1.0})
+    out, err = capsys.readouterr()
+
+    assert code == 0, err
+    assert _codes(out + err) == [("interactive", "interactive")]
+    assert _committed(kit) == ['"reviews/item0.md"', '"reviews/serial.md"']
+
+
+@pytest.mark.parametrize("cli", sorted(NEVER_TAKES))
+def test_hold_before_the_task_is_taken_is_bounded_by_the_call_timeout(
+        kits, agy, codex, monkeypatch, capsys, transport_root, cli):
+    kit, code, _person = _held_run(kits, monkeypatch, cli, NEVER_TAKES[cli], {"hold": 30.0}, timeout=6)
+    capsys.readouterr()
+
+    assert (code, _failed(kit), len(_argvs(kit, "item0"))) == (1, ["provider_timeout"], 1)
+
+
+def test_hold_does_not_keep_an_agy_trust_dialog_the_runtime_refuses(kits, agy, codex, monkeypatch, capsys,
+                                                                    transport_root):
+    """`trust` shows the dialog whatever the session settings: it is refused on sight, attached or not."""
+    kit, code, person = _held_run(kits, monkeypatch, "agy", "trust", {"hold": 6 * GRACE})
+    out, err = capsys.readouterr()
+
+    assert code == 0, err
+    assert _codes(out + err)[-1][1] == "interactive_task_not_taken"
+    assert person.attached < _client_end(kit, "agy") < person.attached + GRACE

@@ -83,8 +83,12 @@ def label(row: dict) -> str:
 class Pane:
     """One stand-in TUI in its own tmux server, and the readers of what it shows and writes."""
 
-    def __init__(self, root: Path, mode: str, *, status_on: bool = True, prompt: str = "T1") -> None:
+    def __init__(self, root: Path, mode: str, *, status_on: bool = True, prompt: str = "T1",
+                 trusted: str | None = "") -> None:
+        """`trusted`: the directory the launch's `--settings` trusts for the session, the pane's own (`""`, as the
+        runtime passes it) or another; None passes no `--settings`."""
         self.root, self.mode, self.prompt = root, mode, prompt
+        self.trusted = trusted
         self.home, self.kit, self.bin, self.cwd = root / "home", root / "kit", root / "bin", root / "work dir"
         self.store = self.home / ".gemini" / "antigravity-cli"
         self.index = self.store / "conversation_summaries.db"
@@ -99,11 +103,13 @@ class Pane:
 
     def start(self) -> "Pane":
         for path in (self.home, self.kit, self.bin, self.cwd):
-            path.mkdir(parents=True)
+            path.mkdir(parents=True, exist_ok=True)
         (self.bin / "agy").write_text(f"#!{sys.executable}\n" + FAKE_AGY.read_text(), encoding="utf-8")
         (self.bin / "agy").chmod(0o700)
+        settings = [] if self.trusted is None else [
+            "--settings", json.dumps({"trustedWorkspaces": [self.trusted or os.path.realpath(self.cwd)]})]
         agy = shlex.join(["agy", "--model", "stand-in", "--effort", "low", "--dangerously-skip-permissions",
-                          "-i", self.prompt])
+                          *settings, "-i", self.prompt])
         wrapper = (f"while [ ! -e {shlex.quote(str(self.go))} ]; do sleep 0.05; done; {agy}; "
                    f"echo $? > {shlex.quote(str(self.exit_file))}")
         self.tmux("new-session", "-d", "-x", "160", "-y", "45", "-s", "s", "-c", str(self.cwd), wrapper)
@@ -501,6 +507,27 @@ def test_trust_shows_the_dialog_and_writes_nothing(pane):
     p.wait(lambda: any(agy_fork.TRUST in row for row in p.screen()), "the dialog")
     time.sleep(1.5)
     assert (list(p.store.rglob("*")) if p.store.exists() else [], WORKING in p.statuses()) == ([], False)
+
+
+@pytest.mark.parametrize("trusted", [None, "/elsewhere"], ids=["no_settings", "another_directory"])
+def test_untrusted_directory_shows_the_dialog_unless_the_session_settings_trust_it(pane, trusted):
+    """As the real CLI (E11): every scratch directory is one it never trusted."""
+    p = pane("ok", trusted=trusted)
+    p.wait(lambda: any(agy_fork.TRUST in row for row in p.screen()), "the dialog")
+    time.sleep(1.5)
+    assert (list(p.store.rglob("*.db")) if p.store.exists() else [], WORKING in p.statuses()) == ([], False)
+
+
+def test_session_settings_that_trust_the_directory_show_no_dialog_and_write_no_settings(pane, tmp_path):
+    settings = tmp_path / "p0" / "home" / ".gemini" / "antigravity-cli" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"trustedWorkspaces": ["/somewhere"]}\n')
+    before = (settings.read_bytes(), settings.stat().st_mtime_ns)
+    p = pane("ok")
+    cid = p.conversation()
+    p.wait(lambda: done_seen(p), "done")
+    assert (any(agy_fork.TRUST in row for row in p.screen()), p.labels(cid)[:1]) == (False, ["USER_INPUT"])
+    assert (settings.read_bytes(), settings.stat().st_mtime_ns) == before
 
 
 def test_quote_trust_prints_the_sentence_after_the_conversation_exists(pane):

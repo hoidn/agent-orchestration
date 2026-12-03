@@ -762,6 +762,11 @@ def tuis(root: Path) -> list[dict]:
     return list(found.values())
 
 
+def _trusts(directory: Path) -> str:
+    """The `--settings` value that trusts `directory` for the TUI's session only (design AG1, open decision 1 (b))."""
+    return json.dumps({"trustedWorkspaces": [os.path.realpath(directory)]})
+
+
 def headless_launches(root: Path) -> list[list[str]]:
     return [row["argv"] for row in _kit_rows(root, "headless.jsonl")]
 
@@ -894,7 +899,7 @@ def test_agy_fork_types_only_the_fork_keys_and_resumes_the_new_fork(tmp_path, mo
     usage = json.loads((attempt / "usage.json").read_text())
     assert (tui["argv"], tui["keys"], fork_id != AGY_ID, (agy_store() / f"{fork_id}.db").exists(),
             source.read_bytes() == before, memo(root)[-1]["value"]) == (
-        ["--conversation", AGY_ID], KEYS, True, True, True, {"ok": True})
+        ["--conversation", AGY_ID, "--settings", _trusts(root)], KEYS, True, True, True, {"ok": True})
     assert (sorted(record), record["agy_version"], record["fork_id"], record["session_id"], str(source) in evidence,
             sorted(record["source_before"])) == (
         ["agy_version", "cli", "fork_id", "home", "session_id", "source_after", "source_before"], "1.5.20", fork_id,
@@ -1404,6 +1409,7 @@ def test_live_check_program_forks_once_in_each_directory(tmp_path):
                "--input", f"dir_b={dirs[1]}")
     assert done.returncode == 0, done.stderr
     launches = _kit_rows(root, "headless.jsonl")
+    assert sorted(tui["argv"][-2:] for tui in tuis(root)) == [["--settings", _trusts(directory)] for directory in dirs]
     assert (sorted(tui["cwd"] for tui in tuis(root)), sorted({row["cwd"] for row in launches}), len(launches),
             len({conversation(row["argv"]) for row in launches}), memo(root)[-1]["value"]) == (
         [str(directory) for directory in dirs], [str(directory) for directory in dirs], 4, 2, [{"word": "HERON-7Q"}] * 2)
