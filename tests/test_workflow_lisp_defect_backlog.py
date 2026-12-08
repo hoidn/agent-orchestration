@@ -146,6 +146,17 @@ the digest pin let-proc-arm-field-let-in-procedure were entered by the fix of le
 differential, and the open rows let-proc-arm-binder-hides-int-passed, -beside-command and -if-condition by its review.
 The digest pins binder-origin-local-from-other-module-macro, -same-named-files and -two-modules-if-condition-masked
 were entered by Task 1 of the binding-identity design (2026-12-08).
+Rows let-proc-arm-binder-after-command, -beside-command-in-procedure, -loop-operand, -beside-command-hidden-at-call
+and the digest pin let-proc-arm-binder-passed-beside-command were entered by the fix of -beside-command (2026-12-08),
+the open rows let-proc-arm-binder-operand-hidden-at-call(-passed), with the control -hidden-at-call-tail, and
+let-proc-arm-binder-in-match-subject by its differential; rows let-proc-arm-binder-two-modules(-beside-command,
+-if-condition) and the open rows -two-modules-tail, -loop-state-hidden-at-call and -operand-loop-composition by its
+review; that fix, parked, was re-applied by Task 2 of the binding-identity design (2026-12-08), which entered rows
+let-proc-arm-binder-if-condition-passed-other-module, -copy-in-own-arm(-beside-command) and the digest pins
+-macro-two-modules-command-in-lib and -nested-macro-two-modules, and its differential the open row
+let-proc-arm-binder-two-modules-own-local; its guard (an arm in a procedure whose name two modules define keeps
+`main`'s behaviour) put -two-modules-beside-command back in KNOWN, and its review entered the open rows
+-two-modules-own-local-generic(-callee).
 """
 
 from __future__ import annotations
@@ -282,9 +293,17 @@ KNOWN: dict[str, tuple] = {
     "let-proc-literal-binder-imported-beside-library-consumer": CAPTURED_COMMAND,
     "let-proc-arm-binder-hides-let": refused("proc_ref_binding_type_invalid"),
     "let-proc-arm-binder-hides-int-passed": refused("record_field_unknown"),
-    "let-proc-arm-binder-beside-command": CAPTURED_COMMAND,
-    "let-proc-arm-binder-if-condition": CAPTURED_COMMAND,
     "local-if-match-procedure-copied-twice": value(1717),
+    "let-proc-arm-binder-operand-hidden-at-call": value(190),
+    "let-proc-arm-binder-operand-hidden-at-call-passed": value(190, "y"),
+    "let-proc-arm-binder-in-match-subject": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-tail": value(90),
+    "let-proc-arm-binder-loop-state-hidden-at-call": CAPTURED_COMMAND,
+    "let-proc-arm-binder-operand-loop-composition": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-beside-command": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-own-local": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-own-local-generic": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-own-local-generic-callee": CAPTURED_COMMAND,
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
@@ -632,6 +651,16 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "computed-capture-same-name-helper": CAPTURED_COMMAND,
     "computed-capture-imported-record-via": ("refused", "type_unknown"),
     "computed-capture-macro-written": CAPTURED_COMMAND,
+    "let-proc-arm-binder-operand-hidden-at-call": ("value", 190),
+    "let-proc-arm-binder-operand-hidden-at-call-passed": ("value", 190, "y"),
+    "let-proc-arm-binder-in-match-subject": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-tail": ("value", 90),
+    "let-proc-arm-binder-loop-state-hidden-at-call": CAPTURED_COMMAND,
+    "let-proc-arm-binder-operand-loop-composition": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-beside-command": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-own-local": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-own-local-generic": CAPTURED_COMMAND,
+    "let-proc-arm-binder-two-modules-own-local-generic-callee": CAPTURED_COMMAND,
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1063,6 +1092,29 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-arm-binder-hides-int-passed": ("value", 17),
     "let-proc-arm-binder-beside-command": ("value", 17, "e"),
     "let-proc-arm-binder-if-condition": ("value", 1),
+    "let-proc-arm-binder-after-command": ("value", 17, "e"),
+    "let-proc-arm-binder-beside-command-in-procedure": ("value", 17, "e"),
+    "let-proc-arm-binder-loop-operand": ("value", 17, "e"),
+    "let-proc-arm-binder-beside-command-hidden-at-call": ("value", 57, "e"),
+    "let-proc-arm-binder-passed-beside-command": ("value", 17, "e", "y"),
+    "let-proc-arm-binder-operand-hidden-at-call": ("value", 157),
+    "let-proc-arm-binder-operand-hidden-at-call-passed": ("value", 157, "y"),
+    "let-proc-arm-binder-hidden-at-call-tail": ("value", 57),
+    "let-proc-arm-binder-in-match-subject": ("value", 17),
+    "let-proc-arm-binder-two-modules": ("value", 57, "e"),
+    "let-proc-arm-binder-two-modules-beside-command": ("value", 57, "e"),
+    "let-proc-arm-binder-two-modules-if-condition": ("value", 1),
+    "let-proc-arm-binder-two-modules-tail": ("value", 57),
+    "let-proc-arm-binder-loop-state-hidden-at-call": ("value", 57, "e"),
+    "let-proc-arm-binder-operand-loop-composition": ("value", 9, "e", "e"),
+    "let-proc-arm-binder-if-condition-passed-other-module": ("value", 1),
+    "let-proc-arm-binder-copy-in-own-arm": ("value", 1),
+    "let-proc-arm-binder-copy-in-own-arm-beside-command": ("value", 47, "e", "e"),
+    "let-proc-arm-binder-macro-two-modules-command-in-lib": ("value", 64, "l"),
+    "let-proc-arm-binder-nested-macro-two-modules": ("value", 64, "e", "l"),
+    "let-proc-arm-binder-two-modules-own-local": ("value", 105, "l"),
+    "let-proc-arm-binder-two-modules-own-local-generic": ("value", 105, "l"),
+    "let-proc-arm-binder-two-modules-own-local-generic-callee": ("value", 105, "l"),
     "local-if-match-procedure-copied-twice": ("value", 1725),
     "binder-origin-local-from-other-module-macro": ("value", 7),
     "binder-origin-same-named-files": ("value", 57, "e", "l"),
@@ -1135,6 +1187,9 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "B1": ("B1-two-paths",),
     "B2-let": ("B2-no-reference",), "B2-arm": ("B2-no-reference",),
     "B4": ("B4-no-caller-binding",),
+    "let-proc-arm-binder-operand-hidden-at-call": ("let-proc-arm-binder-hidden-at-call-tail",),
+    "let-proc-arm-binder-two-modules-tail": ("let-proc-arm-binder-two-modules",),
+    "let-proc-arm-binder-operand-hidden-at-call-passed": ("let-proc-arm-binder-hidden-at-call-tail",),
     "C1": ("C1-local",),
     "D4-loop": ("D4-if", "D4-cond"), "D4-map-value": ("D4-map",), "D4-map-bound": ("D4-map",),
     "D7": ("D7-bound",), "D7-hoisted": ("D7-bound",),
@@ -1294,6 +1349,19 @@ T91_GO = (f"(defproc go ((n Int)) -> Int (let* ((v (+ n {E('e', 1, 'Int')}))) "
 T95_P = "(defproc p ((v Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n VALUE))) (r v)))"
 BX = "(defrecord Bx (n Int))"
 ARM_V = "(defunion V (C (r Bx)) (E (why String)))"
+ARM_TWO_M = ("(defproc p ((k Int)) -> Int (match (variant U A :n k) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
+             "(L.p (proc-ref g) 40))) ((B b) 0)))")
+ARM_TWO_LIB = (f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (+ {E('e', 0, 'Int')} (match (variant U A :n k) "
+               "((A a) (+ a.n (f 10))) ((B b) 0))))")
+ARM_INC = "(defproc inc ((x Int)) -> Int (+ x 1))"
+ARM_Q = "(defproc q ((x Int)) -> Int (p (proc-ref inc) x))"
+ARM_SND = "(defproc snd ((g2 ProcRef[Int -> Int]) (v Int)) -> Int v)"
+ARM_MM = ("(defmacro mm (s h v) (match s ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (+ a.n (h (proc-ref g) v)))) "
+          "((B b) 0)))")
+ARM_OWN_LIB = module("() -> Int 1", U, "(defproc ap1 ((f ProcRef[Int -> Int]) (v Int)) -> Int (f v))",
+                     f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (+ {E('l', 0, 'Int')} (match (variant U A "
+                     ":n k) ((A a) (let-proc ((h ((x Int)) -> Int (+ x a.n))) (+ a.n (+ (ap1 (proc-ref h) 1) (f 10))))) "
+                     "((B w) 0))))", name="lib", head="(export U p run)")
 ARM_P = ("(defproc p ((k Int)) -> Int (match (variant U A :n k) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
          "(g 10))) ((B b) 0)))")
 # Two `bind-proc`s over a field (FIELD) of `b`, with `b` bound again between them, both passed on.
@@ -2361,14 +2429,145 @@ ROWS: dict[str, Row] = {
         "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)))", U),
     "let-proc-arm-binder-hides-int-passed": row(value(17), "() -> Int (let* ((a 50)) (match (variant U A :n 7) ((A a) "
         "(let-proc ((g ((x Int)) -> Int (+ x a.n))) (apply1 (proc-ref g) 10))) ((B b) 0)))", U, AP),
-    # Open, found by that review: such a local beside a command in one expression (before or after the `match`, also
-    # in a procedure with an effect), or in an `if` condition (`main`: the typecheck crash; here
-    # `CommandScopeContext.bind`, "command capture has no retained binder"). The command bound with `let*` first, or
-    # the field bound with `let*` first, runs.
+    # Found by that review: such a local beside a command in one expression, or in an `if` condition (`main` of
+    # 2026-12-08: `CommandScopeContext.bind`, "command capture has no retained binder"; fixed 2026-12-08). The
+    # operand normalization rebuilt the `match` arms without their binder identity, which the capture names; it is
+    # kept aside now (`MatchArm.scope_identity`). The command after the `match`, in a procedure with an effect, a
+    # loop operand whose body is the `match`, the local called under an inner arm that hides the captured name.
     "let-proc-arm-binder-beside-command": row(value(17, "e"), f"() -> Int (+ {E('e', 0, 'Int')} (match (variant U A :n 7) "
         "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)))", U),
     "let-proc-arm-binder-if-condition": row(value(1), "() -> Int (if (> (match (variant U A :n 7) ((A a) (let-proc ((g "
         "((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)) 0) 1 2)", U),
+    "let-proc-arm-binder-after-command": row(value(17, "e"), "() -> Int (+ (match (variant U A :n 7) ((A a) (let-proc "
+        f"((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)) {E('e', 0, 'Int')})", U),
+    "let-proc-arm-binder-beside-command-in-procedure": row(value(17, "e"), "() -> Int (p 7)", U,
+        f"(defproc p ((k Int)) -> Int (+ {E('e', 0, 'Int')} (match (variant U A :n k) ((A a) (let-proc ((g ((x Int)) "
+        "-> Int (+ x a.n))) (g 10))) ((B b) 0))))"),
+    "let-proc-arm-binder-loop-operand": row(value(17, "e"), f"() -> Int (+ {E('e', 0, 'Int')} (loop/recur :max 1 :state "
+        "(variant U A :n 7) :on-exhausted 0 (fn (s) (match s ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
+        "(done (g 10)))) ((B b) (done 0))))))", U),
+    "let-proc-arm-binder-beside-command-hidden-at-call": row(value(57, "e"), f"() -> Int (+ {E('e', 0, 'Int')} (match "
+        "(variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (match (variant U A :n 40) ((A a) "
+        "(+ a.n (g 10))) ((B b) 0)))) ((B b) 0)))", U),
+    # Builds on `main` (digest pinned): the local passed to a procedure with an effect, beside a command. The arm's
+    # identity is given back only to a capture that finds no binder without it, so this program keeps its digest.
+    "let-proc-arm-binder-passed-beside-command": row(value(17, "e", "y"), f"() -> Int (+ {E('e', 0, 'Int')} (match "
+        "(variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (apey (proc-ref g) 10))) ((B b) 0)))",
+        U, APEY),
+    # Open, found by that fix's differential, the same on `main` (value and digest): the `match` an operand (here of
+    # `(+ 100 …)`, no command needed), its local's body a loop or the local passed to a procedure with an effect,
+    # called under an inner arm that hides the captured name: the local reads the inner binder (190 where 157 is
+    # right). The rebuilt arm has no binder identity, so the capture is read by name; giving it one moves digests of
+    # programs that build. The `match` not an operand is right (control).
+    "let-proc-arm-binder-operand-hidden-at-call": row(value(157), "() -> Int (+ 100 (match (variant U A :n 7) ((A a) "
+        "(let-proc ((g ((x Int)) -> Int (loop/recur :max 3 :state x :on-exhausted 0 (fn (t) (if (< t (+ x 1)) "
+        "(continue (+ t a.n)) (done t)))))) (match (variant U A :n 40) ((A a) (+ a.n (g 10))) ((B b) 0)))) "
+        "((B b) 0)))", U),
+    "let-proc-arm-binder-operand-hidden-at-call-passed": row(value(157, "y"), "() -> Int (+ 100 (match (variant U A "
+        ":n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (match (variant U A :n 40) ((A a) (+ a.n (apey "
+        "(proc-ref g) 10))) ((B b) 0)))) ((B b) 0)))", U, APEY),
+    "let-proc-arm-binder-hidden-at-call-tail": row(value(57), "() -> Int (match (variant U A :n 7) ((A a) (let-proc "
+        "((g ((x Int)) -> Int (loop/recur :max 3 :state x :on-exhausted 0 (fn (t) (if (< t (+ x 1)) (continue "
+        "(+ t a.n)) (done t)))))) (match (variant U A :n 40) ((A a) (+ a.n (g 10))) ((B b) 0)))) ((B b) 0))", U),
+    # Open, found by that differential, a crash on `main` and here at `CommandScopeContext.bind`, with or without a
+    # command: the `match` holding the local nested in the subject of another `match`; its arm reaches elaboration
+    # as parsed, with no binder identity at all.
+    "let-proc-arm-binder-in-match-subject": row(value(17), "() -> Int (match (variant U A :n (match (variant U A :n 7) "
+        "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0))) ((A s) s.n) ((B s) 0))", U),
+    # Found by the review of that fix (2026-12-08): a procedure of the same name in another module has an arm
+    # binder of equal identity (`BindingIdentity.path` names no module); `m`'s local, passed to `lib`'s `p`, must
+    # read `m`'s binder, not `lib`'s. Builds on `main` (digests pinned): `lib`'s `match` beside a command, in an `if`
+    # condition. `m`'s `match` beside a command: a crash on `main`, and open: an arm in a procedure whose name two
+    # modules define keeps `main`'s behaviour until `origin` is compared (Task 2's guard). Open, the same on `main`
+    # (rule 3): `lib`'s `match` in tail position reads `lib`'s binder (90 where 57 is right).
+    "let-proc-arm-binder-two-modules": Row(value(57, "e"), {
+        "m.orc": module("() -> Int (p 7)", U, ARM_TWO_M, head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, ARM_TWO_LIB, name="lib", head="(export U p run)")}),
+    "let-proc-arm-binder-two-modules-beside-command": Row(value(57, "e"), {
+        "m.orc": module("() -> Int (p 7)", U, ARM_TWO_M.replace(
+            "-> Int (match", f"-> Int (+ {E('e', 0, 'Int')} (match") + ")", head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, ARM_TWO_LIB.replace(f"(+ {E('e', 0, 'Int')} (match", "(+ 0 (match"),
+                          name="lib", head="(export U p run)")}),
+    "let-proc-arm-binder-two-modules-if-condition": Row(value(1), {
+        "m.orc": module("() -> Int (p 7)", U, ARM_TWO_M, head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, "(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (if (> (match "
+                          "(variant U A :n k) ((A a) (+ a.n (f 10))) ((B b) 0)) 0) 1 2))", name="lib",
+                          head="(export U p run)")}),
+    "let-proc-arm-binder-two-modules-tail": Row(value(57), {
+        "m.orc": module("() -> Int (p 7)", U, ARM_TWO_M, head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, "(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (match (variant U A "
+                          ":n k) ((A a) (+ a.n (f 10))) ((B b) 0)))", name="lib", head="(export U p run)")}),
+    # Open, found by that review, a crash on `main` and here: the local called under an inner arm hiding `a`, in a
+    # `continue` value of a loop written as an operand.
+    "let-proc-arm-binder-loop-state-hidden-at-call": row(value(57, "e"), f"() -> Int (+ {E('e', 0, 'Int')} (loop/recur "
+        ":max 2 :state 0 :on-exhausted 0 (fn (t) (if (> t 0) (done t) (continue (match (variant U A :n 7) ((A a) "
+        "(let-proc ((g ((x Int)) -> Int (+ x a.n))) (match (variant U A :n 40) ((A a) (+ a.n (g 10))) ((B b) 0)))) "
+        "((B b) 0)))))))", U),
+    # Open, kept deliberately: the local called in a `match` arm that a loop body elaborates as its own composition
+    # frame, whose command scope keeps only that arm's roots; the arm-normalization fix clears its scope rows there,
+    # so the crash stays (without the clearing this program builds and runs right).
+    "let-proc-arm-binder-operand-loop-composition": row(value(9, "e", "e"), f"() -> Int (+ {E('e', 1, 'Int')} (match "
+        "(variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (loop/recur :max 1 :state 0 "
+        f":on-exhausted 0 (fn (t) (let* ((v (match (variant U A :n 1) ((A z) (if (> {E('e', 1, 'Int')} 0) (g z.n) 0)) "
+        "((B z) 0)))) (done v)))))) ((B b) 0)))", U),
+    # Binding-identity design, Task 2 (2026-12-08): the arm's identity is found and given back by `origin` (module
+    # and macro expansions), not by span. A crash on `main`, now right: `m`'s `match` in an `if` condition passing
+    # its local to `lib`'s `q`, whose binder has another name; a procedure copied into its own arm (masked by the
+    # `if`), and its unmasked spelling beside a command.
+    "let-proc-arm-binder-if-condition-passed-other-module": Row(value(1), {
+        "m.orc": module("() -> Int (p 7)", U, "(defproc p ((k Int)) -> Int (if (> (match (variant U A :n k) ((A a) "
+                        "(let-proc ((g ((x Int)) -> Int (+ x a.n))) (L.q (proc-ref g) 40))) ((B w) 0)) 0) 1 2))",
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, "(defproc q ((f ProcRef[Int -> Int]) (k Int)) -> Int (match (variant U A "
+                          ":n k) ((A b) (+ b.n (f 10))) ((B w) 0)))", name="lib", head="(export U q run)")}),
+    "let-proc-arm-binder-copy-in-own-arm": row(value(1), "() -> Int (p (proc-ref q) 7)", U, ARM_INC,
+        "(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (if (> (match (variant U A :n k) ((A a) (let-proc ((g "
+        "((x Int)) -> Int (+ x a.n))) (+ a.n (+ (f 10) (g 1))))) ((B b) 0)) 0) 1 2))", ARM_Q),
+    "let-proc-arm-binder-copy-in-own-arm-beside-command": row(value(47, "e", "e"), "() -> Int (p (proc-ref q) 7)", U,
+        ARM_INC, f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (+ {E('e', 0, 'Int')} (match (variant U A :n k) "
+        "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (+ a.n (+ (f 10) (g 1))))) ((B b) 0))))", ARM_Q),
+    # Builds and is right on `main` (digests pinned): one macro of `lib` holding the `match` and its local, expanded
+    # in `m`'s `p` (tail) and in `lib`'s `p` (beside a command); the span check read `lib`'s binder (97). The same
+    # macro reached through a wrapper macro of a fourth module in both: a key of call positions joins the two
+    # expansions (97).
+    "let-proc-arm-binder-macro-two-modules-command-in-lib": Row(value(64, "l"), {
+        "m.orc": module("() -> Int (p 7)", U, "(defproc p ((k Int)) -> Int (L.mm (variant U A :n k) L.p 40))",
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, ARM_SND, ARM_MM, f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int "
+                          f"(+ {E('l', 0, 'Int')} (mm (variant U A :n k) snd (f 10))))", name="lib",
+                          head="(export U mm p run)")}),
+    "let-proc-arm-binder-nested-macro-two-modules": Row(value(64, "e", "l"), {
+        "m.orc": module("() -> Int (p 7)", U, f"(defproc p ((k Int)) -> Int (+ {E('e', 0, 'Int')} (W.mm (variant U A "
+                        ":n k) L.p 40)))", head="(import lib :as L) (import mac :as M) (import mac2 :as W) (export run)"),
+        "lib.orc": module("() -> Int 1", U, ARM_SND, f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (+ "
+                          f"{E('l', 0, 'Int')} (W.mm (variant U A :n k) snd (f 10))))", name="lib",
+                          head="(import mac :as M) (import mac2 :as W) (export U p run)"),
+        "mac.orc": module("() -> Int 1", U, ARM_MM, name="mac", head="(export U mm run)"),
+        "mac2.orc": module("() -> Int 1", "(defmacro mm (s h v) (mac/mm s h v))", name="mac2",
+                           head="(import mac :as M) (export mm run)")}),
+    # Open, found by Task 2's differential, a crash on `main` and here (`CommandScopeContext.bind`): `lib`'s `p`, of
+    # the same name as `m`'s, has its own local capturing its arm binder `a` beside a command, and calls `m`'s local,
+    # which captures `m`'s `a`; the two binders have equal identities of two origins. Without Task 2's guard it gave
+    # 138 (the closed build, which compares no `origin`, gave `m`'s read `lib`'s binder); with `lib`'s procedure or
+    # binder named otherwise it is right (105); comparing `origin` (Task 3) makes it right.
+    "let-proc-arm-binder-two-modules-own-local": Row(value(105, "l"), {
+        "m.orc": module("() -> Int (p 7)", U, "(defproc p ((k Int)) -> Int (match (variant U A :n k) ((A a) (let-proc "
+                        "((g ((x Int)) -> Int (+ x a.n))) (+ a.n (L.p (proc-ref g) 40)))) ((B w) 0)))",
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": ARM_OWN_LIB}),
+    # The row above with either `p` generic (`:forall`), found by the review of Task 2's guard: a generic procedure is
+    # absent from the elaboration's return types, so the guard reads the resolved procedures too (without them, 138).
+    "let-proc-arm-binder-two-modules-own-local-generic": Row(value(105, "l"), {
+        "m.orc": module("() -> Int (p 7 0)", U, "(defproc p :forall (T) ((k Int) (t T)) -> Int (match (variant U A :n k) "
+                        "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (+ a.n (L.p (proc-ref g) 40)))) ((B w) 0)))",
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": ARM_OWN_LIB}),
+    "let-proc-arm-binder-two-modules-own-local-generic-callee": Row(value(105, "l"), {
+        "m.orc": module("() -> Int (p 7)", U, "(defproc p ((k Int)) -> Int (match (variant U A :n k) ((A a) (let-proc "
+                        "((g ((x Int)) -> Int (+ x a.n))) (+ a.n (L.p (proc-ref g) 40 0)))) ((B w) 0)))",
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": ARM_OWN_LIB.replace("(defproc p ((f ProcRef[Int -> Int]) (k Int))",
+                                       "(defproc p :forall (T) ((f ProcRef[Int -> Int]) (k Int) (t T))")}),
     # Open, found by that differential, the same on `main` and unchanged by the fix (value and digest): a local whose
     # body reads a `match` in an `if` condition and in a branch, called twice, in a procedure copied twice into the
     # workflow: the first copy gives the second's value (1717 where 1725 is right; one copy, or the `match` in only one
@@ -3163,6 +3362,16 @@ MAIN_DIGESTS = {
     # The same digest: the uncalled `p2` and `w2` are not in `m::run`'s closed program, so both build `p1` alone.
     "computed-capture-macro-in-uncalled-workflow":
         "sha256:642f4d1c4c3918ef842e473a796736501be841100c9f340073a46c0b7e0c1072",  # main d19f6f759
+    "let-proc-arm-binder-passed-beside-command":
+        "sha256:10f69a2c740c0ff0e32f339d7927a09cd83ad0cd19e20234bad81f1036c6d29e",  # main f54b82766
+    "let-proc-arm-binder-two-modules":
+        "sha256:aecac82fe90d1f56e3f310aadac34b52e9c2f62b8049c4ed5d307e722873e4af",  # main f54b82766
+    "let-proc-arm-binder-two-modules-if-condition":
+        "sha256:46c22310bf2fe91012ce7e52bccda05eaac6a7ab85f10e4a9821b375bf48a88f",  # main f54b82766
+    "let-proc-arm-binder-macro-two-modules-command-in-lib":
+        "sha256:4e4c323bae0505b520260944ee74cc9d22688c103e90275ef3293268b3a02ea4",  # main 84b9dca89
+    "let-proc-arm-binder-nested-macro-two-modules":
+        "sha256:bad6f350926fd31d366b2e3019ebca805699de63a5a7bfe5fdfca019125114fd",  # main 84b9dca89
 }
 
 

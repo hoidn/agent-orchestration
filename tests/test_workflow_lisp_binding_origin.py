@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import prepare_closed_program_bundle
+from orchestrator.workflow_lisp.closed.command_templates import CommandScopeContext
 from orchestrator.workflow_lisp.expressions import IfExpr, LiteralExpr, NameExpr
 from orchestrator.workflow_lisp.procedure_typecheck import _semantic_identity
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 from orchestrator.workflow_lisp.typecheck_proofs import BindingIdentity, PossibleVariants
+from orchestrator.workflow_lisp.wcc.elaborate import _arm_binding_identity
+from orchestrator.workflow_lisp.wcc.model import WccNameAtom, WccNodeMetadata
 from tests.test_workflow_lisp_defect_backlog import ADD, AP, ROWS, U, _install, module
 
 # `mac2`'s macro `wl2` calls `mac`'s `wl`, which binds the arm `a`; `m::p` and `lib::p` both use `wl2`, so each
@@ -144,3 +148,27 @@ def test_semantic_identity_of_a_proof_context_ignores_origin():
                                         PossibleVariants("U", frozenset({"A"}))})
              for path in ("/one/m.orc", "/two/m.orc")]
     assert len({_semantic_identity(form) for form in forms}) == 1
+
+
+# Two arm binders of same-named procedures in two modules: equal identities that differ only in `origin` (Task 2's
+# lookups compare it by hand until Task 3 compares it everywhere).
+M_ARM, LIB_ARM = (BindingIdentity(path=("workflow-lisp", "defproc", "p"), kind="arm", name="a", origin=(path, ()))
+                  for path in ("/d/m.orc", "/d/lib.orc"))
+
+
+def _read(identity):
+    metadata = WccNodeMetadata(node_id="n", type_ref=None, scope_id="s", source_span=None, form_path=(),
+                               binding_identity=identity)
+    return WccNameAtom(metadata=metadata, name="a", is_capture_read=True)
+
+
+def test_a_scope_row_is_a_capture_binder_only_of_its_own_origin():
+    row = ("key", LIB_ARM, "U.A", "value", "operand")
+    context = CommandScopeContext(control=None, values={}, operands={}, demands={}, owner="wcc", scope_rows=(row,))
+    assert (context._capture_row(M_ARM, "U.A"), context._capture_row(LIB_ARM, "U.A")) == (None, row)
+
+
+def test_an_arm_gets_its_identity_back_only_for_a_read_of_its_own_origin():
+    arm = SimpleNamespace(binding_identity=None, scope_identity=LIB_ARM)
+    assert (_arm_binding_identity(arm, (_read(M_ARM),)), _arm_binding_identity(arm, (_read(LIB_ARM),))) == (
+        None, LIB_ARM)
