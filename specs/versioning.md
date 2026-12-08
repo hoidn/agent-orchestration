@@ -1943,6 +1943,33 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   change found none that compiled and moved, no refusal that now crashes or changes code, none that
   builds and fails at run, and no crash that became a wrong value; the invariant scripts are
   byte-identical on both sides.
+- **A local capturing a `match` arm binder.** A `let-proc` local whose body reads an arm binder (a
+  field `a.n`, a nested field `a.r.n`, the binder through a `let*` alias, the binders of nested
+  `match` forms, in a loop, a `list/map` or an `if`; called, passed, bound with `let*`, under
+  `bind-proc`, mapped in `list/map-effect`), for example `(match (variant U A :n 7) ((A a) (let-proc
+  ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0))`, stopped with `compiler_defect` in typecheck
+  (`AttributeError`: an arm binder's type has no name). Such a program now builds and runs (rows
+  let-proc-arm-binder-field-capture, -nested-field, -passed-effect-consumer, -nested-match,
+  -in-procedure, -imported-union) in a workflow, in a procedure with or without an effect, in a
+  pure procedure copied into its caller and with the union of an imported module, when no command
+  shares the expression that holds the `match` and the `match` is not in an `if` condition. There
+  the local still stops with `compiler_defect`, now in elaboration (rows
+  let-proc-arm-binder-beside-command, -if-condition; bind the command's result, or the field, to a
+  `let*` name first). Some are refused instead, with the code the base gives the same program with
+  the field bound to a `let*` name first: a local called by name in a procedure of an imported
+  module (`proc_ref_unknown`), a local whose body is a loop passed to a pure procedure
+  (`procedure_call_unknown`), a call in a pure `list/map` (`list_map_body_effect_forbidden`), an
+  argument `bind-proc` over a field (`name_unknown`). An argument `bind-proc` whose bound value reads
+  a field of an arm binder that hides an `Int` parameter is refused `record_field_unknown`, as the
+  base refuses the program without the local. An arm binder that hides a `let*` name passes the
+  hidden name's value as the capture: called, the local is refused `proc_ref_binding_type_invalid`;
+  passed with `(proc-ref g)`, it runs for some hidden unions and records, a hidden `Int` is refused
+  `record_field_unknown`, and other spellings stop with `compiler_defect` at another site (rows
+  let-proc-arm-binder-hides-let, -hides-int-passed; name the arm binder otherwise). No program that compiled before changes its closed program, digest, value or log, and
+  no refusal changes: a differential of 11,225 generated programs built and run on the base and the
+  change found none that compiled and moved, no refusal that now crashes or changes code, none that
+  builds and fails at run, and no crash that became a wrong value; the invariant scripts are
+  byte-identical on both sides.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
