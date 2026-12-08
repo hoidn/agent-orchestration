@@ -16,6 +16,7 @@ from ..diagnostics import LispFrontendCompileError, LispFrontendDiagnostic, reco
 from ..effects import EMPTY_EFFECT_SUMMARY, CallsWorkflowEffect, EffectSummary
 from ..expression_traversal import (
     first_effect_place_code,
+    free_expr_names,
     holds_effect_in_a_value,
     is_pure_projection_expr,
     iter_child_exprs,
@@ -3211,22 +3212,21 @@ def _compile_time_literal(name: str, compile_time_bindings: Mapping[str, object]
 
 
 def _refuse_argument_reading(name: str, compile_time_bindings: Mapping[str, object]) -> None:
-    """Refuse a reference passed in whose `bind-proc`, written as an argument, binds the bare name `name`.
+    """Refuse a reference passed in whose `bind-proc`, written as an argument, binds a value that reads `name`.
 
-    Such a name is read where the reference is called, by name (row bound-argument-consumer-parameter), so here it
+    Such a value is read where the reference is called, by name (row bound-argument-consumer-parameter), so here it
     would read this procedure's parameter, the literal, not the caller's binder. Reached only where a capture or a
     field read of the literal parameter is read as the literal, which stopped with `compiler_defect` before.
     """
     for value in compile_time_bindings.values():
         for argument in value.bound_args if isinstance(value, ResolvedProcRefValue) else ():
-            read = argument.value_expr
-            if argument.source_binding_identity is None and isinstance(read, NameExpr) and read.name == name:
+            if argument.source_binding_identity is None and name in free_expr_names(argument.value_expr):
                 raise LispFrontendCompileError((LispFrontendDiagnostic(
                     code="proc_ref_binding_parameter_unsupported",
-                    message=(f"`bind-proc` binds `:{argument.name}` to `{name}`, and the procedure the reference is "
-                             f"passed to, called with a literal for its own parameter `{name}`, would read that "
-                             "parameter instead; that is not supported yet. Bind the reference with `let*` first, "
-                             "then pass the name"),
+                    message=(f"`bind-proc` binds `:{argument.name}` to a value that reads `{name}`, and the procedure "
+                             f"the reference is passed to, called with a literal for its own parameter `{name}`, "
+                             "would read that parameter instead; that is not supported yet. Bind the reference with "
+                             "`let*` first, then pass the name"),
                     span=argument.keyword_span, form_path=argument.keyword_form_path,
                     expansion_stack=argument.keyword_expansion_stack),))
 

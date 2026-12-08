@@ -128,7 +128,8 @@ Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let
 (the twelfth batch, found by the TD6 review and its fix round) are in the Defect Table.
 Rows effect-literal-if-condition, -map-body, -bool, -cross-module, -rebound, bound-record-field-effect and the open
 rows effect-literal-argument-bind-proc and effect-literal-argument-consumer-parameter were found by the differential
-of the effect-literal fix (2026-12-07).
+of the effect-literal fix (2026-12-07); rows effect-literal-argument-consumer-computed(-local, -procedure),
+effect-literal-local-passed-effect-consumer(-let) and bound-literal-procedure-local-capture by its review.
 """
 
 from __future__ import annotations
@@ -250,6 +251,11 @@ KNOWN: dict[str, tuple] = {
     "same-name-module-kept-callee-reads-own-parameter": value([20], "o"),
     "effect-literal-argument-bind-proc": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "effect-literal-argument-consumer-parameter": refused("proc_ref_binding_parameter_unsupported"),
+    "effect-literal-argument-consumer-computed": refused("proc_ref_binding_parameter_unsupported"),
+    "effect-literal-argument-consumer-computed-local": refused("proc_ref_binding_parameter_unsupported"),
+    "effect-literal-argument-consumer-computed-procedure": refused("proc_ref_binding_parameter_unsupported"),
+    "effect-literal-local-passed-effect-consumer": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "bound-literal-procedure-local-capture": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
     "local-shadowing-captured-reference": refused("proc_ref_binding_parameter_unsupported"),
     "local-shadowing-captured-reference-self": refused("proc_ref_binding_parameter_unsupported"),
@@ -567,6 +573,11 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "role-model-procref-call": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_atomic_value"),
     "effect-literal-argument-bind-proc": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "effect-literal-argument-consumer-parameter": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "effect-literal-argument-consumer-computed": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "effect-literal-argument-consumer-computed-local": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "effect-literal-argument-consumer-computed-procedure": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "effect-literal-local-passed-effect-consumer": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "bound-literal-procedure-local-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -976,6 +987,12 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "bound-record-field-effect": ("value", 12, "f"),
     "effect-literal-argument-bind-proc": ("value", 11, "k"),
     "effect-literal-argument-consumer-parameter": ("value", 11, "k"),
+    "effect-literal-argument-consumer-computed": ("value", 11, "k"),
+    "effect-literal-argument-consumer-computed-local": ("value", 16, "k"),
+    "effect-literal-argument-consumer-computed-procedure": ("value", 11, "k"),
+    "effect-literal-local-passed-effect-consumer": ("value", 12, "y"),
+    "effect-literal-local-passed-effect-consumer-let": ("value", 12, "y"),
+    "bound-literal-procedure-local-capture": ("value", 13, "f"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -2037,6 +2054,36 @@ ROWS: dict[str, Row] = {
         "((v Int)) -> Int (ape (bind-proc (proc-ref add) :n v) 7)", ADD,
         f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
         "(let* ((r (bind-proc (proc-ref add) :n v))) (+ (f 1) (r 0)))))", inputs=("v=3",)),
+    # Found by the review of the effect-literal fix: the same consumer given an argument `bind-proc` whose bound value
+    # is computed from the caller's name (in the workflow, with a `let-proc` local in the consumer and a caller's
+    # `let*` name, and in a procedure called with an input), refused like the bare name.
+    "effect-literal-argument-consumer-computed": row(value(11, "k"),
+        "((v Int)) -> Int (ape (bind-proc (proc-ref add) :n (+ v 0)) 7)", ADD,
+        f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
+        "(let* ((r (bind-proc (proc-ref add) :n v))) (+ (f 1) (r 0)))))", inputs=("v=3",)),
+    "effect-literal-argument-consumer-computed-local": row(value(16, "k"),
+        "() -> Int (let* ((v 3)) (ape (bind-proc (proc-ref add) :n (+ v 5)) 7))", ADD,
+        f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
+        "(let-proc ((g ((y Int)) -> Int (+ y v))) (+ (f 1) (g 0)))))"),
+    "effect-literal-argument-consumer-computed-procedure": row(value(11, "k"), "((a Int)) -> Int (o a)", ADD,
+        f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
+        "(let* ((r (bind-proc (proc-ref add) :n v))) (+ (f 1) (r 0)))))",
+        "(defproc o ((v Int)) -> Int (ape (bind-proc (proc-ref add) :n (* v 1)) 7))", inputs=("a=3",)),
+    # Open: a local capturing the literal parameter, passed with `proc-ref` to a procedure with an effect, keeps its
+    # crash (an argument reference keeps its name read); bound with `let*` first it runs.
+    "effect-literal-local-passed-effect-consumer": row(value(12, "y"), "() -> Int (p 2)",
+        f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))",
+        "(defproc p ((v Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x v))) (apey (proc-ref g) 10)))"),
+    "effect-literal-local-passed-effect-consumer-let": row(value(12, "y"), "() -> Int (p 2)",
+        f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))",
+        "(defproc p ((v Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x v))) "
+        "(let* ((h (proc-ref g))) (apey h 10))))"),
+    # Open: a procedure with an effect bound by `bind-proc` to a value read from a literal parameter of the
+    # procedure that binds it, whose local captures the bound parameter (`main`: `Renamer.ref`; here the binder's
+    # crash, `resolved_binding_name`).
+    "bound-literal-procedure-local-capture": row(value(13, "f"), "() -> Int (w 3)",
+        f"(defproc fw ((b Int) (x Int)) -> Int (+ {E('f', 0, 'Int')} (let-proc ((g ((y Int)) -> Int (+ y b))) (g x))))",
+        "(defproc w ((k Int)) -> Int (let* ((h (bind-proc (proc-ref fw) :b k))) (h 10)))"),
     # A procedure with a `ProcRef` parameter is expanded as its specialization; its bound values come from rows made
     # in the base procedure's typecheck, so a binder is owned by the base definition's name.
     "procref-parameter-bound-call": row(value(3), "() -> Int (outer (proc-ref increment) 2)", AP, ADD, INC,
