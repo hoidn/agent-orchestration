@@ -184,7 +184,7 @@ class _WccRuntimeCaptureAlias:
     alias_name: str
     type_ref: TypeRef
     source_expr: NameExpr
-    source_atom: WccNameAtom
+    source_atom: WccNameAtom | WccLiteralAtom
     alias_atom: WccNameAtom
     scope: WccIdentityFactory
 
@@ -208,6 +208,9 @@ _COMMAND_SCOPE_CONTEXT = object()
 _CLOSED_PROCEDURE_SELECTION = object()
 # The workflows and procedures whose calls run an effect, by canonical name (`_effectful_callees`).
 _EFFECTFUL_CALLEES = object()
+# The elaborated body's parameter binders by name (its `binding_environment`), with the compile-time bindings at its
+# entry, which bind a parameter specialized for a literal.
+_PARAMETER_BINDERS = object()
 
 
 def _closed_reference_actual(argument, bindings):
@@ -504,6 +507,8 @@ def elaborate_typed_workflow_body(
     ] = True
     initial_compile_time_bindings[_EFFECTFUL_CALLEES] = _effectful_callees(
         resolved_procedures_by_name, typed_workflows_by_name)
+    initial_compile_time_bindings[_PARAMETER_BINDERS] = (typed_body.binding_environment,
+                                                         dict(initial_compile_time_bindings))
     body = _elaborate_expr_to_body(
         typed_body.expr,
         scope=scope,
@@ -2686,7 +2691,8 @@ def _elaborate_let_star(
                 ),
                 bound_name=binding_name,
                 bound_type_ref=source_type_ref,
-                bound_value=WccNameAtom(
+                bound_value=_capture_read(
+                    source_name,
                     metadata=local_scope.atom_metadata(
                         role=f"name:{source_name}",
                         type_ref=source_type_ref,
@@ -2695,7 +2701,7 @@ def _elaborate_let_star(
                         expansion_stack=binding_expr.expansion_stack,
                         binding_identity=source_identity,
                     ),
-                    name=source_name,
+                    compile_time_bindings=local_compile_time_bindings,
                     is_capture_read=True,
                 ),
                 body=tail,
@@ -3125,6 +3131,7 @@ def _materialize_bind_proc_capture_aliases(
     scope: WccIdentityFactory,
     value_env: Mapping[str, TypeRef],
     compile_time_bindings: Mapping[str, object],
+    read_literals: bool = True,
 ) -> tuple[_WccRuntimeCaptureAlias, ...]:
     captures: list[_WccRuntimeCaptureAlias] = []
     for ordinal, (capture_name, capture_expr) in enumerate(
@@ -3154,7 +3161,8 @@ def _materialize_bind_proc_capture_aliases(
                 alias_name=alias_name,
                 type_ref=capture_type,
                 source_expr=capture_expr,
-                source_atom=WccNameAtom(
+                source_atom=_capture_read(
+                    capture_name,
                     metadata=capture_scope.atom_metadata(
                         role=f"capture-source:{capture_name}",
                         type_ref=capture_type,
@@ -3162,7 +3170,7 @@ def _materialize_bind_proc_capture_aliases(
                         form_path=capture_expr.form_path,
                         expansion_stack=capture_expr.expansion_stack,
                     ),
-                    name=capture_name,
+                    compile_time_bindings=compile_time_bindings if read_literals else {},
                 ),
                 alias_atom=WccNameAtom(
                     metadata=capture_scope.atom_metadata(
@@ -3178,6 +3186,69 @@ def _materialize_bind_proc_capture_aliases(
             )
         )
     return tuple(captures)
+
+
+def _compile_time_literal(name: str, compile_time_bindings: Mapping[str, object],
+                          fields: tuple[str, ...] = ()) -> LiteralExpr | None:
+    """The literal `name` (or its field at `fields`) stands for at compile time, or None.
+
+    A procedure specialized for a literal argument, or for a value a `bind-proc` binds, has that parameter erased
+    and its name bound at compile time to the value; a capture of the name, or a read of a field of it, reads the
+    literal, as a read of the name as an operand does.
+    """
+    bound = compile_time_bindings.get(name)
+    if not hasattr(bound, "span"):
+        return None
+    from orchestrator.workflow_lisp.procedure_specialization import (_resolve_inline_expr_value,
+                                                                      _resolve_inline_field_value)
+
+    literal = (_resolve_inline_field_value(bound, field_path=fields, local_values=compile_time_bindings) if fields
+               else _resolve_inline_expr_value(bound, local_values=compile_time_bindings))
+    if not isinstance(literal, LiteralExpr):
+        return None
+    _refuse_argument_reading(name, compile_time_bindings)
+    return literal
+
+
+def _refuse_argument_reading(name: str, compile_time_bindings: Mapping[str, object]) -> None:
+    """Refuse a reference passed in whose `bind-proc`, written as an argument, binds the bare name `name`.
+
+    Such a name is read where the reference is called, by name (row bound-argument-consumer-parameter), so here it
+    would read this procedure's parameter, the literal, not the caller's binder. Reached only where a capture or a
+    field read of the literal parameter is read as the literal, which stopped with `compiler_defect` before.
+    """
+    for value in compile_time_bindings.values():
+        for argument in value.bound_args if isinstance(value, ResolvedProcRefValue) else ():
+            read = argument.value_expr
+            if argument.source_binding_identity is None and isinstance(read, NameExpr) and read.name == name:
+                raise LispFrontendCompileError((LispFrontendDiagnostic(
+                    code="proc_ref_binding_parameter_unsupported",
+                    message=(f"`bind-proc` binds `:{argument.name}` to `{name}`, and the procedure the reference is "
+                             f"passed to, called with a literal for its own parameter `{name}`, would read that "
+                             "parameter instead; that is not supported yet. Bind the reference with `let*` first, "
+                             "then pass the name"),
+                    span=argument.keyword_span, form_path=argument.keyword_form_path,
+                    expansion_stack=argument.keyword_expansion_stack),))
+
+
+def _capture_read(name: str, *, metadata: WccNodeMetadata, compile_time_bindings: Mapping[str, object],
+                  is_capture_read: bool = False) -> WccNameAtom | WccLiteralAtom:
+    """A capture's read of `name`: the name, or the literal it stands for at compile time.
+
+    A read by binder (`metadata.binding_identity`) reads the literal only when its binder is the parameter the
+    literal is bound to, also where a later binder of the name hides it; a captured binder of the same name from
+    another definition keeps its read.
+    """
+    identity = metadata.binding_identity
+    if identity is not None:
+        binders, compile_time_bindings = compile_time_bindings.get(_PARAMETER_BINDERS, ({}, {}))
+        if binders.get(name) != identity:
+            return WccNameAtom(metadata=metadata, name=name, is_capture_read=is_capture_read)
+    literal = _compile_time_literal(name, compile_time_bindings)
+    if literal is not None:
+        return WccLiteralAtom(metadata=replace(metadata, binding_identity=None), value=literal.value,
+                              literal_kind=literal.literal_kind)
+    return WccNameAtom(metadata=metadata, name=name, is_capture_read=is_capture_read)
 
 
 def _inherited_bind_proc_capture_values(
@@ -3994,6 +4065,20 @@ def _elaborate_expr_to_value(
             body=body, body_metadata=body_metadata,
             binding_label=expr.binding_label, binding_identity=expr.binding_identity)
     if isinstance(expr, FieldAccessExpr):
+        literal = _compile_time_literal(expr.base.name, compile_time_bindings, tuple(expr.fields))
+        if literal is not None:
+            return _elaborate_expr_to_value(
+                literal,
+                scope=scope,
+                type_env=type_env,
+                value_env=value_env,
+                workflow_return_types=workflow_return_types,
+                procedure_return_types=procedure_return_types,
+                effect_summary=effect_summary,
+                procedure_edges_by_site=procedure_edges_by_site,
+                compile_time_bindings=compile_time_bindings,
+                active_phase_scope=active_phase_scope,
+            )
         base_type = value_env[expr.base.name]
         return (
             (),
@@ -5628,6 +5713,11 @@ def _prebind_direct_bind_proc_arguments(
             scope=arg_scope,
             value_env=value_env,
             compile_time_bindings=compile_time_bindings,
+            # ponytail: an argument `bind-proc` keeps the name read of a literal it captures (the crash of an erased
+            # parameter): its consumer reads the capture by name in its own scope (row
+            # bound-argument-consumer-parameter), so reading the literal here would turn that crash into the wrong
+            # value of a consumer parameter of the same name. Read the literal once that row is fixed.
+            read_literals=False,
         )
         direct_args.append(
             _WccDirectBoundProcedureArgument(

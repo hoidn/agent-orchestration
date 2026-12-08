@@ -126,6 +126,9 @@ Row D18 (a provider extern used as a value in reached code, design D7 of the sta
 without a program until that plan's Task P1 gave it one and fixed it.
 Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let-pure and D10-rebound-*
 (the twelfth batch, found by the TD6 review and its fix round) are in the Defect Table.
+Rows effect-literal-if-condition, -map-body, -bool, -cross-module, -rebound, bound-record-field-effect and the open
+rows effect-literal-argument-bind-proc and effect-literal-argument-consumer-parameter were found by the differential
+of the effect-literal fix (2026-12-07).
 """
 
 from __future__ import annotations
@@ -199,7 +202,6 @@ KNOWN: dict[str, tuple] = {
     "D20-subject-tag": BINDER_OUT_OF_SCOPE, "D20-let-proc-branch": OPERAND,
     "D10-field": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-field-pure": crash("ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
-    "D10-literal-let": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "D10-rebound-loop": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-continue": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-fn": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
@@ -209,7 +211,6 @@ KNOWN: dict[str, tuple] = {
     "D10-rebound-macro": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-parameter": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-two-roles": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
-    "D26": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "D27": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._check_effect_node"),
     "D28": crash("ValueError", CAPTURE_REQUESTS + "visit_reference_owner"),
     "B7-free-eff": crash("ValueError", CAPTURE_REQUESTS + "register_request"), "B7-free-pure": CAPTURED_COMMAND,
@@ -247,11 +248,8 @@ KNOWN: dict[str, tuple] = {
     "bind-proc-macro-computed-names": value(2002),
     "E8-computed-parameter": refused("proc_ref_binding_parameter_unsupported"),
     "same-name-module-kept-callee-reads-own-parameter": value([20], "o"),
-    "E8-same-name-module-effect": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
-    "E8-same-name-module-effect-same-module": crash("ValueError",
-                                                   "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
-    "effect-literal-bound-parameter": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
-    "effect-literal-local-capture": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "effect-literal-argument-bind-proc": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "effect-literal-argument-consumer-parameter": refused("proc_ref_binding_parameter_unsupported"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
     "local-shadowing-captured-reference": refused("proc_ref_binding_parameter_unsupported"),
     "local-shadowing-captured-reference-self": refused("proc_ref_binding_parameter_unsupported"),
@@ -567,6 +565,8 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "W.arg.kmn": ("refused", "name_unknown"),
     "W.arg.ploop": ("refused", "name_unknown"),
     "role-model-procref-call": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_elaborate_atomic_value"),
+    "effect-literal-argument-bind-proc": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "effect-literal-argument-consumer-parameter": ("refused", "proc_ref_binding_parameter_unsupported"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -968,6 +968,14 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "W.arg.ploop": ("value", 3),
     "role-model-procref-call": ("models", "haiku"),
     "role-model-procref-call-bound": ("models", "haiku"),
+    "effect-literal-if-condition": ("value", 1, "e"),
+    "effect-literal-map-body": ("value", [3, 4], "e"),
+    "effect-literal-bool": ("value", 10, "e"),
+    "effect-literal-cross-module": ("value", 12, "e"),
+    "effect-literal-rebound": ("value", 12, "e"),
+    "bound-record-field-effect": ("value", 12, "f"),
+    "effect-literal-argument-bind-proc": ("value", 11, "k"),
+    "effect-literal-argument-consumer-parameter": ("value", 11, "k"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -1598,7 +1606,8 @@ ROWS: dict[str, Row] = {
     "D25-plain": row(value(4), "((n Int)) -> Int (pan 1 n)",
                      "(defproc pan ((k Int) (x Int)) -> Int (let-proc ((h ((v Int)) -> Int (+ v k))) (h x)))",
                      inputs=("n=3",)),
-    # Found by the bound-value review; each crashes on `main` too, in a single use (D28 binds in two scopes).
+    # Found by the bound-value review; each crashes on `main` too, in a single use (D28 binds in two scopes). D26 (a
+    # field of a record a `bind-proc` binds, read in a callee with an effect) fixed by the effect-literal fix.
     "D26": row(value(104), replace_exact(
                replace_exact(B7_FREE_RUN, "(c SECOND)) (+ a.n (* 1000 c.n))", ") a.n"),
                "FIRST", "(ap (bind-proc (proc-ref fw) :b (record Box :n 1)) input)"), *B7_BOX, B7_AP,
@@ -1979,8 +1988,8 @@ ROWS: dict[str, Row] = {
         (ADD, f"(defproc outer ((k Int)) -> List[Int] (let* ((o {E('o', 0, 'Int')}) (r (bind-proc (proc-ref add) :n k))) "
               "(L.other r 10)))"), (LIB_MAP.replace("defproc outer", "defproc other"),), inputs=("a=2",),
         exports="other"),
-    # Open on `main`: a local capturing `k` in an `m::outer` with an effect, passed to the pure `lib::outer` (and to a
-    # consumer of the same module).
+    # A local capturing `k` in an `m::outer` with an effect, called with a literal, passed to the pure `lib::outer` (and
+    # to a consumer of the same module); a crash until the effect-literal fix.
     "E8-same-name-module-effect": two(value(12, "o"), "() -> Int (outer 2)", (EFFECT_OUTER.replace(
         "BODY", "(let-proc ((g ((x Int)) -> Int (+ x k))) (L.outer (proc-ref g) 10))"),), (LIB_OUTER,)),
     "E8-same-name-module-effect-same-module": row(value(12, "o"), "() -> Int (outer 2)", APK, EFFECT_OUTER.replace(
@@ -1990,12 +1999,44 @@ ROWS: dict[str, Row] = {
     "same-name-module-effect-caller-other": two(value(2008, "o"), "((a Int)) -> Int (outer a)",
         (EFFECT_OUTER.replace("BODY", "(+ (* 1000 k) (L.other 7))"),),
         (ADD, AP, LIB_C6.replace("defproc outer", "defproc other")), inputs=("a=2",), exports="other"),
-    # Open on `main` and here: a procedure with an effect, called with a literal, whose body reads its parameter
-    # through a reference called by name or a local's capture (`closed/names.py:Renamer.ref`).
+    # A procedure with an effect, called with a literal, whose body reads its parameter through a reference called by
+    # name or a local's capture: the capture read the erased parameter by name (`closed/names.py:Renamer.ref`) until
+    # the effect-literal fix (2026-12-07).
     "effect-literal-bound-parameter": row(value(2, "e"), "() -> Int (p 1)", ADD, "(defproc p ((v Int)) -> Int "
         f"(+ {E('e', 0, 'Int')} (let* ((r (bind-proc (proc-ref add) :n v))) (r 1))))"),
     "effect-literal-local-capture": row(value(3, "o"), "() -> Int (outer 2)", EFFECT_OUTER.replace(
         "BODY", "(let-proc ((g ((x Int)) -> Int (+ x k))) (g 1))")),
+    # Found by the differential of the effect-literal fix: its neighbours, fixed with it (an `if` condition, a map
+    # body, a `Bool` literal, a callee of another module, the parameter's name bound again after the `bind-proc`,
+    # and a record a `bind-proc` binds read by field in a callee with an effect, row D26's class).
+    "effect-literal-if-condition": row(value(1, "e"), "() -> Int (p 2)", ADD, "(defproc p ((v Int)) -> Int "
+        f"(+ {E('e', 0, 'Int')} (let* ((r (bind-proc (proc-ref add) :n v))) (if (> (r 10) 11) 1 0))))"),
+    "effect-literal-map-body": row(value([3, 4], "e"), "() -> List[Int] (p 2)", "(defproc p ((v Int)) -> List[Int] "
+        f"(let* ((z {E('e', 0, 'Int')})) (list/map ((q (list/map ((y (list 1 2))) "
+        "(let-proc ((g ((x Int)) -> Int (+ x v))) (g y))))) (+ q z))))"),
+    "effect-literal-bool": row(value(10, "e"), "() -> Int (p true)", "(defproc p ((v Bool)) -> Int "
+        f"(+ {E('e', 0, 'Int')} (let-proc ((g ((x Int)) -> Int (if v x 0))) (g 10))))"),
+    "effect-literal-cross-module": Row(value(12, "e"), {
+        "m.orc": module("() -> Int (L.p 2)", head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", ADD, "(defproc p ((v Int)) -> Int "
+                          f"(+ {E('e', 0, 'Int')} (let* ((r (bind-proc (proc-ref add) :n v))) (r 10))))",
+                          name="lib", head="(export p run)")}),
+    "effect-literal-rebound": row(value(12, "e"), "() -> Int (p 2)", ADD, "(defproc p ((v Int)) -> Int "
+        f"(+ {E('e', 0, 'Int')} (let* ((r (bind-proc (proc-ref add) :n v)) (v 100)) (r 10))))"),
+    "bound-record-field-effect": row(value(12, "f"), "() -> Int (w 3)", "(defrecord Box (n Int))",
+        f"(defproc fw ((b Box) (x Int)) -> Int (+ {E('f', 0, 'Int')} (+ x b.n)))",
+        "(defproc w ((k Int)) -> Int (let* ((h (bind-proc (proc-ref fw) :b (record Box :n 2)))) (h 10)))"),
+    # Open: an argument `bind-proc` over the literal parameter keeps its crash (the fix leaves its capture a name
+    # read, so a consumer with a parameter of the same name does not read its own binding, row
+    # bound-argument-consumer-parameter); with that consumer's own `bind-proc` over its literal parameter, the
+    # crash the fix removes would reveal that row's wrong value (15 for 11; `main` crashed), so it is refused.
+    "effect-literal-argument-bind-proc": row(value(11, "k"), "() -> Int (o 3)", ADD,
+        f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} (+ (f 1) v)))",
+        "(defproc o ((v Int)) -> Int (ape (bind-proc (proc-ref add) :n v) 7))"),
+    "effect-literal-argument-consumer-parameter": row(value(11, "k"),
+        "((v Int)) -> Int (ape (bind-proc (proc-ref add) :n v) 7)", ADD,
+        f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
+        "(let* ((r (bind-proc (proc-ref add) :n v))) (+ (f 1) (r 0)))))", inputs=("v=3",)),
     # A procedure with a `ProcRef` parameter is expanded as its specialization; its bound values come from rows made
     # in the base procedure's typecheck, so a binder is owned by the base definition's name.
     "procref-parameter-bound-call": row(value(3), "() -> Int (outer (proc-ref increment) 2)", AP, ADD, INC,
