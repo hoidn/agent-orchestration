@@ -133,6 +133,8 @@ effect-literal-local-passed-effect-consumer(-let) and bound-literal-procedure-lo
 effect-literal-argument-consumer-match-arm by its re-review. Rows effect-literal-local-passed-consumer-parameter,
 -passed-map-consumer and the open row effect-literal-argument-bind-proc-local were found by the differential of the
 passed-local fix (2026-12-07), and the open rows effect-literal-local-passed-beside-uncalled-argument and let-proc-arm-binder-field-capture by its review.
+Rows let-proc-literal-binder-passed-* (a local capturing a `let*` name bound to a literal, passed to a procedure with
+an effect) were entered by the fix of that `CommandScopeContext.bind` crash (2026-12-07).
 """
 
 from __future__ import annotations
@@ -1014,6 +1016,12 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "effect-literal-argument-bind-proc-local": ("value", 13, "y"),
     "effect-literal-local-passed-beside-uncalled-argument": ("value", 12, "y"),
     "let-proc-arm-binder-field-capture": ("value", 17),
+    "let-proc-literal-binder-passed-effect-consumer": ("value", 15, "y"),
+    "let-proc-literal-binder-passed-shadow": ("value", 110, "y"),
+    "let-proc-literal-binder-passed-and-parameter": ("value", 16, "y"),
+    "let-proc-literal-binder-passed-consumer-binds-name": ("value", 65, "y"),
+    "let-proc-literal-binder-passed-input": ("value", 15, "y"),
+    "let-proc-literal-binder-passed-map-consumer": ("value", [15, 7], "y", "y"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -1125,6 +1133,7 @@ STEP = f"(defproc step ((n Int)) -> Int {E('step', 1, 'Int')})"
 CHK = f"(defproc check ((n Int)) -> Bool {E('check', 'true', 'Bool')})"
 ADD = "(defproc add ((n Int) (x Int)) -> Int (+ n x))"
 ADDE = f"(defproc add ((n Int) (x Int)) -> Int {E('add', 3, 'Int')})"
+APEY = f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))"
 EACH = ("(defproc each ((f ProcRef[Int -> Int]) (xs List[Int])) -> Int\n"
         "    (list/length (list/map-effect ((x xs)) :max 2 (f x))))")
 U_IS_A_3 = ('u={"variant":"A","n":3}',)
@@ -2123,6 +2132,28 @@ ROWS: dict[str, Row] = {
         f"(defproc apc ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))",
         "(defproc p ((h ProcRef[Int -> Int]) (v Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x v))) "
         "(apc (proc-ref g) 10)))", inputs=("v=5",)),
+    # A local capturing a `let*` name bound to a literal, passed to a procedure with an effect, which expands the local
+    # in its own body where that binder is not visible: the capture reads the literal (crash on `main`,
+    # `CommandScopeContext.bind`; fixed 2026-12-07). The parameter shadowed by such a name, beside a captured
+    # parameter, under a consumer binding the name itself, with a workflow input, and mapped in `list/map-effect`.
+    "let-proc-literal-binder-passed-effect-consumer": row(value(15, "y"), "() -> Int (p 2)", APEY,
+        "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) (apey (proc-ref g) 10))))"),
+    "let-proc-literal-binder-passed-shadow": row(value(110, "y"), "() -> Int (p 2)", APEY,
+        "(defproc p ((v Int)) -> Int (let* ((v 100)) (let-proc ((g ((x Int)) -> Int (+ x v))) (apey (proc-ref g) 10))))"),
+    "let-proc-literal-binder-passed-and-parameter": row(value(16, "y"), "() -> Int (p 2)", APEY,
+        "(defproc p ((v Int)) -> Int (let* ((u 4)) (let-proc ((g ((x Int)) -> Int (+ x (+ v u)))) "
+        "(apey (proc-ref g) 10))))"),
+    "let-proc-literal-binder-passed-consumer-binds-name": row(value(65, "y"), "() -> Int (p 2)",
+        f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (let* ((u 50)) (+ (f x) u))))",
+        "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) (apey (proc-ref g) 10))))"),
+    "let-proc-literal-binder-passed-input": row(value(15, "y"), "((a Int)) -> Int (p a)", APEY,
+        "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) (apey (proc-ref g) 10))))",
+        inputs=("a=2",)),
+    "let-proc-literal-binder-passed-map-consumer": row(value([15, 7], "y", "y"), "() -> List[Int] (p 2)",
+        "(defproc mapy ((f ProcRef[Int -> Int]) (x Int)) -> List[Int] (list/map-effect ((y (list x 2))) :max 2 "
+        f"(+ {E('y', 0, 'Int')} (f y))))",
+        "(defproc p ((v Int)) -> List[Int] (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) "
+        "(mapy (proc-ref g) 10))))"),
     # Open, found by that review: a local capturing a field of a `match` arm binder stops in typecheck, on `main` too.
     "let-proc-arm-binder-field-capture": row(value(17), "() -> Int (match (variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
                  "(g 10))) ((B b) 0))", U),
