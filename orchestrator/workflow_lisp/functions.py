@@ -59,7 +59,7 @@ from .expressions import (
 from .result_guidance import ReturnSpec, parse_return_spec
 from .prompts import PromptApplicationExpr
 from .spans import SourceSpan
-from .syntax import ExpansionStack, HelperExpansionFrame, ProcedureExpansionFrame, SyntaxList, SyntaxNode, WorkflowLispSyntaxModule, syntax_head, syntax_identifier, syntax_node_datum, syntax_resolved_name
+from .syntax import ExpansionFrame, ExpansionStack, HelperExpansionFrame, ProcedureExpansionFrame, SyntaxList, SyntaxNode, WorkflowLispSyntaxModule, syntax_head, syntax_identifier, syntax_node_datum, syntax_resolved_name
 from .type_env import (
     FrontendTypeEnvironment,
     ListTypeRef,
@@ -833,13 +833,16 @@ def normalize_resolved_inline_procedure_calls(
     require_pure_procedure_calls: bool = False,
     inlined_constructor_type: Callable[[object, ExprNode], TypeRef] | None = None,
     read_literal_captures: bool = False,
+    lowered_on_its_own: bool = False,
 ) -> TypedExpr | ExprNode:
     """Reduce final-inline procedure calls through the shared typed-expression path.
 
     Each copied `record` and `variant` constructor carries the type resolved
     in the selected procedure's defining environment. With `read_literal_captures` (the entry module, whose
     `typed_procedures_by_name` holds every procedure of the program), a copied local's capture of a literal whose
-    binder this body does not bind reads the literal (`_static_capture_row`).
+    binder this body does not bind reads the literal (`_static_capture_row`). With `lowered_on_its_own` (a workflow,
+    or a procedure no call copies into its caller, `kept_where_called`), a reference call whose computed bound value reads a binder that
+    no copied body binds and no capture slot supplies is kept, as one whose bound value holds an effect is.
     """
 
 
@@ -878,6 +881,9 @@ def normalize_resolved_inline_procedure_calls(
 
     visible_bindings = dict(node.binding_environment) if isinstance(node, TypedExpr) else {}
     frame_binders = set(visible_bindings.values())  # every binder bound in this body so far, hidden ones included
+    # Every binder the elaborated body may hold: this body's, each copied body's, and those capture slots supply.
+    present_binders = (frame_binders | _binder_identities(node.expr if isinstance(node, TypedExpr) else node)
+                       | _supplied_binders((owning_proc_ref_bindings or {}).values()))
     visible_literal_values: dict[object, LiteralExpr] = {}
     capture_reification_enabled = True
     active_callees: set[str] = set()
@@ -1401,6 +1407,16 @@ def normalize_resolved_inline_procedure_calls(
                     # The caller already evaluates the computed binding. Keep
                     # the reference call so Builder consumes its capture slot.
                     return kept()
+                if (lowered_on_its_own and not is_pure_function_expansion
+                        and not any(map(_constructs_an_imported_type, normalized_static_values))
+                        and not _written_by_a_macro(bound_args) and not (frame_binders | present_binders).issuperset(
+                            identity for identity, _ in capture_prefix_rows)):
+                    # A bound value reads a binder of its creator that no body copied here binds and no capture
+                    # slot supplies: kept, so the closed build evaluates the reference's computed capture where it
+                    # was bound, as for an effect above.
+                    return kept()
+                present_binders.update(_binder_identities(procedure.typed_body.expr),
+                                       procedure.typed_body.binding_environment.values())
                 static_call_bindings = _ordered_call_bindings(
                     params=static_params,
                     args=normalized_static_values,
@@ -1609,13 +1625,70 @@ def _static_capture_row(argument, is_capture: bool, formal_names: set[str], fram
     carries it). `frame_binders` holds every binder bound in that body so far, hidden ones included; `procedures`
     is every procedure of the program, or None in an imported module, where the literal is not read."""
     if (argument is None or argument.source_binding_identity is None or not is_capture
-            or _reads_renamed_formal(argument.value_expr, formal_names)):
+            or _reads_renamed_formal(argument.value_expr, formal_names)
+            or _reference_bound_in_this_workflow(argument, frame_binders)):
         return None
     binder = argument.source_binding_identity
     if (procedures is not None and isinstance(argument.value_expr, LiteralExpr) and binder not in frame_binders
             and not any(map(_binds_an_argument_read, procedures.values()))):
         return None
     return binder, argument.type_ref
+
+
+def _reference_bound_in_this_workflow(argument, frame_binders: set[object]) -> bool:
+    """A local's capture of a reference (a `ProcRef`, bound at compile time: no runtime binder holds it) bound by a
+    `let*` of the workflow whose body is being expanded: the reference's own `bind-proc` form is read there instead.
+    Only a workflow's binder is taken: a procedure's identity names no module, so a binder of a callee lowered on its
+    own could equal the creator's (a procedure of the same name in another module); a local's reference never
+    reaches the body of a workflow other than the one that bound it."""
+    binder = argument.source_binding_identity
+    return (isinstance(argument.type_ref, ProcRefTypeRef) and binder in frame_binders
+            and binder.path[1:2] == ("defworkflow",))
+
+
+def _constructs_an_imported_type(value: ExprNode) -> bool:
+    """`value` constructs a record or variant of a type it names through a module alias (`L.Bx`). Such a value is
+    copied as before, not kept: a copy into the alias's own module is refused `type_unknown`, and a kept call whose
+    reference reaches the callee through a copied procedure stops in the closed build
+    (`Builder._prepare_reference_capture`)."""
+    return any("." in name for name in _type_text_names(value))
+
+
+def _written_by_a_macro(bound_args) -> bool:
+    """A macro wrote the `bind-proc` of these bound arguments. Its expansions share one specialization, keyed by the
+    template's position, so one expansion's bound value may name the binders of another (another procedure's
+    parameter, or a binder the macro introduced: `bind-proc-macro-computed-names`), which no binder identity tells
+    apart; such a reference is copied as before, not kept."""
+    return any(isinstance(frame, ExpansionFrame) for argument in bound_args
+               for frame in getattr(argument, "keyword_expansion_stack", ()))
+
+
+def _binder_identities(expr: ExprNode) -> set[object]:
+    """The identity of every binder written in `expr`: `let*` names, map items, loop states, `match` arms."""
+    binders = set()
+    for node in walk_expr(expr):
+        binders.add(getattr(node, "binding_identity", None))
+        binders.update(getattr(node, "binding_identities", ()))
+        binders.update(arm.binding_identity for arm in getattr(node, "arms", ()) if isinstance(arm, MatchArm))
+    binders.discard(None)
+    return binders
+
+
+def _supplied_binders(references) -> set[object]:
+    """Every binder a bound argument of `references` (or of a reference bound in one, at any depth) names: the
+    binders the closed build may seed from the procedure's capture slots (`Builder._command_capture_source_bindings`),
+    a superset of them."""
+    binders, pending, seen = set(), list(references), set()
+    while pending:
+        reference = pending.pop()
+        if id(reference) in seen:
+            continue
+        seen.add(id(reference))
+        for argument in getattr(reference, "bound_args", None) or getattr(reference, "bindings", None) or ():
+            binders.add(argument.source_binding_identity)
+            pending.extend(node for node in walk_expr(argument.value_expr) if isinstance(node, BindProcExpr))
+    binders.discard(None)
+    return binders
 
 
 def _binds_an_argument_read(procedure) -> bool:
@@ -1689,6 +1762,20 @@ def _lowered_on_its_own(procedure) -> bool:
     summary = getattr(procedure, "transitive_effect_summary", None)
     return (getattr(getattr(procedure, "resolved_lowering_mode", None), "value", None) != "inline"
             or summary is None or bool(summary.direct_effects or summary.transitive_effects))
+
+
+def kept_where_called(procedure) -> bool:
+    """No call copies `procedure`'s body into its caller, so that body is the one lowered: it has an effect or is not
+    inline (`_lowered_on_its_own`), or its body cannot be copied (an expression the copy does not support, or a
+    `workflow-ref` literal), as the expansion of a call finds. A body that a call may copy answers False."""
+    body = procedure.typed_body.expr
+    if _lowered_on_its_own(procedure) or any(isinstance(node, WorkflowRefLiteralExpr) for node in walk_expr(body)):
+        return True
+    try:
+        _clone_function_expr(body, span=body.span, form_path=body.form_path, expansion_stack=())
+    except TypeError:
+        return True
+    return False
 
 
 _SECOND_PUSH = object()  # a parameter binder pushed again while live: two specializations of one base nested

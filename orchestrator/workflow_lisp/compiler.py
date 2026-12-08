@@ -79,6 +79,7 @@ from .functions import (
     TypedFunctionDef,
     build_function_catalog,
     elaborate_function_definitions,
+    kept_where_called,
     normalize_function_calls,
     normalize_resolved_inline_procedure_calls,
     retypecheck_resolved_function_definitions,
@@ -1761,6 +1762,7 @@ def _compile_stage3_graph(
                     target_dsl_version=definition_module.target_dsl_version,
                     inlined_constructor_type=inlined_constructor_type,
                     read_literal_captures=module_name == graph.entry_module_name,
+                    lowered_on_its_own=kept_where_called(procedure),
                     owning_proc_ref_bindings=getattr(
                         getattr(procedure, "specialization", None),
                         "proc_ref_bindings",
@@ -1796,6 +1798,7 @@ def _compile_stage3_graph(
                     target_dsl_version=definition_module.target_dsl_version,
                     inlined_constructor_type=inlined_constructor_type,
                     read_literal_captures=module_name == graph.entry_module_name,
+                    lowered_on_its_own=True,
                     procedure_catalog=procedure_catalog,
                     workflow_catalog=lowering_workflow_catalog,
                     typed_workflows_by_name={
