@@ -6,9 +6,15 @@ after the independent design review ("approve after fixes"): nested macro expans
 evidence is measured on Task 1's own code, the text is corrected, and the coordinator's answers to the open
 questions are recorded.
 
-**Status: Task 1 done** on branch `worktree-agent-a84a46f0313150202`, for review and merge (`origin` recorded and
-not compared; every family identical to `main`; the [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md)'s
-ledger row of 2026-12-08). Tasks 2 and 3 are designed, not built. The note settles how `BindingIdentity`
+**Status: Task 1 merged** (`origin` recorded and not compared; every family identical to `main`). **Task 2 done**
+on branch `worktree-agent-abdc72416fc05af4e`, for review and merge (the parked branch's mechanism with its two
+span checks replaced by `origin` comparisons, and, on the coordinator's ruling, a guard: an arm in a procedure
+whose name two modules define (generic or not) keeps `main`'s behaviour, since a probe beyond the families below found 4 crashes
+that built with a wrong value without it (`let-proc-arm-binder-two-modules-own-local`, and its generic
+spellings); every gate 0 against `main` `eec960161`, and the guard gives up 469 of the first round's
+crash → right, all of them such programs, until Task 3). Both have rows in the
+[backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md)'s ledger of 2026-12-08. Task 3 is
+designed, not built. The note settles how `BindingIdentity`
 (`orchestrator/workflow_lisp/typecheck_proofs.py`) tells apart binders of two modules and of two macro
 expansions, what that does to program digests under
 [versioning rules 2 and 3](../../specs/versioning.md#targets-and-identity), and what replaces the parked

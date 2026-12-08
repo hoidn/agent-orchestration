@@ -1955,7 +1955,8 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   shares the expression that holds the `match` and the `match` is not in an `if` condition. There
   the local still stops with `compiler_defect`, now in elaboration (rows
   let-proc-arm-binder-beside-command, -if-condition; bind the command's result, or the field, to a
-  `let*` name first). Some are refused instead, with the code the base gives the same program with
+  `let*` name first; it builds since the next change, but for a `match` in a procedure whose name another
+  module also defines). Some are refused instead, with the code the base gives the same program with
   the field bound to a `let*` name first: a local called by name in a procedure of an imported
   module (`proc_ref_unknown`), a local whose body is a loop passed to a pure procedure
   (`procedure_call_unknown`), a call in a pure `list/map` (`list_map_body_effect_forbidden`), an
@@ -1993,6 +1994,41 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   run on the base and the change found none that compiled and moved, no refusal that now crashes, none that builds
   and fails at run, and no crash or refusal that became a wrong value; the invariant scripts are byte-identical on
   both sides.
+- **A local capturing a `match` arm binder, beside a command or in an `if` condition.** Such a
+  local whose `match` is written in one expression with a command (before or after it, nested,
+  also in a procedure with an effect), in an `if` condition, or as a loop written as an operand
+  whose body is the `match`, for example `(+ (command-result c …) (match (variant U A :n 7) ((A a)
+  (let-proc ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)))`, stopped with `compiler_defect`
+  (`CommandScopeContext.bind`: the normalization of the operand gave the arm no binder identity).
+  Such a program now builds and runs (rows let-proc-arm-binder-beside-command, -if-condition,
+  -after-command, -beside-command-in-procedure, -loop-operand, -beside-command-hidden-at-call,
+  -if-condition-passed-other-module, -copy-in-own-arm, -copy-in-own-arm-beside-command); where such
+  a program now builds and the local, called by name, is called under an inner arm binding the
+  captured name again, it reads the arm it captured (row -beside-command-hidden-at-call). Where the
+  `match` is in a procedure whose name another module of the program also defines (directly or by a
+  macro, generic or not), it still stops with `compiler_defect`: a binder's identity names its procedure and not its
+  module, so the two procedures' binders could be taken for each other (rows
+  let-proc-arm-binder-two-modules-beside-command, -two-modules-own-local,
+  -two-modules-own-local-generic, -two-modules-own-local-generic-callee; name the procedures
+  otherwise); programs of that shape that built before are unchanged (rows
+  let-proc-arm-binder-two-modules, -macro-two-modules-command-in-lib, -nested-macro-two-modules,
+  digests pinned). Still open: such a `match` nested in
+  another `match`'s subject, or in a loop's `continue` value with the local under an inner arm, and
+  a local called in a `match` arm that a loop body binds with `let*`, stop with `compiler_defect`
+  (rows let-proc-arm-binder-in-match-subject, -loop-state-hidden-at-call,
+  -operand-loop-composition); and a program that built before is unchanged, so such a `match`
+  written as an operand, whose local's body is a loop or which is passed to a procedure with an
+  effect, called under an inner arm binding the captured name again, still reads the inner binder
+  (rows let-proc-arm-binder-operand-hidden-at-call, -passed), as does such a local passed to a
+  procedure of the same name in another module whose own `match` is not rewritten (row
+  let-proc-arm-binder-two-modules-tail); correcting them moves those programs' values or digests.
+  No program that compiled before changes its closed program, digest, value or log, and no refusal
+  changes: a differential of 37,284 generated programs (in one module and in two or more, with
+  macros of other modules expanded directly and through wrapper macros, generic procedures and
+  same-named workflows) built and run on the base
+  and the change found none that compiled and moved, no refusal that now crashes or changes code,
+  none that builds and fails at run, and no crash that became a wrong value; the invariant scripts
+  are byte-identical on both sides.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
