@@ -1560,6 +1560,7 @@ def _typecheck_let_proc_expr_impl(
             form_path=expr.binding.form_path,
             kind="param",
             name=name,
+            node=expr.binding.local_body,  # the node its `root` twin is made from (`functions._binder_key`)
         ), owner=generated_name)
     previous_proc_ref_env, previous_captured = session_state.proc_ref_value_env, session_state.captured_references
     session_state.proc_ref_value_env = local_proc_ref_env
@@ -1821,7 +1822,7 @@ def _prepare_local_hook_call(call, bindings, *, creator, signature, recurse):
             local_ids = dict(creator["binding_env"])
             for param in binding.params:
                 local_ids[param.name] = _allocate_binding_identity(
-                    local_ids, form_path=binding.form_path, kind="param", name=param.name)
+                    local_ids, form_path=binding.form_path, kind="param", name=param.name, node=binding.local_body)
             session = creator["session_state"]
             previous = (session.workflow_signature, session.procedure_hidden_context_signature,
                         session.proc_ref_value_env, session.value_expr_env, session.pending_local_hook_preparer,

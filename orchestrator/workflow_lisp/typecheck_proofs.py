@@ -24,6 +24,7 @@ from .expressions import (
 )
 from .loops import LoopControlTypeRef
 from .parametric_constraints import SharedUnionFieldCapability, constraint_field_type_satisfied
+from .syntax import ExpansionFrame
 
 from .type_env import (
     DiscriminantTypeRef,
@@ -58,6 +59,13 @@ class BindingIdentity:
     kind: str
     name: str
     ordinal: int = 0
+    # Where the binder is written (`binder_origin`): its node's source file and, for each macro expansion the node
+    # comes from, the expanding module and the expansion's id. `path` names neither, so binders of one name in
+    # same-named procedures of two modules, or in two modules' expansions of one macro, are otherwise equal. Not
+    # compared or hashed, so every fact keyed by identity keeps its key; not printed or serialized, as it holds
+    # absolute paths.
+    origin: tuple = field(default=(), compare=False, hash=False, repr=False,
+                          metadata={"json_omit_always": True, "semantic_identity_omit": True})
     # The base definition whose parameter this binder is (its qualified name; a `let-proc` local's base name for its
     # `param` binders), read only by the pure-procedure expansion's map of renamed parameters: `path` names no
     # module, so two definitions of one name in two modules have equal identities. Not compared, hashed, printed or
@@ -355,17 +363,29 @@ def _shared_union_field_type(
     return None
 
 
+def binder_origin(node) -> tuple:
+    """Where a binder is written: its node's source file and the expansions it comes from.
+
+    Each expansion is keyed by (expanding module, `expansion_id`): ids are numbered per module, so the pair names
+    one expansion in the program, nested or not. Procedure and helper frames are left out."""
+    span = getattr(node, "span", None)
+    return (span.start.path if span is not None else None,
+            tuple((frame.module, frame.expansion_id)
+                  for frame in node.expansion_stack if isinstance(frame, ExpansionFrame)))
+
+
 def _allocate_binding_identity(
     binding_env: Mapping[str, BindingIdentity],
     *,
     form_path: tuple[str, ...],
     kind: str,
     name: str,
+    node,
 ) -> BindingIdentity:
-    """Allocate a stable identity for one new binder, shadow-aware."""
+    """Allocate a stable identity for one new binder, shadow-aware; `node` gives its `origin`."""
     parent = binding_env.get(name)
     ordinal = (parent.ordinal + 1) if parent is not None else 0
-    return BindingIdentity(path=form_path, kind=kind, name=name, ordinal=ordinal)
+    return BindingIdentity(path=form_path, kind=kind, name=name, ordinal=ordinal, origin=binder_origin(node))
 
 
 def _typed_subject_records_more(typed_subject_expr) -> bool:
@@ -530,6 +550,7 @@ def typecheck_match_expr(
             form_path=arm.form_path,
             kind="arm",
             name=arm.binding_name,
+            node=arm,
         )
         arm_binding_env[arm.binding_name] = binding_identity
         arm_facts = dict(context.proof_scope.facts)

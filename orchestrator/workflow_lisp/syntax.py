@@ -39,6 +39,10 @@ class ExpansionFrame:
     call_span: SourceSpan
     definition_span: SourceSpan
     template_path: tuple[str, ...]
+    # The module whose forms were being expanded (`macros.expand_module_forms`); with `expansion_id`, numbered per
+    # module, it names this expansion in the program. Read by `typecheck_proofs.binder_origin` only.
+    module: str | None = field(default=None, compare=False, repr=False,
+                               metadata={"json_omit_always": True, "semantic_identity_omit": True})
 
 
 @dataclass(frozen=True)

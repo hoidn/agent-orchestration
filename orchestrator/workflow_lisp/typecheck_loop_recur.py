@@ -68,6 +68,7 @@ def typecheck_loop_recur_expr(
         form_path=expr.form_path,
         kind="loop",
         name=expr.binding_name,
+        node=expr,
     )
     loop_binding_env = dict(context.binding_env)
     loop_binding_env[expr.binding_name] = binding_identity

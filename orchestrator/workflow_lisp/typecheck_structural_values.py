@@ -382,6 +382,7 @@ def typecheck_structural_value_expr(
             form_path=expr.form_path,
             kind="list-map",
             name=expr.binder_name,
+            node=expr,
         )
         body_binding_env = dict(context.binding_env)
         body_binding_env[expr.binder_name] = binding_identity
@@ -515,6 +516,7 @@ def typecheck_structural_value_expr(
             form_path=expr.form_path,
             kind="map-effect",
             name=expr.binder_name,
+            node=expr,
         )
         body_binding_env = dict(context.binding_env)
         body_binding_env[expr.binder_name] = binding_identity

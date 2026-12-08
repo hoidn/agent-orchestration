@@ -436,7 +436,11 @@ def _agreed(values: list) -> str:
 
 def _identity(identity: object) -> Any:
     """A `BindingIdentity` as plain JSON values, or "unavailable"."""
-    return "unavailable" if identity is None else json.loads(json.dumps(asdict(identity)))
+    if identity is None:
+        return "unavailable"
+    fields = asdict(identity)
+    del fields["origin"]  # absolute paths; the manifest prints `owner` and stays as it was
+    return json.loads(json.dumps(fields))
 
 
 def _restriction(build: _Build, typed_def: Any) -> str:

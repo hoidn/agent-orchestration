@@ -34,6 +34,7 @@ class MacroCatalog:
 
 @dataclass
 class _ExpansionAllocator:
+    module: str | None = None
     next_id: int = 1
 
     def allocate(self) -> str:
@@ -126,7 +127,7 @@ def expand_module_forms(
 ) -> WorkflowLispSyntaxModule:
     """Expand all non-`defmacro` forms recursively through the macro catalog."""
 
-    allocator = _ExpansionAllocator()
+    allocator = _ExpansionAllocator(module=module_syntax.module_path)
     expanded_forms: list[SyntaxNode] = []
     for form in module_syntax.forms:
         datum = syntax_node_datum(form)
@@ -295,6 +296,7 @@ def _expand_macro_call(
         call_span=call.span,
         definition_span=macro_def.span,
         template_path=macro_def.form_path,
+        module=allocator.module,
     )
     bindings = _bind_macro_arguments(call, macro_def=macro_def, active_stack=active_stack)
     instantiated = _instantiate_template(

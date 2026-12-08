@@ -113,6 +113,7 @@ from .typecheck_proofs import (
     BindingIdentity,
     ProofScope,
     _allocate_binding_identity,
+    binder_origin,
     typecheck_cond_expr as _typecheck_cond_expr,
     typecheck_field_access_expr as _typecheck_field_access_expr,
     typecheck_if_expr as _typecheck_if_expr,
@@ -184,7 +185,8 @@ def typecheck_expression(
     for name in value_env:
         active_binding_env.setdefault(
             name,
-            BindingIdentity(path=expr.form_path, kind="root", name=name, ordinal=0, owner=binding_owner),
+            BindingIdentity(path=expr.form_path, kind="root", name=name, ordinal=0, owner=binding_owner,
+                            origin=binder_origin(expr)),
         )
     compiler_session = compiler_session or CompilerSession()
     session_state = compiler_session.typecheck
@@ -1002,6 +1004,7 @@ def _typecheck(
                     form_path=binding_expr.form_path,
                     kind="let",
                     name=name,
+                    node=binding_expr,
                 )
             )
             local_binding_env[name] = binding_identity
