@@ -1970,6 +1970,29 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   change found none that compiled and moved, no refusal that now crashes or changes code, none that
   builds and fails at run, and no crash that became a wrong value; the invariant scripts are
   byte-identical on both sides.
+- **A `bind-proc` over a computed value, passed to a procedure with an effect.** A `bind-proc` bound by `let*`
+  over a computed value that reads a name (`(+ v 1)`, an `if`, a `let*`, a field `b.n` or an arm binder's
+  `a.n`, a record), passed to a `defproc` with an effect or one that maps it in `list/map-effect`, from a
+  workflow or a procedure, stopped with `compiler_defect` (`CommandScopeContext.bind`); bound to a `let*` name
+  first it ran. For example `(let* ((r (bind-proc (proc-ref add) :n (+ v 1)))) (ape r 7))`, `ape` running a
+  command. Such a program now builds and runs, the value computed where the `bind-proc` is written (rows
+  computed-capture-kept-callee, -effect-consumer, -field-effect-consumer, -if-effect-consumer,
+  -effect-consumer-in-procedure, -arm-field-effect-consumer). So does a workflow's `let-proc` local that captures
+  such a reference, called by name or passed to a pure procedure (rows computed-capture-local-passed,
+  -local-passed-input, -local-called). Not changed: a `bind-proc` that a macro template writes, a callee that
+  copies in a procedure of another module named like the creator, and a record of an imported type passed through
+  a procedure of that module still stop or are refused as before (rows computed-capture-macro-written,
+  -same-name-helper, -imported-record-via). Passed to a procedure with an effect, a loop or a mapping one, such a
+  local is now refused `procedure_call_unknown`, the code given when the bound value holds an effect, where it
+  stopped with `compiler_defect` or was refused with another code; with a bound value that reads no name it still
+  stops (row computed-capture-local-passed-effect-consumer); written in a procedure it stops or is refused
+  `procedure_lowering_unresolved`. A few other such programs that crashed are refused
+  `proc_ref_binding_parameter_unsupported`. A record bound value passed directly to a procedure in an imported
+  module, refused `type_unknown` before, now builds in some spellings. No program that compiled before changes its
+  closed program, digest, value or log: two differentials, of 20,634 and of 12,354 generated programs, built and
+  run on the base and the change found none that compiled and moved, no refusal that now crashes, none that builds
+  and fails at run, and no crash or refusal that became a wrong value; the invariant scripts are byte-identical on
+  both sides.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
