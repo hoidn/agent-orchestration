@@ -134,7 +134,9 @@ effect-literal-argument-consumer-match-arm by its re-review. Rows effect-literal
 -passed-map-consumer and the open row effect-literal-argument-bind-proc-local were found by the differential of the
 passed-local fix (2026-12-07), and the open rows effect-literal-local-passed-beside-uncalled-argument and let-proc-arm-binder-field-capture by its review.
 Rows let-proc-literal-binder-passed-* (a local capturing a `let*` name bound to a literal, passed to a procedure with
-an effect) were entered by the fix of that `CommandScopeContext.bind` crash (2026-12-07).
+an effect) were entered by the fix of that `CommandScopeContext.bind` crash (2026-12-07), and the row
+let-proc-literal-binder-pure-consumer-rebinds-name and the open row
+let-proc-literal-binder-passed-beside-consumer-parameter by its differential.
 """
 
 from __future__ import annotations
@@ -262,6 +264,7 @@ KNOWN: dict[str, tuple] = {
     "bound-literal-procedure-local-capture": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
     "effect-literal-argument-bind-proc-local": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "effect-literal-local-passed-beside-uncalled-argument": refused("proc_ref_binding_parameter_unsupported"),
+    "let-proc-literal-binder-passed-beside-consumer-parameter": refused("proc_ref_binding_parameter_unsupported"),
     "let-proc-arm-binder-field-capture": crash("AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
@@ -595,6 +598,9 @@ KNOWN_AT_T0: dict[str, tuple] = {
     # On `main` ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"); entered at the tip's code.
     "effect-literal-local-passed-beside-uncalled-argument": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-arm-binder-field-capture": ("crash", "AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
+    # On `main` ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind");
+    # entered at the tip's code.
+    "let-proc-literal-binder-passed-beside-consumer-parameter": ("refused", "proc_ref_binding_parameter_unsupported"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1022,6 +1028,8 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-literal-binder-passed-consumer-binds-name": ("value", 65, "y"),
     "let-proc-literal-binder-passed-input": ("value", 15, "y"),
     "let-proc-literal-binder-passed-map-consumer": ("value", [15, 7], "y", "y"),
+    "let-proc-literal-binder-pure-consumer-rebinds-name": ("value", 54),
+    "let-proc-literal-binder-passed-beside-consumer-parameter": ("value", 20, "y", "y"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -2154,6 +2162,19 @@ ROWS: dict[str, Row] = {
         f"(+ {E('y', 0, 'Int')} (f y))))",
         "(defproc p ((v Int)) -> List[Int] (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) "
         "(mapy (proc-ref g) 10))))"),
+    # Found by the differential of that fix: a pure consumer copied into the workflow that binds the captured name
+    # again keeps reading the captured binder (builds on `main` with this digest; the first build read the literal
+    # and moved it).
+    "let-proc-literal-binder-pure-consumer-rebinds-name": row(value(54), "() -> Int (let* ((v 3)) "
+        "(let-proc ((h ((x Int)) -> Int (+ x v))) (ape (proc-ref h) 7)))",
+        "(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (let* ((v 50)) (+ (f 1) v)))"),
+    # Open, found by that differential: the same procedure also passes the consumer an argument `bind-proc` over its
+    # parameter `v`, the consumer's parameter's name, which it would read as its own (`bound-argument-consumer-
+    # parameter`, a wrong value: 19); refused where the literal capture is read (`main`: `CommandScopeContext.bind`).
+    "let-proc-literal-binder-passed-beside-consumer-parameter": row(value(20, "y", "y"), "((a Int)) -> Int (p a)", ADD,
+        f"(defproc cn ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('y', 0, 'Int')} (+ (f 1) v)))",
+        "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) "
+        "(+ (cn (proc-ref g) 10) (cn (bind-proc (proc-ref add) :n v) 1)))))", inputs=("a=2",)),
     # Open, found by that review: a local capturing a field of a `match` arm binder stops in typecheck, on `main` too.
     "let-proc-arm-binder-field-capture": row(value(17), "() -> Int (match (variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
                  "(g 10))) ((B b) 0))", U),
