@@ -561,6 +561,15 @@ class MatchArm:
         hash=False,
         metadata={"json_omit_always": True, "semantic_identity_omit": True},
     )
+    # The typechecked arm's identity, kept by the operand normalization (`conditionals`), which gives its arms no
+    # `binding_identity`: read only by the command scope, to find the binder a `let-proc` capture reads.
+    scope_identity: object | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+        hash=False,
+        metadata={"json_omit_always": True, "semantic_identity_omit": True},
+    )
 
 
 @dataclass(frozen=True)

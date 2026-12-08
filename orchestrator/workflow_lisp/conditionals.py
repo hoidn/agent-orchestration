@@ -549,6 +549,7 @@ def _normalize_match_value(
                 form_path=arm.form_path,
                 expansion_stack=arm.expansion_stack,
                 binding_label=arm.binding_label,
+                scope_identity=arm.binding_identity or arm.scope_identity,
             )
         )
     nested_match = MatchExpr(
@@ -751,6 +752,7 @@ def _normalize_loop_body_match(
                 form_path=arm.form_path,
                 expansion_stack=arm.expansion_stack,
                 binding_label=arm.binding_label,
+                scope_identity=arm.binding_identity or arm.scope_identity,
             )
         )
     rebuilt = MatchExpr(

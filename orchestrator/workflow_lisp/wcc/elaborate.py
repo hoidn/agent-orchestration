@@ -107,6 +107,7 @@ from ..syntax import HUMAN_REPLY_TYPE_NAME, HelperExpansionFrame, ProcedureExpan
 from ..typecheck_run_ref import resolve_unique_run_ref_site_metadata
 from ..workflow_refs import ResolvedWorkflowRef
 from .hygiene import (
+    _gather,
     fresh_name,
     generated_name_scope,
     hoist_parts_without_capture,
@@ -212,6 +213,8 @@ _EFFECTFUL_CALLEES = object()
 # The elaborated body's parameter binders by name (its `binding_environment`), with the compile-time bindings at its
 # entry, which bind a parameter specialized for a literal.
 _PARAMETER_BINDERS = object()
+# The base names of the procedures that more than one module of the program defines (`_shared_procedure_names`).
+_SHARED_PROCEDURE_NAMES = object()
 
 
 def _closed_reference_actual(argument, bindings):
@@ -508,6 +511,8 @@ def elaborate_typed_workflow_body(
     ] = True
     initial_compile_time_bindings[_EFFECTFUL_CALLEES] = _effectful_callees(
         resolved_procedures_by_name, typed_workflows_by_name)
+    initial_compile_time_bindings[_SHARED_PROCEDURE_NAMES] = _shared_procedure_names(
+        *(resolved_procedures_by_name or {}), *(procedure_return_types or {}))
     initial_compile_time_bindings[_PARAMETER_BINDERS] = (typed_body.binding_environment,
                                                          dict(initial_compile_time_bindings))
     body = _elaborate_expr_to_body(
@@ -5236,6 +5241,9 @@ def _elaborate_case_arm(
     arm_env = dict(value_env)
     arm_env[arm.binding_name] = binding_type_ref
     arm_body = _arm_body(match_expr, arm)
+    shared_names = compile_time_bindings.get(_SHARED_PROCEDURE_NAMES, frozenset())
+    if _scope_identity_shared(arm.scope_identity, shared_names):
+        arm = replace(arm, scope_identity=None)
     compile_time_bindings = _under_binder(compile_time_bindings, arm.binding_name)
     command_scope = None
     command_context = compile_time_bindings.get(_COMMAND_SCOPE_CONTEXT)
@@ -5248,28 +5256,67 @@ def _elaborate_case_arm(
             arm_body, result_type=_infer_expr_type(match_expr, type_env=type_env,
                 value_env=value_env, workflow_return_types=workflow_return_types,
                 procedure_return_types=procedure_return_types),
-            name=arm.binding_name, type_ref=binding_type_ref, operand=operand, value_env=arm_env)
+            name=arm.binding_name, type_ref=binding_type_ref, operand=operand, value_env=arm_env,
+            scope_identity=arm.scope_identity)
         compile_time_bindings = {**compile_time_bindings, _COMMAND_SCOPE_CONTEXT: child_context}
+    body = _elaborate_expr_to_body(
+        arm_body,
+        scope=scope,
+        type_env=type_env,
+        value_env=arm_env,
+        workflow_return_types=workflow_return_types,
+        procedure_return_types=procedure_return_types,
+        effect_summary=effect_summary,
+        procedure_edges_by_site=procedure_edges_by_site,
+        compile_time_bindings=compile_time_bindings,
+        active_phase_scope=active_phase_scope,
+    )
     return WccCaseArm(
         variant_name=arm.variant_name,
         binding_name=arm.binding_name,
         binding_type_ref=binding_type_ref,
         binding_label=arm.binding_label,
-        binding_identity=arm.binding_identity,
+        binding_identity=_arm_binding_identity(arm, body),
         command_scope=command_scope,
-        body=_elaborate_expr_to_body(
-            arm_body,
-            scope=scope,
-            type_env=type_env,
-            value_env=arm_env,
-            workflow_return_types=workflow_return_types,
-            procedure_return_types=procedure_return_types,
-            effect_summary=effect_summary,
-            procedure_edges_by_site=procedure_edges_by_site,
-            compile_time_bindings=compile_time_bindings,
-            active_phase_scope=active_phase_scope,
-        ),
+        body=body,
     )
+
+
+def _shared_procedure_names(*qualified_names: str) -> frozenset:
+    """The base names that more than one module defines, from qualified `module::name` procedure names (the
+    elaboration's resolved procedures, generic ones included, and its return types); other names are skipped."""
+    modules: dict[str, set[str]] = {}
+    for qualified in qualified_names:
+        module, separator, base = qualified.rpartition("::")
+        if separator and module:
+            modules.setdefault(base, set()).add(module)
+    return frozenset(base for base, owners in modules.items() if len(owners) > 1)
+
+
+def _scope_identity_shared(identity, shared_procedure_names: frozenset) -> bool:
+    """Whether a kept arm identity may equal a binder of another module: its path names a procedure (macro-made
+    binders included, whose path names the procedure they are expanded in) whose name more than one module defines.
+    Lookups by identity compare no `origin`, the closed build's frozen binders among them, so such an arm keeps the
+    base's behaviour: no scope row and no identity given back."""
+    path = getattr(identity, "path", ())
+    return len(path) >= 3 and path[1] == "defproc" and path[2] in shared_procedure_names
+
+
+def _arm_binding_identity(arm, body: WccBody) -> object | None:
+    """The arm binder's identity in WCC. An arm the operand normalization rebuilt has none, and its typechecked
+    identity is kept as `scope_identity`: it is given back only where the arm's body reads the binder by it (a
+    `let-proc` capture's read, which, without it, had no binder in the command scope and none frozen in the closed
+    build), so an arm whose body does not read it builds as before.
+
+    An arm of a procedure of the same name, or of an expansion of the same macro, in another module has an equal
+    identity (`origin` is not compared), and a local passed in from there reads by it; so only a read with this
+    arm's `origin` counts."""
+    if arm.binding_identity is not None or arm.scope_identity is None:
+        return arm.binding_identity
+    reads = _gather(body, lambda item: {item.metadata.source_span}
+                    if isinstance(item, WccNameAtom) and item.metadata.binding_identity == arm.scope_identity
+                    and item.metadata.binding_identity.origin == arm.scope_identity.origin else None)
+    return arm.scope_identity if reads else None
 
 
 def _surface_value_match_bindings(bindings):

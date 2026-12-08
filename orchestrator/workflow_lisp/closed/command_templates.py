@@ -1035,6 +1035,9 @@ class CommandScopeContext:
     demands: Mapping
     owner: str
     retained_bindings: tuple = ()
+    # Rows of the `match` arms the operand normalization rebuilt without a binder identity, under the identity
+    # their typecheck gave them (`MatchArm.scope_identity`): read only where a capture finds no retained row.
+    scope_rows: tuple = ()
     include_command_plans: bool = False
     source_program: object = None
     command_bindings: object = None
@@ -1130,14 +1133,11 @@ class CommandScopeContext:
     def bind(self, expr, *, name, type_ref, operand, metadata, variants, expansion_owned=False, capture_source=None):
         demands = self.binding_demands(metadata, variants)
         if capture_source is not None:
-            source_identity, source_type = capture_source
-            matches = (row for row in reversed(self.retained_bindings)
-                if row[1] == source_identity and row[2] == source_type)
-            retained = next(matches, None)
+            retained = self._capture_row(*capture_source)
             if retained is None:
                 from ..prompt_values import refuse_captured_provider
 
-                refuse_captured_provider(expr, source_type)
+                refuse_captured_provider(expr, capture_source[1])
                 raise ValueError("command capture has no retained binder in its lexical frame")
             value = retained[3]
         elif self.owner in {"surface", "loop"}:
@@ -1153,6 +1153,15 @@ class CommandScopeContext:
             retained_bindings=(*self.retained_bindings,
                 (binding_demand_key(metadata, variants), metadata.binding_identity, type_ref, value, operand)))
 
+    def _capture_row(self, source_identity, source_type):
+        """The retained row of a capture's binder; else a scope row of the same `origin`: an arm of a procedure of
+        the same name in another module, or of an expansion of the same macro in another module, has an equal
+        identity (`origin` is not compared)."""
+        matches = (row for row in reversed(self.retained_bindings)
+            if row[1] == source_identity and row[2] == source_type)
+        return next(matches, None) or next((row for row in reversed(self.scope_rows)
+            if row[1] == source_identity and row[1].origin == source_identity.origin and row[2] == source_type), None)
+
     def _wcc_binding_value(self, expr, *, demands, expansion_owned):
         from ..conditionals import _contains_effect
         from ..expressions import NameExpr
@@ -1167,16 +1176,21 @@ class CommandScopeContext:
             provider_context_demand=demands[1], request_input_demand=demands[2])
         return value if kind == "alias" else None
 
-    def arm(self, expr, *, result_type, name, type_ref, operand, value_env):
+    def arm(self, expr, *, result_type, name, type_ref, operand, value_env, scope_identity=None):
+        """`scope_identity`: the typechecked identity of an arm the operand normalization rebuilt (its operand has
+        none), kept as a scope row."""
         from ..wcc.elaborate import _is_compile_time_reference_value
 
         types = {**self.control.local_type_bindings, name: type_ref}
         control = replace(self.control, local_type_bindings=types)
         value = runtime_binding_value(type_ref, facts=control, span=expr.span, form_path=expr.form_path)
+        key = binding_demand_key(operand.metadata, (type_ref.variant_name,))
+        scope_rows = self.scope_rows
+        if scope_identity is not None and operand.metadata.binding_identity is None:
+            scope_rows = (*scope_rows, (key, scope_identity, type_ref, value, operand))
         child = replace(self, control=control, values={**self.values, name: value},
-            operands={**self.operands, name: operand}, retained_bindings=(*self.retained_bindings,
-                (binding_demand_key(operand.metadata, (type_ref.variant_name,)),
-                    operand.metadata.binding_identity, type_ref, value, operand)))
+            operands={**self.operands, name: operand}, scope_rows=scope_rows, retained_bindings=(
+                *self.retained_bindings, (key, operand.metadata.binding_identity, type_ref, value, operand)))
         if self.owner != "surface" or not branch_control_summary(
             expr, result_type=result_type, facts=control, local_values=child.values,
         ):
@@ -1190,7 +1204,7 @@ class CommandScopeContext:
         retained = tuple((binding_demand_key(operand.metadata, (type_ref.variant_name,)),
             operand.metadata.binding_identity, value_env[name], values[name], operand)
             for name, operand in roots)
-        return roots, replace(child, values=values, operands=operands, retained_bindings=retained,
+        return roots, replace(child, values=values, operands=operands, retained_bindings=retained, scope_rows=(),
             command_roots=roots, command_index=None,
             control=replace(control, local_type_bindings={name: value_env[name] for name in names},
                 iteration_scope=None, workflow_name=f"%composition.{control.workflow_name}"))
