@@ -832,11 +832,14 @@ def normalize_resolved_inline_procedure_calls(
     typed_workflows_by_name: Mapping[str, object] | None = None,
     require_pure_procedure_calls: bool = False,
     inlined_constructor_type: Callable[[object, ExprNode], TypeRef] | None = None,
+    read_literal_captures: bool = False,
 ) -> TypedExpr | ExprNode:
     """Reduce final-inline procedure calls through the shared typed-expression path.
 
     Each copied `record` and `variant` constructor carries the type resolved
-    in the selected procedure's defining environment.
+    in the selected procedure's defining environment. With `read_literal_captures` (the entry module, whose
+    `typed_procedures_by_name` holds every procedure of the program), a copied local's capture of a literal whose
+    binder this body does not bind reads the literal (`_static_capture_row`).
     """
 
 
@@ -1367,7 +1370,8 @@ def normalize_resolved_inline_procedure_calls(
                     procedure.definition.generated_local_procedure, "capture_names", ())
                 static_capture_rows = tuple(
                     _static_capture_row(bound_capture_sources.get(param_name), param_name in local_capture_names,
-                                        allocator.formal_names, frame_binders, typed_procedures_by_name)
+                                        allocator.formal_names, frame_binders,
+                                        typed_procedures_by_name if read_literal_captures else None)
                     for param_name, _type_ref in static_params
                 )
                 # A whole-origin row supplies the bound value itself. Its RHS
@@ -1597,17 +1601,18 @@ def _reads_its_binder(name: NameExpr, visible_bindings: Mapping[str, object], fo
 
 
 def _static_capture_row(argument, is_capture: bool, formal_names: set[str], frame_binders: set[object],
-                        procedures: Mapping[str, object]) -> tuple[object, TypeRef] | None:
+                        procedures: Mapping[str, object] | None) -> tuple[object, TypeRef] | None:
     """The binder (and type) an expanded `let-proc` local's capture is read from, or None when its bound value is
     read instead: not a capture, no binder, a parameter the expansion renamed, whose binder binds nothing
     where the procedure is expanded, or a literal whose binder is not bound in the body being expanded (a `let*`
     name bound to a literal, the local passed to a procedure that expands it in its own body: no capture slot
-    carries it). `frame_binders` holds every binder bound in that body so far, hidden ones included."""
+    carries it). `frame_binders` holds every binder bound in that body so far, hidden ones included; `procedures`
+    is every procedure of the program, or None in an imported module, where the literal is not read."""
     if (argument is None or argument.source_binding_identity is None or not is_capture
             or _reads_renamed_formal(argument.value_expr, formal_names)):
         return None
     binder = argument.source_binding_identity
-    if (isinstance(argument.value_expr, LiteralExpr) and binder not in frame_binders
+    if (procedures is not None and isinstance(argument.value_expr, LiteralExpr) and binder not in frame_binders
             and not any(map(_binds_an_argument_read, procedures.values()))):
         return None
     return binder, argument.type_ref
@@ -1618,7 +1623,9 @@ def _binds_an_argument_read(procedure) -> bool:
     binds (a parameter, or a binder in its body): it may read its own binding instead (the
     `bound-argument-consumer-parameter` defect, a wrong value). A program that has one keeps the binder read of a
     literal capture, and its `compiler_defect`: read as the literal, it would build with that wrong value."""
-    # ponytail: any such procedure of the program, not only the one the local is passed to; precise when the
+    # ponytail: asked of every procedure of the program (the entry module's compile sees all modules; an imported
+    # module's does not, so there the literal is never read), not only the one the local is passed to; it also
+    # keeps the crash where the argument goes to a pure procedure or is nested. Precise when the
     # bound-argument-consumer-parameter defect is fixed.
     references = (getattr(procedure.specialization, "proc_ref_bindings", None) or {}).values()
     read = {name for reference in references for argument in getattr(reference, "bound_args", ())

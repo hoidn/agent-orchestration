@@ -1760,6 +1760,7 @@ def _compile_stage3_graph(
                     typed_procedures_by_name=resolved_procedures_by_name,
                     target_dsl_version=definition_module.target_dsl_version,
                     inlined_constructor_type=inlined_constructor_type,
+                    read_literal_captures=module_name == graph.entry_module_name,
                     owning_proc_ref_bindings=getattr(
                         getattr(procedure, "specialization", None),
                         "proc_ref_bindings",
@@ -1794,6 +1795,7 @@ def _compile_stage3_graph(
                     typed_procedures_by_name=resolved_procedures_by_name,
                     target_dsl_version=definition_module.target_dsl_version,
                     inlined_constructor_type=inlined_constructor_type,
+                    read_literal_captures=module_name == graph.entry_module_name,
                     procedure_catalog=procedure_catalog,
                     workflow_catalog=lowering_workflow_catalog,
                     typed_workflows_by_name={
