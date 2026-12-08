@@ -136,7 +136,8 @@ passed-local fix (2026-12-07), and the open rows effect-literal-local-passed-bes
 Rows let-proc-literal-binder-passed-* (a local capturing a `let*` name bound to a literal, passed to a procedure with
 an effect) were entered by the fix of that `CommandScopeContext.bind` crash (2026-12-07), and the row
 let-proc-literal-binder-pure-consumer-rebinds-name and the open row
-let-proc-literal-binder-passed-beside-consumer-parameter by its differential.
+let-proc-literal-binder-passed-beside-consumer-parameter by its differential; the open rows
+let-proc-literal-binder-imported(-*) by its review.
 """
 
 from __future__ import annotations
@@ -265,6 +266,10 @@ KNOWN: dict[str, tuple] = {
     "effect-literal-argument-bind-proc-local": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "effect-literal-local-passed-beside-uncalled-argument": refused("proc_ref_binding_parameter_unsupported"),
     "let-proc-literal-binder-passed-beside-consumer-parameter": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported-beside-consumer-parameter": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported-beside-consumer-parameter-input": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported-beside-library-consumer": CAPTURED_COMMAND,
     "let-proc-arm-binder-field-capture": crash("AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
@@ -599,6 +604,10 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "effect-literal-local-passed-beside-uncalled-argument": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-arm-binder-field-capture": ("crash", "AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
     "let-proc-literal-binder-passed-beside-consumer-parameter": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported-beside-consumer-parameter": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported-beside-consumer-parameter-input": CAPTURED_COMMAND,
+    "let-proc-literal-binder-imported-beside-library-consumer": CAPTURED_COMMAND,
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1028,6 +1037,10 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-literal-binder-passed-map-consumer": ("value", [15, 7], "y", "y"),
     "let-proc-literal-binder-pure-consumer-rebinds-name": ("value", 54),
     "let-proc-literal-binder-passed-beside-consumer-parameter": ("value", 20, "y", "y"),
+    "let-proc-literal-binder-imported": ("value", 15, "y"),
+    "let-proc-literal-binder-imported-beside-consumer-parameter": ("value", 19, "c", "y"),
+    "let-proc-literal-binder-imported-beside-consumer-parameter-input": ("value", 19, "c", "y"),
+    "let-proc-literal-binder-imported-beside-library-consumer": ("value", 19, "c", "y"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -1140,6 +1153,8 @@ CHK = f"(defproc check ((n Int)) -> Bool {E('check', 'true', 'Bool')})"
 ADD = "(defproc add ((n Int) (x Int)) -> Int (+ n x))"
 ADDE = f"(defproc add ((n Int) (x Int)) -> Int {E('add', 3, 'Int')})"
 APEY = f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))"
+LITERAL_BINDER_P = "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) (apey (proc-ref g) 10))))"
+CN_V = f"(defproc cn ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('c', 0, 'Int')} (+ (f 1) v)))"
 EACH = ("(defproc each ((f ProcRef[Int -> Int]) (xs List[Int])) -> Int\n"
         "    (list/length (list/map-effect ((x xs)) :max 2 (f x))))")
 U_IS_A_3 = ('u={"variant":"A","n":3}',)
@@ -2174,6 +2189,26 @@ ROWS: dict[str, Row] = {
         f"(defproc cn ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('y', 0, 'Int')} (+ (f 1) v)))",
         "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) "
         "(+ (cn (proc-ref g) 10) (cn (bind-proc (proc-ref add) :n v) 1)))))", inputs=("a=2",)),
+    # Open, found by the review of that fix: the local in an imported module (compiled before the module that imports
+    # it, so its compile cannot see that module's argument `bind-proc`s) keeps the binder read and `main`'s crash;
+    # alone (15), and beside an argument `bind-proc` over `v` given to a consumer with the parameter `v` in the
+    # entry module (19; read as the literal it gave the wrong 18), over an input, and with the consumer in the
+    # library.
+    "let-proc-literal-binder-imported": Row(value(15, "y"), {
+        "m.orc": module("() -> Int (L.p 2)", head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", APEY, LITERAL_BINDER_P, name="lib", head="(export p run)")}),
+    "let-proc-literal-binder-imported-beside-consumer-parameter": Row(value(19, "c", "y"), {
+        "m.orc": module("() -> Int (let* ((v 2)) (+ (cn (bind-proc (proc-ref add) :n v) 1) (L.p 2)))", ADD, CN_V,
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", APEY, LITERAL_BINDER_P, name="lib", head="(export p run)")}),
+    "let-proc-literal-binder-imported-beside-consumer-parameter-input": Row(value(19, "c", "y"), {
+        "m.orc": module("((v Int)) -> Int (+ (cn (bind-proc (proc-ref add) :n v) 1) (L.p 2))", ADD, CN_V,
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", APEY, LITERAL_BINDER_P, name="lib", head="(export p run)")}, ("v=2",)),
+    "let-proc-literal-binder-imported-beside-library-consumer": Row(value(19, "c", "y"), {
+        "m.orc": module("() -> Int (let* ((v 2)) (+ (L.cn (bind-proc (proc-ref add) :n v) 1) (L.p 2)))", ADD,
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", CN_V, APEY, LITERAL_BINDER_P, name="lib", head="(export cn p run)")}),
     # Open, found by that review: a local capturing a field of a `match` arm binder stops in typecheck, on `main` too.
     "let-proc-arm-binder-field-capture": row(value(17), "() -> Int (match (variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
                  "(g 10))) ((B b) 0))", U),
@@ -2915,6 +2950,18 @@ def settle(row_id: str, observed: tuple, detail: str = "") -> None:
 @pytest.mark.parametrize("row_id", sorted(ROWS))
 def test_program_row(row_id, tmp_path):
     settle(row_id, *observe(row_id, tmp_path))
+
+
+# A row whose program builds on `main` and must keep `main`'s program digest, read from a build of `main`.
+MAIN_DIGESTS = {
+    "let-proc-literal-binder-pure-consumer-rebinds-name":
+        "sha256:d4c1671d6dbab49f389263acc53ccd28ac7dc17ff8b17fb1f2812e8d389df6fa",  # main 2ce99fba6
+}
+
+
+@pytest.mark.parametrize("row_id", sorted(MAIN_DIGESTS))
+def test_row_keeps_its_main_digest(row_id, tmp_path):
+    assert _build(tmp_path, ROWS[row_id].source).program.digest == MAIN_DIGESTS[row_id]
 
 
 @pytest.mark.parametrize("row_id", sorted(A2_ROWS))
