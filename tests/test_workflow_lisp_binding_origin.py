@@ -11,13 +11,15 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
+import pytest
+
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import prepare_closed_program_bundle
 from orchestrator.workflow_lisp.expressions import IfExpr, LiteralExpr, NameExpr
 from orchestrator.workflow_lisp.procedure_typecheck import _semantic_identity
 from orchestrator.workflow_lisp.spans import SourcePosition, SourceSpan
 from orchestrator.workflow_lisp.typecheck_proofs import BindingIdentity, PossibleVariants
-from tests.test_workflow_lisp_defect_backlog import ROWS, U, _install, module
+from tests.test_workflow_lisp_defect_backlog import ADD, AP, ROWS, U, _install, module
 
 # `mac2`'s macro `wl2` calls `mac`'s `wl`, which binds the arm `a`; `m::p` and `lib::p` both use `wl2`, so each
 # module's pass numbers its expansion of `wl` `m0002` and the arm binders are spelled `%macro__wl__m0002__a`.
@@ -32,6 +34,25 @@ NESTED_MACRO = {
     "mac.orc": module("() -> Int 1", U, WL, name="mac", head="(export U wl run)"),
     "mac2.orc": module("() -> Int 1", "(defmacro wl2 (v h w) (mac/wl v h w))", name="mac2",
                        head="(import mac :as M) (export wl2 run)"),
+}
+
+# A local whose parameter has no type, completed at its one consumer call (`_prepare_local_hook_call`), made by a
+# macro of `lib` from the caller's parameter name and body.
+UNTYPED_LOCAL = {
+    "m.orc": module("() -> Int (outer 2)", AP, ADD, "(defproc outer ((k Int)) -> Int (L.mkh x (let* ((r (bind-proc "
+                    "(proc-ref add) :n x))) (r 1)) apply1 5))", head="(import lib :as L) (export run)"),
+    "lib.orc": module("() -> Int 1", "(defmacro mkh (p body h v) (let-proc ((g (p) body)) (h (proc-ref g) v)))",
+                      name="lib", head="(export mkh run)"),
+}
+# Each binder kind written by a macro of `lib`, its value `v` from the caller: (binding form, `BindingIdentity.kind`,
+# the file of the node its origin is taken from). A `let*` binder takes the right-hand side, the caller's text.
+KINDS = {
+    "let": ("(let* ((a v)) (+ a 0))", "let", "m.orc"),
+    "arm": ("(match (variant U A :n v) ((A a) (+ a.n 0)) ((B w) 0))", "arm", "lib.orc"),
+    "loop": ("(loop/recur ((a v)) :max 2 (done (+ a 0)))", "loop", "lib.orc"),
+    "fn": ("(loop/recur :max 2 :state v (fn (a) (done (+ a 0))))", "loop", "lib.orc"),
+    "map": ("(list/length (list/map ((a (list v))) (+ a 0)))", "list-map", "lib.orc"),
+    "map-effect": ("(list/length (list/map-effect ((a (list v))) :max 1 (+ a 0)))", "map-effect", "lib.orc"),
 }
 
 
@@ -76,13 +97,24 @@ def test_arm_binders_of_same_named_procedures_in_two_files_are_equal_and_differ_
         {("m.orc", ()), ("x/m.orc", ())})
 
 
-def test_a_local_parameter_and_its_root_twin_share_one_origin(tmp_path):
+@pytest.mark.parametrize("files", [ROWS["binder-origin-local-from-other-module-macro"].source, UNTYPED_LOCAL],
+                         ids=["typed", "untyped"])
+def test_a_local_parameter_and_its_root_twin_share_one_origin(tmp_path, files):
     # The local's parameter name and body come from the caller; its binding form from `lib`'s macro template.
-    binders = [(identity, origin) for identity, origin in _binders(
-        tmp_path, ROWS["binder-origin-local-from-other-module-macro"].source, "x", {"param", "root"})
-        if identity.path == ("workflow-lisp", "defproc", "outer")]  # not `add`'s own parameter `x`
+    binders = [(identity, origin) for identity, origin in _binders(tmp_path, files, "x", {"param", "root"})
+               if identity.path == ("workflow-lisp", "defproc", "outer")]  # not `add`'s own parameter `x`
     assert ({identity.kind for identity, _ in binders}, {origin for _, origin in binders}) == (
         {"param", "root"}, {("m.orc", (("m.orc", "m0001"),))})
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_each_binder_kind_takes_its_origin_from_its_node(tmp_path, kind):
+    form, identity_kind, written_in = KINDS[kind]
+    files = {"m.orc": module("() -> Int (p 7)", U, "(defproc p ((k Int)) -> Int (L.mk k))",
+                             head="(import lib :as L) (export run)"),
+             "lib.orc": module("() -> Int 1", U, f"(defmacro mk (v) {form})", name="lib", head="(export U mk run)")}
+    binders = _binders(tmp_path, files, "%macro__mk__m0001__a", {identity_kind})
+    assert {origin for _, origin in binders} == {(written_in, (("m.orc", "m0001"),))}
 
 
 def test_nested_macro_binders_of_two_modules_differ_in_their_expanding_module(tmp_path):

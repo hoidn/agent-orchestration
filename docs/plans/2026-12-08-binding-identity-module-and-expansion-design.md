@@ -160,7 +160,8 @@ Why these parts, each seen on `main`:
   expansion of one module's pass, and the module names the pass. With it the two `N2` binders get
   `('mac.orc', (('m.orc', 'm0002'),))` and `('mac.orc', (('lib.orc', 'm0002'),))` (file names shortened).
   `macros._expand_macro_call` is the only place a frontend `ExpansionFrame` is made; `py/build.py`'s
-  `_worker_error` rebuilds diagnostic frames, which take the default.
+  `_worker_error` rebuilds diagnostic frames from rows `py/_worker.py` writes with `asdict`, which includes
+  `module`, so the rebuilt frames carry the expanding module (no binder is made from them).
 - The review measured another key, the call positions of the enclosing expansions on each frame
   (`chain-fix-on-proto.diff`: on nest, `proto` 40 wrong → right and `pkb` 152 crash → right, every gate 0); the
   expansion key gives the same transitions on every family (below). The expansion id is chosen because it names
@@ -410,6 +411,11 @@ builds-but-fails-at-run, refused-to-wrong, crash-to-wrong, log differs, refusal-
   and is listed by id in the ledger, and every other gate is 0. `inv.sh` identical. The owner's workflows (the 11
   `ptycho-2026` ones the literal-binder merge compiled) compile unchanged, or each change is a logged collision.
   A versioning entry naming the class and a compatibility-table row.
+- Risk: `closed/preparation_check._Comparison.record` compares a dataclass field by field, `compare=False`
+  fields included (it already does so with `owner`), skipping only `binding_identity` on expression nodes. The
+  Task 1 review found it reaching no identity in 5,820 programs; if it ever reaches one, it compares `origin` too,
+  and two preparations of one program in two directories would differ. Task 3 checks that path again, or skips
+  `origin` there.
 
 If the owner rules for Task 3 before Task 2 starts, Task 3 goes second and Task 2 drops its explicit comparisons.
 
