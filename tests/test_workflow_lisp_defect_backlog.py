@@ -132,7 +132,7 @@ of the effect-literal fix (2026-12-07); rows effect-literal-argument-consumer-co
 effect-literal-local-passed-effect-consumer(-let) and bound-literal-procedure-local-capture by its review, and
 effect-literal-argument-consumer-match-arm by its re-review. Rows effect-literal-local-passed-consumer-parameter,
 -passed-map-consumer and the open row effect-literal-argument-bind-proc-local were found by the differential of the
-passed-local fix (2026-12-07).
+passed-local fix (2026-12-07), and the open rows effect-literal-local-passed-beside-uncalled-argument and let-proc-arm-binder-field-capture by its review.
 """
 
 from __future__ import annotations
@@ -259,6 +259,8 @@ KNOWN: dict[str, tuple] = {
     "effect-literal-argument-consumer-computed-procedure": refused("proc_ref_binding_parameter_unsupported"),
     "bound-literal-procedure-local-capture": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
     "effect-literal-argument-bind-proc-local": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    "effect-literal-local-passed-beside-uncalled-argument": refused("proc_ref_binding_parameter_unsupported"),
+    "let-proc-arm-binder-field-capture": crash("AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
@@ -588,6 +590,9 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "effect-literal-argument-consumer-match-arm": ("crash", "CheckedFormError",
                                                    "contracts/closed_program/check.py:_Checker._validate_closed_body"),
     "effect-literal-argument-bind-proc-local": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    # On `main` ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"); entered at the tip's code.
+    "effect-literal-local-passed-beside-uncalled-argument": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "let-proc-arm-binder-field-capture": ("crash", "AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1007,6 +1012,8 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "effect-literal-local-passed-consumer-parameter": ("value", 13, "y"),
     "effect-literal-local-passed-map-consumer": ("value", [12, 4], "e", "y", "y"),
     "effect-literal-argument-bind-proc-local": ("value", 13, "y"),
+    "effect-literal-local-passed-beside-uncalled-argument": ("value", 12, "y"),
+    "let-proc-arm-binder-field-capture": ("value", 17),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -2109,6 +2116,16 @@ ROWS: dict[str, Row] = {
         f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))",
         "(defproc p ((v Int)) -> Int (let-proc ((g ((y Int) (x Int)) -> Int (+ x (+ y v)))) "
         "(apey (bind-proc (proc-ref g) :y 1) 10)))"),
+    # Open, found by the review of that fix: the procedure is also given an argument `bind-proc` over a name equal to
+    # its literal parameter, which it never calls; the guard against reading it as its own parameter
+    # (`_refuse_argument_reading`) refuses it all the same (`main`: `Renamer.ref`).
+    "effect-literal-local-passed-beside-uncalled-argument": row(value(12, "y"), "((v Int)) -> Int (p (bind-proc (proc-ref add) :n v) 2)", ADD,
+        f"(defproc apc ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))",
+        "(defproc p ((h ProcRef[Int -> Int]) (v Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x v))) "
+        "(apc (proc-ref g) 10)))", inputs=("v=5",)),
+    # Open, found by that review: a local capturing a field of a `match` arm binder stops in typecheck, on `main` too.
+    "let-proc-arm-binder-field-capture": row(value(17), "() -> Int (match (variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
+                 "(g 10))) ((B b) 0))", U),
     # Open: a procedure with an effect bound by `bind-proc` to a value read from a literal parameter of the
     # procedure that binds it, whose local captures the bound parameter (`main`: `Renamer.ref`; here the binder's
     # crash, `resolved_binding_name`).

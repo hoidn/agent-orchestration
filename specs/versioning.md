@@ -1912,13 +1912,15 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   `let*`, then pass the name). No program that compiled before changes its closed program, digest or identities: a
   differential of 10,512 generated programs built and run on the base and the change found none that
   compiled and moved, no refusal that now crashes or changes code, and none that builds and fails at
-  run, and one of 17,784 programs for the passed local the same; the invariant scripts are
+  run, and a differential of 17,784 programs for the passed local found the same; the invariant scripts are
   byte-identical on both sides. Where such a procedure is also given an
   argument `bind-proc` whose bound value reads a caller's name equal to its parameter's (the name or
   a value computed from it), which it would read as its own parameter (the `bound-argument-consumer-parameter` defect of
   [specification 7.8](../docs/design/workflow_lisp_frontend_specification.md#78-procedure-references)),
   the program, which crashed before, is refused `proc_ref_binding_parameter_unsupported` (rows
   effect-literal-argument-consumer-parameter, -computed, -computed-local, -computed-procedure); bind the `bind-proc` with `let*`, then pass the name.
+  Since the passed-local change this also refuses such a procedure that never calls that argument
+  and passes a local capturing its parameter (row effect-literal-local-passed-beside-uncalled-argument; it crashed before).
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
