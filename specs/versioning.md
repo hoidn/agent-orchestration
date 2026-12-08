@@ -1893,7 +1893,7 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
     `let-proc` local without declared types, `proc_ref_binding_parameter_unsupported` to
     `name_unknown`; and one program of three modules, to `procedure_call_unknown`.
 - **A procedure called with a literal reads its parameter through a reference or a local.** A
-  `defproc` lowered on its own (one with an effect, or one passing a reference to one), called with a
+  `defproc` with an effect, or one passing a reference to a procedure with an effect, called with a
   literal argument, whose body calls a `let*`-bound
   `bind-proc` or a `let-proc` local that reads the parameter, or passes one bound with `let*`
   (directly, through a field, after the name is bound again, in an `if` condition, an operand or a

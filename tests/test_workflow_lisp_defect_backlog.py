@@ -129,7 +129,8 @@ Rows D10-input-pure, D10-field, D10-field-pure, D10-literal-let, D10-literal-let
 Rows effect-literal-if-condition, -map-body, -bool, -cross-module, -rebound, bound-record-field-effect and the open
 rows effect-literal-argument-bind-proc and effect-literal-argument-consumer-parameter were found by the differential
 of the effect-literal fix (2026-12-07); rows effect-literal-argument-consumer-computed(-local, -procedure),
-effect-literal-local-passed-effect-consumer(-let) and bound-literal-procedure-local-capture by its review.
+effect-literal-local-passed-effect-consumer(-let) and bound-literal-procedure-local-capture by its review, and
+effect-literal-argument-consumer-match-arm by its re-review.
 """
 
 from __future__ import annotations
@@ -256,6 +257,8 @@ KNOWN: dict[str, tuple] = {
     "effect-literal-argument-consumer-computed-procedure": refused("proc_ref_binding_parameter_unsupported"),
     "effect-literal-local-passed-effect-consumer": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "bound-literal-procedure-local-capture": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
+                                                        "contracts/closed_program/check.py:_Checker._validate_closed_body"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
     "local-shadowing-captured-reference": refused("proc_ref_binding_parameter_unsupported"),
     "local-shadowing-captured-reference-self": refused("proc_ref_binding_parameter_unsupported"),
@@ -577,7 +580,11 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "effect-literal-argument-consumer-computed-local": ("refused", "proc_ref_binding_parameter_unsupported"),
     "effect-literal-argument-consumer-computed-procedure": ("refused", "proc_ref_binding_parameter_unsupported"),
     "effect-literal-local-passed-effect-consumer": ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
+    # The tip's crash site at entry, not `main`'s (`Renamer.ref`): the row was entered by the effect-literal fix's
+    # review with the outcome of the branch that moved it.
     "bound-literal-procedure-local-capture": ("crash", "ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
+    "effect-literal-argument-consumer-match-arm": ("crash", "CheckedFormError",
+                                                   "contracts/closed_program/check.py:_Checker._validate_closed_body"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -993,6 +1000,7 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "effect-literal-local-passed-effect-consumer": ("value", 12, "y"),
     "effect-literal-local-passed-effect-consumer-let": ("value", 12, "y"),
     "bound-literal-procedure-local-capture": ("value", 13, "f"),
+    "effect-literal-argument-consumer-match-arm": ("value", 12, "k"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -2081,6 +2089,12 @@ ROWS: dict[str, Row] = {
     # Open: a procedure with an effect bound by `bind-proc` to a value read from a literal parameter of the
     # procedure that binds it, whose local captures the bound parameter (`main`: `Renamer.ref`; here the binder's
     # crash, `resolved_binding_name`).
+    # Open, found by the re-review: the bound value is a `match` whose arm binds the consumer's parameter name
+    # (`main`: `Renamer.ref`; here the checker refuses the closed body).
+    "effect-literal-argument-consumer-match-arm": row(value(12, "k"),
+        "() -> Int (ape (bind-proc (proc-ref add) :n (match (variant U A :n 4) ((A v) v.n) ((B b) 0))) 7)", U, ADD,
+        f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
+        "(let* ((r (bind-proc (proc-ref add) :n v))) (+ (f 1) (r 0)))))"),
     "bound-literal-procedure-local-capture": row(value(13, "f"), "() -> Int (w 3)",
         f"(defproc fw ((b Int) (x Int)) -> Int (+ {E('f', 0, 'Int')} (let-proc ((g ((y Int)) -> Int (+ y b))) (g x))))",
         "(defproc w ((k Int)) -> Int (let* ((h (bind-proc (proc-ref fw) :b k))) (h 10)))"),
