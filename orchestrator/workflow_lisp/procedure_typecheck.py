@@ -88,6 +88,7 @@ from .type_env import (
     WorkflowRefTypeRef,
     ensure_no_type_params,
     substitute_type_params,
+    type_ref_name,
     type_refs_compatible,
 )
 from .typecheck_context import raise_error as _raise_error, refuse_effect_place_in
@@ -1386,7 +1387,7 @@ def _typecheck_let_proc_expr_impl(
         capture_params.append(
             ProcedureParam(
                 name=capture_name,
-                type_name=capture_type.name,
+                type_name=type_ref_name(capture_type),
                 span=expr.binding.span,
                 form_path=expr.binding.form_path,
                 expansion_stack=expr.binding.expansion_stack,
@@ -1442,7 +1443,7 @@ def _typecheck_let_proc_expr_impl(
         local_name=expr.binding.local_name,
         origin_span=expr.binding.span,
         param_type_names=tuple(
-            [capture_type.name for _, capture_type in capture_signature_params]
+            [type_ref_name(capture_type) for _, capture_type in capture_signature_params]
             + [param.type_name for param in expr.binding.params]
         ),
         return_type_name=expr.binding.return_type_name,

@@ -1335,6 +1335,13 @@ def _render_type_expr(parsed: ParsedTypeExpr) -> str:
     raise TypeError(f"unsupported parsed type expression: {type(parsed)!r}")
 
 
+def type_ref_name(type_ref: TypeRef) -> str:
+    """A type's `name`; a `match` arm binder's case (no `name`) is named by its union."""
+    if isinstance(type_ref, VariantCaseTypeRef):
+        return type_ref.union_name
+    return type_ref.name
+
+
 def render_type_ref(type_ref: TypeRef) -> str:
     if isinstance(type_ref, (PrimitiveTypeRef, PathTypeRef, RecordTypeRef, UnionTypeRef, OptionalTypeRef, ListTypeRef,
                              MapTypeRef, PromptTypeRef)):

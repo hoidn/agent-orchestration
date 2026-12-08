@@ -523,7 +523,9 @@ def typecheck_match_expr(
         arm_env = dict(context.value_env)
         arm_env[arm.binding_name] = variant_type
         arm_binding_env = dict(context.binding_env)
-        binding_identity = _allocate_binding_identity(
+        # A procedure body copied into its caller keeps its arm's identity, as a `let*` and a loop keep theirs: a
+        # `let-proc` capture of the arm binder reads it by that identity.
+        binding_identity = arm.binding_identity or _allocate_binding_identity(
             arm_binding_env,
             form_path=arm.form_path,
             kind="arm",

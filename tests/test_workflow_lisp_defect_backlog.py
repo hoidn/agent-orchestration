@@ -138,6 +138,10 @@ an effect) were entered by the fix of that `CommandScopeContext.bind` crash (202
 let-proc-literal-binder-pure-consumer-rebinds-name and the open row
 let-proc-literal-binder-passed-beside-consumer-parameter by its differential; the open rows
 let-proc-literal-binder-imported(-*) by its review.
+Rows let-proc-arm-binder-nested-field, -passed-effect-consumer, -nested-match, -in-procedure, -imported-union and
+the digest pin let-proc-arm-field-let-in-procedure were entered by the fix of let-proc-arm-binder-field-capture
+(2026-12-08), the open rows let-proc-arm-binder-hides-let and local-if-match-procedure-copied-twice by its
+differential, and the open rows let-proc-arm-binder-hides-int-passed, -beside-command and -if-condition by its review.
 """
 
 from __future__ import annotations
@@ -270,7 +274,11 @@ KNOWN: dict[str, tuple] = {
     "let-proc-literal-binder-imported-beside-consumer-parameter": CAPTURED_COMMAND,
     "let-proc-literal-binder-imported-beside-consumer-parameter-input": CAPTURED_COMMAND,
     "let-proc-literal-binder-imported-beside-library-consumer": CAPTURED_COMMAND,
-    "let-proc-arm-binder-field-capture": crash("AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
+    "let-proc-arm-binder-hides-let": refused("proc_ref_binding_type_invalid"),
+    "let-proc-arm-binder-hides-int-passed": refused("record_field_unknown"),
+    "let-proc-arm-binder-beside-command": CAPTURED_COMMAND,
+    "let-proc-arm-binder-if-condition": CAPTURED_COMMAND,
+    "local-if-match-procedure-copied-twice": value(1717),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
@@ -608,6 +616,13 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-literal-binder-imported-beside-consumer-parameter": CAPTURED_COMMAND,
     "let-proc-literal-binder-imported-beside-consumer-parameter-input": CAPTURED_COMMAND,
     "let-proc-literal-binder-imported-beside-library-consumer": CAPTURED_COMMAND,
+    # On `main` ("crash", "AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl");
+    # entered at the tip's code.
+    "let-proc-arm-binder-hides-let": ("refused", "proc_ref_binding_type_invalid"),
+    "let-proc-arm-binder-hides-int-passed": ("refused", "record_field_unknown"),
+    "let-proc-arm-binder-beside-command": CAPTURED_COMMAND,
+    "let-proc-arm-binder-if-condition": CAPTURED_COMMAND,
+    "local-if-match-procedure-copied-twice": ("value", 1717),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1029,6 +1044,17 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "effect-literal-argument-bind-proc-local": ("value", 13, "y"),
     "effect-literal-local-passed-beside-uncalled-argument": ("value", 12, "y"),
     "let-proc-arm-binder-field-capture": ("value", 17),
+    "let-proc-arm-binder-nested-field": ("value", 17),
+    "let-proc-arm-binder-passed-effect-consumer": ("value", 17, "y"),
+    "let-proc-arm-binder-nested-match": ("value", 20),
+    "let-proc-arm-binder-in-procedure": ("value", 1317),
+    "let-proc-arm-binder-imported-union": ("value", 17),
+    "let-proc-arm-field-let-in-procedure": ("value", 17),
+    "let-proc-arm-binder-hides-let": ("value", 17),
+    "let-proc-arm-binder-hides-int-passed": ("value", 17),
+    "let-proc-arm-binder-beside-command": ("value", 17, "e"),
+    "let-proc-arm-binder-if-condition": ("value", 1),
+    "local-if-match-procedure-copied-twice": ("value", 1725),
     "let-proc-literal-binder-passed-effect-consumer": ("value", 15, "y"),
     "let-proc-literal-binder-passed-shadow": ("value", 110, "y"),
     "let-proc-literal-binder-passed-and-parameter": ("value", 16, "y"),
@@ -1240,6 +1266,9 @@ T91_GO = (f"(defproc go ((n Int)) -> Int (let* ((v (+ n {E('e', 1, 'Int')}))) "
 # Finding T9.5: a `bind-proc` over a computed value (VALUE), called by name in a pure procedure.
 T95_P = "(defproc p ((v Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n VALUE))) (r v)))"
 BX = "(defrecord Bx (n Int))"
+ARM_V = "(defunion V (C (r Bx)) (E (why String)))"
+ARM_P = ("(defproc p ((k Int)) -> Int (match (variant U A :n k) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
+         "(g 10))) ((B b) 0)))")
 # Two `bind-proc`s over a field (FIELD) of `b`, with `b` bound again between them, both passed on.
 REBOUND_FIELD = ("() -> Int (let* ((b (record Bx :n 3)) (r1 (bind-proc (proc-ref add) :n FIELD))) "
                  "(let* ((b (record Bx :n 100)) (r2 (bind-proc (proc-ref add) :n FIELD))) "
@@ -2209,9 +2238,56 @@ ROWS: dict[str, Row] = {
         "m.orc": module("() -> Int (let* ((v 2)) (+ (L.cn (bind-proc (proc-ref add) :n v) 1) (L.p 2)))", ADD,
                         head="(import lib :as L) (export run)"),
         "lib.orc": module("() -> Int 1", CN_V, APEY, LITERAL_BINDER_P, name="lib", head="(export cn p run)")}),
-    # Open, found by that review: a local capturing a field of a `match` arm binder stops in typecheck, on `main` too.
+    # Found by that review: a local capturing a field of a `match` arm binder stopped in typecheck (`main`: crash
+    # `AttributeError` in `_typecheck_let_proc_expr_impl`, the arm binder's type has no name; fixed 2026-12-08). A
+    # nested field, passed to a procedure with an effect, two arm binders of nested `match` forms, in a pure procedure
+    # copied twice into the workflow (the copied arm keeps its binder identity), and the union of an imported module.
     "let-proc-arm-binder-field-capture": row(value(17), "() -> Int (match (variant U A :n 7) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) "
                  "(g 10))) ((B b) 0))", U),
+    "let-proc-arm-binder-nested-field": row(value(17), "() -> Int (match (variant V C :r (record Bx :n 7)) ((C a) "
+        "(let-proc ((g ((x Int)) -> Int (+ x a.r.n))) (g 10))) ((E e) 0))", BX, ARM_V),
+    "let-proc-arm-binder-passed-effect-consumer": row(value(17, "y"), "() -> Int (match (variant U A :n 7) ((A a) "
+        "(let-proc ((g ((x Int)) -> Int (+ x a.n))) (apey (proc-ref g) 10))) ((B b) 0))", U, APEY),
+    "let-proc-arm-binder-nested-match": row(value(20), "() -> Int (match (variant U A :n 7) ((A a) (match (variant V C "
+        ":r (record Bx :n 3)) ((C c) (let-proc ((g ((x Int)) -> Int (+ x (+ a.n c.r.n)))) (g 10))) ((E e) 0))) "
+        "((B b) 0))", U, BX, ARM_V),
+    "let-proc-arm-binder-in-procedure": row(value(1317), "() -> Int (+ (p 7) (* 100 (p 3)))", U, ARM_P),
+    "let-proc-arm-binder-imported-union": Row(value(17), {
+        "m.orc": module("() -> Int (p 7)", ARM_P.replace("(variant U A", "(variant L.U A"),
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, name="lib", head="(export U run)")}),
+    # Builds on `main` (digest pinned): the field bound with `let*` first in such a procedure, which is copied with
+    # its arm's binder identity now.
+    "let-proc-arm-field-let-in-procedure": row(value(17), "() -> Int (p 7)", U,
+        "(defproc p ((k Int)) -> Int (match (variant U A :n k) ((A a) (let* ((an a.n)) (let-proc ((g ((x Int)) -> Int "
+        "(+ x an))) (g 10)))) ((B b) 0)))"),
+    # Open, found by that fix's differential: an arm binder that hides a `let*` name; the arm does not hide the name
+    # from the bound expressions a capture passes (`procedure_typecheck._capture_value_expr`), so the capture passes
+    # the hidden name's expression (`main`: the typecheck crash). Called: `proc_ref_binding_type_invalid`. Passed with
+    # `(proc-ref g)`: it runs (17) for some hidden unions and records; a hidden `Int` is refused
+    # `record_field_unknown` (its review), and other passed spellings crash at other sites. Renaming the arm binder
+    # builds.
+    "let-proc-arm-binder-hides-let": row(value(17), "() -> Int (let* ((a (variant U A :n 50))) (match (variant U A :n 7) "
+        "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)))", U),
+    "let-proc-arm-binder-hides-int-passed": row(value(17), "() -> Int (let* ((a 50)) (match (variant U A :n 7) ((A a) "
+        "(let-proc ((g ((x Int)) -> Int (+ x a.n))) (apply1 (proc-ref g) 10))) ((B b) 0)))", U, AP),
+    # Open, found by that review: such a local beside a command in one expression (before or after the `match`, also
+    # in a procedure with an effect), or in an `if` condition (`main`: the typecheck crash; here
+    # `CommandScopeContext.bind`, "command capture has no retained binder"). The command bound with `let*` first, or
+    # the field bound with `let*` first, runs.
+    "let-proc-arm-binder-beside-command": row(value(17, "e"), f"() -> Int (+ {E('e', 0, 'Int')} (match (variant U A :n 7) "
+        "((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)))", U),
+    "let-proc-arm-binder-if-condition": row(value(1), "() -> Int (if (> (match (variant U A :n 7) ((A a) (let-proc ((g "
+        "((x Int)) -> Int (+ x a.n))) (g 10))) ((B b) 0)) 0) 1 2)", U),
+    # Open, found by that differential, the same on `main` and unchanged by the fix (value and digest): a local whose
+    # body reads a `match` in an `if` condition and in a branch, called twice, in a procedure copied twice into the
+    # workflow: the first copy gives the second's value (1717 where 1725 is right; one copy, or the `match` in only one
+    # place, is right). Its review: also through two callers (3418 where 3426 is right), with the `match` in the
+    # condition and the else branch (1717 where 1700 is right), and with the local passed twice to `apply1` in an
+    # imported procedure called twice.
+    "local-if-match-procedure-copied-twice": row(value(1725), "() -> Int (+ (p 7) (* 100 (p 3)))", U,
+        "(defproc p ((k Int)) -> Int (let* ((u (variant U A :n k))) (let-proc ((g ((x Int)) -> Int (if (> (match u "
+        "((A w) w.n) ((B w) 0)) 0) (+ x (match u ((A w) w.n) ((B w) 0))) 0))) (+ (g 10) (g 1)))))"),
     # Open: a procedure with an effect bound by `bind-proc` to a value read from a literal parameter of the
     # procedure that binds it, whose local captures the bound parameter (`main`: `Renamer.ref`; here the binder's
     # crash, `resolved_binding_name`).
@@ -2956,6 +3032,8 @@ def test_program_row(row_id, tmp_path):
 MAIN_DIGESTS = {
     "let-proc-literal-binder-pure-consumer-rebinds-name":
         "sha256:d4c1671d6dbab49f389263acc53ccd28ac7dc17ff8b17fb1f2812e8d389df6fa",  # main 2ce99fba6
+    "let-proc-arm-field-let-in-procedure":
+        "sha256:07e9c745ec256d54f04178c54e86338563a2a9c46b6f7842b3f8f96a37efce91",  # main 1dfb002d9
 }
 
 

@@ -22,7 +22,7 @@ from .expressions import (
     UnionVariantExpr,
     WorkflowRefLiteralExpr,
 )
-from .type_env import ProcRefTypeRef, TypeRef, render_type_ref, type_refs_compatible
+from .type_env import ProcRefTypeRef, TypeRef, render_type_ref, type_ref_name, type_refs_compatible
 
 if TYPE_CHECKING:
     from .modules import ModuleImportScope
@@ -157,7 +157,7 @@ def proc_ref_specialization_name(
                 procedure_name,
                 residual_type_ref.name,
                 *(
-                    f"{binding.name}:{binding.type_ref.name}:{binding.source_identity}"
+                    f"{binding.name}:{type_ref_name(binding.type_ref)}:{binding.source_identity}"
                     for param_name, _ in signature_params
                     if (binding := binding_by_name.get(param_name)) is not None
                 ),
@@ -658,8 +658,8 @@ def _qualified_import_target(
 
 def _proc_ref_type_name(params: tuple[tuple[str, TypeRef], ...], return_type_ref: TypeRef) -> str:
     if len(params) == 1:
-        return f"ProcRef[{params[0][1].name} -> {return_type_ref.name}]"
+        return f"ProcRef[{type_ref_name(params[0][1])} -> {return_type_ref.name}]"
     if params:
-        params_label = " ".join(type_ref.name for _, type_ref in params)
+        params_label = " ".join(type_ref_name(type_ref) for _, type_ref in params)
         return f"ProcRef[({params_label}) -> {return_type_ref.name}]"
     return f"ProcRef[() -> {return_type_ref.name}]"
