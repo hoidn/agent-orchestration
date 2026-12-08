@@ -1928,17 +1928,21 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   stopped with `compiler_defect` (`CommandScopeContext.bind`), with a literal or a workflow input
   argument alike; passed to a pure procedure it ran. For example `(defproc p ((v Int)) -> Int (let*
   ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) (apey (proc-ref g) 10))))`, `apey` running a
-  command. Such a program now builds and runs, the capture reading the literal where the procedure
-  it is passed to copies the local into its own body (rows let-proc-literal-binder-passed-*). A
-  program that also passes a `bind-proc` written as an argument whose bound value reads a name the
-  procedure it is passed to binds (its parameter, or a binder in its body) keeps the crash: that
-  procedure would read its own binding (the `bound-argument-consumer-parameter` defect of
+  command. Such a program now builds and runs when the local is in the entry module, the capture
+  reading the literal where the procedure it is passed to copies the local into its own body (rows
+  let-proc-literal-binder-passed-*). A local in an imported module keeps the crash (rows
+  let-proc-literal-binder-imported*): that module is compiled before the modules that import it. So
+  does a program that also passes a `bind-proc` written as an argument whose bound value reads a
+  name the procedure it is passed to binds (its parameter, or a binder in its body), which would
+  read its own binding (the `bound-argument-consumer-parameter` defect of
   [specification 7.8](../docs/design/workflow_lisp_frontend_specification.md#78-procedure-references);
-  row let-proc-literal-binder-passed-beside-consumer-parameter). No program that compiled before
-  changes its closed program, digest, value or log, and no refusal changes: a differential of
-  37,825 generated programs built and run on the base and the change found none that compiled and
-  moved, no refusal that now crashes or changes code, none that builds and fails at run, and no
-  crash that became a wrong value; the invariant scripts are byte-identical on both sides.
+  row let-proc-literal-binder-passed-beside-consumer-parameter); the check covers every procedure of
+  the program, so it also keeps the crash where such an argument goes to a pure procedure or is
+  nested. No program that compiled before changes its closed program, digest, value or log, and no
+  refusal changes: a differential of 39,355 generated programs built and run on the base and the
+  change found none that compiled and moved, no refusal that now crashes or changes code, none that
+  builds and fails at run, and no crash that became a wrong value; the invariant scripts are
+  byte-identical on both sides.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
