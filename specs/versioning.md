@@ -1903,13 +1903,17 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   example `(defproc p ((v Int)) -> Int (+ (command-result ...) (let* ((r (bind-proc (proc-ref add)
   :n v))) (r 1))))` called as `(p 1)` (rows effect-literal-*, D26, D10-literal-let,
   E8-same-name-module-effect and its same-module spelling, bound-record-field-effect). Such a program
-  now builds and runs, the capture reading the literal. An argument `bind-proc` over the literal
-  parameter, and a local capturing it passed as `(proc-ref g)` to a procedure with an effect, keep
-  the crash (rows effect-literal-argument-bind-proc, effect-literal-local-passed-effect-consumer;
-  bind the reference with `let*`, then pass the name). No program that compiled before changes its closed program, digest or identities: a
+  now builds and runs, the capture reading the literal. So does a local capturing the parameter passed
+  as `(proc-ref g)` to a procedure with an effect, also to one whose parameter has the captured name
+  or that maps the reference in `list/map-effect` (rows effect-literal-local-passed-effect-consumer,
+  effect-literal-local-passed-consumer-parameter, effect-literal-local-passed-map-consumer). An
+  argument `bind-proc` over the literal parameter, or over such a local, keeps the crash (rows
+  effect-literal-argument-bind-proc, effect-literal-argument-bind-proc-local; bind the reference with
+  `let*`, then pass the name). No program that compiled before changes its closed program, digest or identities: a
   differential of 10,512 generated programs built and run on the base and the change found none that
   compiled and moved, no refusal that now crashes or changes code, and none that builds and fails at
-  run; the invariant scripts are byte-identical on both sides. Where such a procedure is also given an
+  run, and one of 17,784 programs for the passed local the same; the invariant scripts are
+  byte-identical on both sides. Where such a procedure is also given an
   argument `bind-proc` whose bound value reads a caller's name equal to its parameter's (the name or
   a value computed from it), which it would read as its own parameter (the `bound-argument-consumer-parameter` defect of
   [specification 7.8](../docs/design/workflow_lisp_frontend_specification.md#78-procedure-references)),
