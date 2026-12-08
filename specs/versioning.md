@@ -1892,6 +1892,26 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
     name in a `match` arm, `pure_expr_operand_type_mismatch` to `name_unknown`; one hook call of a
     `let-proc` local without declared types, `proc_ref_binding_parameter_unsupported` to
     `name_unknown`; and one program of three modules, to `procedure_call_unknown`.
+- **A procedure called with a literal reads its parameter through a reference or a local.** A
+  `defproc` with an effect, called with a literal argument, whose body calls or passes a `let*`-bound
+  `bind-proc` or a `let-proc` local that reads the parameter (directly, through a field, after the
+  name is bound again, in an `if` condition, an operand or a map body), stopped with
+  `compiler_defect` (`Renamer.ref` or `resolved_binding_name`); with a workflow input it ran. So
+  did a procedure with an effect reading a field of a record a `bind-proc` binds (row D26). For
+  example `(defproc p ((v Int)) -> Int (+ (command-result ...) (let* ((r (bind-proc (proc-ref add)
+  :n v))) (r 1))))` called as `(p 1)` (rows effect-literal-*, D26, D10-literal-let,
+  E8-same-name-module-effect and its same-module spelling, bound-record-field-effect). Such a program
+  now builds and runs, the capture reading the literal. An argument `bind-proc` over the literal
+  parameter keeps the crash (row effect-literal-argument-bind-proc; bind it with `let*`, then pass
+  the name). No program that compiled before changes its closed program, digest or identities: a
+  differential of 7,848 generated programs built and run on the base and the change found none that
+  compiled and moved, no refusal that now crashes or changes code, and none that builds and fails at
+  run; the invariant scripts are byte-identical on both sides. Where such a procedure is also given an
+  argument `bind-proc` whose bound value is a caller's name equal to its parameter's, which it would
+  read as its own parameter (the `bound-argument-consumer-parameter` defect of
+  [specification 7.8](../docs/design/workflow_lisp_frontend_specification.md#78-procedure-references)),
+  the program, which crashed before, is refused `proc_ref_binding_parameter_unsupported` (row
+  effect-literal-argument-consumer-parameter); bind the `bind-proc` with `let*`, then pass the name.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
