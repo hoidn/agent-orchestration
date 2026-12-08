@@ -1362,7 +1362,7 @@ def normalize_resolved_inline_procedure_calls(
                     procedure.definition.generated_local_procedure, "capture_names", ())
                 static_capture_rows = tuple(
                     _static_capture_row(bound_capture_sources.get(param_name), param_name in local_capture_names,
-                                        allocator.formal_names)
+                                        allocator.formal_names, visible_bindings)
                     for param_name, _type_ref in static_params
                 )
                 # A whole-origin row supplies the bound value itself. Its RHS
@@ -1591,14 +1591,19 @@ def _reads_its_binder(name: NameExpr, visible_bindings: Mapping[str, object], fo
     return visible_bindings.get(name.name) == name.capture_origin[0] or _reads_renamed_formal(name, formal_names)
 
 
-def _static_capture_row(argument, is_capture: bool, formal_names: set[str]) -> tuple[object, TypeRef] | None:
+def _static_capture_row(argument, is_capture: bool, formal_names: set[str],
+                        visible_bindings: Mapping[str, object]) -> tuple[object, TypeRef] | None:
     """The binder (and type) an expanded `let-proc` local's capture is read from, or None when its bound value is
-    read instead: not a capture, no binder, or a parameter the expansion renamed, whose binder binds nothing
-    where the procedure is expanded."""
+    read instead: not a capture, no binder, a parameter the expansion renamed, whose binder binds nothing
+    where the procedure is expanded, or a literal whose binder is not visible there (a `let*` name bound to a
+    literal, the local passed to a procedure that expands it in its own body: no capture slot carries it)."""
     if (argument is None or argument.source_binding_identity is None or not is_capture
             or _reads_renamed_formal(argument.value_expr, formal_names)):
         return None
-    return argument.source_binding_identity, argument.type_ref
+    binder = argument.source_binding_identity
+    if isinstance(argument.value_expr, LiteralExpr) and not _same_binder(visible_bindings.get(binder.name), binder):
+        return None
+    return binder, argument.type_ref
 
 
 def _refuse_bound_parameter_passed_on(references, formal_names: set[str], *,
