@@ -137,7 +137,9 @@ Rows let-proc-literal-binder-passed-* (a local capturing a `let*` name bound to 
 an effect) were entered by the fix of that `CommandScopeContext.bind` crash (2026-12-07), and the row
 let-proc-literal-binder-pure-consumer-rebinds-name and the open row
 let-proc-literal-binder-passed-beside-consumer-parameter by its differential; the open rows
-let-proc-literal-binder-imported(-*) by its review.
+let-proc-literal-binder-imported(-*) by its review. Rows computed-capture-* past -local-passed (a `bind-proc` over a
+computed value passed to a procedure with an effect, or captured by a workflow's local) were entered by the fix of
+that crash's computed-value group (2026-12-08), with the open row computed-capture-local-passed-effect-consumer.
 Rows let-proc-arm-binder-nested-field, -passed-effect-consumer, -nested-match, -in-procedure, -imported-union and
 the digest pin let-proc-arm-field-let-in-procedure were entered by the fix of let-proc-arm-binder-field-capture
 (2026-12-08), the open rows let-proc-arm-binder-hides-let and local-if-match-procedure-copied-twice by its
@@ -216,7 +218,6 @@ KNOWN: dict[str, tuple] = {
     "match-arm-binder": crash("CheckedFormError", "contracts/closed_program/check.py:_Checker._require_type"),
     "D20-subject-tag": BINDER_OUT_OF_SCOPE, "D20-let-proc-branch": OPERAND,
     "D10-field": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
-    "D10-field-pure": crash("ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
     "D10-rebound-loop": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-continue": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
     "D10-rebound-fn": crash("ValueError", "workflow_lisp/closed/names.py:_capture_index_mapping"),
@@ -254,9 +255,12 @@ KNOWN: dict[str, tuple] = {
     "bind-proc-rebound-field": value(4004),
     "T9.5-passed-kept-callee": refused("procedure_lowering_unresolved"),
     "T9.5-local-capture-passed": refused("procedure_lowering_unresolved"),
-    "computed-capture-kept-callee": CAPTURED_COMMAND, "computed-capture-local-passed": CAPTURED_COMMAND,
     "T9.5-passed-kept-callee-workflow-ref": refused("procedure_lowering_unresolved"),
     "T9.5-parameter-field-passed": refused("procedure_lowering_unresolved"),
+    "computed-capture-local-passed-effect-consumer": CAPTURED_COMMAND,
+    "computed-capture-same-name-helper": CAPTURED_COMMAND,
+    "computed-capture-imported-record-via": refused("type_unknown"),
+    "computed-capture-macro-written": CAPTURED_COMMAND,
     "T9.5-argument-computed-let-name": refused("name_unknown"),
     "bound-argument-consumer-parameter": value(14, "ape"), "bound-argument-consumer-parameter-computed": value(15, "ape"),
     "bound-argument-consumer-parameter-renamed": refused("name_unknown"),
@@ -288,7 +292,6 @@ KNOWN: dict[str, tuple] = {
     "local-shadowing-captured-reference-self": refused("proc_ref_binding_parameter_unsupported"),
     "bound-argument-consumer-kept-each": refused("name_unknown"),
     "local-parameter-shadows-procedure-parameter": CAPTURED_COMMAND,
-    "local-parameter-shadows-procedure-parameter-workflow": CAPTURED_COMMAND,
     "local-parameter-shadows-procedure-parameter-passed": CAPTURED_COMMAND,
     "bound-argument-consumer-parameter-procedure-renamed": refused("name_unknown"),
     "bound-argument-consumer-parameter-local-renamed": refused("name_unknown"),
@@ -625,6 +628,10 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-arm-binder-beside-command": CAPTURED_COMMAND,
     "let-proc-arm-binder-if-condition": CAPTURED_COMMAND,
     "local-if-match-procedure-copied-twice": ("value", 1717),
+    "computed-capture-local-passed-effect-consumer": CAPTURED_COMMAND,
+    "computed-capture-same-name-helper": CAPTURED_COMMAND,
+    "computed-capture-imported-record-via": ("refused", "type_unknown"),
+    "computed-capture-macro-written": CAPTURED_COMMAND,
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1072,6 +1079,21 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-literal-binder-imported-beside-consumer-parameter": ("value", 19, "c", "y"),
     "let-proc-literal-binder-imported-beside-consumer-parameter-input": ("value", 19, "c", "y"),
     "let-proc-literal-binder-imported-beside-library-consumer": ("value", 19, "c", "y"),
+    "computed-capture-effect-consumer": ("value", 11, "ape"),
+    "computed-capture-field-effect-consumer": ("value", 11, "ape"),
+    "computed-capture-if-effect-consumer": ("value", 11, "ape"),
+    "computed-capture-effect-consumer-in-procedure": ("value", 11, "o", "ape"),
+    "computed-capture-arm-field-effect-consumer": ("value", 17, "ape"),
+    "computed-capture-beside-name": ("value", 61, "ape"),
+    "computed-capture-local-called": ("value", 5),
+    "computed-capture-local-passed-effect-consumer": ("value", 6, "ape"),
+    "computed-capture-local-passed-input": ("value", 5),
+    "computed-capture-same-name-helper": ("value", 24, "ape"),
+    "computed-capture-copied-consumer": ("value", 12),
+    "computed-capture-macro-expanded-again": ("value", 13),
+    "computed-capture-macro-in-uncalled-workflow": ("value", 13),
+    "computed-capture-imported-record-via": ("value", 11, "ape"),
+    "computed-capture-macro-written": ("value", 11, "ape"),
 }
 
 # The one way a frozen fact changes: an entry `row id: (new value, reason)` whose reason names the date of the
@@ -1288,6 +1310,8 @@ MKC = "(defmacro mkc (x) (bind-proc (proc-ref add) :n (+ x 0)))"
 MKC_RUN = "() -> Int (let* (ARGS (ra (mkc A)) (rb (mkc B))) (+ (apply1 ra 1) (* 1000 (apply1 rb 1))))"
 T95_LOCAL = ("(let* ((r (bind-proc (proc-ref add) :n VALUE))) (let-proc ((g ((q Int)) -> Int (r q))) "
              "(apply1 (proc-ref g) v)))")
+# A reference over a computed value (VALUE) passed to `ape`, which has an effect.
+CC_LET = "(let* ((r (bind-proc (proc-ref add) :n VALUE))) (ape r 7))"
 # Part A of the let-proc capture binders design: a parameter of an expanded pure procedure read by a bound value.
 PURE_PARAMETER = "(defproc f ((m Int)) -> Int (let-proc ((g ((q Int)) -> Int (+ m q))) BODY))"
 E8_LET = "(defproc outer ((k Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n k))) CALL))"
@@ -2021,6 +2045,67 @@ ROWS: dict[str, Row] = {
         "A)", "1)").replace("B)", "10)"), ADD, AP, MKC),
     "computed-capture-local-passed": row(value(6), "((v Int)) -> Int " + T95_LOCAL.replace("VALUE", "(+ 2 3)"), ADD, AP,
                                          inputs=("v=1",)),
+    # The fix of 2026-12-08: a reference over a computed value whose bound value reads a binder of its creator that
+    # the expanded consumer does not bind keeps its call, and the closed build evaluates the value where it was
+    # bound (as for an effect); a workflow local's captured reference reads its own `bind-proc` form. Each crashed
+    # on `main` (`CommandScopeContext.bind`) but the pin `computed-capture-beside-name`, which built.
+    "computed-capture-effect-consumer": row(value(11, "ape"), "((v Int)) -> Int " + CC_LET.replace("VALUE", "(+ v 1)"),
+                                            ADD, APE, inputs=("v=3",)),
+    "computed-capture-field-effect-consumer": row(value(11, "ape"), "((v Int)) -> Int (let* ((b (record Bx :n (+ v 1)))) "
+                                                  + CC_LET.replace("VALUE", "b.n") + ")", ADD, APE, BX, inputs=("v=3",)),
+    "computed-capture-if-effect-consumer": row(value(11, "ape"), "((v Int)) -> Int " + CC_LET.replace(
+        "VALUE", "(if (> v 0) (+ v 1) 0)"), ADD, APE, inputs=("v=3",)),
+    "computed-capture-effect-consumer-in-procedure": row(value(11, "o", "ape"), "() -> Int (o 3)", ADD, APE,
+        f"(defproc o ((v Int)) -> Int (+ {E('o', 0, 'Int')} " + CC_LET.replace("VALUE", "(+ v 1)") + "))"),
+    "computed-capture-arm-field-effect-consumer": row(value(17, "ape"), "() -> Int (match (variant U A :n 7) ((A a) "
+        + CC_LET.replace("VALUE", "a.n").replace(" 7)", " 10)") + ") ((B b) 99))", U, ADD, APE),
+    "computed-capture-beside-name": row(value(61, "ape"), "((v Int)) -> Int (let* ((u (+ v 1)) (r (bind-proc "
+        "(proc-ref add2) :a u :b (+ u 1)))) (ape r 7))", APE,
+        "(defproc add2 ((a Int) (b Int) (x Int)) -> Int (+ a (+ (* 10 b) x)))", inputs=("v=3",)),
+    "computed-capture-local-called": row(value(5), "((v Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n (+ v 3)))) "
+        "(let-proc ((g ((q Int)) -> Int (r q))) (g v)))", ADD, inputs=("v=1",)),
+    # The local of computed-capture-local-passed with a bound value that reads an input (fixed), and passed to a
+    # procedure with an effect (open: a crash on both trees).
+    "computed-capture-local-passed-effect-consumer": row(value(6, "ape"), "((v Int)) -> Int " + T95_LOCAL.replace(
+        "VALUE", "(+ 2 3)").replace("apply1", "ape"), ADD, APE, inputs=("v=1",)),
+    # Open, a crash on both trees: the consumer `hm` calls the reference, copies in `L.o`, whose parameter has the
+    # identity of the creator `o`'s (`BindingIdentity` names no module), and calls it again. After the copy the
+    # creator's binder counts as present, so the second call is not kept and keeps `main`'s crash; read as absent,
+    # it would be kept (and here run right), but a binder that another module's copy binds is not told apart.
+    "computed-capture-same-name-helper": two(value(24, "ape"), "() -> Int (o 3)", (BX, ADD,
+        f"(defproc hm ((f ProcRef[Int -> Int]) (z Int)) -> Int (+ (f z) (+ (L.o z) (+ (f 1) {E('ape', 0, 'Int')}))))",
+        "(defproc o ((v Int)) -> Int (let* ((r (bind-proc (proc-ref add) :n (+ v 1)))) (hm r 7)))"),
+        (BX, ADD, "(defproc o ((v Int)) -> Int (let* ((t (+ v 1)) (b (record Bx :n v)) (u (* v 2))) "
+                  "(+ t (- b.n v))))"), exports="Bx add o"),
+    # Pins found by the review of the fix (2026-12-08), each right on `main`: the consumer `pv` is copied into its
+    # caller (only a body no call copies keeps the call), and the creator is a macro expanded again in a procedure
+    # nothing calls.
+    "computed-capture-copied-consumer": row(value(12), "((v Int)) -> Int " + CC_LET.replace("VALUE", "(+ v 1)").replace(
+        "(ape r 7)", "(pv r 7)"), ADD, "(defproc apply1 ((f ProcRef[Int -> Int]) (z Int)) -> Int (f z))",
+        "(defproc pv ((g ProcRef[Int -> Int]) (w Int)) -> Int (apply1 g w))", inputs=("v=4",)),
+    "computed-capture-macro-expanded-again": row(value(13), "() -> Int (p1 4)", ADD,
+        "(defproc apply1 ((f ProcRef[Int -> Int]) (z Int)) -> Int (f z))",
+        "(defmacro use (h k) (let* ((t (+ k 1)) (r (bind-proc (proc-ref add) :n (+ t 1)))) (h r 7)))",
+        "(defproc p1 ((v Int)) -> Int (use apply1 v))", "(defproc p2 ((v Int)) -> Int (+ 1 (use apply1 v)))"),
+    # The template expanded again in a workflow nothing calls: the expansions share one specialization, so that
+    # workflow's bound value names `p1`'s macro binder; a binder a macro introduced never counts as absent.
+    "computed-capture-macro-in-uncalled-workflow": row(value(13), "() -> Int (p1 4)", ADD,
+        "(defproc apply1 ((f ProcRef[Int -> Int]) (z Int)) -> Int (f z))",
+        "(defmacro use (k) (let* ((t (+ k 1)) (r (bind-proc (proc-ref add) :n (+ t 1)))) (apply1 r 7)))",
+        "(defproc p1 ((v Int)) -> Int (use v))", "(defworkflow w2 ((v Int)) -> Int (use v))"),
+    # Open, refused on both trees: a record of an imported type (`L.Bx`) bound by the entry module, passed through
+    # `L.via` (copied) to `L.ape`. The copy into `lib` cannot name `L.Bx`; a kept call there stops in the closed build
+    # (`Builder._prepare_reference_capture`), so the value is copied as before.
+    "computed-capture-imported-record-via": two(value(11, "ape"), "((v Int)) -> Int (let* ((r (bind-proc "
+        "(proc-ref L.addb) :b (record L.Bx :n (+ v 1))))) (L.via r 7))", (BX,), (BX,
+        "(defproc addb ((b Bx) (x Int)) -> Int (+ b.n x))", APE.replace("(v Int)", "(z Int)").replace("(f v)", "(f z)"),
+        "(defproc via ((g ProcRef[Int -> Int]) (w Int)) -> Int (ape g w))"), inputs=("v=3",), exports="Bx addb ape via"),
+    # Open, a crash on both trees: computed-capture-effect-consumer with the `bind-proc` written by a macro. A
+    # macro-written `bind-proc` is copied as before, not kept (computed-capture-macro-in-uncalled-workflow).
+    "computed-capture-macro-written": row(value(11, "ape"), "((v Int)) -> Int (use v)", ADD, APE,
+        "(defmacro use (k) (let* ((r (bind-proc (proc-ref add) :n (+ k 1)))) (ape r 7)))", inputs=("v=3",)),
+    "computed-capture-local-passed-input": row(value(5), "((v Int)) -> Int " + T95_LOCAL.replace("VALUE", "(+ v 3)"),
+                                               ADD, AP, inputs=("v=1",)),
     # Part A of the let-proc capture binders design (2026-12-01): while a pure procedure's body is expanded, the
     # binder of each parameter (keyed by the base definition that owns it) maps to its fresh name, and a bound
     # value naming that binder where nothing else binds it reads the fresh name. Fixed with
@@ -3069,6 +3154,15 @@ MAIN_DIGESTS = {
         "sha256:c71921b6b4499b71135aedd0938489e6ec41f1fbbc9a40d4b2c19805a798ba1f",  # main c5f857102
     "binder-origin-two-modules-if-condition-masked":
         "sha256:39249aebf8787c1e90a7803beaa52322dbc37fd9ab7c6adb36a30fb151ce113b",  # main c5f857102
+    "computed-capture-beside-name":
+        "sha256:d811328d035aacc632170a53cfe5608c1c00b9a327304042f7c85dfa13b21593",  # main d19f6f759
+    "computed-capture-copied-consumer":
+        "sha256:f14fcf027a838ddeaf1aa9fb331475a9f6357e9cfe2a9fd907b3fb9f51c2d987",  # main d19f6f759
+    "computed-capture-macro-expanded-again":
+        "sha256:642f4d1c4c3918ef842e473a796736501be841100c9f340073a46c0b7e0c1072",  # main d19f6f759
+    # The same digest: the uncalled `p2` and `w2` are not in `m::run`'s closed program, so both build `p1` alone.
+    "computed-capture-macro-in-uncalled-workflow":
+        "sha256:642f4d1c4c3918ef842e473a796736501be841100c9f340073a46c0b7e0c1072",  # main d19f6f759
 }
 
 

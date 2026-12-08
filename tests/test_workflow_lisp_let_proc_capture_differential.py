@@ -21,7 +21,9 @@ The tests assert, per program:
 - no spelling crashes outside the signatures of the defect record's `KNOWN`;
 - a spelling that builds on `main` builds here, never refused, with the recorded digest;
 - a local spelling whose read name is bound again (`rebound-k/…`) keeps the capture parameter, so it gives
-  exactly the outcome it gave on `main`;
+  exactly the outcome it gave on `main`, or, where it crashed there and its direct spelling ran, builds (since the
+  computed-capture fix of 2026-12-08 a workflow's local reads the reference's `bind-proc` form, the rebound name
+  through its own binder) and runs to the direct spelling's value, below;
 - a local spelling that builds here, whose direct spelling builds on `main`, runs to the value and command log the
   direct spelling ran to on `main`.
 
@@ -214,7 +216,9 @@ def test_capture_program(program_id, tmp_path):
             assert digest == recorded[name]["digest"], f"{name}: built on main with another digest"
         observed[name] = (outcome, path)
     local, local_path = observed["local"]
-    if program_id.startswith("rebound-k/"):
+    admitted = (local == ["builds"] and recorded["local"]["outcome"][0] == "crash"
+                and recorded["direct"]["value"] is not None)
+    if program_id.startswith("rebound-k/") and not admitted:
         assert local == recorded["local"]["outcome"], "a rebound read keeps the capture parameter, as on main"
     if local == ["builds"] and recorded["direct"]["value"] is not None:
         ran, detail = backlog._run(local_path.parent, local_path, "m::run", ("k=1",))
