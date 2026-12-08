@@ -13,9 +13,9 @@ copyable examples.
 **The first study's spend:** 206 calls, USD 14.31 priced, in its own ledger: three smokes, the ladder probe, the
 calibration's first stage under the earlier 1,200 s limit (its 20 runs superseded), and the calibration restarted on
 2026-11-26 under a 2,400 s call limit, which ended in a stop the same day (no judge passed its gate, so there is no
-quality figure and no seed). Nothing more is spent under that ledger. **The second study has no approved spend:**
-its rule paragraph is in `AGENTS.md` ("Experiment rules"), and its probe, smoke and calibration each start only after
-a spend row with the tranche's caps is in its plan's ledger. The seed evaluation
+quality figure and no seed). Nothing more is spent under that ledger. **The second study's** rule paragraph is in `AGENTS.md`
+("Experiment rules"), and its probe, smoke and calibration each start only after a spend row with the tranche's caps
+is in its plan's ledger. The probe has its row and is paused after one void pair (the plan's ledger). The seed evaluation
 needs a new owner approval. Every call uses the owner's subscription.
 
 ## Where to read

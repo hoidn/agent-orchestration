@@ -1,20 +1,22 @@
 # Seed-Set Study 2: A Check-Withheld Task Family Behind An Arm-Separation Probe
 
-**Status: plan, zero spend; revised after its independent review (rulings R1 to R10 of 2026-11-30); its build is
-under way and nothing may start.** Tasks 1 to 8 and 12 are built and reviewed, with the review's rulings applied
+**Status: plan; revised after its independent review (rulings R1 to R10 of 2026-11-30); its build is done and
+the arm-separation probe is paused.** The probe's spend row is in the [ledger](#6-ledger); its first pair ran
+(2 calls, USD 1.50 priced) and is void, a Sonnet run having settled above its per-call worst case, and the
+reopening the coordinator ruled was refused by the kit for want of a numeric meter reading (the ledger's rows of
+2026-12-07). Tasks 1 to 8 and 12 are built and reviewed, with the review's rulings applied
 (the [ledger](#6-ledger)'s rows of 2026-11-30); Tasks 9 and 10 are done (22 tasks kept, so Task 11 is not needed;
 the draw is written); of Task 13 the stand-in rehearsal has run, its pass path stopped short of the calibration's
 readout by the kit's disk rule and its rerun after the review's rulings ran to its end; the real-CLI check passed
-and the freeze is recorded (the ledger's rows of 2026-12-01); section 3's own preconditions remain; the probe starts
-only with 50 GB free on `/home`; no spend is approved. This page plans the second seed-set study that the coordinating session chose on
+and the freeze is recorded (the ledger's rows of 2026-12-01). This page plans the second seed-set study that the coordinating session chose on
 2026-11-30 under the owner's delegation: Option 3 of the [proposal](2026-11-26-seed-set-calibration-v2-proposal.md)
 (its section 3, decided in its section 6), with Option 1 as its exit. It owns this study's task family, thresholds,
 probe margin, caps, stop rules and [ledger](#6-ledger). `AGENTS.md` ("Experiment rules") owns the calibration, cost,
 model and credential rules; the [first study's plan](2026-11-11-seed-set-calibration-plan.md) stays the record of the
 first study, which is closed; the kit's [README](../../experiments/seed_set/README.md) and the harness's
 [README](../../experiments/compare/README.md) own the mechanics this plan extends. Commands named here are for this
-machine and are not copyable examples. Spend is authorized only as the [ledger](#6-ledger) records, and today it
-records none. Deviation: planning normally runs on the Fable model; this plan was written and revised by an Opus 5.5
+machine and are not copyable examples. Spend is authorized only as the [ledger](#6-ledger) records: today the probe's
+tranche only. Deviation: planning normally runs on the Fable model; this plan was written and revised by an Opus 5.5
 planning subagent because the coordinating session's weekly meter stood at 93% on 2026-11-30.
 
 ## 1. Purpose, what the first study showed, and what this one may claim
