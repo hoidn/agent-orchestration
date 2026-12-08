@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 from .compiler_session import CompilerSession
 from .diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
-from .expression_traversal import _rebuild_with_replacements, iter_child_exprs, map_expr, map_command_operands, walk_expr
+from .expression_traversal import (_rebuild_with_replacements, free_expr_names, iter_child_exprs, map_expr,
+                                   map_command_operands, walk_expr)
 from .expressions import (
     AgentExpr,
     BindProcExpr,
@@ -873,6 +874,7 @@ def normalize_resolved_inline_procedure_calls(
         return False
 
     visible_bindings = dict(node.binding_environment) if isinstance(node, TypedExpr) else {}
+    frame_binders = set(visible_bindings.values())  # every binder bound in this body so far, hidden ones included
     visible_literal_values: dict[object, LiteralExpr] = {}
     capture_reification_enabled = True
     active_callees: set[str] = set()
@@ -1068,6 +1070,7 @@ def normalize_resolved_inline_procedure_calls(
                 workflow_ref_bindings=workflow_ref_bindings)
             saved_visible = dict(visible_bindings)
             visible_bindings[expr.binding_name] = expr.binding_identity
+            frame_binders.add(expr.binding_identity)
             try:
                 body = rewrite(expr.body_expr,
                     proc_ref_bindings=proc_ref_bindings,
@@ -1089,6 +1092,7 @@ def normalize_resolved_inline_procedure_calls(
             for arm in expr.arms:
                 saved_visible = dict(visible_bindings)
                 visible_bindings[arm.binding_name] = arm.binding_identity
+                frame_binders.add(arm.binding_identity)
                 try:
                     rewritten_arms.append(replace(arm, body=rewrite(arm.body,
                         proc_ref_bindings=proc_ref_bindings,
@@ -1121,6 +1125,7 @@ def normalize_resolved_inline_procedure_calls(
                 rewritten_bindings.append((binding_name, rewritten_binding))
                 if binding_index < len(expr.binding_identities):
                     visible_bindings[binding_name] = expr.binding_identities[binding_index]
+                    frame_binders.add(expr.binding_identities[binding_index])
                     if isinstance(binding_expr, LiteralExpr):
                         visible_literal_values[expr.binding_identities[binding_index]] = binding_expr
                 if procedure_catalog is not None:
@@ -1362,7 +1367,7 @@ def normalize_resolved_inline_procedure_calls(
                     procedure.definition.generated_local_procedure, "capture_names", ())
                 static_capture_rows = tuple(
                     _static_capture_row(bound_capture_sources.get(param_name), param_name in local_capture_names,
-                                        allocator.formal_names, visible_bindings)
+                                        allocator.formal_names, frame_binders, typed_procedures_by_name)
                     for param_name, _type_ref in static_params
                 )
                 # A whole-origin row supplies the bound value itself. Its RHS
@@ -1591,19 +1596,42 @@ def _reads_its_binder(name: NameExpr, visible_bindings: Mapping[str, object], fo
     return visible_bindings.get(name.name) == name.capture_origin[0] or _reads_renamed_formal(name, formal_names)
 
 
-def _static_capture_row(argument, is_capture: bool, formal_names: set[str],
-                        visible_bindings: Mapping[str, object]) -> tuple[object, TypeRef] | None:
+def _static_capture_row(argument, is_capture: bool, formal_names: set[str], frame_binders: set[object],
+                        procedures: Mapping[str, object]) -> tuple[object, TypeRef] | None:
     """The binder (and type) an expanded `let-proc` local's capture is read from, or None when its bound value is
     read instead: not a capture, no binder, a parameter the expansion renamed, whose binder binds nothing
-    where the procedure is expanded, or a literal whose binder is not visible there (a `let*` name bound to a
-    literal, the local passed to a procedure that expands it in its own body: no capture slot carries it)."""
+    where the procedure is expanded, or a literal whose binder is not bound in the body being expanded (a `let*`
+    name bound to a literal, the local passed to a procedure that expands it in its own body: no capture slot
+    carries it). `frame_binders` holds every binder bound in that body so far, hidden ones included."""
     if (argument is None or argument.source_binding_identity is None or not is_capture
             or _reads_renamed_formal(argument.value_expr, formal_names)):
         return None
     binder = argument.source_binding_identity
-    if isinstance(argument.value_expr, LiteralExpr) and not _same_binder(visible_bindings.get(binder.name), binder):
+    if isinstance(argument.value_expr, LiteralExpr) and binder not in frame_binders:
+        _refuse_consumer_parameter_reads(procedures.values())
         return None
     return binder, argument.type_ref
+
+
+def _refuse_consumer_parameter_reads(procedures) -> None:
+    """Refuse a `bind-proc` written as an argument whose bound value reads a name that the procedure it is passed
+    to has as a parameter: that procedure reads its own parameter instead (the `bound-argument-consumer-parameter`
+    defect, a wrong value). Reached only where a local's literal capture is read in a procedure it is passed to,
+    which stopped with `compiler_defect` before, so the program it refuses did not build."""
+    for procedure in procedures:
+        parameters = {name for name, _ in procedure.signature.params}
+        references = (getattr(procedure.specialization, "proc_ref_bindings", None) or {}).values()
+        for argument in (argument for reference in references for argument in getattr(reference, "bound_args", ())):
+            read = parameters & free_expr_names(argument.value_expr)
+            if argument.source_binding_identity is None and read:
+                raise LispFrontendCompileError((LispFrontendDiagnostic(
+                    code="proc_ref_binding_parameter_unsupported",
+                    message=(f"`bind-proc` binds `:{argument.name}` to a value that reads `{min(read)}`, and the "
+                             f"procedure the reference is passed to has a parameter `{min(read)}`, which it would "
+                             "read instead; that is not supported yet. Bind the reference with `let*` first, then "
+                             "pass the name"),
+                    span=argument.keyword_span, form_path=argument.keyword_form_path,
+                    expansion_stack=argument.keyword_expansion_stack),))
 
 
 def _refuse_bound_parameter_passed_on(references, formal_names: set[str], *,
