@@ -264,7 +264,7 @@ KNOWN: dict[str, tuple] = {
     "bound-literal-procedure-local-capture": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
     "effect-literal-argument-bind-proc-local": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "effect-literal-local-passed-beside-uncalled-argument": refused("proc_ref_binding_parameter_unsupported"),
-    "let-proc-literal-binder-passed-beside-consumer-parameter": refused("proc_ref_binding_parameter_unsupported"),
+    "let-proc-literal-binder-passed-beside-consumer-parameter": CAPTURED_COMMAND,
     "let-proc-arm-binder-field-capture": crash("AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
@@ -598,9 +598,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     # On `main` ("crash", "ValueError", "workflow_lisp/closed/names.py:Renamer.ref"); entered at the tip's code.
     "effect-literal-local-passed-beside-uncalled-argument": ("refused", "proc_ref_binding_parameter_unsupported"),
     "let-proc-arm-binder-field-capture": ("crash", "AttributeError", "workflow_lisp/procedure_typecheck.py:_typecheck_let_proc_expr_impl"),
-    # On `main` ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind");
-    # entered at the tip's code.
-    "let-proc-literal-binder-passed-beside-consumer-parameter": ("refused", "proc_ref_binding_parameter_unsupported"),
+    "let-proc-literal-binder-passed-beside-consumer-parameter": CAPTURED_COMMAND,
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -2170,7 +2168,8 @@ ROWS: dict[str, Row] = {
         "(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (let* ((v 50)) (+ (f 1) v)))"),
     # Open, found by that differential: the same procedure also passes the consumer an argument `bind-proc` over its
     # parameter `v`, the consumer's parameter's name, which it would read as its own (`bound-argument-consumer-
-    # parameter`, a wrong value: 19); refused where the literal capture is read (`main`: `CommandScopeContext.bind`).
+    # parameter`, a wrong value: 19, had it built). A program with such an argument keeps the binder read of the
+    # literal capture, and `main`'s crash (`CommandScopeContext.bind`).
     "let-proc-literal-binder-passed-beside-consumer-parameter": row(value(20, "y", "y"), "((a Int)) -> Int (p a)", ADD,
         f"(defproc cn ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('y', 0, 'Int')} (+ (f 1) v)))",
         "(defproc p ((v Int)) -> Int (let* ((u 5)) (let-proc ((g ((x Int)) -> Int (+ x u))) "

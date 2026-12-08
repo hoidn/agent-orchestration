@@ -1607,31 +1607,32 @@ def _static_capture_row(argument, is_capture: bool, formal_names: set[str], fram
             or _reads_renamed_formal(argument.value_expr, formal_names)):
         return None
     binder = argument.source_binding_identity
-    if isinstance(argument.value_expr, LiteralExpr) and binder not in frame_binders:
-        _refuse_consumer_parameter_reads(procedures.values())
+    if (isinstance(argument.value_expr, LiteralExpr) and binder not in frame_binders
+            and not any(map(_binds_an_argument_read, procedures.values()))):
         return None
     return binder, argument.type_ref
 
 
-def _refuse_consumer_parameter_reads(procedures) -> None:
-    """Refuse a `bind-proc` written as an argument whose bound value reads a name that the procedure it is passed
-    to has as a parameter: that procedure reads its own parameter instead (the `bound-argument-consumer-parameter`
-    defect, a wrong value). Reached only where a local's literal capture is read in a procedure it is passed to,
-    which stopped with `compiler_defect` before, so the program it refuses did not build."""
-    for procedure in procedures:
-        parameters = {name for name, _ in procedure.signature.params}
-        references = (getattr(procedure.specialization, "proc_ref_bindings", None) or {}).values()
-        for argument in (argument for reference in references for argument in getattr(reference, "bound_args", ())):
-            read = parameters & free_expr_names(argument.value_expr)
-            if argument.source_binding_identity is None and read:
-                raise LispFrontendCompileError((LispFrontendDiagnostic(
-                    code="proc_ref_binding_parameter_unsupported",
-                    message=(f"`bind-proc` binds `:{argument.name}` to a value that reads `{min(read)}`, and the "
-                             f"procedure the reference is passed to has a parameter `{min(read)}`, which it would "
-                             "read instead; that is not supported yet. Bind the reference with `let*` first, then "
-                             "pass the name"),
-                    span=argument.keyword_span, form_path=argument.keyword_form_path,
-                    expansion_stack=argument.keyword_expansion_stack),))
+def _binds_an_argument_read(procedure) -> bool:
+    """`procedure` was given a `bind-proc` written as an argument whose bound value reads a name that the procedure
+    binds (a parameter, or a binder in its body): it may read its own binding instead (the
+    `bound-argument-consumer-parameter` defect, a wrong value). A program that has one keeps the binder read of a
+    literal capture, and its `compiler_defect`: read as the literal, it would build with that wrong value."""
+    # ponytail: any such procedure of the program, not only the one the local is passed to; precise when the
+    # bound-argument-consumer-parameter defect is fixed.
+    references = (getattr(procedure.specialization, "proc_ref_bindings", None) or {}).values()
+    read = {name for reference in references for argument in getattr(reference, "bound_args", ())
+            if argument.source_binding_identity is None for name in free_expr_names(argument.value_expr)}
+    if not read:
+        return False
+    bound = {name for name, _ in procedure.signature.params}
+    for node in walk_expr(procedure.typed_body.expr):
+        if isinstance(node, LetStarExpr):
+            bound.update(name for name, _ in node.bindings)
+        elif isinstance(node, MatchExpr):
+            bound.update(arm.binding_name for arm in node.arms)
+        bound.update(filter(None, (getattr(node, "binding_name", None), getattr(node, "binder_name", None))))
+    return bool(read & bound)
 
 
 def _refuse_bound_parameter_passed_on(references, formal_names: set[str], *,
