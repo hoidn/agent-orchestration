@@ -5713,11 +5713,13 @@ def _prebind_direct_bind_proc_arguments(
             scope=arg_scope,
             value_env=value_env,
             compile_time_bindings=compile_time_bindings,
-            # ponytail: an argument `bind-proc` keeps the name read of a literal it captures (the crash of an erased
-            # parameter): its consumer reads the capture by name in its own scope (row
+            # ponytail: an authored argument `bind-proc` keeps the name read of a literal it captures (the crash of an
+            # erased parameter): its consumer reads the bound value by name in its own scope (row
             # bound-argument-consumer-parameter), so reading the literal here would turn that crash into the wrong
-            # value of a consumer parameter of the same name. Read the literal once that row is fixed.
-            read_literals=False,
+            # value of a consumer parameter of the same name. A local's reference (`(proc-ref g)`, every capture
+            # with its binder) reads the literal, as when bound with `let*` first. Read it always once that row is
+            # fixed.
+            read_literals=all(binding.source_binding_identity is not None for binding in arg_expr.bindings),
         )
         direct_args.append(
             _WccDirectBoundProcedureArgument(

@@ -255,7 +255,6 @@ KNOWN: dict[str, tuple] = {
     "effect-literal-argument-consumer-computed": refused("proc_ref_binding_parameter_unsupported"),
     "effect-literal-argument-consumer-computed-local": refused("proc_ref_binding_parameter_unsupported"),
     "effect-literal-argument-consumer-computed-procedure": refused("proc_ref_binding_parameter_unsupported"),
-    "effect-literal-local-passed-effect-consumer": crash("ValueError", "workflow_lisp/closed/names.py:Renamer.ref"),
     "bound-literal-procedure-local-capture": crash("ValueError", "workflow_lisp/closed/build.py:Definition.resolved_binding_name"),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
@@ -2077,8 +2076,8 @@ ROWS: dict[str, Row] = {
         f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ {E('k', 0, 'Int')} "
         "(let* ((r (bind-proc (proc-ref add) :n v))) (+ (f 1) (r 0)))))",
         "(defproc o ((v Int)) -> Int (ape (bind-proc (proc-ref add) :n (* v 1)) 7))", inputs=("a=3",)),
-    # Open: a local capturing the literal parameter, passed with `proc-ref` to a procedure with an effect, keeps its
-    # crash (an argument reference keeps its name read); bound with `let*` first it runs.
+    # A local capturing the literal parameter, passed with `proc-ref` to a procedure with an effect (fixed 2026-12-07:
+    # a local's reference reads the literal as when bound with `let*` first, the control `-let`).
     "effect-literal-local-passed-effect-consumer": row(value(12, "y"), "() -> Int (p 2)",
         f"(defproc apey ((f ProcRef[Int -> Int]) (x Int)) -> Int (+ {E('y', 0, 'Int')} (f x)))",
         "(defproc p ((v Int)) -> Int (let-proc ((g ((x Int)) -> Int (+ x v))) (apey (proc-ref g) 10)))"),
