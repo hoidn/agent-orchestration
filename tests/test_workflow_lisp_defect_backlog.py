@@ -142,6 +142,8 @@ Rows let-proc-arm-binder-nested-field, -passed-effect-consumer, -nested-match, -
 the digest pin let-proc-arm-field-let-in-procedure were entered by the fix of let-proc-arm-binder-field-capture
 (2026-12-08), the open rows let-proc-arm-binder-hides-let and local-if-match-procedure-copied-twice by its
 differential, and the open rows let-proc-arm-binder-hides-int-passed, -beside-command and -if-condition by its review.
+The digest pins binder-origin-local-from-other-module-macro, -same-named-files and -two-modules-if-condition-masked
+were entered by Task 1 of the binding-identity design (2026-12-08).
 """
 
 from __future__ import annotations
@@ -1055,6 +1057,9 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-arm-binder-beside-command": ("value", 17, "e"),
     "let-proc-arm-binder-if-condition": ("value", 1),
     "local-if-match-procedure-copied-twice": ("value", 1725),
+    "binder-origin-local-from-other-module-macro": ("value", 7),
+    "binder-origin-same-named-files": ("value", 57, "e", "l"),
+    "binder-origin-two-modules-if-condition-masked": ("value", 1, "l"),
     "let-proc-literal-binder-passed-effect-consumer": ("value", 15, "y"),
     "let-proc-literal-binder-passed-shadow": ("value", 110, "y"),
     "let-proc-literal-binder-passed-and-parameter": ("value", 16, "y"),
@@ -2288,6 +2293,30 @@ ROWS: dict[str, Row] = {
     "local-if-match-procedure-copied-twice": row(value(1725), "() -> Int (+ (p 7) (* 100 (p 3)))", U,
         "(defproc p ((k Int)) -> Int (let* ((u (variant U A :n k))) (let-proc ((g ((x Int)) -> Int (if (> (match u "
         "((A w) w.n) ((B w) 0)) 0) (+ x (match u ((A w) w.n) ((B w) 0))) 0))) (+ (g 10) (g 1)))))"),
+    # Digest pins of the binding-identity design's Task 1 (2026-12-08), where binders of two modules, or of two
+    # modules' expansions, have equal identities: a local made by a macro of another module from the caller's
+    # parameter name and body (its `param` binder and `root` twin take one `origin`); same-named procedures in `m.orc`
+    # and `x/m.orc`, the library's arm padded so both arms start at one offset; and `m`'s `match` in an `if` condition
+    # that reads `lib`'s arm binder on `main`, a wrong read both values hide (it moves when `origin` is compared).
+    "binder-origin-local-from-other-module-macro": Row(value(7), {
+        "m.orc": module("() -> Int (outer 2)", AP, ADD, "(defproc outer ((k Int)) -> Int (L.mk x (let* ((r (bind-proc "
+                        "(proc-ref add) :n x))) (apply1 r k)) 5))", head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", "(defmacro mk (p body v) (let-proc ((g ((p Int)) -> Int body)) (g v)))",
+                          name="lib", head="(export mk run)")}),
+    "binder-origin-same-named-files": Row(value(57, "e", "l"), {
+        "m.orc": module("() -> Int (p 7)", U, f"(defproc p ((k Int)) -> Int (+ {E('e', 0, 'Int')} (match (variant U A "
+                        ":n k) ((A a) (let-proc ((g ((x Int)) -> Int (+ x a.n))) (X.p (proc-ref g) 40))) ((B b) 0))))",
+                        head="(import x/m :as X) (export run)"),
+        "x/m.orc": module("() -> Int 1", U, f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (+ {E('l', 0, 'Int')} "
+                          f"(match (variant U A :n k) ((A a) (+{' ' * 300}a.n (f 10))) ((B b) 0))))", name="x/m",
+                          head="(export U p run)")}),
+    "binder-origin-two-modules-if-condition-masked": Row(value(1, "l"), {
+        "m.orc": module("() -> Int (+ (p 7) 0)", U, "(defproc p ((k Int)) -> Int (if (> (match (variant U A :n k) ((A a) "
+                        "(let-proc ((g ((x Int)) -> Int (+ x a.n))) (L.p (proc-ref g) 40))) ((B w) 0)) 0) 1 2))",
+                        head="(import lib :as L) (export run)"),
+        "lib.orc": module("() -> Int 1", U, AP, f"(defproc p ((f ProcRef[Int -> Int]) (k Int)) -> Int (if (> "
+                          f"{E('l', 1, 'Int')} 0) (match (variant U A :n k) ((A a) (+ a.n (f 10))) ((B w) 0)) 0))",
+                          name="lib", head="(export U p run)")}),
     # Open: a procedure with an effect bound by `bind-proc` to a value read from a literal parameter of the
     # procedure that binds it, whose local captures the bound parameter (`main`: `Renamer.ref`; here the binder's
     # crash, `resolved_binding_name`).
@@ -2888,9 +2917,9 @@ def _install(root: Path, files: dict[str, str]) -> Path:
     return root / next(iter(files))
 
 
-def _build(root: Path, source: str, entry: str = "m::run"):
+def _build(root: Path, source: str | dict[str, str], entry: str = "m::run"):
     root.mkdir(exist_ok=True)
-    path = _install(root, {"m.orc": source})
+    path = _install(root, source if isinstance(source, dict) else {"m.orc": source})
     return build_closed_program_bundle(FrontendBuildRequest(source_path=path, source_roots=(root,),
         entry_workflow=entry, command_boundaries_path=root / "commands.json", workspace_root=root))
 
@@ -3034,6 +3063,12 @@ MAIN_DIGESTS = {
         "sha256:d4c1671d6dbab49f389263acc53ccd28ac7dc17ff8b17fb1f2812e8d389df6fa",  # main 2ce99fba6
     "let-proc-arm-field-let-in-procedure":
         "sha256:07e9c745ec256d54f04178c54e86338563a2a9c46b6f7842b3f8f96a37efce91",  # main 1dfb002d9
+    "binder-origin-local-from-other-module-macro":
+        "sha256:7f8beb6f4289260deeec44a672a996003ac18c20d2ddd506c48abdd3a23b340c",  # main c5f857102
+    "binder-origin-same-named-files":
+        "sha256:c71921b6b4499b71135aedd0938489e6ec41f1fbbc9a40d4b2c19805a798ba1f",  # main c5f857102
+    "binder-origin-two-modules-if-condition-masked":
+        "sha256:39249aebf8787c1e90a7803beaa52322dbc37fd9ab7c6adb36a30fb151ce113b",  # main c5f857102
 }
 
 
