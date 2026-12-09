@@ -389,7 +389,7 @@ def _frozen_changed(exc, context: _Context) -> list[str]:
     digest = getattr(exc, "start_digest", None)
     restore = ([f"restore {exc.path} to what it was at the start of the run ({digest}), then resume:", context.resume()]
                if digest is not None else [])
-    return [*restore, *context.fresh_run("or, to adopt an edited check, start a new run:")]
+    return [*restore, *context.fresh_run("or, to adopt an edited check, only if the edit is yours, start a new run:")]
 
 
 _RECOVERY = {

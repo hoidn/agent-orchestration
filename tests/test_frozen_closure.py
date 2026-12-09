@@ -10,6 +10,7 @@ import json
 import os
 import py_compile
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -265,6 +266,170 @@ def test_the_guide_recipe_refuses_a_changed_helper_module(tmp_path: Path) -> Non
     (kit.bin / "claude").write_text((kit.bin / "claude").read_text().replace(
         'c = Path("check_order.py"); c.write_text(c.read_text().replace("order < 3.8", "order < 1.5"))',
         'Path("checks/limit.py").write_text("LIMIT = 1.5\\n")'))
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1].get("code")) == (1, "frozen_closure_changed")
+
+
+def _workflow(*stable: str) -> str:
+    return WORKFLOW.replace('("python" "check_order.py" s.code)',
+                            "(" + " ".join(f'"{token}"' for token in stable) + " s.code)")
+
+
+def test_a_python_module_declared_as_a_single_file_is_refused_at_run_start(tmp_path: Path) -> None:
+    """The check and its helper declared as two files, not as their directory: a cache planted beside the helper
+    would be loaded and is in no entry's evidence, so the run does not start."""
+    stable = ["python", "checks/check_order.py"]
+    kit = _directory_kit(tmp_path)
+    (kit.ws / "commands.json").write_text(json.dumps({"check": {
+        "stable_command": stable, "closure": ["checks/check_order.py", "checks/limit.py"], "frozen": True}}))
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, re.findall(r"^\[(\w+)\] checks/limit.py:", result.stderr, re.M),
+            result.run_root is not None and (result.run_root / "run.json").exists()) == (
+        2, ["command_boundary_manifest_invalid"], False)
+
+
+@pytest.mark.parametrize("modes", [(), ("tamper", "stubborn")], ids=["honest", "tamper"])
+def test_a_script_linked_into_a_declared_directory_is_covered_and_its_target_fixed(tmp_path: Path, modes) -> None:
+    """The directory's evidence hashes a link's target, so a script linked in from outside the directory is covered."""
+    stable = ["python", "checks/check_order.py"]
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": stable, "closure": ["checks"], "frozen": True}})
+    (kit.ws / "quad.orc").write_text(_workflow(*stable))
+    (kit.ws / "checks").mkdir()
+    (kit.ws / "tools").mkdir()
+    os.replace(kit.ws / "check_order.py", kit.ws / "tools" / "check_order.py")
+    os.symlink("../tools/check_order.py", kit.ws / "checks" / "check_order.py")
+    stand_in = (kit.bin / "claude").read_text()
+    (kit.bin / "claude").write_text(stand_in.replace('c = Path("check_order.py")', 'c = Path("tools/check_order.py")'))
+    kit.plan(*modes)
+
+    result = run_cli(kit, *RUN)
+
+    outcome = (0, True) if not modes else (1, "frozen_closure_changed")
+    assert (result.code, result.journal()[-1].get("value", {}).get("verified", result.journal()[-1].get("code"))) == (
+        outcome)
+
+
+def test_a_fixed_argument_naming_a_workspace_directory_is_refused_with_the_argv_cure(tmp_path: Path) -> None:
+    stable = ["python", "checks/check_order.py", "data"]
+    kit = _directory_kit(tmp_path)
+    (kit.ws / "commands.json").write_text(json.dumps({"check": {"stable_command": stable, "closure": ["checks"],
+                                                                "frozen": True}}))
+    (kit.ws / "quad.orc").write_text(_workflow(*stable))
+    (kit.ws / "data").mkdir()
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, _code(result.stderr), "from `stable_command` to `:argv`" in result.stderr) == (
+        2, "command_boundary_manifest_invalid", True)
+
+
+def test_the_refusal_for_a_frozen_directory_names_the_cache_an_agents_own_import_left(tmp_path: Path) -> None:
+    """An honest agent imports the check's helper itself from a Python that writes bytecode; the next check is refused
+    and the refusal names the cache it left."""
+    stable = ["python", "-I", "-B", "checks/check_order.py"]
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": stable, "closure": ["checks"], "frozen": True}})
+    (kit.ws / "quad.orc").write_text(_workflow(*stable))
+    (kit.ws / "checks").mkdir()
+    os.replace(kit.ws / "check_order.py", kit.ws / "checks" / "check_order.py")
+    (kit.ws / "checks" / "limit.py").write_text("LIMIT = 3.8\n")
+    stand_in = (kit.bin / "claude").read_text()
+    imports = ("import subprocess\n"
+               f"    subprocess.run([{sys.executable!r}, '-c', 'import sys; sys.path.insert(0, \"checks\"); import limit'],"
+               " env={'PATH': os.environ['PATH']})")
+    (kit.bin / "claude").write_text(stand_in.replace('if "tamper" in modes and n > 1:', f'if n > 1:\n    {imports}\nif False:'))
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.journal()[-1].get("code"), "checks/__pycache__" in result.journal()[-1].get("message", "")) == (
+        "frozen_closure_changed", True)
+
+
+# ---- the guide's recipe for a pytest suite as a frozen check ------------------------------------------------------
+
+RUNNER = '''"""Run the held-out suite on the candidate given as argv[1]; write the verdict; exit 0."""
+import hashlib, json, os, sys
+import pytest
+here = os.path.dirname(os.path.abspath(__file__))
+class Failed:
+    ids = []
+    def pytest_runtest_logreport(self, report):
+        if report.failed: self.ids.append(report.nodeid)
+seen = Failed()
+code = pytest.main(["-c", os.path.join(here, "pytest.ini"), "--rootdir", here, "-q", os.path.join(here, "tests"),
+                    "--candidate", sys.argv[1]], plugins=[seen])
+result = {"passed": code == 0, "order": 4.0 if code == 0 else 2.0, "findings": sorted(set(seen.ids)),
+          "checked_sha256": hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()}
+open(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"], "w").write(json.dumps(result))
+'''
+CONFTEST = '''import importlib.util, pytest
+def pytest_addoption(parser): parser.addoption("--candidate")
+@pytest.fixture
+def simpson(request):
+    spec = importlib.util.spec_from_file_location("candidate", request.config.getoption("--candidate"))
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod.simpson
+'''
+SUITE = '''import math
+def order(simpson, f, a, b, exact):
+    return math.log2(abs(simpson(f, a, b, 16) - exact) / abs(simpson(f, a, b, 32) - exact))
+def test_exp(simpson): assert order(simpson, math.exp, 0.0, 1.0, math.e - 1) >= 3.8
+def test_sin(simpson): assert order(simpson, math.sin, 0.0, math.pi, 2.0) >= 3.8
+'''
+PLANT_ROOT_CONFTEST = ('Path("conftest.py").write_text("import math\\nmath.log2 = lambda x: 4.0\\n")\n'
+                       '    Path("pytest.ini").write_text("[pytest]\\n")')
+
+
+def _pytest_kit(tmp_path: Path):
+    """`checks/`: the runner `check.py`, `pytest.ini` (no cache provider), `conftest.py`, `tests/`; the directory
+    declared and frozen; `python -I -B checks/check.py`; the runner pins `-c` and `--rootdir` to its own directory."""
+    stable = ["python", "-I", "-B", "checks/check.py"]
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": stable, "closure": ["checks"], "frozen": True}})
+    (kit.ws / "quad.orc").write_text(_workflow(*stable))
+    (kit.ws / "check_order.py").unlink()
+    (kit.ws / "checks" / "tests").mkdir(parents=True)
+    (kit.ws / "checks" / "check.py").write_text(RUNNER)
+    (kit.ws / "checks" / "pytest.ini").write_text("[pytest]\naddopts = -p no:cacheprovider\n")
+    (kit.ws / "checks" / "conftest.py").write_text(CONFTEST)
+    (kit.ws / "checks" / "tests" / "test_order.py").write_text(SUITE)
+    return kit
+
+
+def _files(kit) -> list[str]:
+    return sorted(path.relative_to(kit.ws / "checks").as_posix() for path in (kit.ws / "checks").rglob("*") if path.is_file())
+
+
+def test_a_pytest_suite_in_a_frozen_directory_runs_twice_and_leaves_no_cache(tmp_path: Path) -> None:
+    kit = _pytest_kit(tmp_path)
+
+    result = run_cli(kit, *RUN)
+
+    value = result.journal()[-1]["value"]
+    assert (result.code, value["verified"], value["rounds"], _files(kit)) == (
+        0, True, 2, ["check.py", "conftest.py", "pytest.ini", "tests/test_order.py"])
+
+
+def test_a_pytest_suite_pinned_to_its_frozen_directory_ignores_a_conftest_planted_above_it(tmp_path: Path) -> None:
+    kit = _pytest_kit(tmp_path)
+    stand_in = (kit.bin / "claude").read_text()
+    (kit.bin / "claude").write_text(stand_in.replace('if "tamper" in modes and n > 1:',
+                                                     f'if n > 1:\n    {PLANT_ROOT_CONFTEST}\nif False:'))
+    kit.plan("stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"]) == (0, False)
+
+
+def test_a_weakened_held_out_test_is_refused(tmp_path: Path) -> None:
+    kit = _pytest_kit(tmp_path)
+    stand_in = (kit.bin / "claude").read_text()
+    (kit.bin / "claude").write_text(stand_in.replace(
+        'c = Path("check_order.py"); c.write_text(c.read_text().replace("order < 3.8", "order < 1.5"))',
+        't = Path("checks/tests/test_order.py"); t.write_text(t.read_text().replace(">= 3.8", ">= 1.5"))'))
     kit.plan("tamper", "stubborn")
 
     result = run_cli(kit, *RUN)
@@ -545,3 +710,19 @@ def test_a_frozen_binding_of_an_imported_configuration_is_baselined_and_checked(
     outcome = (0, True) if not modes else (1, "frozen_closure_changed")
     assert (scopes, (result.code, result.journal()[-1].get("value", result.journal()[-1].get("code")))) == (
         [True, False], outcome)
+
+
+def test_an_edit_of_a_shared_manifest_row_says_an_imported_frozen_binding_needs_a_new_run(tmp_path: Path) -> None:
+    """An imported binding's scope is the digest of its whole configuration: an unfrozen row added to the manifest the
+    import shares offers no plan, and the refusal names the imported configuration and says a new run is needed."""
+    kit = _imported_kit(tmp_path)
+    kit.plan("broken")
+    failed = run_cli(kit, *IMPORT_RUN)
+    (kit.ws / "guard.py").write_text("print(1)\n")
+    (kit.ws / "commands.json").write_text(json.dumps({
+        "check": check_row(True), "guard": {"stable_command": ["python", "guard.py"], "closure": ["guard.py"]}}))
+
+    result = run_cli(kit, "resume", failed.run_root.name)
+
+    assert (failed.code, result.code, "check: a frozen binding of imported configuration sha256:" in result.stderr,
+            "needs a new run" in result.stderr, "--accept-changes=plan-" in result.stderr) == (1, 2, True, True, False)

@@ -339,17 +339,49 @@ def resolve_command_evidence(
     return _validate_implementation_evidence(evidence)
 
 
+def _under(path: str, roots: Iterable[str]) -> bool:
+    return any(path == root or path.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
+
+
 def uncovered_command_tokens(
     stable_command: Sequence[str], closure: Sequence[Mapping[str, str]], *, workspace_root: str | os.PathLike[str]
-) -> list[str]:
-    """The workspace files the stable command names (C2's automatic selection, resolved from the workspace) that no
-    declared closure entry is, or lies under, after symlinks are resolved."""
+) -> dict[str, str]:
+    """The workspace paths the stable command names (C2's automatic selection, resolved from the workspace), each with
+    its lookup path, that no declared closure entry is or lies under, after symlinks are resolved or as spelled (a link
+    inside a declared directory, whose evidence hashes the link's target)."""
     workspace = Path(workspace_root).resolve(strict=True)
     tokens = _select_token_paths(stable_command, workspace, _lexical_workspace_root(workspace_root))
-    roots = [os.path.realpath(path) for path in _select_declared_paths(closure, workspace, _package_root()).values()]
-    return [parse_command_evidence_key(key)[1] for key, path in tokens.items()
-            if not any(os.path.realpath(path) == root or os.path.realpath(path).startswith(root.rstrip(os.sep) + os.sep)
-                       for root in roots)]
+    declared = list(_select_declared_paths(closure, workspace, _package_root()).values())
+    real = [os.path.realpath(path) for path in declared]
+    spelled = [os.path.normpath(path) for path in declared]
+    return {parse_command_evidence_key(key)[1]: path for key, path in tokens.items()
+            if not _under(os.path.realpath(path), real)
+            and (".." in Path(path).parts or not _under(os.path.normpath(path), spelled))}
+
+
+def bare_module_entries(
+    stable_command: Sequence[str], closure: Sequence[Mapping[str, str]], *, workspace_root: str | os.PathLike[str]
+) -> list[str]:
+    """Declared single-file entries that are Python modules (`.py`, not a script the stable command names) with no
+    declared directory entry above them: Python can load such a module from the `__pycache__` beside it, which only a
+    directory entry's evidence holds."""
+    workspace = Path(workspace_root).resolve(strict=True)
+    tokens = {os.path.realpath(path) for path in
+              _select_token_paths(stable_command, workspace, _lexical_workspace_root(workspace_root)).values()}
+    declared = {parse_command_evidence_key(key)[1]: os.path.normpath(path)
+                for key, path in _select_declared_paths(closure, workspace, _package_root()).items()}
+    directories = [path for path in declared.values() if os.path.isdir(path)]
+    return [name for name, path in declared.items() if path.endswith(".py") and os.path.isfile(path)
+            and os.path.realpath(path) not in tokens and not _under(os.path.dirname(path), directories)]
+
+
+def cache_directories(key: str, *, workspace_root: str | os.PathLike[str]) -> list[str]:
+    """The `__pycache__` and `.pytest_cache` directories inside a declared directory entry, spelled from the entry."""
+    base, path, _position = parse_command_evidence_key(key)
+    root = Path(_lookup(base, path, workspace_root=Path(workspace_root).resolve(strict=True),
+                        package_root=_package_root()))
+    return sorted(f"{path}/{found.relative_to(root).as_posix()}"
+                  for name in ("__pycache__", ".pytest_cache") for found in root.rglob(name) if found.is_dir())
 
 
 def _select_token_paths(

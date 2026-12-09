@@ -12,7 +12,7 @@ from typing import Any, Mapping, Sequence
 
 from orchestrator.workflow.evaluated.attempts import _retry_baseline, attempt_paths, retry_change_admitted
 from orchestrator.workflow.evaluated.closure import (ClosureEvidenceError, FrozenClosureChanged, PriorEvidenceUnbindable,
-                                                    resolve_command_evidence)
+                                                    cache_directories, resolve_command_evidence)
 from orchestrator.workflow.evaluated.closure_evidence import parse_command_evidence_key
 from orchestrator.workflow.evaluated.commands import (
     CommandPerformerError,
@@ -545,9 +545,17 @@ def _check_frozen_closure(authority, owner, node, identity, workspace, confined)
     for key, row in baseline.items():
         if declared[key] != row:
             error = FrozenClosureChanged(parse_command_evidence_key(key)[1], f"frozen {row['kind']} changed since the "
-                f"run started ({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}")
+                f"run started ({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}"
+                f"{_cache_hint(key, row, workspace)}")
             error.start_digest = row["digest"]
             raise error
+
+
+def _cache_hint(key, row, workspace) -> str:
+    """Names the bytecode and pytest caches a changed frozen directory now holds, the usual change an honest run makes."""
+    caches = cache_directories(key, workspace_root=workspace) if row["kind"] == "directory" else []
+    return (f"; it now holds {', '.join(caches)}, which Python or pytest writes: if the run started without them, "
+            "remove them and resume" if caches else "")
 
 
 def _evidence_text(row) -> str:

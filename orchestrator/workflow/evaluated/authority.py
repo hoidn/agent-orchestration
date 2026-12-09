@@ -29,8 +29,8 @@ from orchestrator.workflow.evaluated.interpreters import (
     pin_image_interpreter,
     validate_command_interpreter_pin_shape,
 )
-from .closure import (ClosureEvidenceError, FrozenBaselineRefused, FrozenClosureChanged, resolve_command_evidence,
-                      uncovered_command_tokens)
+from .closure import (ClosureEvidenceError, FrozenBaselineRefused, FrozenClosureChanged, bare_module_entries,
+                      resolve_command_evidence, uncovered_command_tokens)
 from .closure_evidence import command_evidence_key
 from .run_header import (
     PROFILE,
@@ -425,17 +425,26 @@ def frozen_closure_baseline(program: ClosedProgram, workspace: Path | None, imag
 
 
 def _frozen_evidence(name: str, row: Mapping[str, Any], workspace: Path | None) -> dict[str, Any]:
-    """A frozen binding's declared closure evidence; its stable command may name no workspace file outside it."""
+    """A frozen binding's declared closure evidence; its stable command may name no workspace path outside it, and it
+    may declare no Python module as a single file outside a declared directory."""
     try:
         uncovered = uncovered_command_tokens(row["stable_command"], row["closure"], workspace_root=workspace)
+        modules = bare_module_entries(row["stable_command"], row["closure"], workspace_root=workspace)
         evidence = resolve_command_evidence((), row["closure"], workspace_root=workspace, keep_bytecode=True)
     except ClosureEvidenceError as exc:
         raise FrozenBaselineRefused(exc.path, f"cannot be read for the frozen baseline of binding `{name}`: "
                                     f"{exc.reason}") from exc
     if uncovered:
-        raise FrozenBaselineRefused(uncovered[0], f"the stable command of frozen binding `{name}` names this "
-                                    "workspace file and no declared closure entry covers it; declare it (or its "
-                                    "directory) in the binding's closure", code="command_boundary_manifest_invalid")
+        path, lookup = next(iter(uncovered.items()))
+        cure = ", or move the argument from `stable_command` to `:argv`" if os.path.isdir(lookup) else ""
+        raise FrozenBaselineRefused(path, f"the stable command of frozen binding `{name}` names this workspace path "
+                                    "and no declared closure entry covers it; declare it (or its directory) in the "
+                                    f"binding's closure{cure}", code="command_boundary_manifest_invalid")
+    if modules:
+        raise FrozenBaselineRefused(modules[0], f"frozen binding `{name}` declares this Python module as a single "
+                                    "file, and Python can load it from the `__pycache__` beside it, which only a "
+                                    "directory entry fixes; declare its directory in the binding's closure",
+                                    code="command_boundary_manifest_invalid")
     return evidence
 
 
@@ -451,18 +460,22 @@ def _frozen_rows(program: ClosedProgram):
 def check_frozen_bindings(header: Mapping[str, Any], program: ClosedProgram) -> None:
     """Design attested_runs F5: an edited program freezes exactly the bindings the run's baseline holds, each with the
     same declared entries; the baseline is never rewritten, so a freeze added, removed or changed needs a new run.
-    Raises `FrozenClosureChanged` naming the first binding that differs."""
+    Raises `FrozenClosureChanged` naming the first binding that differs; an imported binding's scope is the digest of its
+    whole configuration, so any edit of that configuration makes it differ."""
     baselined = {(row["scope"], row["boundary"], frozenset(row["files"])) for row in header.get("frozen_closures", ())}
     edited = {(scope, name, frozenset(command_evidence_key(entry["base"], entry["path"]) for entry in row["closure"]))
               for scope, name, row in _frozen_rows(program)}
-    added = sorted(binding[1] for binding in edited - baselined)
-    if added:
-        raise FrozenClosureChanged(added[0], "no baseline for this binding: the edited program freezes it, or declares "
-                                   "other entries for it, unlike the run's baseline; start a new run")
-    removed = sorted(binding[1] for binding in baselined - edited)
-    if removed:
-        raise FrozenClosureChanged(removed[0], "the run's baseline freezes this binding and the edited program does "
-                                   "not; restore the key, or start a new run")
+    for differing, reason in (
+        (edited - baselined, "no baseline for this binding: the edited program freezes it, or declares other entries "
+         "for it, unlike the run's baseline; start a new run"),
+        (baselined - edited, "the run's baseline freezes this binding and the edited program does not; restore the "
+         "key, or start a new run"),
+    ):
+        if differing:
+            scope, name, _keys = min(differing, key=lambda binding: (binding[0] or "", binding[1]))
+            raise FrozenClosureChanged(name, reason if scope is None else (
+                f"a frozen binding of imported configuration {scope}, whose digest is the baseline's scope: any change "
+                "to an imported configuration that holds a frozen binding needs a new run"))
 
 
 def _header(
