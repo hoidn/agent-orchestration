@@ -659,19 +659,25 @@ setting, and no candidate is tried there. `pass` counts forks that completed
 with the check true (and `--verify` exiting 0); `calls` and `own USD` are the
 forks' own provider calls and priced cost; `run-equivalent` is what a whole run
 with that setting would have cost (the parent's cost before the step plus the
-fork's own); `chosen` marks the cheapest setting whose every fork passed.
+fork's own); `chosen` marks the cheapest setting whose every fork passed and
+whose run-equivalent cost is below the control's (a dearer one that passes
+says `passes, not cheaper`; a fork that never reached the check says
+`check not reached`).
 `screen` compares the forks' spend with the same comparisons made as whole
 runs. `tuned`, `confirm` and `result` are about the combined choice, run whole
 from the first snapshot under new run ids: only those runs are a result. Forks
 are screening evidence, one sample each on one shared prefix. When choices
-that passed at their own steps fail together, a `combined` line says so and
-`result` counts the failure. A site whose setting is not a literal is listed on
+that passed at their own steps fail together, a `combined` line says so,
+`result` counts the failure, and `tune` exits 1: the patch is not confirmed.
+After a stop (a cap, unmetered usage, Ctrl-C) a `stopped` line says how many
+sites were not screened, and no patch is named unless it was written. A site whose setting is not a literal is listed on
 a `skip` line and not screened; any other site `fork` would refuse refuses the
 whole tune, by name, before any step runs.
 
 **Prices.** Every figure is the attempts' recorded usage (`usage.json`) times
 the packaged price table at ordinary rates, as `report` prices. Where usage is
-missing, incomplete or unpriced, the figure is not known: `tune` stops with
+missing, incomplete or unpriced, the figure is not known: `tune` refuses
+(the parent's usage, a candidate's model) or stops (a fork's usage) with
 `tune_unmetered` rather than count it as zero. `--max-calls` and
 `--max-cost-usd` stop it between runs. `OUT/tune.jsonl` holds every row the
 report is computed from; a fork's workspace is deleted after its row, its run
