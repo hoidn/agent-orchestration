@@ -1,7 +1,7 @@
 """The report of `orchestrator review`: one self-contained HTML file from a review folder's run.
 
 `collect(folder, run_dir)` reads the run through the read model (`report_snapshot` of `load_evaluated_view`) and the
-folder's `inputs.json`, subject and standard files, and returns the panel as plain data: the seats and, per round,
+folder's `inputs.json`, `review.json`, subject and standard files, and returns the panel as plain data: the seats and, per round,
 each seat's verdict and the time its call took. The rounds and verdicts come from the typed `Review` the program
 returns; the call of a verdict is the step whose launch directory is the seat's (`call.workspace`) and whose place
 (`effect_place`) names the round. `render_review(panel)` turns that data into one HTML string.
@@ -36,6 +36,7 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
     """The panel of one review folder as plain data (see the module docstring)."""
     snapshot = report_snapshot(load_evaluated_view(run_dir, describe=True), run_dir, load_price_table(None))
     inputs = json.loads((folder / "inputs.json").read_text(encoding="utf-8"))
+    given = json.loads((folder / "review.json").read_text(encoding="utf-8"))
     seats, review = inputs["seats"], snapshot["run"]["workflow_outputs"]
     judged = _judged_steps(snapshot["steps"])
     rounds = [{"n": n, "doc": rnd["doc"], "text": (folder / rnd["doc"]).read_text(encoding="utf-8"),
@@ -44,7 +45,8 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
                          for seat, verdict in zip(seats, rnd["verdicts"])]}
               for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
     return {"folder": folder, "run_id": snapshot["run"]["run_id"], "started_at": snapshot["run"]["started_at"],
-            "seats": seats, "rounds": rounds, "complete": True,
+            "seats": seats, "rounds": rounds, "complete": True, "given": given["given"],
+            "extracted": given["extracted"],
             "subject": file_facts(folder / inputs["doc"]), "standard": file_facts(folder / inputs["standard"])}
 
 
@@ -114,6 +116,11 @@ def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
     return {"passages": passages, "whole": whole, "missing": missing, "alone": alone}
 
 
+def contradicts(verdict: dict[str, Any]) -> bool:
+    """Whether `accept` breaks the verdict rule "accept only if no blocker or major finding remains" (C4)."""
+    return verdict["accept"] == any(finding["severity"] != "minor" for finding in verdict["findings"])
+
+
 def severity_counts(verdict: dict[str, Any]) -> list[int]:
     return [sum(finding["severity"] == severity for finding in verdict["findings"]) for severity in SEVERITIES]
 
@@ -138,6 +145,9 @@ def _md(text: str) -> str:
 def _header(panel: dict[str, Any]) -> str:
     subject, standard = panel["subject"], panel["standard"]
     rows = [("subject", f"{subject['name']} · {subject['size']:,} bytes · sha256 {subject['sha256']}"),
+            *([("extracted", f"{panel['given']} was reviewed as extracted text (pdftotext -layout): figures and "
+                             "typeset equations were not read. Give the LaTeX source if you have it.")]
+              if panel["extracted"] else []),
             ("standard", f"{standard['name']} · {standard['size']:,} bytes · sha256 {standard['sha256']}"),
             ("date", panel["started_at"][:10]),
             ("panel", " · ".join(seat_text(seat) for seat in panel["seats"])),
@@ -154,9 +164,12 @@ def _verdicts(panel: dict[str, Any]) -> str:
         for cell in rnd["cells"]:
             seat, verdict = cell["seat"], cell["verdict"]
             counts = "".join(f"<td>{count}</td>" for count in severity_counts(verdict))
-            parts.append(f"<tr><td>{_e(seat['name'])}</td><td>{_e(seat['vendor'])} · {_e(seat['model'])} · "
-                         f"{_e(seat['effort'])}</td><td>{'accept' if verdict['accept'] else 'not accept'}</td>"
-                         f"{counts}<td>{_md(verdict['summary'])}</td></tr>")
+            stance = "accept" if verdict["accept"] else "not accept"
+            if contradicts(verdict):
+                stance += " <b class=warn>contradicts its own findings</b>"
+            parts.append(f'<tr class="verdict"><td>{_e(seat["name"])}</td><td>{_e(seat["vendor"])} · '
+                         f'{_e(seat["model"])} · {_e(seat["effort"])}</td><td>{stance}</td>'
+                         f'{counts}<td>{_md(verdict["summary"])}</td></tr>')
         parts.append("</table>")
     return "".join(parts)
 
@@ -194,7 +207,7 @@ def render_review(panel: dict[str, Any]) -> str:
             + f'<h2 id="limits">Limits</h2><p>{_e(LIMITS)}</p>')
     style = (STYLE + "main{max-width:1200px;margin:0 auto;padding:16px}table{border-collapse:collapse;margin:8px 0}"
              "td,th{border:1px solid #DFE2E8;padding:6px 8px;vertical-align:top;text-align:left}"
-             ".muted{color:#5B6170}.sev{font-size:12px}blockquote{margin:4px 0;padding-left:8px;"
+             ".muted{color:#5B6170}.warn{color:#A4262C}.sev{font-size:12px}blockquote{margin:4px 0;padding-left:8px;"
              "border-left:3px solid #DFE2E8;font-family:ui-monospace,monospace;font-size:12.5px}")
     return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport "
             f"content=\"width=device-width,initial-scale=1\"><title>Review panel: {_e(panel['subject']['name'])}"

@@ -689,7 +689,10 @@ def create_parser() -> argparse.ArgumentParser:
 
     review_parser = subparsers.add_parser(
         'review', help='Referee one document with a panel of agents from different vendors; writes an HTML report')
-    review_parser.add_argument('subject', metavar='SUBJECT', help='The document to review')
+    review_parser.add_argument('subject', metavar='SUBJECT', help='The document to review: UTF-8 text, or a PDF '
+                               '(converted once with pdftotext)')
+    review_parser.add_argument('--standard', metavar='NAME|FILE', help='What the referees judge against: a UTF-8 '
+                               'Markdown file, or paper, change or memo (default: paper)')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
 
     dashboard_parser = subparsers.add_parser('dashboard', help='Serve local workflow dashboard')

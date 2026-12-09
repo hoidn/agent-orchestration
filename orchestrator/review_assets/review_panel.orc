@@ -20,9 +20,9 @@
   (defrecord Review (seats List[Seat]) (outcome Outcome) (positions List[Positions]))
 
   (defprompt judge (:fills (standard :doc Standard) (doc :doc Subject) (replies :text)) -> Verdict
-    "Referee the injected document against the injected standard. Report only what must change before it meets the standard: each finding gives a short exact quote of the passage it is about (empty when something is missing), the claim, and why it fails the standard. Accept only if no blocker or major finding remains. Drop a finding the author has answered.\n\nThe author's replies to earlier findings: {replies}")
+    "You are a referee. Judge the injected document against the injected standard and report only what must change for it to meet the standard. For each finding give its severity (blocker: the central claim is wrong or unsupported; major: must change before acceptance; minor: should change and does not block), a short quote copied exactly from the document (empty when the finding is about something missing), the claim, and why it fails, naming the rule of the standard it breaks. Accept only if no blocker or major finding remains; drop a finding the author has answered.\n\nThe author's replies to earlier findings: {replies}")
   (defprompt revise (:fills (doc :doc Subject) (verdicts :value List[Verdict])) -> Revision
-    "Revise the injected document as a new file under subject/. Fix each finding, or leave it and say why in your replies: a finding can be wrong.\nReviews: {verdicts}")
+    "Revise the injected document to answer the referees' reviews below, and write the revision as a new file under subject/, leaving the existing files as they are. Fix a finding, or leave it and say why in your replies: a finding can be wrong. Replace the passage a finding is about instead of adding a second version beside it. Return the new file's path and your replies.\nReviews: {verdicts}")
   (defprompt examine (:fills (standard :doc Standard) (doc :doc Subject) (seats :value List[Seat]) (verdicts :value List[Verdict])) -> Positions
     "Other referees reviewed the injected document against the injected standard. Their verdicts follow in seat order. For each finding give your position: uphold, dispute or no_view, and why.\nSeats: {seats}\nVerdicts: {verdicts}")
 

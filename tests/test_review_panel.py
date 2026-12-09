@@ -128,3 +128,104 @@ def test_three_scripted_reviewers_give_one_self_contained_report(tmp_path):
     for forbidden in ("<script", "<link", "<iframe", "src="):
         assert forbidden not in report
     assert all(target.startswith("#") for target in re.findall(r'href="([^"]*)"', report))
+
+
+PDFTOTEXT = r'''import os, sys
+from pathlib import Path
+with (Path(os.environ["STAND_IN_KIT"]) / "pdftotext.calls").open("a") as calls:
+    calls.write(" ".join(sys.argv[1:]) + "\n")
+sys.stdout.write("Extracted from a PDF.\nLine two claims x = 2.\n")
+'''
+
+
+def _install(world: Path, name: str, body: str) -> None:
+    (world / "bin" / name).write_text(f"#!{sys.executable}\n" + body, encoding="utf-8")
+    (world / "bin" / name).chmod(0o700)
+
+
+def _review_with_path(world: Path, path: str, *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-m", "orchestrator", "review", *argv], cwd=world,
+                          env={**_env(world), "PATH": path}, capture_output=True, text=True, check=False, timeout=300)
+
+
+def _review_inputs(world: Path, folder: str = "note.review") -> list[dict]:
+    """The `input_parts` of each review call's latest start, from the run's memo."""
+    (memo,) = (world / folder).glob(".orchestrate/runs/*/memo.jsonl")
+    rows = [json.loads(line) for line in memo.read_text().splitlines()]
+    return [row["input_parts"] for row in rows if row.get("record") == "started" and "seat-ask" in row["identity"]]
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_oversize_subject_is_refused_before_any_launch(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    (world / "note.md").write_text("A long line of a long manuscript.\n" * 6000, encoding="utf-8")
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 2
+    assert "204,000" in done.stderr and "200,000" in done.stderr
+    assert (_launches(world), (world / "note.review").exists()) == ([], False)
+
+
+def test_pdf_is_converted_once_and_every_seat_reads_the_same_bytes(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    _install(world, "pdftotext", PDFTOTEXT)
+    (world / "paper.pdf").write_bytes(b"%PDF-1.4\n\xff\xfe\x00 not text\n")
+
+    done = _review(world, "paper.pdf")
+
+    assert done.returncode == 0, done.stderr
+    converted = world / "paper.review" / "subject" / "paper.txt"
+    assert len((world / "kit" / "pdftotext.calls").read_text().splitlines()) == 1
+    digests = {parts["dependency:subject/paper.txt"] for parts in _review_inputs(world, "paper.review")}
+    assert (len(_review_inputs(world, "paper.review")), digests) == (3, {_sha256(converted)})
+    assert "extracted text" in _report(world, "paper.review")
+
+
+def test_missing_pdftotext_is_named(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    (world / "paper.pdf").write_bytes(b"%PDF-1.4\n")
+
+    done = _review_with_path(world, f"{world / 'bin'}:{Path(sys.executable).parent}", "paper.pdf")
+
+    assert done.returncode == 2
+    assert "pdftotext" in done.stderr
+    assert _launches(world) == []
+
+
+def test_unsupported_format_is_refused_with_the_export_line(tmp_path):
+    import zipfile
+    world = _world(tmp_path, DISAGREEING)
+    with zipfile.ZipFile(world / "note.docx", "w") as docx:
+        docx.writestr("word/document.xml", "<w:document/>")
+
+    done = _review(world, "note.docx")
+
+    assert done.returncode == 2
+    assert "export it to text or PDF" in done.stderr
+    assert (_launches(world), (world / "note.review").exists()) == ([], False)
+
+
+def test_standard_file_reaches_every_seat(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    (world / "guide.md").write_text("# House guide\n\n1. Every claim cites a source.\n", encoding="utf-8")
+
+    done = _review(world, "note.md", "--standard", "guide.md")
+
+    assert done.returncode == 0, done.stderr
+    digests = [parts["dependency:standard/guide.md"] for parts in _review_inputs(world)]
+    assert digests == [_sha256(world / "guide.md")] * 3
+
+
+def test_seat_whose_accept_contradicts_its_findings_is_marked(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "codex": verdict(True, "Fine.", finding("major", "", "CODEX-MAJOR"))})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    marked = [row for row in _rows(_report(world), "verdict") if "contradicts" in row]
+    assert (len(marked), ">codex<" in marked[0]) == (1, True)
