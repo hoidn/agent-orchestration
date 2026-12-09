@@ -699,6 +699,8 @@ def create_parser() -> argparse.ArgumentParser:
     review_parser.add_argument('--single-vendor', action='store_true',
                                help='Run a panel whose referees are all from one vendor')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
+    review_parser.add_argument('--resume', metavar='DIR', help='Continue the review in DIR (no committed call is '
+                               'launched again) and rewrite its report')
     review_parser.add_argument('--check', action='store_true',
                                help='Print, per vendor, whether its CLI is on PATH and its version; review nothing')
 

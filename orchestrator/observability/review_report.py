@@ -1,10 +1,12 @@
 """The report of `orchestrator review`: one self-contained HTML file from a review folder's run.
 
-`collect(folder, run_dir)` reads the run through the read model (`report_snapshot` of `load_evaluated_view`) and the
-folder's `inputs.json`, `review.json`, subject and standard files, and returns the panel as plain data: the seats and, per round,
-each seat's verdict and the time its call took. The rounds and verdicts come from the typed `Review` the program
-returns; the call of a verdict is the step whose launch directory is the seat's (`call.workspace`) and whose place
-(`effect_place`) names the round. `render_review(panel)` turns that data into one HTML string.
+`collect(folder, run_dir)` reads the run through the read model (`report_snapshot` of `load_evaluated_view`), the
+run's `memo.jsonl` and attempt files, and the folder's `inputs.json`, `review.json`, subject and standard files, and
+returns the panel as plain data: the seats; per round, each seat's verdict or the error of its call; and one record
+per launch. When the run finished, the rounds and verdicts come from the typed `Review` the program returned; when it
+did not, from the committed steps. Either way the call of a seat in a round is the step whose launch directory is the
+seat's (`call.workspace`) and whose place (`effect_place`) names the round; identities are not parsed.
+`render_review(panel)` turns that data into one HTML string.
 
 The report is a view (design C9): nothing routes on it. It has no script, no stylesheet link, no image and no link
 that leaves the page. Every text a referee, the subject or the standard wrote is escaped; Markdown and `$...$` math
@@ -23,6 +25,7 @@ from typing import Any
 
 from orchestrator.dashboard.file_pages import STYLE, render_markdown_preview
 from orchestrator.providers.pricing import load_price_table
+from orchestrator.workflow.evaluated.operator_messages import attempt_directory
 from orchestrator.workflow.evaluated.views import effect_place, load_evaluated_view, report_snapshot
 
 SEVERITIES = ("blocker", "major", "minor")
@@ -38,17 +41,102 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
     snapshot = report_snapshot(load_evaluated_view(run_dir, describe=True), run_dir, load_price_table(None))
     inputs = json.loads((folder / "inputs.json").read_text(encoding="utf-8"))
     given = json.loads((folder / "review.json").read_text(encoding="utf-8"))
-    seats, review = inputs["seats"], snapshot["run"]["workflow_outputs"]
-    judged = _judged_steps(snapshot["steps"])
-    rounds = [{"n": n, "doc": rnd["doc"], "text": (folder / rnd["doc"]).read_text(encoding="utf-8"),
-               "cells": [{"seat": seat, "verdict": verdict, "error": None,
-                          "ms": judged.get((n, seat["name"]), {}).get("duration_ms")}
-                         for seat, verdict in zip(seats, rnd["verdicts"])]}
-              for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
-    return {"folder": folder, "run_id": snapshot["run"]["run_id"], "started_at": snapshot["run"]["started_at"],
-            "seats": seats, "rounds": rounds, "complete": True, "given": given["given"],
-            "extracted": given["extracted"], "absent": given["absent"],
-            "subject": file_facts(folder / inputs["doc"]), "standard": file_facts(folder / inputs["standard"])}
+    seats, review, steps = inputs["seats"], snapshot["run"]["workflow_outputs"], snapshot["steps"]
+    judged = {(_round_of(step), _seat_of(step)): step for step in steps if _round_of(step) and _seat_of(step)}
+    if review is None:
+        rounds = _committed_rounds(run_dir, inputs["doc"], seats, judged, steps)
+    else:
+        rounds = [{"n": n, "doc": rnd["doc"],
+                   "cells": [_cell(run_dir, seat, judged.get((n, seat["name"])), verdict)
+                             for seat, verdict in zip(seats, rnd["verdicts"])]}
+                  for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
+    for rnd in rounds:
+        rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8")
+    return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
+            "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
+            "complete": review is not None, "given": given["given"], "extracted": given["extracted"],
+            "absent": given["absent"], "subject": file_facts(folder / inputs["doc"]),
+            "standard": file_facts(folder / inputs["standard"]), "program": file_facts(folder / "review_panel.orc"),
+            "launches": _launches(run_dir, steps)}
+
+
+def _round_of(step: dict[str, Any]) -> int | None:
+    """The loop round a step ran in, from its place in the program (`effect_place`), or None outside the loop."""
+    rounds = [int(part[6:]) for part in effect_place(step["identity"]).split(" · ") if part.startswith("round ")]
+    return rounds[0] if rounds else None
+
+
+def _seat_of(step: dict[str, Any]) -> str | None:
+    """The seat whose directory a step was launched in (`seats/<name>`), or None (the author's call)."""
+    workspace = (step.get("call") or {}).get("workspace") or ""
+    return workspace[6:] if workspace.startswith("seats/") else None
+
+
+def _committed_rounds(run_dir: Path, doc: str, seats: list[dict[str, Any]], judged: dict,
+                      steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rounds of a run that did not finish, from its steps: a round's subject is the revision committed in the
+    round before it."""
+    revisions = {_round_of(step): step["value"]["doc"] for step in steps
+                 if step["status"] == "completed" and _seat_of(step) is None and isinstance(step.get("value"), dict)
+                 and "doc" in step["value"]}
+    rounds = []
+    for n in range(1, max([n for n, _ in judged] + [1]) + 1):
+        rounds.append({"n": n, "doc": doc, "cells": [_cell(run_dir, seat, judged.get((n, seat["name"])))
+                                                     for seat in seats]})
+        doc = revisions.get(n, doc)
+    return rounds
+
+
+def _cell(run_dir: Path, seat: dict[str, Any], step: dict[str, Any] | None, verdict: dict | None = None) -> dict:
+    """A seat in a round: its verdict, or the error of its call (`not started` when it has no step)."""
+    if verdict is None and step is not None and step["status"] == "completed":
+        verdict = step["value"]
+    cell = {"seat": seat, "verdict": verdict, "error": None, "message": "", "ms": None, "attempt": None}
+    if step is not None:
+        cell.update(ms=step.get("duration_ms"), attempt=step["attempt"])
+    if verdict is None:
+        cell["error"] = "not started" if step is None else (step.get("error") or {}).get("code") or step["status"]
+        cell["message"] = "" if step is None else _tail(run_dir / attempt_directory(step["result_path"]) / "stderr.txt")
+    return cell
+
+
+def _tail(path: Path, lines: int = 5) -> str:
+    """The last lines of a call's error stream: the CLI's own message, such as a login error."""
+    if not path.is_file():
+        return ""
+    return "\n".join(path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-lines:])[-1000:]
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def _served(attempt: Path) -> str:
+    """The models a call's `usage.json` reports as served, or `unknown`."""
+    usage = json.loads(_read(attempt / "usage.json") or "{}")
+    return ", ".join(sorted({row["model"] for row in usage.get("rows", []) if row.get("model")})) or "unknown"
+
+
+def _launches(run_dir: Path, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One record per attempt of each call (C11), in launch order: from the memo's complete rows (`started`, then
+    `committed` or `failed`) and the attempt's files (prompt, delivered result, usage)."""
+    rows = [json.loads(line) for line in (run_dir / "memo.jsonl").read_text(encoding="utf-8").split("\n")[:-1]]
+    ended = {(row["identity"], row["attempt"]): row for row in rows if row.get("record") in ("committed", "failed")}
+    by_identity = {step["identity"]: step for step in steps}
+    launches = []
+    for row in rows:
+        step = by_identity.get(row.get("identity"))
+        if row.get("record") != "started" or step is None:
+            continue
+        attempt = run_dir / attempt_directory(row["result_path"], row["attempt"])
+        end = ended.get((row["identity"], row["attempt"]), {})
+        launches.append({"seat": _seat_of(step) or "author", "round": _round_of(step), "attempt": row["attempt"],
+                         "model": (step.get("call") or {}).get("policy", {}).get("model", ""),
+                         "served": _served(attempt), "result": end.get("result_digest"), "error": end.get("code"),
+                         "inputs": {key[11:]: digest for key, digest in row["input_parts"].items()
+                                    if key.startswith("dependency:")},
+                         "prompt": _read(attempt / "prompt.txt"), "delivered": _read(attempt / "result.json")})
+    return launches
 
 
 def file_facts(path: Path) -> dict[str, Any]:
@@ -82,6 +170,8 @@ def acceptance(cells: list[dict[str, Any]]) -> str:
     """`all accept`, `none accepts` or `split: k of n do not accept`, over the seats that delivered a verdict."""
     verdicts = [cell["verdict"] for cell in cells if cell["verdict"] is not None]
     rejecting = sum(not verdict["accept"] for verdict in verdicts)
+    if not verdicts:
+        return "no verdict"
     if rejecting == 0:
         return "all accept"
     if rejecting == len(verdicts):
@@ -128,7 +218,21 @@ def severity_counts(verdict: dict[str, Any]) -> list[int]:
 
 def outcome_line(panel: dict[str, Any]) -> str:
     rounds = panel["rounds"]
+    if not panel["complete"]:
+        return incomplete_line(panel)
     return f"{acceptance(rounds[-1]['cells'])} after {len(rounds)} round{'s' if len(rounds) > 1 else ''}"
+
+
+def incomplete_line(panel: dict[str, Any]) -> str:
+    """`incomplete: k of n verdicts` in the last round that ran, and how to continue (C8)."""
+    cells = panel["rounds"][-1]["cells"]
+    delivered = sum(cell["verdict"] is not None for cell in cells)
+    return (f"incomplete: {delivered} of {len(cells)} verdicts. Continue with: "
+            f"{resume_command(panel['folder'])}")
+
+
+def resume_command(folder: Path) -> str:
+    return f"orchestrator review --resume {folder}"
 
 
 def seat_text(seat: dict[str, Any]) -> str:
@@ -155,9 +259,27 @@ def _header(panel: dict[str, Any]) -> str:
             *([("absent", " · ".join(f"{vendor} (its CLI was not found on PATH)" for vendor in panel["absent"]))]
               if panel["absent"] else []),
             *([("note", SINGLE_VENDOR)] if len({seat["vendor"] for seat in panel["seats"]}) == 1 else []),
-            ("outcome", outcome_line(panel))]
+            ("outcome", outcome_line(panel)),
+            *([("failed", " · ".join(f"round {rnd['n']} {cell['seat']['name']}: {cell['error']}"
+                                     for rnd in panel["rounds"] for cell in rnd["cells"] if cell["error"]))]
+              if not panel["complete"] else [])]
     cells = "".join(f"<tr><th>{_e(key)}</th><td>{_e(value)}</td></tr>" for key, value in rows)
     return f"<h1>Review panel: {_e(subject['name'])}</h1><table class=meta>{cells}</table>"
+
+
+def _verdict_row(cell: dict[str, Any]) -> str:
+    seat, verdict = cell["seat"], cell["verdict"]
+    who = f'<td>{_e(seat["name"])}</td><td>{_e(seat["vendor"])} · {_e(seat["model"])} · {_e(seat["effort"])}</td>'
+    if verdict is None:
+        attempts = f" after {cell['attempt']} attempt{'s' if cell['attempt'] > 1 else ''}" if cell["attempt"] else ""
+        message = f"<pre>{_e(cell['message'])}</pre>" if cell["message"] else ""
+        return (f'<tr class="failed">{who}<td colspan=5><b class=warn>failed</b> {_e(cell["error"])}{attempts}'
+                f"{message}</td></tr>")
+    counts = "".join(f"<td>{count}</td>" for count in severity_counts(verdict))
+    stance = "accept" if verdict["accept"] else "not accept"
+    if contradicts(verdict):
+        stance += " <b class=warn>contradicts its own findings</b>"
+    return f'<tr class="verdict">{who}<td>{stance}</td>{counts}<td>{_md(verdict["summary"])}</td></tr>'
 
 
 def _verdicts(panel: dict[str, Any]) -> str:
@@ -165,20 +287,14 @@ def _verdicts(panel: dict[str, Any]) -> str:
     for rnd in panel["rounds"]:
         parts.append(f"<h3>Round {rnd['n']}: {_e(rnd['doc'])}</h3><table><tr><th>seat</th><th>model</th>"
                      "<th>verdict</th><th>blocker</th><th>major</th><th>minor</th><th>summary</th></tr>")
-        for cell in rnd["cells"]:
-            seat, verdict = cell["seat"], cell["verdict"]
-            counts = "".join(f"<td>{count}</td>" for count in severity_counts(verdict))
-            stance = "accept" if verdict["accept"] else "not accept"
-            if contradicts(verdict):
-                stance += " <b class=warn>contradicts its own findings</b>"
-            parts.append(f'<tr class="verdict"><td>{_e(seat["name"])}</td><td>{_e(seat["vendor"])} · '
-                         f'{_e(seat["model"])} · {_e(seat["effort"])}</td><td>{stance}</td>'
-                         f'{counts}<td>{_md(verdict["summary"])}</td></tr>')
+        parts.extend(_verdict_row(cell) for cell in rnd["cells"])
         parts.append("</table>")
     return "".join(parts)
 
 
-def _findings(findings: list[dict[str, Any]] | None) -> str:
+def _findings(findings: list[dict[str, Any]] | None, delivered: bool = True) -> str:
+    if not delivered:
+        return "<span class=muted>no verdict</span>"
     if not findings:
         return "<span class=muted>raised nothing here</span>"
     return "".join(f"<div class=finding><b class=sev>{_e(f['severity'].upper())}</b> {_md(f['claim'])}"
@@ -190,6 +306,7 @@ def _disagreement(panel: dict[str, Any]) -> str:
     parts = ['<h2 id="disagreement">Where they disagree</h2>']
     for rnd in panel["rounds"]:
         view, names = disagreement(rnd), [cell["seat"]["name"] for cell in rnd["cells"]]
+        delivered = {cell["seat"]["name"] for cell in rnd["cells"] if cell["verdict"] is not None}
         parts.append(f"<h3>Round {rnd['n']}</h3><p class=acceptance>{_e(acceptance(rnd['cells']))}</p>"
                      "<table><tr><th>where</th>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>")
         rows = [("passage", f"lines {p['lines'][0]}–{p['lines'][1]}", p["by"]) for p in view["passages"]]
@@ -199,15 +316,37 @@ def _disagreement(panel: dict[str, Any]) -> str:
             rows.append(("not-found", "quote not found in the subject", view["missing"]))
         for kind, where, by in rows:
             parts.append(f'<tr class="{kind}"><td>{_e(where)}</td>'
-                         + "".join(f"<td>{_findings(by.get(name))}</td>" for name in names) + "</tr>")
+                         + "".join(f"<td>{_findings(by.get(name), name in delivered)}</td>" for name in names)
+                         + "</tr>")
         alone = " · ".join(f"{_e(name)} {count}" for name, count in view["alone"].items())
         parts.append(f"</table><p>passages raised by one seat only: {alone}</p>")
     return "".join(parts)
 
 
+def _launch_row(launch: dict[str, Any]) -> str:
+    inputs = "<br>".join(f"{_e(name)} {_e(digest)}" for name, digest in launch["inputs"].items())
+    outcome = (f"result {_e(launch['result'])}" if launch["result"]
+               else f"<b class=warn>failed</b> {_e(launch['error'])}" if launch["error"] else "did not end")
+    return (f'<tr class="launch"><td>{_e(launch["seat"])}</td><td>{_e(launch["round"] or "")}</td>'
+            f'<td>{launch["attempt"]}</td><td>{_e(launch["model"])}</td><td>{_e(launch["served"])}</td>'
+            f"<td class=mono>{inputs}</td><td class=mono>{outcome}</td><td><details><summary>prompt and result"
+            f"</summary><h4>Prompt as sent</h4><pre>{_e(launch['prompt'])}</pre><h4>Result as delivered</h4>"
+            f"<pre>{_e(launch['delivered'])}</pre></details></td></tr>")
+
+
+def _record(panel: dict[str, Any]) -> str:
+    program = panel["program"]
+    return ('<h2 id="record">The record</h2>'
+            f"<p>Folder {_e(panel['folder'].resolve())} · run {_e(panel['run_id'])} · program {_e(program['name'])} "
+            f"sha256 {_e(program['sha256'])}. Continue or re-render: {_e(resume_command(panel['folder']))}</p>"
+            "<table><tr><th>seat</th><th>round</th><th>attempt</th><th>model asked</th><th>model served</th>"
+            "<th>files given</th><th>outcome</th><th></th></tr>"
+            + "".join(_launch_row(launch) for launch in panel["launches"]) + "</table>")
+
+
 def render_review(panel: dict[str, Any]) -> str:
     """One self-contained HTML page (C9) of a panel from `collect`."""
-    body = (_header(panel) + _verdicts(panel) + _disagreement(panel)
+    body = (_header(panel) + _verdicts(panel) + _disagreement(panel) + _record(panel)
             + f'<h2 id="limits">Limits</h2><p>{_e(LIMITS)}</p>')
     style = (STYLE + "main{max-width:1200px;margin:0 auto;padding:16px}table{border-collapse:collapse;margin:8px 0}"
              "td,th{border:1px solid #DFE2E8;padding:6px 8px;vertical-align:top;text-align:left}"

@@ -19,8 +19,15 @@ The subject is one UTF-8 text, the same bytes for every seat, whole or refused (
 with `pdftotext -layout`; anything that is not UTF-8 text is refused with the export line; subject plus standard
 above `LIMIT` bytes is refused. Every refusal happens before the folder exists.
 
+A seat that fails (C8) leaves the run failed with the other seats' verdicts committed; the command then runs
+`orchestrator resume` once, which launches only the failed calls. A report is written in every outcome; when the run
+did not finish it shows what was committed and is marked incomplete. `--resume DIR` resumes the folder's run once
+and rewrites the report; on a finished review it launches nothing. The run's own output goes to `run.log` in the
+folder. Ctrl-C reaches only this process (the run is in its own process group); it is passed to the run, which ends
+its calls, and the command exits 130 with the `--resume` line.
+
 Exit status (design C1): 0 when every seat delivered a verdict, 1 when the review is incomplete, 2 when the command
-refuses before any launch.
+refuses before any launch, 130 when interrupted.
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ import argparse
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -40,7 +48,9 @@ from orchestrator.observability.review_report import (
     collect,
     contradicts,
     disagreement,
+    incomplete_line,
     render_review,
+    resume_command,
     severity_counts,
 )
 
@@ -62,6 +72,8 @@ class Refusal(Exception):
 def review_command(args: argparse.Namespace) -> int:
     if args.check:
         return check_vendors()
+    if args.resume:
+        return resume_review(Path(args.resume))
     try:
         if args.subject is None:
             raise Refusal("give a SUBJECT, or --check")
@@ -79,9 +91,38 @@ def review_command(args: argparse.Namespace) -> int:
     _prepare(folder, (name, data), standard, seats)
     facts = {"given": subject.name, "extracted": extracted, "absent": absent}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
-    done = subprocess.run([sys.executable, "-m", "orchestrator", "run", PROGRAM], cwd=folder,
-                          capture_output=True, text=True, check=False)
-    return _finish(folder, done)
+    code = _engine(folder, "run", PROGRAM)
+    run_dir = _run_dir(folder)
+    if code not in (0, 130) and run_dir is not None:
+        code = _engine(folder, "resume", run_dir.name)     # the one automatic retry of the failed seats
+    return _finish(folder, code)
+
+
+def resume_review(folder: Path) -> int:
+    """`--resume DIR`: resume the folder's run once (no committed call is launched again) and rewrite the report."""
+    run_dir = _run_dir(folder) if (folder / "inputs.json").is_file() else None
+    if run_dir is None:
+        print(f"Error: {folder} is not a review folder with a run", file=sys.stderr)
+        return 2
+    return _finish(folder, _engine(folder, "resume", run_dir.name))
+
+
+def _run_dir(folder: Path) -> Path | None:
+    runs = sorted((folder / ".orchestrate" / "runs").glob("*"))
+    return runs[-1] if runs else None
+
+
+def _engine(folder: Path, *argv: str) -> int:
+    """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status. The child has
+    its own process group, so a terminal's Ctrl-C reaches only this process, which passes each SIGINT on once."""
+    with (folder / "run.log").open("ab") as log:
+        child = subprocess.Popen([sys.executable, "-m", "orchestrator", *argv], cwd=folder, stdin=subprocess.DEVNULL,
+                                 stdout=log, stderr=log, process_group=0)
+        while True:
+            try:
+                return child.wait()
+            except KeyboardInterrupt:
+                child.send_signal(signal.SIGINT)
 
 
 def check_vendors() -> int:
@@ -198,17 +239,23 @@ def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, byte
     (folder / "inputs.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
 
 
-def _finish(folder: Path, done: subprocess.CompletedProcess[str]) -> int:
-    runs = sorted((folder / ".orchestrate" / "runs").glob("*"))
-    if not runs:
-        sys.stderr.write(done.stderr)
-        print("Error: the panel did not start", file=sys.stderr)
+def _finish(folder: Path, code: int) -> int:
+    run_dir = _run_dir(folder)
+    if run_dir is None:
+        sys.stderr.write((folder / "run.log").read_text(encoding="utf-8", errors="replace"))
+        print(f"Error: the panel did not start; its output is in {folder / 'run.log'}", file=sys.stderr)
         return 1
-    panel = collect(folder, runs[-1])
+    panel = collect(folder, run_dir)
     (folder / "report.html").write_text(render_review(panel), encoding="utf-8")
     for line in summary_lines(panel):
         print(line)
-    return 0 if panel["complete"] else 1
+    if code == 130:
+        print(f"interrupted. Continue with: {resume_command(folder)}")
+        return 130
+    if not panel["complete"]:
+        print(incomplete_line(panel))
+        return 1
+    return 0
 
 
 def _minutes(ms: int | None) -> str:
@@ -217,6 +264,9 @@ def _minutes(ms: int | None) -> str:
 
 def _cell_line(n: int, cell: dict[str, Any]) -> str:
     verdict = cell["verdict"]
+    if verdict is None:
+        attempts = f"   after {cell['attempt']} attempt{'s' if cell['attempt'] > 1 else ''}" if cell["attempt"] else ""
+        return f"round {n}  {cell['seat']['name']:<8} failed       {cell['error']}{attempts}"
     counts = "  ".join(f"{count} {severity}" for count, severity in zip(severity_counts(verdict),
                                                                          ("blocker", "major", "minor")))
     stance = "accept" if verdict["accept"] else "not accept"
@@ -243,5 +293,5 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
         missing = sum(map(len, view["missing"].values()))
         lines.append(f"         {acceptance(rnd['cells'])}; {len(view['passages'])} passages, {shared} raised by "
                      f"more than one seat; {missing} quote{'' if missing == 1 else 's'} not found")
-    lines.append(f"report   {panel['folder'] / 'report.html'}")
+    lines.append(f"report   {panel['folder'] / 'report.html'}" + ("" if panel["complete"] else "   (marked incomplete)"))
     return lines

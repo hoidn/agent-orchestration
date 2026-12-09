@@ -314,3 +314,105 @@ def test_check_launches_nothing(tmp_path):
     assert ("stand-in" in found["claude"], "stand-in" in found["codex"]) == (True, True)
     assert "not found" in found["gemini"]
     assert _launches(world) == []
+
+
+def _plan(world: Path, plan: dict) -> None:
+    (world / "kit" / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+
+def _memo(world: Path, folder: str = "note.review") -> list[dict]:
+    memos = list((world / folder).glob(".orchestrate/runs/*/memo.jsonl"))
+    if not memos:
+        return []
+    return [json.loads(line) for line in memos[0].read_text().split("\n")[:-1]]
+
+
+def test_dead_reviewer_is_retried_once_then_the_report_is_marked_incomplete(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "die"})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 1
+    assert [row["seat"] for row in _launches(world)].count("gemini") == 2
+    assert "orchestrator review --resume note.review" in done.stdout
+    report = _report(world)
+    (failed,) = _rows(report, "failed")
+    assert (">gemini<" in failed, "provider_exit_nonzero" in failed) == (True, True)
+    assert "incomplete" in report
+    assert "CLAUDE-ASSERTED value" in report and "Fit to submit." in report
+
+
+def test_resume_launches_only_the_missing_seat(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": ["die", "die", DISAGREEING["gemini"]]})
+    assert _review(world, "note.md").returncode == 1
+    before = len(_launches(world))
+
+    resumed = _review(world, "--resume", "note.review")
+
+    assert resumed.returncode == 0, resumed.stderr
+    assert [row["seat"] for row in _launches(world)[before:]] == ["gemini"]
+    report = _report(world)
+    assert (_rows(report, "failed"), "GEMINI-UNDEFINED x" in report) == ([], True)
+
+
+def test_invalid_verdict_is_a_failed_seat(tmp_path):
+    invalid = verdict(True, "ok", finding("catastrophic", "", "INVALID"))
+    world = _world(tmp_path, {**DISAGREEING, "codex": invalid})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 1
+    assert [row["seat"] for row in _launches(world)].count("codex") == 2
+    (failed,) = _rows(_report(world), "failed")
+    assert (">codex<" in failed, "provider_result_invalid" in failed) == (True, True)
+
+
+def test_resume_of_a_finished_review_launches_nothing(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    assert _review(world, "note.md").returncode == 0
+    (world / "note.review" / "report.html").unlink()
+
+    resumed = _review(world, "--resume", "note.review")
+
+    assert resumed.returncode == 0, resumed.stderr
+    assert len(_launches(world)) == 3
+    assert "split: 2 of 3 do not accept" in _report(world)
+
+
+def test_interrupt_exits_130_and_resume_requests_no_committed_verdict_again(tmp_path):
+    import signal
+    import time
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "hang"})
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "note.md"], cwd=world, env=_env(world),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not ((world / "kit" / "hanging-gemini").exists()
+               and sum(row.get("record") == "committed" for row in _memo(world)) == 2):
+        assert time.monotonic() < deadline and review.poll() is None
+        time.sleep(0.05)
+
+    review.send_signal(signal.SIGINT)
+    out, _ = review.communicate(timeout=60)
+
+    assert review.returncode == 130
+    assert "orchestrator review --resume note.review" in out
+    _plan(world, DISAGREEING)
+    resumed = _review(world, "--resume", "note.review")
+    assert resumed.returncode == 0, resumed.stderr
+    assert sorted(row["seat"] for row in _launches(world)) == ["claude", "codex", "gemini", "gemini"]
+
+
+def test_record_lists_every_launch_with_its_digests(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": ["die", DISAGREEING["gemini"]]})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    launches = _rows(_report(world), "launch")
+    assert len(launches) == len(_launches(world)) == 4
+    subject, standard = _sha256(world / "note.md"), _sha256(world / "note.review" / "standard" / "paper.md")
+    assert all(subject in row and standard in row for row in launches)
+    committed = [row["result_digest"] for row in _memo(world) if row.get("record") == "committed"]
+    assert all(any(digest in row for row in launches) for digest in committed)
+    gemini = [row for row in launches if ">gemini<" in row]
+    assert [("provider_exit_nonzero" in row) for row in gemini] == [True, False]
