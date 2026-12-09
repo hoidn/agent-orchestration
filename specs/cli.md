@@ -275,7 +275,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
       - `POST /runs/<workspace_id>/<run_dir>/chat/messages`, with no query, is the one write; a POST to any other route gets 405. Each of these checks, in order, refuses with 403 and writes nothing: exactly one `Origin` header, `http://` and a loopback name (`127.0.0.1`, `localhost`, `[::1]`) or the bound host with the bound port (a missing or `null` `Origin` is refused); a `Sec-Fetch-Site` header that, when present, is `same-origin` or `none`; `Content-Type: application/x-www-form-urlencoded`, exactly one `Content-Length` of at most 32,768 bytes (form encoding can triple each byte of a message's 8,000) and no `Transfer-Encoding` (the body is read only then); an ASCII body that holds exactly the fields `step`, `attempt`, `token` and `text`, once each, their values UTF-8; and a `token` equal to the HMAC-SHA256, under the secret, of the route, the workspace id, the run directory, the step identity and the attempt. Then the run and the step are looked up among the run's rows (404 for either unknown), and the text goes to the step's attempt the form named through the function behind `orchestrator message`, with `via: "dashboard"` and `by` the dashboard's login; nothing from the request becomes an argument, a path or an environment variable. The answer is `303` to the Chat tab of that step; when nothing was written it adds `&refused=<code>`: `call_ended` when the named attempt is not the row's latest, the row is not in flight or the run is not live (a message never goes to another attempt), `no_open_input`, or the sender's refusal (`input_closed`, `message_invalid`, `too_many_messages`). A message file that cannot be created gets 500.
       - `GET .../chat/stream?step=<identity>` is the page of the Chat tab's frame: the operator messages of the row's attempts with their states, as the Chat tab lists them, then the row's readable stream as the Activity tab reads it (its last 60 lines) in a box laid out as a reversed column that scrolls (`display:flex; flex-direction:column-reverse; overflow-y:auto`), which a browser keeps anchored at its end, so the newest line is in view without a fragment or a script. While the row is in flight it carries `<meta http-equiv="refresh" content="3; url=...">` to the same route with `&size=<the stream's size in bytes>&n=<0 or 1, alternating with each load>` and no fragment, so the address differs from the frame's current one in its query even when the stream did not grow and the browser fetches it again; once the row has ended it carries none and ends with a line that the call has ended (its `data-ended` attribute, `call`) and a link to the Chat tab with `target="_top"`, which reloads the page that holds the frame. A row the run does not have, and any other `chat/` route, get 404.
       - Each request's socket reads and writes wait at most 30 seconds, with and without `--write`: a request that never finishes is closed and logged, and holds no thread. The request log on standard error escapes control characters, as the standard library's own log does, with and without `--write`.
-    - Without `--terminal` the `dashboard` command starts no process either. With `--terminal` ([design](../docs/design/dashboard_chat.md#level-3-a-terminal-in-the-browser) X1 to X10) it starts one `ttyd` at startup, before it serves, and ends it when it exits; a request to the terminal's port, which is not a dashboard route, can start tmux and, after the operator's answer, the provider CLI command the Chat tab displays, or attach a read-write tmux client to the pane of a live interactive task turn, which holds that call's turn while it is attached. The dashboard's own routes are unchanged: GET only, read-only, no script.
+    - Without `--terminal` the `dashboard` command starts no process either. With `--terminal` ([design](../docs/design/dashboard_chat.md#level-3-a-terminal-in-the-browser) X1 to X10) it starts one `ttyd` at startup, before it serves, and ends it when it exits; a request to the terminal's port, which is not a dashboard route, can start tmux and, after the operator's answer, the provider CLI command the Chat tab displays, or attach a read-write tmux client to the pane of a live interactive task turn, which holds that call's turn while it is attached. The dashboard's own routes are unchanged: GET only and read-only without `--write`, and no script.
       - It refuses with the reason on standard error and exit status 2, before it serves, when the address the dashboard bound is not a loopback address, when `ttyd` or `tmux` is not on `PATH` (the message names the missing one), or when `ttyd` has not started within 5 seconds (it counts as started when a GET of its base path answers 401 with `realm="ttyd"` and the process is alive).
       - `ttyd` runs with `-d 1 -i lo -p <port> -b /<path> -c orc:<password> -O -a -W -t disableLeaveAlert=true -t disableReconnect=true -t titleFixed=<title>`, then the dashboard's interpreter with `-P -m orchestrator.dashboard.terminal` and the resolved workspace roots as one JSON list. The port is a free loopback port; the password (256 random bits, URL-safe base64) and the path (32 hexadecimal digits) are new at every launch. Its environment is the dashboard's without `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every variable whose name starts with `CLAUDE_CODE_`, with `PYTHONPATH` set to the parent directory of the dashboard's `orchestrator` package; its standard error is the dashboard's. It is started from the main thread with the parent-death signal, so it ends with the dashboard however the dashboard ends.
       - At startup, under the dashboard's address, standard output carries once each: `Terminal listening on http://127.0.0.1:<port>/`, `Terminal user: orc`, `Terminal password: <password>`, and a sentence that every account on the machine can read the password and path in the process list. The path is printed nowhere: it is in the terminal links only. On a normal exit and on Ctrl-C the dashboard ends `ttyd` and prints the commands that list and end the sessions: `tmux -L orc-chat ls`, `tmux -L orc-chat kill-session -t =<name>`, `tmux -L orc-chat kill-server`. There is no signal handler.
@@ -299,7 +299,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
     `--backup-state` have no evaluated recovery effect. Retired profiles refuse
     regardless of these flags; see [Evaluated execution](#evaluated-execution-target-235))
   - Error handling: `--on-error stop|continue|interactive` (interactive optional/post-MVP)
-  - Retries: `--max-retries <n>`, `--retry-delay <ms>`
+  - Retries: `--max-retries <n>`, `--retry-delay <ms>` (hidden; not read by evaluated execution, which prints one line saying so; see [Evaluated execution](#evaluated-execution-target-235))
 
 - Output control
   - `--quiet`, `--verbose`, `--json` (optional/post-MVP), `--log-level debug|info|warn|error`
@@ -522,7 +522,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--live-agent-*` flags, `--clean-processed` or `--archive-processed`;
   `--backup-state` has no effect, and `--debug`, `--verbose` and
   `--log-level` affect logging only. Outside `--debug`, log lines carry no
-  timestamp prefix. The run's workflow
+  timestamp prefix. When `--max-retries` or `--retry-delay` is given, `run`,
+  `py run` and `resume` print one stderr line before anything else of the
+  run, `--max-retries has no effect: a failed step is not retried by itself;
+  resume runs it again` (both flags named, with `have`, when both are
+  given), under `--quiet` too; the exit code and everything else are
+  unchanged. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
@@ -602,6 +607,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 
   ```text
   run     <run id>  <run root>
+  stopped <run id>  <how>  <when>  <n> committed steps  <time> of step time
+          <whether the program changed since>
+          cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   start   <identity>  attempt <n>
   commit  <identity>  attempt <n>
   failed  <identity>  attempt <n>  [<code>]
@@ -620,8 +628,34 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `waiting` commands run from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
-  stays first. `start` and `commit` follow the journal; effects reused from
-  the memo print nothing. A `failed` row prints its block, with the stderr
+  stays first. The `stopped` notice follows the `run` line of `run` and `py
+  run` (and the REPL's `:run`), before the first effect, when the runs root
+  holds an earlier run of the same workflow (the same header
+  `workflow_file` and requested `entry_workflow`; a header without
+  `resume_request` is not one) that stopped without completing and committed
+  at least one step. Of the newest ten such runs by `started_at`, it names
+  the newest that is `failed` or `interrupted` (no terminal and no live
+  writer) with at least one active commit, however long ago it stopped; a
+  `completed` run among them ends the search, so a run before it is not
+  named. At most one run is named. `<how>` is `failed [<code>]` or
+  `interrupted`, `<when>` the time of its last journal row as
+  `YYYY-MM-DD HH:MM:SS UTC`, `<n> committed steps` (`1 committed step`) its
+  active commits and `<time> of step time` the sum of their recorded
+  durations. The second line is `the program is unchanged; to continue that
+  run instead of starting over:` when the new run's program digest equals
+  the program in force of that run (the last `rebased` record's, else the
+  header's), and otherwise `the program was edited since; resume prints a
+  plan of the steps it keeps and cancels:` (the `resume_program_changed`
+  refusal and its plan, below); the third is the `resume` command, as on
+  the `resume` line. The runs are read with the readers of `report` and the
+  dashboard (the header, then the view of a run of the same workflow); a run
+  that cannot be read is skipped. The notice is a view: it is not a prompt
+  or a refusal, the new run proceeds, and it changes no exit code, digest or
+  journal row. It is not printed under `--quiet` or `--log-level error`
+  (the runs root is not read then), by `--dry-run`, by `resume`, or by the
+  Python SDK; a live run in the workspace already refuses the new one with
+  `workspace_run_already_active`. `start` and `commit` follow the journal; effects
+  reused from the memo print nothing. A `failed` row prints its block, with the stderr
   lines when the attempt's `stderr.txt` exists; when the exception line of
   the last Python traceback within the last 64 KiB of that file falls before
   its last ten lines (a long exception message), it takes the place of the
@@ -644,7 +678,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   printed, so a failed or interrupted quiet run still names its `resume`
   command. The `ended` line is the last stderr line of a `run` or `resume`
   that evaluated the program (not of a refusal before evaluation, such as a
-  compile, binding or preflight error, nor of `--dry-run`): `<outcome>` is
+  compile, binding or preflight error, nor of `--dry-run`). A refusal (exit
+  `2` with its `[code]` line) reached while the invocation had appended no
+  memo row prints none either, also when it is found in replay, such as
+  `effect_input_diverged` after an edit of a script; a refusal after the
+  invocation appended a row prints `ended failed`. `<outcome>` is
   `completed` (it printed its result), `waiting` (it suspended on a host
   request), `failed` (any other non-zero exit) or `interrupted` (Ctrl-C,
   SIGTERM or SIGHUP, after the `resume` line), `<elapsed>` is this
@@ -1493,8 +1531,8 @@ behavior and any evidence that public execution legitimately wrote.
 
 # Error handling
 --on-error stop|continue|interactive
---max-retries <n>
---retry-delay <ms>
+--max-retries <n>       # Not read; prints one line saying it has no effect
+--retry-delay <ms>      # Not read; prints one line saying it has no effect
 
 # Output control
 --quiet

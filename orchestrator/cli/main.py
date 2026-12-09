@@ -227,13 +227,11 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--max-retries',
         type=int,
-        default=1,
         help='Maximum retry attempts'
     )
     parser.add_argument(
         '--retry-delay',
         type=int,
-        default=1000,
         help='Retry delay in milliseconds'
     )
     parser.add_argument(
@@ -543,13 +541,11 @@ def create_parser() -> argparse.ArgumentParser:
     resume_parser.add_argument(
         '--max-retries',
         type=int,
-        default=1,
         help='Maximum retry attempts'
     )
     resume_parser.add_argument(
         '--retry-delay',
         type=int,
-        default=1000,
         help='Retry delay in milliseconds'
     )
     resume_parser.add_argument(
@@ -808,6 +804,11 @@ def _main(args: Optional[list]) -> int:
         if not getattr(parsed_args, "quiet", False):
             say(f"using {used} beside {parsed_args.workflow}")
     parsed_args.terminal_lines = True  # library entry points (the SDK) leave it unset and print nothing
+    ignored = [flag for flag, name in (("--max-retries", "max_retries"), ("--retry-delay", "retry_delay"))
+               if getattr(parsed_args, name, None) is not None]
+    if ignored:
+        say(f"{' and '.join(ignored)} {'has' if len(ignored) == 1 else 'have'} no effect: "
+            "a failed step is not retried by itself; resume runs it again")
     if parsed_args.command in {"run", "resume", "py"}:
         track_stdout()
 
