@@ -631,7 +631,8 @@ def test_codex_typed_activity_shows_each_line_a_person_submitted_once_in_order(k
         for count, text in ((2, "first typed line"), (3, "second typed line")):
             _send_line(record, text)
             _wait(lambda: _codex_items(next(iter(_roots(codex).values())), "UserMessage") == count)
-        kit.release("item0")
+        _wait(lambda: _typed_activity(kit) == [TYPED + "first typed line", TYPED + "second typed line"])
+        kit.release("item0")     # shown while the turn still runs, not only at its end
         _stdout, stderr = process.communicate(timeout=120)
     finally:
         if process.poll() is None:
@@ -640,6 +641,43 @@ def test_codex_typed_activity_shows_each_line_a_person_submitted_once_in_order(k
 
     assert process.returncode == 0, stderr
     assert _typed_activity(kit) == [TYPED + "first typed line", TYPED + "second typed line"]
+
+
+def _shown(tmp_path, reader) -> tuple[list[str], int]:
+    """The lines `_Watch._show_typed` appends over `reader`, called twice, and how many lines it took as shown."""
+    watch = _watch_of(tmp_path / "unused.sock")
+    watch.reader, watch.shown = reader, 0
+    watch._show_typed()
+    watch._show_typed()
+    return watch.notes, watch.shown
+
+
+IMAGE = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}
+
+
+def test_typed_activity_a_claude_line_with_no_text_shows_nothing_and_is_still_counted(tmp_path):
+    made, _transcript_path = _claude_reader_of(tmp_path)
+    made.rows = [{"type": "user", "message": {"role": "user", "content": content}, "turnOrigin": "human"}
+                 for content in ("the task", [IMAGE], "typed")]
+
+    assert _shown(tmp_path, made) == ([TYPED + "typed"], 2)
+
+
+def test_typed_activity_a_codex_item_with_no_text_shows_nothing_and_is_still_counted(tmp_path):
+    from orchestrator.providers.native_store import codex_thread_facts
+    home, thread = tmp_path / "codex", str(uuid.uuid4())
+    path = home / f"rollout-2026-12-02T15-12-52-{thread}.jsonl"
+    meta = {"timestamp": "2026-12-02T15:12:52.000Z", "type": "session_meta",
+            "payload": {"id": thread, "session_id": thread}}
+    rows = [meta, _codex_row("task_started", turn_id="t1"), *[
+        _codex_row("item_completed", turn_id="t1", thread_id=thread, item={"id": f"u{index}", "type": "UserMessage",
+                                                                            "content": content})
+        for index, content in enumerate(([{"type": "text", "text": "the task", "text_elements": []}], [IMAGE],
+                                         [{"type": "text", "text": "typed", "text_elements": []}]))]]
+    made = interactive_turns._READERS["codex"]({"CODEX_HOME": str(home)}, None, tmp_path, 0.0)
+    made.path, made.threads = path, {path: codex_thread_facts(path, rows)}
+
+    assert _shown(tmp_path, made) == ([TYPED + "typed"], 2)
 
 
 def test_switch_by_clear_fails_interactive_session_switched_once_the_terminal_detaches(kits, homes):

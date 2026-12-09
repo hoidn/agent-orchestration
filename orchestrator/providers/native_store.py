@@ -588,14 +588,21 @@ def _claude_absorbed_kind(row: dict[str, Any]) -> str | None:
     return kind if attachment.get("commandMode") == "prompt" and isinstance(kind, str) else None
 
 
+def _claude_typed_text(content: Any) -> str:
+    """A typed line's text: its `text` blocks as `_texts` reads them, any other block (a pasted image) left out."""
+    if isinstance(content, list):
+        content = [block for block in content if isinstance(block, dict) and block.get("type", "text") == "text"]
+    return _texts(content)
+
+
 def _claude_typed_line(row: dict[str, Any]) -> str | None:
     """The text of a row after the task's prompt row when it is a line a person submitted: a prompt that is no task
     notification and not from a peer, or a prompt absorbed mid-turn from a human; None for any other row."""
     if _claude_absorbed_kind(row) == "human":
-        return _texts(row["attachment"].get("prompt"))
-    text = _claude_user_text(row)
-    if _claude_prompt(row) and "<task-notification>" not in text and row.get("turnOrigin") != "peer":
-        return text
+        return _claude_typed_text(row["attachment"].get("prompt"))
+    if _claude_prompt(row) and "<task-notification>" not in _claude_user_text(row) and row.get("turnOrigin") != "peer":
+        message = row.get("message")
+        return _claude_typed_text(message.get("content") if isinstance(message, dict) else None)
     return None
 
 
@@ -715,8 +722,8 @@ class CodexThreadFacts:
     `turn_aborted`) follows the first `UserMessage` item; `at_rest` (design N5): the last `task_started` has an end
     with its `turn_id`, and every line after the last such end is a `thread_settings_applied` or the `item_completed`
     of a `CommandExecution` or `SubAgentActivity`; `named_threads`, the `agent_thread_id` values of its
-    `SubAgentActivity` items; `user_messages`, its `UserMessage` items; `typed_lines`, the texts of those items after
-    the first (the task's), in order; `models`, the `turn_context` models in order of use."""
+    `SubAgentActivity` items; `typed_lines`, the texts of its `UserMessage` items after the first (the task's), in
+    order, `""` for an item with no text it can read; `models`, the `turn_context` models in order of use."""
 
     id: str
     session_id: Any
@@ -727,7 +734,6 @@ class CodexThreadFacts:
     task_ended: bool
     at_rest: bool
     named_threads: tuple[str, ...]
-    user_messages: int
     typed_lines: tuple[str, ...]
     models: tuple[str, ...]
 
@@ -788,7 +794,6 @@ def codex_thread_facts(path: Path, rows: Sequence[dict[str, Any]]) -> CodexThrea
         task_ended=bool(users) and any(kind in _CODEX_ENDS and line > users[0] for line, kind, _ in events),
         at_rest=_codex_at_rest(rows, events),
         named_threads=_strings(agents),
-        user_messages=len(users),
         typed_lines=tuple(_codex_user_text(payload) or "" for _line, payload in messages[1:]),
         models=_strings(models),
     )

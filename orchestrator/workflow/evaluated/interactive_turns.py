@@ -1063,10 +1063,12 @@ class _Watch:
 
     def _show_typed(self) -> None:
         """N9: each line a person submitted, once and in order, as `Operator (terminal): <text>` in `activity.txt`
-        (`note` makes it one terminal-safe line, as an operator message's)."""
+        (`note` makes it one terminal-safe line, as an operator message's); a line with no text it can read (an image
+        alone) is passed over, though `typed` still counts it."""
         lines = self.reader.typed_lines()
         for text in lines[self.shown:]:
-            self.note(f"Operator (terminal): {text}")
+            if text:
+                self.note(f"Operator (terminal): {text}")
         self.shown = max(self.shown, len(lines))
 
     def _before_taken(self, now: float) -> str | None:
