@@ -6,6 +6,9 @@ and `agy` on a closed `PATH`, so no provider is reached. The stand-in answers by
 launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself), `hang`, or
 `wait` (until `kit/release` exists, then the verdict `<seat>:after`).
 `--version` alone prints a version line and is not recorded.
+A key `<seat>@<round>` overrides a seat's entry in that round (the round is the number of files under `subject/`).
+Launched in the folder itself the stand-in is the author: it writes `subject/rev-<round + 1>.md` from the newest
+subject (with "cites nothing" made "cites [1]") and returns it with the replies `plan["replies"]`.
 Each launch appends a row to `kit/calls.jsonl` and keeps its prompt as `kit/prompts/<seat>-<launch>.txt`.
 """
 
@@ -35,7 +38,8 @@ root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 kit = Path(os.environ["STAND_IN_KIT"])
 plan = json.loads((kit / "plan.json").read_text())
 seat = "author" if Path.cwd() == root else Path.cwd().name
-rounds = len(list((root / "subject").iterdir()))
+docs = sorted((root / "subject").iterdir(), key=lambda path: path.stat().st_mtime_ns)
+rounds = len(docs)
 calls = kit / "calls.jsonl"
 launch = sum(json.loads(line)["seat"] == seat for line in calls.read_text().splitlines()) if calls.exists() else 0
 (kit / "prompts").mkdir(exist_ok=True)
@@ -43,6 +47,13 @@ launch = sum(json.loads(line)["seat"] == seat for line in calls.read_text().spli
 with calls.open("a") as out:
     out.write(json.dumps({"cli": Path(sys.argv[0]).name, "seat": seat, "round": rounds, "launch": launch,
                           "pid": os.getpid()}) + "\n")
+if seat == "author":
+    revision = f"subject/rev-{rounds + 1}.md"
+    text = docs[-1].read_text().replace("cites nothing", "cites [1]")
+    (root / revision).write_text(text + f"Revised after round {rounds}.\n")
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
+        json.dumps({"doc": revision, "replies": plan.get("replies", "The citation is added.")}))
+    sys.exit(0)
 steps = plan.get(f"{seat}@{rounds}", plan.get(seat))
 step = steps[min(launch, len(steps) - 1)] if isinstance(steps, list) else steps
 if step == "die":
@@ -501,3 +512,61 @@ def test_no_prompts_leaves_the_subject_out_of_the_report(tmp_path):
     report = _report(world)
     assert ("Confidential line 7 of" in report, "left out" in report) == (False, True)
     assert "CLAUDE-ASSERTED value" in report
+
+
+ACCEPTING = {seat: verdict(True, f"{seat} accepts the revision.") for seat in SEATS}
+NEVER = {**DISAGREEING, "codex": verdict(False, "Not yet.", finding("major", "", "CODEX-NOT-YET"))}
+
+
+def test_panel_that_accepts_in_round_two_stops_there(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, **{f"{seat}@2": ACCEPTING[seat] for seat in SEATS}})
+
+    done = _review(world, "note.md", "--rounds", "3")
+
+    assert done.returncode == 0, done.stderr
+    assert [row["seat"] for row in _launches(world)].count("author") == 1
+    assert len(_launches(world)) == 7
+    assert "all accept after 2 rounds" in _report(world)
+
+
+def test_launches_never_exceed_the_bound_when_no_seat_accepts(tmp_path):
+    world = _world(tmp_path, NEVER)
+
+    done = _review(world, "note.md", "--rounds", "3")
+
+    assert done.returncode == 0, done.stderr
+    assert len(_launches(world)) == 3 * 3 + 2
+
+
+def test_the_users_file_is_never_written(tmp_path):
+    world = _world(tmp_path, NEVER)
+    before = _sha256(world / "note.md")
+
+    done = _review(world, "note.md", "--rounds", "2")
+
+    assert done.returncode == 0, done.stderr
+    assert (_sha256(world / "note.md"), (world / "note.review" / "subject" / "rev-2.md").is_file()) == (before, True)
+
+
+def test_second_round_is_given_the_authors_replies(tmp_path):
+    world = _world(tmp_path, {**NEVER, "replies": "REPLY-TOKEN-7 the citation is added"})
+    assert _review(world, "note.md", "--rounds", "2").returncode == 0
+
+    shown = subprocess.run([sys.executable, "-m", "orchestrator", "report", "--format", "json"],
+                           cwd=world / "note.review", env=_env(world), capture_output=True, text=True, check=True)
+
+    rounds = json.loads(shown.stdout)["run"]["workflow_outputs"]["outcome"]["rounds"]
+    assert [rnd["replies"] for rnd in rounds] == ["none", "REPLY-TOKEN-7 the citation is added"]
+
+
+def test_report_shows_the_diff_and_marks_the_authors_vendor_seat(tmp_path):
+    world = _world(tmp_path, NEVER)
+
+    done = _review(world, "note.md", "--rounds", "2", "--author", "claude:claude-haiku-5-5:low")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert ("-Line five cites nothing." in report, "+Line five cites [1]." in report) == (True, True)
+    round_two = report.split("<h3>Round 2")[1].split("</table>")[0]
+    marked = [row for row in _rows(round_two, "verdict") if "author" in row]
+    assert (len(marked), ">claude<" in marked[0]) == (1, True)

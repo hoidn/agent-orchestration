@@ -696,6 +696,11 @@ def create_parser() -> argparse.ArgumentParser:
     review_parser.add_argument('--seat', action='append', metavar='NAME=VENDOR:MODEL[:EFFORT]',
                                help='A referee (repeatable, at most 5; VENDOR claude, codex or gemini); replaces the '
                                     'default panel of one seat per vendor whose CLI is on PATH')
+    review_parser.add_argument('--rounds', type=int, default=1, metavar='R',
+                               help='Rounds of review, 1 to 4 (default 1); from 2 on an author revises the document '
+                                    'as a new file between rounds, until every seat accepts')
+    review_parser.add_argument('--author', metavar='VENDOR:MODEL[:EFFORT]',
+                               help='Who writes the revisions (default: the first seat\'s vendor and model)')
     review_parser.add_argument('--single-vendor', action='store_true',
                                help='Run a panel whose referees are all from one vendor')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')

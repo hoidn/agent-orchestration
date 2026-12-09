@@ -64,6 +64,7 @@ PROVIDERS = {"providers.claude": "claude_unrestricted_workspace", "providers.cod
 STANDARDS = ("paper", "change", "memo")
 CLI = {"claude": "claude", "codex": "codex", "gemini": "agy"}     # vendor to the CLI its seats launch
 MAX_SEATS = 5
+MAX_ROUNDS = 4      # the program's loop bound (`loop/recur :max 4`)
 SEAT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 LIMIT = 200_000     # bytes of subject plus standard; below the runtime's 262,144-byte injection cap, which truncates
 
@@ -88,10 +89,11 @@ def review_command(args: argparse.Namespace) -> int:
         standard = read_standard(args.standard or "paper")
         check_size(name, data, standard)
         seats, absent = choose_seats(args.seat or [], args.single_vendor)
+        author = choose_author(args.author, seats, args.rounds)
     except Refusal as refusal:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
-    _prepare(folder, (name, data), standard, seats)
+    _prepare(folder, (name, data), standard, seats, author, args.rounds)
     facts = {"given": subject.name, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
     code = _engine(folder, "run", PROGRAM)
@@ -210,6 +212,18 @@ def _named_seats(values: list[str]) -> list[dict[str, str]]:
     return seats
 
 
+def choose_author(value: str | None, seats: list[dict[str, str]], rounds: int) -> dict[str, str]:
+    """The author of revisions (C7): `--author VENDOR:MODEL[:EFFORT]`, else the first seat's vendor and model."""
+    if not 1 <= rounds <= MAX_ROUNDS:
+        raise Refusal(f"--rounds {rounds}: give 1 to {MAX_ROUNDS}")
+    if value is None:
+        return {**seats[0], "name": "author"}
+    author = parse_seat(f"author={value}")
+    if shutil.which(CLI[author["vendor"]]) is None:
+        raise Refusal(f"the author needs `{CLI[author['vendor']]}`, which is not on PATH")
+    return author
+
+
 def parse_seat(value: str) -> dict[str, str]:
     """`NAME=VENDOR:MODEL[:EFFORT]`; the effort defaults to `high`."""
     name, _, rest = value.partition("=")
@@ -263,8 +277,8 @@ def check_size(name: str, data: bytes, standard: tuple[str, bytes]) -> None:
                       "or review it in parts")
 
 
-def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, bytes],
-             seats: list[dict[str, str]]) -> None:
+def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, bytes], seats: list[dict[str, str]],
+             author: dict[str, str], rounds: int) -> None:
     for directory in ("subject", "standard", *(f"seats/{seat['name']}" for seat in seats)):
         (folder / directory).mkdir(parents=True)
     (folder / "subject" / subject[0]).write_bytes(subject[1])
@@ -272,7 +286,7 @@ def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, byte
     (folder / PROGRAM).write_bytes((ASSETS / PROGRAM).read_bytes())
     (folder / "providers.json").write_text(json.dumps(PROVIDERS, indent=2) + "\n", encoding="utf-8")
     inputs = {"doc": f"subject/{subject[0]}", "standard": f"standard/{standard[0]}", "seats": seats,
-              "author": {**seats[0], "name": "author"}, "rounds": 1, "cross": False}
+              "author": author, "rounds": rounds, "cross": False}
     (folder / "inputs.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
 
 
@@ -310,8 +324,24 @@ def _cell_line(n: int, cell: dict[str, Any]) -> str:
     counts = "  ".join(f"{count} {severity}" for count, severity in zip(severity_counts(verdict),
                                                                          ("blocker", "major", "minor")))
     stance = "accept" if verdict["accept"] else "not accept"
-    marked = "    contradicts its findings" if contradicts(verdict) else ""
+    marked = ("    contradicts its findings" if contradicts(verdict) else "") + (
+        "    same vendor as the author" if cell["authored"] else "")
     return f"round {n}  {cell['seat']['name']:<8} {stance:<12} {counts}    {duration(cell['ms'])}{marked}"
+
+
+def _round_lines(panel: dict[str, Any], rnd: dict[str, Any]) -> list[str]:
+    """A round's seats, its disagreement line and, when one follows, the revision that the next round judges."""
+    view = disagreement(rnd)
+    shared = sum(len(passage["by"]) > 1 for passage in view["passages"])
+    missing = sum(map(len, view["missing"].values()))
+    lines = [*(_cell_line(rnd["n"], cell) for cell in rnd["cells"]),
+             f"         {acceptance(rnd['cells'])}; {len(view['passages'])} passages, {shared} raised by more than "
+             f"one seat; {missing} quote{'' if missing == 1 else 's'} not found"]
+    later = [after for after in panel["rounds"] if after["n"] == rnd["n"] + 1]
+    if later:
+        lines.append(f"revise   author   {later[0]['doc']}   ({panel['author']['vendor']}, "
+                     f"{panel['author']['model']})")
+    return lines
 
 
 def summary_lines(panel: dict[str, Any]) -> list[str]:
@@ -327,11 +357,8 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
              f"standard {standard['name']}   {standard['size']:,} bytes   sha256 {standard['sha256'][:12]}",
              f"folder   {panel['folder']}"]
     for rnd in panel["rounds"]:
-        lines.extend(_cell_line(rnd["n"], cell) for cell in rnd["cells"])
-        view = disagreement(rnd)
-        shared = sum(len(passage["by"]) > 1 for passage in view["passages"])
-        missing = sum(map(len, view["missing"].values()))
-        lines.append(f"         {acceptance(rnd['cells'])}; {len(view['passages'])} passages, {shared} raised by "
-                     f"more than one seat; {missing} quote{'' if missing == 1 else 's'} not found")
+        lines.extend(_round_lines(panel, rnd))
+    if len(panel["rounds"]) > 1:
+        lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   ({panel['given']} was not changed)")
     lines.append(f"report   {panel['folder'] / 'report.html'}" + ("" if panel["complete"] else "   (marked incomplete)"))
     return lines

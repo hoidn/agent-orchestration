@@ -17,6 +17,7 @@ ranges overlap form one passage. Nothing is averaged or merged.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import html
 import json
@@ -46,14 +47,17 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
     if review is None:
         rounds = _committed_rounds(run_dir, inputs["doc"], seats, judged, steps)
     else:
-        rounds = [{"n": n, "doc": rnd["doc"],
+        rounds = [{"n": n, "doc": rnd["doc"], "replies": rnd["replies"],
                    "cells": [_cell(run_dir, seat, judged.get((n, seat["name"])), verdict)
                              for seat, verdict in zip(seats, rnd["verdicts"])]}
                   for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
     for rnd in rounds:
         rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8")
+        for cell in rnd["cells"]:     # C7: from round 2 on, a seat may judge its own vendor's revision
+            cell["authored"] = rnd["n"] > 1 and cell["seat"]["vendor"] == inputs["author"]["vendor"]
     return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
             "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
+            "author": inputs["author"], "max_rounds": inputs["rounds"],
             "complete": review is not None, "given": given["given"], "extracted": given["extracted"],
             "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": file_facts(folder / inputs["standard"]), "program": file_facts(folder / "review_panel.orc"),
@@ -74,16 +78,16 @@ def seat_of(step: dict[str, Any]) -> str | None:
 
 def _committed_rounds(run_dir: Path, doc: str, seats: list[dict[str, Any]], judged: dict,
                       steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rounds of a run that did not finish, from its steps: a round's subject is the revision committed in the
-    round before it."""
-    revisions = {round_of(step): step["value"]["doc"] for step in steps
+    """The rounds of a run that did not finish, from its steps: a round's subject and replies are those of the
+    revision committed in the round before it."""
+    revisions = {round_of(step): step["value"] for step in steps
                  if step["status"] == "completed" and seat_of(step) is None and isinstance(step.get("value"), dict)
                  and "doc" in step["value"]}
-    rounds = []
+    rounds, revision = [], {"doc": doc, "replies": "none"}
     for n in range(1, max([n for n, _ in judged] + [1]) + 1):
-        rounds.append({"n": n, "doc": doc, "cells": [_cell(run_dir, seat, judged.get((n, seat["name"])))
-                                                     for seat in seats]})
-        doc = revisions.get(n, doc)
+        rounds.append({"n": n, "doc": revision["doc"], "replies": revision["replies"],
+                       "cells": [_cell(run_dir, seat, judged.get((n, seat["name"]))) for seat in seats]})
+        revision = revisions.get(n, revision)
     return rounds
 
 
@@ -274,22 +278,33 @@ def _md(text: str) -> str:
 def _header(panel: dict[str, Any]) -> str:
     subject, standard = panel["subject"], panel["standard"]
     rows = [("subject", f"{subject['name']} · {subject['size']:,} bytes · sha256 {subject['sha256']}"),
-            *([("extracted", f"{panel['given']} was reviewed as extracted text (pdftotext -layout): figures and "
-                             "typeset equations were not read. Give the LaTeX source if you have it.")]
-              if panel["extracted"] else []),
             ("standard", f"{standard['name']} · {standard['size']:,} bytes · sha256 {standard['sha256']}"),
             ("date", panel["started_at"][:10]),
             ("panel", " · ".join(seat_text(seat) for seat in panel["seats"])),
-            *([("absent", " · ".join(f"{vendor} (its CLI was not found on PATH)" for vendor in panel["absent"]))]
-              if panel["absent"] else []),
-            *([("note", SINGLE_VENDOR)] if len({seat["vendor"] for seat in panel["seats"]}) == 1 else []),
-            ("outcome", outcome_line(panel)),
-            *([("failed", " · ".join(f"round {rnd['n']} {cell['seat']['name']}: {cell['error']}"
-                                     for rnd in panel["rounds"] for cell in rnd["cells"] if cell["error"]))]
-              if not panel["complete"] else []),
-            *([("left out", LEFT_OUT)] if not panel["prompts"] else [])]
+            *_notes(panel),
+            ("outcome", outcome_line(panel))]
     cells = "".join(f"<tr><th>{_e(key)}</th><td>{_e(value)}</td></tr>" for key, value in rows)
     return f"<h1>Review panel: {_e(subject['name'])}</h1><table class=meta>{cells}</table>"
+
+
+def _notes(panel: dict[str, Any]) -> list[tuple[str, str]]:
+    """The header rows that apply to this review only."""
+    notes = []
+    if panel["extracted"]:
+        notes.append(("extracted", f"{panel['given']} was reviewed as extracted text (pdftotext -layout): figures and "
+                                   "typeset equations were not read. Give the LaTeX source if you have it."))
+    if panel["max_rounds"] > 1:
+        notes.append(("author", f"{seat_text(panel['author'])}; at most {panel['max_rounds']} rounds"))
+    if panel["absent"]:
+        notes.append(("absent", " · ".join(f"{vendor} (its CLI was not found on PATH)" for vendor in panel["absent"])))
+    if len({seat["vendor"] for seat in panel["seats"]}) == 1:
+        notes.append(("note", SINGLE_VENDOR))
+    if not panel["complete"]:
+        notes.append(("failed", " · ".join(f"round {rnd['n']} {cell['seat']['name']}: {cell['error']}"
+                                           for rnd in panel["rounds"] for cell in rnd["cells"] if cell["error"])))
+    if not panel["prompts"]:
+        notes.append(("left out", LEFT_OUT))
+    return notes
 
 
 def _verdict_row(cell: dict[str, Any]) -> str:
@@ -304,6 +319,8 @@ def _verdict_row(cell: dict[str, Any]) -> str:
     stance = "accept" if verdict["accept"] else "not accept"
     if contradicts(verdict):
         stance += " <b class=warn>contradicts its own findings</b>"
+    if cell["authored"]:
+        stance += " <b class=warn>same vendor as the author of this revision</b>"
     return f'<tr class="verdict">{who}<td>{stance}</td>{counts}<td>{_md(verdict["summary"])}</td></tr>'
 
 
@@ -380,9 +397,24 @@ def _record(panel: dict[str, Any]) -> str:
             + "".join(_launch_row(launch, panel["prompts"]) for launch in panel["launches"]) + "</table>")
 
 
+def _changes(panel: dict[str, Any]) -> str:
+    """What changed between rounds (C9): the author's replies and a unified diff of each revision."""
+    rounds = panel["rounds"]
+    if len(rounds) < 2:
+        return ""
+    parts = ['<h2 id="changes">What changed between rounds</h2>']
+    for before, after in zip(rounds, rounds[1:]):
+        diff = "\n".join(difflib.unified_diff(before["text"].splitlines(), after["text"].splitlines(), before["doc"],
+                                              after["doc"], lineterm=""))
+        parts.append(f"<h3>Round {before['n']} to round {after['n']}: {_e(after['doc'])}</h3>"
+                     f"<h4>The author's replies</h4>{_md(after['replies'])}<h4>Diff</h4>"
+                     + (f"<pre>{_e(diff)}</pre>" if panel["prompts"] else f"<p>{_e(LEFT_OUT)}</p>"))
+    return "".join(parts)
+
+
 def render_review(panel: dict[str, Any]) -> str:
     """One self-contained HTML page (C9) of a panel from `collect`."""
-    body = (_header(panel) + _verdicts(panel) + _disagreement(panel) + _record(panel)
+    body = (_header(panel) + _verdicts(panel) + _disagreement(panel) + _changes(panel) + _record(panel)
             + f'<h2 id="limits">Limits</h2><p>{_e(LIMITS)}</p>')
     style = (STYLE + "main{max-width:1200px;margin:0 auto;padding:16px}table{border-collapse:collapse;margin:8px 0}"
              "td,th{border:1px solid #DFE2E8;padding:6px 8px;vertical-align:top;text-align:left}"
