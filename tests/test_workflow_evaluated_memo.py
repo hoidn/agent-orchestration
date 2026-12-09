@@ -532,3 +532,23 @@ def test_settled_phased_commit_still_cannot_be_invalidated(tmp_path):
         stream.write(_line(_row("invalidated", from_commit=anchor, time=3)))
     with pytest.raises(MemoError, match="committed coordinator"):
         read_memo(journal, {PHASED: "provider_phased"})
+
+
+PROVIDER = "workflow:demo::run / review"
+
+
+@pytest.mark.parametrize(("retry_at", "admitted"), [
+    (1796850138.25, True), (1796850138, True), ("1796850138", False), (float("nan"), False), (True, False)],
+    ids=["float", "int", "string", "nan", "bool"])
+def test_a_failed_row_may_carry_retry_at(tmp_path: Path, retry_at, admitted: bool) -> None:
+    journal = tmp_path / "memo.jsonl"
+    journal.write_bytes(_line(_started(PROVIDER)) + json.dumps(_row(
+        "failed", PROVIDER, 1, code="provider_exit_nonzero", exit_info={"exit_code": 3, "error": None},
+        retry_at=retry_at)).encode() + b"\n" + _line(_started(PROVIDER, 2)))
+
+    if admitted:
+        assert read_memo(journal, {PROVIDER: "provider"}).pending_starts[PROVIDER].data["attempt"] == 2
+    else:
+        with pytest.raises(MemoError) as error:
+            read_memo(journal, {PROVIDER: "provider"})
+        assert error.value.code == "memo_inconsistent"

@@ -410,3 +410,96 @@ def test_resume_after_an_interrupted_wait_starts_the_next_attempt(kit) -> None:
 
     assert (resumed.returncode, kit.launches("item1")) == (0, 2), resumed.stderr
     assert _item(_run_root(kit), 1) == [("started", 1), ("failed", 1), ("started", 2), ("committed", 2)]
+
+
+# Task 5: `retry_at` and what each surface shows (RT16)
+
+def _failed_rows(run_root: Path, needle: str) -> list[dict]:
+    return [row for row in _memo(run_root) if row["record"] == "failed" and needle in row["identity"]]
+
+
+def test_the_failed_row_carries_retry_at_exactly_when_a_retry_was_admitted(kit) -> None:
+    kit.plan({"serial": "fail"})
+
+    result = _run(kit, "--max-retries", "1", "--retry-delay", "0")
+
+    first, last = [row for row in _memo(_run_root(kit)) if row["record"] == "failed"]
+    assert result.returncode == 1, result.stderr
+    assert isinstance(first["retry_at"], float) and "retry_at" not in last
+
+
+def test_a_map_items_failed_row_carries_retry_at_exactly_when_a_retry_was_admitted(kit) -> None:
+    kit.plan({"item1": "fail"})
+
+    result = _run(kit, "--max-retries", "1", "--retry-delay", "0")
+
+    first, last = _failed_rows(_run_root(kit), "par-map:r[1]")
+    assert result.returncode == 1, result.stderr
+    assert isinstance(first["retry_at"], float) and "retry_at" not in last
+
+
+def test_the_console_prints_the_retry_line_after_the_failed_block_also_under_quiet(kit) -> None:
+    kit.plan({"serial": "fail_first:1"})
+
+    result = _run(kit, "--quiet", "--max-retries", "1", "--retry-delay", "0")
+
+    lines = result.stderr.splitlines()
+    (failed,) = [index for index, line in enumerate(lines) if line.startswith("failed  ")]
+    (retried,) = [index for index, line in enumerate(lines) if line.startswith("retry   ")]
+    identity = lines[failed].split("  ")[1]
+    assert result.returncode == 0, result.stderr
+    assert retried > failed and lines[retried].startswith(f"retry   {identity}  attempt 2 in ")
+    assert not resume_lines(result.stderr)
+
+
+def test_a_waiting_call_is_shown_waiting_to_retry_on_every_surface(kit) -> None:
+    from orchestrator.dashboard.scanner import RunScanner
+    from orchestrator.dashboard.server import DashboardApp
+    from orchestrator.monitor.classifier import classify_run
+    from orchestrator.monitor.models import MonitorWorkspace
+    from orchestrator.monitor.scanner import scan_monitor_runs
+    from orchestrator.workflow.evaluated.views import load_evaluated_view
+    from tests.test_monitor_messages_emailer import _config as _email_config
+    from dataclasses import replace
+
+    kit.plan({"serial": "fail_first:1"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "600000")
+    _wait_for(_serial_failed(kit), process)
+    run_root = _run_root(kit)
+    (waiting,) = [row for row in load_evaluated_view(run_root)["steps"].values() if row["status"] == "failed"]
+    report = start_cli(kit, "report", "--run-id", run_root.name).communicate(timeout=60)[0]
+    page = DashboardApp(RunScanner([kit.ws])).handle("GET", f"/runs/w0/{run_root.name}").body.decode()
+    (scanned,) = scan_monitor_runs(replace(_email_config(), workspaces=(MonitorWorkspace("kit", kit.ws),)))
+    event = classify_run(scanned, stale_after_seconds=0)
+
+    process.send_signal(signal.SIGINT)
+    _, stderr = process.communicate(timeout=60)
+    after = load_evaluated_view(run_root)
+
+    assert scanned.state["status"] == "running" and "retry_at" in waiting
+    assert f"failed, retry at {waiting['retry_at']}" in report
+    assert "last output" not in report.split("## Steps")[0]
+    assert f"retry at {waiting['retry_at']}" in page
+    assert event is None
+    assert [line for line in stderr.splitlines() if line.startswith("retry   ")] == [
+        f"retry   {waiting['identity']}  attempt 2 in 10m 0s"]
+    assert after["status"] == "interrupted" and "retry_at" not in after["steps"][waiting["identity"]]
+
+
+def test_a_later_error_after_a_retried_failure_still_gets_its_recovery_lines(tmp_path: Path, monkeypatch) -> None:
+    import io
+    from orchestrator.cli.progress import TerminalReporter
+
+    def printed(rows) -> list[str]:
+        stream = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", stream)
+        reporter = TerminalReporter("r1", tmp_path, workspace=tmp_path, quiet=True, state_dir=None)
+        for row in rows:
+            reporter.record(row)
+        reporter.error(RuntimeError("later"))
+        return [line for line in stream.getvalue().splitlines() if not line.startswith(("failed  ", "retry   "))]
+
+    failed = {"record": "failed", "identity": "workflow:main::run / #1", "attempt": 1, "code": "provider_exit_nonzero",
+              "exit_info": {}}
+
+    assert printed([{**failed, "retry_at": time.time()}]) == printed([]) != printed([failed])

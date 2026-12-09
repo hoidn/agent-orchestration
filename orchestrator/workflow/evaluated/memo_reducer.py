@@ -142,6 +142,14 @@ def _finite_time(value: Any) -> None:
         raise _inconsistent("time must be a finite number")
 
 
+def _retry_at(row: dict[str, Any]) -> None:
+    """A `failed` row's optional `retry_at` (design run_retry RT16): a finite number, a note for readers that the
+    reducer keeps no state from."""
+    value = row.get("retry_at", 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise _inconsistent("retry_at must be a finite number")
+
+
 def _object(value: Any, field: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not _json_value(value):
         raise _inconsistent(f"{field} must be a finite JSON object with string keys")
@@ -379,11 +387,12 @@ class _Reducer:
 
     def failed(self, entry: JournalEntry) -> None:
         row = entry.data
-        _shape(row, {"record", "identity", "attempt", "code", "exit_info"}, {"violations", "closure"})
+        _shape(row, {"record", "identity", "attempt", "code", "exit_info"}, {"violations", "closure", "retry_at"})
         identity, attempt, kind = self.identity_attempt(row)
         self._pending_attempt(identity, attempt)
         _text(row["code"], "failure code")
         _object(row["exit_info"], "exit_info")
+        _retry_at(row)
         if "violations" in row and not isinstance(row["violations"], list):
             raise _inconsistent("violations must be an array")
         if kind == 'request_input':

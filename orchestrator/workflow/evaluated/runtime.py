@@ -513,8 +513,7 @@ def _start_and_perform_effect(attempt, used=0):
         _require_retained_root(attempt.authority.run_files)
         outcome = perform_external(attempt)
     except Exception as exc:
-        retry.decide(attempt, exc, used)
-        return finish_effect(attempt, error=exc)
+        return finish_effect(attempt, error=exc, retry_at=retry.decide(attempt, exc, used))
     except BaseException:
         attempt.attempt_files.close()
         raise
@@ -522,8 +521,10 @@ def _start_and_perform_effect(attempt, used=0):
 
 
 def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = None,
-                  *, error: Exception | None = None, fatal_publication: bool = False) -> EvaluatedValue:
-    """Validate, rehash, publish and settle on the run's coordinator."""
+                  *, error: Exception | None = None, fatal_publication: bool = False,
+                  retry_at: float | None = None) -> EvaluatedValue:
+    """Validate, rehash, publish and settle on the run's coordinator. `retry_at` (`retry.decide`) goes into the
+    `failed` row of `error`."""
     authority, node = attempt.authority, attempt.node
     projected = False
     prepared = None
@@ -576,7 +577,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
             raise agent_turns.unresolved_after_projection(attempt, exc) from exc
         publication_error = _fail_started_effect(
             authority, attempt.identity, attempt.ordinal, attempt.site_classes, exc,
-            closure=closure_after_failure(attempt))
+            closure=closure_after_failure(attempt), retry_at=retry_at)
         _raise_if_publication_fatal(publication_error, fatal_publication)
         raise
     finally:
@@ -647,7 +648,8 @@ def _check_phased_slots(authority, node, identity, snapshot, resolved, workspace
         raise
 
 
-def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, closure=None) -> Exception | None:
+def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, closure=None,
+                         retry_at=None) -> Exception | None:
     try:
         after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
         pending = after.pending_starts.get(identity)
@@ -664,6 +666,8 @@ def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, clo
                 failure["violations"] = violations
             if closure is not None:
                 failure["closure"] = closure
+            if retry_at is not None:
+                failure["retry_at"] = retry_at
             append_record(authority.memo_path, failure, run_files=authority.run_files, checked_authority=authority)
     except ViewPublicationError:
         raise

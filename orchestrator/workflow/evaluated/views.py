@@ -181,6 +181,8 @@ def _view(authority, snapshot, terminal, next_effect, halted, active):
     view.update(updated_at=_timestamp(times[-1]) if times else header["started_at"],
                 status=_status(snapshot, halted, active), memo_offset=snapshot.complete_bytes,
                 steps=_effect_rows(snapshot), next_effect=next_effect)
+    if view["status"] == "running":
+        _retry_times(view["steps"], snapshot)
     if snapshot.lineage.record_offsets:
         view["programs"] = _programs(header, snapshot)
     in_flight = [*snapshot.pending_starts.values(), *snapshot.unsettled_coordinators.values()]
@@ -276,6 +278,17 @@ def _effect_rows(snapshot):
     if snapshot.lineage.record_offsets:
         _lineage_rows(rows, snapshot)
     return rows
+
+
+def _retry_times(rows, snapshot):
+    """RT16: a failed row whose `failed` record admitted a retry carries its `retry_at` (ISO time), while the run is
+    running; a run that stopped will not start that attempt by itself."""
+    for entry in snapshot.entries:
+        row = entry.data
+        target = rows.get(row.get("identity"))
+        if (row["record"] == "failed" and "retry_at" in row and target is not None and target["status"] == "failed"
+                and target["attempt"] == row["attempt"]):
+            target["retry_at"] = _timestamp(row["retry_at"])
 
 
 def _programs(header, snapshot):

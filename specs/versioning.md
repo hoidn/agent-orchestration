@@ -918,7 +918,11 @@ own delivery status and captured evidence.
     neither `evaluated_execution.v1` nor schema `3.0`: a build that predates
     it answers `memo_inconsistent` (from `resume`, `invalidate` and `report`)
     once a host command has failed under a build that writes it, and
-    journals without the field reduce as before. An accepted edit appends a
+    journals without the field reduce as before. The optional `retry_at`
+    field of a `failed` row (retry inside a run, [State](state.md#memo-records))
+    is read the same way: a build that predates it answers
+    `memo_inconsistent` once a retry was scheduled in the run, and journals
+    without it reduce as before. An accepted edit appends a
     `rebased` record and adds a program artifact to the run root
     ([State](state.md#memo-records)). Neither changes
     `evaluated_execution.v1` or schema `3.0`: a build that predates the
@@ -2065,6 +2069,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
 
 ### Run-time corrections without a new target
 
+- **Retry inside a run.** `--max-retries` and `--retry-delay` of `run`, `py run` and `resume`, accepted
+  and unread before, are read ([CLI](cli.md#evaluated-execution-target-235), "Retry"): a provider
+  call whose launch failed (`provider_exit_nonzero`, `provider_timeout`) is tried again inside the
+  run as its next attempt, at most that many times, after a wait. The default is `0`, so a command
+  line without the flags behaves as before. No target, compile outcome, program digest, effect
+  identity or input part changes; the journal gains the optional `retry_at` on a `failed` row
+  (above). A run stopped before the change resumes as before.
 - **Output slots checked before a fresh launch.** A provider, phased provider or agent turn about
   to be started whose output slot is named like an artifact that every result has, whose two
   slots, or one slot and the result bundle, resolve to one file, or whose slot path leaves the

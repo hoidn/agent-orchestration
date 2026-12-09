@@ -204,7 +204,7 @@ def _second_line(row, step) -> str:
     if step.status == "completed" and step.produced:
         parts = [" ".join(f'<a href="{file_href(row, ref)}">{e(ref.label or ref.route_path)}</a>' for ref in step.produced)]
     elif step.status == "failed":
-        parts = [e(error_code(step.error))]
+        parts = [e(error_code(step.error))] + ([f"retry at {e(step.retry_at)}"] if step.retry_at else [])
     else:
         parts = [] if step.attempt is None else [f"attempt {e(step.attempt)}"]
         parts += [e(step.last_output)] if step.last_output else []

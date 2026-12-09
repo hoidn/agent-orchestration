@@ -642,6 +642,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   failed  <identity>  attempt <n>  [<code>]
           stderr: <path>
           | <last ten lines of that file>
+  retry   <identity>  attempt <n+1> in <duration>
   waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
   resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   ended   <outcome>  <elapsed>  <run root>
@@ -687,7 +688,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the last Python traceback within the last 64 KiB of that file falls before
   its last ten lines (a long exception message), it takes the place of the
   first of them, so it is shown first and the block still ends with the
-  file's last line. The `resume` line is
+  file's last line. A `failed` row whose next attempt will start by itself
+  (Retry, above; the row's `retry_at`) is followed by the `retry` line, under
+  `--quiet` too, with the wait left until then (`45s`, `8m 32s`, `0 ms`); no
+  `resume` or `ended` line follows it, since the run goes on, and when the
+  wait ends the `start` line of the next attempt and its `[effect_rerun]`
+  line follow. The `resume` line is
   printed after a run or resume that exits `1`, unless its error has a row
   in the recovery table (see [Diagnostics](#diagnostics)), whose lines say
   what to run instead; after exit `2` it is printed only when no refusal was

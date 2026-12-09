@@ -349,9 +349,8 @@ class ParallelCoordinator:
         try:
             if error is not None and run_ref.parallel_run_ref_authority_failure(error):
                 raise ParallelPublicationError(error) from error
-            if error is not None:
-                retry.decide(attempt, error, used)
-            result = runtime.finish_effect(attempt, outcome, error=error, fatal_publication=True)
+            when = None if error is None else retry.decide(attempt, error, used)
+            result = runtime.finish_effect(attempt, outcome, error=error, fatal_publication=True, retry_at=when)
             successful = True
             return result
         finally:
