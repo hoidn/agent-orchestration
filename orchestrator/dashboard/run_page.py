@@ -374,19 +374,25 @@ def chat_stream(detail, ref: Optional[str], parity: Optional[str]) -> Optional[s
     """B3: the page of the Chat tab's frame for the row `ref` names: the readable stream's last `STREAM_LINES` lines
     in a box shown from its end; while the row is live, a reload after `FRAME_RELOAD_SECONDS` to an address whose query
     differs from this one's (the stream's size in bytes and `n`, which alternates between 0 and 1 with each load, so
-    that a stream that did not grow still reloads). None for a row the run does not have."""
+    that a stream that did not grow still reloads); once the row has ended, no reload and a line that says so, with a
+    link that reloads the Chat tab in the top window (the page that holds the form does not reload itself). None for a
+    row the run does not have."""
     step = next((candidate for candidate in detail.steps if candidate.ref == ref), None)
     if step is None:
         return None
     text, size = _stream_text(step)
+    row = detail.row
     head = ['<!doctype html>', '<html lang="en"><head><meta charset="utf-8">', "<title>Readable stream</title>"]
     if step.status in IN_FLIGHT:
-        row = detail.row
         again = (f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/stream?step={quote(ref, safe='')}"
                  f"&size={size}&n={'0' if parity == '1' else '1'}")
         head.append(f'<meta http-equiv="refresh" content="{FRAME_RELOAD_SECONDS}; url={e(again)}">')
-    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>", f'<div class="stream"><div>{text}</div></div>',
-                      "</body></html>"])
+        ended = []
+    else:
+        ended = [f'<p class="ended" data-ended="call">This call has ended. <a href="{select_href(row, ref, "chat")}" '
+                 'target="_top">Reload the tab</a> to see how it ended.</p>']
+    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>",
+                      f'<div class="stream"><div>{text}</div></div>', *ended, "</body></html>"])
 
 
 def _stream_text(step) -> tuple[str, int]:

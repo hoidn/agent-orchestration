@@ -758,3 +758,19 @@ def test_server_own_error_responses_under_write_carry_the_policy_the_headers_and
     assert ({name: head.split(b"\r\n", 1)[0][:12] for name, head in heads.items()},
             [(name, part) for name, head in heads.items() for part in needed if part not in head]) == (
         {"501": b"HTTP/1.0 501", "414": b"HTTP/1.0 414", "400": b"HTTP/1.0 400", "0.9": b"HTTP/1.0 400"}, [])
+
+
+def test_frame_says_when_the_call_has_ended_with_a_link_that_reloads_the_tab_in_the_top_window(live_write):
+    """B-2: the frame's last render, the one without a reload, says that the call has ended and links the Chat tab
+    with `target="_top"`; while the call runs the frame has no such line."""
+    kit, run_root, process, server, identity = live_write
+    src = _frame_src(_get(server, _chat_tab(run_root, identity))[2].decode())
+    live_frame = _get(server, src)[2].decode()
+    kit.release("item0")
+    kit.release("serial")
+    process.communicate(timeout=120)
+    ended_frame = _get(server, src)[2].decode()
+    links = [{name: html.unescape(value) for name, value in ATTRIBUTE.findall(tag)}
+             for tag in re.findall(r"<a [^>]*>", ended_frame)]
+    assert ("data-ended" in live_frame, re.findall(r'data-ended="([^"]*)"', ended_frame), links) == (
+        False, ["call"], [{"href": _chat_tab(run_root, identity), "target": "_top"}])
