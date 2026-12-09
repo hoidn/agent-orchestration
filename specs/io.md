@@ -419,7 +419,7 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     entry that cannot be read refuses the run with
     `command_closure_unreadable`, exit 2, and no header is written. Before each
     new attempt of a frozen command (a first attempt or a retry, in a run or a
-    resume, serial or in a parallel map; not the replay of a commit), after its
+    resume, serial or in a parallel map), after its
     evidence is resolved and before `started`, the declared entries of the live
     evidence (keys without a token position) must equal the baseline row of
     its binding (`scope` and `boundary`): otherwise the attempt is refused with
@@ -431,8 +431,12 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     binding` for a freeze added or changed), so adopting or dropping a freeze
     needs a new run. At an attempt, a binding with no matching baseline row is
     refused with the same code and reason. The baseline is never
-    rewritten: resume refuses while the bytes differ, whatever
-    `--accept-changes` form is given, and continues once they are restored. A
+    rewritten. The comparison also runs before a frozen command's commit is
+    reused, so `resume` refuses with `frozen_closure_changed` (exit 2) at the
+    first frozen command it replays or reaches while the bytes differ, offers
+    no plan whatever `--accept-changes` form is given, and continues with
+    nothing cancelled once they are restored; a completed run edited later is
+    refused the same way. A
     deleted frozen entry is `command_closure_unreadable`, as for any closure.
     Confined children ignore the key: their closures are pinned in the image
     and their header has no baseline. The rule is detection between attempts,

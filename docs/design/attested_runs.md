@@ -236,12 +236,17 @@ producing machine. Before that, the agent and the producer can write anything.
   The message names the file, the digest at the start of the run, the digest now, and the step.
   The comparison uses evidence the runtime already hashes for every command start; it adds no
   hashing.
-- **F5, resume.** The baseline is never rewritten. `resume` meets the same refusal while the bytes
-  differ, with or without `--accept-changes` in either form; when the bytes are restored it
-  continues. A program accepted by `--accept-changes=plan-…` whose frozen bindings are not exactly
-  the baselined ones (a binding newly frozen, or a frozen binding with another closure) is refused
-  with `frozen_closure_changed` and the reason `no baseline for this binding`: the author starts a
-  new run. A committed frozen command replays as any commit does.
+- **F5, resume.** The baseline is never rewritten. The comparison of F4 also runs before a frozen
+  command's commit is reused, ahead of the commit's own input comparison, so `resume` refuses with
+  `frozen_closure_changed` (exit 2) at the first frozen command it replays or reaches while a frozen
+  entry differs, prints how to recover (restore the named entry to its digest at the start of the
+  run, then `resume`; or start a new run to adopt an edited check) and offers no plan, with or without
+  `--accept-changes` in either form. When the bytes are restored it continues with nothing
+  cancelled. A completed run whose frozen file is edited later is refused the same way. An edited
+  program offered to `resume` must freeze exactly the baselined bindings, each with the same
+  declared entries; for one that adds, removes or changes a freeze no plan can be accepted, the
+  reason being `frozen_closure_changed` (`no baseline for this binding` for a freeze added or
+  changed): the author starts a new run.
 - **F6, what does not change.** `command_closure_written` still covers a command's own attempt.
   A binding without the key behaves as today, and the sentence "no protection of a closure from
   other effects" stays true for it. Confined children are untouched: their closures are pinned in

@@ -530,11 +530,11 @@ def _resolve_command_implementation(node, workspace, identity, previous, destina
 
 
 def _check_frozen_closure(authority, owner, node, identity, implementation_files, commit, confined) -> None:
-    """Design attested_runs F4, F5: before a new attempt of a frozen host command, the declared entries of its live
-    evidence equal the run's baseline for its binding (scope and boundary); a binding the header has no baseline for,
-    or whose declared entries differ from it, has none. A commit replays as any commit does; a confined child's
-    closures are pinned in its image (F6)."""
-    if commit is not None or confined is not None or not command_binding_frozen(authority.program, owner, node["boundary"]):
+    """Design attested_runs F4, F5: before a frozen host command is started or its commit is reused, the declared
+    entries of its live evidence equal the run's baseline for its binding (scope and boundary); a binding the header
+    has no baseline for, or whose declared entries differ from it, has none. A confined child's closures are pinned
+    in its image (F6)."""
+    if confined is not None or not command_binding_frozen(authority.program, owner, node["boundary"]):
         return
     scope = command_binding_scope(authority.program, owner)
     baseline = next((row["files"] for row in authority.header.get("frozen_closures", ())
@@ -544,8 +544,10 @@ def _check_frozen_closure(authority, owner, node, identity, implementation_files
         raise FrozenClosureChanged(node["boundary"], f"no baseline for this binding, before {identity}")
     for key, row in baseline.items():
         if declared[key] != row:
-            raise FrozenClosureChanged(parse_command_evidence_key(key)[1], "frozen file changed since the run started "
-                f"({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}")
+            error = FrozenClosureChanged(parse_command_evidence_key(key)[1], "frozen file changed since the run "
+                f"started ({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}")
+            error.start_digest = row["digest"]
+            raise error
 
 
 def _evidence_text(row) -> str:

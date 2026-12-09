@@ -1098,8 +1098,10 @@ with a closure entry) fixes its declared closure for a host run: the run
 header records its C2 evidence (`frozen_closures`) before the run root is
 made, and each new attempt of that command, in a run or a resume, refuses
 before `started` with `frozen_closure_changed` when its declared entries
-differ from that record or its binding has none. A commit replays under C7 as
-before. This is the one exception to "the local check does not protect
+differ from that record or its binding has none. The same comparison runs
+before a commit of that command is reused, ahead of C7, so `resume` names
+the frozen rule and offers no plan; an edited program whose frozen bindings
+differ from the record has no plan that can be accepted (C10). This is the one exception to "the local check does not protect
 closures from other effects" in C4, and it holds only for frozen rows.
 Confined children ignore the key. Contract:
 [Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235),

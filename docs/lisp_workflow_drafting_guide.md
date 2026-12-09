@@ -698,7 +698,8 @@ The run records the bytes of the row's declared closure before its first step
 (`frozen_closures` in `run.json`). If they differ when the command is about to
 start again, the run ends `failed` with `frozen_closure_changed`, naming the
 file and both digests, and the check does not start. Restore the file and
-`resume`; no `--accept-changes` form accepts the change.
+`resume`, which continues with nothing cancelled; no `--accept-changes` form
+accepts the change, and adding, removing or changing a freeze needs a new run.
 
 Freeze only the verifier: the closure lists the check script and any held-out
 test directory. Pass the files being checked as arguments (`:argv` path

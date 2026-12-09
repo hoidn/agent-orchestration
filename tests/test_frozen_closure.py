@@ -207,9 +207,9 @@ def test_honest_run_with_a_frozen_check_is_unaffected(tmp_path: Path) -> None:
 
 
 # ---- F5: resume --------------------------------------------------------------------------------------------------
-# A tampered frozen file shows at resume first as the replay of the committed check that ran with the baseline bytes
-# (`effect_input_diverged`, exit 2: a commit replays as any commit does); a plan that cancels that check reaches a
-# new attempt, which the rule refuses (exit 1, as in a run). No frozen command starts in any of them.
+# While a frozen entry differs from the baseline, `resume` refuses with `frozen_closure_changed` (exit 2) at the first
+# frozen command it reaches, a commit included, and offers no plan; restoring the bytes continues with nothing
+# cancelled. No frozen command starts in any of them.
 
 def _tampered_run(tmp_path: Path):
     kit = build_kit(tmp_path, frozen=True)
@@ -223,21 +223,21 @@ def _code(stderr: str) -> str:
 
 
 @pytest.mark.parametrize("flags", [(), ("--accept-changes",)], ids=["no-flag", "bare-flag"])
-def test_resume_after_the_refusal_starts_nothing_while_the_bytes_differ(tmp_path: Path, flags) -> None:
+def test_resume_names_the_frozen_rule_and_offers_no_plan_while_the_bytes_differ(tmp_path: Path, flags) -> None:
     kit, run_id, starts = _tampered_run(tmp_path)
 
     result = run_cli(kit, "resume", run_id, *flags)
 
-    assert (result.code, _code(result.stderr), len(_started(result))) == (2, "effect_input_diverged", starts)
+    assert (result.code, _code(result.stderr), "--accept-changes=plan-" in result.stderr, len(_started(result))) == (
+        2, "frozen_closure_changed", False, starts)
 
 
-def test_resume_with_the_plan_token_meets_the_rule_at_the_check_it_cancels(tmp_path: Path) -> None:
+def test_resume_with_any_plan_token_meets_the_rule(tmp_path: Path) -> None:
     kit, run_id, starts = _tampered_run(tmp_path)
-    token = re.search(r"--accept-changes=(plan-\S+)", run_cli(kit, "resume", run_id).stderr).group(1)
 
-    result = run_cli(kit, "resume", run_id, f"--accept-changes={token}")
+    result = run_cli(kit, "resume", run_id, "--accept-changes=plan-00000000-00000000-00000000-00000000")
 
-    assert (result.code, result.journal()[-1]["code"], len(_started(result))) == (1, "frozen_closure_changed", starts)
+    assert (result.code, _code(result.stderr), len(_started(result))) == (2, "frozen_closure_changed", starts)
 
 
 def test_resume_continues_once_the_bytes_are_restored(tmp_path: Path) -> None:
@@ -247,8 +247,32 @@ def test_resume_continues_once_the_bytes_are_restored(tmp_path: Path) -> None:
 
     result = run_cli(kit, "resume", run_id)
 
-    assert (result.code, result.journal()[-1]["value"]["verified"], result.journal()[-1]["value"]["rounds"]) == (
-        0, True, 3)
+    records = {row["record"] for row in result.journal()}
+    assert (result.code, result.journal()[-1]["value"]["verified"], result.journal()[-1]["value"]["rounds"],
+            "invalidated" in records) == (0, True, 3, False)
+
+
+def test_resume_of_a_completed_run_after_an_edit_names_the_frozen_rule(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    done = run_cli(kit, *RUN)
+    (kit.ws / "check_order.py").write_text(CHECK.replace("order < 3.8", "order < 1.5"))
+
+    result = run_cli(kit, "resume", done.run_root.name)
+
+    assert (done.code, result.code, _code(result.stderr), result.journal() == done.journal()) == (
+        0, 2, "frozen_closure_changed", True)
+
+
+def test_the_refused_run_prints_how_to_recover_instead_of_a_bare_resume_line(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    lines = result.stderr.splitlines()
+    assert ([line for line in lines if line.startswith("resume  ")],
+            any(ORIGINAL in line and "check_order.py" in line for line in lines if not line.startswith("[")),
+            any(line.rstrip().endswith(f"resume {result.run_root.name}") for line in lines)) == ([], True, True)
 
 
 @pytest.mark.parametrize("flags", [(), ("--accept-changes",)], ids=["no-flag", "bare-flag"])
