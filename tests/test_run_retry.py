@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -183,13 +184,13 @@ def test_the_delay_doubles_up_to_ten_minutes(base_ms: int, k: int, expected: int
 
 # Task 2: what is never retried (RT4, RT6, RT7, RT9, RT13)
 
-UNIT_RUN = "20261209T000000Z-unit00"
 ATTEMPT = Path("effects/0123/attempt-1")
 
 
 def _attempt(tmp_path: Path, node: dict | None = None):
-    """A failed attempt of a provider call over a real attempt directory, as `retry.retry_time` reads it."""
-    run_root = tmp_path / UNIT_RUN
+    """A failed attempt of a provider call over a real attempt directory, as `retry.retry_time` reads it. The run id
+    is unique, since the process scan matches any process whose locator names this run id and directory."""
+    run_root = tmp_path / f"20261209T000000Z-{uuid.uuid4().hex[:8]}"
     (run_root / ATTEMPT).mkdir(parents=True)
     authority = SimpleNamespace(run_root=run_root, max_retries=2, retry_delay_ms=0, spend_cap_usd=None)
     return SimpleNamespace(authority=authority, node=node or {"class": "provider", "policy": {}},
