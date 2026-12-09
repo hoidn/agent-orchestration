@@ -269,3 +269,4 @@ not run if L1 shows a seat that cannot deliver a valid verdict in two launches.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-09 | Task 1 built (`6b0858981`): `orchestrator review SUBJECT [--out DIR]` prepares the folder, runs the packaged `review_panel.orc` (the design's program, `rounds` 1, `cross` false) through `run` as a subprocess, and writes `report.html` (header, verdicts, the disagreement view, limits) and the terminal summary. The dashboard's Markdown renderer gained `links=False`: a referee's Markdown link or image would otherwise have put an external `href` or a `src` in the report. Selector `self_contained`: 1 passed. Stand-ins only; no provider call |
