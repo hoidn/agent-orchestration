@@ -234,20 +234,18 @@ def test_credential_secret_is_printed_once_and_is_in_no_page_log_line_or_argumen
                                                                      if token in page]) == (0, 1, True, [], [], [])
 
 
-# The named invariant: without `--write` the dashboard is what it was before T4 (compared with the base of `main`)
+# The named invariant: without `--write` the dashboard serves what `main` serves (compared with `main`'s package)
 
 
 def _base_tree(root: Path) -> Path:
-    """The `orchestrator` package as it is at the merge base of this checkout and `main` (the dashboard before this
-    branch); skipped where git or `main` is not there."""
-    base = subprocess.run(["git", "-C", str(REPO), "merge-base", "HEAD", "main"], capture_output=True, text=True,
-                          check=False)
-    if base.returncode != 0:
-        pytest.skip(f"no merge base with main: {base.stderr.strip()}")
-    archive = subprocess.run(["git", "-C", str(REPO), "archive", base.stdout.strip(), "orchestrator"],
-                             capture_output=True, check=True).stdout
+    """The `orchestrator` package as `main` has it (the dashboard without this branch's write path); skipped where git
+    or a `main` branch is not there."""
+    archive = subprocess.run(["git", "-C", str(REPO), "archive", "main", "orchestrator"], capture_output=True,
+                             check=False)
+    if archive.returncode != 0:
+        pytest.skip(f"no main branch to compare with: {archive.stderr.decode(errors='replace').strip()}")
     tree = root / "base"
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
         tar.extractall(tree, filter="data")
     return tree
 
@@ -272,14 +270,14 @@ def _compare_with_base(tmp_path, dashboards, workspace: Path, run_root: Path, ex
     assert [index for index, pair in enumerate(zip(before, after)) if pair[0] != pair[1]] == []
 
 
-def test_without_write_every_response_of_an_ended_run_is_byte_identical_to_the_base_s(ended, tmp_path, dashboards):
+def test_without_write_every_response_of_an_ended_run_is_byte_identical_to_main_s(ended, tmp_path, dashboards):
     kit, run_root = ended
     identity = quote(_names(run_root)["item0"], safe="")
     _compare_with_base(tmp_path, dashboards, kit.ws, run_root,
                        [f"/runs/w0/{quote(run_root.name)}?step={identity}&tab=chat&refused=call_ended"])
 
 
-def test_without_write_every_response_of_a_live_chat_run_is_as_the_base_s(chat_live, tmp_path, dashboards):
+def test_without_write_every_response_of_a_live_chat_run_is_as_main_s(chat_live, tmp_path, dashboards):
     kit, run_root, _process = chat_live
     identity = quote(_names(run_root)["item0"], safe="")
     _compare_with_base(tmp_path, dashboards, kit.ws, run_root,
