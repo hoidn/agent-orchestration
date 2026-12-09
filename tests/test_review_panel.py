@@ -672,3 +672,32 @@ def test_spend_cap_is_passed_through(tmp_path):
     assert "spend_cap_reached" in (world / "note.review" / "run.log").read_text()
     assert (unpriced.returncode, "gemini-4-neon" in unpriced.stderr) == (2, True)
     assert not (world / "unpriced.review").exists()
+
+
+def test_review_runs_from_an_installed_wheel(tmp_path):
+    import os
+    import shutil
+    source, wheels, venv = tmp_path / "source", tmp_path / "wheels", tmp_path / "venv"
+    source.mkdir()
+    for name in ("pyproject.toml", "LICENSE.md"):
+        shutil.copyfile(REPO / name, source / name)
+    shutil.copytree(REPO / "orchestrator", source / "orchestrator", ignore=shutil.ignore_patterns("__pycache__"))
+    quiet = {**os.environ, "PIP_NO_INDEX": "1", "PYTHONPATH": "", "PYTHONNOUSERSITE": "1"}
+    subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir",
+                    str(wheels), str(source)], env=quiet, capture_output=True, check=True)
+    subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(venv)], capture_output=True, check=True)
+    (wheel,) = wheels.glob("*.whl")
+    subprocess.run([str(venv / "bin" / "python"), "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
+                   env=quiet, capture_output=True, check=True)
+    world = _world(tmp_path, DISAGREEING)
+    env = {**_env(world), "PATH": f"{world / 'bin'}:{venv / 'bin'}:/usr/bin:/bin", "PYTHONPATH": "",
+           "PYTHONNOUSERSITE": "1"}
+
+    done = subprocess.run(["orchestrator", "review", "note.md"], cwd=world, env=env, capture_output=True, text=True,
+                          check=False, timeout=300)
+
+    assert done.returncode == 0, done.stderr
+    assert "split: 2 of 3 do not accept" in _report(world)
+    installed = subprocess.run([str(venv / "bin" / "python"), "-c", "import orchestrator; print(orchestrator.__file__)"],
+                               cwd=world, env=env, capture_output=True, text=True, check=True)
+    assert installed.stdout.startswith(str(venv))
