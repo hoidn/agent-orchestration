@@ -221,21 +221,25 @@ producing machine. Before that, the agent and the producer can write anything.
   journal. Adding or removing the key changes the program digest, and `resume` refuses with
   `resume_program_changed`, as for any change of the manifest (closure rule C7). The key enters no
   effect's `input_parts`: the command node is unchanged.
-- **F3, the baseline.** When a run is published, before any effect, the runtime resolves the
-  declared closure entries of every frozen binding of the program, in the root configuration and
-  in imported ones, with the encoding of closure rule C2 (file bytes, directories as sorted row
-  lists, symlink targets, `__pycache__` skipped), and writes them in the run header as
-  `frozen_closures`: rows `{"scope", "boundary", "files"}` sorted by scope and boundary. A header
-  of a program with no frozen binding has no such field. An entry that cannot be read refuses the
-  run with `command_closure_unreadable` before the header is written.
-- **F4, the rule.** Before each new attempt of a frozen command (a first attempt or a retry; not
-  the replay of a commit), after its evidence is resolved and before its `started` row, the
-  declared entries of the live evidence must equal the baseline's `files`. If they do not, the
+- **F3, the baseline.** When a run is published, before its run root is made, the runtime
+  resolves the declared closure entries of every frozen binding of the program, in the root
+  configuration and in imported ones, with the encoding of closure rule C2 (file bytes, directories
+  as sorted row lists, symlink targets) except that the `__pycache__` directories inside a
+  directory entry are hashed too (a planted cache file runs instead of its source), and writes
+  them in the run header as `frozen_closures`: rows `{"scope", "boundary", "files"}` sorted by
+  scope and boundary. A header of a program with no frozen binding has no such field. An entry that
+  cannot be read refuses the run with `command_closure_unreadable`, naming the binding, before the
+  header is written; so does, with `command_boundary_manifest_invalid`, a frozen binding whose
+  stable command names a workspace file that no declared entry is or contains.
+- **F4, the rule.** Before each new attempt of a frozen command (a first attempt or a retry) and
+  before its commit is reused, after its evidence is resolved and before its `started` row, its
+  declared entries, hashed again as in F3, must equal the baseline's `files`. If they do not, the
   attempt is refused with `frozen_closure_changed`: no `started` row, a terminal row
-  `{"record":"terminal","outcome":"failed","code":"frozen_closure_changed","message"}`, exit 1.
-  The message names the file, the digest at the start of the run, the digest now, and the step.
-  The comparison uses evidence the runtime already hashes for every command start; it adds no
-  hashing.
+  `{"record":"terminal","outcome":"failed","code":"frozen_closure_changed","message"}`, exit 1
+  during execution. The message names the entry and whether it is a file or a directory, the
+  digest at the start of the run, the digest now, and the step. The comparison hashes the declared
+  entries once more per attempt; the implementation-file evidence of the journal rows is
+  unchanged.
 - **F5, resume.** The baseline is never rewritten. The comparison of F4 also runs before a frozen
   command's commit is reused, ahead of the commit's own input comparison, so `resume` refuses with
   `frozen_closure_changed` (exit 2) at the first frozen command it replays or reaches while a frozen
