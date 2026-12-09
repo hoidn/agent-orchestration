@@ -1368,7 +1368,10 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   `--check SITE[:FIELD]` names one; without it the program must hold exactly
   one such site with exactly one such field. A run passes when its journal
   ends with a completed terminal and the field is true in the site's last
-  committed value. FILE is a JSON list of `{"provider", "model", "effort"}`
+  committed value. For a fork only the check commits it made itself count,
+  those at or after its snapshot's `journal_bytes`: a fork that does not
+  reach the check fails, its row has `check_reached` false, and the table
+  says `check not reached`. FILE is a JSON list of `{"provider", "model", "effort"}`
   strings, in the order to prefer on equal cost, each role bound by the
   run's provider manifest. A candidate may name another vendor's role; it is
   screened exactly like any other. The sites are the provider sites the

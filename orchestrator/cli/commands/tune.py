@@ -119,7 +119,7 @@ def prepare(args, workspace: Path) -> Tune:
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
     authority = load_run_authority(run_root)
     check = find_check(authority.program, args.check)
-    if not check_passes(run_root, check) or not parent_verifies(args, workspace):
+    if not check_passes(run_root, check)[0] or not parent_verifies(args, workspace):
         raise TuneRefusal("tune_parent_not_passing", f"run {args.run_id} did not complete with {check[0]} "
                           f".{check[1]} true" + (" and --verify passing" if args.verify else ""))
     candidates = load_candidates(Path(args.candidates), bound_roles(authority.header, workspace))
@@ -160,16 +160,17 @@ def _named_check(flag: str, checks: dict) -> tuple[str, str | None]:
     return site, name
 
 
-def check_passes(run_root: Path, check: tuple[str, str]) -> bool:
-    """The run completed (its journal ends with a completed terminal) and the check's last committed value holds the
-    field true."""
+def check_passes(run_root: Path, check: tuple[str, str], start: int = 0) -> tuple[bool, bool]:
+    """(passed, reached): reached when the check committed at or after journal byte `start` (a fork's own records
+    begin at its snapshot's offset); passed when, besides, the run completed (its journal ends with a completed
+    terminal) and the last such commit holds the field true."""
     from orchestrator.workflow.evaluated.memo_reducer import _DYNAMIC_INDEX
 
-    rows = [json.loads(line) for line in (Path(run_root) / "memo.jsonl").read_bytes().splitlines()]
+    rows = [json.loads(line) for line in (Path(run_root) / "memo.jsonl").read_bytes()[start:].splitlines()]
     completed = bool(rows) and rows[-1]["record"] == "terminal" and rows[-1]["outcome"] == "completed"
     values = [row["value"] for row in rows if row["record"] == "committed"
               and check[0] in (row["identity"], _DYNAMIC_INDEX.sub("[*]", row["identity"]))]
-    return completed and bool(values) and values[-1].get(check[1]) is True
+    return completed and bool(values) and values[-1].get(check[1]) is True, bool(values)
 
 
 def parent_verifies(args, workspace: Path) -> bool:
@@ -317,9 +318,10 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
         raise TuneStop("tune_site_refused", f"{site.key}: the fork into {into} was refused (see its log)")
     relative = tune.run_root.relative_to(tune.workspace)
     own = own_usage(into)
-    passed, verified = answers(tune, into, relative, json.loads((into / "fork.json").read_text())["binds"])
+    record = json.loads((into / "fork.json").read_text())
+    passed, reached, verified = answers(tune, into, relative, record["binds"], record["snapshot"]["journal_bytes"])
     row = {"tag": "inherited", "site": site.key, "setting": setting, "fork": str(into), "exit": status,
-           "check": passed, "verify": verified, "pass": passed and verified is not False, "own_calls": own["calls"],
+           "check": passed, "check_reached": reached, "verify": verified, "pass": passed and verified is not False, "own_calls": own["calls"],
            "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": site.calls_before + own["calls"],
            "run_equivalent_usd": site.cost_before + (own["cost_usd"] or 0.0)}
     _append(tune, row)
@@ -328,11 +330,12 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     return row
 
 
-def answers(tune: Tune, into: Path, relative: Path, binds) -> tuple[bool, bool | None]:
-    """(the check, `--verify` or None) of the run in INTO/workspace."""
+def answers(tune: Tune, into: Path, relative: Path, binds, start: int = 0) -> tuple[bool, bool, bool | None]:
+    """(the check, whether the run reached it at or after journal byte `start`, `--verify` or None) of the run in
+    INTO/workspace."""
     run_root = into / "workspace" / relative
     verified = verifies(tune.args.verify, tune.workspace, into, binds) if tune.args.verify else None
-    return check_passes(run_root, tune.check), verified
+    return *check_passes(run_root, tune.check, start), verified
 
 
 def strip_workspace(into: Path, relative: Path) -> None:
@@ -448,9 +451,9 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
             sys.executable, "-m", "orchestrator", *recipe, "--no-chat"], stdout=log, stderr=subprocess.STDOUT).returncode
     (run_root,) = (into / "workspace" / ".orchestrate" / "runs").iterdir()
     own = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
-    passed, verified = answers(tune, into, run_root.relative_to(into / "workspace"), binds)
+    passed, reached, verified = answers(tune, into, run_root.relative_to(into / "workspace"), binds)
     row = {"tag": "whole", "site": None, "setting": "tuned", "confirm": str(into), "run_id": run_root.name,
-           "run_root": str(run_root), "exit": status, "check": passed, "verify": verified,
+           "run_root": str(run_root), "exit": status, "check": passed, "check_reached": reached, "verify": verified,
            "pass": passed and verified is not False, "own_calls": own["calls"], "own_cost_usd": own["cost_usd"] or 0.0,
            "run_equivalent_calls": own["calls"], "run_equivalent_usd": own["cost_usd"] or 0.0}
     _append(tune, row)
@@ -516,6 +519,7 @@ def _site_lines(tune: Tune, site: Site, parent_cost: float) -> list[str]:
         passes = sum(row["pass"] for row in tried)
         equivalent = sum(row["run_equivalent_usd"] for row in tried) / len(tried)
         against = ("unstable" if setting == "control" and status == "unstable"
+                   else "check not reached" if not all(row["check_reached"] for row in tried)
                    else "check failed" if passes < len(tried)
                    else f"{(equivalent / parent_cost - 1) * 100:.1f}%" if parent_cost else "unpriced")
         label = "control" if setting == "control" else f"{setting['provider']} {setting['model']} {setting['effort']}"

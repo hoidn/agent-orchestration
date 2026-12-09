@@ -337,3 +337,59 @@ def test_the_demo_commands_run_as_written(tmp_path):
             fork_tune_kit.outcome(second, tmp_path / "k" / "f2" / "workspace")] == ["DONE", "FAILED", "DONE"]
     assert ([len(_lines(tuned, word)) for word in ("site", "screen", "tuned", "confirm", "result", "combined")],
             (tmp_path / "k" / "t1" / "tuned.patch").exists()) == ([1, 1, 1, 1, 1, 0], True), tuned.stdout
+
+
+# ---- a fork passes only on a check it ran itself (review finding 2) -----------------------------------------------
+
+GATED = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule pipe) (export run)
+  (defrecord Note (summary String))
+  (defrecord Gate (go Bool))
+  (defrecord Check (passed Bool) (excerpt String))
+  (defunion Outcome (DONE (summary String)) (FAILED (excerpt String)))
+  (defworkflow run ((task String)) -> Outcome
+    (let* ((plan (provider-result providers.claude :prompt prompts.plan :inputs (task)
+                   :model "claude-sonnet-5-5" :effort "high" :returns Gate)))
+      (if plan.go
+        (let* ((change (provider-result providers.claude :prompt prompts.change :inputs (task)
+                         :model "claude-sonnet-5-5" :effort "high" :returns Note))
+               (report (command-result check :argv ("python" "check.py") :returns Check)))
+          (if report.passed
+            (variant Outcome DONE :summary change.summary)
+            (variant Outcome FAILED :excerpt report.excerpt)))
+        (variant Outcome FAILED :excerpt "the planner said stop")))))
+'''
+# `plan` returns a Gate: the parent's model says go, the cheap model says stop.
+BUNDLE = ('Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps({"summary": '
+          'f"{role} by {model}"}))')
+GATE_BUNDLE = ('Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps('
+               '{"go": model != "claude-haiku-5-5"} if role == "plan" else {"summary": f"{role} by {model}"}))')
+PRE = fork_tune_kit.PIPE.replace("    (let* ((plan ", '''    (let* ((pre (command-result check :argv ("python" "check.py") :returns Check))
+           (plan ''')
+
+
+def test_a_fork_that_never_reaches_the_check_does_not_pass(tmp_path):
+    from orchestrator.cli.commands.tune import decide
+
+    kit = build(tmp_path / "k", GATED)
+    kit.stand_in(BUNDLE, GATE_BUNDLE)
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    result = _tune(kit, run_id, tmp_path, [HAIKU])
+    plan = SITE.format("plan")
+    cheap = [row for row in _log(tmp_path) if row["site"] == plan and row["setting"] == HAIKU]
+    assert ([(row["check"], row["pass"]) for row in cheap], decide(_log(tmp_path), plan, 1)[0]) == (
+        [(False, False)], "kept"), result.stdout
+
+
+def test_a_check_committed_before_the_fork_is_not_the_forks_answer(tmp_path):
+    """The check `pre` runs before every provider site, so its commit is in every fork's kept journal: no fork
+    reaches it, and every row is a fail whose check was not reached."""
+    kit = build(tmp_path / "k", PRE)
+    (kit.ws / "src" / "app.txt").write_text("correct\n")         # so `pre` passes in the parent
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--check", SITE.format("pre"))
+    forks = [row for row in _log(tmp_path) if row["tag"] == "inherited"]
+    assert ({(row["check"], row["check_reached"], row["pass"]) for row in forks}, len(_lines(result, "tuned"))) == (
+        {(False, False, False)}, 1), result.stdout
