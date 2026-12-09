@@ -219,3 +219,19 @@ def test_a_tune_out_inside_the_parent_is_refused(tmp_path, place):
                    str(tmp_path / "candidates.json"), "--out", str(out))
     assert (tune.returncode, "[tune_out_inside_parent]" in tune.stderr, out.exists(),
             (tree_digest(kit.ws), tree_digest(tmp_path / "snaps")) == before) == (2, True, False, True), tune.stderr
+
+
+def test_a_refused_fork_leaves_no_directory_when_the_workspace_holds_a_read_only_directory(tmp_path):
+    kit = build(tmp_path / "k")
+    (kit.ws / "vendor").mkdir()
+    (kit.ws / "vendor" / "lib.txt").write_text("v\n")
+    (kit.ws / "vendor").chmod(0o555)
+    kit.flaws({fork_tune_kit.PARENT_MODEL: {"change": "rewrite_plan_prompt"}})
+    try:
+        assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+        (run_id,) = kit.run_ids()
+        result = _fork(kit, run_id, tmp_path, "--model", CHEAP, at=SITE.format("docs"))
+        assert (result.returncode, "[fork_cut_moved]" in result.stderr, (tmp_path / "fork").exists()) == (
+            2, True, False), result.stderr
+    finally:
+        subprocess.run(["chmod", "-R", "u+rwx", str(tmp_path)], check=False)     # so pytest can delete its basetemp

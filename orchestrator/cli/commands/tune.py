@@ -36,7 +36,6 @@ import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -205,7 +204,7 @@ def parent_verifies(args, workspace: Path) -> bool:
         copy_tree(workspace, into / "workspace")
         return verifies(args.verify, workspace, into, [], [args.snapshots])
     finally:
-        shutil.rmtree(into)
+        remove_tree(into)
 
 
 def verifies(command: str, workspace: Path, into: Path, binds, read_only) -> bool:
@@ -307,11 +306,13 @@ def preflight(tune: Tune) -> None:
         for index, setting in enumerate(settings_to_try(tune, site)):
             into = tune.out / "preflight" / f"{site.order}-{index}"
             done = _orc(tune, _fork_argv(tune, site, setting, into, "--no-run"), capture=True)
-            shutil.rmtree(into, ignore_errors=True)
+            if os.path.lexists(into):
+                remove_tree(into)
             if done.returncode:
                 reason = (done.stderr.strip().splitlines() or ["refused"])[-1]
                 raise TuneRefusal("tune_site_refused", f"{site.key}: {reason}")
-    shutil.rmtree(tune.out / "preflight", ignore_errors=True)
+    if os.path.lexists(tune.out / "preflight"):
+        remove_tree(tune.out / "preflight")
 
 
 def screen(tune: Tune) -> None:
@@ -385,7 +386,7 @@ def strip_workspace(into: Path, relative: Path) -> None:
     """Delete a fork's workspace once its row is written, keeping its run root at its place (T8)."""
     kept = into / "run-root"
     (into / "workspace" / relative).rename(kept)
-    shutil.rmtree(into / "workspace")
+    remove_tree(into / "workspace")
     (into / "workspace" / relative).parent.mkdir(parents=True)
     kept.rename(into / "workspace" / relative)
 

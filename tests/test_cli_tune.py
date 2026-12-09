@@ -439,3 +439,20 @@ def test_ctrl_c_stops_the_fork_removes_its_workspace_and_prints_the_report(tmp_p
             (tmp_path / "out" / "forks" / "001" / "workspace").exists(),
             [line.split(None, 1)[:1] for line in stdout.splitlines()][:1]) == (
         130, False, True, [], False, [["tune"]]), (stdout[-600:], stderr[-600:])
+
+
+def test_tune_deletes_fork_workspaces_that_hold_a_read_only_directory(tmp_path):
+    kit = build(tmp_path / "k")
+    (kit.ws / "vendor").mkdir()
+    (kit.ws / "vendor" / "lib.txt").write_text("v\n")
+    (kit.ws / "vendor").chmod(0o555)
+    try:
+        assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+        (run_id,) = kit.run_ids()
+        result = _tune(kit, run_id, tmp_path, [HAIKU], "--verify", "true")
+        forks = _forks(_log(tmp_path), SITE.format("change")) + _forks(_log(tmp_path), SITE.format("docs"))
+        assert (result.returncode, "Traceback" in result.stderr, len(_log(tmp_path)) >= 6, len(forks) >= 4,
+                any((Path(row["fork"]) / "workspace" / "vendor").exists() for row in forks)) == (
+            0, False, True, True, False), result.stderr[-400:]
+    finally:
+        subprocess.run(["chmod", "-R", "u+rwx", str(tmp_path)], check=False)     # so pytest can delete its basetemp

@@ -96,7 +96,8 @@ def fork_command(args) -> int:
     try:
         make(prepared, into)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        shutil.rmtree(into, ignore_errors=True)
+        if os.path.lexists(into):
+            remove_tree(into)
         return _refused(exc)
     if args.no_run:
         from orchestrator.cli.progress import launcher
