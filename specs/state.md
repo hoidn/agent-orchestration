@@ -582,7 +582,8 @@ the file (`session_id`, for Claude `registry`, for `agy` `status`, `index` and `
 fails `interactive_store_unreadable` unless another failure is already its own; `session.jsonl` then exists only
 when the copy succeeded.
 Its `activity.txt` starts with the runtime's own lines (the attach commands, a line when a hold starts and
-when it ends, one when the turn ends) before the contract launch's readable stream. They are evidence like
+when it ends, one `Operator (terminal): <text>` line per line a person submitted, as `typed` counts them, for
+Claude and Codex, one when the turn ends) before the contract launch's readable stream. They are evidence like
 `messages/`: the agent can write them, readers treat them as untrusted, and no digest or memo record
 holds them. A file's existence never means the attempt
 ended: the memo's `committed` or `failed` row is the only completion

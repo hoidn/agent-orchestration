@@ -629,7 +629,8 @@ CODEX_TABLE = {
 }
 # The keys the table names inside a payload value ("`item` (with `id` and `type`)", the item kinds' own keys, ...),
 # and the usage figures the design's *Store* paragraph names for `total_token_usage` and `last_token_usage`.
-CODEX_NESTED = {"item": {"id", "type", "phase", "agent_thread_id", "kind"}, "turn_attribution": {"turn_trigger"},
+CODEX_NESTED = {"item": {"id", "type", "phase", "agent_thread_id", "kind", "content"},
+                "turn_attribution": {"turn_trigger"},
                 "info": {"total_token_usage", "last_token_usage"}}
 CODEX_USAGE_KEYS = {"input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
                     "reasoning_output_tokens", "total_tokens"}

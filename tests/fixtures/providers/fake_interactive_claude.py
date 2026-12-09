@@ -26,7 +26,8 @@ question and writes neither file until a line is typed); `exit_unstarted` (exits
 then a `<task-notification>` turn, `busy`, then `idle` and a second `turn_duration`); `bg_during_turn` (a report
 enqueued and removed inside the turn, `busy` throughout, one `turn_duration`); `bg_never` (`shell` from its
 `turn_duration` until it is ended); `no_registry` (no registry file); `unknown_status` (a status on no list from
-its `turn_duration`); `peer` (a `turnOrigin` `peer` row mid-turn); `switch` (a typed `/clear` moves it to a new
+its `turn_duration`); `peer` (a `turnOrigin` `peer` row mid-turn); `notices` (waits for `Kit.release`, then writes an `isMeta` user row
+and a `<task-notification>` user row before it answers); `switch` (a typed `/clear` moves it to a new
 session id, in its registry file and a new transcript); `exit_early` (exits 3 before any `turn_duration`);
 `ignore_hup` (ignores SIGHUP and the loss of its terminal); `torn` (writes its `turn_duration` line in two parts, a second apart);
 `garbled` (writes a line that is not JSON into its transcript before it answers); `slow_busy` (a typed line turns the
@@ -133,6 +134,15 @@ def block():
     end()
 
 
+def notices():
+    while not release.exists():
+        time.sleep(0.05)
+    row("user", message={"role": "user", "content": "a meta row's text"}, isMeta=True)
+    user("<task-notification><status>completed</status></task-notification>", origin="task_notification")
+    answer()
+    end()
+
+
 def exit_early():
     answer()
     raise SystemExit(3)
@@ -174,7 +184,7 @@ def bg_after_end():
     end()
 
 
-FIRST = {"block": block, "exit_early": exit_early, "interrupted": interrupted, "peer": peer,
+FIRST = {"block": block, "notices": notices, "exit_early": exit_early, "interrupted": interrupted, "peer": peer,
          "bg_during_turn": bg_during_turn, "bg_after_end": bg_after_end,
          "bg_never": lambda: (answer(), end("shell")), "unknown_status": lambda: (answer(), end("stand-in-unknown")),
          "torn": lambda: (answer(), end(torn=True)), "garbled": lambda: (write(b"{not json\n"), answer(), end())}

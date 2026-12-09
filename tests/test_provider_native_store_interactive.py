@@ -52,7 +52,18 @@ def test_interactive_typed_count_excludes_rows_no_person_submitted_and_counts_pe
     facts = claude_turn_facts(rows)
 
     assert (facts.typed, facts.peer) == (2, 1)
+    assert facts.typed_lines == ("typed one", "typed two")
     assert facts.models == ("claude-haiku-5-5", "claude-sonnet-5-5")
+
+
+def test_interactive_typed_line_keeps_its_text_blocks_beside_an_image_and_an_image_alone_is_an_empty_line():
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}
+    rows = [_user("the task"), _assistant(), _user([{"type": "text", "text": "look at this"}, image]),
+            _user([image]), TURN_END]
+
+    facts = claude_turn_facts(rows)
+
+    assert facts.typed_lines == ("look at this", "")
 
 
 def _queued(text, kind="human", mode="prompt"):
@@ -73,6 +84,7 @@ def test_interactive_counts_prompts_absorbed_mid_turn_by_origin():
     facts = claude_turn_facts(rows)
 
     assert (facts.typed, facts.peer) == (2, 1)
+    assert facts.typed_lines == ("typed mid-turn", "typed after the turn")
 
 
 def test_interactive_reads_complete_lines_from_a_byte_cursor(tmp_path):
@@ -270,11 +282,11 @@ def test_codex_named_threads_are_the_sub_agent_activity_thread_ids_of_any_kind()
     assert _facts(*rows).named_threads == (CHILD, "other-thread")
 
 
-def test_codex_user_messages_count_items_not_user_role_response_lines_and_models_are_in_order_of_use():
+def test_codex_typed_lines_are_items_after_the_first_not_user_role_response_lines_and_models_are_in_order_of_use():
     facts = _facts(*_turn("t1", model="gpt-6-luna"), *_turn("t2", model="gpt-6-sol"), _context("t3", "gpt-6-luna"),
                    _event("task_started", turn_id="t3"), _item("t3", "UserMessage"), _user_response("more"))
 
-    assert (facts.user_messages, facts.models) == (3, ("gpt-6-luna", "gpt-6-sol"))
+    assert (len(facts.typed_lines), facts.models) == (2, ("gpt-6-luna", "gpt-6-sol"))
 
 
 def test_codex_identity_is_the_session_meta_and_a_root_has_its_own_id_as_session_id():

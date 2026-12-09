@@ -64,7 +64,12 @@
     unless `--quiet`, after the runtime wrote it to the call's input and
     recorded its outcome: one terminal-safe line, a newline in the text shown
     as `\n`, so the entry is never confused with a tool notice; the CLI's
-    re-emission of the message is not printed again. Notices use the same session identity eligibility and
+    re-emission of the message is not printed again. A line a person
+    submits in the terminal of an interactive task turn (`run --chat`,
+    [providers](providers.md#interactive-task-turns-run---chat)) adds one line
+    `Operator (terminal): <text>` to `activity.txt` only, in the same
+    terminal-safe form, once and in the order the CLI stored it, written
+    while the turn's end rule polls; Claude and Codex calls only. Notices use the same session identity eligibility and
     terminal sanitization as assistant text; an unknown/malformed activity
     payload or display callback failure does not change transport
     validation. Activity is separate from normalized assistant
@@ -152,7 +157,8 @@ derives solely from the validated `.orc` executable and `state.json`.
     `effects/`; `report` additionally reads only `attempt-<n>/usage.json` of
     provider-class steps, or of the attempts a row's `metered_attempts` lists
     ([usage](#report-usage)), whether a row in flight has an
-    `activity.txt`, and the message and outcome files of a provider-class
+    `activity.txt`, the type, size and modification time of a running row's
+    `stdout.txt`, `stderr.txt` and `result.json` (its `last_output_at`), and the message and outcome files of a provider-class
     row's `messages/` ([operator messages](#operator-messages)), never a
     recipe, prompt, stdout or result file. A run directory with a
     `state.json` entry and no evaluated authority was written by the retired
@@ -163,7 +169,9 @@ derives solely from the validated `.orc` executable and `state.json`.
   - <a id="report-markdown"></a>`report` markdown prints the inputs as fenced
     JSON; an `## In Flight` section lists every step running, settling or
     suspended, in start order, each with its number in `## Steps`, label,
-    elapsed time so far, attempt and the path of its readable stream
+    elapsed time so far, attempt, for a running step its last output
+    (`last output <duration> ago`, or `no output yet`; the snapshot's
+    `last_output_at`, [readers](cli.md#evaluated-readers)) and the path of its readable stream
     (after the word `stream`, in backticks: its `activity.txt`, else its
     `stdout.txt`), and, for a call whose task turn runs in a terminal
     ([providers](providers.md#interactive-task-turns-run---chat)) and has no
@@ -308,10 +316,10 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `FAILED`: persisted `state.status` is `failed`.
     - `CRASHED`: persisted `state.status` is `running`, and run-local process metadata confirms the original process identity is no longer alive.
     - `STALLED`: persisted `state.status` is `running`, and the active execution cursor heartbeat or fallback `state.updated_at` is older than the configured stale threshold.
-    - For evaluated authority (profile `evaluated_execution.v1`) the monitor selects the checked header/program/memo route independently of `state.json`, even when that derived file is missing or malformed. It reconstructs the view with the writer lock (`run.lock`): `CRASHED` is that view's `interrupted` status (no writer holds `run.lock` and the run has not ended), and `STALLED` is not emitted. The state-file, process-identity and heartbeat rules apply only to historical flat-route runs. Malformed evaluated authority surfaces a read error and never falls back to historical state.
+    - For evaluated authority (profile `evaluated_execution.v1`) the monitor selects the checked header/program/memo route independently of `state.json`, even when that derived file is missing or malformed. It reconstructs the view with the writer lock (`run.lock`): `CRASHED` is that view's `interrupted` status (no writer holds `run.lock` and the run has not ended). `STALLED` is a `running` view in which a running step's attempt has produced output (its `last_output_at`, [readers](cli.md#evaluated-readers), is not null) and none for longer than `stale_after_seconds`; the event names that step and attempt and its reason reads `quiet for <duration>`. One scan reports one stall per run, the attempt quiet longest; a later stall of another attempt or step is reported once the earlier attempt ends or writes output. An attempt with no output yet is never stalled; a run that is quiet for that long is not necessarily hung, and a silent call is bounded only by its `:timeout-sec`. The state-file, process-identity and heartbeat rules apply only to historical flat-route runs. Malformed evaluated authority surfaces a read error and never falls back to historical state.
   - Freshness classification must prefer the deepest active execution cursor heartbeat, including heartbeats in running reusable call frames, over root `state.updated_at`.
   - A live PID alone is not sufficient process identity. When process identity cannot be confirmed, the monitor must fall back to heartbeat/stale classification rather than suppressing notifications.
-  - The notification ledger is external to watched repositories by default and de-duplicates by resolved workspace path, run directory id, and event kind; `SUSPENDED` additionally includes exact `request_id`, so sequential requests notify separately and repeated scans do not. Existing event keys and ledger entries retain their meaning.
+  - The notification ledger is external to watched repositories by default and de-duplicates by resolved workspace path, run directory id, and event kind; `SUSPENDED` additionally includes exact `request_id`, so sequential requests notify separately and repeated scans do not; `STALLED` of an evaluated run additionally includes the step and attempt, so a stall of one attempt notifies once and a stall of another attempt or step of the same run, once a scan reports it, notifies separately. Existing event keys and ledger entries retain their meaning.
   - Email bodies must use bounded run-local log previews, exclude prompt audits and provider-session transport logs by default, and redact configured SMTP secrets plus simple secret-looking key/value lines.
   - Every command an email suggests (`report`, `resume`, and for `SUSPENDED` the `input get`, `input answer` and `input cancel` shapes) is one line `- cd <workspace> && python -m orchestrator ...`, where `<workspace>` is the monitored workspace as an absolute path quoted for the shell, so it runs from any directory.
   - v2.2 lowered structured-control nodes appear in snapshots as ordinary top-level entries:
