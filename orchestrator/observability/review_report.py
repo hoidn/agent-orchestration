@@ -395,6 +395,16 @@ def _findings(findings: list[dict[str, Any]] | None, delivered: bool = True,
                    + _stances(positions.get((f["seat"], f["index"]), [])) + "</div>" for f in findings)
 
 
+def _places(view: dict[str, Any]) -> list[tuple[str, str, dict[str, list[dict]]]]:
+    """The rows of a round's disagreement table: `(class, where, {seat: findings})`."""
+    rows = [("passage", f"lines {p['lines'][0]}–{p['lines'][1]}", p["by"]) for p in view["passages"]]
+    if view["whole"]:
+        rows.append(("whole", "about the whole document", view["whole"]))
+    if view["missing"]:
+        rows.append(("not-found", "quote not found in the subject", view["missing"]))
+    return rows
+
+
 def _disagreement(panel: dict[str, Any]) -> str:
     parts = ['<h2 id="disagreement">Where they disagree</h2>']
     for rnd in panel["rounds"]:
@@ -403,12 +413,7 @@ def _disagreement(panel: dict[str, Any]) -> str:
         positions = panel["positions"] if rnd is panel["rounds"][-1] else {}     # cross-examined: the last round
         parts.append(f"<h3>Round {rnd['n']}</h3><p class=acceptance>{_e(acceptance(rnd['cells']))}</p>"
                      "<table><tr><th>where</th>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>")
-        rows = [("passage", f"lines {p['lines'][0]}–{p['lines'][1]}", p["by"]) for p in view["passages"]]
-        if view["whole"]:
-            rows.append(("whole", "about the whole document", view["whole"]))
-        if view["missing"]:
-            rows.append(("not-found", "quote not found in the subject", view["missing"]))
-        for kind, where, by in rows:
+        for kind, where, by in _places(view):
             parts.append(f'<tr class="{kind}"><td>{_e(where)}</td>'
                          + "".join(f"<td>{_findings(by.get(name), name in delivered, positions)}</td>"
                                    for name in names)
