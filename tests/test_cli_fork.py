@@ -351,3 +351,13 @@ def test_a_rerun_step_cannot_write_a_source_outside_the_workspace(tmp_path, monk
     monkeypatch.setenv("TAMPER_SOURCE", str(kit.source))
     fork = _fork(kit, run_id, tmp_path, "--rerun", at=SITE.format("docs"))
     assert (fork.returncode, kit.source.read_bytes() == source) == (0, True), fork.stderr
+
+
+def test_a_forks_plan_cancels_nothing_so_it_warns_of_no_rollback(tmp_path):
+    """The fork's journal ends before SITE, so its plan cuts nothing: no step is cancelled and resume's warning about
+    files that cancelled steps wrote has nothing to say."""
+    kit, snapshots, run_id = _parent(tmp_path)
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP)
+    rebased = [row for row in _journal(tmp_path / "fork" / "workspace") if row["record"] == "rebased"]
+    assert (fork.returncode, [row["from_offset"] for row in rebased], "rolled back" in fork.stdout + fork.stderr) == (
+        0, [None], False), fork.stderr
