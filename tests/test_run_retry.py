@@ -318,3 +318,95 @@ def test_a_capped_run_retries_an_attempt_that_left_no_usage_file_and_the_cap_ref
     assert (stopped.returncode, _calls(root)) == (1, 1), stopped.stderr
     assert [row["record"] for row in _usage_memo(root)] == ["started", "failed"]
     assert "[spend_cap_unmetered]" in stopped.stderr
+
+
+# Task 3: parallel maps and interrupts (RT10, RT11)
+
+def _item(run_root: Path, index: int) -> list[tuple]:
+    """Map item `index`'s rows: (record, attempt)."""
+    return [(row["record"], row["attempt"]) for row in _memo(run_root)
+            if f"par-map:r[{index}]" in row.get("identity", "") and row["record"] in {"started", "failed", "committed"}]
+
+
+def _rows_hold(kit, check):
+    runs = kit.ws / ".orchestrate" / "runs"
+    return lambda: runs.exists() and any(check(root) for root in runs.iterdir())
+
+
+def test_a_map_item_is_retried_while_its_siblings_run(kit) -> None:
+    kit.plan({"item0": "block", "item1": "fail_first:1", "item2": "block"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "0")
+    try:
+        _wait_for(_rows_hold(kit, lambda root: ("committed", 2) in _item(root, 1)), process)
+        run_root = _run_root(kit)
+        assert _item(run_root, 1) == [("started", 1), ("failed", 1), ("started", 2), ("committed", 2)]
+        assert _item(run_root, 0) == _item(run_root, 2) == [("started", 1)]
+    finally:
+        kit.release("item0")
+        kit.release("item2")
+    _, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, kit.launches("item1")) == (0, 2), stderr
+
+
+def test_an_item_out_of_retries_fails_the_map_after_its_siblings_commit(kit) -> None:
+    kit.plan({"item0": "block", "item1": "fail", "item2": "block"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "0")
+    try:
+        _wait_for(_rows_hold(kit, lambda root: ("failed", 2) in _item(root, 1)), process)
+    finally:
+        kit.release("item0")
+        kit.release("item2")
+    _, stderr = process.communicate(timeout=120)
+
+    run_root = _run_root(kit)
+    records = [row["record"] for row in _memo(run_root)]
+    assert process.returncode == 1, stderr
+    assert _item(run_root, 0) == _item(run_root, 2) == [("started", 1), ("committed", 1)]
+    assert _item(run_root, 1) == [("started", 1), ("failed", 1), ("started", 2), ("failed", 2)]
+    assert records[-1] == "terminal" and records.count("terminal") == 1
+    assert len(resume_lines(stderr)) == 1
+
+
+def test_ctrl_c_during_a_wait_exits_130_with_one_resume_line(kit) -> None:
+    kit.plan({"serial": "fail_first:1"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "600000")
+    _wait_for(_serial_failed(kit), process)
+
+    process.send_signal(signal.SIGINT)
+    _, stderr = process.communicate(timeout=30)
+
+    assert (process.returncode, len(resume_lines(stderr)), kit.launches("serial")) == (130, 1, 1), stderr
+    assert _serial(_run_root(kit)) == [("started", 1), ("failed", 1)]
+
+
+def _interrupted_map_wait(kit) -> tuple[subprocess.Popen, str, float]:
+    """A map whose item 1 waits to retry while its siblings have committed; SIGINT during that wait."""
+    kit.plan({"item1": "fail_first:1"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "600000")
+    _wait_for(_rows_hold(kit, lambda root: ("failed", 1) in _item(root, 1)
+                         and ("committed", 1) in _item(root, 0) and ("committed", 1) in _item(root, 2)), process)
+    signalled = time.monotonic()
+    process.send_signal(signal.SIGINT)
+    _, stderr = process.communicate(timeout=60)
+    return process, stderr, time.monotonic() - signalled
+
+
+def test_ctrl_c_during_a_wait_in_a_map_does_not_wait_for_the_delay(kit) -> None:
+    process, stderr, took = _interrupted_map_wait(kit)
+
+    assert (process.returncode, len(resume_lines(stderr)), kit.launches("item1")) == (130, 1, 1), stderr
+    assert took < 30
+    run_root = _run_root(kit)
+    assert _item(run_root, 1) == [("started", 1), ("failed", 1)]
+    assert "terminal" not in [row["record"] for row in _memo(run_root)]
+
+
+def test_resume_after_an_interrupted_wait_starts_the_next_attempt(kit) -> None:
+    process, stderr, _ = _interrupted_map_wait(kit)
+    assert process.returncode == 130, stderr
+
+    resumed = _resume(kit)
+
+    assert (resumed.returncode, kit.launches("item1")) == (0, 2), resumed.stderr
+    assert _item(_run_root(kit), 1) == [("started", 1), ("failed", 1), ("started", 2), ("committed", 2)]

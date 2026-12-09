@@ -6,13 +6,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Queue
 import re
-from threading import get_ident
+from threading import Event, get_ident
 
 from orchestrator.contracts.closed_program.sites import _ast_nodes
 from orchestrator.providers.executor import ProviderExecutor
 from orchestrator.providers.registry import ProviderRegistry
 
-from . import effect_execution, effect_inputs, run_ref
+from . import effect_execution, effect_inputs, retry, run_ref
 from .machine import site_nodes
 from .memo import MemoError, read_memo
 from .values import EvaluatedValue, coerce_evaluated_value
@@ -92,16 +92,28 @@ class _Worker:
         self.coordinator, self.token = coordinator, token
 
     def __call__(self, node, operands, identity, owner, reader, **kwargs):
-        prepared = self.coordinator.request('prepare', self.token, node, operands, identity, owner, reader, kwargs)
-        if isinstance(prepared, EvaluatedValue):
-            return prepared
+        """The item's effect; after a failure the coordinator admitted for retry (`retry_at`), wait on this thread
+        and ask for the next attempt (design run_retry RT10). The wait ends at once when the coordinator stops."""
+        used = 0
+        while True:
+            prepared = self.coordinator.request('prepare', self.token, node, operands, identity, owner, reader, kwargs)
+            if isinstance(prepared, EvaluatedValue):
+                return prepared
+            try:
+                return self._attempt(prepared, used)
+            except Exception as exc:
+                if getattr(exc, 'retry_at', None) is None or retry.wait_until(exc.retry_at, self.coordinator.stopping):
+                    raise
+                used += 1
+
+    def _attempt(self, prepared, used):
         attempt, lifecycle = prepared
         try:
             try:
                 outcome = self._perform(attempt, lifecycle)
             except Exception as exc:
-                return self.coordinator.request('finish', self.token, attempt, None, exc)
-            return self.coordinator.request('finish', self.token, attempt, outcome, None)
+                return self.coordinator.request('finish', self.token, attempt, None, exc, used)
+            return self.coordinator.request('finish', self.token, attempt, outcome, None, used)
         finally:
             attempt.attempt_files.close()
 
@@ -148,6 +160,7 @@ class ParallelCoordinator:
         self.deferred = deque()
         self.granting_deferred = False
         self.fatal = None
+        self.stopping = Event()     # set with `fatal`: a worker waiting to retry stops waiting
         self.checked_sites = site_nodes(authority.program)
 
     def __call__(self, *args, **kwargs):
@@ -244,6 +257,7 @@ class ParallelCoordinator:
         """Fail every later request; an interrupt stays an interrupt, so the run ends as interrupted (design P3)."""
         kept = not isinstance(exc, Exception) or isinstance(exc, ParallelPublicationError)
         self.fatal = exc if kept else ParallelPublicationError(exc)
+        self.stopping.set()
         while self.deferred:
             self.deferred.popleft()[2].set_exception(self.fatal)
 
@@ -325,7 +339,9 @@ class ParallelCoordinator:
         self.e1_ack = acknowledgement
         return acknowledgement
 
-    def _finish(self, token, attempt, outcome, error):
+    def _finish(self, token, attempt, outcome, error, used=0):
+        """Publish the attempt's outcome. A failure is first offered to `retry.decide` here, on the coordinator's
+        thread, which alone reads the memo and `/proc`; `used` is the item's retries of this effect so far."""
         from . import runtime
         if self.active.get(attempt.identity) is not token:
             raise MemoError('memo_inconsistent', 'attempt has no registered item owner')
@@ -333,6 +349,8 @@ class ParallelCoordinator:
         try:
             if error is not None and run_ref.parallel_run_ref_authority_failure(error):
                 raise ParallelPublicationError(error) from error
+            if error is not None:
+                retry.decide(attempt, error, used)
             result = runtime.finish_effect(attempt, outcome, error=error, fatal_publication=True)
             successful = True
             return result

@@ -2,8 +2,10 @@
 
 The policy is the invocation's (`RunAuthority.max_retries`, `retry_delay_ms`; `--max-retries`, `--retry-delay`) and is
 never stored. A retry is the effect's next attempt, made by the rule `resume` uses (`runtime.prepare_effect`); this
-module only decides and waits. Caller: `runtime._start_and_perform_effect`, before the attempt's `failed` row is
-written; the loop in `runtime._execute_effect` waits and prepares the next attempt.
+module only decides and waits. Callers: `runtime._start_and_perform_effect` (a serial effect) and
+`parallel.ParallelCoordinator._finish` (a map item, on the coordinator's thread), each before the attempt's `failed`
+row is written; the loops in `runtime._execute_effect` and `parallel._Worker.__call__` wait and prepare the next
+attempt.
 """
 
 from __future__ import annotations

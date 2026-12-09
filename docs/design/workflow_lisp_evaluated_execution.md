@@ -3054,6 +3054,13 @@ memo ordering remain with their respective handlers.
 - The result is a list in the order of the input.
 - One writer appends to the memo (M1). Evaluations send it records; they
   never write.
+- An item whose provider call failed in a way the invocation retries
+  (`--max-retries`, [run retry](run_retry.md) RT10) is retried by the item's
+  own worker, under its own budget, while its siblings run: the coordinator
+  decides on its own thread, before the `failed` row is published, and the
+  worker waits and asks for the next attempt. A waiting item keeps its slot
+  of `:parallel`. When the coordinator stops (an interrupt, a publication
+  failure) every wait ends and no retry starts.
 - When an item fails, the others run to completion and their results are
   committed. The map then fails. Resume reuses each item's committed prefix
   and executes only missing effects. A cut (C10), like an invalidation, is a whole journal suffix and does not keep a sibling item's later commits. D3 admits interleaved independent prefixes

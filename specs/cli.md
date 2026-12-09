@@ -1226,7 +1226,12 @@ tmux server, and exits immediately with the first signal's status, without
 other cleanup or `resume` line; a run-reference child still running may then be
 left behind. A run killed by SIGKILL leaves an interactive call's client and
 its server running: `resume` and `invalidate` then refuse
-`resume_attempt_process_alive` with its commands (below).
+`resume_attempt_process_alive` with its commands (below). A signal during the
+wait before a retry (Retry, above) ends the run in the same way, in a serial
+step and inside a parallel map alike, without waiting for the delay: the
+journal ends with the `failed` row, no terminal and no further attempt is
+recorded, and `resume` starts the effect's next attempt with the whole retry
+budget. A run killed during the wait leaves the same journal.
 Only `run`, `resume` and the routes that evaluate a run (`py`, the REPL's
 `:run`) handle these signals, and only while the run is evaluating; the other
 commands keep their own handling (Python's default unless the command handles
