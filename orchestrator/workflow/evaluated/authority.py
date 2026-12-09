@@ -77,6 +77,8 @@ class RunAuthority:
     # Attempt directories already pending when this invocation began (spend_cap.pending_attempts): cut off,
     # never in flight. None when unknown, so every attempt without usage counts as unmetered.
     cut_off_attempts: frozenset[str] | None = field(default=None, compare=False, repr=False)
+    # This invocation's `--snapshots DIR` (snapshots.py); never stored, not authority.
+    snapshot_root: Path | None = field(default=None, compare=False, repr=False)
     # The run's earlier programs (C10), each with the offset of the `rebased` record that ended it; `program` is the
     # current one. () for a run that never switched program.
     earlier: tuple[tuple[ClosedProgram, int], ...] = field(default=(), repr=False)

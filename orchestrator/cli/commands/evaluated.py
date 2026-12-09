@@ -291,12 +291,12 @@ def chat_flags(flag) -> tuple[bool, bool]:
     return flag is not False, flag is True
 
 
-def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False) -> int:
+def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, snapshots: Path | None = None) -> int:
     """Rebuild and compare before loading the stored program, pins or memo.
 
     `terminal_lines` (the command line sets it) prints progress, recovery lines and the result;
     `max_cost_usd` is this invocation's spend cap, `chat` its open-input launch and `interactive` its request for
-    interactive task turns (`chat_flags`), none stored. `accept_changes` is the bare flag (True) or a plan
+    interactive task turns (`chat_flags`), and `snapshots` its `--snapshots DIR`, none stored. `accept_changes` is the bare flag (True) or a plan
     token (`--accept-changes=TOKEN`): the plan it names is accepted before anything is evaluated (C10).
     """
     reporter = TerminalReporter(run_root.name, run_root, workspace=workspace, quiet=quiet, state_dir=state_dir,
@@ -312,8 +312,8 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
         exit_code, _ = _execute_reported(
             reporter, execute_pure_resume, authority, inputs, stored_program=authority.program,
             plan_for=lambda exc: _divergence_plan(exc, planned, inputs, workspace, provider_io),
-            spend_cap_usd=max_cost_usd, run_id=run_root.name, workspace=workspace, provider_io=provider_io, stream_output=stream_output,
-            chat=chat, interactive=interactive)
+            spend_cap_usd=max_cost_usd, snapshot_root=snapshots, run_id=run_root.name, workspace=workspace,
+            provider_io=provider_io, stream_output=stream_output, chat=chat, interactive=interactive)
         return exit_code
     except LispFrontendCompileError as exc:
         for diagnostic in exc.diagnostics:
@@ -421,7 +421,8 @@ def run_evaluated_workflow(
                 chat, interactive = chat_flags(getattr(args, "chat", False))
                 exit_code, value = _execute_reported(
                     reporter, execute_pure_run, authority, bound_inputs,
-                    spend_cap_usd=getattr(args, "max_cost_usd", None), run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
+                    spend_cap_usd=getattr(args, "max_cost_usd", None), snapshot_root=getattr(args, "snapshots", None),
+                    run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
     finally:
@@ -555,7 +556,7 @@ def _run_outputs(exit_code, value):
 
 
 def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *, stored_program=None,
-                      spend_cap_usd=None, plan_for=None, **kwargs):
+                      spend_cap_usd=None, snapshot_root=None, plan_for=None, **kwargs):
     """Run `execute` with the reporter as memo observer and error sink; Ctrl-C also prints the resume line.
     `plan_for(exc)` gives the plan printed with a refusal (resume only)."""
     def on_error(exc: Exception) -> None:
@@ -565,7 +566,8 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
     try:
         cut_off = None if spend_cap_usd is None else _pending_at_start(authority)
         exit_code, value = execute(replace(authority, observer=reporter.record, spend_cap_usd=spend_cap_usd,
-                                           cut_off_attempts=cut_off), inputs, on_error=on_error, **kwargs)
+                                           cut_off_attempts=cut_off, snapshot_root=snapshot_root),
+                                   inputs, on_error=on_error, **kwargs)
     except KeyboardInterrupt:
         reporter.run_failed()
         reporter.ended("interrupted")

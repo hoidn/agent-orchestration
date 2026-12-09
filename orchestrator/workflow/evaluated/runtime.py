@@ -32,6 +32,7 @@ from .prompts import is_two_turn
 from .providers import (AGY_FORK_DELIVERY_NAME, ProviderPerformerError, provider_result, provider_transport,
                         two_turn_capable)
 from .spend_cap import check_spend_cap
+from .snapshots import snapshot_before
 from .agent_sessions import allocation_result
 from . import effect_execution
 from .effect_execution import PreparedAttempt, ExternalOutcome, perform_external
@@ -415,6 +416,7 @@ def prepare_effect(
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views))
     _check_two_turn(provider_executor, node, identity)     # before the cap: its refusal names the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
+    snapshot_before(authority, snapshot, node, identity, workspace)
     if baseline is not None and node.get("repeat") == "never":
         raise effect_inputs._PreflightRefusal("lexical_restore_pending_effect_unsafe",
             f"{identity}: effect declares that it must not be repeated", identity=identity)

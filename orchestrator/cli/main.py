@@ -42,6 +42,26 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def snapshots_dir(value: str):
+    """`--snapshots DIR`, absolute; refused inside the workspace, the working directory (S3)."""
+    from pathlib import Path
+    from orchestrator.workflow.evaluated.snapshots import SnapshotRootError, snapshot_root
+    try:
+        return snapshot_root(value, Path.cwd())
+    except SnapshotRootError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _add_snapshots(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--snapshots',
+        type=snapshots_dir,
+        metavar='DIR',
+        help='Copy the workspace into DIR/<run id>/ before the run\'s first effect and before each provider step, '
+             'for `fork`; DIR lies outside the workspace'
+    )
+
+
 def _add_chat(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--chat',
@@ -335,6 +355,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Path to a Workflow Lisp .orc source file'
     )
     _add_run_options(run_parser)
+    _add_snapshots(run_parser)
     _add_frontend_flags(run_parser)
     _hide_flags(run_parser, HIDDEN_RUN_FLAGS)
 
@@ -507,6 +528,7 @@ def create_parser() -> argparse.ArgumentParser:
         help='Enable debug logging and state backups'
     )
     _add_spend_cap(resume_parser)
+    _add_snapshots(resume_parser)
     _add_chat(resume_parser)
     resume_parser.add_argument(
         '--stream-output',
@@ -612,6 +634,15 @@ def create_parser() -> argparse.ArgumentParser:
     invalidate_parser.add_argument('run_id', type=str, help='Run ID to invalidate')
     invalidate_parser.add_argument('identity', type=str, help='Full canonical evaluated effect identity')
     invalidate_parser.add_argument('--state-dir', type=str, help='Override default state directory')
+
+    fork_parser = subparsers.add_parser(
+        'fork', help='Continue a copy of a finished run from one provider step with one setting changed')
+    fork_parser.add_argument('run_id', metavar='RUN_ID')
+    fork_parser.add_argument('--at', required=True, metavar='SITE', help='The provider site, as the site table spells it')
+    fork_parser.add_argument('--model', metavar='M', help='The model to put at the site')
+    fork_parser.add_argument('--snapshots', required=True, type=snapshots_dir, metavar='DIR',
+                             help='The --snapshots DIR of the parent run')
+    fork_parser.add_argument('--into', required=True, metavar='FORK_DIR', help='The new fork directory')
 
     input_parser = subparsers.add_parser(
         'input',
@@ -833,6 +864,9 @@ def _main(args: Optional[list]) -> int:
             parsed_args.identity,
             state_dir=parsed_args.state_dir,
         )
+    elif parsed_args.command == 'fork':
+        from orchestrator.cli.commands.fork import fork_command
+        return fork_command(parsed_args)
     elif parsed_args.command == 'input':
         from orchestrator.cli.commands import human_input_command
         return human_input_command(parsed_args)
