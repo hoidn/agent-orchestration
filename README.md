@@ -100,7 +100,7 @@ the same source runs against different agents.
 | `{}` | required field missing; rejected |
 
 A second example adds a loop and parallel calls. Claude writes a document;
-Claude, Codex and Gemini review it side by side; unless all three accept,
+Claude, Codex and Gemini (through Google's `agy` CLI) review it side by side; unless all three accept,
 Claude revises it with their verdicts, for at most four rounds. This is
 [`workflows/examples/panel_review.orc`](workflows/examples/panel_review.orc),
 and it compiles with the command in its header.
@@ -251,14 +251,14 @@ and the normative [spec index](specs/index.md).
 | | |
 | --- | --- |
 | First commit | 2025-09-14 |
-| Commits through the measured snapshot | 3,199 |
-| Python in `orchestrator/` | 226,951 code lines; 257,091 total lines in 443 files |
-| Test source | 572 test modules; 8,328 test function definitions |
-| Contract history at the measured snapshot | DSL v1.1 through v2.38; current source admission is described above |
+| Commits through the measured snapshot | 6,416 |
+| Python in `orchestrator/` | 189,753 code lines; 220,821 total lines in 388 files |
+| Test source | 690 test modules; 11,738 test function definitions |
+| Contract history at the measured snapshot | DSL v1.1 through v2.40; one target, 2.40, is compiled today ([versions](#versions-and-compatibility)) |
 | Agent CLIs driven | Codex, Claude Code, Google Antigravity (`agy`), Gemini CLI, oh-my-pi |
-| Runtime dependencies | `jsonschema`, `PyYAML`; Python 3.11+ and `bash` |
+| Runtime dependencies | `jsonschema`, `PyYAML`, and for the dashboard's rendering `markdown-it-py` and `latex2mathml`; Python 3.11+ and `bash` |
 
-Counts are pinned to `6005b5c1` (2026-10-15), using committed files.
+Counts are pinned to `e1405835a` (2026-12-09), using committed files.
 Python counts use `scc` 4.1.0 with `--no-config --no-gitignore --no-ignore
 --include-ext py`, including the demo package. Test counts use
 `tests/**/test_*.py` and its `test_*` function/async-function definitions;
@@ -299,7 +299,7 @@ statuses follow the
 ```bash
 git clone https://github.com/hoidn/agent-orchestration.git
 cd agent-orchestration
-python3 -m venv .venv && source .venv/bin/activate   # Python 3.11 or later
+python3 -m venv .venv && source .venv/bin/activate   # Python 3.11 or later; on Debian or Ubuntu, first: apt install python3-venv
 pip install -e ".[dev]"
 python -m orchestrator --help
 ```
@@ -332,6 +332,10 @@ python -m orchestrator run workflows/examples/plan_review_execute.orc \
   --dry-run
 ```
 
+To experiment, edit the example in place or copy it under the same file
+name: a module's file is named after its `defmodule`, and the compiler
+refuses a copy under another name (`module_path_mismatch`).
+
 Drop `--dry-run` to run it for real. The example calls the `claude` and
 `codex` CLIs, so both must be installed and logged in. A run that stops
 partway, or that you interrupt with Ctrl-C, resumes from its last committed
@@ -361,7 +365,7 @@ Inspect a run:
 | Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Send a message to a running call, or reopen an ended call's conversation | while the run runs (its calls open their input unless it was started with `--no-chat`), `python -m orchestrator message <run_id> "text"`; the dashboard's Chat tab shows the command for each step, and `dashboard --terminal` adds a browser terminal; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Work in the agent's own terminal during a call | start the run with `--chat`: a two-turn Claude, Codex or `agy` call runs its task turn in its CLI's terminal UI in a private tmux server, the console prints the command to attach, and `dashboard --terminal` links to it from the Chat tab; how to: [type into a live call](docs/workflow_monitoring.md#type-into-a-live-call); rules: [interactive task turns](specs/providers.md#interactive-task-turns-run---chat) |
-| Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
+| Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor --config <file>`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
 
 If agent behavior looks wrong, read the composed prompt before changing
 workflow logic. If routing looks wrong, read `state.json` and the declared

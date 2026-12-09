@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import NoReturn
 
 from .conditionals import CondClauseRewrite, normalize_condition_expr, rewrite_cond_clauses
 
@@ -36,6 +37,7 @@ from .type_env import (
     UnionTypeRef,
     VariantCaseTypeRef,
     type_refs_compatible,
+    unknown_field_notes,
 )
 from .typecheck_context import (
     _type_label,
@@ -236,12 +238,7 @@ def resolve_field_access(
                 span=span,
                 form_path=form_path,
             )
-        raise_error(
-            f"unknown field `{field_name}`",
-            code="record_field_unknown",
-            span=span,
-            form_path=form_path,
-        )
+        _raise_unknown_variant_field(base_type, field_name, span=span, form_path=form_path)
     if isinstance(base_type, UnionTypeRef):
         possible = proof_scope.facts.get(binding_identity) if binding_identity is not None else None
         variant_name = _singleton_variant(possible)
@@ -255,10 +252,13 @@ def resolve_field_access(
                     form_path=form_path,
                 )
             raise_error(
-                f"unknown field `{field_name}`",
+                f"unknown field `{field_name}` for union `{base_type.name}`",
                 code="record_field_unknown",
                 span=span,
                 form_path=form_path,
+                notes=unknown_field_notes(field_name, tuple(dict.fromkeys(
+                    field.name for variant in base_type.definition.variants for field in variant.fields
+                ))),
             )
         variant_type = type_env.union_variant(
             base_type,
@@ -280,17 +280,28 @@ def resolve_field_access(
                 span=span,
                 form_path=form_path,
             )
-        raise_error(
-            f"unknown field `{field_name}`",
-            code="record_field_unknown",
-            span=span,
-            form_path=form_path,
-        )
+        _raise_unknown_variant_field(variant_type, field_name, span=span, form_path=form_path)
     raise_error(
         f"type `{_type_label(base_type)}` does not support field access",
         code="record_field_unknown",
         span=span,
         form_path=form_path,
+    )
+
+
+def _raise_unknown_variant_field(
+    variant_type: VariantCaseTypeRef,
+    field_name: str,
+    *,
+    span,
+    form_path: tuple[str, ...],
+) -> NoReturn:
+    raise_error(
+        f"unknown field `{field_name}` for variant `{variant_type.variant_name}` of `{variant_type.union_name}`",
+        code="record_field_unknown",
+        span=span,
+        form_path=form_path,
+        notes=unknown_field_notes(field_name, tuple(field.name for field in variant_type.definition.fields)),
     )
 
 

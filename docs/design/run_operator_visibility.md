@@ -11,8 +11,8 @@ dashboard, `monitor`) answer five questions from data the runtime already has.
 [processes and interruption](#processes-and-interruption) (P1 to P3),
 [live output](#live-output) (V1 to V3), [readable rows](#readable-rows) (R1 to R6, R2 and
 R3 as amended), [usage by default](#usage-by-default) (M1 to M3),
-[messages and launch](#messages-and-launch) (E1 to E5) and the
-[dashboard's presentation](#dashboard-presentation) (D1 to D5). Designed, not built:
+[messages and launch](#messages-and-launch) (E1 to E5), the
+[dashboard's presentation](#dashboard-presentation) (D1 to D5) and
 [liveness](#liveness) (L1, L2). The
 owner agreed to the direction ("yes; write up the design and plan"); an independent review
 returned "accept after fixes" (no blocker, six majors), which this text carries. The
@@ -90,8 +90,13 @@ is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that
 - Dashboard (D1 to D5). The run list and run page of `orchestrator/dashboard/` follow
   D1 to D5; [specs/cli.md](../../specs/cli.md#evaluated-readers) states the layout,
   including that the content-security policy leaves no copy button.
-- Not yet: `report` shows no last-output time; `monitor` never classifies an evaluated
-  run as stalled; a provider call has no default deadline.
+- Liveness (L1, L2). `last_output` in `orchestrator/workflow/evaluated/views.py` gives a
+  running row's `last_output_at`, which `report` and the dashboard show;
+  `_classify_evaluated_run` in `orchestrator/monitor/classifier.py` reports `STALLED`, and
+  the notification ledger keys it by step and attempt;
+  [specs/cli.md](../../specs/cli.md#evaluated-readers) and
+  [specs/observability.md](../../specs/observability.md) state the rules.
+- Not yet: a provider call has no default deadline.
 
 ## Live Output
 
@@ -353,9 +358,9 @@ The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a 
 
 **D1. The run list is one readable row per run.** A status chip, the workflow as its directory and file name, the workspace and the local start time, what is happening now in words (the in-flight rows' labels, the failing row and its error code, or the result), step counts and elapsed time. The row links to the run page. Filter links narrow the list by status. Raw run ids and ISO timestamps are not on this page.
 
-**D2. The run page shows the run at a glance.** A summary bar (status, workflow, workspace, run id, start, elapsed, steps done, usage), and the steps as cards: a parallel map is one card with its count line and one row per item, each row with a status icon, its label (R2), its produced file or attempt number, and its time.
+**D2. The run page shows the run at a glance.** A summary bar (status, workflow, workspace, run id, start, elapsed, steps done, usage; the steps done are counted over the rows that are not invalidated, and the invalidated rows are counted after them, as `report` counts them apart), and the steps as cards: a parallel map is one card with its count line and one row per item, each row with a status icon, its label (R2), its produced file or attempt number, and its time.
 
-**D3. The selected step's output sits beside the steps.** One panel with six tabs (Activity, Prompt, Result, Errors, Chat, designed in [the chat tab design](dashboard_chat.md#level-1-the-command), and Source, which shows the step's form in its `.orc` file and whose rules are in the [CLI readers](../../specs/cli.md#evaluated-readers)), chosen by query parameters. Activity shows the tail of the step's readable stream (V3), labelled as unmasked provider output. The default selection is the first in-flight row, else the last failed row, else the last row.
+**D3. The selected step's output sits beside the steps.** One panel with six tabs (Activity, Prompt, Result, Errors, Chat, designed in [the chat tab design](dashboard_chat.md#level-1-the-command), and Source, which shows the step's form in its `.orc` file and whose rules are in the [CLI readers](../../specs/cli.md#evaluated-readers)), chosen by query parameters. Activity shows the tail of the step's readable stream (V3), labelled as unmasked provider output for a provider-class row. The default selection is the first in-flight row, else the last failed row, else the last row, among the rows that are not invalidated when the run has any; an invalidated row's panel says that its result is not part of the run's outcome.
 
 **D4. A running run's pages refresh themselves.** A page whose run is running reloads every 5 seconds and keeps its selection; a page whose run has ended does not. There is no client framework and no build step. A reload of the whole page is the accepted first form.
 

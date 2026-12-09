@@ -4,7 +4,8 @@
 directory with the installed `orchestrator` command: wrap a shell script as a
 step, run it, read a failure, fix it and continue the same run. No model is
 called. Every output below was produced by running the commands shown; your
-run ids and paths will differ.
+run ids, paths, times, offsets and plan tokens will differ. The build key and
+program digest are the same on every machine and can change between releases.
 
 ## Install and start
 
@@ -114,12 +115,12 @@ $ orchestrator compile grow.orc
 using commands.json beside grow.orc
 {
   "artifact_paths": {
-    "closed_program": "/home/you/first-pipeline/.orchestrate/build/06ba4f273d09d95c/closed_program.json"
+    "closed_program": "/home/you/first-pipeline/.orchestrate/build/91d328a8f98dbc95/closed_program.json"
   },
-  "build_key": "06ba4f273d09d95c",
-  "build_root": "/home/you/first-pipeline/.orchestrate/build/06ba4f273d09d95c",
+  "build_key": "91d328a8f98dbc95",
+  "build_root": "/home/you/first-pipeline/.orchestrate/build/91d328a8f98dbc95",
   "entry_workflow": "grow::run",
-  "program_digest": "sha256:4a0843feb3d2f7b4b542d1d259176f8f14d727897afdf3974d07976156bd315a",
+  "program_digest": "sha256:6f973852e6ce306d169f19131b99863242695977dbbd6e31a253bfc58ae61c49",
   "sites": 2
 }
 ```
@@ -140,19 +141,20 @@ one two three
 ```console
 $ orchestrator run grow.orc --input file=notes.txt --input target=5
 using commands.json beside grow.orc
-run     20261112T060138Z-bq9zwh  /home/you/first-pipeline/.orchestrate/runs/20261112T060138Z-bq9zwh
+run     20261209T180718Z-coew9t  /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t
 start   workflow:grow::run / loop:pads[1] / words  attempt 1
 commit  workflow:grow::run / loop:pads[1] / words  attempt 1
 start   workflow:grow::run / loop:pads[1] / else / padded  attempt 1
 failed  workflow:grow::run / loop:pads[1] / else / padded  attempt 1  [command_exit_nonzero]
-        stderr: /home/you/first-pipeline/.orchestrate/runs/20261112T060138Z-bq9zwh/effects/916a1013837e190c3975e6c21d5f0d0af43ec4d55213789a8060cdbaa725a650/attempt-1/stderr.txt
+        stderr: /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t/effects/916a1013837e190c3975e6c21d5f0d0af43ec4d55213789a8060cdbaa725a650/attempt-1/stderr.txt
         | Traceback (most recent call last):
         |   File "/home/you/first-pipeline/pad.py", line 5, in <module>
         |     filler = open("filler.txt").read()
         |              ~~~~^^^^^^^^^^^^^^
         | FileNotFoundError: [Errno 2] No such file or directory: 'filler.txt'
 [command_exit_nonzero] evaluated command failed with exit code 1
-resume  cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh
+resume  cd /home/you/first-pipeline && orchestrator resume 20261209T180718Z-coew9t
+ended   failed  0:00:00  /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t
 ```
 
 A **run** is one execution, recorded under `.orchestrate/runs/<run id>`. The
@@ -164,7 +166,9 @@ round 1 committed and the pad failed. The `failed` block names the error code,
 the file that holds the step's error output and its last lines: `filler.txt`
 does not exist. The `resume` line is the command that continues this run;
 it starts with `cd` into the workspace so that it works from any directory,
-and from `first-pipeline` the part after `&&` is enough. The command exits 1.
+and from `first-pipeline` the part after `&&` is enough. The last line,
+`ended`, recaps how the run ended, how long this command took and the run's
+directory. The command exits 1.
 
 ## Fix the cause and resume
 
@@ -176,7 +180,7 @@ more
 <!-- run: printed -->
 ```console
 $ orchestrator resume <run id>
-run     20261112T060138Z-bq9zwh  /home/you/first-pipeline/.orchestrate/runs/20261112T060138Z-bq9zwh
+run     20261209T180718Z-coew9t  /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t
 start   workflow:grow::run / loop:pads[1] / else / padded  attempt 2
 [effect_rerun] workflow:grow::run / loop:pads[1] / else / padded attempts=[1]
 commit  workflow:grow::run / loop:pads[1] / else / padded  attempt 2
@@ -187,11 +191,12 @@ commit  workflow:grow::run / loop:pads[2] / else / padded  attempt 1
 start   workflow:grow::run / loop:pads[3] / words  attempt 1
 commit  workflow:grow::run / loop:pads[3] / words  attempt 1
 {"pads":2,"reached":true}
+ended   completed  0:00:01  /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t
 ```
 
 The `[effect_rerun]` line notes that the failed step runs again. The committed count of
-round 1 did not run again; the pad ran as attempt 2. The last line, on
-standard output, is the result as JSON, and the command exits 0.
+round 1 did not run again; the pad ran as attempt 2. The line before `ended`,
+on standard output, is the result as JSON, and the command exits 0.
 
 ## Look at a finished run
 
@@ -201,12 +206,12 @@ $ orchestrator report | head -n 9
 # Workflow Status
 
 ## Run
-- run_id: `20261112T060138Z-bq9zwh`
+- run_id: `20261209T180718Z-coew9t`
 - status: `completed`
 - workflow_file: `grow.orc`
-- started_at: `2026-11-12T06:01:38.710578+00:00`
-- updated_at: `2026-11-12T06:01:39.455474+00:00`
-- memo_offset: `12760`
+- started_at: `2026-12-09T18:07:18.856142+00:00`
+- updated_at: `2026-12-09T18:07:20.555251+00:00`
+- memo_offset: `12782`
 ```
 
 `report` shows the latest run (`--run-id` picks another). After these lines
@@ -266,10 +271,10 @@ if accepted, this run cancels from the changed step, as invalidate does:
   runs first: workflow:grow::run / loop:pads[1] / else / padded
   files that cancelled steps wrote in the workspace are not rolled back
 to accept this plan:
-    cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh --accept-changes=plan-2cadffd4-610b7111-1cc50b4d-6373171f
+    cd /home/you/first-pipeline && orchestrator resume 20261209T180718Z-coew9t --accept-changes=plan-d33e481a-ba803953-8db87b3d-6373171f
 to run this step and every later one again (workspace files are not rolled back):
-    cd /home/you/first-pipeline && orchestrator invalidate 20261112T060138Z-bq9zwh 'workflow:grow::run / loop:pads[1] / else / padded'
-    cd /home/you/first-pipeline && orchestrator resume 20261112T060138Z-bq9zwh
+    cd /home/you/first-pipeline && orchestrator invalidate 20261209T180718Z-coew9t 'workflow:grow::run / loop:pads[1] / else / padded'
+    cd /home/you/first-pipeline && orchestrator resume 20261209T180718Z-coew9t
 ```
 
 The lines from `if accepted` on are the plan: which committed steps are
@@ -283,14 +288,15 @@ and every later step again:
 <!-- run: printed -->
 ```console
 $ orchestrator invalidate <run id> 'workflow:grow::run / loop:pads[1] / else / padded'
-{"from_commit": 4618, "record": "invalidated", "time": 1794463301.6015902}
+{"from_commit": 4641, "record": "invalidated", "time": 1796839644.5412931}
 $ orchestrator resume <run id>
-run     20261112T060138Z-bq9zwh  /home/you/first-pipeline/.orchestrate/runs/20261112T060138Z-bq9zwh
+run     20261209T180718Z-coew9t  /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t
 start   workflow:grow::run / loop:pads[1] / else / padded  attempt 3
 commit  workflow:grow::run / loop:pads[1] / else / padded  attempt 3
 start   workflow:grow::run / loop:pads[2] / words  attempt 2
 commit  workflow:grow::run / loop:pads[2] / words  attempt 2
 {"pads":1,"reached":true}
+ended   completed  0:00:00  /home/you/first-pipeline/.orchestrate/runs/20261209T180718Z-coew9t
 ```
 
 The loop stopped after one pad: `notes.txt` still holds every word the earlier

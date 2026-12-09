@@ -121,8 +121,8 @@ def test_a_parallel_map_is_one_card_with_its_counts_and_one_row_per_item(held):
     body = _get(kit.ws, f"/runs/w0/{run_root.name}")
     rows = step_rows(body)
     assert ("3 items — 2 completed, 1 running" in body, sorted(row["status"] for row in rows),
-            [row["sub"] for row in rows if row["status"] == "running"]) == (
-        True, ["completed", "completed", "running"], ["attempt 1"])
+            [row["sub"].startswith("attempt 1 · last output ") for row in rows if row["status"] == "running"]) == (
+        True, ["completed", "completed", "running"], [True])
 
 
 def test_a_finished_item_s_row_links_its_produced_file(held):
@@ -273,3 +273,74 @@ def test_attempt_files_are_listed_by_name_with_a_differing_label_and_the_locator
     attempt = kit.attempt_dir("item1").relative_to(run_root).as_posix()
     assert attempt_list(page) == [(name, f"run:{attempt}/{name}", suffix) for name, suffix in (
         ("result.json", ""), ("prompt.txt", ""), ("stderr.txt", ""), ("stdout.txt", "unmasked provider output"))]
+
+
+# A completed run after `invalidate` and `resume` (the end of docs/tutorial_first_pipeline.md): the resumed run took
+# a shorter path, so two committed rows stay invalidated.
+
+_GROW = '''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule grow) (export run)
+  (defrecord Outcome (reached Bool) (pads Int))
+  (defworkflow run ((file String) (target Int)) -> Outcome
+    (loop/recur ((pads 0)) :max 5
+      :on-exhausted (record Outcome :reached false :pads pads)
+      (let* ((words (command-result count :argv ("python" "count.py" file) :returns Int)))
+        (if (>= words target)
+          (done (record Outcome :reached true :pads pads))
+          (let* ((padded (command-result pad :argv ("python" "pad.py" file pads) :returns Int)))
+            (continue padded)))))))
+'''
+_GROW_SCRIPTS = {
+    "count.py": 'import json, os, sys\nn = len(open(sys.argv[1]).read().split())\n'
+                'open(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"], "w").write(json.dumps(n))\n',
+    "pad.py": 'import json, os, sys\nopen(sys.argv[1], "a").write(" more")\n'
+              'open(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"], "w").write(json.dumps(int(sys.argv[2]) + 1))\n',
+}
+_PAD_1 = "workflow:grow::run / loop:pads[1] / else / padded"
+
+
+@pytest.fixture(scope="module")
+def invalidated(tmp_path_factory):
+    """(workspace, run root): `grow` pads to 5 words in two pads, round 1's pad is invalidated, and the resumed run
+    reaches 5 words after one pad, leaving round 2's pad and round 3's count invalidated."""
+    workspace = tmp_path_factory.mktemp("invalidated")
+    (workspace / "grow.orc").write_text(_GROW)
+    for name, text in _GROW_SCRIPTS.items():
+        (workspace / name).write_text(text)
+    (workspace / "commands.json").write_text(json.dumps(
+        {name: {"stable_command": ["python", f"{name}.py"], "closure": [f"{name}.py"]} for name in ("count", "pad")}))
+    (workspace / "notes.txt").write_text("one two three")
+    assert cli_inprocess(workspace, "run", "grow.orc", "--input", "file=notes.txt", "--input", "target=5").returncode == 0
+    (run_root,) = (workspace / ".orchestrate" / "runs").iterdir()
+    for command in (("invalidate", run_root.name, _PAD_1), ("resume", run_root.name)):
+        assert cli_inprocess(workspace, *command).returncode == 0
+    view = load_evaluated_view(run_root)
+    assert (view["status"], sorted(row["status"] for row in view["steps"].values())) == (
+        "completed", ["completed"] * 3 + ["invalidated"] * 2)
+    return workspace, run_root
+
+
+def test_a_completed_run_s_progress_leaves_out_its_invalidated_steps_and_names_them(invalidated):
+    workspace, run_root = invalidated
+    assert summary(_get(workspace, f"/runs/w0/{run_root.name}"))["Steps"] == "3 of 3 done · 2 invalidated"
+
+
+def test_the_default_selection_is_the_last_step_that_is_not_invalidated(invalidated):
+    workspace, run_root = invalidated
+    result = _get(workspace, panel(_get(workspace, f"/runs/w0/{run_root.name}"))["tabs"]["Result"])
+    content = result.split('<div class="content">', 1)[1].split("</div>", 1)[0]
+    assert (panel(result)["identity"], "<pre>6</pre>" in content) == ("workflow:grow::run / loop:pads[2] / words", True)
+
+
+def test_an_invalidated_step_s_panel_says_its_result_is_not_part_of_the_outcome(invalidated):
+    workspace, run_root = invalidated
+    shown = {row["status"]: row for row in step_rows(_get(workspace, f"/runs/w0/{run_root.name}"))}
+    pages = [_get(workspace, shown[status]["href"].replace("tab=activity", "tab=result"))
+             for status in ("invalidated", "completed")]
+    assert ['class="note invalidated"' in page.split('aria-label="Selected step">', 1)[1] for page in pages] == [
+        True, False]
+
+
+def test_a_command_step_s_panel_is_not_labelled_provider_output(invalidated):
+    workspace, run_root = invalidated
+    assert "Unmasked provider output" not in panel(_get(workspace, f"/runs/w0/{run_root.name}"))["text"]

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 
+_LSP_EXTRA_MODULES = frozenset({"lsprotocol", "pygls"})
+
 
 def main() -> None:
     """Reserve the original binary stdout exclusively for protocol frames."""
@@ -13,7 +15,16 @@ def main() -> None:
     ordinary_stdout = sys.stdout
     try:
         sys.stdout = sys.stderr
-        from .server import create_server
+        try:
+            from .server import create_server
+        except ModuleNotFoundError as error:
+            if error.name not in _LSP_EXTRA_MODULES:
+                raise
+            raise SystemExit(
+                f"orchestrator.lsp: the language server needs the `[lsp]` extra (missing `{error.name}`); "
+                'install it with `pip install -e ".[lsp]"` from a checkout, '
+                "or `python -m pip install 'pygls>=2.1.1,<3'`"
+            ) from None
 
         create_server().start_io(
             stdin=transport_stdin,

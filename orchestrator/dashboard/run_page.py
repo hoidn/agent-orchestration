@@ -33,6 +33,7 @@ from orchestrator.dashboard.terminal import USER, launch_directory, session_name
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
 from orchestrator.workflow.evaluated.attempts import map_group
 from orchestrator.workflow.evaluated.operator_messages import row_messages
+from orchestrator.workflow.evaluated.spend_cap import CAPPED_CLASSES as PROVIDER_CLASSES
 from orchestrator.workflow.evaluated.views import IN_FLIGHT, duration_text, map_groups, map_summary, report_snapshot
 
 LIVE = ("running", "settling")      # a run whose pages reload themselves (D4)
@@ -89,14 +90,19 @@ def warnings_section(warnings: list[str]) -> list[str]:
 
 
 def _summary(detail, now: datetime) -> list[str]:
-    """D2: status, workflow, workspace (its root as the title), run id, start, elapsed, steps done, usage."""
+    """D2: status, workflow, workspace (its root as the title), run id, start, elapsed, steps done, usage. The steps
+    figure counts the rows that are not invalidated, as `report`'s progress counts them apart, and names the
+    invalidated ones after it: `3 of 3 done · 2 invalidated`."""
     row = detail.row
     meta = [f'<span title="{e(row.workspace_root)}">{e(row.workspace_label)}</span>', f"run <code>{e(row.run_dir_id)}</code>"]
     if started := start_time(row.started_at, now):
         meta.append(f'started <time datetime="{e(row.started_at)}" title="{e(row.started_at)}">{e(started)}</time>')
     done = sum(step.status == "completed" for step in detail.steps)
+    invalidated = sum(step.status == "invalidated" for step in detail.steps)
+    steps = f"{done} of {len(detail.steps) - invalidated} done"
+    steps += f" · {invalidated} invalidated" if invalidated else ""
     figures = [("Elapsed", "unknown" if row.elapsed_seconds is None else duration_text(row.elapsed_seconds)),
-               ("Steps", f"{done} of {len(detail.steps)} done"), ("Usage", _usage(detail))]
+               ("Steps", steps), ("Usage", _usage(detail))]
     return ['<section class="summary" aria-label="Run summary">',
             f'<div><div class="title">{chip(row.display_status)}<h1>{e(workflow_name(row))}</h1></div>',
             f'<p class="meta">{" · ".join(meta)}</p></div>',
@@ -123,14 +129,16 @@ def usage_line(usage: Mapping) -> str:
 
 
 def _selected(detail, ref: Optional[str]):
-    """The row `ref` names; else the first in flight, the last failed, the last row; None for a run without rows."""
+    """The row `ref` names; else the first in flight, the last failed, the last row, among the rows that are not
+    invalidated when there are any; None for a run without rows."""
     by_ref = {step.ref: step for step in detail.steps}
     if ref in by_ref:
         return by_ref[ref]
     nodes = detail.cursor.nodes if detail.cursor is not None else []
     flying = [by_ref[node.step_id] for node in nodes if node.kind == "in_flight" and node.step_id in by_ref]
-    failed = [step for step in detail.steps if step.status == "failed"]
-    return (flying or failed[-1:] or detail.steps[-1:] or [None])[0]
+    kept = [step for step in detail.steps if step.status != "invalidated"] or detail.steps
+    failed = [step for step in kept if step.status == "failed"]
+    return (flying or failed[-1:] or kept[-1:] or [None])[0]
 
 
 def _steps_section(detail, commands, selected, tab: str, source=None) -> list[str]:
@@ -191,13 +199,15 @@ def _icon(status: str) -> str:
 
 
 def _second_line(row, step) -> str:
-    """A completed row's produced files (R5), a failed row's error code, else its attempt; and its program."""
+    """A completed row's produced files (R5), a failed row's error code, else its attempt and, running, its last output
+    (L1); and its program."""
     if step.status == "completed" and step.produced:
         parts = [" ".join(f'<a href="{file_href(row, ref)}">{e(ref.label or ref.route_path)}</a>' for ref in step.produced)]
     elif step.status == "failed":
         parts = [e(error_code(step.error))]
     else:
         parts = [] if step.attempt is None else [f"attempt {e(step.attempt)}"]
+        parts += [e(step.last_output)] if step.last_output else []
     if step.program is not None:
         parts.append(f"program {e(step.program)}")
     return " · ".join(parts)
@@ -237,12 +247,20 @@ def _panel(detail, step, tab: str, source=None, chat: Optional[list[str]] = None
                else _TAB_CONTENT[tab](detail, step))
     return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
             f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
-            '<div class="body">',
-            f'<nav class="tabs" aria-label="Step output">{links}{"" if tab == "source" else _UNMASKED}</nav>',
+            *([_INVALIDATED] if step.status == "invalidated" else []), '<div class="body">',
+            f'<nav class="tabs" aria-label="Step output">{links}{_output_note(step, tab)}</nav>',
             '<div class="content">', *content, "</div></div>", *files, "</section>"]
 
 
-_UNMASKED = '<span class="note">Unmasked provider output</span>'     # the output tabs' label; the Source tab shows source
+_UNMASKED = '<span class="note">Unmasked provider output</span>'
+_INVALIDATED = ('<p class="note invalidated">This step was invalidated: its result is not part of the run\'s '
+                "outcome.</p>")
+
+
+def _output_note(step, tab: str) -> str:
+    """The output tabs' label for a provider-class row, whose files carry provider output (design V3); none for
+    another row, such as a command, and none on the Source tab, which shows source."""
+    return _UNMASKED if step.kind in PROVIDER_CLASSES and tab != "source" else ""
 
 
 def _activity(detail, step) -> list[str]:

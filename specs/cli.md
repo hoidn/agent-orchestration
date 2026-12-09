@@ -453,13 +453,13 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   stdout, and `--diagnostics-json` output is unchanged.
 - Entry selection: without `--entry-workflow`, a module that does not export
   exactly one workflow, or a file without `defmodule`, refuses with
-  `entry_workflow_required` (exit `2`). Its first line is unchanged; the
-  rendered diagnostic adds one line `note: workflows, in declaration order:
+  `entry_workflow_required` (exit `2`). The rendered diagnostic adds one line `note: workflows, in declaration order:
   <names>` naming the workflows `--entry-workflow` accepts (a module's
   exported workflows; when it exports none, as in a file without
   `defmodule`, every workflow of the file by its full name), at most 20,
   followed by `and <n> more` when there are more. A file without workflows
-  has no note.
+  has no note, and its first line says that the entry module has no
+  workflow to select.
 - `repl` loads and inspects module declarations/types, launches its entry through public `run`, attaches
   read-only to an evaluated run and evaluates pure expressions over captured
   bindings; see [REPL commands and diagnostics](#workflow-lisp-repl-targets-235-and-236).
@@ -788,12 +788,21 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `metered_attempts` lists, whether the attempt of a row in flight has an
   `activity.txt`, and, beyond those, only an attempt's `interactive-turn.json`
   (the typed count of an interactive task turn, and whether that turn has
-  ended) and, for a row in flight, its `interactive.json` (the terminal line),
-  never a recipe, prompt, stdout, result or `activity.txt` content. The
+  ended), for a row in flight, its `interactive.json` (the terminal line),
+  and, for a running row, the type, size and modification time of its
+  attempt's `stdout.txt`, `stderr.txt` and `result.json`, never a recipe,
+  prompt, stdout, result or `activity.txt` content. The
   held or running state of an interactive row is the dashboard's only. Each row in
   flight names its readable stream as the snapshot's `stream`: the absolute
   path of its attempt's `activity.txt` when there is one, else of its
   `stdout.txt` (a plain-text call or a command), to follow with `tail -f`.
+  Each running row carries `last_output_at`: the newest modification time
+  among the non-empty regular files `stdout.txt`, `stderr.txt` and
+  `result.json` of its attempt, or `null` while it has none; a row that is
+  not running, and every row of an interrupted run, has no `last_output_at`.
+  It is a view of file times and no authority. `report` and the dashboard
+  show it as `last output <duration> ago`, or `no output yet`, and neither
+  shows it for an interrupted run.
   The dashboard's run list (`/runs`) is one row per run, the whole row one
   link to the run page: a status chip (running, settling, completed, failed,
   interrupted, waiting for a suspended run, retired, unreadable), the
@@ -814,13 +823,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (failed, interrupted, suspended), `?status=completed`, or any one status;
   `workspace`, `workflow`, `search` and `recency` filter as before. The run
   list shows no run id and no ISO timestamp. The run page has a summary bar
-  (status, workflow, workspace, run id, start time, elapsed, `N of M done`,
-  and usage: the run's tokens and cost as `report` sums them, `unknown`
+  (status, workflow, workspace, run id, start time, elapsed, `N of M done`
+  over the rows that are not invalidated, followed by `· K invalidated` when
+  K rows are (`3 of 3 done · 2 invalidated`), as `report`'s progress counts
+  invalidated rows apart, and usage: the run's tokens and cost as `report` sums them, `unknown`
   when no attempt reported, `no provider calls` without provider-class
   steps), then the steps: each row has a status icon whose accessible name
   is its status, its label (the link selecting it, with the identity as its
   title), a second line (a completed row's `files` linked through the
-  workspace file route, a failed row's error code, else its attempt; and its
+  workspace file route, a failed row's error code, else its attempt and, for
+  a running row of a run that is not interrupted, its last output; and its
   program in a run with several) and its duration or elapsed time. The rows
   of one parallel map (outermost) fold into one `<details>` card headed
   `map <name> over <binder>: <n> items — <count> <status>, ...`, open up to 8
@@ -830,13 +842,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   as selectable text; the content-security policy forbids scripts, so there
   is no copy button. Beside the steps, the selected row's panel
   (`?step=<identity>&tab=activity|prompt|result|errors|chat|source`; by default the
-  first row in flight, else the last failed row, else the last row) shows
-  its label, identity and a link to its effect page, and six tabs:
+  first row in flight, else the last failed row, else the last row, among
+  the rows that are not invalidated when the run has any) shows
+  its label, identity and a link to its effect page, for an invalidated row
+  a line saying that its result is not part of the run's outcome, and six tabs:
   Activity, the last 60 lines of its readable stream (its linked
   `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
   Result, its committed value and produced-file links; Errors, its error and
-  the last 60 lines of its `stderr.txt`; Chat and Source, described next. The panel is labelled unmasked
-  provider output and lists the row's attempt files (each by its file name, with its label
+  the last 60 lines of its `stderr.txt`; Chat and Source, described next. The panel of a provider
+  call, agent turn or run reference is labelled unmasked provider output (a command's, a host
+  request's or an agent allocation's is not), and every panel lists the row's attempt files (each by its file name, with its label
   after it when that differs and its `run:` locator as the link's title).
   The Chat tab ([design](../docs/design/dashboard_chat.md#level-1-the-command) A1 to A5) shows one
   state line, the readable stream as Activity shows it, then the commands
@@ -975,7 +990,8 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   unmasked-output label. A narrower viewport keeps the page's flow with the
   code in a box at most 70% of the viewport tall. The tab compiles nothing
   and runs no script. The run page reads the
-  attempt files it shows and the `usage.json` files `report` reads and, for
+  attempt files it shows, the `usage.json` files and output file times
+  `report` reads and, for
   the Chat tab of the selected row, the first 64 KiB of an ended provider
   row's `stdout.txt` (for its session id only), a live phased row's
   `phased-attempt.json`, whether a live row's attempt has `messages/`

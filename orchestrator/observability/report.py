@@ -7,7 +7,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Mapping
 
 from orchestrator.providers.usage import HISTORY_NOTE, usage_bound
-from orchestrator.workflow.evaluated.views import effect_label, in_flight, map_groups, map_summary, row_time
+from orchestrator.workflow.evaluated.views import (
+    effect_label, in_flight, last_output_text, map_groups, map_summary, row_time,
+)
 
 
 def _render_kv_lines(items: Iterable[tuple[str, Any]]) -> str:
@@ -126,15 +128,17 @@ def _render_evaluated_status_markdown(snapshot: Dict[str, Any], now: datetime | 
 
 
 def _render_in_flight(steps, now) -> list[str]:
-    """R3: every step running, settling or suspended, in start order, numbered as in `## Steps`, with the path of its
-    readable stream (V3) to follow with `tail -f`, and, for a task turn in a terminal, the command that attaches to
-    type into it (design provider_interactive_calls N10)."""
+    """R3: every step running, settling or suspended, in start order, numbered as in `## Steps`, with its last output
+    (L1) when it is running, the path of its readable stream (V3) to follow with `tail -f`, and, for a task turn in a
+    terminal, the command that attaches to type into it (design provider_interactive_calls N10)."""
     numbers = {step["identity"]: number for number, step in enumerate(steps, 1)}
     flying = in_flight(steps)
     if not flying:
         return []
     return ["## In Flight", *(f"- {numbers[step['identity']]}. {effect_label(step)}: {row_time(step, now)}, "
-                              f"attempt {step['attempt']}" + (f", stream `{step['stream']}`" if "stream" in step else "")
+                              f"attempt {step['attempt']}"
+                              + (f", {last_output_text(step, now)}" if "last_output_at" in step else "")
+                              + (f", stream `{step['stream']}`" if "stream" in step else "")
                               + (f", terminal `{step['terminal']}`" if "terminal" in step else "")
                               for step in flying), ""]
 

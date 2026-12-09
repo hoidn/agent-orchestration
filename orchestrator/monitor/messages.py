@@ -33,7 +33,7 @@ def render_event_email(event: MonitorEvent, config: MonitorConfig) -> EmailMessa
 
 def _render_body(event: MonitorEvent, config: MonitorConfig) -> str:
     state = event.run.state if isinstance(event.run.state, Mapping) else {}
-    step_name = _current_or_failed_step(state)
+    step_name = event.step or _current_or_failed_step(state)
     lines = [
         f"Event: {event.kind.value}",
         f"Reason: {event.reason}",

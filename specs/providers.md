@@ -1958,7 +1958,18 @@ headless with its input closed).
   it joins the running turn or starts a further one, and the contract waits for it (in Codex a line typed during a
   turn joins it as a further `UserMessage` item, and one typed after its end starts a new turn). The result is
   still the typed result validated against the contract, so a steered result commits as any other. Text left
-  unsubmitted is lost when the client ends, and nobody can type into the contract turn. `orchestrator message`
+  unsubmitted is lost when the client ends, and nobody can type into the contract turn. Each poll of the end rule
+  appends to `activity.txt`, once and in order, `Operator (terminal): <text>` for each new line the record's
+  `typed` counts (Claude: the prompt rows and the absorbed `queued_command` prompts from a human; Codex: the claimed
+  rollout's `UserMessage` items after the task's, their `content` text), as one terminal-safe line, so a task
+  notification, a meta row, a peer message and the text Codex injects show none. A Claude line shows its `text`
+  blocks only, without a pasted image beside them; a line with no text the runtime can read (an image alone) is
+  counted but shows nothing. A line stored in the moment between the last poll and the hang-up is counted but not
+  shown. Rows the CLI writes itself may be shown as a person's line where they are stored as such, which no real
+  store has been checked for: in Claude, a slash command's name and its local output if stored as `user` rows that
+  are not meta; in Codex, a message another process queued (`codex queue`) if it lands as a `UserMessage` item.
+  Both were already counted in `typed`. `agy` shows none: its `USER_INPUT` row holds the
+  line inside text the CLI adds, whose end is not established. `orchestrator message`
   refuses such a call `no_open_input`. In `agy` a line typed during a turn runs as a turn of its own once the
   current one ends (the CLI's default), and its record's `peer` is 0. No registry announces a Codex session to
   other sessions, so its record's `peer` is 0; another process of the owner that knows the session's id can still

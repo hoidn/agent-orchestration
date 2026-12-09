@@ -23,6 +23,7 @@ from .type_env import (
     RecordTypeRef,
     TypeRef,
     type_refs_compatible,
+    unknown_field_notes,
 )
 from .typecheck_context import raise_error, _type_label
 
@@ -349,6 +350,7 @@ def typecheck_pure_expr(
                 span=field_expr.span,
                 form_path=field_expr.form_path,
                 expansion_stack=field_expr.expansion_stack,
+                notes=unknown_field_notes(field_name, tuple(expected_fields)),
             )
         typed_value = recurse(field_expr)
         summaries.append(typed_value.effect_summary)

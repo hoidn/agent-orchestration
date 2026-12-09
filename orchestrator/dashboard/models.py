@@ -99,6 +99,7 @@ class DashboardStep:
     program: Optional[int] = None       # index into the view's `programs`; None for a run with one program
     label: str = ""                     # `effect_label` of the row; the identity when the row has no `call`
     time_text: str = ""                 # `row_time`: the duration, or the elapsed time of a row in flight
+    last_output: str = ""               # `last_output_text` of a running row (L1); else empty
     source: Optional[str] = None        # the row's source position (`call.source`)
     produced: list[FileReference] = field(default_factory=list)    # workspace links of `call.files`
 
