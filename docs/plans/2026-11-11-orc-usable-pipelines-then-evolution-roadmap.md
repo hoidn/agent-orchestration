@@ -1107,8 +1107,10 @@ After them come the [parked work](#parked-work), the
   the tab, open input and `orchestrator message`, the browser terminal, and interactive task turns
   under `run --chat` for Claude, Codex and `agy` with the browser link to a live pane. A line typed into a live Claude
   or Codex call's terminal is shown in that call's `activity.txt` (the interactive plan's T4.1, 2026-12-09;
-  `agy` lines are counted and not shown). Not built:
-  the tab's message box and the interactive plan's T4.2. The two changes the owner selected on
+  `agy` lines are counted and not shown). The tab's message box is on `main`
+  (2026-12-09): under `dashboard --write`, a form on a live call's Chat tab sends one message to that call
+  (the Chat plan's T4, after an attack review and a recorded check in a browser). Not built:
+  the interactive plan's T4.2. The two changes the owner selected on
   2026-12-03 (decision 22) are on `main`: `agy`'s session-only trust (its live check passed) and
   a hold of the start grace (stand-ins only). The plans' status lines and ledgers list the merges,
   live checks and spend.
