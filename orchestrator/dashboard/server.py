@@ -498,12 +498,13 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
                 self._send(self._refusal() or app.post(self.path, self.headers, self.rfile.read))
 
             def parse_request(self) -> bool:
-                """The standard library's parsing, then a refusal (400) of a request line without a version, which it
-                would answer as HTTP/0.9: a body with no status line and none of the headers."""
+                """The standard library's parsing, then a refusal (400) of a request line without a version or naming
+                HTTP/0.9, which it would answer as HTTP/0.9: a body with no status line and none of the headers."""
                 if not super().parse_request():
                     return False
-                if len(self.requestline.split()) != 3:
-                    self.send_error(400, "A request line without an HTTP version is not served")
+                if len(self.requestline.split()) != 3 or self.request_version == "HTTP/0.9":
+                    self.request_version = "HTTP/1.0"       # so that the refusal goes out with its status and headers
+                    self.send_error(400, "HTTP/0.9 is not served")
                     return False
                 return True
 

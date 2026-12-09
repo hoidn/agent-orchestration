@@ -744,7 +744,8 @@ def _malformed(port: int) -> dict[str, bytes]:
     return {"501": b"PUT /runs HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port,
             "414": b"GET /" + b"a" * 70_000 + b" HTTP/1.1\r\n\r\n",
             "400": b"GET /runs HTTP/1.1 extra\r\n\r\n",
-            "0.9": b"GET /runs\r\nHost: 127.0.0.1:%d\r\n\r\n" % port}
+            "0.9": b"GET /runs\r\nHost: 127.0.0.1:%d\r\n\r\n" % port,
+            "named 0.9": b"GET /runs HTTP/0.9\r\nHost: 127.0.0.1:%d\r\n\r\n" % port}
 
 
 def test_server_own_error_responses_under_write_carry_the_policy_the_headers_and_a_status_line(tmp_path):
@@ -757,7 +758,22 @@ def test_server_own_error_responses_under_write_carry_the_policy_the_headers_and
     needed = [b"script-src 'none'", b"X-Content-Type-Options: nosniff", b"Referrer-Policy: same-origin"]
     assert ({name: head.split(b"\r\n", 1)[0][:12] for name, head in heads.items()},
             [(name, part) for name, head in heads.items() for part in needed if part not in head]) == (
-        {"501": b"HTTP/1.0 501", "414": b"HTTP/1.0 414", "400": b"HTTP/1.0 400", "0.9": b"HTTP/1.0 400"}, [])
+        {"501": b"HTTP/1.0 501", "414": b"HTTP/1.0 414", "400": b"HTTP/1.0 400", "0.9": b"HTTP/1.0 400",
+         "named 0.9": b"HTTP/1.0 400"}, [])
+
+
+@pytest.mark.parametrize("credential", [False, True], ids=["no-credential", "credential"])
+def test_request_line_naming_http_0_9_under_write_gets_a_status_line_and_headers(tmp_path, credential):
+    """F4 residual (the second look): a request line that names `HTTP/0.9` passes the standard library's parsing with
+    that version, for which it writes neither a status line nor a header; under `--write` it is refused with a 400
+    that carries them, with or without the credential."""
+    with serving(tmp_path, write=True) as server:
+        port = server.server_address[1]
+        auth = b"Authorization: %s\r\n" % basic(server.app.write.secret).encode() if credential else b""
+        response = _raw(port, b"GET /runs HTTP/0.9\r\nHost: 127.0.0.1:%d\r\n%s\r\n" % (port, auth))
+    head = response.split(b"\r\n\r\n", 1)[0]
+    assert (head[:12], b"script-src 'none'" in head, b"Referrer-Policy: same-origin" in head) == (
+        b"HTTP/1.0 400", True, True)
 
 
 def test_frame_says_when_the_call_has_ended_with_a_link_that_reloads_the_tab_in_the_top_window(live_write):
