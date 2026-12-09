@@ -283,12 +283,15 @@ def test_a_cost_cap_stops_once_the_priced_cost_is_reached(tmp_path):
 
 
 def test_an_attempt_without_priced_usage_stops_the_tune(tmp_path):
-    unpriced = {**HAIKU, "model": "claude-unpriced-0"}
+    """The cheap model's attempts record no usage: the first fork on it stops the tune after its row."""
     kit, run_id = _parent(tmp_path)
-    result = _tune(kit, run_id, tmp_path, [unpriced])
+    kit.stand_in('if tool == "claude" and "stream-json" in argv:',
+                 'if model == "claude-haiku-5-5":\n    sys.stdout.write(role + "\\n")\n'
+                 'elif tool == "claude" and "stream-json" in argv:')
+    result = _tune(kit, run_id, tmp_path, [HAIKU])
     rows = _log(tmp_path)
-    assert (result.returncode, "[tune_unmetered]" in result.stderr, [row["setting"] for row in rows]) == (
-        1, True, ["control", unpriced]), result.stderr
+    assert (result.returncode, "[tune_unmetered]" in result.stderr, [row["setting"] for row in rows],
+            len(_lines(result, "stopped"))) == (1, True, ["control", HAIKU], 1), result.stderr
 
 
 def test_repeats_run_every_setting_k_times_through_the_command(tmp_path):
@@ -471,3 +474,36 @@ def test_tune_refuses_before_any_fork_when_the_first_snapshot_is_missing(tmp_pat
     result = _tune(kit, run_id, tmp_path, [HAIKU], "--check", SITE.format("report"))
     assert (result.returncode, "[tune_first_snapshot_missing]" in result.stderr, "Traceback" in result.stderr,
             len(kit.calls()) - calls) == (2, True, False, 0), result.stderr[-600:]
+
+
+# ---- the report says what was not done (review findings 8 and 10) ------------------------------------------------
+
+def test_a_stopped_tune_names_the_stop_and_no_patch(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--max-calls", "4")
+    stopped = _lines(result, "stopped")
+    assert (result.returncode, (tmp_path / "out" / "tuned.patch").exists(), _lines(result, "tuned"),
+            [FIGURE.findall(line)[:2] for line in stopped]) == (1, False, [], [["2", "3"]]), result.stdout
+
+
+def test_a_parent_without_priced_usage_is_refused_as_unmetered(tmp_path):
+    kit = build(tmp_path / "k")
+    kit.stand_in('if tool == "claude" and "stream-json" in argv:',
+                 'if (kit / "no-usage").exists():\n    sys.stdout.write(role + "\\n")\n'
+                 'elif tool == "claude" and "stream-json" in argv:')
+    (kit.control / "no-usage").write_text("")
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (kit.control / "no-usage").unlink()
+    (run_id,) = kit.run_ids()
+    calls = len(kit.calls())
+    result = _tune(kit, run_id, tmp_path, [HAIKU])
+    assert (result.returncode, "[tune_unmetered]" in result.stderr, len(kit.calls()) - calls) == (2, True, 0), (
+        result.stdout[-400:], result.stderr[-400:])
+
+
+def test_a_candidate_the_price_table_does_not_price_is_refused_as_unmetered(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    calls = len(kit.calls())
+    result = _tune(kit, run_id, tmp_path, [HAIKU, {**HAIKU, "model": "claude-unpriced-1"}])
+    assert (result.returncode, "[tune_unmetered]" in result.stderr, len(kit.calls()) - calls) == (2, True, 0), (
+        result.stderr[-400:])

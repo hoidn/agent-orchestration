@@ -255,7 +255,7 @@ internals and adds nothing to the runtime.
 | T6 | **The decision.** A candidate holds at a site when all K of its forks pass. The site's choice is the holding candidate with the lowest mean run-equivalent cost: the parent's priced cost before the site plus the fork's own priced cost (F7). With none, the site keeps the parent's setting |
 | T7 | **The combined choice is run whole.** `OUT/tuned.patch` is a unified diff of the parent's source with every choice applied. With `--confirm N` (default 1), the patched program is run N times from the first snapshot (S1) as new runs under the parent's recipe, at the parent's path. Only these runs are `whole`; the report's result line counts only them |
 | T8 | **The log.** `OUT/tune.jsonl` holds one row per fork and per confirmation run: site, setting, the fork directory, exit status, both check answers, whether the check was reached, own calls, own priced cost, the tag (`inherited` or `whole`). The printed report is computed from these rows and from the parent's `report`. A fork's workspace is deleted after its row is written; its run root and `fork.json` are kept |
-| T9 | **Caps.** Before a fork or a confirmation run, `tune` stops with `tune_cap_reached`, exit 1, when its own provider attempts so far plus the provider steps the fork's plan cancels would pass `--max-calls`, or its own priced cost has reached `--max-cost-usd`. An own attempt without complete priced usage stops it with `tune_unmetered`. A fork in flight can pass the cost cap by its own cost |
+| T9 | **Caps.** Before a fork or a confirmation run, `tune` stops with `tune_cap_reached`, exit 1, when its own provider attempts so far plus the provider steps the fork's plan cancels would pass `--max-calls`, or its own priced cost has reached `--max-cost-usd`. An own attempt without complete priced usage stops it with `tune_unmetered`; a parent attempt without it, or a candidate model the price table does not price, refuses the tune with that code before any fork. A fork in flight can pass the cost cap by its own cost |
 
 **Why the choice is confirmed as a whole run.** Per-site answers need not
 compose: a cheap planner and a cheap coder can fail together where each
@@ -527,7 +527,9 @@ The prototype differs from §3 to §5 in these points; the
 - **T9.** The calls a fork would make are counted as the parent's provider
   commits from the site on, read from the parent's journal, not from the
   fork's plan; for serial programs the two are equal. After a cap or
-  `tune_unmetered` the report of what was done is printed and the exit is 1.
+  `tune_unmetered` the report of what was done is printed, with a `stopped`
+  line that counts the tunable sites not screened and, when the stop came
+  before the patch, says nothing is patched or confirmed; the exit is 1.
 - **`--verify`.** CMD is split as a shell splits words and run without a
   shell. The parent's `--verify` runs in a copy of the parent's workspace.
 - **Decision 1.** `tune` runs `fork` and `run` as public commands in

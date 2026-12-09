@@ -1410,7 +1410,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   `OUT/tune.jsonl` holds one row per fork (`tag` `inherited`) and per
   confirmation run (`tag` `whole`): `site`, `setting` (`control`, the
   candidate, or `tuned`), the fork or confirmation directory, `exit`,
-  `check`, `verify` (null without `--verify`), `pass`, `own_calls`,
+  `check`, `check_reached`, `verify` (null without `--verify`), `pass`, `own_calls`,
   `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd`; a
   confirmation row also has `run_id` and `run_root`. A fork's workspace is
   deleted once its row is written; its run root and `fork.json` are kept.
@@ -1435,7 +1435,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   or when its own priced cost has reached `--max-cost-usd`. A fork or
   confirmation run with an attempt whose usage is unknown, incomplete or
   unpriced stops it with `tune_unmetered` (exit `1`) after its row. A run in
-  flight can pass the cost cap by its own cost.
+  flight can pass the cost cap by its own cost. Before any fork, a parent
+  attempt without complete priced usage, or a candidate model the price
+  table does not price, refuses the tune with `tune_unmetered` (exit `2`).
 - `tune`, the report, on stdout after the screen (also after a stop, for what
   was done), each line led by one word, columns separated by two or more
   spaces: `tune` (run id, program digest), `check` (site and field),
@@ -1449,7 +1451,11 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   runs, passes, calls, cost), `result` (passes of the whole runs, and their
   mean priced cost as a share of the parent's), and `combined` when some
   whole run failed although every chosen setting passed at its own site.
-  Only whole runs reach the `result` line; fork rows are screening
+  After a stop (a cap, `tune_unmetered`, `tune_interrupted`) a `stopped`
+  line gives the code and how many tunable sites were not screened; when the
+  stop came before the patch was written it says nothing is patched or
+  confirmed, and no `tuned`, `confirm` or `result` line is printed. `chosen`
+  marks only sites screened to their end. Only whole runs reach the `result` line; fork rows are screening
   evidence. Prices are the attempts' recorded usage times the packaged price
   table at ordinary rates, as `report` prices; a missing or incomplete usage
   stops the tune instead of counting as zero. Exit `0` once the report is
@@ -1479,7 +1485,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_first_snapshot_missing` | `tune`: the index has no snapshot taken before the run's first effect (the invocation that started the run had no `--snapshots`), where the whole runs of the tuned program start | 2 | Nothing |
 | `tune_out_inside_parent` | `tune`: OUT lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
 | `tune_site_refused` | `tune`: a fork of the preflight was refused (exit 2, before any step runs), or a fork of the screen was refused (exit 1) | 2 or 1 | Preflight: OUT holds an empty log. Screen: rows so far kept |
-| `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed |
+| `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed, with its `stopped` line |
+| `tune_unmetered` | `tune`, before any fork: a parent attempt without complete priced usage, or a candidate model the price table does not price | 2 | Nothing |
+| `tune_interrupted` | `tune`, on SIGTERM or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
 
 ### Workflow Lisp REPL (targets 2.35–2.40)
 

@@ -44,6 +44,7 @@ import time
 from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, literal_edit, namespace, own_usage,
                                             provider_attempts, remove_tree, role_edit, site_role, snapshot_row,
                                             source_text, usage_of, bound_roles, within)
+from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
 BOOL = {"kind": "primitive", "name": "Bool"}
@@ -94,6 +95,8 @@ class Tune:
     out: Path
     first: Path             # DIR/<run id>/<seq> of the snapshot before the run's first effect (S1)
     rows: list[dict] = field(default_factory=list)
+    screened: list[str] = field(default_factory=list)   # sites whose screen ran to its end
+    stopped: str | None = None                          # the code that stopped the screen or the confirmation
 
     @property
     def tunable(self) -> list[Site]:
@@ -117,11 +120,11 @@ def tune_command(args) -> int:
         confirm(tune)
     except TuneStop as exc:
         print(f"[{exc.code}] {exc}", file=sys.stderr)
-        status = 1
+        tune.stopped, status = exc.code, 1
     except KeyboardInterrupt:
         print("[tune_interrupted] stopped by a signal; the fork in flight was stopped and its workspace removed",
               file=sys.stderr)
-        status = 130
+        tune.stopped, status = "tune_interrupted", 130
     print(report(tune))
     return status
 
@@ -147,12 +150,15 @@ def prepare(args, workspace: Path) -> Tune:
     candidates = load_candidates(Path(args.candidates), bound_roles(authority.header, workspace))
     sites = reached_sites(authority, run_root, Path(args.snapshots), workspace)
     first = first_snapshot(Path(args.snapshots), args.run_id)
+    parent = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
+    if parent["unknown_attempts"] or parent["partial"]:
+        raise TuneRefusal("tune_unmetered", f"run {args.run_id} has a provider attempt without complete priced usage, "
+                          "so no cost can be compared with it")
     out = Path(os.path.abspath(args.out))
     if os.path.lexists(out):
         raise TuneRefusal("tune_out_exists", f"{out} exists")
     out.mkdir(parents=True)
     (out / "tune.jsonl").touch()
-    parent = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
     return Tune(args, workspace, run_root, dict(authority.header), authority.program, check, candidates,
                 order_sites(sites), parent, out, first)
 
@@ -227,6 +233,10 @@ def load_candidates(path: Path, roles: set[str]) -> list[dict]:
     unbound = sorted({entry["provider"] for entry in candidates} - roles)
     if unbound:
         raise TuneRefusal("tune_candidates_invalid", f"the run's provider manifest binds no role {', '.join(unbound)}")
+    table = load_price_table()
+    unpriced = sorted({entry["model"] for entry in candidates if not prices_model(table, entry["model"])})
+    if unpriced:
+        raise TuneRefusal("tune_unmetered", f"the price table does not price {', '.join(unpriced)}")
     return candidates
 
 
@@ -322,9 +332,11 @@ def screen(tune: Tune) -> None:
     repeats = tune.args.repeats
     for site in tune.tunable:
         if not _all_pass(fork_row(tune, site, "control") for _ in range(repeats)):
+            tune.screened.append(site.key)
             continue
         for candidate in settings_to_try(tune, site)[1:]:
             _all_pass(fork_row(tune, site, candidate) for _ in range(repeats))
+        tune.screened.append(site.key)
 
 
 def _all_pass(rows) -> bool:
@@ -582,7 +594,8 @@ def _site_lines(tune: Tune, site: Site, parent_cost: float) -> list[str]:
         label = "control" if setting == "control" else f"{setting['provider']} {setting['model']} {setting['effort']}"
         lines.append(f"{site.key if index == 0 else '':<28}  {label:<40}  {passes}/{len(tried):<2}  "
                      f"{sum(row['own_calls'] for row in tried):>5}  {sum(row['own_cost_usd'] for row in tried):>7.4f}"
-                     f"  {equivalent:>14.4f}  {against:>14}{'  chosen' if setting == chosen else ''}")
+                     f"  {equivalent:>14.4f}  {against:>14}"
+                     f"{'  chosen' if setting == chosen and site.key in tune.screened else ''}")
     return lines
 
 
@@ -596,6 +609,17 @@ def _screen_lines(tune: Tune) -> list[str]:
 
 
 def _whole_lines(tune: Tune, parent_cost: float) -> list[str]:
+    """After a stop, the `stopped` line, preceded by the confirmation's lines only when the patch was written."""
+    if tune.stopped is None:
+        return _confirm_lines(tune, parent_cost)
+    missing = len(tune.tunable) - len(tune.screened)
+    stop = [f"stopped  [{tune.stopped}] {missing} of {len(tune.tunable)} tunable sites not screened"]
+    if not (tune.out / "tuned.patch").exists():
+        return [stop[0] + "; nothing is patched or confirmed"]
+    return _confirm_lines(tune, parent_cost) + stop
+
+
+def _confirm_lines(tune: Tune, parent_cost: float) -> list[str]:
     """`tuned`, `confirm`, `result` and, when per-site choices failed together, `combined`: only whole runs count."""
     changed = len(choices(tune))
     if not changed:
