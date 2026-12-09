@@ -387,7 +387,7 @@ def _attempt_process_alive(exc, context: _Context) -> list[str]:
 def _frozen_changed(exc, context: _Context) -> list[str]:
     """A frozen entry differs from the run's baseline (restore it), or the program's frozen bindings do (a new run)."""
     digest = getattr(exc, "start_digest", None)
-    restore = ([f"restore {exc.path} to its bytes at the start of the run ({digest}), then resume:", context.resume()]
+    restore = ([f"restore {exc.path} to what it was at the start of the run ({digest}), then resume:", context.resume()]
                if digest is not None else [])
     return [*restore, *context.fresh_run("or, to adopt an edited check, start a new run:")]
 

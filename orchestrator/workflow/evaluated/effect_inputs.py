@@ -544,8 +544,8 @@ def _check_frozen_closure(authority, owner, node, identity, workspace, confined)
         raise FrozenClosureChanged(node["boundary"], f"no baseline for this binding, before {identity}")
     for key, row in baseline.items():
         if declared[key] != row:
-            error = FrozenClosureChanged(parse_command_evidence_key(key)[1], "frozen file changed since the run "
-                f"started ({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}")
+            error = FrozenClosureChanged(parse_command_evidence_key(key)[1], f"frozen {row['kind']} changed since the "
+                f"run started ({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}")
             error.start_digest = row["digest"]
             raise error
 
