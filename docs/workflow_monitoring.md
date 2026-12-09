@@ -131,14 +131,18 @@ the browser terminal.
   the same port over SSH (`ssh -L 8765:127.0.0.1:8765 host`), since the
   dashboard checks that the browser names its own port. The Chat tab of a call
   that accepts messages then has a text box and a Send button in place of the
-  `orchestrator message` line, and shows the call's stream in a frame that
-  updates every 3 seconds while the call runs; the page itself does not reload,
-  so text typed in the box is kept. Send writes the message as
-  `orchestrator message` does (`via: dashboard`, your login as the sender) and
-  returns to the tab, where the message is listed with its state; the
-  `Operator (...)` entry and the reply appear in the frame. A message for a call
-  that has ended, or whose input has closed, is not written, and the tab says
-  why in one line at its top. The form sends to the attempt the page showed:
+  `orchestrator message` line, and shows the call's messages with their states
+  and its stream (newest line at the bottom) in a frame that updates every 3
+  seconds while the call runs; the page itself does not reload, so text typed
+  in the box is kept. Send writes the message as `orchestrator message` does
+  (`via: dashboard`, your login as the sender) and returns to the tab; the
+  message, its state, the `Operator (...)` entry and the reply appear in the
+  frame. When the call ends the frame says so, with a link that reloads the
+  tab. Because the page does not reload, its header (status, elapsed time,
+  steps done, usage), the step list and the state line stay as they were when
+  it was loaded: reload the tab to refresh them. A message for a call that has
+  ended, or whose input has closed, is not written, and the tab says why in
+  one line at its top. The form sends to the attempt the page showed:
   after the call is retried, reload the tab before sending. Without `--write`
   the dashboard is read-only and unchanged.
 - **The browser terminal.** With `ttyd` and tmux installed,

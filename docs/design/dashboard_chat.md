@@ -18,8 +18,8 @@ browser terminal of level 3 (X1 to X10) is built and stated in the same spec and
 against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
 gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call with open input are covered by stand-ins only; the message box (B1 to B4,
 S1 to S9) is built (plan T4.1 to T4.3) and stated in `specs/cli.md` and `specs/security.md`, tested with
-stand-ins and the Python client only: its attack review (T4.4) and its check in a real browser (T4.5) are not done, and
-the frame's reload has not been seen in a browser. The
+stand-ins, attack-reviewed (plan T4.4; its four findings fixed) and checked in headless Chromium, whose observations
+changed B3; the recorded check in a real browser (T4.5) is not done. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
@@ -573,9 +573,14 @@ reason `call_ended` and nothing is written.
 
 **B3. Typing is not interrupted.** The page with `tab=chat` does not reload itself. The readable
 stream sits in a frame, `/runs/<workspace>/<run>/chat/stream?step=<identity>`, which reloads
-every 3 seconds while the row is live. Its reload address ends in a fragment that names the
-stream's last line, so the browser shows the end. The reply to a message appears there. This
-needs no script.
+every 3 seconds while the row is live. The stream's box is a reversed column that scrolls, which
+a browser keeps anchored at its end, so the newest line is in view after every reload; the
+addresses carry no fragment, since a fragment's navigation scrolls the page that holds the frame.
+The reload address differs from the current one in its query (the stream's size and a value that
+alternates with each load), so the browser fetches it even when the stream did not grow. The
+reply to a message appears there, and so do the row's messages with their states, which the
+page itself would show as of its loading. When the call has ended, the frame's last render says
+so and links the tab in the top window. This needs no script.
 
 **B4. Without `dashboard --write` the tab shows the `orchestrator message` line of A3 instead.**
 
@@ -1106,7 +1111,7 @@ time; any other request gets 401 with a challenge, and the browser asks for it. 
 credentials are scoped to the origin, port included, and travel in a header.
 
 **S4. A write must be a same-origin form post.** POST only; a form-encoded body of at most
-16 KiB; an `Origin` header that names a loopback host with the dashboard's port (a missing one
+32 KiB (form encoding triples a non-ASCII byte or a line break, and a message may hold 8,000); an `Origin` header that names a loopback host with the dashboard's port (a missing one
 is refused); a `Sec-Fetch-Site` header that, when present, is `same-origin` or `none`; today's
 `Host` check; and a hidden token that is an HMAC, under the launch secret, of the route, the
 run, the step and the attempt. A request that fails any check gets 403 and writes nothing.
