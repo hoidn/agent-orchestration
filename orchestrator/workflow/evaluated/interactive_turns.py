@@ -515,6 +515,10 @@ class _ClaudeReader:
         """Whether a client that exited had ended its turn, by the rule's last reads."""
         return claude_turn_facts(self.rows).ended and self.last_registry == (self.session_id, "idle")
 
+    def typed_lines(self) -> tuple[str, ...]:
+        """The texts of the lines a person submitted after the task's prompt row, by the reads so far (N9)."""
+        return claude_turn_facts(self.rows).typed_lines
+
     def session_file(self) -> Path | None:
         """The file `session.jsonl` copies, None when there is none; `facts` reads it after the copy."""
         self.recorded_path = claude_transcript(self.env, self.session_id)
@@ -697,6 +701,11 @@ class _CodexReader:
         """Whether a client that exited had ended its turn, by every rollout of the session read."""
         return self._rests(live=False)
 
+    def typed_lines(self) -> tuple[str, ...]:
+        """The texts of the claimed rollout's `UserMessage` items after the task's, by the reads so far (N9)."""
+        facts = self.threads.get(self.path) if self.path is not None else None
+        return facts.typed_lines if facts is not None else ()
+
     def session_file(self) -> Path | None:
         """The claimed rollout, None when nothing was claimed; `facts` reads it after the copy."""
         return self.path
@@ -710,7 +719,7 @@ class _CodexReader:
         (`typed`), no peer and the models of the `turn_context` lines, over the claimed rollout's complete lines;
         raises `NativeStoreError`."""
         facts = codex_thread_facts(self.path, read_complete_lines(self.path)[0]) if self.path is not None else None
-        return {**self.identity(), "typed": max(facts.user_messages - 1, 0) if facts else 0, "peer": 0,
+        return {**self.identity(), "typed": len(facts.typed_lines) if facts else 0, "peer": 0,
                 "models": list(facts.models) if facts else []}
 
     # What `agy`'s client needs beyond the seven questions (design AG11), answered with nothing.
@@ -954,6 +963,12 @@ class _AgyReader:
         lock, which no ended client holds, and no switch."""
         return not self.left and set(self._objections()) <= {"lock"}
 
+    @staticmethod
+    def typed_lines() -> tuple[str, ...]:
+        """No texts: a typed `USER_INPUT` row's `content` is the line inside text the CLI adds, whose end is not
+        established, so no line is shown (the record still counts them, N9)."""
+        return ()
+
     def session_file(self) -> Path | None:
         """`transcript_full.jsonl`, else `transcript.jsonl`, of the claimed conversation (AG9); None when there is
         none. The client has ended: the index's connection is closed."""
@@ -1010,6 +1025,7 @@ class _Watch:
         self.grace_from = time.monotonic()      # the start grace counts from here: the start, or a hold's release
         self.held = False
         self.hold_unknown = False
+        self.shown = 0          # the typed lines already appended to `activity.txt`
 
     @property
     def session_id(self) -> str | None:
@@ -1031,6 +1047,7 @@ class _Watch:
             raise InteractiveTurnError("provider_timeout", "evaluated provider failed: the interactive task turn "
                                        "reached the call's timeout")
         self.reader.read(self.group)
+        self._show_typed()
         if not self._client_alive():
             return self._exited()
         if not self.reader.taken():
@@ -1043,6 +1060,14 @@ class _Watch:
             raise InteractiveTurnError("interactive_session_switched", "evaluated provider failed: the client moved "
                                        "to another session (/clear or /resume), so its task turn is not resumed")
         return "idle" if self.reader.quiet(now) and not held else None
+
+    def _show_typed(self) -> None:
+        """N9: each line a person submitted, once and in order, as `Operator (terminal): <text>` in `activity.txt`
+        (`note` makes it one terminal-safe line, as an operator message's)."""
+        lines = self.reader.typed_lines()
+        for text in lines[self.shown:]:
+            self.note(f"Operator (terminal): {text}")
+        self.shown = max(self.shown, len(lines))
 
     def _before_taken(self, now: float) -> str | None:
         """The start grace (N5): a dialog the reader refuses ends the turn at once, attached or not; a read-write

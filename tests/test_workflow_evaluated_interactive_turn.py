@@ -589,6 +589,59 @@ def test_typed_line_during_the_turn_is_a_further_turn_the_contract_waits_for(kit
     assert len(_argvs(kit, "item0")) == 2
 
 
+TYPED = "Operator (terminal): "
+
+
+def _typed_activity(kit) -> list[str]:
+    return [line for line in _activity_lines(kit) if line.startswith(TYPED)]
+
+
+def _send_line(record: dict, text: str) -> None:
+    _send(record, "-l", text)
+    _send(record, "Enter")
+
+
+def test_typed_activity_shows_each_line_a_person_submitted_once_in_order(kits, homes):
+    """N9: each typed line once, in order, one terminal-safe line each (a tab shows as `\\t`); the task, a meta row
+    and a task notification show none."""
+    kit = kits("notices")
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _turn_running(kit, homes)
+        _send_line(record, "first typed line")
+        _send_line(record, "second\ttyped line")
+        time.sleep(1)
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert process.returncode == 0, stderr
+    assert _typed_activity(kit) == [TYPED + "first typed line", TYPED + "second\\ttyped line"]
+
+
+def test_codex_typed_activity_shows_each_line_a_person_submitted_once_in_order(kits, codex):
+    """The same for Codex: the `UserMessage` items after the task's; the task and the injected item show none."""
+    kit = kits("block", clis=("codex",))
+    process = start_cli(kit, *RUN, "--chat")
+    try:
+        record = _codex_turn_running(kit, codex)
+        for count, text in ((2, "first typed line"), (3, "second typed line")):
+            _send_line(record, text)
+            _wait(lambda: _codex_items(next(iter(_roots(codex).values())), "UserMessage") == count)
+        kit.release("item0")
+        _stdout, stderr = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=30)
+
+    assert process.returncode == 0, stderr
+    assert _typed_activity(kit) == [TYPED + "first typed line", TYPED + "second typed line"]
+
+
 def test_switch_by_clear_fails_interactive_session_switched_once_the_terminal_detaches(kits, homes):
     kit = kits("switch")
     process = start_cli(kit, *RUN, "--chat")

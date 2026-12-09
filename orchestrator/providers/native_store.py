@@ -542,13 +542,18 @@ def read_complete_lines(path: Path, cursor: int = 0) -> tuple[list[dict[str, Any
 @dataclass(frozen=True)
 class ClaudeTurnFacts:
     """What the transcript rows say about the task turn: `ended`, whether an end marker (`turn_duration` or an
-    interrupt marker) follows the task's prompt row; `typed`, the lines a person submitted after it; `peer`, the
-    messages from other Claude sessions after it; `models`, the models the assistant rows name, in order of use."""
+    interrupt marker) follows the task's prompt row; `typed_lines`, the texts of the lines a person submitted after
+    it, in order (`typed` counts them); `peer`, the messages from other Claude sessions after it; `models`, the models
+    the assistant rows name, in order of use."""
 
     ended: bool
-    typed: int
+    typed_lines: tuple[str, ...]
     peer: int
     models: tuple[str, ...]
+
+    @property
+    def typed(self) -> int:
+        return len(self.typed_lines)
 
 
 def _claude_interrupt(row: dict[str, Any]) -> bool:
@@ -583,6 +588,17 @@ def _claude_absorbed_kind(row: dict[str, Any]) -> str | None:
     return kind if attachment.get("commandMode") == "prompt" and isinstance(kind, str) else None
 
 
+def _claude_typed_line(row: dict[str, Any]) -> str | None:
+    """The text of a row after the task's prompt row when it is a line a person submitted: a prompt that is no task
+    notification and not from a peer, or a prompt absorbed mid-turn from a human; None for any other row."""
+    if _claude_absorbed_kind(row) == "human":
+        return _texts(row["attachment"].get("prompt"))
+    text = _claude_user_text(row)
+    if _claude_prompt(row) and "<task-notification>" not in text and row.get("turnOrigin") != "peer":
+        return text
+    return None
+
+
 def claude_turn_facts(rows: Sequence[dict[str, Any]]) -> ClaudeTurnFacts:
     """The facts of the task turn over a transcript's rows in order; the task's prompt row is the first prompt."""
     start = next((index for index, row in enumerate(rows) if _claude_prompt(row)), len(rows))
@@ -590,7 +606,7 @@ def claude_turn_facts(rows: Sequence[dict[str, Any]]) -> ClaudeTurnFacts:
     prompts = [row for row in after if _claude_prompt(row) and "<task-notification>" not in _claude_user_text(row)]
     peer_rows = sum(row.get("turnOrigin") == "peer" for row in prompts)
     absorbed = [_claude_absorbed_kind(row) for row in after]
-    typed = len(prompts) - peer_rows + absorbed.count("human")
+    typed = tuple(text for row in after if (text := _claude_typed_line(row)) is not None)
     models = tuple(dict.fromkeys(model for row in rows if (model := _claude_model(row)) is not None))
     return ClaudeTurnFacts(any(_claude_end_marker(row) for row in after), typed, peer_rows + absorbed.count("peer"),
                            models)
@@ -699,8 +715,8 @@ class CodexThreadFacts:
     `turn_aborted`) follows the first `UserMessage` item; `at_rest` (design N5): the last `task_started` has an end
     with its `turn_id`, and every line after the last such end is a `thread_settings_applied` or the `item_completed`
     of a `CommandExecution` or `SubAgentActivity`; `named_threads`, the `agent_thread_id` values of its
-    `SubAgentActivity` items; `user_messages`, its `UserMessage` items; `models`, the `turn_context` models in order
-    of use."""
+    `SubAgentActivity` items; `user_messages`, its `UserMessage` items; `typed_lines`, the texts of those items after
+    the first (the task's), in order; `models`, the `turn_context` models in order of use."""
 
     id: str
     session_id: Any
@@ -712,6 +728,7 @@ class CodexThreadFacts:
     at_rest: bool
     named_threads: tuple[str, ...]
     user_messages: int
+    typed_lines: tuple[str, ...]
     models: tuple[str, ...]
 
 
@@ -760,7 +777,8 @@ def codex_thread_facts(path: Path, rows: Sequence[dict[str, Any]]) -> CodexThrea
     events = _codex_events(list(enumerate(rows, start=1)))
     if any(kind in ("task_started", *_CODEX_ENDS) and not isinstance(p.get("turn_id"), str) for _, kind, p in events):
         raise NativeStoreError(f"rollout {path} has a turn event with no string turn_id")
-    users = [line for line, kind, payload in events if _codex_item_type(kind, payload) == "UserMessage"]
+    messages = [(line, payload) for line, kind, payload in events if _codex_item_type(kind, payload) == "UserMessage"]
+    users = [line for line, _payload in messages]
     agents = (p["item"].get("agent_thread_id") for _, kind, p in events if _codex_item_type(kind, p) == "SubAgentActivity")
     contexts = (row["payload"] for row in rows if row.get("type") == "turn_context" and isinstance(row.get("payload"), dict))
     models = (context.get("model") for context in contexts)
@@ -771,6 +789,7 @@ def codex_thread_facts(path: Path, rows: Sequence[dict[str, Any]]) -> CodexThrea
         at_rest=_codex_at_rest(rows, events),
         named_threads=_strings(agents),
         user_messages=len(users),
+        typed_lines=tuple(_codex_user_text(payload) or "" for _line, payload in messages[1:]),
         models=_strings(models),
     )
 
