@@ -219,6 +219,7 @@ copies pass its disk budget.
 | The plan's first effect to run is not the snapshot's effect, or the plan cancels a commit before it (a later step rewrote a file that an earlier command bound) | `fork_cut_moved`, naming the cut and its reason |
 | `bwrap` is missing, or a probe of the bind fails | `fork_same_path_unavailable` |
 | `FORK_DIR` exists | `fork_destination_exists` |
+| `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory (`tune`: OUT, `tune_out_inside_parent`) | `fork_destination_inside_parent` |
 
 **When a fork is sound.** For a program of command and provider steps run
 one at a time, a fork continues exactly as a fresh run of the edited program

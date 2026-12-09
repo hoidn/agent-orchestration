@@ -195,3 +195,27 @@ def test_a_git_worktree_workspace_is_warned_at_snapshot_time_and_refused(tmp_pat
     assert ("fork_git_worktree" in parent.stderr, fork.returncode, "[fork_git_worktree]" in fork.stderr,
             (tmp_path / "fork").exists()) == (True, 2, True, False), (parent.stderr[-300:], fork.stderr[-300:])
     assert (git("rev-parse", "task", cwd=kit.ws), git("status", "--short", cwd=kit.ws)) == (head, status)
+
+
+@pytest.mark.parametrize("place", ["workspace", "snapshots"])
+def test_a_fork_directory_inside_the_parent_is_refused(tmp_path, place):
+    kit, run_id = _parent(tmp_path)
+    before = (tree_digest(kit.ws), tree_digest(tmp_path / "snaps"))
+    into = kit.ws / "forks" / "one" if place == "workspace" else tmp_path / "snaps" / run_id / "one"
+    fork = kit.orc("fork", run_id, "--at", CHANGE, "--model", CHEAP, "--snapshots", str(tmp_path / "snaps"),
+                   "--into", str(into))
+    assert (fork.returncode, "[fork_destination_inside_parent]" in fork.stderr, into.exists(),
+            (tree_digest(kit.ws), tree_digest(tmp_path / "snaps")) == before) == (2, True, False, True), fork.stderr
+
+
+@pytest.mark.parametrize("place", ["workspace", "snapshots"])
+def test_a_tune_out_inside_the_parent_is_refused(tmp_path, place):
+    kit, run_id = _parent(tmp_path)
+    before = (tree_digest(kit.ws), tree_digest(tmp_path / "snaps"))
+    out = kit.ws / "tuned" if place == "workspace" else tmp_path / "snaps" / "tuned"
+    (tmp_path / "candidates.json").write_text(json.dumps([{"provider": "providers.claude", "model": CHEAP,
+                                                           "effort": "high"}]))
+    tune = kit.orc("tune", run_id, "--snapshots", str(tmp_path / "snaps"), "--candidates",
+                   str(tmp_path / "candidates.json"), "--out", str(out))
+    assert (tune.returncode, "[tune_out_inside_parent]" in tune.stderr, out.exists(),
+            (tree_digest(kit.ws), tree_digest(tmp_path / "snaps")) == before) == (2, True, False, True), tune.stderr

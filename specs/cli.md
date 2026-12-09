@@ -1456,6 +1456,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `snapshot_root_inside_workspace` | `run`, `resume`, `fork`, `tune` (`--snapshots` at or inside the working directory) | 2 | Nothing: a usage error before any run state |
 | `snapshot_failed` | `run`, `resume` with `--snapshots`, before a provider attempt is reserved | 1 | No row, no terminal; the copy's directory may remain without an index row; `resume` continues |
 | `fork_destination_exists` | `fork` | 2 | Nothing; the existing directory is left as it was |
+| `fork_destination_inside_parent` | `fork`: `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
 | `fork_git_worktree` | `fork`: the workspace's `.git` is a file (a git worktree, whose index and branch lie outside the workspace); `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
 | `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start | 2 | Nothing |
 | `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included) | 2 | Nothing |
@@ -1471,6 +1472,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_parent_not_passing` | `tune`: the parent did not complete with the check (and `--verify`) passing | 2 | Nothing |
 | `tune_candidates_invalid` | `tune`: FILE is not a list of `{provider, model, effort}` strings, or names an unbound role | 2 | Nothing |
 | `tune_out_exists` | `tune` | 2 | Nothing |
+| `tune_out_inside_parent` | `tune`: OUT lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
 | `tune_site_refused` | `tune`: a fork of the preflight was refused (exit 2, before any step runs), or a fork of the screen was refused (exit 1) | 2 or 1 | Preflight: OUT holds an empty log. Screen: rows so far kept |
 | `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed |
 

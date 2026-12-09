@@ -85,6 +85,9 @@ def fork_command(args) -> int:
     try:
         if os.path.lexists(into):
             raise ForkRefusal("fork_destination_exists", f"{into} exists")
+        if within(into, Path.cwd(), Path(args.snapshots)):
+            raise ForkRefusal("fork_destination_inside_parent", f"{into} lies at or inside the parent's workspace or "
+                              "snapshot directory")
         prepared = prepare(args, Path.cwd())
         require_same_path(prepared.workspace)
     except (OSError, ValueError) as exc:
@@ -99,6 +102,12 @@ def fork_command(args) -> int:
         print(f"fork made in {into}; continue it with: {launcher()} fork --continue {into}")
         return 0
     return continue_fork(into)
+
+
+def within(path: Path, *roots: Path) -> bool:
+    """`path` is at or under one of `roots`, links resolved."""
+    path = Path(os.path.realpath(path))
+    return any(path == root or root in path.parents for root in map(Path, map(os.path.realpath, roots)))
 
 
 def _refused(exc: Exception) -> int:

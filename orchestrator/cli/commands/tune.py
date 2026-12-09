@@ -44,7 +44,7 @@ import time
 
 from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, literal_edit, namespace, own_usage,
                                             provider_attempts, remove_tree, role_edit, site_role, snapshot_row,
-                                            source_text, usage_of, bound_roles)
+                                            source_text, usage_of, bound_roles, within)
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
 BOOL = {"kind": "primitive", "name": "Bool"}
@@ -136,6 +136,9 @@ def prepare(args, workspace: Path) -> Tune:
     from orchestrator.workflow.evaluated.authority import load_run_authority
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
+    if within(Path(args.out), workspace, Path(args.snapshots)):
+        raise TuneRefusal("tune_out_inside_parent", f"{args.out} lies at or inside the parent's workspace or snapshot "
+                          "directory")
     authority = load_run_authority(run_root)
     check = find_check(authority.program, args.check)
     if not check_passes(run_root, check)[0] or not parent_verifies(args, workspace):
