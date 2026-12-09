@@ -1087,8 +1087,9 @@ After them come the [parked work](#parked-work), the
   file or unknown template refused before the first call, one closing line); the run list and run
   page restyled; usage recorded by default for every call of a built-in `claude*`, `codex*` or `agy`
   name, with the served and requested model (Tranche 3; its one live Codex call was made on
-  2026-11-29, two calls priced USD 0.0012). Not built: the stall signal (Tranche 4, not started); the
-  records tranche is partly done. The plan's status line and its ledger list the merge commits.
+  2026-11-29, two calls priced USD 0.0012). The stall signal (Tranche 4) is on `main` (2026-12-09): `report` and the
+  dashboard show a running call's last output time, and `monitor` reports a call quiet for longer than its
+  threshold, once per attempt. The records tranche is partly done. The plan's status line and its ledger list the merge commits.
 - Side work, done on the owner's requests of 2026-11-29, read on `main` at `93c56fda` (2026-11-30);
   none has a weight in the table. Provider calls from an existing session (`:fork-session`,
   `:continue-session`; [plan](2026-11-29-provider-session-context-plan.md), merged `d0d006b2`) and
