@@ -157,8 +157,8 @@ calls run:
 
 ```text
 ## In Flight
-- 1. reports — r[0] reviews/item0 — claude_unrestricted_workspace · stand-in · low: 2s so far, attempt 1, last output 1s ago, stream `<workspace>/.orchestrate/runs/<run id>/effects/9949…/attempt-1/activity.txt`
-- 2. reports — r[1] reviews/item1 — agy · stand-in · low: 2s so far, attempt 1, last output 1s ago, stream `<workspace>/.orchestrate/runs/<run id>/effects/ef38…/attempt-1/activity.txt`
+- 1. reports — r[0] reviews/item0 — claude_unrestricted_workspace · stand-in · low: 2s so far, attempt 1, last output 2s ago, stream `<workspace>/.orchestrate/runs/<run id>/effects/9949…/attempt-1/activity.txt`
+- 2. reports — r[1] reviews/item1 — agy · stand-in · low: 2s so far, attempt 1, last output 2s ago, stream `<workspace>/.orchestrate/runs/<run id>/effects/ef38…/attempt-1/activity.txt`
 ```
 
 The second call's `activity.txt`, and the same lines on the console:
@@ -186,7 +186,11 @@ The last-output time is the newest modification time of the attempt's
 non-empty `stdout.txt`, `stderr.txt` and `result.json`. A plain-text call
 such as `claude_plain` prints nothing until it ends, so it reads
 `no output yet` while it runs; a call of a built-in name streams events and
-its time moves while it works. `monitor` uses the same time to report a
+its time moves while it works. The task turn of an interactive call
+(`run --chat`) runs in its CLI's own terminal and writes nothing to
+`stdout.txt` or `stderr.txt`, so it reads `no output yet` and `monitor`
+never reports it stalled; a hung terminal turn is bounded only by the
+call's `:timeout-sec`, when it has one. `monitor` uses the same time to report a
 stall ([Event meanings](#event-meanings)). Rules: [CLI readers](../specs/cli.md#evaluated-readers),
 [report markdown](../specs/observability.md#report-markdown),
 [attempt directories](../specs/state.md#attempt-directories) and the
@@ -559,14 +563,17 @@ tmux -S /tmp/claude-tmux-sockets/claude.sock capture-pane -p -J -t orchestrator-
   writer holds `run.lock` and no terminal is recorded); for a historical
   flat-route run, the run still says `running`, but process metadata confirms
   the original workflow process is gone.
-- `STALLED`: for an evaluated run, a running step's attempt has written
-  output and then nothing for longer than `stale_after_seconds` (default 900);
+- `STALLED`: for an evaluated run that is running (not while it is
+  suspended, waiting for host input, or settling), a running step's attempt
+  has written output and then nothing for longer than `stale_after_seconds`
+  (default 900);
   the email names the step and its attempt, and its reason reads
   `quiet for <duration>`. It means quiet, not hung: a call can be silent
   during one long tool run. An attempt that has written nothing yet is never
   stalled, so a silent call is bounded only by its `:timeout-sec`. Each
-  attempt's stall notifies once; a later stall of another attempt or step of
-  the same run notifies again. For a historical flat-route run, the run still
+  attempt's stall notifies once. One scan reports one stall per run, the
+  attempt quiet longest; a later stall of another attempt or step is reported
+  once the earlier attempt ends or writes output. For a historical flat-route run, the run still
   says `running`, and the active execution cursor heartbeat, or fallback
   `state.updated_at`, is older than the configured stale threshold.
 

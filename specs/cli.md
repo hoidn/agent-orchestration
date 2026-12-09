@@ -790,9 +790,10 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   Each running row carries `last_output_at`: the newest modification time
   among the non-empty regular files `stdout.txt`, `stderr.txt` and
   `result.json` of its attempt, or `null` while it has none; a row that is
-  not running has no `last_output_at`. It is a view of file times and no
-  authority. `report` and the dashboard show it as `last output <duration>
-  ago`, or `no output yet`.
+  not running, and every row of an interrupted run, has no `last_output_at`.
+  It is a view of file times and no authority. `report` and the dashboard
+  show it as `last output <duration> ago`, or `no output yet`, and neither
+  shows it for an interrupted run.
   The dashboard's run list (`/runs`) is one row per run, the whole row one
   link to the run page: a status chip (running, settling, completed, failed,
   interrupted, waiting for a suspended run, retired, unreadable), the
