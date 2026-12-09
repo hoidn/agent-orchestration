@@ -61,7 +61,7 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
             "complete": review is not None, "given": given["given"], "extracted": given["extracted"],
             "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": file_facts(folder / inputs["standard"]), "program": file_facts(folder / "review_panel.orc"),
-            "launches": _launches(run_dir, steps)}
+            "launches": _launches(run_dir, steps), "usage": _usage(snapshot)}
 
 
 def round_of(step: dict[str, Any]) -> int | None:
@@ -102,6 +102,35 @@ def _cell(run_dir: Path, seat: dict[str, Any], step: dict[str, Any] | None, verd
         cell["error"] = "not started" if step is None else (step.get("error") or {}).get("code") or step["status"]
         cell["message"] = "" if step is None else _tail(run_dir / attempt_directory(step["result_path"]) / "stderr.txt")
     return cell
+
+
+def _usage(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """C12: per provider call (all its attempts), the tokens and priced cost the read model gives, and the total."""
+    calls = [{"seat": seat_of(step) or "author", "round": round_of(step), **step["usage"]}
+             for step in snapshot["steps"] if "usage" in step]
+    return {"calls": calls, "total": snapshot["run"].get("usage")}
+
+
+def tokens(usage: dict[str, Any] | None) -> str:
+    """The tokens of a call or total, all kinds together, or `unknown` when none were reported."""
+    counts = (usage or {}).get("tokens")
+    return f"{sum(counts.values()):,}" if counts else "unknown"
+
+
+def cost_text(usage: dict[str, Any] | None) -> str:
+    """`USD 0.001234`, `at least USD …` for a partial figure, `unknown` when no attempt was priced."""
+    if not usage or usage.get("cost_usd") is None:
+        return "unknown"
+    figure = f"USD {usage['cost_usd']:.2f}" if usage["cost_usd"] >= 0.01 else f"USD {usage['cost_usd']:.6f}"
+    return f"at least {figure}" if usage.get("partial") else figure
+
+
+def usage_line(usage: dict[str, Any]) -> str:
+    """The total for the terminal: tokens, priced cost, and how many calls the price table could not price."""
+    unknown = sum(call.get("cost_usd") is None or call.get("unknown_attempts", 0) > 0 for call in usage["calls"])
+    priced = cost_text(usage["total"]) if usage["total"] else "unknown"
+    return (f"{tokens(usage['total'])} tokens   priced {priced}"
+            + (f"   ({unknown} call{'s' if unknown > 1 else ''} unknown)" if unknown else ""))
 
 
 def _tail(path: Path, lines: int = 5) -> str:
@@ -386,6 +415,21 @@ def _launch_files(launch: dict[str, Any]) -> str:
             f"<h4>Result as delivered</h4><pre>{_e(launch['delivered'])}</pre></details>")
 
 
+def _usage_section(panel: dict[str, Any]) -> str:
+    usage = panel["usage"]
+    table = (usage["total"] or {}).get("price_table", {})
+    rows = "".join(f'<tr class="usage"><td>{_e(call["seat"])}</td><td>{_e(call["round"] or "")}</td>'
+                   f'<td>{_e(", ".join(call.get("models", {}).get("served", [])) or "unknown")}</td>'
+                   f'<td>{call.get("attempts", "")}</td><td>{tokens(call)}</td><td>{_e(cost_text(call))}</td></tr>'
+                   for call in usage["calls"])
+    return ('<h2 id="usage">Usage and cost</h2>'
+            f"<p>Priced with the packaged price table of {_e(table.get('date', 'unknown date'))}. A dollar figure is "
+            "metered tokens times that table, not a bill; a model the table does not price shows unknown.</p>"
+            "<table><tr><th>call</th><th>round</th><th>model served</th><th>attempts</th><th>tokens</th>"
+            f"<th>priced</th></tr>{rows}<tr class=\"usage-total\"><th colspan=4>total</th>"
+            f"<td>{tokens(usage['total'])}</td><td>{_e(usage_line(usage).split('priced ', 1)[1])}</td></tr></table>")
+
+
 def _record(panel: dict[str, Any]) -> str:
     program = panel["program"]
     return ('<h2 id="record">The record</h2>'
@@ -414,7 +458,7 @@ def _changes(panel: dict[str, Any]) -> str:
 
 def render_review(panel: dict[str, Any]) -> str:
     """One self-contained HTML page (C9) of a panel from `collect`."""
-    body = (_header(panel) + _verdicts(panel) + _disagreement(panel) + _changes(panel) + _record(panel)
+    body = (_header(panel) + _verdicts(panel) + _disagreement(panel) + _changes(panel) + _usage_section(panel) + _record(panel)
             + f'<h2 id="limits">Limits</h2><p>{_e(LIMITS)}</p>')
     style = (STYLE + "main{max-width:1200px;margin:0 auto;padding:16px}table{border-collapse:collapse;margin:8px 0}"
              "td,th{border:1px solid #DFE2E8;padding:6px 8px;vertical-align:top;text-align:left}"

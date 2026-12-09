@@ -6,6 +6,8 @@ and `agy` on a closed `PATH`, so no provider is reached. The stand-in answers by
 launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself), `hang`, or
 `wait` (until `kit/release` exists, then the verdict `<seat>:after`).
 `--version` alone prints a version line and is not recorded.
+With `plan["usage"]` a `claude` or `codex` stand-in prints its CLI's transport lines with fixed usage (as the
+metering tests' stand-ins do), so the run records priced usage; `agy` prints none.
 A key `<seat>@<round>` overrides a seat's entry in that round (the round is the number of files under `subject/`).
 Launched in the folder itself the stand-in is the author: it writes `subject/rev-<round + 1>.md` from the newest
 subject (with "cites nothing" made "cites [1]") and returns it with the replies `plan["replies"]`.
@@ -54,6 +56,22 @@ if seat == "author":
     Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
         json.dumps({"doc": revision, "replies": plan.get("replies", "The citation is added.")}))
     sys.exit(0)
+def transport(line):
+    sys.stdout.write(json.dumps(line) + "\n")
+argv = sys.argv[1:]
+if plan.get("usage") and "stream-json" in argv and Path(sys.argv[0]).name == "claude":
+    model = argv[argv.index("--model") + 1]
+    transport({"type": "system", "subtype": "init", "session_id": "00000000-0000-4000-8000-000000000001"})
+    transport({"type": "result", "subtype": "success", "is_error": False, "result": "done",
+               "session_id": "00000000-0000-4000-8000-000000000001", "total_cost_usd": 0.25,
+               "modelUsage": {model: {"inputTokens": 11, "outputTokens": 7, "cacheReadInputTokens": 5,
+                                      "cacheCreationInputTokens": 3, "costUSD": 0.25}}})
+if plan.get("usage") and "--json" in argv and Path(sys.argv[0]).name == "codex":
+    transport({"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000002"})
+    transport({"type": "turn.completed", "usage": {"input_tokens": 11, "cached_input_tokens": 5,
+                                                   "cache_write_input_tokens": 0, "output_tokens": 7,
+                                                   "reasoning_output_tokens": 0}})
+sys.stdout.flush()
 steps = plan.get(f"{seat}@{rounds}", plan.get(seat))
 step = steps[min(launch, len(steps) - 1)] if isinstance(steps, list) else steps
 if step == "die":
@@ -625,3 +643,32 @@ def test_subject_from_standard_input(tmp_path):
 
     assert done.returncode == 0, done.stderr
     assert (world / "stdin.review" / "subject" / "stdin.txt").read_text(encoding="utf-8") == NOTE
+
+
+PRICED_SEATS = ("--seat", "claude=claude:claude-haiku-5-5:low", "--seat", "codex=codex:gpt-6-luna:low")
+
+
+def test_report_prices_metered_seats_and_says_unknown_for_an_unpriced_model(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "usage": True})
+
+    done = _review(world, "note.md", *PRICED_SEATS, "--seat", "gemini=gemini:gemini-4-neon:low")
+
+    assert done.returncode == 0, done.stderr
+    rows = {re.search(r"<td>(\w+)</td>", row)[1]: row for row in _rows(_report(world), "usage")}
+    assert ("USD" in rows["claude"], "unknown" in rows["claude"], ">26<" in rows["claude"]) == (True, False, True)
+    assert ("USD" in rows["codex"], "unknown" in rows["codex"]) == (True, False)
+    assert "unknown" in rows["gemini"]
+    (total,) = _rows(_report(world), "usage-total")
+    assert ("USD" in total, "unknown" in total) == (True, True)
+
+
+def test_spend_cap_is_passed_through(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "usage": True})
+
+    capped = _review(world, "note.md", *PRICED_SEATS, "--max-cost-usd", "0")
+    unpriced = _review(world, "note.md", "--out", "unpriced.review", "--max-cost-usd", "1")
+
+    assert (capped.returncode, _launches(world)) == (1, [])
+    assert "spend_cap_reached" in (world / "note.review" / "run.log").read_text()
+    assert (unpriced.returncode, "gemini-4-neon" in unpriced.stderr) == (2, True)
+    assert not (world / "unpriced.review").exists()

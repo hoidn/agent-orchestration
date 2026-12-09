@@ -710,6 +710,7 @@ def create_parser() -> argparse.ArgumentParser:
     review_parser.add_argument('--no-prompts', action='store_true',
                                help="Leave the prompts, the results as delivered and the subject's text out of the "
                                     "report, so that sending it does not send the document")
+    _add_spend_cap(review_parser)
     review_parser.add_argument('--resume', metavar='DIR', help='Continue the review in DIR (no committed call is '
                                'launched again) and rewrite its report')
     review_parser.add_argument('--check', action='store_true',

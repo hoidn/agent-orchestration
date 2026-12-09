@@ -54,7 +54,9 @@ from orchestrator.observability.review_report import (
     round_of,
     seat_of,
     severity_counts,
+    usage_line,
 )
+from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.workflow.evaluated.views import load_evaluated_view
 
 ASSETS = Path(__file__).resolve().parents[2] / "review_assets"
@@ -77,7 +79,7 @@ def review_command(args: argparse.Namespace) -> int:
     if args.check:
         return check_vendors()
     if args.resume:
-        return resume_review(Path(args.resume))
+        return resume_review(Path(args.resume), args.max_cost_usd)
     try:
         name, data, extracted, given = read_input(args.subject, args.diff)
         folder = Path(args.out) if args.out else Path(f"{Path(name).stem}.review")
@@ -87,26 +89,42 @@ def review_command(args: argparse.Namespace) -> int:
         check_size(name, data, standard)
         seats, absent = choose_seats(args.seat or [], args.single_vendor)
         author = choose_author(args.author, seats, args.rounds)
+        cap = spend_cap(args.max_cost_usd, [*seats, *([author] if args.rounds > 1 else [])])
     except Refusal as refusal:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
     _prepare(folder, (name, data), standard, seats, author, args.rounds)
     facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
-    code = _engine(folder, "run", PROGRAM)
+    code = _engine(folder, "run", PROGRAM, *cap)
     run_dir = _run_dir(folder)
     if code not in (0, 130) and run_dir is not None:
-        code = _engine(folder, "resume", run_dir.name)     # the one automatic retry of the failed seats
+        code = _engine(folder, "resume", run_dir.name, *cap)     # the one automatic retry of the failed seats
     return _finish(folder, code)
 
 
-def resume_review(folder: Path) -> int:
-    """`--resume DIR`: resume the folder's run once (no committed call is launched again) and rewrite the report."""
+def spend_cap(cap: float | None, callers: list[dict[str, str]]) -> list[str]:
+    """`--max-cost-usd` passed to `run` and `resume` unchanged (C12); refused, as the runtime would refuse it, when
+    the packaged price table does not price a seat's or the author's model."""
+    if cap is None:
+        return []
+    table = load_price_table(None)
+    unpriced = [f"{caller['model']} ({caller['name']})" for caller in callers if not prices_model(table, caller["model"])]
+    if unpriced:
+        raise Refusal(f"--max-cost-usd: the price table does not price {', '.join(unpriced)}, so the run could not be "
+                      "capped; remove the cap or seat priced models")
+    return ["--max-cost-usd", repr(cap)]
+
+
+def resume_review(folder: Path, cap: float | None) -> int:
+    """`--resume DIR`: resume the folder's run once (no committed call is launched again) and rewrite the report;
+    `--max-cost-usd` is passed to `resume` unchanged."""
     run_dir = _run_dir(folder) if (folder / "inputs.json").is_file() else None
     if run_dir is None:
         print(f"Error: {folder} is not a review folder with a run", file=sys.stderr)
         return 2
-    return _finish(folder, _engine(folder, "resume", run_dir.name))
+    return _finish(folder, _engine(folder, "resume", run_dir.name,
+                                   *([] if cap is None else ["--max-cost-usd", repr(cap)])))
 
 
 def _run_dir(folder: Path) -> Path | None:
@@ -386,5 +404,6 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
     if len(panel["rounds"]) > 1:
         lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   (the subject you gave was not "
                      "changed)")
+    lines.append(f"usage    {usage_line(panel['usage'])}")
     lines.append(f"report   {panel['folder'] / 'report.html'}" + ("" if panel["complete"] else "   (marked incomplete)"))
     return lines
