@@ -16,8 +16,10 @@ browser terminal of level 3 (X1 to X10) is built and stated in the same spec and
 `ttyd`, attack-reviewed (plan T6.6) and in the owner's use; the plan's twelve-step check in a browser (T6.7) is not recorded as done; its link to a live interactive pane (X5 to X10, decided by the owner on 2026-12-02) is built and stated in the same specs, tested with the TUI stand-in and with the real tmux and `ttyd`, and its check in a browser ([interactive calls plan](../plans/2026-11-30-interactive-provider-calls-plan.md) T2.3) is not recorded; open input
 (I1 to I6) and operator messages (O1 to O6) are built, stated in the specs and verified once
 against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
-gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call with open input are covered by stand-ins only; the message box (B1 to B4, plan
-T4) is designed, not built. The
+gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call with open input are covered by stand-ins only; the message box (B1 to B4,
+S1 to S9) is built (plan T4.1 to T4.3) and stated in `specs/cli.md` and `specs/security.md`, tested with
+stand-ins and the Python client only: its attack review (T4.4) and its check in a real browser (T4.5) are not done, and
+the frame's reload has not been seen in a browser. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
