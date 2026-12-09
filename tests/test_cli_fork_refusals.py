@@ -163,3 +163,35 @@ def _sites(kit, run_id: str) -> list[str]:
     from orchestrator.workflow.evaluated.machine import site_nodes
 
     return list(site_nodes(load_run_authority(kit.ws / ".orchestrate" / "runs" / run_id).program))
+
+
+def test_a_git_worktree_workspace_is_warned_at_snapshot_time_and_refused(tmp_path):
+    """A worktree's index, HEAD and branch lie outside the workspace directory (`.git` is a file), so a forked
+    step's commit would land on the parent's branch."""
+    def git(*argv: str, cwd: Path) -> str:
+        return subprocess.run(["git", *argv], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git("init", "-q", "-b", "main", cwd=repo)
+    git("config", "user.email", "a@example.invalid", cwd=repo)
+    git("config", "user.name", "a", cwd=repo)
+    (repo / "README").write_text("r\n")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "base", cwd=repo)
+    (tmp_path / "k").mkdir()
+    git("worktree", "add", "-q", "-b", "task", str(tmp_path / "k" / "ws"), cwd=repo)
+    kit = build(tmp_path / "k")
+    (kit.ws / ".gitignore").write_text(".orchestrate/\n")
+    # every coding step commits its work, as an agent in a worktree does
+    kit.stand_in('if flaw == "break":', 'if role == "change":\n    import subprocess\n'
+                 '    subprocess.run(["git", "add", "-A", "."], cwd=root)\n'
+                 '    subprocess.run(["git", "commit", "-qm", f"change by {model}"], cwd=root)\nif flaw == "break":')
+    parent = kit.run("--snapshots", str(tmp_path / "snaps"))
+    assert parent.returncode == 0, parent.stderr
+    (run_id,) = kit.run_ids()
+    head, status = git("rev-parse", "task", cwd=kit.ws), git("status", "--short", cwd=kit.ws)
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP)
+    assert ("fork_git_worktree" in parent.stderr, fork.returncode, "[fork_git_worktree]" in fork.stderr,
+            (tmp_path / "fork").exists()) == (True, 2, True, False), (parent.stderr[-300:], fork.stderr[-300:])
+    assert (git("rev-parse", "task", cwd=kit.ws), git("status", "--short", cwd=kit.ws)) == (head, status)

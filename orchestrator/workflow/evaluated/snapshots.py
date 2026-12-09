@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 INDEX = "index.jsonl"
 
@@ -37,10 +38,14 @@ class SnapshotRootError(ValueError):
 
 
 def snapshot_root(value: str, workspace: Path) -> Path:
-    """The absolute `--snapshots DIR`; refused when it lies inside `workspace` (S3)."""
+    """The absolute `--snapshots DIR`; refused when it lies inside `workspace` (S3). Warns on stderr when the
+    workspace is a git worktree, which a fork refuses."""
     root, workspace = Path(os.path.realpath(value)), Path(os.path.realpath(workspace))
     if root == workspace or workspace in root.parents:
         raise SnapshotRootError(f"[{SnapshotRootError.code}] {value} lies inside the workspace {workspace}")
+    if (workspace / ".git").is_file():
+        print(f"warning: {workspace}/.git is a file (a git worktree): its index and branch lie outside the "
+              "workspace, so a fork of this run is refused (fork_git_worktree)", file=sys.stderr)
     return root
 
 

@@ -113,6 +113,9 @@ def prepare(args, workspace: Path) -> Prepared:
     from orchestrator.workflow.evaluated.authority import load_run_authority
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
+    if (workspace / ".git").is_file():
+        raise ForkRefusal("fork_git_worktree", f"{workspace}/.git is a file (a git worktree): its index and branch "
+                          "lie outside the workspace, so a forked step would write the parent's")
     authority = load_run_authority(run_root)
     journal = authority.memo_path.read_bytes()
     rows = [json.loads(line) for line in journal.splitlines()]

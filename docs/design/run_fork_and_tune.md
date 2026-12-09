@@ -205,6 +205,7 @@ copies pass its disk budget.
 
 | Condition | Code |
 | --- | --- |
+| The workspace's `.git` is a file (a git worktree): its index, HEAD and branch lie outside the workspace, so a forked step that commits would move the parent's branch. `--snapshots` warns of it when the run is made | `fork_git_worktree` |
 | A writer holds the parent's `run.lock`, or its journal has a pending start | `fork_parent_running` |
 | The parent's journal holds a `rebased` or `invalidated` record: its workspace is not that of one program run once. A fork is such a run, so a fork of a fork is refused | `fork_parent_edited` |
 | SITE is not a site key of the parent's program | `fork_site_unknown` |
