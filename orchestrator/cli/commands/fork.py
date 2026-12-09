@@ -302,7 +302,8 @@ def make(prepared: Prepared, into: Path) -> dict:
     record = {"parent": {"workspace": str(prepared.workspace), "run_id": prepared.run_root.name,
                          "program_digest": prepared.program_digest, "journal_bytes": len(prepared.journal),
                          "journal_sha256": hashlib.sha256(prepared.journal).hexdigest()},
-              "snapshot": {"root": str(root), **{key: prepared.row[key] for key in ("seq", "identity", "journal_bytes")}},
+              "snapshot": {"root": str(root),
+                           **{key: prepared.row[key] for key in ("seq", "identity", "journal_bytes")}},
               "site": prepared.site,
               "changes": [{"setting": edit.setting, "before": edit.before, "after": edit.after}
                           for edit in prepared.edits],
@@ -369,8 +370,9 @@ def require_same_path(workspace: Path) -> None:
 
 def namespace(workspace: Path, into: Path, binds, read_only=()) -> list[str]:
     """The `bwrap` prefix that puts FORK_DIR/workspace at the parent workspace's path, each edited outside source at
-    its own, and each path of `read_only` (the snapshot directory, `fork.json`) read-only at its own (F4, F6). The command runs in a PID namespace of its own (with its own `/proc`), so every process
-    it starts ends when it ends or when the caller dies (`--die-with-parent`), by any signal."""
+    its own, and each path of `read_only` (the snapshot directory, `fork.json`) read-only at its own (F4, F6). The
+    command runs in a PID namespace of its own (with its own `/proc`), so every process it starts ends when it ends
+    or when the caller dies (`--die-with-parent`), by any signal."""
     sources = [option for copy, original in [*binds, *([path, path] for path in read_only)]
                for option in ("--ro-bind", copy, original)]
     return ["bwrap", "--dev-bind", "/", "/", "--bind", str(into / "workspace"), str(workspace), *sources,
@@ -492,10 +494,13 @@ def _candidate(run_root: Path, workspace: Path, files):
 
 
 def changed_sites(stored, fresh) -> list[str]:
-    """The site keys at which two programs differ (added, removed or changed)."""
-    from orchestrator.cli.recovery import _changed_sites
+    """The site keys at which two programs differ (added, removed or changed), source positions aside."""
+    from orchestrator.workflow.evaluated.machine import site_nodes
+    from orchestrator.workflow_lisp.closed.build import _strip_provenance
 
-    return [line.strip().split(None, 1)[1] for line in _changed_sites(stored, fresh)]
+    old, new = ({key: _strip_provenance(node) for key, node in site_nodes(program).items()}
+                for program in (stored, fresh))
+    return sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
 
 
 def check_cut(runs_first, kept, cancelled, identity: str, journal_bytes: int, reason: str) -> None:

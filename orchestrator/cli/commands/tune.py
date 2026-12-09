@@ -381,7 +381,8 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     record = json.loads((into / "fork.json").read_text())
     passed, reached, verified = answers(tune, into, relative, record["binds"], record["snapshot"]["journal_bytes"])
     row = {"tag": "inherited", "site": site.key, "setting": setting, "fork": str(into), "exit": status,
-           "check": passed, "check_reached": reached, "verify": verified, "pass": passed and verified is not False, "own_calls": own["calls"],
+           "check": passed, "check_reached": reached, "verify": verified, "pass": passed and verified is not False,
+           "own_calls": own["calls"],
            "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": site.calls_before + own["calls"],
            "run_equivalent_usd": site.cost_before + (own["cost_usd"] or 0.0)}
     _append(tune, row)
