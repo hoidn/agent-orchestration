@@ -142,14 +142,26 @@ def run_block(block: Block, previous: Step | None, run_id: str | None, cwd: Path
     return Step(block, last.returncode, last.stdout, "".join(result.stderr for result in results))
 
 
+def ended(lines: list[str]) -> list[str]:
+    """The outcomes of the `ended` lines."""
+    return [line.split()[1] for line in lines if line.startswith("ended ")]
+
+
+def last_shown(block: Block) -> list[str]:
+    """The last shown line before any `ended` line (stdout's result, printed before that stderr line)."""
+    return [line for line in block.shown if not line.startswith("ended ")][-1:]
+
+
 def check_step(step: Step, previous: Step | None) -> None:
     assert step.returncode == step.block.exit_code, (step.block.commands, step.stderr)
     if step.returncode == 1:
         assert rows(step.stderr, "failed") and rows(step.stderr, "resume"), step.stderr
     if "printed" in step.block.options and previous is not None and previous.returncode == 1:
         assert not identities(step.stderr, "start") & identities(previous.stderr, "commit"), step.stderr
-    if step.block.shown and step.block.shown[-1].startswith("{"):
-        assert step.stdout.splitlines()[-1:] == step.block.shown[-1:], step.stdout
+    if last_shown(step.block)[:1] and last_shown(step.block)[0].startswith("{"):
+        assert step.stdout.splitlines()[-1:] == last_shown(step.block), step.stdout
+    assert ended(step.block.shown) == ended(step.stderr.splitlines()), step.stderr
+    assert all(line in step.stdout for line in step.block.shown if '"program_digest"' in line), step.stdout
 
 
 def test_tutorial_blocks_run_as_written(installed: dict[str, str], workspace: Path) -> None:
@@ -163,7 +175,7 @@ def test_tutorial_blocks_run_as_written(installed: dict[str, str], workspace: Pa
         run_id = next((row.split()[0] for row in reversed(rows(step.stderr, "run"))), run_id)
         previous = step
 
-    assert previous is not None and previous.block.shown[-1].startswith("{")  # the final step shows its result
+    assert previous is not None and last_shown(previous.block)[0].startswith("{")  # the final step shows its result
 
 
 def test_failed_run_is_diagnosed_and_resumed_from_terminal_output(installed: dict[str, str], workspace: Path) -> None:
