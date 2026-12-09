@@ -47,7 +47,7 @@ from orchestrator.dashboard.file_pages import (
 )
 from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.run_list import STATUS_FILTERS, run_list
-from orchestrator.dashboard.preview import FRAME_CSP, RUN_PAGE_WRITE_CSP
+from orchestrator.dashboard.preview import DASHBOARD_CSP, FRAME_CSP, RUN_PAGE_WRITE_CSP
 from orchestrator.dashboard.run_page import chat_stream, file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.terminal import EXIT_LINES, USER, Terminal, TerminalError, start, startup_lines, stop
@@ -491,13 +491,36 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
             print((format % args).translate(self._control_char_table), file=sys.stderr)
 
         if write:
+            default_request_version = "HTTP/1.0"    # every answer, an error before the version is read too, has headers
+            _server_page = False
+
             def do_POST(self) -> None:  # noqa: N802 - stdlib hook name
                 self._send(self._refusal() or app.post(self.path, self.headers, self.rfile.read))
 
+            def parse_request(self) -> bool:
+                """The standard library's parsing, then a refusal (400) of a request line without a version, which it
+                would answer as HTTP/0.9: a body with no status line and none of the headers."""
+                if not super().parse_request():
+                    return False
+                if len(self.requestline.split()) != 3:
+                    self.send_error(400, "A request line without an HTTP version is not served")
+                    return False
+                return True
+
+            def send_error(self, code: int, message: Optional[str] = None, explain: Optional[str] = None) -> None:
+                """The server's own error page (400, 414, 501 and the like), marked so that `end_headers` gives it the
+                content policy and `nosniff` of the dashboard's pages."""
+                self._server_page = True
+                super().send_error(code, message, explain)
+
             def end_headers(self) -> None:
-                """S7's headers on every response, the server's own error responses included."""
+                """S7's headers on every response; on the server's own error pages also the content policy and
+                `nosniff`, which the dashboard's own responses carry already."""
                 for name, value in WRITE_HEADERS.items():
                     self.send_header(name, value)
+                if self._server_page:
+                    self.send_header("Content-Security-Policy", DASHBOARD_CSP)
+                    self.send_header("X-Content-Type-Options", "nosniff")
                 super().end_headers()
 
     server = ThreadingHTTPServer((host, port), Handler)

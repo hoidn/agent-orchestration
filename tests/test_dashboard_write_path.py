@@ -252,12 +252,14 @@ def _base_tree(root: Path) -> Path:
 
 
 def _served(port: int, targets: list[str], run_root: Path) -> list:
-    """Each GET of `targets`, then a POST, a HEAD and a PUT, as (status, headers but `Date`, body)."""
+    """Each GET of `targets`, then a POST, a HEAD and a PUT, as (status, headers but `Date`, body); then the bytes of
+    the server's answers to `_malformed`'s requests, but their `Date`."""
     write = f"/runs/w0/{quote(run_root.name)}/chat/messages"
     responses = [request(port, "GET", target) for target in targets]
     responses += [request(port, "POST", write, body=b"text=x", headers={"Content-Length": "6"}),
                   request(port, "POST", targets[2]), request(port, "HEAD", "/runs"), request(port, "PUT", "/runs")]
-    return [(status, [pair for pair in pairs if pair[0] != "Date"], body) for status, pairs, body in responses]
+    served = [(status, [pair for pair in pairs if pair[0] != "Date"], body) for status, pairs, body in responses]
+    return served + [re.sub(rb"\r\nDate: [^\r]*", b"", _raw(port, data)) for data in _malformed(port).values()]
 
 
 def _compare_with_base(tmp_path, dashboards, workspace: Path, run_root: Path, extra: list[str], normal=lambda b: b):
@@ -267,7 +269,8 @@ def _compare_with_base(tmp_path, dashboards, workspace: Path, run_root: Path, ex
         dashboard = dashboards(workspace, tree=tree)
         seen.append(_served(int(dashboard.read_until(LISTENING.pattern)[1]), targets, run_root))
         dashboard.stop()
-    before, after = ([(status, pairs, normal(body)) for status, pairs, body in side] for side in seen)
+    before, after = ([normal(item) if isinstance(item, bytes) else (item[0], item[1], normal(item[2])) for item in side]
+                     for side in seen)
     assert [index for index, pair in enumerate(zip(before, after)) if pair[0] != pair[1]] == []
 
 
@@ -717,3 +720,25 @@ def test_post_of_a_non_ascii_message_within_the_o3_limit_is_written(live_write, 
     status = _post(server, run_root, _fields(server, run_root, identity, text=text))[0]
     written = json.loads((_messages_dir(run_root, identity) / "0001.json").read_text())["text"] if status == 303 else None
     assert (status, written) == (303, text)
+
+
+def _malformed(port: int) -> dict[str, bytes]:
+    """Requests the server answers itself, before any route: another method, an over-long and a bad request line,
+    and a request line without a version (HTTP/0.9)."""
+    return {"501": b"PUT /runs HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port,
+            "414": b"GET /" + b"a" * 70_000 + b" HTTP/1.1\r\n\r\n",
+            "400": b"GET /runs HTTP/1.1 extra\r\n\r\n",
+            "0.9": b"GET /runs\r\nHost: 127.0.0.1:%d\r\n\r\n" % port}
+
+
+def test_server_own_error_responses_under_write_carry_the_policy_the_headers_and_a_status_line(tmp_path):
+    """F4: under `--write` the server's own error pages carry the content policy, `nosniff` and S7's headers, and a
+    request line without a version is refused with a 400 that has its status line and headers (no HTTP/0.9 page)."""
+    with serving(tmp_path, write=True) as server:
+        port = server.server_address[1]
+        responses = {name: _raw(port, data) for name, data in _malformed(port).items()}
+    heads = {name: response.split(b"\r\n\r\n", 1)[0] for name, response in responses.items()}
+    needed = [b"script-src 'none'", b"X-Content-Type-Options: nosniff", b"Referrer-Policy: same-origin"]
+    assert ({name: head.split(b"\r\n", 1)[0][:12] for name, head in heads.items()},
+            [(name, part) for name, head in heads.items() for part in needed if part not in head]) == (
+        {"501": b"HTTP/1.0 501", "414": b"HTTP/1.0 414", "400": b"HTTP/1.0 400", "0.9": b"HTTP/1.0 400"}, [])
