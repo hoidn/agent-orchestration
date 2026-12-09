@@ -430,7 +430,7 @@ def _frozen_evidence(name: str, row: Mapping[str, Any], workspace: Path | None) 
         raise FrozenBaselineRefused(uncovered[0], f"the stable command of frozen binding `{name}` names this "
                                     "workspace file and no declared closure entry covers it; declare it (or its "
                                     "directory) in the binding's closure", code="command_boundary_manifest_invalid")
-    return resolve_command_evidence((), row["closure"], workspace_root=workspace)
+    return resolve_command_evidence((), row["closure"], workspace_root=workspace, keep_bytecode=True)
 
 
 def _frozen_rows(program: ClosedProgram):

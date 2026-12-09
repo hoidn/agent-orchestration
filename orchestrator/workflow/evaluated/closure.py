@@ -182,9 +182,9 @@ def _file_row(
     return row
 
 
-def _evidence_names(entries: Iterable[os.DirEntry[str]]) -> list[str]:
-    """Sorted entry names, omitting `__pycache__` bytecode caches."""
-    return sorted(entry.name for entry in entries if entry.name != "__pycache__")
+def _evidence_names(entries: Iterable[os.DirEntry[str]], keep_bytecode: bool = False) -> list[str]:
+    """Sorted entry names, omitting `__pycache__` bytecode caches unless `keep_bytecode` (a frozen binding's)."""
+    return sorted(entry.name for entry in entries if keep_bytecode or entry.name != "__pycache__")
 
 
 def _directory_files(
@@ -195,6 +195,7 @@ def _directory_files(
     package_root: Path,
     preferred_base: str,
     coverage: list[tuple[Path, bool]],
+    keep_bytecode: bool = False,
 ) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
     stack: set[tuple[int, int]] = set()
@@ -209,7 +210,7 @@ def _directory_files(
                 raise ClosureEvidenceError(str(directory), "directory symlink cycle")
             stack.add(identity)
             with os.scandir(directory) as entries:
-                names = _evidence_names(entries)
+                names = _evidence_names(entries, keep_bytecode)
         except ClosureEvidenceError:
             raise
         except OSError as exc:
@@ -262,6 +263,7 @@ def _capture(
     workspace_root: Path,
     package_root: Path,
     coverage: list[tuple[Path, bool]],
+    keep_bytecode: bool = False,
 ) -> dict[str, Any]:
     base, _path, _position = parse_command_evidence_key(key)
     resolved, saw_symlink, _endpoint_is_symlink = _resolve_path(lookup_path)
@@ -287,6 +289,7 @@ def _capture(
             package_root=package_root,
             preferred_base=base,
             coverage=coverage,
+            keep_bytecode=keep_bytecode,
         )
         row = {"kind": "directory", "digest": canonical_digest(files)}
         if saw_symlink:
@@ -304,8 +307,10 @@ def resolve_command_evidence(
     prior: Mapping[str, Any] | None = None,
     launch_cwd: Path | None = None,
     destinations: Sequence[str | os.PathLike[str]] = (),
+    keep_bytecode: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Resolve automatic command paths, declarations, and one supplied prior map."""
+    """Resolve automatic command paths, declarations, and one supplied prior map. `keep_bytecode` hashes the
+    `__pycache__` directories inside directory entries too (a frozen binding's baseline and comparison)."""
 
     lexical_workspace = _lexical_workspace_root(workspace_root)
     workspace = Path(workspace_root).resolve(strict=True)
@@ -326,6 +331,7 @@ def resolve_command_evidence(
             workspace_root=workspace,
             package_root=package,
             coverage=coverage,
+            keep_bytecode=keep_bytecode,
         )
         for key, lookup in selected.items()
     }

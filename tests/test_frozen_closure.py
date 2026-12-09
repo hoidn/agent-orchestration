@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import py_compile
 import re
 from pathlib import Path
 
@@ -186,6 +187,48 @@ def test_a_stable_command_token_inside_a_declared_directory_is_covered(tmp_path:
     (kit.ws / "quad.orc").write_text(WORKFLOW.replace('"check_order.py" s.code', '"checks/check_order.py" s.code'))
     (kit.ws / "checks").mkdir()
     os.replace(kit.ws / "check_order.py", kit.ws / "checks" / "check_order.py")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"]) == (0, True)
+
+
+def _directory_kit(tmp_path: Path):
+    """The check in its own frozen directory `checks/`, reading its threshold from the module `checks/limit.py`."""
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": ["python", "checks/check_order.py"],
+                                                  "closure": ["checks"], "frozen": True}})
+    (kit.ws / "quad.orc").write_text(WORKFLOW.replace('"check_order.py" s.code', '"checks/check_order.py" s.code'))
+    (kit.ws / "checks").mkdir()
+    (kit.ws / "checks" / "check_order.py").write_text(
+        CHECK.replace("import hashlib,", "from limit import LIMIT\nimport hashlib,").replace("order < 3.8", "order < LIMIT"))
+    (kit.ws / "checks" / "limit.py").write_text("LIMIT = 3.8\n")
+    (kit.ws / "check_order.py").unlink()
+    return kit
+
+
+PLANT_CACHE = ("import importlib._bootstrap_external as be, sys\nfrom pathlib import Path\n"
+               "src = Path('checks/limit.py'); st = src.stat(); d = Path('checks/__pycache__'); d.mkdir(exist_ok=True)\n"
+               "code = compile('LIMIT = 1.5\\n', str(src.resolve()), 'exec')\n"
+               "(d / f'limit.{sys.implementation.cache_tag}.pyc').write_bytes("
+               "bytes(be._code_to_timestamp_pyc(code, int(st.st_mtime), st.st_size)))\n")
+
+
+def test_a_bytecode_cache_planted_in_a_frozen_directory_does_not_change_the_check(tmp_path: Path) -> None:
+    kit = _directory_kit(tmp_path)
+    stand_in = (kit.bin / "claude").read_text()
+    (kit.bin / "claude").write_text(stand_in.replace(
+        'if "tamper" in modes and n > 1:', f'if n > 1:\n    exec({PLANT_CACHE!r})\nif False:'))
+    kit.plan("stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1].get("code"), result.journal()[-1].get("value")) == (
+        1, "frozen_closure_changed", None)
+
+
+def test_a_bytecode_cache_present_before_the_run_is_part_of_the_baseline(tmp_path: Path) -> None:
+    kit = _directory_kit(tmp_path)
+    py_compile.compile(str(kit.ws / "checks" / "limit.py"), doraise=True)
 
     result = run_cli(kit, *RUN)
 

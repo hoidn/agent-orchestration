@@ -457,7 +457,7 @@ def _resolve_command_input(authority, node, operands, identity, owner, workspace
     else:
         implementation_files = _resolve_command_implementation(node, workspace, identity,
             None if previous is None else previous.data["implementation_files"], destinations, launch_cwd)
-    _check_frozen_closure(authority, owner, node, identity, implementation_files, commit, confined)
+    _check_frozen_closure(authority, owner, node, identity, workspace, confined)
     _check_retry_implementation(identity, baseline, implementation_files, snapshot, authority.accept_changes)
     parts = _command_input_parts(node, argv, implementation_files, document)
     if external and document is not None:
@@ -529,17 +529,17 @@ def _resolve_command_implementation(node, workspace, identity, previous, destina
         raise
 
 
-def _check_frozen_closure(authority, owner, node, identity, implementation_files, commit, confined) -> None:
-    """Design attested_runs F4, F5: before a frozen host command is started or its commit is reused, the declared
-    entries of its live evidence equal the run's baseline for its binding (scope and boundary); a binding the header
-    has no baseline for, or whose declared entries differ from it, has none. A confined child's closures are pinned
-    in its image (F6)."""
+def _check_frozen_closure(authority, owner, node, identity, workspace, confined) -> None:
+    """Design attested_runs F4, F5: before a frozen host command is started or its commit is reused, its declared
+    closure entries, hashed with their `__pycache__` directories, equal the run's baseline for its binding (scope and
+    boundary); a binding the header has no baseline for, or whose declared entries differ from it, has none. A
+    confined child's closures are pinned in its image (F6)."""
     if confined is not None or not command_binding_frozen(authority.program, owner, node["boundary"]):
         return
     scope = command_binding_scope(authority.program, owner)
     baseline = next((row["files"] for row in authority.header.get("frozen_closures", ())
                      if (row["scope"], row["boundary"]) == (scope, node["boundary"])), None)
-    declared = {key: row for key, row in implementation_files.items() if parse_command_evidence_key(key)[2] is None}
+    declared = resolve_command_evidence((), node["closure"], workspace_root=workspace, keep_bytecode=True)
     if baseline is None or set(baseline) != set(declared):
         raise FrozenClosureChanged(node["boundary"], f"no baseline for this binding, before {identity}")
     for key, row in baseline.items():

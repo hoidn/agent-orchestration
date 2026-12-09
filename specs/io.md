@@ -426,9 +426,17 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     is not checked. Before each
     new attempt of a frozen command (a first attempt or a retry, in a run or a
     resume, serial or in a parallel map), after its
-    evidence is resolved and before `started`, the declared entries of the live
-    evidence (keys without a token position) must equal the baseline row of
-    its binding (`scope` and `boundary`): otherwise the attempt is refused with
+    evidence is resolved and before `started`, its declared closure entries,
+    hashed again, must equal the baseline row of its binding (`scope` and
+    `boundary`). For a frozen binding the baseline
+    and this comparison also hash the `__pycache__` directories inside its
+    directory entries, which C2 otherwise skips (a planted cache file would
+    run instead of its source); a cache present before the run is part of the
+    baseline, and a check that writes a cache into its own frozen directory (a
+    Python check started with `-I` or `-E` and without `-B` ignores
+    `PYTHONDONTWRITEBYTECODE`) is refused at its next attempt. The
+    implementation-file evidence of `started` and `committed` rows is
+    unchanged. Otherwise the attempt is refused with
     `frozen_closure_changed`, naming the entry, the digest at the start of the
     run, the digest now and the step. An edited program offered to `resume`
     must freeze exactly the baselined bindings, each with the same declared
