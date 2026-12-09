@@ -687,29 +687,60 @@ is a migration and does not promise cross-build resume.
 ### Freezing a check an agent must not change
 
 When a command checks an agent's work, an agent of the same run can edit the
-check script, and a later check then runs the weaker script. Add
-`"frozen": true` to that command's row:
+check script, and a later check then runs the weaker script. Freeze the check:
+put it in a directory of its own, declare that directory, name the script in
+the stable command, launch it with `python -I -B`, and add `"frozen": true`:
 
 ```json
-{"check": {"stable_command": ["python", "check.py"], "closure": ["check.py"], "frozen": true}}
+{"check": {"stable_command": ["python", "-I", "-B", "checks/check.py"], "closure": ["checks"], "frozen": true}}
 ```
 
-The run records the bytes of the row's declared closure before its first step
-(`frozen_closures` in `run.json`). If they differ when the command is about to
-start again, the run ends `failed` with `frozen_closure_changed`, naming the
-file and both digests, and the check does not start. Restore the file and
-`resume`, which continues with nothing cancelled; no `--accept-changes` form
-accepts the change, and adding, removing or changing a freeze needs a new run.
+The run records the bytes of the declared closure before its first step
+(`frozen_closures` in `run.json`), including any `__pycache__` inside the
+directory. If they differ when the command is about to start again, or when
+`resume` reaches its committed step, the run ends `failed` with
+`frozen_closure_changed`, naming the file and both digests, and the check does
+not start. Restore the file and `resume`, which continues with nothing
+cancelled; no `--accept-changes` form accepts the change. Your own edit of a
+frozen check, and adding, removing or changing a freeze, need a new run, and a
+new run after a tamper takes the weakened bytes as its baseline, so restore the
+files first.
 
-Freeze only the verifier: the closure lists the check script and any held-out
-test directory. Pass the files being checked as arguments (`:argv` path
-values); they are expected to change, and the rule does not read them. Do not
-freeze a command whose files an agent is meant to change (a test suite the agent
-writes, a script it repairs); leave that row without the key, or split the
-held-out part into its own frozen row. A file the script reads but the closure
-does not declare is not covered, so declare its directory. The rule detects a
-change between attempts; it does not stop the write, and it is not applied in
-confined children, whose closures are already pinned in their image. Contract:
+Why each part of the recipe:
+
+- **Its own directory, declared.** A file the script reads but the closure
+  does not declare is not covered. Declaring the directory covers its helper
+  modules and data. A script at the workspace root cannot have its directory
+  declared without freezing the whole workspace: move it into a directory of
+  its own.
+- **The script in the stable command, inside the closure.** The run refuses to
+  start (`command_boundary_manifest_invalid`) when a frozen row's stable
+  command names a workspace file that no declared entry covers. A path
+  resolved from an item's directory in a parallel map is not checked.
+- **`python -I`.** It leaves the script's directory, the user site directory
+  and `PYTHON*` variables off the module path, so a module of the same name
+  planted beside the script or a `usercustomize` under the home directory is
+  not imported. It also means the script cannot import its sibling modules
+  by name: keep the check in one file, or have it add its own directory to
+  `sys.path`.
+- **`-B`.** `-I` ignores `PYTHONDONTWRITEBYTECODE`, so without `-B` a check
+  that imports a sibling writes a cache into its frozen directory and is
+  refused at its next attempt.
+
+Freeze only the verifier. Pass the files being checked as arguments (`:argv`
+path values); they are expected to change, and the rule does not read them. Do
+not freeze a command whose files an agent is meant to change (a test suite the
+agent writes, a script it repairs); leave that row without the key, or split
+the held-out part into its own frozen row.
+
+What the rule does not do. It detects a change between comparisons; it does
+not stop the write, and the agent runs as your user. A process an agent leaves
+running can replace a frozen file after the comparison and restore it before
+the check exits, and the record then shows the baseline digest; closing that
+needs the check to run where the agent cannot write. The interpreter, what is
+on `PATH`, and `run.json` itself, which holds the baseline, are not protected.
+Confined children ignore the key, since their closures are pinned in their
+image; a path child takes its own baseline when it launches. Contract:
 [Step IO](../specs/io.md#evaluated-command-and-provider-io-target-235),
 "Frozen closures".
 

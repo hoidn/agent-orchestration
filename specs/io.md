@@ -403,60 +403,75 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     no destination check. Commands run with `PYTHONDONTWRITEBYTECODE=1`.
   - Frozen closures. A command boundary row of the commands manifest (flat or
     in the `workflow-command-boundaries.v1` envelope) may carry
-    `"frozen": true`. A value other than a JSON boolean, the key on a
-    `certified_adapter` row, or the key on a row whose closure (shared plus
-    local) has no entry refuses the build with
-    `command_boundary_manifest_invalid`; `"frozen": false` is the same as no
-    key. The configuration row of a frozen binding in the closed program
-    carries `"frozen": true` and the checker accepts the key with no other
-    value; a row that is not frozen carries no key, so a program whose
-    manifests do not use it keeps its closed program, digest and effect
-    identities. The key enters no `input_parts`. When a host run is
-    published, before its run root is made, the runtime resolves the declared
-    closure entries of every frozen binding (root and imported configurations,
-    C2 encoding) and writes them in the run header as `frozen_closures`
-    ([State](state.md#evaluated-execution-persistence-profile-target-235)); an
-    entry that cannot be read refuses the run with
-    `command_closure_unreadable`, exit 2, and no header is written. So does a
-    frozen binding whose stable command names a workspace file (C2's automatic
-    selection, resolved from the workspace) that no declared entry is or
-    contains after symlinks are resolved, with
-    `command_boundary_manifest_invalid`: the script a frozen row runs must be
-    in its closure. A token resolved from an item's directory in a parallel map
-    is not checked. Before each
-    new attempt of a frozen command (a first attempt or a retry, in a run or a
-    resume, serial or in a parallel map), after its
-    evidence is resolved and before `started`, its declared closure entries,
-    hashed again, must equal the baseline row of its binding (`scope` and
-    `boundary`). For a frozen binding the baseline
-    and this comparison also hash the `__pycache__` directories inside its
-    directory entries, which C2 otherwise skips (a planted cache file would
-    run instead of its source); a cache present before the run is part of the
-    baseline, and a check that writes a cache into its own frozen directory (a
-    Python check started with `-I` or `-E` and without `-B` ignores
-    `PYTHONDONTWRITEBYTECODE`) is refused at its next attempt. The
-    implementation-file evidence of `started` and `committed` rows is
-    unchanged. Otherwise the attempt is refused with
-    `frozen_closure_changed`, naming the entry, the digest at the start of the
-    run, the digest now and the step. An edited program offered to `resume`
-    must freeze exactly the baselined bindings, each with the same declared
-    entries: for one that adds, removes or changes a freeze no plan can be
-    accepted, and the reason is `frozen_closure_changed` (`no baseline for this
-    binding` for a freeze added or changed), so adopting or dropping a freeze
-    needs a new run. At an attempt, a binding with no matching baseline row is
-    refused with the same code and reason. The baseline is never
-    rewritten. The comparison also runs before a frozen command's commit is
-    reused, so `resume` refuses with `frozen_closure_changed` (exit 2) at the
-    first frozen command it replays or reaches while the bytes differ, offers
-    no plan whatever `--accept-changes` form is given, and continues with
-    nothing cancelled once they are restored; a completed run edited later is
-    refused the same way. A
-    deleted frozen entry is `command_closure_unreadable`, as for any closure.
-    Confined children ignore the key: their closures are pinned in the image
-    and their header has no baseline. The rule is detection between attempts,
-    not confinement: a file the command reads but does not declare, a change
-    made and reverted between two attempts, and the interpreter are not
-    covered.
+    `"frozen": true`.
+    - Build. A value other than a JSON boolean, the key on a
+      `certified_adapter` row, or the key on a row whose closure (shared plus
+      local) has no entry refuses the build with
+      `command_boundary_manifest_invalid`; `"frozen": false` is the same as no
+      key. The configuration row of a frozen binding in the closed program
+      carries `"frozen": true` and the checker accepts the key with no other
+      value; a row that is not frozen carries no key, so a program whose
+      manifests do not use it keeps its closed program, digest and effect
+      identities. The key enters no `input_parts`.
+    - Baseline. When a host run is published, before its run root is made,
+      the runtime resolves the declared closure entries of every frozen
+      binding (root and imported configurations, C2 encoding) and writes them
+      in the run header as `frozen_closures`
+      ([State](state.md#evaluated-execution-persistence-profile-target-235)).
+      For a frozen binding the baseline, and every comparison below, also
+      hash the `__pycache__` directories inside its directory entries, which
+      C2 otherwise skips, since a planted cache file would run instead of its
+      source; a cache present before the run is part of the baseline. An
+      entry that cannot be read refuses the run with
+      `command_closure_unreadable`, exit 2, and no header is written. So does a frozen binding whose stable command names a
+      workspace file (C2's automatic selection, resolved from the workspace)
+      that no declared entry is or contains after symlinks are resolved, with
+      `command_boundary_manifest_invalid`: the script a frozen row runs must be
+      in its closure. A token resolved from an item's directory in a parallel
+      map is not checked.
+    - The rule. Before each new attempt of a frozen command (a first attempt
+      or a retry, in a run or a resume, serial or in a parallel map) and
+      before its commit is reused, after its evidence is resolved and before
+      `started`, its declared closure entries, hashed again, must equal the
+      baseline row of its binding (`scope` and `boundary`); otherwise the
+      attempt is refused with `frozen_closure_changed`, naming the entry, the
+      digest at the start of the run, the digest now and the step. A binding
+      with no matching baseline row is refused with the same code and the
+      reason `no baseline for this binding`. The implementation-file evidence
+      of `started` and `committed` rows is unchanged. A deleted frozen entry
+      is `command_closure_unreadable`, as for any closure. A check that writes
+      a cache into its own frozen directory (a Python check started with `-I`
+      or `-E` and without `-B` ignores `PYTHONDONTWRITEBYTECODE`) is refused
+      at its next attempt.
+    - Resume. The baseline is never rewritten. `resume` refuses with
+      `frozen_closure_changed` (exit 2) at the first frozen command it replays
+      or reaches while a frozen entry differs, offers no plan whatever
+      `--accept-changes` form is given, and continues with nothing cancelled
+      once the bytes are restored; a completed run edited later is refused the
+      same way. An edited program offered to `resume` must freeze exactly the
+      baselined bindings, each with the same declared entries: for one that
+      adds, removes or changes a freeze no plan can be accepted, and the
+      reason is `frozen_closure_changed` (`no baseline for this binding` for a
+      freeze added or changed). A person's own edit of a frozen check, and
+      adopting or dropping a freeze, need a new run.
+    - Children. Confined children ignore the key: their closures are pinned in
+      the image and their header has no baseline. A path (run-reference)
+      child takes its own baseline when it launches, from its clone; the
+      parent's baseline does not cover it, so its path inputs, copied from the
+      parent's workspace at launch, are as the parent's steps left them.
+    - Limits. The rule detects a change between its comparison and the last
+      one; it does not stop a write, and the agent runs as the same user.
+      - A process an agent leaves running can replace a frozen file after the
+        comparison and restore it before the command exits; the record then
+        shows the baseline digest. Closing that needs the check to run where
+        the agent cannot write, which this rule does not provide.
+      - Files the check reads without declaring them are not covered, nor a
+        module of the same name beside the script (Python puts the script's
+        directory first on its module path), `usercustomize` under the home
+        directory, the interpreter, or what is on `PATH`.
+      - `run.json` holds the baseline, and the agent can write it.
+      - A new `run` in the same workspace after a tamper takes the weakened
+        bytes as its baseline: restore the frozen files before any new run.
   - C7: a changed manifest or stable command changes the program digest and
     refuses resume with `resume_program_changed`; a changed bound file
     diverges only the effects that bind it, `effect_input_diverged` at the

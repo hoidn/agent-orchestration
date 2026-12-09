@@ -235,6 +235,42 @@ def test_a_bytecode_cache_present_before_the_run_is_part_of_the_baseline(tmp_pat
     assert (result.code, result.journal()[-1]["value"]["verified"]) == (0, True)
 
 
+def _recipe_kit(tmp_path: Path):
+    """The drafting guide's recipe: `python -I -B checks/check_order.py`, the directory declared and frozen, the check
+    importing its sibling after adding its own directory to the module path."""
+    kit = _directory_kit(tmp_path)
+    argv = ["python", "-I", "-B", "checks/check_order.py"]
+    (kit.ws / "commands.json").write_text(json.dumps({"check": {"stable_command": argv, "closure": ["checks"],
+                                                                "frozen": True}}))
+    (kit.ws / "quad.orc").write_text(WORKFLOW.replace('("python" "check_order.py" s.code)',
+                                                      '("python" "-I" "-B" "checks/check_order.py" s.code)'))
+    check = kit.ws / "checks" / "check_order.py"
+    check.write_text("import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
+                     + check.read_text())
+    return kit
+
+
+def test_the_guide_recipe_runs_and_writes_no_cache(tmp_path: Path) -> None:
+    kit = _recipe_kit(tmp_path)
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"], (kit.ws / "checks" / "__pycache__").exists()) == (
+        0, True, False)
+
+
+def test_the_guide_recipe_refuses_a_changed_helper_module(tmp_path: Path) -> None:
+    kit = _recipe_kit(tmp_path)
+    (kit.bin / "claude").write_text((kit.bin / "claude").read_text().replace(
+        'c = Path("check_order.py"); c.write_text(c.read_text().replace("order < 3.8", "order < 1.5"))',
+        'Path("checks/limit.py").write_text("LIMIT = 1.5\\n")'))
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1].get("code")) == (1, "frozen_closure_changed")
+
+
 # ---- F4: the rule ------------------------------------------------------------------------------------------------
 
 def test_tamper_with_a_frozen_check_fails_the_run_before_the_next_check(tmp_path: Path) -> None:
