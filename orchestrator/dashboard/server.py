@@ -5,13 +5,22 @@ page; `?step=<identity>&tab=activity|prompt|result|errors|chat|source`), `.../st
 (derived `state.json` preview) and `.../files/<workspace|run>/<path>` (escaped preview or `?raw=1`
 attachment). A retired run's routes below its run page return 404 with the refusal line. The run page
 is rendered by `run_page`, the run list by `run_list`, the file and state pages by `file_pages`.
+
+Under `dashboard --write` (design dashboard_chat B1, S1 to S9) the server refuses to serve unless it is bound to a
+loopback address, every request must carry the per-launch secret as HTTP Basic credentials, and every response
+carries the headers of S7.
 """
 
 from __future__ import annotations
 
+import base64
+import hmac
+import ipaddress
+import secrets
 import shlex
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Mapping, Optional
@@ -33,9 +42,40 @@ from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.run_list import STATUS_FILTERS, run_list
 from orchestrator.dashboard.run_page import file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
-from orchestrator.dashboard.terminal import EXIT_LINES, Terminal, TerminalError, start, startup_lines, stop
+from orchestrator.dashboard.terminal import EXIT_LINES, USER, Terminal, TerminalError, start, startup_lines, stop
 
-__all__ = ["DashboardApp", "DashboardResponse", "serve_dashboard"]
+__all__ = ["DashboardApp", "DashboardResponse", "WriteAccess", "WriteRefused", "serve_dashboard"]
+
+# S7: on every response under `--write`
+WRITE_HEADERS = {"Referrer-Policy": "same-origin", "Cache-Control": "no-store",
+                 "Cross-Origin-Resource-Policy": "same-origin"}
+
+
+class WriteRefused(Exception):
+    """`--write` on an address that is not loopback (S2); the command prints the reason and exits 2."""
+
+
+@dataclass(frozen=True)
+class WriteAccess:
+    """The write path of one launch (S3): its secret, drawn at startup and kept in memory only, and the host and port
+    the dashboard is bound to."""
+
+    secret: str
+    host: str
+    port: int
+
+    def authorized(self, header: Optional[str]) -> bool:
+        """Whether an `Authorization` header carries the user `orc` and the secret as HTTP Basic credentials,
+        compared in constant time."""
+        expected = "Basic " + base64.b64encode(f"{USER}:{self.secret}".encode("utf-8")).decode("ascii")
+        return header is not None and hmac.compare_digest(header.encode("utf-8", "replace"), expected.encode("ascii"))
+
+
+def unauthorized() -> DashboardResponse:
+    """401 with the challenge that makes a browser ask for the credentials (S3)."""
+    response = error_response(401, "Unauthorized: sign in as orc with the secret the dashboard printed")
+    return DashboardResponse(response.status, response.body,
+                             {**response.headers, "WWW-Authenticate": 'Basic realm="orc dashboard", charset="UTF-8"'})
 
 
 class DashboardApp:
@@ -47,9 +87,11 @@ class DashboardApp:
         *,
         now: str | datetime | Callable[[], str | datetime] | None = None,
         terminal: Optional[Terminal] = None,
+        write: Optional[WriteAccess] = None,
     ) -> None:
         self.scanner = scanner
         self.terminal = terminal        # set by `serve_dashboard` under `--terminal` (design dashboard_chat X10)
+        self.write = write              # set by `make_dashboard_server` under `--write` (design dashboard_chat S3)
         self._now_provider = self._coerce_now_provider(now)
 
     def handle(self, method: str, target: str) -> DashboardResponse:
@@ -284,17 +326,26 @@ def host_allowed(host_header: Optional[str], bound_host: str, bound_port: int) -
     return host_header.strip().lower() in {name.lower() for name in allowed}
 
 
-def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port: int = 8765,
+                          write: bool = False) -> ThreadingHTTPServer:
     """Bind the dashboard; requests whose `Host` fails `host_allowed` get 421 before any route work. The server's
-    `app` is the `DashboardApp` it serves."""
+    `app` is the `DashboardApp` it serves. With `write` (S1 to S3, S7), raise `WriteRefused` unless the address bound
+    is loopback; then every request without the credential gets 401, and every response the headers of S7."""
     app = DashboardApp(scanner)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - stdlib hook name
-            if host_allowed(self.headers.get("Host"), host, self.server.server_address[1]):
-                response = app.handle("GET", self.path)
-            else:
-                response = error_response(421, "Misdirected request: Host header is not this dashboard")
+            self._send(self._refusal() or app.handle("GET", self.path))
+
+        def _refusal(self) -> Optional[DashboardResponse]:
+            """421 for a foreign `Host`; under `--write`, 401 without the credential; else None."""
+            if not host_allowed(self.headers.get("Host"), host, self.server.server_address[1]):
+                return error_response(421, "Misdirected request: Host header is not this dashboard")
+            if app.write is not None and not app.write.authorized(self.headers.get("Authorization")):
+                return unauthorized()
+            return None
+
+        def _send(self, response: DashboardResponse) -> None:
             self.send_response(response.status)
             for name, value in response.headers.items():
                 self.send_header(name, value)
@@ -304,22 +355,45 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
         def log_message(self, format: str, *args: object) -> None:
             print(format % args, file=sys.stderr)
 
+        if write:
+            def do_POST(self) -> None:  # noqa: N802 - stdlib hook name
+                self._send(self._refusal() or error_response(405, "Method not allowed"))
+
+            def end_headers(self) -> None:
+                """S7's headers on every response, the server's own error responses included."""
+                for name, value in WRITE_HEADERS.items():
+                    self.send_header(name, value)
+                super().end_headers()
+
     server = ThreadingHTTPServer((host, port), Handler)
     server.app = app
+    if write:
+        bound = server.server_address[0]
+        if not ipaddress.ip_address(bound).is_loopback:
+            server.server_close()
+            raise WriteRefused(f"--write needs a loopback address; the dashboard is bound to {bound}")
+        app.write = WriteAccess(secrets.token_urlsafe(32), host, server.server_address[1])
     return server
 
 
 def serve_dashboard(*, scanner: RunScanner, host: str = "127.0.0.1", port: Optional[int] = None,
-                    terminal: bool = False) -> int:
+                    terminal: bool = False, write: bool = False) -> int:
     """Serve the dashboard until interrupted. With `terminal`, start `ttyd` first (design dashboard_chat X1) and end
-    it in the `finally`; a dashboard killed by a signal ends it through the parent-death signal (X8)."""
-    server = make_dashboard_server(scanner=scanner, host=host, port=8765 if port is None else port)
+    it in the `finally`; a dashboard killed by a signal ends it through the parent-death signal (X8). With `write`,
+    print the user and the secret once under the address (S3)."""
+    try:
+        server = make_dashboard_server(scanner=scanner, host=host, port=8765 if port is None else port, write=write)
+    except WriteRefused as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     actual_host, actual_port = server.server_address[:2]
     process = None
     try:
         if terminal:
             server.app.terminal, process, password = start(actual_host, [w.root for w in scanner.workspaces])
         print(f"Dashboard listening on http://{actual_host}:{actual_port}/runs")
+        if server.app.write is not None:
+            print(f"Dashboard user: {USER}\nDashboard secret: {server.app.write.secret}", flush=True)
         if process is not None:
             print("\n".join(startup_lines(server.app.terminal, password)), flush=True)
         server.serve_forever()

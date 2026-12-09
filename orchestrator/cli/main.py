@@ -711,6 +711,12 @@ def create_parser() -> argparse.ArgumentParser:
         help='Also start ttyd on loopback: the Chat tab of an ended call links to its continued conversation, and '
              'that of a live interactive task turn (run --chat) to its terminal'
     )
+    dashboard_parser.add_argument(
+        '--write',
+        action='store_true',
+        help='Turn the write path on: the Chat tab of a call that accepts messages gets a message form; loopback '
+             'only, every page asks for the secret the dashboard prints at startup'
+    )
 
     monitor_parser = subparsers.add_parser('monitor', help='Monitor workflow runs and send notifications')
     monitor_parser.add_argument(
@@ -855,6 +861,7 @@ def _main(args: Optional[list]) -> int:
             host=parsed_args.host,
             port=parsed_args.port,
             terminal=parsed_args.terminal,
+            write=parsed_args.write,
         )
     elif parsed_args.command == 'monitor':
         from orchestrator.cli.commands import monitor_workflows
