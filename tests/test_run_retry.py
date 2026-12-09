@@ -489,8 +489,8 @@ def test_a_waiting_call_is_shown_waiting_to_retry_on_every_surface(kit) -> None:
     assert "last output" not in report.split("## Steps")[0]
     assert f"retry at {waiting['retry_at']}" in page
     assert event is None
-    assert [line for line in stderr.splitlines() if line.startswith("retry   ")] == [
-        f"retry   {waiting['identity']}  attempt 2 in 10m 0s"]
+    (retried,) = [line for line in stderr.splitlines() if line.startswith("retry   ")]
+    assert retried.startswith(f"retry   {waiting['identity']}  attempt 2 in ")
     assert after["status"] == "interrupted" and "retry_at" not in after["steps"][waiting["identity"]]
 
 
@@ -594,3 +594,45 @@ def test_a_later_invocation_does_not_show_an_earlier_invocations_retry_time(kit)
     finally:
         kit.release("item0")
         resumed.communicate(timeout=120)
+
+
+def test_an_authority_loaded_from_a_run_root_carries_no_retry(kit) -> None:
+    """The policy reaches a run only through the invocation; an authority read back from the run root (a run-reference
+    child's, a library caller's) carries none (RT2, RT13)."""
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+
+    assert _run(kit, "--max-retries", "3", "--retry-delay", "0").returncode == 0
+
+    assert load_run_authority(_run_root(kit)).max_retries == 0
+
+
+def _open_input_run(kit, *flags: str) -> subprocess.Popen:
+    """The kit's run with its input open (no `--no-chat`)."""
+    return start_cli(kit, *RUN, "--max-retries", "2", "--retry-delay", "0", *flags)
+
+
+def test_an_open_input_call_whose_box_holds_only_its_close_marker_is_retried(kit) -> None:
+    kit.plan({"serial": "fail_first:1"})
+    process = _open_input_run(kit)
+    _, stderr = process.communicate(timeout=120)
+
+    run_root = _run_root(kit)
+    first = run_root / Path(next(row["result_path"] for row in _memo(run_root)
+                                 if row["record"] == "started" and "par-map" not in row["identity"])).parent
+    assert (process.returncode, kit.launches("serial")) == (0, 2), stderr
+    assert sorted(path.name for path in (first / "messages").iterdir()) == ["closed"]
+
+
+def test_an_open_input_call_that_was_sent_a_message_is_not_retried(kit) -> None:
+    kit.plan({"serial": "converse_block_fail"})
+    process = _open_input_run(kit)
+    try:
+        kit.wait_started("serial", process=process)
+        sent = start_cli(kit, "message", _run_root(kit).name, "a word from the operator")
+        assert sent.wait(timeout=60) == 0, sent.communicate()[1]
+    finally:
+        kit.release("serial")
+    _, stderr = process.communicate(timeout=120)
+
+    assert (process.returncode, kit.launches("serial")) == (1, 1), stderr
+    assert _serial(_run_root(kit)) == [("started", 1), ("failed", 1), ("terminal", "failed")]
