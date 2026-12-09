@@ -547,6 +547,18 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
   ledger of [State](state.md#target-224-run-ref-state-settlement-and-resume)
   and the [coordinator records](state.md#coordinator-records-and-child-runs).
 
+### Snapshots and forks
+
+With `--snapshots DIR` ([CLI](cli.md#run-fork-and-tune-prototype)) the workspace is
+copied before a provider attempt's `started` row, after its input parts are
+resolved; the copy changes no input part, digest or request. In a fork, every
+command and provider of the continuation runs inside a mount namespace in which
+the fork's workspace is at the parent workspace's absolute path, so the workspace
+root, the launch directory, the result locators (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH`
+and the rest) and the rendered prompts are the same strings as in the parent, and a
+workspace file that holds the workspace's absolute path points into the fork.
+Continuations launch every call with its input closed (`--no-chat`).
+
 ## Provider-Phase-Isolated Bundle Brokerage
 
 - An isolated `workflow_provider` attempt with a typed-bundle result channel

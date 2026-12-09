@@ -6,12 +6,15 @@ with that step's provider, model or effort changed and the workspace as it
 was before the step; and a loop over such forks that tries cheaper settings
 at each provider step of a pipeline and lets the pipeline's own check decide.
 
-**Status.** Proposed, not accepted, not implemented. In the terms of the
-[documentation conventions](../documentation_conventions.md#status-labels)
-this is nearest `Planned`, without a roadmap position: the coordinator and
-the owner decide whether the track goes ahead. Nothing here is available in
-the checkout. The [plan](../plans/2026-12-09-run-fork-and-tune-plan.md)
-orders the work if it is selected.
+**Status.** `Partial`, in the terms of the
+[documentation conventions](../documentation_conventions.md#status-labels):
+built as a prototype by the [plan](../plans/2026-12-09-run-fork-and-tune-plan.md)
+and tested on stand-in agents only; the design itself is not accepted, and no
+real provider CLI has run a fork. What is built is stated in
+[CLI, "Run fork and tune"](../../specs/cli.md#run-fork-and-tune-prototype);
+where it departs from the contracts below, §14 lists the departures and the
+CLI section governs. `fork` and `tune` are accepted by the parser and are not
+listed in `orchestrator --help` while decision 5 (§13) is open.
 
 **What owns the behavior today.**
 [Evaluated execution](workflow_lisp_evaluated_execution.md) (the journal and
@@ -439,12 +442,12 @@ a stage, or let a command's exit status, not an agent's report of it, decide.
 
 | Item | State | Needed for |
 | --- | --- | --- |
-| The real `claude` and `codex` CLIs start and work inside the bind-mount namespace | Not run: no provider CLI was started | Any real fork; the plan's gated check G0 |
-| What a real CLI keeps per working directory under the home directory, and whether a fork's steps read it | Not observed | The soundness statement of [§4](#4-contracts-fork) for real agents |
-| The place of the snapshot hook in `runtime.prepare_effect` | Read. The probes took the copy from inside the stand-in at the start of each call | The plan's first task |
-| The plan token is the same inside and outside the namespace | Not compared; the probes computed the plan inside | Whether `fork` may plan before it enters the namespace |
+| The real `claude` and `codex` CLIs start and work inside the bind-mount namespace | They start: gate G0 ran `claude --version` and `codex --version` inside the namespace, each exit 0 ([plan ledger](../plans/2026-12-09-run-fork-and-tune-plan.md#ledger)). Working inside it is not run | Any real fork |
+| What a real CLI keeps per working directory under the home directory, and whether a fork's steps read it | Not observed. From top-level names only (G0): `~/.claude` has a `projects` directory, `~/.codex` no name keyed by directory | The soundness statement of [§4](#4-contracts-fork) for real agents |
+| The place of the snapshot hook in `runtime.prepare_effect` | Built: one call after `check_spend_cap`, no branch; a run without the flag writes the same files as the base tree | |
+| The plan token is the same inside and outside the namespace | `fork` computes the plan inside, in its own process. In the stand-in demo the token computed in the fork's namespace equalled the one `resume` printed in place for the same edit; another path was not compared | Whether `fork` may plan before it enters the namespace |
 | A workspace with a virtual environment, a build cache or a nested repository, forked and checked | Not run; `cp -a` of those kinds was probed by the checkpoint design (its C1) | F4's claim for file content that embeds the path |
-| A loop site reached several times in the parent | Read: the first effect of the site is the cut, and every later round runs again | The fixture of the plan's second task |
+| A loop site reached several times in the parent | Tested on stand-ins: the first effect of the site is the cut, every later round runs again, and the fork's verdict equals a fresh run's | |
 | Whether forks of one parent give tighter comparisons than whole runs | A belief | [§1](#1-the-decision-in-short), item 5 |
 | Prompt-cache cost of a fork's first call | A hypothesis | Reading run-equivalent cost on real usage |
 | Whether any real pipeline has a step that tolerates a cheaper model while another does not | Not known. No real fork has run | The whole claim |
@@ -457,3 +460,66 @@ a stage, or let a command's exit status, not an agent's report of it, decide.
 | 2 | Snapshots before provider attempts only, or before command attempts too? | Provider only. A cut that lands on a command is refused (`fork_cut_moved`), and each extra copy is a workspace on disk |
 | 3 | Should `fork` exist as a user command, or only as `tune`'s mechanism? | A command. It is the demonstrable part and what a person would use by hand |
 | 4 | Does the real tranche run on the seed-set packages, which need that kit's sandbox to withhold the fix, or on another task family? | The plan proposes the packages, because their oracle check has passed at zero spend, and names the adapter work this costs |
+| 5 | Do `fork` and `tune` ship inside the package and appear in `orchestrator --help`? The [program-search boundaries](workflow_lisp_program_search_boundaries.md) bear on it: `tune` selects, and boundary invariant 3 keeps selection out of the shared substrate. The amendment to invariant 1 (decision 1) is not applied there | Open, for the owner. Until it is decided, both commands are accepted by the parser and left out of the help's command list, and the boundaries document is unchanged |
+
+## 14. As built: departures from the contracts above
+
+The prototype differs from §3 to §5 in these points; the
+[CLI contract](../../specs/cli.md#run-fork-and-tune-prototype) states each.
+
+- **S1.** When the run's first effect is a provider step, the copy before the
+  run's first effect and the copy before that step are both taken, and are
+  identical. A retry of a provider effect gets no copy.
+- **S3.** The refusal inside the workspace is a usage error of the parser
+  (`--snapshots` is resolved against the working directory), and `py run`
+  has no `--snapshots`.
+- **F2.** The checked program records the provider template, not the role;
+  the role symbol is read from the source text after `(provider-result` at the
+  call form's recorded position. A call form that is not `provider-result` is
+  refused with `fork_setting_not_literal`.
+- **F3.** The plan is computed inside the namespace, in a separate process,
+  and the fork continues with a second process there.
+- **F5.** The refusals are checked in the order of the table except that the
+  snapshot is found before the settings are read (the role is read from the
+  snapshot's copy of the source), and `fork_class_unsupported` is decided on
+  the parent's program only (the edit changes a literal or the role and cannot
+  add a class). A call without RUN_ID, `--at`, `--snapshots` or `--into` is
+  refused with `fork_usage`; naming no setting is `fork_no_change`.
+- **F6.** `fork.json` also holds `binds`, each outside source's copy and
+  original path, which `--continue` needs.
+- **F8.** `--continue` accepts the plan's token on the first continuation (a
+  fork made with `--no-run`) and runs plain `resume` after.
+- **F9.** `--rerun` invalidates the first commit, then requires that the run's
+  own program has nothing to accept, which is how a cut that moved shows
+  under an unchanged program.
+- **Continuations** always launch calls with their input closed
+  (`--no-chat`), whatever the parent used; the launch mode changes no digest.
+- **A pipeline whose steps write files that earlier steps read** is refused
+  with `fork_cut_moved`, not forked; the stand-in fixture first met it when a
+  step wrote a file named like its own prompt asset.
+- **T2 and T3.** Before any step runs, `tune` makes every fork it will need
+  with `fork --no-run` and deletes it; any refusal refuses the whole tune with
+  `tune_site_refused`, naming the site and the fork's code. A site whose
+  setting is not a literal is still listed as not tunable and is not screened.
+  New codes: `tune_site_refused`, `tune_out_exists`, `tune_candidates_invalid`.
+- **T5.** A candidate's K forks stop at its first failure.
+- **T7.** When no site changed, nothing is patched or confirmed. Confirmation
+  workspaces are kept; only forks' workspaces are deleted.
+- **T8.** The report adds a `combined` line when a whole run fails although
+  every chosen setting passed at its own site, and `skip` lines for sites
+  that are not tunable. With `--repeats` above 1 a table row shows the summed
+  calls and cost of its forks and their mean run-equivalent cost.
+- **T9.** The calls a fork would make are counted as the parent's provider
+  commits from the site on, read from the parent's journal, not from the
+  fork's plan; for serial programs the two are equal. After a cap or
+  `tune_unmetered` the report of what was done is printed and the exit is 1.
+- **`--verify`.** CMD is split as a shell splits words and run without a
+  shell. The parent's `--verify` runs in a copy of the parent's workspace.
+- **Decision 1.** `tune` runs `fork` and `run` as public commands in
+  subprocesses, and reads the parent through read-only helpers of the package
+  (the checked program's site table, the run authority loader, the journal's
+  index pattern, the recorded recipe), not only through public commands.
+- **Prices** are the attempts' recorded usage times the packaged price table
+  at ordinary rates, as `report` prices, not the spend cap's conservative
+  rates.
+
