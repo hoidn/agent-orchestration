@@ -265,3 +265,75 @@ def test_repeats_require_every_fork_of_a_setting_to_pass():
             row(LUNA, True, 0.3), row(LUNA, True, 0.5)]
     assert (decide(rows, "s", 2), decide(rows[:4], "s", 2), decide(rows[:1], "s", 2)) == (
         ("chosen", LUNA), ("kept", None), ("not screened", None))
+
+
+# ---- caps, repeats and an outside source through the command ---------------------------------------------------
+
+def test_a_cost_cap_stops_once_the_priced_cost_is_reached(tmp_path):
+    """The first fork (the control at `docs`) costs USD 0.004 priced, which reaches a cap of 0.004."""
+    kit, run_id = _parent(tmp_path)
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--max-cost-usd", "0.004")
+    rows = _log(tmp_path)
+    assert (result.returncode, "[tune_cap_reached]" in result.stderr, [row["setting"] for row in rows],
+            round(rows[0]["own_cost_usd"], 9)) == (1, True, ["control"], 0.004), result.stderr
+
+
+def test_an_attempt_without_priced_usage_stops_the_tune(tmp_path):
+    unpriced = {**HAIKU, "model": "claude-unpriced-0"}
+    kit, run_id = _parent(tmp_path)
+    result = _tune(kit, run_id, tmp_path, [unpriced])
+    rows = _log(tmp_path)
+    assert (result.returncode, "[tune_unmetered]" in result.stderr, [row["setting"] for row in rows]) == (
+        1, True, ["control", unpriced]), result.stderr
+
+
+def test_repeats_run_every_setting_k_times_through_the_command(tmp_path):
+    from orchestrator.cli.commands.tune import decide
+
+    kit, run_id = _parent(tmp_path, flaws={"claude-haiku-5-5": {"change": "wrong"}})
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--repeats", "2", "--confirm", "0")
+    rows = _log(tmp_path)
+    per_site = {name: [(row["setting"], row["pass"]) for row in _forks(rows, SITE.format(name))]
+                for name in ("docs", "change", "plan")}
+    assert per_site == {"docs": [("control", True)] * 2 + [(HAIKU, True)] * 2,
+                        "change": [("control", True)] * 2 + [(HAIKU, False)],
+                        "plan": [("control", True)] * 2 + [(HAIKU, True)] * 2}, result.stderr
+    assert ([decide(rows, SITE.format(name), 2)[0] for name in ("docs", "change", "plan")],
+            FIGURE.findall(_lines(result, "order")[0])[:1]) == (["chosen", "kept", "chosen"], ["2"])
+
+
+def test_a_source_outside_the_workspace_is_patched_and_confirmed_at_its_path(tmp_path):
+    kit, run_id = _parent(tmp_path, flaws={"claude-haiku-5-5": {"change": "wrong"}}, outside=True)
+    source = kit.source.read_bytes()
+    result = _tune(kit, run_id, tmp_path, [HAIKU, LUNA])
+    patch = (tmp_path / "out" / "tuned.patch").read_text()
+    whole = _whole(_log(tmp_path))
+    assert (result.returncode, kit.source.read_bytes() == source, patch.splitlines()[0], [row["pass"] for row in whole],
+            [(call["tool"], call["model"]) for call in kit.calls()[-3:]]) == (
+        0, True, f"--- {kit.source}", [True],
+        [("claude", "claude-haiku-5-5"), ("codex", "gpt-6-luna"), ("claude", "claude-haiku-5-5")]), result.stderr
+
+
+# ---- the pitch note's demo ---------------------------------------------------------------------------------------
+
+def test_the_demo_commands_run_as_written(tmp_path):
+    """The four commands of the pitch note (`.tmp/pitch-2026-12-09/pivot-fork-tune.md`), run as written in the
+    stand-in pipeline's workspace: the run passes, the first fork fails the check, the second passes on the other
+    vendor, and `tune` prints its table, a patch and one result line for the patched pipeline run whole."""
+    kit = build(tmp_path / "k")
+    kit.flaws({"claude-haiku-5-5": {"change": "nothing"}})
+    (tmp_path / "k" / "cheap.json").write_text(json.dumps([HAIKU, LUNA]))
+    shutil.copy(tmp_path / "k" / "cheap.json", kit.ws / "cheap.json")
+    ran = kit.orc("run", "pipe.orc", "--snapshots", "../snaps")
+    (run_id,) = kit.run_ids()
+    first = kit.orc("fork", run_id, "--at", "workflow:pipe::run / change", "--model", "claude-haiku-5-5",
+                    "--snapshots", "../snaps", "--into", "../f1")
+    second = kit.orc("fork", run_id, "--at", "workflow:pipe::run / change", "--provider", "providers.codex",
+                     "--model", "gpt-6-luna", "--snapshots", "../snaps", "--into", "../f2")
+    tuned = kit.orc("tune", run_id, "--snapshots", "../snaps", "--candidates", "cheap.json", "--out", "../t1")
+    assert [ran.returncode, first.returncode, second.returncode, tuned.returncode] == [0, 0, 0, 0], (
+        ran.stderr, first.stderr, second.stderr, tuned.stderr)
+    assert [fork_tune_kit.outcome(ran, kit.ws), fork_tune_kit.outcome(first, tmp_path / "k" / "f1" / "workspace"),
+            fork_tune_kit.outcome(second, tmp_path / "k" / "f2" / "workspace")] == ["DONE", "FAILED", "DONE"]
+    assert ([len(_lines(tuned, word)) for word in ("site", "screen", "tuned", "confirm", "result", "combined")],
+            (tmp_path / "k" / "t1" / "tuned.patch").exists()) == ([1, 1, 1, 1, 1, 0], True), tuned.stdout

@@ -17,7 +17,8 @@ role, counted in `kit/`), `mark` (write `cheap` where the step writes its role) 
 `plan.md` holds `cheap`): a cheap planner and a cheap coder that pass alone and fail together.
 `Kit.tokens({role: (input, output)})` overrides the token counts per role.
 With `--output-format stream-json` (Claude) or `--json` (Codex) it prints that vendor's transport with fixed token
-counts per model (`TOKENS`), so every attempt is priced from the packaged table. Every launch appends
+counts per model (`TOKENS`), so every attempt is priced from the packaged table. A call launched with its input kept
+open (`--input-format`, `run` without `--no-chat`) answers its first input line as one turn. Every launch appends
 `{tool, role, model, effort, cwd}` to `kit/calls.jsonl`.
 
 Variants of `PIPE` for the fork's cases: `LOOP` (the coding site `round` inside a loop the run passes twice),
@@ -109,7 +110,7 @@ STAND_IN = r'''import json, os, re, sys
 from pathlib import Path
 argv, tool = sys.argv[1:], Path(sys.argv[0]).name
 kit = Path(os.environ["FORK_TUNE_KIT"])
-prompt = sys.stdin.read()
+prompt = sys.stdin.readline() if "--input-format" in argv else sys.stdin.read()   # open input: the first turn
 role = re.search(r"ROLE=(\w+)", prompt).group(1)
 model = argv[argv.index("--model") + 1] if "--model" in argv else None
 effort = (argv[argv.index("--effort") + 1] if "--effort" in argv else
