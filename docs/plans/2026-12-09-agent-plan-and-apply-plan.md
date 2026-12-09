@@ -1,0 +1,388 @@
+# Agent Plan And Apply Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Status:** proposed on 2026-12-09 with its [design](../design/agent_plan_and_apply.md), which is
+`Proposed, not accepted`. Not selected. No task starts before an independent review of the design
+and the coordinator's word. This plan selects no roadmap work and approves no spend.
+
+**Goal:** `orchestrator plan "<job>"` has an agent draft a workflow, sends the compiler's refusals
+back to it for at most five drafts, and prints a summary computed from the checked program with a
+digest; `orchestrator apply <dir> --approve <digest>` runs exactly that program.
+
+**Approach:** the planner is a 30-line workflow shipped as package data and run by the existing
+runtime. One new module checks a plan (compile with explicit manifests, six rules, a bound per
+step) and renders the card. The two commands are thin handlers that follow `py run`
+(`orchestrator/cli/commands/python.py`): build, then `run_workflow`.
+
+**Tech stack:** Python 3.11+, pytest, the existing compiler and evaluated runtime, stand-in
+provider scripts on a closed `PATH`.
+
+**Spec:** the [design](../design/agent_plan_and_apply.md); its contracts PA-1 to PA-25 are the
+acceptance criteria, and each task names the ones it closes.
+
+**Size:** seven tasks for one implementer, five working days in all.
+
+## What Can Be Shown After Each Day
+
+| Day | Tasks | What a person can do |
+| --- | --- | --- |
+| 1 | 1 | Run `orchestrator plan "<job>"` against a scripted planner that makes two mistakes and then succeeds, see the two refusals and an `apply` line, run it, and see a changed plan refused |
+| 2 | 2, 3 | See a plan refused for a bound that depends on a result, for a model the person did not grant, and for exceeding the step limit; start the live check if it is approved |
+| 3 | 4 | Read the full card; see that a planner which writes its own manifest gets no plan |
+| 4 | 5, 6 | Print the reference for a workspace; use the skill in an agent CLI |
+| 5 | 7 | Follow the three-minute demo with stand-ins; read the CLI and security contracts |
+
+## Rules For Every Task
+
+- **No provider call.** Every test uses stand-ins and gives its subprocesses `closed_path(...)` from
+  `tests/agent_session_shims.py`, never the inherited `PATH`. The only spend is the
+  [gated live check](#gated-live-checks), which the implementer does not start.
+- **No compiler, runtime or provider change.** Nothing under `orchestrator/workflow_lisp/`,
+  `orchestrator/workflow/`, `orchestrator/contracts/` or `orchestrator/providers/` is edited. A task
+  that seems to need such a change stops ([terminal blockers](#terminal-blocker-conditions)).
+- **Footprint.** New: `orchestrator/planning.py`, `orchestrator/planning_assets/planner.orc`,
+  `orchestrator/planning_assets/reference.md`, `orchestrator/cli/commands/plan.py`, the test modules
+  named below, `skills/plan-checked-workflow/SKILL.md`, `experiments/plan_apply_check/`. Edited:
+  `orchestrator/cli/main.py` (two parsers, `PUBLIC_COMMANDS`),
+  `orchestrator/cli/commands/__init__.py`, `pyproject.toml` (one package-data line), five files
+  under `specs/`. Nothing else.
+- **Failing test first.** Each task writes its named test, runs it to see the stated failure, then
+  writes the code. Every function has complexity 12 or less.
+- **Tests check behaviour:** exit codes, files, digests, counts of stand-in invocations, the codes in
+  a report. No test asserts the wording of the reference, of a prompt or of a hint.
+- **Subprocess tests set `PYTHONPATH` to the checkout**, because the machine's editable install
+  points at another worktree.
+- **One commit per task**, with `git add` then `git commit -m "..." -- <paths>`; no `git stash`, no
+  rebase, no push, no mention of an assistant. Scratch directories are made with `mkdir -m 700`.
+- **Each task ends with** its selector, `pytest --collect-only` on any new test module, and
+  `python scripts/check_doc_links.py` on every `.md` it changed.
+
+## Points Settled From The Code
+
+Probed for the design ([What Is True Today](../design/agent_plan_and_apply.md#what-is-true-today));
+the implementer does not need to rediscover them.
+
+- The planner text in the design compiled (3 sites) and ran: three drafts to `planned: true`, and
+  exactly five planner calls to `planned: false`.
+- A command step receives its `:inputs` document as a file whose path is the last argument, and
+  writes its result to `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`. `orchestrator compile` runs inside a
+  command step without a lock conflict.
+- `build_closed_program_bundle(FrontendBuildRequest(...))` is the in-process compile
+  (`orchestrator/cli/commands/compile.py`); its result has `program.digest`, `program.sites`,
+  `compile_diagnostics` and `artifact_path`. `run_workflow(args)` returns `RunWorkflowResult` with
+  `exit_code` and `workflow_outputs`.
+- The closed program's node kinds are those `orchestrator/contracts/closed_program/node_walk.py`
+  walks. A loop has `budget` (a value node; `k: lit` with an integer `v` when literal), `init`,
+  `body`, `exhausted`. A provider `perform` has `provider` (the template), `policy.model`,
+  `policy.effort`, `prompt.template`, `result`, `site`. A command `perform` has `boundary`,
+  `command`, `argv`, `result`, `site`.
+- A stand-in for `claude_unrestricted_workspace` reads one line of stdin when `--input-format` is
+  among its arguments and the whole of stdin otherwise; a stand-in that reads to end of file hangs,
+  because the runtime keeps the input open.
+- The program digest of the same three files is the same in another directory.
+
+## Order And Dependencies
+
+Tasks run in the order 1, 2, 3, 4, 5, 6, 7. Tasks 2, 4 and 5 edit `orchestrator/planning.py`, so
+they do not run in parallel. Task 3 (the live-check kit) needs only Tasks 1 and 2 and is placed on
+day 2 so that the [kill criterion](#kill-criterion) can be decided then. Tasks 4 to 7 wait for that
+decision.
+
+| # | Task | Days | Closes | Failing test first | Selector |
+| --- | --- | --- | --- | --- | --- |
+| 1 | End-to-end slice against a stand-in planner | 1 | PA-1, PA-3, PA-6, PA-7, PA-8 (without hints), PA-17 (program digest only), PA-19 | `test_plan_then_apply_with_a_stand_in_planner`: no `plan` subcommand, so argparse exits 2 | `pytest -q tests/test_plan_apply_cli.py` |
+| 2 | Plan rules and the bound | 0.5 | PA-24, the six rule codes | `test_bound_of_the_demo_plan_is_ten` and one refused program per rule: `ImportError` on `orchestrator.planning.bound` | `pytest -q tests/test_plan_rules.py` |
+| 3 | Live-check kit, no calls | 0.5 | the kit of the gated check | `test_kit_runs_eight_jobs_against_a_stand_in_and_reads_out`: no kit directory | `pytest -q tests/test_plan_apply_check_kit.py` |
+| 4 | The card, the digest, the grant contracts | 1 | PA-2, PA-4, PA-5, PA-9 to PA-18, PA-20 to PA-23, PA-25 | `test_a_planner_that_widens_the_manifest_gets_no_plan`: exits 0 before the change | `pytest -q tests/test_plan_card.py tests/test_plan_grants.py` |
+| 5 | Reference and hints | 0.5 | PA-8 (hints), `plan --reference` | `test_every_program_in_the_reference_compiles`: no reference file | `pytest -q tests/test_plan_reference.py` |
+| 6 | The skill file | 0.5 | the skill surface | `test_every_command_in_the_skill_parses_and_exits_as_it_says`: no skill file | `pytest -q tests/test_plan_skill.py` |
+| 7 | Specs, help, demo kit | 1 | spec impact; the demo | `test_public_help_lists_plan_and_apply`: fails on today's help | `pytest -q tests/test_cli_defaults_and_help.py tests/test_plan_demo_kit.py` |
+
+## Tasks
+
+### Task 1: End-to-end slice against a stand-in planner
+
+The thinnest thing that runs from a sentence to a finished run, in one day.
+
+**Files:** create `orchestrator/planning.py`, `orchestrator/planning_assets/planner.orc` (the text
+in the design's "The Planner Workflow"), `orchestrator/planning_assets/reference.md` (the text in
+"The Planner Reference", unchanged), `orchestrator/cli/commands/plan.py`,
+`tests/test_plan_apply_cli.py`; modify `orchestrator/cli/main.py`,
+`orchestrator/cli/commands/__init__.py`, `pyproject.toml`.
+
+**Interfaces produced:**
+- `orchestrator.planning.load_bindings(path) -> Bindings` (frozen dataclass: `planner`, `roles`,
+  `commands`, `max_agent_steps`, `digest`); in this task it validates presence and types only.
+- `orchestrator.planning.write_manifests(bindings, plan_dir) -> None` writes `providers.json` and
+  `commands.json`; each command's fixed command is
+  `["python", "-m", "orchestrator.planning", "exec", "--", *argv]` with `"closure": []`.
+- `orchestrator.planning.check_plan(plan_dir, bindings) -> CheckResult` (`accepted`, `report`,
+  `program_digest`, `closed_program`): compiles `plan.orc` with both manifests passed explicitly and
+  `entry_workflow="plan::run"`; a refusal's report is `line:column: [code] message` plus its notes.
+- `python -m orchestrator.planning check PLAN_DIR INPUTS_JSON`: the planner's command step. Reads
+  `source` from the document, strips a surrounding code fence, writes `plan.orc`, calls
+  `check_plan`, writes `{"accepted", "report"}` to `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, exits 0.
+- `python -m orchestrator.planning exec -- ARGV...`: runs the command, writes
+  `{"passed", "exit_code", "tail"}`, exits 0.
+- `plan_workflow(args) -> int` and `apply_workflow(args) -> int` in `cli/commands/plan.py`.
+
+- [ ] **Step 1: The failing test.** With a bindings file, a stand-in `claude` that returns from a
+  queue (a draft with `verdict.accepted`, a draft with a `String` given to a `List[String]` fill,
+  then the valid demo plan) and a stand-in worker and reviewer:
+  `orchestrator plan "<job>"` exits 0; stdout names a plan directory holding `plan.orc`,
+  `providers.json`, `commands.json`, `plan.json`; stdout lists two refused drafts whose reports
+  contain `record_field_unknown` and `prompt_slot_type_mismatch`; the last line is an
+  `orchestrator apply <dir> --approve sha256:<64 hex>` command. Running that command exits 0 with
+  `{"done": true, ...}` on stdout. Running it after appending a space inside a prompt of `plan.orc`
+  exits 2 and creates no directory under `.orchestrate/runs/` beyond the two that exist.
+- [ ] **Step 2: Run it.** `pytest -q tests/test_plan_apply_cli.py`. Expected: argparse error, exit 2,
+  `invalid choice: 'plan'`.
+- [ ] **Step 3: The module entries** `check` and `exec`, `load_bindings`, `write_manifests`,
+  `check_plan`.
+- [ ] **Step 4: `plan_workflow`.** Create the plan directory; write the manifests and `plan.json`;
+  write the planner's own two manifests into the plan directory as `planner.providers.json`
+  (`providers.planner` to the planner's template) and `planner.commands.json` (`plan-check` to
+  `["python", "-m", "orchestrator.planning", "check", "<plan dir>"]`); call `run_workflow` on the
+  packaged `planner.orc` with inputs `job`, `reference`, `model`, `effort`; read
+  `workflow_outputs`; print each refusal; on `planned`, call `check_plan` again in this process and
+  print one line per effect site, the program digest and the `apply` line. Exit 1 when not planned.
+- [ ] **Step 5: `apply_workflow`.** `check_plan`; compare the digest with `--approve`; on a
+  mismatch print `[plan_not_approved]` with both digests and exit 2; otherwise `run_workflow` on
+  `plan.orc` with the two manifests, entry `plan::run` and input `job` from `plan.json`, as
+  `_runtime_args` in `cli/commands/python.py` does.
+- [ ] **Step 6: Add a second test,** `test_a_planner_that_never_succeeds_is_called_five_times`: exit
+  1, no `apply` line, the stand-in's counter is 5.
+- [ ] **Step 7: Run** the selector; then `orchestrator plan --help` and `orchestrator apply --help`.
+- [ ] **Step 8: Commit.**
+
+If `python -m orchestrator.planning` cannot be launched as a command row (the executor's package
+module path was read, not run), use `[sys.executable, <absolute path of planning.py>, ...]` in the
+planner's own row only, record it in the ledger, and continue: that row is not part of any approved
+plan. The `exec` row of a plan must stay free of absolute paths, because it is inside the digest;
+if it cannot, stop ([terminal blockers](#terminal-blocker-conditions)).
+
+### Task 2: Plan rules and the bound
+
+**Files:** modify `orchestrator/planning.py`; create `tests/test_plan_rules.py`.
+
+**Interfaces produced:**
+- `bound(closed_program, weight: Callable[[dict], int]) -> int`, as the design's "The bound"
+  defines it; raises `PlanRuleError("plan_bound_not_literal", span)` on a loop whose `budget` is not
+  an integer literal.
+- `plan_rule_refusals(closed_program, bindings) -> list[Refusal]`, in the order of the design's
+  rule table; `check_plan` reports the first.
+
+- [ ] **Step 1: Failing tests.** `bound` with weight 1 on every site gives 10 for the demo plan and
+  17 for `workflows/examples/panel_review.orc` compiled with its tracked `providers.json`; one
+  program per rule is refused with its code: `:max (list/length steps)` on a serial map; a provider
+  call with a model no role has, and one without `:model`; a command call with `:argv`; a loop of 20
+  rounds against `max_agent_steps` 12; an entry with two parameters; a parallel `list/map-effect`.
+- [ ] **Step 2: A test that fails when the language grows:** every node kind that
+  `node_walk._ast_nodes` and `_value_nodes` branch on is a key of the bound's dispatch table.
+- [ ] **Step 3: Run.** Expected: `ImportError`.
+- [ ] **Step 4: Implement,** then run the selector and Task 1's.
+- [ ] **Step 5: Commit.**
+
+### Task 3: Live-check kit, no calls
+
+**Files:** create `experiments/plan_apply_check/README.md`, `jobs.json` (the eight jobs
+[below](#l1-can-a-cheap-model-write-a-plan-that-passes), frozen), `workspace/` (`pager.py`,
+`cli.py`, `test_pager.py`, `plan-bindings.json`), `run_l1.sh`, `readout.py`;
+`tests/test_plan_apply_check_kit.py`. Modelled on `experiments/authoring_check/`.
+
+- `run_l1.sh SESSIONS_ROOT` refuses unless `PLAN_APPLY_SPEND_AUTHORIZED=yes`; refuses a root inside
+  the checkout; claims slots `job-1` to `job-8` once under `~/.local/state/plan-apply-check`; for
+  each job copies `workspace/` to a fresh directory outside the checkout and runs
+  `orchestrator plan "<job>" --max-cost-usd 0.5` with the environment the authoring-check launcher
+  builds (`env -i`, every model variable pinned to `claude-haiku-5-5`, the no-provider stubs after
+  the real `claude`); stops at the first run that ends at a usage limit.
+- `readout.py` prints per job: exit code, drafts, the code of each refusal, the card's totals, the
+  models on the run's usage rows, tokens, priced cost, wall time; and the count of jobs that ended
+  with exit 0. It fails a job whose usage names any model but `claude-haiku-5-5`.
+- [ ] **Step 1: The failing test** runs the kit with a stand-in `claude` in place of the real one
+  and a flag that waives only the spend variable, and asserts eight job directories and a readout
+  with eight rows.
+- [ ] **Steps 2 to 4:** run it, write the kit, run it again, commit. No session is started.
+
+### Task 4: The card, the digest, the grant contracts
+
+**Files:** modify `orchestrator/planning.py`, `orchestrator/cli/commands/plan.py`,
+`orchestrator/cli/main.py`; create `tests/test_plan_card.py`, `tests/test_plan_grants.py`.
+
+**Interfaces produced:** `render_card(closed_program, bindings, job) -> str`;
+`plan_digest(program_digest, job) -> str`; `plan --check DIR`; full validation in `load_bindings`.
+
+- [ ] **Step 1: Failing tests, grants.** (a) A stand-in planner that writes a `commands.json` with
+  an extra row into the plan directory and returns a plan using that row: `plan` exits 1 and prints
+  no `apply` line (PA-10, PA-22). (b) A stand-in planner that edits `plan-bindings.json`: exit 2,
+  `plan_bindings_changed` (PA-23). (c) A draft whose command step would create `MARKER`: no
+  `MARKER` after `plan` (PA-9). (d) After approval, each of: one changed character in `plan.orc`, a
+  changed row in `commands.json`, a changed `job` in `plan.json`, gives `plan_not_approved` and no
+  run (PA-17). (e) Each invalid bindings file of PA-2 exits 2 with no directory created. (f)
+  `plan --check` on a directory with `commands.json` and no `plan.json` exits 2 and leaves the file
+  as it was (PA-5).
+- [ ] **Step 2: Failing tests, card.** (g) The card of the demo plan has four step rows and the
+  totals 7, 4, 3 and 3 (PA-12, PA-14); the same inputs give the same bytes (PA-11). (h) With a
+  stand-in reviewer that never accepts, an applied run starts the worker 4 times, the reviewer 3
+  times and the test command 3 times: each equal to the card's bound (PA-14). (i) The card contains
+  each role's launch command as `ProviderRegistry` holds it (PA-15). (j) A planning run killed in
+  its check step and continued with `orchestrator resume` does not call the planner again for the
+  first draft, and `plan --check` then prints the card (PA-4).
+- [ ] **Step 3: Run; implement; run** the selector and those of Tasks 1 and 2.
+- [ ] **Step 4: Commit.**
+
+### Task 5: Reference and hints
+
+**Files:** modify `orchestrator/planning.py`, `orchestrator/planning_assets/reference.md`,
+`orchestrator/cli/commands/plan.py`; create `tests/test_plan_reference.py`.
+
+- [ ] **Step 1: Failing tests.** Every fenced `lisp` block of the reference that begins with
+  `(workflow-lisp` passes `check_plan` against the kit's bindings once `MODEL` and `EFFORT` are
+  replaced. `plan --reference` output ends with one line per role and per command of the bindings
+  and the step limit. For a draft that names an ungranted command, the report names every granted
+  command and does not name `commands.json`. For a draft that names an unbound role, the report
+  names every role. For a draft with one unclosed `let*` binding, the report names the line of the
+  `defworkflow` form. For each remaining row of the design's hint table, the report has more lines
+  than the bare diagnostic.
+- [ ] **Step 2: A repair-loop test over the catalogue:** a stand-in planner that returns, in turn,
+  rows 2, 24, 15 and 56 of the design's Appendix A and then the valid plan ends `planned` at draft
+  5 with four refusals carrying four different codes.
+- [ ] **Steps 3 to 5:** run, implement the table and the paren scan, run, commit.
+
+### Task 6: The skill file
+
+**Files:** create `skills/plan-checked-workflow/SKILL.md`, `tests/test_plan_skill.py`.
+
+- [ ] **Step 1: Failing test.** Every line of the file that starts with `orchestrator ` parses with
+  the CLI's parser; following its steps by hand in the test (print the reference, write the demo
+  plan to a new plan directory, `plan --check`, `apply` with the printed digest, stand-in agents)
+  ends with exit 0.
+- [ ] **Steps 2 to 4:** run, write the file (frontmatter `name` and `description`; about thirty
+  lines; no copy of the reference), run, commit. Whether a real session follows it is not tested
+  here; it would be a live check of its own.
+
+### Task 7: Specs, help, demo kit
+
+**Files:** modify `specs/cli.md`, `specs/security.md`, `specs/state.md`, `specs/io.md`,
+`specs/versioning.md` as the design's "Spec Impact" lists; `tests/test_cli_defaults_and_help.py`;
+create `experiments/plan_apply_check/demo/` (stand-in `claude` and `codex`, a `README.md` with the
+commands of the three-minute demo) and `tests/test_plan_demo_kit.py`, which runs those commands in
+order and checks each exit code.
+
+- [ ] **Steps:** failing help test; spec edits; demo kit and its test; the [gate](#verification);
+  commit.
+
+## Verification
+
+For the batch that merges:
+
+1. The narrow modules: `pytest -q -n 8 tests/test_plan_*.py tests/test_cli_defaults_and_help.py tests/test_cli_run_output.py tests/test_authoring_check_kit.py`.
+2. The end-to-end check this change owes as a CLI and workflow change: `tests/test_plan_demo_kit.py`,
+   which runs plan, a refused apply, apply, a failure and resume with stand-ins.
+3. The sampled suite: `pytest -q -n 16 --dist=worksteal --sample 10`.
+4. `python scripts/check_doc_links.py` on every changed `.md` file, named.
+5. An independent review by a reviewer who wrote none of it. It confirms that no file under the four
+   protected directories changed, counts branch points, and tries one grant bypass of its own.
+
+No generated differential against `main` is owed: no compiler file changes, and the second of the
+[rules for every task](#rules-for-every-task) makes that a condition. When Task 7 merges the line is finished: run the whole suite once, in tmux.
+
+## Gated Live Checks
+
+Neither check is approved. The track is a new line that is not on the roadmap, so under the budget
+delegation in `AGENTS.md` the coordinator asks the owner before approving either. The implementer
+starts nothing; a spend row goes into the [ledger](#ledger) before the first call.
+
+### L1: can a cheap model write a plan that passes?
+
+| Term | Value |
+| --- | --- |
+| Question | Given the reference and one job, does the planner reach an accepted plan within five drafts? |
+| What it is not | Not a quality comparison. No plan is applied, judged or scored. It reports execution outcomes and cost only, which the experiment rules allow without a qualified evaluator |
+| Model | `claude-haiku-5-5`, effort `high`, through `claude_unrestricted_workspace`; no other model; no Fable; no retry |
+| Size | 8 jobs, one planning run each; at most 5 planner calls a run, so at most 40 calls (a call is one `claude -p` session) |
+| Priced ceiling | `--max-cost-usd 0.5` per run, which stops between calls; USD 4 in all |
+| Credential | the owner's Claude subscription login; no API key |
+| At a usage limit | the launcher stops; the run cut off counts as not planned and is not repeated; the remaining jobs are not started without the coordinator's word |
+| Recorded | per job: exit code, drafts, the code of each refusal, the accepted source and its card, tokens, priced cost, wall time, CLI version; the kit's commit and the hash of `jobs.json` |
+| Pass rule, frozen here | at least 6 of the 8 runs end with exit 0 |
+| When | after Tasks 1 to 3, at the end of day 2 |
+
+The eight jobs, run in a copy of the kit's `workspace/`:
+
+1. Fix `pages()` in `pager.py` so `test_pager.py` passes; have a second model review the change.
+2. Run the tests; while they fail, fix the code; stop after three attempts.
+3. Split "add a `--per-page` option to `cli.py`" into at most four steps and do them in order; then
+   say which were finished.
+4. Have the worker propose a fix for `pages()` twice, independently; have the reviewer pick the
+   better one and say why.
+5. Write `docs/pager.md` describing the module; have the reviewer check it against the code; revise
+   until accepted, at most twice.
+6. Plan the change "support zero items" as ordered steps; have the reviewer criticise the plan;
+   revise the plan once; then carry it out.
+7. Review each of `pager.py`, `cli.py` and `test_pager.py` for bugs, one file at a time; then write
+   one summary.
+8. Decide whether `pages(0, 5)` returning 0 is a bug; if it is, fix it and run the tests; if not,
+   write a note saying why.
+
+### L2: one applied plan, for the recording
+
+Only after L1 passes, and on its own approval. The demo job once, with `worker` on
+`claude-haiku-5-5` and `reviewer` on `gpt-6-luna` through the Codex CLI (`codex login status` must
+report a ChatGPT login), both at effort `high`: at most 7 agent steps as the card states, one
+`resume` allowed, `--max-cost-usd 2`. It records the card, the run's report and the priced cost,
+and makes no claim beyond "it ran".
+
+## Kill Criterion
+
+The track stops, with a report and nothing further built, on any of these findings from the first
+two days:
+
+1. **L1 fails:** fewer than 6 of 8 planning runs end with an accepted plan. The track's premise is
+   that a cheap agent can write this format when the compiler answers it. If it cannot, the
+   language is still a cost to whoever must write it, and a card nobody can reach is worth nothing.
+   No top-up, no stronger model and no revised reference without the owner's word.
+2. **L1 is declined or not decided by the end of day 2.** Tasks 4 to 7 would then add three days to
+   an unmeasured premise. The implementer stops after Task 3 and the coordinator decides.
+3. **The slice needs a runtime or compiler change** (Task 1), or **a number on the card cannot be
+   made true from the closed program** for a form the reference teaches (Task 2). The design rests
+   on both being free.
+4. **The vendor's public page, read again on day 2, documents a limit on agents fixed at approval
+   and approval by content when no prompt is shown.** What would remain is cross-vendor plans and
+   commands run by the runtime, which this track does not add; they belong to the runtime.
+
+## User-Input Conditions
+
+- Approval or refusal of L1, and later of L2 (the owner, through the coordinator).
+- A review finding that changes a contract (a rule, what approval means, a grant): back to design.
+- The names `plan`, `apply` and `plan-bindings.json`, if the review asks for others.
+
+Everything else is decided by the implementer and recorded in the ledger.
+
+## Terminal Blocker Conditions
+
+- A task cannot be done without editing one of the four protected directories.
+- The `exec` row of a plan cannot be written without an absolute path, so the digest would differ
+  between machines.
+- A test can only pass by calling a real provider.
+- The closed program lacks a fact a rule or a card row needs.
+
+Each ends the task with a ledger entry naming the missing fact; none is worked around.
+
+## Not Verified While Planning
+
+- The day estimates. The probe built the loop, the bound and the demo run in scratch form in a few
+  hours; the handlers, validation and tests were not written.
+- That `run_workflow` can run a workflow file that lives inside the installed package while the
+  workspace is the current directory. `py run` passes a generated source outside the workspace
+  root's top level, which suggests it can.
+- That the planning run's console lines are acceptable as the progress display.
+- The kit's environment for a planner launched by the runtime, as opposed to the authoring check's
+  direct `claude -p` launch.
+
+## Ledger
+
+| Date | Entry | Decision | Authority |
+| --- | --- | --- | --- |
+| | | | |
