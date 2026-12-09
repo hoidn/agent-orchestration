@@ -119,6 +119,7 @@ def tune_command(args) -> int:
     try:
         screen(tune)
         confirm(tune)
+        status = _confirmed(tune)
     except TuneStop as exc:
         print(f"[{exc.code}] {exc}", file=sys.stderr)
         tune.stopped, status = exc.code, 1
@@ -128,6 +129,16 @@ def tune_command(args) -> int:
         tune.stopped, status = "tune_interrupted", 130
     print(report(tune))
     return status
+
+
+def _confirmed(tune: Tune) -> int:
+    """1, said on stderr, when a whole run of the patched program failed (the coordinator's ruling); else 0."""
+    failed = [row for row in tune.rows if row["tag"] == "whole" and not row["pass"]]
+    if not failed:
+        return 0
+    print(f"[tune_not_confirmed] {len(failed)} whole runs of the patched program failed: {tune.out / 'tuned.patch'} "
+          "is not confirmed", file=sys.stderr)
+    return 1
 
 
 def _interrupted(_signum, _frame):
@@ -650,7 +661,8 @@ def _confirm_lines(tune: Tune, parent_cost: float) -> list[str]:
         return lines
     share = sum(row["own_cost_usd"] for row in whole) / runs / parent_cost * 100 if parent_cost else None
     lines.append(f"result   {passes} of {runs} whole runs of the tuned program passed {decider}"
-                 + (f" at {share:.1f}% of the parent's priced cost (USD {parent_cost:.4f})." if share is not None else "."))
+                 + (f" at {share:.1f}% of the parent's priced cost (USD {parent_cost:.4f})." if share is not None else ".")
+                 + ("" if passes == runs else " The patch is not confirmed."))
     if passes < runs:
         lines.append(f"combined {runs - passes} of {runs} whole runs failed although each chosen setting passed at "
                      "its own site: the per-site choices do not hold together")

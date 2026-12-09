@@ -1461,7 +1461,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   evidence. Prices are the attempts' recorded usage times the packaged price
   table at ordinary rates, as `report` prices; a missing or incomplete usage
   stops the tune instead of counting as zero. Exit `0` once the report is
-  printed.
+  printed, or `1` when a whole run of the patched program failed: the
+  `result` line and `[tune_not_confirmed]` on stderr say the patch is not
+  confirmed.
 
 | Code | Command | Exit | What it changes |
 | --- | --- | --- | --- |
@@ -1492,6 +1494,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_site_refused` | `tune`: a fork of the preflight was refused (exit 2, before any step runs), or a fork of the screen was refused (exit 1) | 2 or 1 | Preflight: OUT holds an empty log. Screen: rows so far kept |
 | `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed, with its `stopped` line |
 | `tune_unmetered` | `tune`, before any fork: a parent attempt without complete priced usage, or a candidate model the price table does not price | 2 | Nothing |
+| `tune_not_confirmed` | `tune`: a whole run of the patched program failed | 1 | Nothing more: the report is printed and `tuned.patch` kept, not confirmed |
 | `tune_interrupted` | `tune`, on SIGTERM or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
 
 ### Workflow Lisp REPL (targets 2.35–2.40)

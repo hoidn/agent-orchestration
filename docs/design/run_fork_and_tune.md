@@ -525,6 +525,9 @@ The prototype differs from §3 to §5 in these points; the
   without one is refused with `tune_first_snapshot_missing`. When no site
   changed, nothing is patched or confirmed. Confirmation
   workspaces are kept; only forks' workspaces are deleted.
+- **T7.** When a whole run of the patched program fails, `tune` exits 1 and
+  says the patch is not confirmed (`tune_not_confirmed`; the coordinator's
+  ruling).
 - **T8.** The report adds a `combined` line when a whole run fails although
   every chosen setting passed at its own site, and `skip` lines for sites
   that are not tunable. With `--repeats` above 1 a table row shows the summed

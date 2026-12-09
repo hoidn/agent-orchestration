@@ -227,6 +227,7 @@ def test_choices_that_fail_together_fail_the_confirmation(tmp_path):
     assert [row["pass"] for row in _whole(rows)] == [False]
     assert (FIGURE.findall(_lines(result, "result")[0])[:2], FIGURE.findall(_lines(result, "combined")[0])[:2]) == (
         ["0", "1"], ["1", "1"]), result.stdout
+    assert (result.returncode, "[tune_not_confirmed]" in result.stderr) == (1, True), result.stderr
 
 
 def test_verify_decides_and_no_step_can_read_it(tmp_path):
