@@ -20,6 +20,7 @@ import time
 
 from orchestrator.monitor.classifier import classify_run
 from orchestrator.monitor.ledger import NotificationLedger
+from orchestrator.monitor.messages import render_event_email
 from orchestrator.monitor.models import MonitorEventKind, MonitorWorkspace
 from orchestrator.monitor.scanner import scan_monitor_runs
 from orchestrator.workflow.evaluated.views import load_evaluated_view, report_snapshot
@@ -163,23 +164,65 @@ def test_no_output_is_never_stalled(tmp_path):
         assert _classify(root, datetime.now(timezone.utc) + timedelta(days=1)) is None
 
 
+def _stall_once(root: Path, arguments: tuple[str, ...]):
+    """Launch `arguments`, let its one item speak and fall quiet, classify, then end the run with SIGTERM; on a failure
+    the hold is released first, so the stand-in ends too."""
+    process = _launch(root, *arguments)
+    try:
+        _wait_started(root, process, 1)
+        attempt = _attempt(_run_root(root), identity(0))
+        _wait_spoken(attempt)
+        _quiet_since(attempt, QUIET_FROM)
+        return _classify(root, _at(QUIET_FROM + 1000))
+    except BaseException:
+        (root / "hold").unlink(missing_ok=True)
+        raise
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+        process.communicate(timeout=DEADLINE)
+        shutil.rmtree(root / "started", ignore_errors=True)
+
+
 def test_two_attempts_stall_in_turn_with_two_notification_keys(tmp_path):
     root = _speaking_workspace(tmp_path, 1, speak=True)
     ledger = NotificationLedger.load(tmp_path / "notifications.json")
     events, already_sent = [], []
     for arguments in (RUN, None):
-        process = _launch(root, *(arguments or ("resume", _run_root(root).name)))
-        _wait_started(root, process, 1)
-        run_root = _run_root(root)
-        attempt = _attempt(run_root, identity(0))
-        _wait_spoken(attempt)
-        _quiet_since(attempt, QUIET_FROM)
-        events.append(_classify(root, _at(QUIET_FROM + 1000)))
+        events.append(_stall_once(root, arguments or ("resume", _run_root(root).name)))
         already_sent.append(ledger.has_sent(events[-1]))
         ledger.mark_sent(events[-1], sent_at=_at(QUIET_FROM + 1000).isoformat())
-        process.send_signal(signal.SIGTERM)
-        process.communicate(timeout=DEADLINE)
-        shutil.rmtree(root / "started")
     assert [(event.kind, event.step, event.attempt) for event in events] == [
         (MonitorEventKind.STALLED, identity(0), 1), (MonitorEventKind.STALLED, identity(0), 2)]
     assert (already_sent, len(ledger.sent), ledger.has_sent(events[0])) == ([False, False], 2, True)
+
+
+def test_an_interrupted_run_shows_no_last_output(tmp_path):
+    root = _speaking_workspace(tmp_path, 1, speak=True)
+    assert _stall_once(root, RUN) is not None
+    run_root = _run_root(root)
+    step, = report_snapshot(load_evaluated_view(run_root), run_root)["steps"]
+    entry = _section(_report(root, run_root, "md"), "## In Flight")
+    assert (step["status"], "last_output_at" in step, "last output" in entry) == ("running", False, False)
+
+
+def test_a_symlink_in_place_of_an_output_file_is_no_output(tmp_path):
+    with _held(tmp_path, 1, speak=False) as (_root, run_root):
+        attempt = _attempt(run_root, identity(0))
+        (tmp_path / "elsewhere.txt").write_text("output written elsewhere\n")
+        (attempt / "stderr.txt").unlink()
+        (attempt / "stderr.txt").symlink_to(tmp_path / "elsewhere.txt")
+        step, = report_snapshot(load_evaluated_view(run_root), run_root)["steps"]
+        assert step["last_output_at"] is None
+
+
+def test_the_stalled_email_names_the_stalled_step_not_the_current_one(tmp_path):
+    with _held(tmp_path, 2, speak=True) as (root, run_root):
+        view = load_evaluated_view(run_root)
+        stalled, = set(view["steps"]) - {view["current_step"]["identity"]}
+        for step in view["steps"]:
+            _quiet_since(_attempt(run_root, step), QUIET_FROM if step == stalled else QUIET_FROM + STALE)
+        event = _classify(root, _at(QUIET_FROM + 1000))
+        config = replace(_email_config(), workspaces=(MonitorWorkspace("repo", root),))
+        body = render_event_email(event, config).get_content()
+        assert f"Current/failed step: {stalled}\n" in body

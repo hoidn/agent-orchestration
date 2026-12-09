@@ -475,7 +475,8 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     Provider-class steps gain `usage` and, when there is one, the run `run.usage`, read from the attempts' `usage.json`
     (`run_usage`) and priced with `table` (default: the packaged price table); a step in flight gains `stream`, the
     absolute path of its readable stream (`readable_stream`) and, when its task turn runs in a terminal, the command
-    that attaches to it (`live_terminal`); a running step gains `last_output_at` (`last_output`); a provider-class step with operator message files gains
+    that attaches to it (`live_terminal`); a running step of a run that is not interrupted gains `last_output_at`
+    (`last_output`); a provider-class step with operator message files gains
     their counts (`_operator_message_counts`); the view stays memo-only.
     """
     table = load_price_table() if table is None else table
@@ -484,7 +485,7 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
                          "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row),
-              **live_terminal(run_root, row), **last_output(run_root, row)}
+              **live_terminal(run_root, row), **(last_output(run_root, row) if view["status"] != "interrupted" else {})}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]
     per_step, total = run_usage(run_root, metered, table)
