@@ -456,3 +456,18 @@ def test_tune_deletes_fork_workspaces_that_hold_a_read_only_directory(tmp_path):
             0, False, True, True, False), result.stderr[-400:]
     finally:
         subprocess.run(["chmod", "-R", "u+rwx", str(tmp_path)], check=False)     # so pytest can delete its basetemp
+
+
+def test_tune_refuses_before_any_fork_when_the_first_snapshot_is_missing(tmp_path):
+    """The run's first effect (the command `pre`) started in an invocation without `--snapshots`: every provider
+    site has a snapshot, the run's start has none, and the combined choice cannot be confirmed from it."""
+    kit = build(tmp_path / "k", PRE)
+    (kit.ws / "src" / "app.txt").rename(kit.ws / "src" / "app.bak")      # the first command fails once
+    assert kit.run().returncode == 1
+    (run_id,) = kit.run_ids()
+    (kit.ws / "src" / "app.bak").rename(kit.ws / "src" / "app.txt")
+    assert kit.orc("resume", run_id, "--no-chat", "--snapshots", str(tmp_path / "snaps")).returncode == 0
+    calls = len(kit.calls())
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--check", SITE.format("report"))
+    assert (result.returncode, "[tune_first_snapshot_missing]" in result.stderr, "Traceback" in result.stderr,
+            len(kit.calls()) - calls) == (2, True, False, 0), result.stderr[-600:]

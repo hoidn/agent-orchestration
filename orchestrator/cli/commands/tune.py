@@ -92,6 +92,7 @@ class Tune:
     sites: list[Site]
     parent: dict            # usage_of over the parent's provider attempts
     out: Path
+    first: Path             # DIR/<run id>/<seq> of the snapshot before the run's first effect (S1)
     rows: list[dict] = field(default_factory=list)
 
     @property
@@ -145,6 +146,7 @@ def prepare(args, workspace: Path) -> Tune:
                           f".{check[1]} true" + (" and --verify passing" if args.verify else ""))
     candidates = load_candidates(Path(args.candidates), bound_roles(authority.header, workspace))
     sites = reached_sites(authority, run_root, Path(args.snapshots), workspace)
+    first = first_snapshot(Path(args.snapshots), args.run_id)
     out = Path(os.path.abspath(args.out))
     if os.path.lexists(out):
         raise TuneRefusal("tune_out_exists", f"{out} exists")
@@ -152,7 +154,7 @@ def prepare(args, workspace: Path) -> Tune:
     (out / "tune.jsonl").touch()
     parent = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
     return Tune(args, workspace, run_root, dict(authority.header), authority.program, check, candidates,
-                order_sites(sites), parent, out)
+                order_sites(sites), parent, out, first)
 
 
 def find_check(program, flag: str | None) -> tuple[str, str]:
@@ -456,7 +458,7 @@ def choices(tune: Tune) -> dict[str, dict]:
 
 def patched_sources(tune: Tune) -> dict[Path, tuple[str, str]]:
     """{source file: (text as the parent ran it, text with every choice applied)}, from the first snapshot."""
-    first = first_snapshot(tune)
+    first = tune.first
     edits = []
     for site in tune.tunable:
         setting = choices(tune).get(site.key)
@@ -471,10 +473,14 @@ def patched_sources(tune: Tune) -> dict[Path, tuple[str, str]]:
     return sources
 
 
-def first_snapshot(tune: Tune) -> Path:
-    """`DIR/<run id>/<seq>` of the snapshot taken before the run's first effect (S1)."""
-    row = next(row for row in index_rows(Path(tune.args.snapshots), tune.run_root.name) if row["identity"] is None)
-    return Path(tune.args.snapshots) / tune.run_root.name / str(row["seq"])
+def first_snapshot(snapshots: Path, run_id: str) -> Path:
+    """`DIR/<run id>/<seq>` of the snapshot taken before the run's first effect (S1), where T7's whole runs start;
+    refused when the invocation that started the run had no `--snapshots`."""
+    row = next((row for row in index_rows(snapshots, run_id) if row["identity"] is None), None)
+    if row is None:
+        raise TuneRefusal("tune_first_snapshot_missing", f"{snapshots} holds no snapshot taken before run {run_id}'s "
+                          "first effect, where the tuned program's whole runs start")
+    return snapshots / run_id / str(row["seq"])
 
 
 def _diff(tune: Tune, path: Path, before: str, after: str) -> str:
@@ -489,7 +495,7 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
     from orchestrator.cli.recovery import run_command
 
     into = tune.out / f"confirm-{number}"
-    copy_tree(first_snapshot(tune), _made(into / "workspace"))
+    copy_tree(tune.first, _made(into / "workspace"))
     binds = []
     for index, (path, (_before, after)) in enumerate(sources.items()):
         inside = tune.workspace in path.parents

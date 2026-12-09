@@ -516,7 +516,9 @@ The prototype differs from §3 to §5 in these points; the
   setting is not a literal is still listed as not tunable and is not screened.
   New codes: `tune_site_refused`, `tune_out_exists`, `tune_candidates_invalid`.
 - **T5.** A candidate's K forks stop at its first failure.
-- **T7.** When no site changed, nothing is patched or confirmed. Confirmation
+- **T7.** The run's first snapshot is found before any fork runs; a run
+  without one is refused with `tune_first_snapshot_missing`. When no site
+  changed, nothing is patched or confirmed. Confirmation
   workspaces are kept; only forks' workspaces are deleted.
 - **T8.** The report adds a `combined` line when a whole run fails although
   every chosen setting passed at its own site, and `skip` lines for sites

@@ -1476,6 +1476,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_parent_not_passing` | `tune`: the parent did not complete with the check (and `--verify`) passing | 2 | Nothing |
 | `tune_candidates_invalid` | `tune`: FILE is not a list of `{provider, model, effort}` strings, or names an unbound role | 2 | Nothing |
 | `tune_out_exists` | `tune` | 2 | Nothing |
+| `tune_first_snapshot_missing` | `tune`: the index has no snapshot taken before the run's first effect (the invocation that started the run had no `--snapshots`), where the whole runs of the tuned program start | 2 | Nothing |
 | `tune_out_inside_parent` | `tune`: OUT lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
 | `tune_site_refused` | `tune`: a fork of the preflight was refused (exit 2, before any step runs), or a fork of the screen was refused (exit 1) | 2 or 1 | Preflight: OUT holds an empty log. Screen: rows so far kept |
 | `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed |
