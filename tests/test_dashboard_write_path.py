@@ -28,7 +28,7 @@ from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import WriteRefused, make_dashboard_server
 from orchestrator.workflow.evaluated import operator_messages as om
 from orchestrator.workflow.evaluated.views import load_evaluated_view
-from tests.dashboard_html import chat, refreshes
+from tests.dashboard_html import chat, messages, refreshes
 from tests.stand_in_kit import REPO
 from tests.test_dashboard_chat_tab import _names, chat_live, ended  # noqa: F401
 from tests.test_dashboard_terminal import Dashboard as TerminalDashboard, _end_every_dashboard, dashboard_kit  # noqa: F401
@@ -774,3 +774,19 @@ def test_frame_says_when_the_call_has_ended_with_a_link_that_reloads_the_tab_in_
              for tag in re.findall(r"<a [^>]*>", ended_frame)]
     assert ("data-ended" in live_frame, re.findall(r'data-ended="([^"]*)"', ended_frame), links) == (
         False, ["call"], [{"href": _chat_tab(run_root, identity), "target": "_top"}])
+
+
+def test_messages_under_write_are_listed_in_the_frame_with_their_current_state_not_on_the_form_page(live_write):
+    """B-3: the page that holds the form does not reload, so its list of messages would go stale; under `--write` the
+    frame, which reloads, lists them with their states, and the form page lists none."""
+    _kit, run_root, _process, server, identity = live_write
+    assert _post(server, run_root, _fields(server, run_root, identity, text="first"))[0] == 303
+    outcome = _messages_dir(run_root, identity) / "0001.outcome.json"
+    deadline = time.monotonic() + 10
+    while not outcome.exists():
+        assert time.monotonic() < deadline, "the run did not answer"
+        time.sleep(0.05)
+    page = _get(server, _chat_tab(run_root, identity))[2].decode()
+    frame = _get(server, _frame_src(page))[2].decode()
+    listed = [(item["number"], item["state"], item["text"]) for item in messages(frame)]
+    assert ("<h3>Messages</h3>" in page, listed) == (False, [(1, "offered", "first")])

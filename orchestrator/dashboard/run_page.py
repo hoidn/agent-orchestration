@@ -310,7 +310,8 @@ def _chat(detail, step, terminal=None, write=None, refused: Optional[str] = None
     each with its notes; before them the terminal's link and its line (X10). First, the line of a message post that
     wrote nothing (B2), for a code of `REFUSED`. Under `--write` (`write`), a row that accepts messages has the
     stream in a frame and the message form in place of the `orchestrator message` line, its last command (B2 to
-    B4). Returns the lines and whether they hold the form; nothing for a run without rows (`step` None)."""
+    B4), and the messages are listed in the frame, which stays current, not on the page. Returns the lines and
+    whether they hold the form; nothing for a run without rows (`step` None)."""
     if step is None:
         return [], False
     row = detail.row
@@ -323,7 +324,7 @@ def _chat(detail, step, terminal=None, write=None, refused: Optional[str] = None
              else '<p class="state">This call accepts messages.</p>')
     form = _form(row, step, payload, write) if write is not None and reason is None else []
     stream = [_frame(row, step)] if form else _activity(detail, step)
-    return [*_refused(refused), state, *stream, *_messages(detail, step), *form,
+    return [*_refused(refused), state, *stream, *([] if form else _messages(detail, step)), *form,
             '<div role="group" aria-label="Chat commands">', *linked,
             *_command_lines(commands[:-1] if form else commands), "</div>"], bool(form)
 
@@ -367,12 +368,15 @@ _FRAME_STYLE = ("html,body{height:100%}body{margin:0;display:flex;flex-direction
                 "font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}"
                 ".stream{display:flex;flex-direction:column-reverse;overflow-y:auto;flex:1 1 auto;min-height:0}"
                 "pre{margin:0;padding:10px 12px;white-space:pre-wrap;word-break:break-word}"
-                "p{margin:10px 12px;color:#4A5060}")
+                "p{margin:10px 12px;color:#4A5060}"
+                ".messages{flex:0 1 auto;max-height:40%;overflow-y:auto;padding:4px 12px;border-bottom:1px solid #DFE2E8;"
+                "font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}.messages h3,.messages h4{margin:4px 0}"
+                ".messages ol{margin:0;padding-left:20px}.muted{color:#4A5060}")
 
 
 def chat_stream(detail, ref: Optional[str], parity: Optional[str]) -> Optional[str]:
-    """B3: the page of the Chat tab's frame for the row `ref` names: the readable stream's last `STREAM_LINES` lines
-    in a box shown from its end; while the row is live, a reload after `FRAME_RELOAD_SECONDS` to an address whose query
+    """B3: the page of the Chat tab's frame for the row `ref` names: the operator messages of its attempts with their
+    states (A1), then the readable stream's last `STREAM_LINES` lines in a box shown from its end; while the row is live, a reload after `FRAME_RELOAD_SECONDS` to an address whose query
     differs from this one's (the stream's size in bytes and `n`, which alternates between 0 and 1 with each load, so
     that a stream that did not grow still reloads); once the row has ended, no reload and a line that says so, with a
     link that reloads the Chat tab in the top window (the page that holds the form does not reload itself). None for a
@@ -391,7 +395,9 @@ def chat_stream(detail, ref: Optional[str], parity: Optional[str]) -> Optional[s
     else:
         ended = [f'<p class="ended" data-ended="call">This call has ended. <a href="{select_href(row, ref, "chat")}" '
                  'target="_top">Reload the tab</a> to see how it ended.</p>']
-    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>",
+    listed = _messages(detail, step)
+    listed = ['<section class="messages" aria-label="Messages">', *listed, "</section>"] if listed else []
+    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>", *listed,
                       f'<div class="stream"><div>{text}</div></div>', *ended, "</body></html>"])
 
 
