@@ -14,11 +14,12 @@ def dashboard_workflow(
     port: Optional[int] = None,
     *,
     terminal: bool = False,
+    write: bool = False,
     serve: Optional[Callable[..., int]] = None,
     **_: object,
 ) -> int:
-    """Validate dashboard workspaces and start the local read-only server; `terminal` starts the browser terminal
-    beside it (`--terminal`)."""
+    """Validate dashboard workspaces and start the local server; `terminal` starts the browser terminal beside it
+    (`--terminal`), `write` turns the message form's write path on (`--write`)."""
     try:
         scanner = RunScanner(workspace)
     except ValueError as exc:
@@ -29,4 +30,4 @@ def dashboard_workflow(
         from orchestrator.dashboard.server import serve_dashboard
 
         serve = serve_dashboard
-    return serve(scanner=scanner, host=host, port=port, terminal=terminal)
+    return serve(scanner=scanner, host=host, port=port, terminal=terminal, write=write)

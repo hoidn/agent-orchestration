@@ -192,6 +192,19 @@ says that the change may be, or is, in force and that nothing was
 dispatched; `report --run-id RUN_ID` lists the run's programs and `resume`
 continues under the one in force.
 
+After a stop, `resume` keeps every committed step; a new `run` of the same
+file starts over and runs them again. When `run` starts in a workspace that
+holds a failed or interrupted run of the same workflow with at least one
+committed step, it prints a `stopped` notice after its `run` line: that
+run's id, how and when it stopped, its committed steps and their recorded
+time, whether the program is unchanged since (plain `resume` continues it)
+or was edited (`resume` prints a plan of the steps it keeps and cancels,
+as in [Edit the workflow and continue](#edit-the-workflow-and-continue)),
+and the `resume` command. The new run goes on; press Ctrl-C and run the
+printed command to continue the old one instead. `--quiet` and
+`--log-level error` drop the notice. Which run is named, and when none is:
+[CLI, terminal lines](../specs/cli.md#evaluated-execution-target-235).
+
 ### Interrupt a run
 
 Each provider call and command runs in a process group of its own. Ctrl-C
@@ -300,8 +313,8 @@ plan: which committed steps are kept and which run again, and the command
 that accepts it:
 
 ```console
-$ orchestrator resume 20261113T233911Z-syxq6s
-[effect_input_diverged] workflow:main::run / two: effect input diverged (input parts changed: ['prompt', 'source:asset_file:two.md']; dependency identities changed: False; previous sha256:989954aad2660b434a1761da73a9864ca982bccd6a1e65e4895926fb9ff55ced, current sha256:200612d9e356b012d37c02c1b88d8b3bae3d1222e6b90bb01998aa4e41963544)
+$ orchestrator resume 20261209T201304Z-e4mj19
+[effect_input_diverged] workflow:main::run / two: effect input diverged (input parts changed: ['prompt', 'source:asset_file:two.md']; dependency identities changed: False; previous sha256:a5ac4620d7e65f2c1ad3f380328ed9a771aa0672ed9914f597af702811ed1f7a, current sha256:07afde650d516bbba676e62679f5fc51e21ab659391d75c692bc3f4ef0bd34f2)
 step workflow:main::run / two was committed with other inputs; changed: prompt, source:asset_file:two.md; files: none recorded
 if accepted, this run cancels from the changed step, as invalidate does:
   kept      1 committed step:
@@ -316,20 +329,20 @@ if accepted, this run cancels from the changed step, as invalidate does:
   runs first: workflow:main::run / two
   files that cancelled steps wrote in the workspace are not rolled back
 to accept this plan:
-    cd /home/you/review && orchestrator resume 20261113T233911Z-syxq6s --accept-changes=plan-a8e93e45-2a455c78-e66bdb84-8925d117
+    cd /home/you/review && orchestrator resume 20261209T201304Z-e4mj19 --accept-changes=plan-2c7f5538-8a51f853-62585571-8925d117
 to run this step and every later one again (workspace files are not rolled back):
-    cd /home/you/review && orchestrator invalidate 20261113T233911Z-syxq6s 'workflow:main::run / two'
-    cd /home/you/review && orchestrator resume 20261113T233911Z-syxq6s
+    cd /home/you/review && orchestrator invalidate 20261209T201304Z-e4mj19 'workflow:main::run / two'
+    cd /home/you/review && orchestrator resume 20261209T201304Z-e4mj19
 ```
 
 Run the printed `--accept-changes=plan-…` command. It prints the plan it
 applied once its record is durable, then continues: `one` is reused, `two`
-and `three` run again as attempt 2 with their current prompt files, and the
-result is the last line, on standard output:
+and `three` run again as attempt 2 with their current prompt files; the
+result, on standard output, is the line before `ended`:
 
 ```console
-$ orchestrator resume 20261113T233911Z-syxq6s --accept-changes=plan-a8e93e45-2a455c78-e66bdb84-8925d117
-[changes_accepted] plan-a8e93e45-2a455c78-e66bdb84-8925d117: record invalidated at journal byte 6753
+$ orchestrator resume 20261209T201304Z-e4mj19 --accept-changes=plan-2c7f5538-8a51f853-62585571-8925d117
+[changes_accepted] plan-2c7f5538-8a51f853-62585571-8925d117: record invalidated at journal byte 6753
 accepted: this run cancels from the changed step, as invalidate does:
   kept      1 committed step:
     workflow:main::run / one
@@ -342,12 +355,13 @@ accepted: this run cancels from the changed step, as invalidate does:
   unfinished steps retried: none
   runs first: workflow:main::run / two
   files that cancelled steps wrote in the workspace are not rolled back
-run     20261113T233911Z-syxq6s  /home/you/review/.orchestrate/runs/20261113T233911Z-syxq6s
+run     20261209T201304Z-e4mj19  /home/you/review/.orchestrate/runs/20261209T201304Z-e4mj19
 start   workflow:main::run / two  attempt 2
 commit  workflow:main::run / two  attempt 2
 start   workflow:main::run / three  attempt 2
 commit  workflow:main::run / three  attempt 2
 {"ok":true}
+ended   completed  0:00:00  /home/you/review/.orchestrate/runs/20261209T201304Z-e4mj19
 ```
 
 The token (`plan-…`) names that one plan: the run's journal, the programs,
@@ -401,7 +415,7 @@ sites changed, the plan and the command that accepts it. Here the inline
 `defprompt` of step `two` was edited after `two` failed:
 
 ```console
-$ orchestrator resume 20261113T233925Z-8f9x24
+$ orchestrator resume 20261209T201309Z-a1nja1
 [resume_program_changed] current program differs from the run's program in force
 effect sites that differ from the recorded program:
   changed workflow:main::run / two
@@ -415,9 +429,9 @@ if accepted, this run continues under the edited program:
   unfinished steps retried: none
   runs first: workflow:main::run / two
 to accept this plan:
-    cd /home/you/inline && orchestrator resume 20261113T233925Z-8f9x24 --accept-changes=plan-295f671c-b0941668-0551d8b6-7c5958d1
+    cd /home/you/inline && orchestrator resume 20261209T201309Z-a1nja1 --accept-changes=plan-d0e55f74-ba10a8b2-0551d8b6-7c5958d1
 restore the source as it was and resume:
-    cd /home/you/inline && orchestrator resume 20261113T233925Z-8f9x24
+    cd /home/you/inline && orchestrator resume 20261209T201309Z-a1nja1
 or start a new run, in which every step runs again:
     cd /home/you/inline && orchestrator run main.orc --provider-externs-file providers.json --prompt-externs-file prompts.json --input message=hi --run-ref-root /home/you/.local/state/orchestrator/run-ref
 ```
@@ -425,8 +439,8 @@ or start a new run, in which every step runs again:
 Following the first command, the run continues under the edited program:
 
 ```console
-$ orchestrator resume 20261113T233925Z-8f9x24 --accept-changes=plan-295f671c-b0941668-0551d8b6-7c5958d1
-[changes_accepted] plan-295f671c-b0941668-0551d8b6-7c5958d1: record rebased at journal byte 3418
+$ orchestrator resume 20261209T201309Z-a1nja1 --accept-changes=plan-d0e55f74-ba10a8b2-0551d8b6-7c5958d1
+[changes_accepted] plan-d0e55f74-ba10a8b2-0551d8b6-7c5958d1: record rebased at journal byte 3417
 accepted: this run continues under the edited program:
   kept      1 committed step:
     workflow:main::run / one
@@ -436,13 +450,14 @@ accepted: this run continues under the edited program:
   asked again: none
   unfinished steps retried: none
   runs first: workflow:main::run / two
-run     20261113T233925Z-8f9x24  /home/you/inline/.orchestrate/runs/20261113T233925Z-8f9x24
+run     20261209T201309Z-a1nja1  /home/you/inline/.orchestrate/runs/20261209T201309Z-a1nja1
 start   workflow:main::run / two  attempt 2
 [effect_rerun] workflow:main::run / two attempts=[1]
 commit  workflow:main::run / two  attempt 2
 start   workflow:main::run / three  attempt 1
 commit  workflow:main::run / three  attempt 1
 {"ok":true}
+ended   completed  0:00:00  /home/you/inline/.orchestrate/runs/20261209T201309Z-a1nja1
 ```
 
 A committed step is kept only if every step before it is kept and its
@@ -540,8 +555,12 @@ watchdog probe and the usage-limit watcher share one read-only projection,
 reconstructs the view from header, program and memo when `state.json` is
 missing, stale or unparseable. Readers never append, repair or rebuild; a
 preview or an explicit output of a reader is the reader's file, not a
-mutation of the observed run. `report` and the dashboard read the view
-described (each reached row gains `call`, from which its label is built); how
+mutation of the observed run; the one write of a reader is the operator
+message a post from the dashboard's Chat tab creates under `dashboard --write`,
+as `orchestrator message` does ([CLI](../specs/cli.md)). `report` and the dashboard read the view
+described (each reached row gains `call`, from which its label is built) and,
+for a running step, the modification times of its attempt's output files (its
+last output, which `monitor` also uses to report a quiet run `STALLED`); how
 to use them on a live run is in
 [Watch a running run](workflow_monitoring.md#watch-a-running-run).
 `monitor --once --dry-run` reads and classifies; it is not an installed

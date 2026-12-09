@@ -7,13 +7,19 @@ stall signal, and the messages and exit behavior around failure and interruption
 no new view. It makes the four existing surfaces (the `run` console, `report`, the
 dashboard, `monitor`) answer five questions from data the runtime already has.
 
-**Status.** `Partially implemented`. Implemented:
+**Status.** `Implemented`: every contract of this page is built and tested with stand-in
+providers on a closed `PATH`:
 [processes and interruption](#processes-and-interruption) (P1 to P3),
 [live output](#live-output) (V1 to V3), [readable rows](#readable-rows) (R1 to R6, R2 and
 R3 as amended), [usage by default](#usage-by-default) (M1 to M3),
 [messages and launch](#messages-and-launch) (E1 to E5), the
 [dashboard's presentation](#dashboard-presentation) (D1 to D5) and
-[liveness](#liveness) (L1, L2). The
+[liveness](#liveness) (L1, L2). The limits each contract states stay: OMP calls, phased
+providers and confined run-reference leaves have no readable stream; a process that cleared
+its environment is outside P2's check; one `monitor` scan reports one stall per run. The
+[open prerequisites](#open-prerequisites) and [open questions](#open-questions) remain open.
+Not done: the plan's records tranche, item 1 (closing the dashboard proposal under
+`docs/backlog/active/` and retiring the step-visit summaries draft). The
 owner agreed to the direction ("yes; write up the design and plan"); an independent review
 returned "accept after fixes" (no blocker, six majors), which this text carries. The
 [plan's ledger](../plans/2026-11-29-run-operator-visibility-plan.md#ledger) records the
@@ -364,7 +370,7 @@ The owner judged the dashboard's look unacceptable on 2026-11-29 and approved a 
 
 **D4. A running run's pages refresh themselves.** A page whose run is running reloads every 5 seconds and keeps its selection; a page whose run has ended does not. There is no client framework and no build step. A reload of the whole page is the accepted first form.
 
-**D5. The dashboard stays what it was in every other respect.** It is read-only and executes nothing; every value from a run is escaped; no page makes an external request; path safety, the file route and the link policy are unchanged.
+**D5. The dashboard stays what it was in every other respect.** It is read-only and executes nothing (the one write, a message posted from the Chat tab under `dashboard --write`, belongs to [the chat tab design](dashboard_chat.md#level-2-the-message-box)); every value from a run is escaped; no page makes an external request; path safety, the file route and the link policy are unchanged.
 
 ## What This Makes Harder
 
@@ -448,7 +454,8 @@ plan's gate on 2026-11-29 ([ledger](../plans/2026-11-29-run-operator-visibility-
 ## Non-Goals
 
 - No new dashboard route beyond the two restyled pages of "Dashboard Presentation", no
-  summary written by a model, no control action from the dashboard, no persistent index.
+  summary written by a model, no control action from the dashboard (the Chat tab's message
+  form and browser terminal are [another design's](dashboard_chat.md)), no persistent index.
 - No default call deadline and no `:timeout-sec` on `command-result`. Both are reasonable
   and are left as an open question.
 - No token cap as a second kind of cap, and no `--price-table` on `run`.

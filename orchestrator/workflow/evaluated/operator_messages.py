@@ -13,6 +13,7 @@ at most 64 KiB, UTF-8 JSON of the schema, a text of at most 8,000 bytes without 
 
 from __future__ import annotations
 
+import getpass
 import json
 import logging
 import os
@@ -51,6 +52,14 @@ class MessageRefused(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def sender_name() -> str:
+    """The default `by` of a message: the login of the process that sends it, else `operator`."""
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return "operator"
 
 
 def open_messages(run_root: Path, attempt: Path) -> WorkspaceFiles | None:

@@ -1078,7 +1078,7 @@ After them come the [parked work](#parked-work), the
   digests, memo rows and published views byte-identical. Not done, because each changes a contract:
   dropping the replay after a commit (the remaining quadratic cost) and a build cache that lets
   resume skip compiling.
-- Run visibility for the operator ([decision 20](#owner-decisions)), in execution (2026-11-30):
+- Run visibility for the operator ([decision 20](#owner-decisions)), every contract on `main` (2026-12-09):
   [design](../design/run_operator_visibility.md) and [plan](2026-11-29-run-operator-visibility-plan.md).
   On `main`: a call's processes end with the call and an interrupt exits 130 with one resume line;
   `resume` and `invalidate` refuse beside a surviving attempt process; attempt files grow while a call
@@ -1089,7 +1089,8 @@ After them come the [parked work](#parked-work), the
   name, with the served and requested model (Tranche 3; its one live Codex call was made on
   2026-11-29, two calls priced USD 0.0012). The stall signal (Tranche 4) is on `main` (2026-12-09): `report` and the
   dashboard show a running call's last output time, and `monitor` reports a call quiet for longer than its
-  threshold, once per attempt. The records tranche is partly done. The plan's status line and its ledger list the merge commits.
+  threshold, once per attempt. Left: the records tranche's closing of the dashboard proposal and the step-visit summaries
+  draft. The plan's status line and its ledger list the merge commits.
 - Side work, done on the owner's requests of 2026-11-29, read on `main` at `93c56fda` (2026-11-30);
   none has a weight in the table. Provider calls from an existing session (`:fork-session`,
   `:continue-session`; [plan](2026-11-29-provider-session-context-plan.md), merged `d0d006b2`) and
@@ -1107,8 +1108,11 @@ After them come the [parked work](#parked-work), the
   the tab, open input and `orchestrator message`, the browser terminal, and interactive task turns
   under `run --chat` for Claude, Codex and `agy` with the browser link to a live pane. A line typed into a live Claude
   or Codex call's terminal is shown in that call's `activity.txt` (the interactive plan's T4.1, 2026-12-09;
-  `agy` lines are counted and not shown). Not built:
-  the tab's message box and the interactive plan's T4.2. The two changes the owner selected on
+  `agy` lines are counted and not shown). The tab's message box is on `main`
+  (2026-12-09): under `dashboard --write`, a form on a live call's Chat tab sends one message to that call
+  (the Chat plan's T4, after an attack review and a recorded check in headless Chromium). Not built:
+  the interactive plan's T4.2; not recorded: the owner's checks of the browser terminal (the Chat plan's
+  T6.7, the interactive plan's T2.3). The two changes the owner selected on
   2026-12-03 (decision 22) are on `main`: `agy`'s session-only trust (its live check passed) and
   a hold of the start grace (stand-ins only). The plans' status lines and ledgers list the merges,
   live checks and spend.
