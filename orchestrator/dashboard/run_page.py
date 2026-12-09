@@ -42,8 +42,9 @@ _ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": 
 
 
 def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab: Optional[str] = None,
-             terminal=None) -> str:
-    """The run page; `terminal` is the dashboard's `Terminal` under `--terminal`, else None."""
+             terminal=None, refused: Optional[str] = None) -> str:
+    """The run page; `terminal` is the dashboard's `Terminal` under `--terminal`, else None; `refused` the code of a
+    message post that wrote nothing (`dashboard --write`, design dashboard_chat B2), shown on the Chat tab."""
     row = detail.row
     crumbs = (workflow_name(row),)
     lines = _summary(detail, now)
@@ -57,7 +58,7 @@ def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab
     tab = tab if tab in TABS else "activity"
     source = source_view(detail, selected, page_order(detail.steps)) if tab == "source" and selected is not None else None
     lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab, source),
-                  *_panel(detail, selected, tab, terminal, source), "</div>"])
+                  *_panel(detail, selected, tab, terminal, source, refused), "</div>"])
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
         lines.extend(_programs_section(detail.state["programs"]))
     lines.extend(_values_section(detail))
@@ -220,7 +221,7 @@ def _commands_block(commands) -> list[str]:
             *([] if shown else ["<p>Commands unavailable for this run.</p>"]), "</div>"]
 
 
-def _panel(detail, step, tab: str, terminal=None, source=None) -> list[str]:
+def _panel(detail, step, tab: str, terminal=None, source=None, refused: Optional[str] = None) -> list[str]:
     """D3: the selected row's label and identity, the six tabs as links, the selected tab and the row's files."""
     if step is None:
         return []
@@ -228,7 +229,7 @@ def _panel(detail, step, tab: str, terminal=None, source=None) -> list[str]:
     current = {name: ' aria-current="page"' if name == tab else "" for name in TABS}
     links = "".join(f'<a href="{select_href(row, step.ref, name)}"{current[name]}>{name.capitalize()}</a>' for name in TABS)
     files = ["<h3>Files</h3>", *file_links(row, step.file_refs)] if step.file_refs else []
-    content = (_chat(detail, step, terminal) if tab == "chat" else source.lines if tab == "source"
+    content = (_chat(detail, step, terminal, refused) if tab == "chat" else source.lines if tab == "source"
                else _TAB_CONTENT[tab](detail, step))
     return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
             f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
@@ -274,9 +275,18 @@ def _errors(detail, step) -> list[str]:
     return lines or ["<p>No errors.</p>"]
 
 
-def _chat(detail, step, terminal=None) -> list[str]:
+# B2: why a message post wrote nothing, by the code its redirect names
+REFUSED = {"call_ended": "The message was not sent: the attempt this page showed has ended.",
+           "input_closed": "The message was not sent: the call's input has closed.",
+           "no_open_input": "The message was not sent: this call does not accept messages.",
+           "message_invalid": "The message was not sent: a message is UTF-8 text without NUL, at most 8,000 bytes.",
+           "too_many_messages": "The message was not sent: the attempt has 100 messages, its limit."}
+
+
+def _chat(detail, step, terminal=None, refused: Optional[str] = None) -> list[str]:
     """A1: the state line with its reason (A2), the readable stream as Activity shows it, then the commands (A3, A4),
-    each with its notes; before them the terminal's link and its line (X10)."""
+    each with its notes; before them the terminal's link and its line (X10). First, the line of a message post that
+    wrote nothing (B2), for a code of `REFUSED`."""
     row = detail.row
     reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
                                   live=step.status in IN_FLIGHT)
@@ -288,7 +298,9 @@ def _chat(detail, step, terminal=None) -> list[str]:
              else '<p class="state">This call accepts messages.</p>')
     shown = [line for command in commands for line in
              (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
-    return [state, *_activity(detail, step), *_messages(detail, step),
+    notice = ([f'<p class="refused" data-refused="{e(refused)}">{e(REFUSED[refused])}</p>'] if refused in REFUSED
+              else [])
+    return [*notice, state, *_activity(detail, step), *_messages(detail, step),
             '<div role="group" aria-label="Chat commands">', *linked, *shown, "</div>"]
 
 

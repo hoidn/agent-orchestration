@@ -14,16 +14,20 @@ import subprocess
 import sys
 import tarfile
 import threading
+import json
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import pytest
 
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import WriteRefused, make_dashboard_server
+from orchestrator.workflow.evaluated import operator_messages as om
+from orchestrator.workflow.evaluated.views import load_evaluated_view
 from tests.stand_in_kit import REPO
 from tests.test_dashboard_chat_tab import _names, chat_live, ended  # noqa: F401
+from tests.test_workflow_evaluated_invalidate import _tree_bytes
 
 WRITE_HEADERS = {"Referrer-Policy": "same-origin", "Cache-Control": "no-store",
                  "Cross-Origin-Resource-Policy": "same-origin"}
@@ -277,3 +281,198 @@ def test_without_write_every_response_of_a_live_chat_run_is_as_the_base_s(chat_l
     _compare_with_base(tmp_path, dashboards, kit.ws, run_root,
                        [f"/runs/w0/{quote(run_root.name)}?step={identity}&tab=chat&refused=call_ended"],
                        normal=lambda body: re.sub(rb"[0-9]+", b"0", body))     # elapsed times move between requests
+
+
+# T4.2: S4, S5, B2: `POST /runs/<workspace>/<run>/chat/messages`
+
+
+FORM = "application/x-www-form-urlencoded"
+
+
+@pytest.fixture
+def live_write(chat_live):
+    """`chat_live` (a `--chat` kit run whose `claude` item blocks in its first turn) under a `--write` dashboard."""
+    kit, run_root, process = chat_live
+    with serving(kit.ws, write=True) as server:
+        yield kit, run_root, process, server, _names(run_root)["item0"]
+
+
+def _fields(server, run_root: Path, identity: str, *, attempt: str = "1", text: str = "hello", run: str | None = None,
+            workspace: str = "w0") -> dict[str, str]:
+    """A message form's fields with the token the dashboard makes for that workspace, run, step and attempt."""
+    token = server.app.write.token(workspace, run or run_root.name, identity, attempt)
+    return {"step": identity, "attempt": attempt, "token": token, "text": text}
+
+
+def _post(server, run_root: Path, fields, *, headers=None, body: bytes | None = None, path: str | None = None,
+          secret: str | None = None, host: str | None = None):
+    """A form post as a browser sends it from the dashboard's own page, `headers` overriding (None drops one)."""
+    port = server.server_address[1]
+    body = urlencode(fields).encode() if body is None else body
+    sent = {"Origin": f"http://127.0.0.1:{port}", "Sec-Fetch-Site": "same-origin", "Content-Type": FORM,
+            "Content-Length": str(len(body)), **(headers or {})}
+    return request(port, "POST", path or f"/runs/w0/{quote(run_root.name)}/chat/messages",
+                   secret=secret or server.app.write.secret, body=body, host=host,
+                   headers={name: value for name, value in sent.items() if value is not None})
+
+
+def _messages_dir(run_root: Path, identity: str, attempt: int = 1) -> Path:
+    row = load_evaluated_view(run_root)["steps"][identity]
+    return run_root / om.attempt_directory(row["result_path"], attempt) / "messages"
+
+
+def _message_files(run_root: Path, identity: str) -> list[str]:
+    return sorted(path.name for path in _messages_dir(run_root, identity).glob("[0-9][0-9][0-9][0-9].json"))
+
+
+def _location(pairs) -> tuple[str, dict[str, list[str]]]:
+    parts = urlsplit(_header(pairs, "Location"))
+    return parts.path, parse_qs(parts.query)
+
+
+def test_post_good_creates_one_message_file_and_changes_nothing_else(live_write):
+    kit, run_root, process, server, identity = live_write
+    process.send_signal(signal.SIGSTOP)        # the run cannot answer, so only the dashboard's write can show
+    try:
+        before = _tree_bytes(kit.root)
+        status, pairs, _ = _post(server, run_root, _fields(server, run_root, identity, text='a "line"\nand <b>'))
+        after = _tree_bytes(kit.root)
+    finally:
+        process.send_signal(signal.SIGCONT)
+    changed = sorted(name for name in {*before, *after} if before.get(name) != after.get(name))
+    message = json.loads((_messages_dir(run_root, identity) / "0001.json").read_text())
+    assert (status, _location(pairs), [Path(name).relative_to(Path(changed[0]).parent).as_posix() for name in changed],
+            message["via"], message["text"]) == (
+        303, (f"/runs/w0/{run_root.name}", {"step": [identity], "tab": ["chat"]}), ["0001.json"], "dashboard",
+        'a "line"\nand <b>')
+
+
+def test_post_reaches_the_call_and_reads_offered(live_write):
+    kit, run_root, _process, server, identity = live_write
+    assert _post(server, run_root, _fields(server, run_root, identity))[0] == 303
+    outcome = _messages_dir(run_root, identity) / "0001.outcome.json"
+    deadline = __import__("time").monotonic() + 10
+    while not outcome.exists():
+        assert __import__("time").monotonic() < deadline, "the run did not answer"
+        __import__("time").sleep(0.05)
+    assert json.loads(outcome.read_text())["status"] == "offered"
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "http://127.0.0.1:1", "null", None, "https://127.0.0.1:{port}",
+                                    "http://127.0.0.1:{port}/", "http://localhost.evil.example:{port}"])
+def test_post_with_a_foreign_null_or_missing_origin_is_403_and_writes_nothing(live_write, origin):
+    _kit, run_root, _process, server, identity = live_write
+    headers = {"Origin": None if origin is None else origin.format(port=server.server_address[1])}
+    assert (_post(server, run_root, _fields(server, run_root, identity), headers=headers)[0],
+            _message_files(run_root, identity)) == (403, [])
+
+
+@pytest.mark.parametrize(("site", "status"), [("cross-site", 403), ("same-site", 403), ("same-origin", 303),
+                                              ("none", 303), (None, 303)])
+def test_post_sec_fetch_site_when_present_is_same_origin_or_none(live_write, site, status):
+    _kit, run_root, _process, server, identity = live_write
+    response = _post(server, run_root, _fields(server, run_root, identity), headers={"Sec-Fetch-Site": site})
+    assert (response[0], len(_message_files(run_root, identity))) == (status, 1 if status == 303 else 0)
+
+
+@pytest.mark.parametrize("other", ["step", "attempt", "run", "workspace", "launch"])
+def test_post_with_a_token_made_for_another_step_attempt_run_or_launch_is_403(live_write, other):
+    kit, run_root, _process, server, identity = live_write
+    fields = _fields(server, run_root, identity)
+    if other == "launch":       # the same values signed by an earlier launch's secret
+        with serving(kit.ws, write=True) as earlier:
+            fields["token"] = _fields(earlier, run_root, identity)["token"]
+    else:
+        made = {"step": {"identity": "root/other"}, "attempt": {"attempt": "2"}, "run": {"run": "20260101T000000Z-other"},
+                "workspace": {"workspace": "w1"}}[other]
+        fields["token"] = _fields(server, run_root, made.pop("identity", identity), **made)["token"]
+    assert (_post(server, run_root, fields)[0], _message_files(run_root, identity)) == (403, [])
+
+
+@pytest.mark.parametrize("case", ["over_limit", "no_length", "chunked", "text_plain", "multipart", "extra_field",
+                                  "repeated_field", "missing_field", "not_ascii", "bad_token"])
+def test_post_body_outside_s4_is_403_and_writes_nothing(live_write, case):
+    _kit, run_root, _process, server, identity = live_write
+    fields = _fields(server, run_root, identity)
+    good = urlencode(fields)
+    body, headers = {
+        "over_limit": ((good + "&pad=" + "x" * 16_384).encode(), {}),
+        "no_length": (good.encode(), {"Content-Length": None}),
+        "chunked": (good.encode(), {"Content-Length": None, "Transfer-Encoding": "chunked"}),
+        "text_plain": (good.encode(), {"Content-Type": "text/plain"}),
+        "multipart": (good.encode(), {"Content-Type": "multipart/form-data; boundary=x"}),
+        "extra_field": ((good + "&by=mallory").encode(), {}),
+        "repeated_field": ((good + "&text=again").encode(), {}),
+        "missing_field": (urlencode({k: v for k, v in fields.items() if k != "attempt"}).encode(), {}),
+        "not_ascii": ((good + "é").encode(), {}),
+        "bad_token": (urlencode({**fields, "token": fields["token"][:-1] + "0"}).encode(), {}),
+    }[case]
+    if case == "bad_token" and fields["token"].endswith("0"):
+        body = urlencode({**fields, "token": fields["token"][:-1] + "1"}).encode()
+    assert (_post(server, run_root, fields, body=body, headers=headers)[0], _message_files(run_root, identity)) == (
+        403, [])
+
+
+def test_post_to_another_route_or_with_a_foreign_host_writes_nothing(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    fields = _fields(server, run_root, identity)
+    statuses = [_post(server, run_root, fields, path=path)[0] for path in (
+        f"/runs/w0/{quote(run_root.name)}", f"/runs/w0/{quote(run_root.name)}/chat/messages?x=1",
+        f"/runs/w0/{quote(run_root.name)}/chat/stream")]
+    foreign = _post(server, run_root, fields, host="evil.example")
+    assert (statuses, foreign[0], _message_files(run_root, identity)) == ([405, 405, 405], 421, [])
+
+
+def test_post_for_an_unknown_step_or_run_is_404(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    unknown_step = _post(server, run_root, _fields(server, run_root, "root/no-such-step"))
+    other = "20260101T000000Z-other"
+    unknown_run = _post(server, run_root, _fields(server, run_root, identity, run=other),
+                        path=f"/runs/w0/{other}/chat/messages")
+    assert (unknown_step[0], unknown_run[0], _message_files(run_root, identity)) == (404, 404, [])
+
+
+def test_post_for_an_ended_attempt_writes_nothing_and_answers_the_tab_with_call_ended(live_write):
+    kit, run_root, process, server, identity = live_write
+    fields = _fields(server, run_root, identity)
+    kit.release("item0")
+    kit.release("serial")
+    process.communicate(timeout=120)
+    before = _tree_bytes(kit.root)
+    status, pairs, _ = _post(server, run_root, fields)
+    path, query = _location(pairs)
+    page = request(server.server_address[1], "GET", _header(pairs, "Location"), secret=server.app.write.secret)[2]
+    assert (status, path, query, _tree_bytes(kit.root) == before,
+            re.findall(r'data-refused="([^"]*)"', page.decode())) == (
+        303, f"/runs/w0/{run_root.name}", {"step": [identity], "tab": ["chat"], "refused": ["call_ended"]}, True,
+        ["call_ended"])
+
+
+def test_post_for_a_later_attempt_than_the_row_s_is_call_ended(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    _status, pairs, _ = _post(server, run_root, _fields(server, run_root, identity, attempt="2"))
+    assert (_location(pairs)[1].get("refused"), _message_files(run_root, identity)) == (["call_ended"], [])
+
+
+@pytest.mark.parametrize(("text", "code"), [("nul\0byte", "message_invalid"), ("x" * 8_001, "message_invalid")],
+                         ids=["nul", "8001_bytes"])
+def test_post_of_a_message_outside_o3_s_limits_answers_its_refusal_and_writes_nothing(live_write, text, code):
+    _kit, run_root, _process, server, identity = live_write
+    _status, pairs, _ = _post(server, run_root, _fields(server, run_root, identity, text=text))
+    assert (_location(pairs)[1].get("refused"), _message_files(run_root, identity)) == ([code], [])
+
+
+def test_post_after_the_input_closed_answers_input_closed(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    (_messages_dir(run_root, identity) / "closed").touch()
+    _status, pairs, _ = _post(server, run_root, _fields(server, run_root, identity))
+    assert (_location(pairs)[1].get("refused"), _message_files(run_root, identity)) == (["input_closed"], [])
+
+
+def test_post_without_write_is_refused_by_the_server_as_before(chat_live):
+    kit, run_root, _process = chat_live
+    with serving(kit.ws, write=False) as server:
+        port = server.server_address[1]
+        status = request(port, "POST", f"/runs/w0/{quote(run_root.name)}/chat/messages", body=b"text=x",
+                         headers={"Content-Type": FORM, "Content-Length": "6", "Origin": f"http://127.0.0.1:{port}"})[0]
+    assert (status, _message_files(run_root, _names(run_root)["item0"])) == (501, [])

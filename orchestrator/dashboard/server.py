@@ -8,14 +8,20 @@ is rendered by `run_page`, the run list by `run_list`, the file and state pages 
 
 Under `dashboard --write` (design dashboard_chat B1, S1 to S9) the server refuses to serve unless it is bound to a
 loopback address, every request must carry the per-launch secret as HTTP Basic credentials, and every response
-carries the headers of S7.
+carries the headers of S7. Its one write is `POST .../chat/messages` (S4, S5, B2): a same-origin form post whose
+token, an HMAC under the secret, names the run, the step and the attempt it was shown for; it creates one message
+file through `operator_messages.send` and answers `303` back to the Chat tab, naming the refusal when nothing was
+written.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import ipaddress
+import json
+import re
 import secrets
 import shlex
 import sys
@@ -43,12 +49,19 @@ from orchestrator.dashboard.run_list import STATUS_FILTERS, run_list
 from orchestrator.dashboard.run_page import file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.terminal import EXIT_LINES, USER, Terminal, TerminalError, start, startup_lines, stop
+from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, attempt_directory, attempt_ended,
+                                                               open_messages, send, sender_name)
 
 __all__ = ["DashboardApp", "DashboardResponse", "WriteAccess", "WriteRefused", "serve_dashboard"]
 
 # S7: on every response under `--write`
 WRITE_HEADERS = {"Referrer-Policy": "same-origin", "Cache-Control": "no-store",
                  "Cross-Origin-Resource-Policy": "same-origin"}
+FORM_LIMIT = 16 * 1024                          # S4: bytes of a message form's body
+FORM_FIELDS = ("attempt", "step", "text", "token")
+MESSAGE_ROUTE = "chat/messages"
+_LENGTH = re.compile(r"[0-9]{1,5}")
+_ATTEMPT = re.compile(r"[1-9][0-9]{0,8}")
 
 
 class WriteRefused(Exception):
@@ -69,6 +82,54 @@ class WriteAccess:
         compared in constant time."""
         expected = "Basic " + base64.b64encode(f"{USER}:{self.secret}".encode("utf-8")).decode("ascii")
         return header is not None and hmac.compare_digest(header.encode("utf-8", "replace"), expected.encode("ascii"))
+
+    def token(self, workspace_id: str, run_dir: str, step: str, attempt: str) -> str:
+        """S4: the form token, an HMAC-SHA256 under the secret of the route, the run, the step and the attempt."""
+        data = json.dumps([MESSAGE_ROUTE, workspace_id, run_dir, step, attempt]).encode("utf-8")
+        return hmac.new(self.secret.encode("ascii"), data, hashlib.sha256).hexdigest()
+
+    def same_origin(self, headers) -> bool:
+        """S4: exactly one `Origin`, naming a loopback host (or the bound one) with the dashboard's port, and a
+        `Sec-Fetch-Site` that, when present, is `same-origin` or `none`. A missing or `null` `Origin` is refused."""
+        origins, sites = headers.get_all("Origin") or [], headers.get_all("Sec-Fetch-Site") or []
+        return (len(origins) == 1 and origins[0].startswith("http://")
+                and host_allowed(origins[0][len("http://"):], self.host, self.port)
+                and len(sites) <= 1 and all(site in ("same-origin", "none") for site in sites))
+
+
+def form_length(headers) -> Optional[int]:
+    """S4: the length of a form-encoded body of at most `FORM_LIMIT` bytes, given by exactly one `Content-Length`
+    and no `Transfer-Encoding`; None for any other request."""
+    lengths = headers.get_all("Content-Length") or []
+    if (headers.get_content_type() != "application/x-www-form-urlencoded" or headers.get("Transfer-Encoding")
+            or len(lengths) != 1 or not _LENGTH.fullmatch(lengths[0]) or int(lengths[0]) > FORM_LIMIT):
+        return None
+    return int(lengths[0])
+
+
+def read_form(headers, read: Callable[[int], bytes]) -> Optional[dict[str, str]]:
+    """S4: the fields of a body that passes `form_length`, holding exactly `FORM_FIELDS`, once each; None for any
+    other request. The body is read only after its length has passed."""
+    length = form_length(headers)
+    if length is None:
+        return None
+    try:
+        fields = parse_qs(read(length).decode("ascii"), keep_blank_values=True, strict_parsing=True,
+                          errors="strict", max_num_fields=len(FORM_FIELDS))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if sorted(fields) != list(FORM_FIELDS) or any(len(values) != 1 for values in fields.values()):
+        return None
+    return {name: values[0] for name, values in fields.items()}
+
+
+def message_route(target: str) -> Optional[tuple[str, str]]:
+    """The workspace id and run directory of `/runs/<workspace>/<run>/chat/messages` with no query; else None."""
+    parsed = urlsplit(target)
+    segments = [unquote(segment) for segment in parsed.path.split("/")]
+    if parsed.query or len(segments) != 6 or segments[:2] != ["", "runs"] or "/".join(segments[4:]) != MESSAGE_ROUTE:
+        return None
+    return segments[2], segments[3]
 
 
 def unauthorized() -> DashboardResponse:
@@ -109,6 +170,34 @@ class DashboardApp:
             return self._run_route(segments, query, request_now)
         return error_response(404, "Not found")
 
+    def post(self, target: str, headers, read: Callable[[int], bytes]) -> DashboardResponse:
+        """The one write (S4, S5, B2), under `--write` only: a message form's post, checked by `same_origin`,
+        `read_form` and its token before anything is looked up; then `_send_message`. 405 for another route."""
+        route = message_route(target)
+        if self.write is None or route is None:
+            return error_response(405, "Method not allowed")
+        form = read_form(headers, read) if self.write.same_origin(headers) else None
+        if form is None or not hmac.compare_digest(
+                form["token"].encode("utf-8"), self.write.token(*route, form["step"], form["attempt"]).encode("ascii")):
+            return error_response(403, "Forbidden: not a message form of this dashboard")
+        return self._send_message(*route, form)
+
+    def _send_message(self, workspace_id: str, run_dir: str, form: Mapping[str, str]) -> DashboardResponse:
+        """S5, B2: the step looked up among the run's rows (404 when the run or the step is unknown), one message file
+        created by `_deliver`, and `303` to the Chat tab, with `refused=<code>` when nothing was written."""
+        detail = self._find_detail(workspace_id, run_dir, self._now())
+        steps = detail.state.get("steps") if detail is not None and isinstance(detail.state, Mapping) else None
+        row = steps.get(form["step"]) if isinstance(steps, Mapping) else None
+        if row is None:
+            return error_response(404, "Run or step not found")
+        try:
+            refused = _deliver(detail, row, form)
+        except OSError:
+            return error_response(500, "The message file could not be written")
+        location = (f"/runs/{quote(workspace_id)}/{quote(run_dir)}?step={quote(form['step'], safe='')}&tab=chat"
+                    + ("" if refused is None else f"&refused={refused}"))
+        return DashboardResponse(status=303, headers={"Location": location})
+
     def _run_route(self, segments: list[str], query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
         workspace_id, run_dir_id, rest = segments[1], segments[2], segments[3:]
         links_files = not rest or (len(rest) >= 2 and rest[0] == "steps")
@@ -116,10 +205,7 @@ class DashboardApp:
         if detail is None:
             return error_response(404, "Run not found")
         if not rest:
-            commands = CommandBuilder().build(self._run_record_for_detail(detail))
-            step = query.get("step", [None])[0]     # parse_qs has decoded it once; an identity may hold `%`
-            return html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab"),
-                                          terminal=self.terminal))
+            return self._run_page(detail, query, now)
         if detail.row.display_status == "retired":
             return error_response(404, detail.row.failure_summary)
         if rest == ["state"]:
@@ -131,6 +217,14 @@ class DashboardApp:
             return file_route(detail, scope=rest[1], route_path="/".join(rest[2:]),
                               raw=self._first(query, "raw") == "1")
         return error_response(404, "Not found")
+
+    def _run_page(self, detail, query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
+        """The run page; under `--write`, with the refusal a message post's redirect names (B2)."""
+        commands = CommandBuilder().build(self._run_record_for_detail(detail))
+        step = query.get("step", [None])[0]     # parse_qs has decoded it once; an identity may hold `%`
+        refused = self._first(query, "refused") if self.write is not None else None
+        return html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab"),
+                                      terminal=self.terminal, refused=refused))
 
     def _runs_index(self, query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
         scan = self.scanner.scan()
@@ -294,6 +388,25 @@ class DashboardApp:
         return unquote(values[0])
 
 
+def _deliver(detail, row: Mapping, form: Mapping[str, str]) -> Optional[str]:
+    """B2: create the message file in the attempt the form was shown for, through `operator_messages.send` with `via:
+    "dashboard"`; the refusal code when nothing was written: `call_ended` when that attempt is not the row's live one,
+    `no_open_input`, or the code `send` refuses with."""
+    attempt = int(form["attempt"]) if _ATTEMPT.fullmatch(form["attempt"]) else None
+    if attempt is None or not row.get("result_path") or attempt_ended(detail.state.get("status", ""), row, attempt):
+        return "call_ended"
+    messages = open_messages(detail.row.run_root, attempt_directory(row["result_path"], attempt))
+    if messages is None:
+        return "no_open_input"
+    try:
+        send(messages, form["text"], by=sender_name(), via="dashboard")
+    except MessageRefused as refused:
+        return refused.code
+    finally:
+        messages.close()
+    return None
+
+
 def invalidate_line(resume, step) -> list[str]:
     """A copyable `invalidate` of a completed effect, built from the run's `resume` command (same program, run
     and state directory); none for another status (`invalidate` takes an active commit) or without `resume`."""
@@ -357,7 +470,7 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
 
         if write:
             def do_POST(self) -> None:  # noqa: N802 - stdlib hook name
-                self._send(self._refusal() or error_response(405, "Method not allowed"))
+                self._send(self._refusal() or app.post(self.path, self.headers, self.rfile.read))
 
             def end_headers(self) -> None:
                 """S7's headers on every response, the server's own error responses included."""
