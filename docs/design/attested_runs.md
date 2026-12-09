@@ -229,8 +229,11 @@ producing machine. Before that, the agent and the producer can write anything.
   them in the run header as `frozen_closures`: rows `{"scope", "boundary", "files"}` sorted by
   scope and boundary. A header of a program with no frozen binding has no such field. An entry that
   cannot be read refuses the run with `command_closure_unreadable`, naming the binding, before the
-  header is written; so does, with `command_boundary_manifest_invalid`, a frozen binding whose
-  stable command names a workspace file that no declared entry is or contains.
+  header is written; so does, with `command_boundary_manifest_invalid`, a frozen binding with a
+  stable-command token that exists as a path inside the workspace and that no declared entry is or
+  contains (a link inside a declared directory is covered, its target being hashed), or one that
+  declares a Python module as a single file outside any declared directory (its cache beside it
+  would run unhashed).
 - **F4, the rule.** Before each new attempt of a frozen command (a first attempt or a retry) and
   before its commit is reused, after its evidence is resolved and before its `started` row, its
   declared entries, hashed again as in F3, must equal the baseline's `files`. If they do not, the
@@ -244,13 +247,16 @@ producing machine. Before that, the agent and the producer can write anything.
   command's commit is reused, ahead of the commit's own input comparison, so `resume` refuses with
   `frozen_closure_changed` (exit 2) at the first frozen command it replays or reaches while a frozen
   entry differs, prints how to recover (restore the named entry to its digest at the start of the
-  run, then `resume`; or start a new run to adopt an edited check) and offers no plan, with or without
+  run, then `resume`; or, only if the edit is yours, start a new run to adopt an edited check) and
+  offers no plan, with or without
   `--accept-changes` in either form. When the bytes are restored it continues with nothing
   cancelled. A completed run whose frozen file is edited later is refused the same way. An edited
   program offered to `resume` must freeze exactly the baselined bindings, each with the same
   declared entries; for one that adds, removes or changes a freeze no plan can be accepted, the
   reason being `frozen_closure_changed` (`no baseline for this binding` for a freeze added or
-  changed): the author starts a new run.
+  changed): the author starts a new run. An imported binding's scope is the digest of its whole
+  configuration, so any change to an imported configuration that holds a frozen binding needs a
+  new run too, and the reason says so.
 - **F6, what does not change.** `command_closure_written` still covers a command's own attempt.
   A binding without the key behaves as today, and the sentence "no protection of a closure from
   other effects" stays true for it. Confined children are untouched: their closures are pinned in
@@ -666,6 +672,12 @@ Each lands with the code that makes it true.
 4. **Subjects kept at check time.** Copying each subject's bytes into the run root when it is
    hashed would make every check of a run runnable again, not only those whose files were left
    alone. Default: no; hash at check time, copy at attest time.
+5. **A scope key that survives unrelated edits.** An imported binding's baseline row is keyed by
+   the digest of the whole imported configuration, so a row added to a commands manifest the
+   import shares, or any other change to that configuration, leaves `resume` no plan for an edit
+   that does not touch the frozen binding. A key that names the binding without the rest of the
+   configuration (the import's module and the binding's own row, say) would keep that plan. Not
+   built: such a change needs a new run, and the refusal says so.
 
 ## Appendix: The Probe Kit
 

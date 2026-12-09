@@ -424,12 +424,19 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
       source; a cache present before the run is part of the baseline. An
       entry that cannot be read refuses the run with
       `command_closure_unreadable`, naming the binding, exit 2, and no header
-      is written. So does a frozen binding whose stable command names a
-      workspace file (C2's automatic selection, resolved from the workspace)
-      that no declared entry is or contains after symlinks are resolved, with
-      `command_boundary_manifest_invalid`: the script a frozen row runs must be
-      in its closure. A token resolved from an item's directory in a parallel
-      map is not checked.
+      is written. So does, with `command_boundary_manifest_invalid`, a frozen
+      binding with a stable-command token that exists as a path inside the
+      workspace (C2's automatic selection, resolved from the workspace) that no
+      declared entry is or contains, either after symlinks are resolved or as
+      spelled: a link inside a declared directory is covered, since the
+      directory's evidence hashes the link's target. For a token naming a
+      directory the message also offers moving the argument from
+      `stable_command` to `:argv`. A token resolved from an item's directory in
+      a parallel map is not checked. So does a declared single-file entry that
+      is a Python module (a `.py` file no stable-command token names) with no
+      declared directory entry at or above its directory: Python can load the
+      module from the `__pycache__` beside it, which only a directory entry's
+      evidence holds, so the module's directory must be declared.
     - The rule. Before each new attempt of a frozen command (a first attempt
       or a retry, in a run or a resume, serial or in a parallel map) and
       before its commit is reused, after its evidence is resolved and before
@@ -443,7 +450,11 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
       is `command_closure_unreadable`, as for any closure. A check that writes
       a cache into its own frozen directory (a Python check started with `-I`
       or `-E` and without `-B` ignores `PYTHONDONTWRITEBYTECODE`) is refused
-      at its next attempt.
+      at its next attempt, and so is a check whose frozen directory an agent's
+      own Python or pytest wrote a cache into. When a changed frozen directory
+      now holds `__pycache__` or `.pytest_cache` directories, the message names
+      them: if the run started without them, removing them and resuming
+      continues.
     - Resume. The baseline is never rewritten. `resume` refuses with
       `frozen_closure_changed` (exit 2) at the first frozen command it replays
       or reaches while a frozen entry differs, offers no plan whatever
@@ -454,12 +465,16 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
       adds, removes or changes a freeze no plan can be accepted, and the
       reason is `frozen_closure_changed` (`no baseline for this binding` for a
       freeze added or changed). A person's own edit of a frozen check, and
-      adopting or dropping a freeze, need a new run.
+      adopting or dropping a freeze, need a new run. The `scope` of an
+      imported binding is the digest of the whole imported configuration, so
+      any change to an imported configuration that holds a frozen binding (a
+      row added to a commands manifest the import shares, or the import
+      removed) also needs a new run; the reason names the imported
+      configuration and says so.
     - Children. Confined children ignore the key: their closures are pinned in
       the image and their header has no baseline. A path (run-reference)
-      child takes its own baseline when it launches, from its clone; the
-      parent's baseline does not cover it, so its path inputs, copied from the
-      parent's workspace at launch, are as the parent's steps left them.
+      child runs no command and is built with no commands manifest, so the key
+      never applies there.
     - Limits. The rule detects a change between its comparison and the last
       one; it does not stop a write, and the agent runs as the same user.
       - A process an agent leaves running can replace a frozen file after the
@@ -470,6 +485,11 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
         module of the same name beside the script (Python puts the script's
         directory first on its module path), `usercustomize` under the home
         directory, the interpreter, or what is on `PATH`.
+      - The coverage check at run start reads only stable-command tokens that
+        exist as paths inside the workspace. A dotted `-m` module
+        (`-m checkpkg.__main__`), a script named by an absolute path outside
+        the workspace, and anything reached through a wrapper script are not
+        required in the closure; only declared entries are compared.
       - `run.json` holds the baseline, and the agent can write it.
       - A new `run` in the same workspace after a tamper takes the weakened
         bytes as its baseline: restore the frozen files before any new run.

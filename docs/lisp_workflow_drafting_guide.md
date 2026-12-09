@@ -704,7 +704,14 @@ not start. Restore the file and `resume`, which continues with nothing
 cancelled; no `--accept-changes` form accepts the change. Your own edit of a
 frozen check, and adding, removing or changing a freeze, need a new run, and a
 new run after a tamper takes the weakened bytes as its baseline, so restore the
-files first.
+files first. With an import, any change to an imported configuration that
+holds a frozen binding (even a row added to a commands manifest it shares)
+needs a new run, and the refusal says so.
+
+Start the run with `PYTHONDONTWRITEBYTECODE=1` in its environment, so that the
+agent's own Python, importing the check's helper or running the suite itself,
+writes no cache into the frozen directory. If a refusal names a `__pycache__`
+or `.pytest_cache` the run did not start with, remove it and `resume`.
 
 Why each part of the recipe:
 
@@ -712,11 +719,22 @@ Why each part of the recipe:
   does not declare is not covered. Declaring the directory covers its helper
   modules and data. A script at the workspace root cannot have its directory
   declared without freezing the whole workspace: move it into a directory of
-  its own.
+  its own. Declare the directory, not its modules one by one: Python can load
+  a module from the `__pycache__` beside it, which only a directory entry
+  fixes, so the run refuses to start (`command_boundary_manifest_invalid`)
+  when a frozen row declares a Python module as a single file outside any
+  declared directory.
 - **The script in the stable command, inside the closure.** The run refuses to
-  start (`command_boundary_manifest_invalid`) when a frozen row's stable
-  command names a workspace file that no declared entry covers. A path
-  resolved from an item's directory in a parallel map is not checked.
+  start (`command_boundary_manifest_invalid`) when a stable-command token of a
+  frozen row exists as a path inside the workspace and no declared entry
+  covers it. A link inside the declared directory is covered, wherever it
+  points, since the directory's evidence hashes its target. A fixed argument
+  naming a workspace directory is refused too: declare it, or move the
+  argument from `stable_command` to `:argv`. Not checked: a dotted `-m` module
+  (`-m checkpkg.__main__`), a script named by an absolute path outside the
+  workspace, anything a wrapper script runs, and a path resolved from an
+  item's directory in a parallel map. Name the script itself, by a path in the
+  workspace.
 - **`python -I`.** It leaves the script's directory, the user site directory
   and `PYTHON*` variables off the module path, so a module of the same name
   planted beside the script or a `usercustomize` under the home directory is
@@ -726,6 +744,38 @@ Why each part of the recipe:
 - **`-B`.** `-I` ignores `PYTHONDONTWRITEBYTECODE`, so without `-B` a check
   that imports a sibling writes a cache into its frozen directory and is
   refused at its next attempt.
+
+**A pytest suite as the check.** pytest reads configuration from the
+directories above the suite and writes a cache of its own, so the suite needs
+a runner that pins both. Lay out `checks/` as a runner `check.py`, a
+`pytest.ini`, a `conftest.py` and the held-out `tests/`; freeze the directory
+with the same row (`"stable_command": ["python", "-I", "-B",
+"checks/check.py"]`, `"closure": ["checks"]`, `"frozen": true`), and start the
+run with `PYTHONDONTWRITEBYTECODE=1`. The runner:
+
+```python
+import json, os, sys
+import pytest
+
+here = os.path.dirname(os.path.abspath(__file__))
+code = pytest.main(["-c", os.path.join(here, "pytest.ini"), "--rootdir", here, "-q",
+                    os.path.join(here, "tests"), "--candidate", sys.argv[1]])
+with open(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"], "w") as out:
+    json.dump({"passed": code == 0}, out)
+```
+
+- **`-c` and `--rootdir` pinned to `checks/`.** Without them pytest looks for
+  its configuration and `conftest.py` above the suite: a `conftest.py` an
+  agent plants at the workspace root then runs inside the check and can make
+  it pass.
+- **`pytest.ini` with `addopts = -p no:cacheprovider`.** pytest otherwise
+  writes `.pytest_cache` into the frozen directory, and the next check is
+  refused.
+- **`conftest.py`** adds the `--candidate` option and loads the file under
+  test from its path, so the candidate is an argument, not a frozen file.
+- **The verdict in the output bundle, exit 0.** Write the fields the binding's
+  result contract declares; a failing suite is a result (`"passed": false`),
+  not a failed command.
 
 Freeze only the verifier. Pass the files being checked as arguments (`:argv`
 path values); they are expected to change, and the rule does not read them. Do
@@ -740,7 +790,8 @@ the check exits, and the record then shows the baseline digest; closing that
 needs the check to run where the agent cannot write. The interpreter, what is
 on `PATH`, and `run.json` itself, which holds the baseline, are not protected.
 Confined children ignore the key, since their closures are pinned in their
-image; a path child takes its own baseline when it launches. Contract:
+image; a path child runs no command and is built with no commands manifest, so
+the key never applies there. Contract:
 [Step IO](../specs/io.md#evaluated-command-and-provider-io-target-235),
 "Frozen closures".
 
