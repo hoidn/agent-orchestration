@@ -440,3 +440,107 @@ def test_an_edit_that_changes_a_frozen_closure_has_no_baseline_and_no_plan(tmp_p
 
     assert (result.code, "[frozen_closure_changed] check: no baseline for this binding" in result.stderr,
             "--accept-changes=plan-" in result.stderr, _started(result)) == (2, True, False, _started(failed))
+
+
+# ---- coverage: each test below fails under one mutation of the rule ---------------------------------------------
+
+def test_a_tamper_before_the_first_check_is_refused(tmp_path: Path) -> None:
+    """Fails if the baseline is taken at a binding's first check instead of when the run is published."""
+    kit = build_kit(tmp_path, frozen=True)
+    (kit.bin / "claude").write_text((kit.bin / "claude").read_text().replace(
+        'if "tamper" in modes and n > 1:', 'if "tamper" in modes:'))
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1].get("code"), [s for s in _started(result) if s.endswith("check")]) == (
+        1, "frozen_closure_changed", [])
+
+
+def test_a_changed_file_inside_a_frozen_directory_is_refused(tmp_path: Path) -> None:
+    """Fails if directory entries are left out of the comparison. `check_order.py` is a link into the frozen
+    directory, so the stand-in's edit changes a file of the directory."""
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": ["python", "check_order.py"],
+                                                  "closure": ["checks"], "frozen": True}})
+    (kit.ws / "checks").mkdir()
+    os.replace(kit.ws / "check_order.py", kit.ws / "checks" / "check_order.py")
+    os.symlink("checks/check_order.py", kit.ws / "check_order.py")
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1].get("code")) == (1, "frozen_closure_changed")
+
+
+def test_a_frozen_link_moved_to_a_copy_with_the_same_bytes_is_refused(tmp_path: Path) -> None:
+    """Fails if only digests are compared: the link's target is part of the evidence."""
+    kit = build_kit(tmp_path, frozen=True)
+    (kit.ws / "real").mkdir()
+    for name in ("check.py", "copy.py"):
+        (kit.ws / "real" / name).write_text(CHECK)
+    (kit.ws / "check_order.py").unlink()
+    os.symlink("real/check.py", kit.ws / "check_order.py")
+    kit.plan("broken")
+    failed = run_cli(kit, *RUN)
+    (kit.ws / "check_order.py").unlink()
+    os.symlink("real/copy.py", kit.ws / "check_order.py")
+
+    result = run_cli(kit, "resume", failed.run_root.name, "--accept-changes")
+
+    assert (failed.code, result.code, _code(result.stderr), _started(result)) == (
+        1, 2, "frozen_closure_changed", _started(failed))
+
+
+IMPORTED_CHECKER = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule lib/checker) (export verify)
+  (defrecord Check (passed Bool) (order Float) (findings List[String]) (checked_sha256 String))
+  (defworkflow verify () -> Bool
+    (let* ((check (command-result check :argv ("python" "check_order.py" "work/latest.py") :returns Check)))
+      check.passed)))
+"""
+IMPORTING_MAIN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule main) (export run)
+  (defpath Code :kind relpath :under "work" :must-exist true)
+  (defprompt implement (:fills (task :text)) -> Code
+    "Implement this as a new Python file under work/. Your result is its path.\\n\\nTask: {task}")
+  (defworkflow run ((task String)) -> Bool
+    (let* ((draft (provider-result providers.coder :model "claude-haiku-5-5" :effort "low" :prompt (implement :task task)))
+           (one (call dep))
+           (fixed (provider-result providers.coder :model "claude-haiku-5-5" :effort "low" :prompt (implement :task task)))
+           (two (call dep)))
+      two)))
+"""
+
+
+def _imported_kit(tmp_path: Path):
+    """The check run inside the imported module `lib/checker`, whose configuration differs from the root's (its
+    asset prompts resolve under `lib`), so the frozen binding has a baseline row of its own scope."""
+    kit = build_kit(tmp_path, frozen=True)
+    (kit.ws / "lib").mkdir()
+    (kit.ws / "lib" / "checker.orc").write_text(IMPORTED_CHECKER)
+    (kit.ws / "main.orc").write_text(IMPORTING_MAIN)
+    (kit.ws / "prompts.json").write_text(json.dumps({"prompts.note": {"asset_file": "note.md"}}))
+    (kit.ws / "bundles.json").write_text(json.dumps({"dep": {"kind": "compiled", "path": "lib/checker.orc",
+                                                             "entry_workflow": "verify"}}))
+    stand_in = kit.bin / "claude"
+    stand_in.write_text(stand_in.read_text().replace('Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"])',
+        'Path("work/latest.py").write_text(path.read_text())\nPath(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"])'))
+    return kit
+
+
+IMPORT_RUN = ("run", "main.orc", "--provider-externs-file", "providers.json", "--prompt-externs-file", "prompts.json",
+              "--imported-workflow-bundles-file", "bundles.json", "--input", "task=x")
+
+
+@pytest.mark.parametrize("modes", [(), ("tamper", "stubborn")], ids=["honest", "tamper"])
+def test_a_frozen_binding_of_an_imported_configuration_is_baselined_and_checked(tmp_path: Path, modes) -> None:
+    """Fails if imported configurations are left out of the baseline, or the rule skips an imported binding."""
+    kit = _imported_kit(tmp_path)
+    kit.plan(*modes)
+
+    result = run_cli(kit, *IMPORT_RUN)
+
+    scopes = [row["scope"] is None for row in result.header()["frozen_closures"]]
+    outcome = (0, True) if not modes else (1, "frozen_closure_changed")
+    assert (scopes, (result.code, result.journal()[-1].get("value", result.journal()[-1].get("code")))) == (
+        [True, False], outcome)

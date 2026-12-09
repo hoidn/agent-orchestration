@@ -85,7 +85,7 @@ def observe(case_id: str, root: Path, *, frozen: bool = False):
     return _outcome(program, root), program
 
 
-def observe_import(root: Path, *, frozen: bool = False):
+def observe_import(root: Path, *, frozen: bool = False, consumer_frozen: bool = False):
     """The producer `p::get` has its own command row `shared`; the consumer `m::run` calls it under another binding of
     the same name. (outcome, program) of the consumer's closed program."""
     from orchestrator.contracts.closed_program.program import ClosedProgram
@@ -110,7 +110,7 @@ def observe_import(root: Path, *, frozen: bool = False):
         command_boundaries={"shared": ExternalToolBinding(**binding)})
     typed = compile_typed_program(consumer, entry_workflow="m::run", source_roots=(consumer_root,),
         command_boundaries={"shared": ExternalToolBinding(name="shared", stable_command=("python", "m.py"),
-                                                          closure=("m.py",))},
+                                                          closure=("m.py",), **({"frozen": True} if consumer_frozen else {}))},
         imported_programs={"dep": _select_and_finalize_typed_program(built.entry_result, entry_path=producer,
                                                                     entry_workflow="p::get")},
         workspace_root=consumer_root)
@@ -185,6 +185,29 @@ if __name__ != "__main__":
         assert [(row["scope"], row["boundary"], list(row["files"]))
                 for row in frozen_closure_baseline(program, tmp_path)] == [
             (scope, "shared", ['["workspace","p.py",null]'])]
+
+
+    def test_an_imported_frozen_binding_is_compared_with_its_own_scope_row(tmp_path: Path) -> None:
+        """Root and import both freeze a binding named `shared`, with different closures: the imported command, run,
+        is compared with the import's row. Fails if the baseline lookup ignores the scope."""
+        from orchestrator.workflow.evaluated.authority import publish_run_authority
+        from orchestrator.workflow.evaluated.runtime import execute_pure_run
+
+        _outcome_, program = observe_import(tmp_path / "build", frozen=True, consumer_frozen=True)
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        (workspace / "p.py").write_text("import os\nopen(os.environ['ORCHESTRATOR_OUTPUT_BUNDLE_PATH'], 'w').write('7')\n")
+        (workspace / "m.py").write_text("raise SystemExit(9)\n")
+        recipe = {"source_roots": [], "entry_workflow": None, "provider_externs_path": None,
+                  "prompt_externs_path": None, "imported_workflow_bundles_path": None, "command_boundaries_path": None,
+                  "input_file": None, "input_overrides": {}}
+        run_root = workspace / ".orchestrate" / "runs" / "r"
+        with publish_run_authority(run_root, program, run_id="r", workflow_file="m.orc",
+                                   workflow_checksum="sha256:" + "0" * 64, bound_inputs={}, resume_request=recipe,
+                                   result_root=".orchestrate/runs/r", workspace=workspace) as authority:
+            outcome = execute_pure_run(authority, {}, run_id="r", workspace=workspace)
+
+        assert ([row["scope"] is None for row in authority.header["frozen_closures"]], outcome) == ([True, False], (0, 7))
 
 
 if __name__ == "__main__":
