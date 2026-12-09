@@ -114,3 +114,16 @@ def test_the_kit_runs_the_pipeline_to_done_on_the_parent_setting(tmp_path):
     assert (result.returncode, fork_tune_kit.outcome(result, kit.ws),
             [(call["role"], call["model"]) for call in kit.calls()]) == (
         0, "DONE", [(role, fork_tune_kit.PARENT_MODEL) for role in ("plan", "change", "docs")]), result.stderr
+
+
+def test_no_snapshot_is_taken_while_another_attempt_is_pending(tmp_path):
+    """A parallel map's second item starts while the first is pending: the workspace is then being written, so it
+    gets no snapshot (S1)."""
+    kit = build(tmp_path / "k", fork_tune_kit.PARALLEL)
+    snapshots = tmp_path / "snaps"
+    assert kit.run("--snapshots", str(snapshots)).returncode == 0
+    item = SITE.format("change / body / par-map:part[{}] / #1")
+    records = [(row["record"], row.get("identity")) for row in map(json.loads, _journal(kit.ws).splitlines())]
+    assert records.index(("started", item.format(1))) < records.index(("committed", item.format(0)))
+    assert [row["identity"] for row in _index(snapshots)] == [
+        None, SITE.format("plan"), item.format(0), SITE.format("docs")]

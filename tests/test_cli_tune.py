@@ -507,3 +507,17 @@ def test_a_candidate_the_price_table_does_not_price_is_refused_as_unmetered(tmp_
     result = _tune(kit, run_id, tmp_path, [HAIKU, {**HAIKU, "model": "claude-unpriced-1"}])
     assert (result.returncode, "[tune_unmetered]" in result.stderr, len(kit.calls()) - calls) == (2, True, 0), (
         result.stderr[-400:])
+
+
+def test_the_cheaper_of_two_passing_candidates_is_chosen_wherever_it_stands_in_the_file(tmp_path):
+    """Both candidates pass everywhere; the second one in FILE makes a tenth of the tokens."""
+    from orchestrator.cli.commands.tune import decide
+
+    low = {**HAIKU, "effort": "low"}
+    kit, run_id = _parent(tmp_path)
+    kit.stand_in("tokens_in, tokens_out = TOKENS.get(model, (1000, 200))",
+                 'tokens_in, tokens_out = (100, 20) if effort == "low" else TOKENS.get(model, (1000, 200))')
+    result = _tune(kit, run_id, tmp_path, [HAIKU, low], "--confirm", "0")
+    rows = _log(tmp_path)
+    assert ({row["pass"] for row in rows}, [decide(rows, SITE.format(name), 1) for name in ("plan", "change", "docs")]) == (
+        {True}, [("chosen", low)] * 3), result.stdout
