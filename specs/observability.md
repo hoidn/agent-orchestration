@@ -182,7 +182,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     ...`), then one table row per effect (number, label, status, duration or
     elapsed time, produced files; the status of a failed step whose next
     attempt waits to start by itself, the snapshot's `retry_at`
-    ([State](state.md#memo-records)), reads `failed, retry at <time>`, and
+    ([State](state.md#memo-records)), reads `failed, retry at <YYYY-MM-DD HH:MM:SS UTC>`, and
     such a step is not in flight, so it has no last output), then each effect's details, which carry
     the canonical identity and the source position. Labels, `call` and
     durations are those of the [readers](cli.md#evaluated-readers).
@@ -193,7 +193,8 @@ derives solely from the validated `.orc` executable and `state.json`.
     message file a post from the Chat tab creates under `dashboard --write`
     ([CLI](cli.md)).
   - A failed step whose next attempt waits to start by itself shows its error code and `retry at <time>` on its
-    dashboard row; its run stays running, not among the runs that need attention.
+    dashboard row, the time local as the run's start time is shown (`HH:MM`, with the date on another day; the
+    exact time is the element's title); its run stays running, not among the runs that need attention.
   - Dashboard run identity is the resolved workspace root plus the scanned run directory name. `state.run_id` is display metadata and mismatch context only.
   - Dashboard pages refresh by page-level meta refresh only: the run list while a listed run is running or settling, and the run page of such a run, every 5 seconds; a page whose run has ended does not refresh, and no query parameter changes this ([readers](cli.md#evaluated-readers)). Refresh adds no background worker and no route-triggered state change.
   - Dashboard file previews are observability views over existing artifacts and logs only; missing prompt audits, stdout/stderr spill files, provider-session files, and backups are display states rather than run failures.

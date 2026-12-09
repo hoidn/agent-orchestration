@@ -12,6 +12,7 @@ from argparse import Namespace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS
 from orchestrator.cli.progress import TerminalReporter, say
 from orchestrator.state import StateManager
 from orchestrator.run_lock import workspace_run_lock, reserved_run_writer_lock, ReservedRunRootError, run_root_matches_fd
@@ -291,7 +292,7 @@ def chat_flags(flag) -> tuple[bool, bool]:
     return flag is not False, flag is True
 
 
-def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = 30000) -> int:
+def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart: bool = False, run_ref_root: str | None = None, run_files: WorkspaceFiles | None = None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, max_retries: int = 0, retry_delay_ms: int = DEFAULT_DELAY_MS) -> int:
     """Rebuild and compare before loading the stored program, pins or memo.
 
     `terminal_lines` (the command line sets it) prints progress, recovery lines and the result;
@@ -573,11 +574,11 @@ def _run_outputs(exit_code, value):
 def retry_policy(max_retries: int | None, retry_delay: int | None) -> tuple[int, int]:
     """(max retries, delay in ms) of the parsed `--max-retries` and `--retry-delay`; None (a library caller that sets
     neither) is no retry and the default delay."""
-    return max_retries or 0, 30000 if retry_delay is None else retry_delay
+    return max_retries or 0, DEFAULT_DELAY_MS if retry_delay is None else retry_delay
 
 
 def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *, stored_program=None,
-                      spend_cap_usd=None, retry_policy=(0, 30000), plan_for=None, **kwargs):
+                      spend_cap_usd=None, retry_policy=(0, DEFAULT_DELAY_MS), plan_for=None, **kwargs):
     """Run `execute` with the reporter as memo observer and error sink; Ctrl-C also prints the resume line.
     `retry_policy` is (`max_retries`, `retry_delay_ms`); `plan_for(exc)` gives the plan printed with a refusal
     (resume only)."""

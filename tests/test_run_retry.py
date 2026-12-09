@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -485,9 +486,10 @@ def test_a_waiting_call_is_shown_waiting_to_retry_on_every_surface(kit) -> None:
     after = load_evaluated_view(run_root)
 
     assert scanned.state["status"] == "running" and "retry_at" in waiting
-    assert f"failed, retry at {waiting['retry_at']}" in report
+    shown = datetime.fromisoformat(waiting["retry_at"]).strftime("%Y-%m-%d %H:%M:%S UTC")
+    assert f"failed, retry at {shown}" in report
     assert "last output" not in report.split("## Steps")[0]
-    assert f"retry at {waiting['retry_at']}" in page
+    assert f'retry at <time datetime="{waiting["retry_at"]}"' in page
     assert event is None
     (retried,) = [line for line in stderr.splitlines() if line.startswith("retry   ")]
     assert retried.startswith(f"retry   {waiting['identity']}  attempt 2 in ")

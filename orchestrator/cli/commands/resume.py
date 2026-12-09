@@ -5,6 +5,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Optional
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS
 from orchestrator.state import DERIVED_PURE_REPLAY_PROFILE
 from orchestrator.run_lock import RunAlreadyActiveError, WorkspaceAlreadyActiveError, run_writer_lock, workspace_run_lock
 from orchestrator.cli.commands.run import _state_root_symlink_error
@@ -12,7 +13,7 @@ from orchestrator.cli.commands.run import _state_root_symlink_error
 logger = logging.getLogger(__name__)
 
 
-def _evaluated_resume_route(run_root: Path, workspace: Path, *, force_restart: bool, run_ref_root: str | None, run_files=None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, retry_policy: tuple[int, int] = (0, 30000)) -> int | None:
+def _evaluated_resume_route(run_root: Path, workspace: Path, *, force_restart: bool, run_ref_root: str | None, run_files=None, stream_output: bool = True, quiet: bool = False, state_dir: str | None = None, terminal_lines: bool = False, max_cost_usd: float | None = None, accept_changes: bool | str = False, chat: bool = False, interactive: bool = False, retry_policy: tuple[int, int] = (0, DEFAULT_DELAY_MS)) -> int | None:
     """Select immutable authority under the writer locks, before legacy state."""
     from orchestrator.workflow.evaluated.authority import PROFILE, SCHEMA_VERSION, RunAuthorityError, _read_header_json
     from orchestrator.cli.commands.evaluated import resume_evaluated_workflow

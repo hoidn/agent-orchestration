@@ -164,8 +164,11 @@ def _render_steps(steps, now) -> list[str]:
 
 
 def _status_cell(step: Mapping[str, Any]) -> str:
-    """The step's status; `failed, retry at <time>` while its next attempt waits to start (RT16)."""
-    return f"{step['status']}, retry at {step['retry_at']}" if "retry_at" in step else step["status"]
+    """The step's status; `failed, retry at <YYYY-MM-DD HH:MM:SS UTC>` while its next attempt waits to start (RT16)."""
+    if "retry_at" not in step:
+        return step["status"]
+    when = datetime.fromisoformat(step["retry_at"]).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return f"{step['status']}, retry at {when}"
 
 
 def _render_step_details(number: int, step: Mapping[str, Any]) -> list[str]:

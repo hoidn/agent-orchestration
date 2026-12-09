@@ -12,6 +12,7 @@ from pathlib import Path
 import stat
 from typing import Any
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS
 from orchestrator.run_lock import ReservedRunRootError, run_root_matches_fd, run_writer_lock
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 from orchestrator.workflow.evaluated.values import coerce_evaluated_value
@@ -80,7 +81,7 @@ class RunAuthority:
     # This invocation's `--max-retries` and `--retry-delay` (retry.py); never stored, not authority. A run-reference
     # child builds its own authority and keeps the defaults, so its calls are never retried.
     max_retries: int = field(default=0, compare=False, repr=False)
-    retry_delay_ms: int = field(default=30000, compare=False, repr=False)
+    retry_delay_ms: int = field(default=DEFAULT_DELAY_MS, compare=False, repr=False)
     # The run's earlier programs (C10), each with the offset of the `rebased` record that ended it; `program` is the
     # current one. () for a run that never switched program.
     earlier: tuple[tuple[ClosedProgram, int], ...] = field(default=(), repr=False)
