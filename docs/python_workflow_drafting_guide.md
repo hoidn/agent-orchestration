@@ -46,7 +46,9 @@ python -m orchestrator py check workflows/examples/python_command_loop.py --entr
    `workflow_outputs` and completed `steps`. With `limit=3`, the integer result
    is 2 after two work commands; with `limit=0`, exhaustion returns 0 without a
    work command. The tool writes its validated integer through the runtime's
-   output bundle. The run command itself can be silent.
+   output bundle. `py run` prints the same lines as `run`: on stderr the `run`
+   line, a `start` and a `commit` line for each work command and a closing
+   `ended` line; on stdout the result.
 
 ## Run Through The Python API
 

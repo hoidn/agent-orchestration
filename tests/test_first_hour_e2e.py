@@ -146,14 +146,34 @@ def run_block(block: Block, previous: Step | None, run_id: str | None, cwd: Path
     return Step(block, last.returncode, last.stdout, "".join(result.stderr for result in results))
 
 
+def ended(lines: list[str]) -> list[str]:
+    """The outcomes of the `ended` lines."""
+    return [line.split()[1] for line in lines if line.startswith("ended ")]
+
+
+def last_shown(block: Block) -> list[str]:
+    """The last shown line before any `ended` line (stdout's result, printed before that stderr line)."""
+    return [line for line in block.shown if not line.startswith("ended ")][-1:]
+
+
 def check_step(step: Step, previous: Step | None) -> None:
     assert step.returncode == step.block.exit_code, (step.block.commands, step.stderr)
     if step.returncode == 1:
         assert rows(step.stderr, "failed") and rows(step.stderr, "resume"), step.stderr
     if "printed" in step.block.options and previous is not None and previous.returncode == 1:
         assert not identities(step.stderr, "start") & identities(previous.stderr, "commit"), step.stderr
-    if step.block.shown and step.block.shown[-1].startswith("{"):
-        assert step.stdout.splitlines()[-1:] == step.block.shown[-1:], step.stdout
+    if last_shown(step.block)[:1] and last_shown(step.block)[0].startswith("{"):
+        assert step.stdout.splitlines()[-1:] == last_shown(step.block), step.stdout
+    assert ended(step.block.shown) == ended(step.stderr.splitlines()), step.stderr
+    check_digest(step)
+
+
+def check_digest(step: Step) -> None:
+    """A shown `program_digest` line is one the compiler printed."""
+    stale = [line for line in step.block.shown if '"program_digest"' in line and line not in step.stdout]
+    printed = [line.strip() for line in step.stdout.splitlines() if '"program_digest"' in line]
+    assert not stale, (f"docs/tutorial_first_pipeline.md shows {stale[0].strip()} but the compiler printed "
+                       f"{printed}: re-capture the tutorial's console blocks from a clean run")
 
 
 def run_tutorial(env: dict[str, str], workspace: Path) -> tuple[Step | None, str | None]:
@@ -173,7 +193,7 @@ def run_tutorial(env: dict[str, str], workspace: Path) -> tuple[Step | None, str
 def test_tutorial_blocks_run_as_written(installed: dict[str, str], workspace: Path) -> None:
     previous, _run_id = run_tutorial(installed, workspace)
 
-    assert previous is not None and previous.block.shown[-1].startswith("{")  # the final step shows its result
+    assert previous is not None and last_shown(previous.block)[0].startswith("{")  # the final step shows its result
 
 
 def test_the_dashboard_shows_the_tutorial_s_finished_run_as_report_does(installed: dict[str, str],

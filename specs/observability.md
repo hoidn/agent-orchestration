@@ -64,7 +64,12 @@
     unless `--quiet`, after the runtime wrote it to the call's input and
     recorded its outcome: one terminal-safe line, a newline in the text shown
     as `\n`, so the entry is never confused with a tool notice; the CLI's
-    re-emission of the message is not printed again. Notices use the same session identity eligibility and
+    re-emission of the message is not printed again. A line a person
+    submits in the terminal of an interactive task turn (`run --chat`,
+    [providers](providers.md#interactive-task-turns-run---chat)) adds one line
+    `Operator (terminal): <text>` to `activity.txt` only, in the same
+    terminal-safe form, once and in the order the CLI stored it, written
+    while the turn's end rule polls; Claude and Codex calls only. Notices use the same session identity eligibility and
     terminal sanitization as assistant text; an unknown/malformed activity
     payload or display callback failure does not change transport
     validation. Activity is separate from normalized assistant

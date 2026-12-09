@@ -141,6 +141,7 @@ class TerminalReporter:
         self.error_code: str | None = None
         self._announce_pending = False
         self._failure_shown = False
+        self.appended = False
         self._started = time.monotonic()
 
     def _write(self, name: str, *lines: str) -> None:
@@ -177,6 +178,7 @@ class TerminalReporter:
             self.err = None  # the stdout result still prints
 
     def _record(self, row: Mapping[str, Any]) -> None:
+        self.appended = True
         kind = row.get("record")
         if kind in {"started", "committed", "failed"}:
             self._announce_now()

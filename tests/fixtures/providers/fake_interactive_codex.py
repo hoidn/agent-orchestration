@@ -8,7 +8,7 @@ interactive launch of design provider_interactive_calls N3: `--no-daemon --dange
 Half a second after its start, and not before, it creates `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<local time>-<id>.jsonl`
 (the home from its own environment, else `$HOME/.codex`), opens it once for appending and holds it until it exits.
 Every line has the envelope the design's table "Codex Rollout Lines" gives its kind, and no key the table does not
-name (so no line carries the prompt's text). The first line is `session_meta`; the first turn is `task_started`, an
+name; the only text it carries is a `UserMessage` item's `content` (one `text` block: the prompt, or the typed line). The first line is `session_meta`; the first turn is `task_started`, an
 injected user-role `response_item`, `world_state`, `turn_context`, `thread_settings_applied`, the prompt's user-role
 `response_item`, the `UserMessage` item, a reasoning `response_item`, `token_count` (cumulative
 `total_token_usage`), an `AgentMessage` item and `task_complete`. A later turn starts with `thread_settings_applied`,
@@ -168,15 +168,20 @@ def typed(line):
     elif mode == "switch" and text == "/new":
         state["new"] = True     # no rollout until a prompt follows
     elif text and state["turn"] is not None:
-        root.item(state["turn"], "UserMessage")
+        root.item(state["turn"], "UserMessage", content=content(text))
     elif text and state["new"]:
         state["root"], state["new"] = Rollout(), False
-        turn(state["root"], fresh=True)
+        turn(state["root"], fresh=True, text=text)
     elif text:
-        turn(root)
+        turn(root, text=text)
 
 
-def turn(rollout, fresh=False, special=None):
+def content(text):
+    """A `UserMessage` item's `content`: one block with `type`, `text` and `text_elements` (design, *Store*)."""
+    return [{"type": "text", "text": text, "text_elements": []}]
+
+
+def turn(rollout, fresh=False, special=None, text=argv[-1]):
     """A turn up to its `UserMessage`, then `special` (the first turn's mode) or an answer and its end."""
     if not fresh:
         settings(rollout)
@@ -191,7 +196,7 @@ def turn(rollout, fresh=False, special=None):
     if fresh:
         settings(rollout)
     rollout.line("response_item", {"type": "message", "role": "user"})          # the prompt
-    rollout.item(current, "UserMessage")
+    rollout.item(current, "UserMessage", content=content(text))
     pause(STEP)
     (special or answer)(rollout, current)
 

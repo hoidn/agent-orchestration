@@ -457,7 +457,7 @@ def typecheck_prompt_application(
             slot,
             typed.type_ref,
             fill=fill,
-
+            application=application,
         )
         if (
             slot.refinement_type_ref is not None
@@ -466,14 +466,11 @@ def typecheck_prompt_application(
                 typed.type_ref,
             )
         ):
-            _raise_prompt_error(
-                "prompt_slot_type_mismatch",
-                (
-                    f"prompt fill `{fill.name}` does not satisfy its "
-                    "declared refinement"
-                ),
-                node=fill,
-                form_path=application.form_path,
+            _raise_fill_type_mismatch(
+                application,
+                fill,
+                declared=f"`{slot.refinement_type_ref.name}`",
+                given=typed.type_ref,
             )
         typed_fills.append(
             replace(
@@ -672,6 +669,7 @@ def _renderer_for_fill(
     type_ref: object,
     *,
     fill: PromptFill,
+    application: PromptApplicationExpr,
 ) -> str:
     from .type_env import PathTypeRef, PrimitiveTypeRef
     from .typed_prompt_inputs import select_prompt_fragment_renderer
@@ -683,20 +681,21 @@ def _renderer_for_fill(
             and type_ref.definition.kind == "relpath"
             and type_ref.definition.must_exist
         ):
-            _raise_prompt_error(
-                "prompt_slot_type_mismatch",
-                f"document fill `{fill.name}` requires an existing relpath type",
-                node=fill,
-                form_path=slot.declaration.form_path,
+            _raise_fill_type_mismatch(
+                application,
+                fill,
+                declared="an existing relpath type (`:kind relpath :must-exist true`)",
+                given=type_ref,
+                reason=_relpath_without_must_exist(type_ref),
             )
         return "required-document"
     if kind is PromptSlotKind.TEXT:
         if type_ref != PrimitiveTypeRef(name="String"):
-            _raise_prompt_error(
-                "prompt_slot_type_mismatch",
-                f"text fill `{fill.name}` requires exact `String`",
-                node=fill,
-                form_path=slot.declaration.form_path,
+            _raise_fill_type_mismatch(
+                application,
+                fill,
+                declared="`String`",
+                given=type_ref,
             )
         return "raw-utf8-string"
     renderer_id = select_prompt_fragment_renderer(
@@ -712,6 +711,35 @@ def _renderer_for_fill(
             form_path=slot.declaration.form_path,
         )
     return renderer_id
+
+
+def _raise_fill_type_mismatch(
+    application: PromptApplicationExpr,
+    fill: PromptFill,
+    *,
+    declared: str,
+    given: object,
+    reason: str = "",
+) -> NoReturn:
+    from .typecheck_context import _type_label
+
+    _raise_prompt_error(
+        "prompt_slot_type_mismatch",
+        (
+            f"prompt fill `{fill.name}` of `{application.prompt.declaration.name}` "
+            f"takes {declared}, and the value given is `{_type_label(given)}`{reason}"
+        ),
+        node=fill,
+        form_path=application.form_path,
+    )
+
+
+def _relpath_without_must_exist(type_ref: object) -> str:
+    from .type_env import PathTypeRef
+
+    if isinstance(type_ref, PathTypeRef) and type_ref.definition.kind == "relpath":
+        return ", which is declared without `:must-exist true`"
+    return ""
 
 
 def _typed_expression_identity(
