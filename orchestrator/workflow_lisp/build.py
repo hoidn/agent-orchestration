@@ -840,6 +840,13 @@ def entry_candidates_note(names) -> tuple[str, ...]:
     return (f"workflows, in declaration order: {shown}{more}",)
 
 
+def entry_required_message(candidates) -> str:
+    """The first line of `entry_workflow_required`: a file with no workflow to name is told so."""
+    if candidates:
+        return "`--entry-workflow` is required when the entry module exports multiple workflows"
+    return "the entry module has no workflow to select as the entry"
+
+
 def _select_entry_workflow_from_surface(
     export_surface,
     *,
@@ -878,7 +885,7 @@ def _select_entry_workflow_from_surface(
             (
                 LispFrontendDiagnostic(
                     code="entry_workflow_required",
-                    message="`--entry-workflow` is required when the entry module exports multiple workflows",
+                    message=entry_required_message(candidates),
                     span=entry_span,
                     form_path=("workflow-lisp",),
                     notes=entry_candidates_note(candidates),
