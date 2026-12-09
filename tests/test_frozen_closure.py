@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from orchestrator.contracts.closed_program.program import ClosedProgram
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
-from tests.receipt_kit import CHECK, RUN, build_kit, check_row, run_cli
+from tests.receipt_kit import CHECK, RUN, WORKFLOW, build_kit, check_row, run_cli
 
 # The kit's program digest without the key, recorded on the base (`main` at 2af5ad09c, the plan's ledger).
 BASE_DIGEST = "sha256:4b57c08e69832ad97e7b0c31e93b6ccf4e8dc0f16e6543002c08bf88f71b7947"
@@ -164,6 +165,31 @@ def test_baseline_of_an_unreadable_entry_refuses_before_the_header(tmp_path: Pat
 
     assert (result.code, "[command_closure_unreadable]" in result.stderr,
             result.run_root is not None and (result.run_root / "run.json").exists()) == (2, True, False)
+
+
+def test_a_frozen_row_fixes_the_script_its_stable_command_names(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": ["python", "check_order.py"],
+                                                  "closure": ["notes.txt"], "frozen": True}})
+    (kit.ws / "notes.txt").write_text("notes\n")
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, re.findall(r"^\[(\w+)\]", result.stderr, re.M)[:1],
+            result.run_root is not None and (result.run_root / "run.json").exists()) == (
+        2, ["command_boundary_manifest_invalid"], False)
+
+
+def test_a_stable_command_token_inside_a_declared_directory_is_covered(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, commands={"check": {"stable_command": ["python", "checks/check_order.py"],
+                                                  "closure": ["checks"], "frozen": True}})
+    (kit.ws / "quad.orc").write_text(WORKFLOW.replace('"check_order.py" s.code', '"checks/check_order.py" s.code'))
+    (kit.ws / "checks").mkdir()
+    os.replace(kit.ws / "check_order.py", kit.ws / "checks" / "check_order.py")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"]) == (0, True)
 
 
 # ---- F4: the rule ------------------------------------------------------------------------------------------------

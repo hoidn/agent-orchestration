@@ -29,7 +29,7 @@ from orchestrator.workflow.evaluated.interpreters import (
     pin_image_interpreter,
     validate_command_interpreter_pin_shape,
 )
-from .closure import FrozenClosureChanged, resolve_command_evidence
+from .closure import FrozenBaselineRefused, FrozenClosureChanged, resolve_command_evidence, uncovered_command_tokens
 from .closure_evidence import command_evidence_key
 from .run_header import (
     PROFILE,
@@ -418,10 +418,19 @@ def frozen_closure_baseline(program: ClosedProgram, workspace: Path | None, imag
     An entry that cannot be read raises `ClosureEvidenceError` (`command_closure_unreadable`)."""
     if image is not None:
         return None
-    rows = [{"scope": scope, "boundary": name,
-             "files": resolve_command_evidence((), row["closure"], workspace_root=workspace)}
+    rows = [{"scope": scope, "boundary": name, "files": _frozen_evidence(name, row, workspace)}
             for scope, name, row in _frozen_rows(program)]
     return sorted(rows, key=frozen_closure_order) or None
+
+
+def _frozen_evidence(name: str, row: Mapping[str, Any], workspace: Path | None) -> dict[str, Any]:
+    """A frozen binding's declared closure evidence; its stable command may name no workspace file outside it."""
+    uncovered = uncovered_command_tokens(row["stable_command"], row["closure"], workspace_root=workspace)
+    if uncovered:
+        raise FrozenBaselineRefused(uncovered[0], f"the stable command of frozen binding `{name}` names this "
+                                    "workspace file and no declared closure entry covers it; declare it (or its "
+                                    "directory) in the binding's closure", code="command_boundary_manifest_invalid")
+    return resolve_command_evidence((), row["closure"], workspace_root=workspace)
 
 
 def _frozen_rows(program: ClosedProgram):

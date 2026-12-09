@@ -40,6 +40,16 @@ class FrozenClosureChanged(ClosureEvidenceError):
     code = "frozen_closure_changed"
 
 
+class FrozenBaselineRefused(ClosureEvidenceError):
+    """The run's frozen baseline cannot be taken (design attested_runs F3), before the run root is made: `code` is
+    `command_closure_unreadable` for an entry that cannot be read, `command_boundary_manifest_invalid` for a
+    stable-command file that no declared entry covers."""
+
+    def __init__(self, path: str, reason: str, *, code: str = "command_closure_unreadable") -> None:
+        super().__init__(path, reason)
+        self.code = code
+
+
 class PriorEvidenceUnbindable(ClosureEvidenceError):
     """Recorded evidence binds a stable-command token that the current stable command does not have at that position:
     the command changed since the evidence was recorded (an edited manifest), so that evidence cannot be re-bound."""
@@ -323,6 +333,19 @@ def resolve_command_evidence(
     return _validate_implementation_evidence(evidence)
 
 
+def uncovered_command_tokens(
+    stable_command: Sequence[str], closure: Sequence[Mapping[str, str]], *, workspace_root: str | os.PathLike[str]
+) -> list[str]:
+    """The workspace files the stable command names (C2's automatic selection, resolved from the workspace) that no
+    declared closure entry is, or lies under, after symlinks are resolved."""
+    workspace = Path(workspace_root).resolve(strict=True)
+    tokens = _select_token_paths(stable_command, workspace, _lexical_workspace_root(workspace_root))
+    roots = [os.path.realpath(path) for path in _select_declared_paths(closure, workspace, _package_root()).values()]
+    return [parse_command_evidence_key(key)[1] for key, path in tokens.items()
+            if not any(os.path.realpath(path) == root or os.path.realpath(path).startswith(root.rstrip(os.sep) + os.sep)
+                       for root in roots)]
+
+
 def _select_token_paths(
     stable_command: Sequence[str], workspace: Path, lexical_workspace: str, launch_cwd: Path | None = None
 ) -> dict[str, str]:
@@ -428,6 +451,7 @@ def _require_disjoint_destinations(
 
 __all__ = [
     "ClosureEvidenceError",
+    "FrozenBaselineRefused",
     "FrozenClosureChanged",
     "resolve_command_evidence",
 ]

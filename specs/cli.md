@@ -1184,7 +1184,7 @@ the `resume` command.
 
 | Code | Raised by | Exit | Effect on evidence |
 | --- | --- | --- | --- |
-| `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume` | 2 | None; `run` creates no run root |
+| `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume`; `command_boundary_manifest_invalid` also at `run` publication, when a frozen row's stable command names a workspace file that no declared closure entry covers ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen closures") | 2 | None; `run` creates no run root |
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
 | `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |

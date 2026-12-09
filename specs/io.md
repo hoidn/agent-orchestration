@@ -417,7 +417,13 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     C2 encoding) and writes them in the run header as `frozen_closures`
     ([State](state.md#evaluated-execution-persistence-profile-target-235)); an
     entry that cannot be read refuses the run with
-    `command_closure_unreadable`, exit 2, and no header is written. Before each
+    `command_closure_unreadable`, exit 2, and no header is written. So does a
+    frozen binding whose stable command names a workspace file (C2's automatic
+    selection, resolved from the workspace) that no declared entry is or
+    contains after symlinks are resolved, with
+    `command_boundary_manifest_invalid`: the script a frozen row runs must be
+    in its closure. A token resolved from an item's directory in a parallel map
+    is not checked. Before each
     new attempt of a frozen command (a first attempt or a retry, in a run or a
     resume, serial or in a parallel map), after its
     evidence is resolved and before `started`, the declared entries of the live
