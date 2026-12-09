@@ -3,7 +3,8 @@
 Every test drives the public command line in a temporary world. One stand-in script is installed as `claude`, `codex`
 and `agy` on a closed `PATH`, so no provider is reached. The stand-in answers by the directory it runs in
 (`seats/<name>` is that seat) and by `kit/plan.json`: a seat's entry is a verdict, or a list of steps used one per
-launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself) or `hang`.
+launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself), `hang`, or
+`wait` (until `kit/release` exists, then the verdict `<seat>:after`).
 `--version` alone prints a version line and is not recorded.
 Each launch appends a row to `kit/calls.jsonl` and keeps its prompt as `kit/prompts/<seat>-<launch>.txt`.
 """
@@ -15,6 +16,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from tests.agent_session_shims import closed_path
 
@@ -49,6 +52,11 @@ if step == "kill":
 if step == "hang":
     (kit / f"hanging-{seat}").write_text(str(os.getpid()))
     time.sleep(300)
+if step == "wait":
+    deadline = time.monotonic() + 120
+    while not (kit / "release").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    step = plan[f"{seat}:after"]
 Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(step))
 '''
 
@@ -416,3 +424,80 @@ def test_record_lists_every_launch_with_its_digests(tmp_path):
     assert all(any(digest in row for row in launches) for digest in committed)
     gemini = [row for row in launches if ">gemini<" in row]
     assert [("provider_exit_nonzero" in row) for row in gemini] == [True, False]
+
+
+def test_progress_names_each_seat_as_it_finishes(tmp_path):
+    import time
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "wait", "gemini:after": DISAGREEING["gemini"]})
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "note.md"], cwd=world, env=_env(world),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    seen, deadline = [], time.monotonic() + 60
+    while not all(any(re.match(rf"round 1  {seat}\s+delivered", line) for line in seen) for seat in ("claude", "codex")):
+        assert time.monotonic() < deadline and review.poll() is None, seen
+        seen.append(review.stdout.readline().rstrip("\n"))
+
+    running = review.poll() is None
+    (world / "kit" / "release").write_text("")
+    rest, _ = review.communicate(timeout=60)
+
+    assert running and review.returncode == 0
+    assert [line for line in seen if re.match(r"round 1  gemini\s+started", line)]
+    assert not [line for line in seen if re.match(r"round 1  gemini\s+delivered", line)]
+    assert [line for line in rest.splitlines() if re.match(r"round 1  gemini\s+delivered", line)]
+
+
+def test_quote_found_after_normalising_whitespace_is_located_and_says_so(tmp_path):
+    loose = verdict(False, "Loose.", finding("major", "Line  three\nclaims x\u00ad = 2", "CLAUDE-LOOSE quote"))
+    world = _world(tmp_path, {**DISAGREEING, "claude": loose})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    (row,) = [row for row in _rows(_report(world), "passage") if "CLAUDE-LOOSE" in row]
+    assert ("GEMINI-UNDEFINED" in row, "after normalising" in row) == (True, True)
+
+
+def test_a_call_under_a_second_shows_tenths(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    (claude,) = [line for line in done.stdout.splitlines() if line.startswith("round 1  claude") and "accept" in line]
+    assert re.search(r"\s\d+\.\ds$", claude)
+
+
+CHECK_CASES = {
+    "absent": None,
+    "not executable": ("#!/bin/sh\necho 1.0\n", 0o600),
+    "no interpreter line": ("echo 1.0\n", 0o700),
+    "exits non-zero": (f"#!{sys.executable}\nimport sys; sys.exit(3)\n", 0o700),
+    "prints nothing": (f"#!{sys.executable}\n", 0o700),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CHECK_CASES))
+def test_check_never_prints_a_traceback(tmp_path, case):
+    world = _world(tmp_path, DISAGREEING, clis=("codex", "agy"))
+    if CHECK_CASES[case] is not None:
+        body, mode = CHECK_CASES[case]
+        (world / "bin" / "claude").write_text(body, encoding="utf-8")
+        (world / "bin" / "claude").chmod(mode)
+
+    done = _review(world, "--check")
+
+    assert (done.returncode, "Traceback" in done.stderr) == (0, False)
+    assert [line.split()[0] for line in done.stdout.splitlines()] == ["claude", "codex", "gemini"]
+
+
+def test_no_prompts_leaves_the_subject_out_of_the_report(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    secret = "".join(f"Confidential line {n} of the manuscript.\n" for n in range(20))
+    (world / "note.md").write_text(NOTE + secret, encoding="utf-8")
+
+    done = _review(world, "note.md", "--no-prompts")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert ("Confidential line 7 of" in report, "left out" in report) == (False, True)
+    assert "CLAUDE-ASSERTED value" in report

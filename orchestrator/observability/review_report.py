@@ -42,7 +42,7 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
     inputs = json.loads((folder / "inputs.json").read_text(encoding="utf-8"))
     given = json.loads((folder / "review.json").read_text(encoding="utf-8"))
     seats, review, steps = inputs["seats"], snapshot["run"]["workflow_outputs"], snapshot["steps"]
-    judged = {(_round_of(step), _seat_of(step)): step for step in steps if _round_of(step) and _seat_of(step)}
+    judged = {(round_of(step), seat_of(step)): step for step in steps if round_of(step) and seat_of(step)}
     if review is None:
         rounds = _committed_rounds(run_dir, inputs["doc"], seats, judged, steps)
     else:
@@ -55,18 +55,18 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
     return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
             "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
             "complete": review is not None, "given": given["given"], "extracted": given["extracted"],
-            "absent": given["absent"], "subject": file_facts(folder / inputs["doc"]),
+            "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": file_facts(folder / inputs["standard"]), "program": file_facts(folder / "review_panel.orc"),
             "launches": _launches(run_dir, steps)}
 
 
-def _round_of(step: dict[str, Any]) -> int | None:
+def round_of(step: dict[str, Any]) -> int | None:
     """The loop round a step ran in, from its place in the program (`effect_place`), or None outside the loop."""
     rounds = [int(part[6:]) for part in effect_place(step["identity"]).split(" · ") if part.startswith("round ")]
     return rounds[0] if rounds else None
 
 
-def _seat_of(step: dict[str, Any]) -> str | None:
+def seat_of(step: dict[str, Any]) -> str | None:
     """The seat whose directory a step was launched in (`seats/<name>`), or None (the author's call)."""
     workspace = (step.get("call") or {}).get("workspace") or ""
     return workspace[6:] if workspace.startswith("seats/") else None
@@ -76,8 +76,8 @@ def _committed_rounds(run_dir: Path, doc: str, seats: list[dict[str, Any]], judg
                       steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The rounds of a run that did not finish, from its steps: a round's subject is the revision committed in the
     round before it."""
-    revisions = {_round_of(step): step["value"]["doc"] for step in steps
-                 if step["status"] == "completed" and _seat_of(step) is None and isinstance(step.get("value"), dict)
+    revisions = {round_of(step): step["value"]["doc"] for step in steps
+                 if step["status"] == "completed" and seat_of(step) is None and isinstance(step.get("value"), dict)
                  and "doc" in step["value"]}
     rounds = []
     for n in range(1, max([n for n, _ in judged] + [1]) + 1):
@@ -130,7 +130,7 @@ def _launches(run_dir: Path, steps: list[dict[str, Any]]) -> list[dict[str, Any]
             continue
         attempt = run_dir / attempt_directory(row["result_path"], row["attempt"])
         end = ended.get((row["identity"], row["attempt"]), {})
-        launches.append({"seat": _seat_of(step) or "author", "round": _round_of(step), "attempt": row["attempt"],
+        launches.append({"seat": seat_of(step) or "author", "round": round_of(step), "attempt": row["attempt"],
                          "model": (step.get("call") or {}).get("policy", {}).get("model", ""),
                          "served": _served(attempt), "result": end.get("result_digest"), "error": end.get("code"),
                          "inputs": {key[11:]: digest for key, digest in row["input_parts"].items()
@@ -155,15 +155,38 @@ def _judged_steps(steps: list[dict[str, Any]]) -> dict[tuple[int, str], dict[str
     return found
 
 
-def locate(text: str, quote: str) -> tuple[int, int] | None:
-    """The 1-based inclusive line range of the first exact occurrence of `quote`; `WHOLE` for an empty quote; None
-    when the quote does not occur."""
-    if not quote:
-        return WHOLE
+def normalised(text: str) -> tuple[str, list[int]]:
+    """`text` without soft hyphens and with each run of whitespace (line breaks included) as one space, and the
+    offset in `text` of each character kept."""
+    kept: list[str] = []
+    offsets: list[int] = []
+    for at, char in enumerate(text):
+        if char == "\u00ad" or (char.isspace() and kept and kept[-1] == " "):
+            continue
+        kept.append(" " if char.isspace() else char)
+        offsets.append(at)
+    return "".join(kept), offsets
+
+
+def _lines(text: str, start: int, end: int) -> tuple[int, int]:
+    return text.count("\n", 0, start) + 1, text.count("\n", 0, end) + 1
+
+
+def locate(text: str, loose_text: tuple[str, list[int]], quote: str) -> tuple[tuple[int, int] | None, bool]:
+    """`(lines, loose)`: the 1-based inclusive line range of the first exact occurrence of `quote` in `text`, else
+    of its first occurrence once both sides are `normalised` (`loose_text` is `normalised(text)`; `loose` is then
+    true); `WHOLE` for an empty quote; None when the quote does not occur either way."""
+    if not quote.strip():
+        return WHOLE, False
     at = text.find(quote)
+    if at >= 0:
+        return _lines(text, at, at + len(quote)), False
+    wanted = normalised(quote)[0].strip()
+    at = loose_text[0].find(wanted)
     if at < 0:
-        return None
-    return text.count("\n", 0, at) + 1, text.count("\n", 0, at + len(quote)) + 1
+        return None, False
+    offsets = loose_text[1]
+    return _lines(text, offsets[at], offsets[at + len(wanted) - 1] + 1), True
 
 
 def acceptance(cells: list[dict[str, Any]]) -> str:
@@ -183,11 +206,12 @@ def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
     """C10 for one round: `passages` (findings whose located line ranges overlap, as `{"lines", "by": {seat: [finding]}}`
     in document order), `whole` and `missing` (`{seat: [finding]}` for empty quotes and quotes not found), and
     `alone` (per seat, the passages no other seat raised)."""
-    located, whole, missing = [], {}, {}
+    located, whole, missing, loose_text = [], {}, {}, normalised(rnd["text"])
     for cell in rnd["cells"]:
         name = cell["seat"]["name"]
         for finding in (cell["verdict"] or {}).get("findings", []):
-            span = locate(rnd["text"], finding["quote"])
+            span, loose = locate(rnd["text"], loose_text, finding["quote"])
+            finding = {**finding, "loose": loose}
             if span is None:
                 missing.setdefault(name, []).append(finding)
             elif span == WHOLE:
@@ -262,7 +286,8 @@ def _header(panel: dict[str, Any]) -> str:
             ("outcome", outcome_line(panel)),
             *([("failed", " · ".join(f"round {rnd['n']} {cell['seat']['name']}: {cell['error']}"
                                      for rnd in panel["rounds"] for cell in rnd["cells"] if cell["error"]))]
-              if not panel["complete"] else [])]
+              if not panel["complete"] else []),
+            *([("left out", LEFT_OUT)] if not panel["prompts"] else [])]
     cells = "".join(f"<tr><th>{_e(key)}</th><td>{_e(value)}</td></tr>" for key, value in rows)
     return f"<h1>Review panel: {_e(subject['name'])}</h1><table class=meta>{cells}</table>"
 
@@ -299,6 +324,8 @@ def _findings(findings: list[dict[str, Any]] | None, delivered: bool = True) -> 
         return "<span class=muted>raised nothing here</span>"
     return "".join(f"<div class=finding><b class=sev>{_e(f['severity'].upper())}</b> {_md(f['claim'])}"
                    + (f"<blockquote>{_e(f['quote'])}</blockquote>" if f["quote"] else "")
+                   + ("<div class=muted>located after normalising whitespace and soft hyphens</div>"
+                      if f["loose"] else "")
                    + f"<div class=muted>{_md(f['why'])}</div></div>" for f in findings)
 
 
@@ -323,15 +350,23 @@ def _disagreement(panel: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def _launch_row(launch: dict[str, Any]) -> str:
+LEFT_OUT = ("The prompts, the results as delivered and the subject's text are left out of this report (--no-prompts); "
+            "the referees' short quotes are kept.")
+
+
+def _launch_row(launch: dict[str, Any], prompts: bool) -> str:
     inputs = "<br>".join(f"{_e(name)} {_e(digest)}" for name, digest in launch["inputs"].items())
     outcome = (f"result {_e(launch['result'])}" if launch["result"]
                else f"<b class=warn>failed</b> {_e(launch['error'])}" if launch["error"] else "did not end")
     return (f'<tr class="launch"><td>{_e(launch["seat"])}</td><td>{_e(launch["round"] or "")}</td>'
             f'<td>{launch["attempt"]}</td><td>{_e(launch["model"])}</td><td>{_e(launch["served"])}</td>'
-            f"<td class=mono>{inputs}</td><td class=mono>{outcome}</td><td><details><summary>prompt and result"
-            f"</summary><h4>Prompt as sent</h4><pre>{_e(launch['prompt'])}</pre><h4>Result as delivered</h4>"
-            f"<pre>{_e(launch['delivered'])}</pre></details></td></tr>")
+            f"<td class=mono>{inputs}</td><td class=mono>{outcome}</td><td>{_launch_files(launch) if prompts else ''}"
+            "</td></tr>")
+
+
+def _launch_files(launch: dict[str, Any]) -> str:
+    return (f"<details><summary>prompt and result</summary><h4>Prompt as sent</h4><pre>{_e(launch['prompt'])}</pre>"
+            f"<h4>Result as delivered</h4><pre>{_e(launch['delivered'])}</pre></details>")
 
 
 def _record(panel: dict[str, Any]) -> str:
@@ -339,9 +374,10 @@ def _record(panel: dict[str, Any]) -> str:
     return ('<h2 id="record">The record</h2>'
             f"<p>Folder {_e(panel['folder'].resolve())} · run {_e(panel['run_id'])} · program {_e(program['name'])} "
             f"sha256 {_e(program['sha256'])}. Continue or re-render: {_e(resume_command(panel['folder']))}</p>"
+            + ("" if panel["prompts"] else f"<p>{_e(LEFT_OUT)}</p>") +
             "<table><tr><th>seat</th><th>round</th><th>attempt</th><th>model asked</th><th>model served</th>"
             "<th>files given</th><th>outcome</th><th></th></tr>"
-            + "".join(_launch_row(launch) for launch in panel["launches"]) + "</table>")
+            + "".join(_launch_row(launch, panel["prompts"]) for launch in panel["launches"]) + "</table>")
 
 
 def render_review(panel: dict[str, Any]) -> str:

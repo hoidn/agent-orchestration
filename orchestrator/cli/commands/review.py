@@ -51,8 +51,11 @@ from orchestrator.observability.review_report import (
     incomplete_line,
     render_review,
     resume_command,
+    round_of,
+    seat_of,
     severity_counts,
 )
+from orchestrator.workflow.evaluated.views import load_evaluated_view
 
 ASSETS = Path(__file__).resolve().parents[2] / "review_assets"
 PROGRAM = "review_panel.orc"
@@ -89,7 +92,7 @@ def review_command(args: argparse.Namespace) -> int:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
     _prepare(folder, (name, data), standard, seats)
-    facts = {"given": subject.name, "extracted": extracted, "absent": absent}
+    facts = {"given": subject.name, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
     code = _engine(folder, "run", PROGRAM)
     run_dir = _run_dir(folder)
@@ -113,16 +116,47 @@ def _run_dir(folder: Path) -> Path | None:
 
 
 def _engine(folder: Path, *argv: str) -> int:
-    """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status. The child has
-    its own process group, so a terminal's Ctrl-C reaches only this process, which passes each SIGINT on once."""
+    """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status. Each of the
+    run's `start`, `commit` and `failed` lines is also printed as a progress line (`_progress`). The child has its own
+    process group, so a terminal's Ctrl-C reaches only this process, which passes each SIGINT on once."""
     with (folder / "run.log").open("ab") as log:
+        log.write(f"$ orchestrator {' '.join(argv)}\n".encode())
+        log.flush()
         child = subprocess.Popen([sys.executable, "-m", "orchestrator", *argv], cwd=folder, stdin=subprocess.DEVNULL,
-                                 stdout=log, stderr=log, process_group=0)
+                                 stdout=log, stderr=subprocess.PIPE, process_group=0)
         while True:
             try:
+                for line in child.stderr:
+                    log.write(line)
+                    log.flush()
+                    _progress(folder, line.decode("utf-8", errors="replace"))
                 return child.wait()
             except KeyboardInterrupt:
                 child.send_signal(signal.SIGINT)
+
+
+PROGRESS = {"start": "started", "commit": "delivered", "failed": "failed"}
+
+
+def _progress(folder: Path, line: str) -> None:
+    """One line per call as the run starts, commits or fails it: `round N  SEAT  started|delivered|failed`. The seat
+    and round come from the read model's row for the line's identity (launch directory and place in the program)."""
+    word = line[:8].strip()
+    if word not in PROGRESS:
+        return
+    identity = line[8:].split("  attempt ")[0]
+    try:
+        step = load_evaluated_view(_run_dir(folder), describe=True)["steps"].get(identity)
+    except (OSError, ValueError):    # a view is never authority: a read that fails costs this line its seat only
+        step = None
+    if step is None:
+        print(f"         a call {PROGRESS[word]}", flush=True)
+        return
+    who = seat_of(step) or "author"
+    detail = {"commit": duration(step.get("duration_ms")),
+              "failed": line.rsplit("[", 1)[-1].rstrip("]\n") if "[" in line else ""}.get(word, "")
+    print(f"round {round_of(step) or '-'}  {who:<8} {PROGRESS[word]:<10} {detail}  attempt {step['attempt']}",
+          flush=True)
 
 
 def check_vendors() -> int:
@@ -261,8 +295,11 @@ def _finish(folder: Path, code: int) -> int:
     return 0
 
 
-def _minutes(ms: int | None) -> str:
-    return "" if ms is None else f"{ms // 60000}:{ms // 1000 % 60:02d}"
+def duration(ms: int | None) -> str:
+    """`0.4s` and `42.0s` under a minute, `8:32` from a minute on; empty when unknown."""
+    if ms is None:
+        return ""
+    return f"{ms / 1000:.1f}s" if ms < 60000 else f"{ms // 60000}:{ms // 1000 % 60:02d}"
 
 
 def _cell_line(n: int, cell: dict[str, Any]) -> str:
@@ -274,7 +311,7 @@ def _cell_line(n: int, cell: dict[str, Any]) -> str:
                                                                          ("blocker", "major", "minor")))
     stance = "accept" if verdict["accept"] else "not accept"
     marked = "    contradicts its findings" if contradicts(verdict) else ""
-    return f"round {n}  {cell['seat']['name']:<8} {stance:<12} {counts}    {_minutes(cell['ms'])}{marked}"
+    return f"round {n}  {cell['seat']['name']:<8} {stance:<12} {counts}    {duration(cell['ms'])}{marked}"
 
 
 def summary_lines(panel: dict[str, Any]) -> list[str]:

@@ -699,6 +699,9 @@ def create_parser() -> argparse.ArgumentParser:
     review_parser.add_argument('--single-vendor', action='store_true',
                                help='Run a panel whose referees are all from one vendor')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
+    review_parser.add_argument('--no-prompts', action='store_true',
+                               help="Leave the prompts, the results as delivered and the subject's text out of the "
+                                    "report, so that sending it does not send the document")
     review_parser.add_argument('--resume', metavar='DIR', help='Continue the review in DIR (no committed call is '
                                'launched again) and rewrite its report')
     review_parser.add_argument('--check', action='store_true',
