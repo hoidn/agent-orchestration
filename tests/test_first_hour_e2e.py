@@ -15,6 +15,7 @@ commands run with its `bin` first on PATH, PYTHONPATH unset, in an empty directo
 from __future__ import annotations
 
 from dataclasses import dataclass
+import http.client
 import json
 import os
 from pathlib import Path
@@ -22,9 +23,12 @@ import re
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 import pytest
+from orchestrator.workflow.evaluated.views import effect_label
 from tests.agent_session_shims import closed_path
+from tests.dashboard_html import panel, step_rows, summary
 from tests.stand_in_kit import kill_processes_under
 
 REPO = Path(__file__).resolve().parents[1]
@@ -152,18 +156,53 @@ def check_step(step: Step, previous: Step | None) -> None:
         assert step.stdout.splitlines()[-1:] == step.block.shown[-1:], step.stdout
 
 
-def test_tutorial_blocks_run_as_written(installed: dict[str, str], workspace: Path) -> None:
+def run_tutorial(env: dict[str, str], workspace: Path) -> tuple[Step | None, str | None]:
+    """Every marked block of the tutorial in `workspace`, each checked; the last step and the run id it last named."""
     previous, run_id = None, None
     for block in tutorial_blocks(TUTORIAL.read_text(encoding="utf-8")):
         if block.file is not None:
             (workspace / block.file).write_text(block.body, encoding="utf-8")
             continue
-        step = run_block(block, previous, run_id, workspace, installed)
+        step = run_block(block, previous, run_id, workspace, env)
         check_step(step, previous)
         run_id = next((row.split()[0] for row in reversed(rows(step.stderr, "run"))), run_id)
         previous = step
+    return previous, run_id
+
+
+def test_tutorial_blocks_run_as_written(installed: dict[str, str], workspace: Path) -> None:
+    previous, _run_id = run_tutorial(installed, workspace)
 
     assert previous is not None and previous.block.shown[-1].startswith("{")  # the final step shows its result
+
+
+def test_the_dashboard_shows_the_tutorial_s_finished_run_as_report_does(installed: dict[str, str],
+                                                                        workspace: Path) -> None:
+    """The run the tutorial invalidated and resumed, on a real dashboard on a loopback port: its progress leaves
+    out the two invalidated steps, which keep the label `report` gives them, and the page opens on the step that
+    gave the result, a command, whose tabs carry no provider-output label."""
+    _previous, run_id = run_tutorial(installed, workspace)
+    server = subprocess.Popen(["orchestrator", "dashboard", "--workspace", str(workspace), "--port", "0"], cwd=workspace,
+                              env={**installed, "PYTHONUNBUFFERED": "1"}, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True)
+    try:
+        address = urlsplit(server.stdout.readline().split()[-1])
+        connection = http.client.HTTPConnection(address.hostname, address.port, timeout=TIMEOUT)
+        connection.request("GET", f"/runs/w0/{run_id}")
+        response = connection.getresponse()
+        page = response.read().decode()
+    finally:
+        server.terminate()
+        server.wait(timeout=TIMEOUT)
+    report = json.loads(sh(f"orchestrator report --run-id {run_id} --format json", workspace, installed).stdout)
+    shown = [(row["name"], row["status"], row["label"]) for row in step_rows(page)]
+    selected = panel(page)
+
+    assert response.status == 200
+    assert summary(page)["Steps"] == "3 of 3 done · 2 invalidated"
+    assert shown == [(step["identity"], step["status"], effect_label(step)) for step in report["steps"]]
+    assert (selected["identity"], "Unmasked provider output" in selected["text"]) == (
+        "workflow:grow::run / loop:pads[2] / words", False)
 
 
 def test_failed_run_is_diagnosed_and_resumed_from_terminal_output(installed: dict[str, str], workspace: Path) -> None:

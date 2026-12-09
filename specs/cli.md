@@ -814,8 +814,10 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (failed, interrupted, suspended), `?status=completed`, or any one status;
   `workspace`, `workflow`, `search` and `recency` filter as before. The run
   list shows no run id and no ISO timestamp. The run page has a summary bar
-  (status, workflow, workspace, run id, start time, elapsed, `N of M done`,
-  and usage: the run's tokens and cost as `report` sums them, `unknown`
+  (status, workflow, workspace, run id, start time, elapsed, `N of M done`
+  over the rows that are not invalidated, followed by `· K invalidated` when
+  K rows are (`3 of 3 done · 2 invalidated`), as `report`'s progress counts
+  invalidated rows apart, and usage: the run's tokens and cost as `report` sums them, `unknown`
   when no attempt reported, `no provider calls` without provider-class
   steps), then the steps: each row has a status icon whose accessible name
   is its status, its label (the link selecting it, with the identity as its
@@ -831,13 +833,16 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   as selectable text; the content-security policy forbids scripts, so there
   is no copy button. Beside the steps, the selected row's panel
   (`?step=<identity>&tab=activity|prompt|result|errors|chat|source`; by default the
-  first row in flight, else the last failed row, else the last row) shows
-  its label, identity and a link to its effect page, and six tabs:
+  first row in flight, else the last failed row, else the last row, among
+  the rows that are not invalidated when the run has any) shows
+  its label, identity and a link to its effect page, for an invalidated row
+  a line saying that its result is not part of the run's outcome, and six tabs:
   Activity, the last 60 lines of its readable stream (its linked
   `activity.txt`, else its linked `stdout.txt`); Prompt, its `prompt.txt`;
   Result, its committed value and produced-file links; Errors, its error and
-  the last 60 lines of its `stderr.txt`; Chat and Source, described next. The panel is labelled unmasked
-  provider output and lists the row's attempt files (each by its file name, with its label
+  the last 60 lines of its `stderr.txt`; Chat and Source, described next. The panel of a provider
+  call, agent turn or run reference is labelled unmasked provider output (a command's, a host
+  request's or an agent allocation's is not), and every panel lists the row's attempt files (each by its file name, with its label
   after it when that differs and its `run:` locator as the link's title).
   The Chat tab ([design](../docs/design/dashboard_chat.md#level-1-the-command) A1 to A5) shows one
   state line, the readable stream as Activity shows it, then the commands

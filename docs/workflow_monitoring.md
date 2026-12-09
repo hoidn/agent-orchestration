@@ -49,9 +49,13 @@ Every view below is read-only; the run's memo is the only authority
   `--port` change it) and serves a
   run list, one row per run (status, workflow, `Now` with the running steps'
   labels, `Failed at` or `Result`, step counts, elapsed time; filter links by
-  status), and a run page: a summary bar, the steps (a parallel map folded
-  into one card), the `report` and `resume` commands, and the selected
-  step's panel with six tabs: Activity (the last 60 lines of its readable
+  status), and a run page: a summary bar (its steps figure counts the steps
+  that are not invalidated, `3 of 3 done · 2 invalidated` after an
+  `invalidate` and a `resume`), the steps (a parallel map folded
+  into one card; an invalidated step keeps its identity as its label, as in
+  `report`), the `report` and `resume` commands, and the selected
+  step's panel (by default the step in flight, else the last failed step,
+  else the last step that is not invalidated) with six tabs: Activity (the last 60 lines of its readable
   stream), Prompt, Result, Errors (its error and the last 60 lines of its
   `stderr.txt`), Chat and Source. The pages of a running run reload every 5 seconds.
   To see which form of your workflow ran a step, select the step and open
