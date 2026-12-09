@@ -550,3 +550,23 @@ def test_never_retried_when_the_message_box_cannot_be_opened(tmp_path, mode: int
         assert retry.retry_time(attempt, _failure(), 0) is None
     finally:
         box.chmod(0o700)
+
+
+@pytest.mark.parametrize("flags", [("--retry-delay", "86400001"), ("--retry-delay", "20000000000000"),
+                                   ("--retry-delay", "10000000000000000"), ("--max-retries", "101")])
+def test_a_delay_or_count_beyond_its_bound_is_a_usage_error(tmp_path, flags: tuple[str, ...]) -> None:
+    kit = build_kit(tmp_path)
+    kit.plan({"serial": "fail_first:1"})
+
+    result = _run(kit, "--max-retries", "1", "--retry-delay", "0", *flags)
+
+    assert result.returncode == 2, result.stderr
+    assert flags[0] in result.stderr and not (kit.ws / ".orchestrate" / "runs").exists()
+
+
+def test_the_bounds_themselves_are_accepted(kit) -> None:
+    from orchestrator.cli.main import create_parser
+
+    parsed = create_parser().parse_args(["run", "w.orc", "--max-retries", "100", "--retry-delay", "86400000"])
+
+    assert (parsed.max_retries, parsed.retry_delay) == (100, 86400000)

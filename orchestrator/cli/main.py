@@ -5,6 +5,7 @@ import math
 import sys
 from typing import Optional
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS, MAX_DELAY_MS, MAX_RETRIES
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
 PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "dashboard",
@@ -41,21 +42,23 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def count(value: str) -> int:
-    """A non-negative integer (`--max-retries`, `--retry-delay`)."""
-    try:
-        number = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("must be an integer, zero or more") from None
-    if number < 0:
-        raise argparse.ArgumentTypeError("must be an integer, zero or more")
-    return number
+def bounded_count(limit: int):
+    """The parser type of an integer from 0 to `limit` (`--max-retries`, `--retry-delay`)."""
+    def count(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            number = -1
+        if not 0 <= number <= limit:
+            raise argparse.ArgumentTypeError(f"must be an integer from 0 to {limit}")
+        return number
+    return count
 
 
 def _add_retry(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         '--max-retries',
-        type=count,
+        type=bounded_count(MAX_RETRIES),
         default=0,
         metavar='N',
         help='Try a provider call whose process exited non-zero or timed out again, up to N more times, as its next '
@@ -63,10 +66,11 @@ def _add_retry(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         '--retry-delay',
-        type=count,
-        default=30000,
+        type=bounded_count(MAX_DELAY_MS),
+        default=DEFAULT_DELAY_MS,
         metavar='MS',
-        help='Milliseconds to wait before the first retry of a call; each later wait doubles, up to ten minutes'
+        help='Milliseconds to wait before the first retry of a call, at most a day; each later wait doubles, up to '
+             'ten minutes'
     )
 
 

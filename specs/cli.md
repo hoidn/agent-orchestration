@@ -594,9 +594,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   item starts and a batch overshoots the cap by at most the metered calls
   already running; command effects and replayed commits are never stopped.
 - Retry. `--max-retries N` and `--retry-delay MS` (on `run`, `py run` and
-  `resume`) take an integer, zero or more; the parser refuses any other
-  value as a usage error (exit `2`). The defaults are `0`, which turns retry
-  off, and `30000`. When an attempt of a provider call (a `provider-result`
+  `resume`) take an integer from `0` to `100` and from `0` to `86400000`
+  (one day) respectively; the parser refuses any other value as a usage
+  error (exit `2`) that names the flag and its range. The defaults are `0`,
+  which turns retry off, and `30000`. The Python SDK's values are held to
+  the same ranges. When an attempt of a provider call (a `provider-result`
   call that is neither phased nor an agent turn) fails as
   `provider_exit_nonzero` or `provider_timeout`, the invocation waits and
   then starts the effect's next attempt itself, at most `N` times for one
@@ -1569,8 +1571,8 @@ behavior and any evidence that public execution legitimately wrote.
 
 # Error handling
 --on-error stop|continue|interactive
---max-retries <n>       # Further attempts of a provider call whose launch failed (default 0: none)
---retry-delay <ms>      # Wait before the first retry, doubling up to ten minutes (default 30000)
+--max-retries <n>       # Further attempts of a provider call whose launch failed, 0 to 100 (default 0: none)
+--retry-delay <ms>      # Wait before the first retry, 0 to 86400000, doubling up to ten minutes (default 30000)
 
 # Output control
 --quiet

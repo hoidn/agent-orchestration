@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 import time
 
+from orchestrator._common.retry_policy import MAX_DELAY_MS, MAX_RETRIES
+
 from .attempt_processes import attempt_processes
 from .memo import read_memo
 from .operator_messages import numbers, open_messages
@@ -41,9 +43,10 @@ def retry_time(attempt, error: Exception, used: int) -> float | None:
     """The Unix time after which the failed `attempt`'s effect is tried again, or None when it is not: `used` is
     how many retries of this effect the invocation already started."""
     authority = attempt.authority
-    if not _transient(attempt.node, error) or used >= authority.max_retries or _must_stand(attempt):
+    if not _transient(attempt.node, error) or used >= min(authority.max_retries, MAX_RETRIES) or _must_stand(attempt):
         return None
-    return time.time() + max(0, delay_ms(authority.retry_delay_ms, used + 1)) / 1000
+    base = min(authority.retry_delay_ms, MAX_DELAY_MS)     # a library caller's value is held to the parser's bounds
+    return time.time() + max(0, delay_ms(base, used + 1)) / 1000
 
 
 def _transient(node: Mapping, error: Exception) -> bool:

@@ -538,8 +538,9 @@ PROVIDER = "workflow:demo::run / review"
 
 
 @pytest.mark.parametrize(("retry_at", "admitted"), [
-    (1796850138.25, True), (1796850138, True), ("1796850138", False), (float("nan"), False), (True, False)],
-    ids=["float", "int", "string", "nan", "bool"])
+    (1796850138.25, True), (1796850138, True), ("1796850138", False), (float("nan"), False), (True, False),
+    (-1, False), (1e13, False)],
+    ids=["float", "int", "string", "nan", "bool", "negative", "past-year-9999"])
 def test_a_failed_row_may_carry_retry_at(tmp_path: Path, retry_at, admitted: bool) -> None:
     journal = tmp_path / "memo.jsonl"
     journal.write_bytes(_line(_started(PROVIDER)) + json.dumps(_row(
