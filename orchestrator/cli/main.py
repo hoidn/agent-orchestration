@@ -351,6 +351,23 @@ def create_parser() -> argparse.ArgumentParser:
     _hide_flags(python_run_parser, HIDDEN_RUN_FLAGS)
     python_run_parser.add_argument('--frozen', action='store_true', help='Require the pinned authoring snapshot')
 
+    # `plan` and `apply` (design agent_plan_and_apply, proposed): unlisted in the top-level help until specs/cli.md
+    # documents them.
+    plan_parser = subparsers.add_parser('plan', allow_abbrev=False)
+    plan_parser.add_argument('job', type=str, help='The job, in one argument')
+    plan_parser.add_argument('--bindings', type=str, metavar='FILE',
+                             help='The roles, commands and limit a plan may use (default: plan-bindings.json)')
+    plan_parser.add_argument('--out', type=str, metavar='DIR', help='Plan directory (default: .orchestrate/plans/<id>)')
+    _add_spend_cap(plan_parser)
+
+    apply_parser = subparsers.add_parser('apply', allow_abbrev=False)
+    apply_parser.add_argument('plan_dir', type=str, metavar='DIR', help='The plan directory `plan` printed')
+    apply_parser.add_argument('--approve', type=str, required=True, metavar='DIGEST',
+                              help='The digest `plan` printed; any other plan is refused')
+    _add_spend_cap(apply_parser)
+    _add_chat(apply_parser)
+    apply_parser.add_argument('--quiet', action='store_true', help='Suppress non-error output')
+
     prompt_parser = subparsers.add_parser(
         'prompt',
         allow_abbrev=False,
@@ -809,7 +826,7 @@ def _main(args: Optional[list]) -> int:
     if ignored:
         say(f"{' and '.join(ignored)} {'has' if len(ignored) == 1 else 'have'} no effect: "
             "a failed step is not retried by itself; resume runs it again")
-    if parsed_args.command in {"run", "resume", "py"}:
+    if parsed_args.command in {"run", "resume", "py", "plan", "apply"}:
         track_stdout()
 
     if parsed_args.command == 'run':
@@ -818,6 +835,12 @@ def _main(args: Optional[list]) -> int:
     elif parsed_args.command == 'py':
         from .commands.python import python_workflow
         return python_workflow(parsed_args)
+    elif parsed_args.command == 'plan':
+        from .commands import plan_workflow
+        return plan_workflow(parsed_args)
+    elif parsed_args.command == 'apply':
+        from .commands import apply_workflow
+        return apply_workflow(parsed_args)
     elif parsed_args.command == 'repl':
         from .commands import repl_workflow
         return repl_workflow(parsed_args)

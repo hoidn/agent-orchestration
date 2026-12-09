@@ -1,0 +1,136 @@
+"""`orchestrator plan "<job>"` and `orchestrator apply <dir> --approve <digest>` (design agent_plan_and_apply).
+
+`plan` runs the packaged planner workflow as an ordinary run, then checks the last draft itself against manifests it
+rewrites from the bindings it read before the planner started; only that check prints an `apply` line. `apply`
+recompiles the plan directory and runs it only when its program digest equals the approved one.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shlex
+import sys
+from argparse import Namespace
+from datetime import datetime, timezone
+from pathlib import Path
+
+from orchestrator import planning
+
+PLANNER = Path(planning.__file__).resolve().parent / "planning_assets" / "planner.orc"
+REFERENCE = PLANNER.with_name("reference.md")
+
+
+def _run_args(args: Namespace, workflow: Path, entry: str, providers: Path, commands: Path,
+              inputs: dict[str, str]) -> Namespace:
+    """The parsed arguments of `orchestrator run` for one workflow with both manifests explicit."""
+    from orchestrator.cli.main import create_parser
+    argv = ["run", str(workflow), "--entry-workflow", entry, "--provider-externs-file", str(providers),
+            "--command-boundaries-file", str(commands)]
+    for name, value in inputs.items():
+        argv += ["--input", f"{name}={value}"]
+    run_args = create_parser().parse_args(argv)
+    for name in ("max_cost_usd", "quiet", "chat", "terminal_lines"):
+        setattr(run_args, name, getattr(args, name, None))
+    return run_args
+
+
+def _shown(path: Path) -> str:
+    try:
+        return shlex.quote(os.path.relpath(path, Path.cwd())) if path.is_relative_to(Path.cwd()) else str(path)
+    except ValueError:
+        return shlex.quote(str(path))
+
+
+def _new_plan_dir(args: Namespace) -> Path:
+    if args.out:
+        plan_dir = Path(args.out).resolve()
+    else:
+        plan_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+        plan_dir = Path.cwd() / ".orchestrate" / "plans" / plan_id
+    plan_dir.mkdir(mode=0o700, parents=True, exist_ok=bool(args.out))
+    return plan_dir
+
+
+def _write_planner_manifests(bindings: planning.Bindings, plan_dir: Path) -> tuple[Path, Path]:
+    providers, commands = plan_dir / "planner.providers.json", plan_dir / "planner.commands.json"
+    providers.write_text(json.dumps({"providers.planner": bindings.planner["template"]}, indent=2) + "\n")
+    check = ["python", "-m", "orchestrator.planning", "check", planning.PLAN_DIR_FLAG + str(plan_dir)]
+    commands.write_text(json.dumps({"plan-check": {"stable_command": check, "closure": []}}, indent=2) + "\n")
+    return providers, commands
+
+
+def _print_refusals(refusals, stream) -> None:
+    for number, report in enumerate(refusals, start=1):
+        first, *rest = str(report).splitlines() or [""]
+        print(f"draft {number} refused  {first}", file=stream)
+        for line in rest:
+            print(f"                 {line}", file=stream)
+
+
+def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult) -> None:
+    print(f"plan     {_shown(plan_dir / 'plan.orc')}")
+    print(f"job      {job}")
+    for line in planning.site_lines(result.closed_program):
+        print(f"  {line}")
+    print(f"digest   {result.program_digest}")
+    print("to run this plan:")
+    print(f"orchestrator apply {_shown(plan_dir)} --approve {result.program_digest}")
+
+
+def plan_workflow(args: Namespace) -> int:
+    """Draft, check and repair a plan for one job; exit 0 with an `apply` line, 1 without a plan, 2 before planning."""
+    try:
+        bindings = planning.load_bindings(args.bindings or "plan-bindings.json")
+    except planning.PlanBindingsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    plan_dir = _new_plan_dir(args)
+    planning.write_manifests(bindings, plan_dir)
+    plan_json = {"schema": planning.PLAN_SCHEMA, "job": args.job,
+                 "bindings": str(Path(args.bindings or "plan-bindings.json").resolve()),
+                 "bindings_sha256": bindings.digest}
+    (plan_dir / "plan.json").write_text(json.dumps(plan_json, indent=2) + "\n", encoding="utf-8")
+    providers, commands = _write_planner_manifests(bindings, plan_dir)
+    reference = planning.reference_text(REFERENCE.read_text(encoding="utf-8"), bindings)
+    from orchestrator.cli.commands.run import run_workflow
+    outcome = run_workflow(_run_args(args, PLANNER, "planner::run", providers, commands, {
+        "job": args.job, "reference": reference,
+        "model": bindings.planner["model"], "effort": bindings.planner["effort"]})).workflow_outputs
+    planned = outcome.get("planned") is True
+    _print_refusals(outcome.get("refusals", ()), sys.stdout if planned else sys.stderr)
+    if not planned:
+        print(f"could not plan: no accepted draft in {plan_dir}", file=sys.stderr)
+        return 1
+    planning.write_manifests(bindings, plan_dir)
+    result = planning.check_plan(plan_dir, bindings)
+    if not result.accepted:
+        print(f"could not plan: the last draft is refused: {result.report}", file=sys.stderr)
+        return 1
+    print(f"draft {outcome.get('drafts')} accepted")
+    _print_plan(plan_dir, args.job, result)
+    return 0
+
+
+def apply_workflow(args: Namespace) -> int:
+    """Run the plan in a plan directory when its program digest equals `--approve`; exit 2 and no run otherwise."""
+    plan_dir = Path(args.plan_dir).resolve()
+    if not (plan_dir / "plan.json").is_file():
+        print(f"[plan_dir_not_a_plan] {plan_dir} has no plan.json", file=sys.stderr)
+        return 2
+    try:
+        bindings = planning.recorded_bindings(plan_dir)
+    except planning.PlanBindingsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    result = planning.check_plan(plan_dir, bindings)
+    if not result.accepted:
+        print(f"[plan_not_approved] the plan is refused: {result.report}", file=sys.stderr)
+        return 2
+    if args.approve != result.program_digest:
+        print(f"[plan_not_approved] approved {args.approve}, the plan is now {result.program_digest}", file=sys.stderr)
+        return 2
+    job = json.loads((plan_dir / "plan.json").read_text(encoding="utf-8"))["job"]
+    from orchestrator.cli.commands.run import run_workflow
+    return run_workflow(_run_args(args, plan_dir / "plan.orc", planning.ENTRY, plan_dir / "providers.json",
+                                  plan_dir / "commands.json", {"job": job})).exit_code

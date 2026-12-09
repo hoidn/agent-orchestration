@@ -489,6 +489,10 @@ message.
 | `target_dsl_unsupported`, a missing header | the first line is fixed: `(workflow-lisp (:language "0.1") (:target-dsl "2.40")` |
 | "top-level module entries must be non-empty lists" | a comment starts with `;` |
 
+Re-checked after `main`'s diagnostics for a wrong fill type (both types named) and an unknown field (the close name
+suggested) were merged into this branch (`f3c9c792b`): those two were already class A, and every diagnostic in this
+table is still printed without its added line, so no row is dropped.
+
 ## The Planner Reference
 
 The planner's prompt carries this text and the job. It is 5,843 bytes in 134 lines, about 1,500 to
