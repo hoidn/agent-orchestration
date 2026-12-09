@@ -1,7 +1,7 @@
 """The fork-and-tune fixture: a pipeline of three provider sites and a check, run on stand-ins on a closed PATH.
 
 `build(root)` writes `root/ws` (the program `pipe.orc`, its manifests, prompts, inputs, the check script and the file
-`src/app.txt` holding `todo`) and `root/bin` (one stand-in installed as `claude` and `codex`). The pipeline:
+`src/app.txt` holding `todo`) and `root/bin` (one stand-in installed as `claude` and `codex`). The pipeline `PIPE`:
 
 - `plan`, `change`, `docs`: provider sites on `providers.claude` at `claude-sonnet-5-5` effort `high`;
 - `report`: the command `python check.py`, whose result `Check` has the `Bool` field `passed` (true when
@@ -15,6 +15,12 @@ model and role comes from `kit/flaws.json` (`Kit.flaws({model: {role: flaw}})`):
 With `--output-format stream-json` (Claude) or `--json` (Codex) it prints that vendor's transport with fixed token
 counts per model (`TOKENS`), so every attempt is priced from the packaged table. Every launch appends
 `{tool, role, model, effort, cwd}` to `kit/calls.jsonl`.
+
+Variants of `PIPE` for the fork's cases: `LOOP` (the coding site `round` inside a loop the run passes twice),
+`REPAIR` (a provider site `repair` reached only when the check fails), `INPUT_MODEL` (the coding step's model is the
+input `model`), `SHARED` (one model literal in a procedure that two sites call), `PARALLEL` (the coding step in a
+parallel map). `build(..., linked=True)` writes `link.txt`, holding the absolute path of `src/app.txt`, and a check
+that reads the app through it; `build(..., outside=True)` puts `pipe.orc` outside the workspace, in `root/source`.
 """
 from __future__ import annotations
 
@@ -57,6 +63,29 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(
     {"passed": passed, "excerpt": "src/app.txt is right" if passed else "src/app.txt is wrong"}))
 '''
 
+CHANGE = '''           (change (provider-result providers.claude :prompt prompts.change :inputs (task plan)
+                     :model "claude-sonnet-5-5" :effort "high" :returns Note))'''
+LOOP = PIPE.replace(CHANGE, '''           (change (loop/recur ((n 0)) :max 2 :on-exhausted n
+                     (let* ((round (provider-result providers.claude :prompt prompts.change :inputs (task n)
+                                     :model "claude-sonnet-5-5" :effort "high" :returns Note)))
+                       (if (>= n 1) (done (+ n 1)) (continue (+ n 1))))))''')
+REPAIR = PIPE.replace('''        (variant Outcome FAILED :excerpt report.excerpt)''', '''        (let* ((repair (provider-result providers.claude :prompt prompts.change :inputs (task)
+                         :model "claude-sonnet-5-5" :effort "high" :returns Note)))
+          (variant Outcome FAILED :excerpt report.excerpt))''')
+INPUT_MODEL = PIPE.replace("((task String))", '((task String) (model String :default "claude-sonnet-5-5"))').replace(
+    CHANGE, CHANGE.replace(':model "claude-sonnet-5-5"', ":model model"))
+SHARED = PIPE.replace("  (defworkflow run", '''  (defproc coded ((task String)) -> Note
+    (provider-result providers.claude :prompt prompts.change :inputs (task)
+      :model "claude-sonnet-5-5" :effort "high" :returns Note))
+  (defworkflow run''').replace(CHANGE, '''           (change (coded task))
+           (again (coded task))''')
+PARALLEL = PIPE.replace(CHANGE, '''           (change (list/map-effect ((part (list "a" "b"))) :max 2 :parallel 2
+                     :workspace (string/concat "parts/" part)
+                     (provider-result providers.claude :prompt prompts.change :inputs (task part)
+                       :model "claude-sonnet-5-5" :effort "high" :returns Note)))''')
+
+CHECK_LINKED = CHECK.replace('Path("src/app.txt").read_text()', 'Path(Path("link.txt").read_text().strip()).read_text()')
+
 # (input, output) tokens a stand-in reports per call, by model.
 TOKENS = {"claude-sonnet-5-5": (1000, 200), "claude-haiku-5-5": (1000, 200), "gpt-6-luna": (1000, 200)}
 
@@ -76,6 +105,8 @@ root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 writes = {"plan": "plan.md", "change": "src/app.txt", "docs": "docs.md"}
 if flaw != "nothing":
     (root / writes[role]).write_text("wrong\n" if flaw == "wrong" else "correct\n" if role == "change" else role + "\n")
+if flaw == "rewrite_plan_prompt":       # a later step rewrites a file an earlier step's input bound
+    (root / "prompts/plan.md").write_text("ROLE=plan\nrewritten\n")
 if flaw == "break":
     (root / "src/app.txt").write_text("broken\n")
 tokens_in, tokens_out = TOKENS.get(model, (1000, 200))
@@ -103,6 +134,8 @@ Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps({"summ
 '''
 
 SITE = "workflow:pipe::run / {}"
+MANIFESTS = ("--provider-externs-file", "providers.json", "--prompt-externs-file", "prompts.json",
+             "--command-boundaries-file", "commands.json", "--input-file", "inputs.json")
 
 
 @dataclass(frozen=True)
@@ -137,31 +170,42 @@ class Kit:
         return subprocess.run([sys.executable, "-B", "-m", "orchestrator", *argv], cwd=cwd or self.ws, env=self.env(),
                               capture_output=True, text=True, check=False, timeout=180)
 
+    @property
+    def source(self) -> Path:
+        """The program: `ws/pipe.orc`, or `source/pipe.orc` for a kit built with `outside=True`."""
+        inside = self.ws / "pipe.orc"
+        return inside if inside.exists() else self.root / "source" / "pipe.orc"
+
     def run(self, *extra: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-        return self.orc("run", "pipe.orc", "--no-chat", *extra, cwd=cwd)
+        return self.orc("run", str(self.source), "--no-chat", *MANIFESTS, *extra, cwd=cwd)
 
     def run_ids(self, workspace: Path | None = None) -> list[str]:
         runs = (workspace or self.ws) / ".orchestrate" / "runs"
         return sorted(path.name for path in runs.iterdir()) if runs.is_dir() else []
 
 
-def build(root: Path, source: str = PIPE) -> Kit:
+def build(root: Path, source: str = PIPE, *, linked: bool = False, outside: bool = False) -> Kit:
     kit = Kit(root)
-    for directory in (kit.bin, kit.control, kit.ws / "src", kit.ws / "prompts"):
+    for directory in (kit.bin, kit.control, kit.ws / "src", kit.ws / "prompts", root / "source",
+                      kit.ws / "parts" / "a", kit.ws / "parts" / "b"):
         directory.mkdir(parents=True, exist_ok=True)
     for cli in ("claude", "codex"):
         (kit.bin / cli).write_text(f"#!{sys.executable}\nTOKENS = {TOKENS!r}\n" + STAND_IN, encoding="utf-8")
         (kit.bin / cli).chmod(0o700)
     ws = kit.ws
-    (ws / "pipe.orc").write_text(source, encoding="utf-8")
-    (ws / "check.py").write_text(CHECK, encoding="utf-8")
+    (root / "source" if outside else ws).joinpath("pipe.orc").write_text(source, encoding="utf-8")
+    (ws / "check.py").write_text(CHECK_LINKED if linked else CHECK, encoding="utf-8")
+    if linked:
+        (ws / "link.txt").write_text(str(ws / "src" / "app.txt") + "\n", encoding="utf-8")
     (ws / "src" / "app.txt").write_text("todo\n", encoding="utf-8")
     (ws / "providers.json").write_text(json.dumps({"providers.claude": "claude_unrestricted_workspace",
                                                    "providers.codex": "codex_unrestricted_workspace"}))
     (ws / "prompts.json").write_text(json.dumps({f"prompts.{role}": {"asset_file": f"prompts/{role}.md"}
                                                  for role in ("plan", "change", "docs")}))
-    for role in ("plan", "change", "docs"):
-        (ws / "prompts" / f"{role}.md").write_text(f"ROLE={role}\nDo the {role} step.\n", encoding="utf-8")
+    (root / "source" / "prompts").mkdir()
+    for role in ("plan", "change", "docs"):     # beside the program, where an outside program looks for them too
+        for base in (ws, root / "source"):
+            (base / "prompts" / f"{role}.md").write_text(f"ROLE={role}\nDo the {role} step.\n", encoding="utf-8")
     (ws / "commands.json").write_text(json.dumps({"check": {"stable_command": ["python", "check.py"],
                                                             "closure": ["check.py"]}}))
     (ws / "inputs.json").write_text(json.dumps({"task": "make the app"}))

@@ -637,12 +637,18 @@ def create_parser() -> argparse.ArgumentParser:
 
     fork_parser = subparsers.add_parser(
         'fork', help='Continue a copy of a finished run from one provider step with one setting changed')
-    fork_parser.add_argument('run_id', metavar='RUN_ID')
-    fork_parser.add_argument('--at', required=True, metavar='SITE', help='The provider site, as the site table spells it')
+    fork_parser.add_argument('run_id', metavar='RUN_ID', nargs='?')
+    fork_parser.add_argument('--at', metavar='SITE', help='The provider site, as the site table spells it')
+    fork_parser.add_argument('--provider', metavar='ROLE', help='The provider role to put at the site')
     fork_parser.add_argument('--model', metavar='M', help='The model to put at the site')
-    fork_parser.add_argument('--snapshots', required=True, type=snapshots_dir, metavar='DIR',
+    fork_parser.add_argument('--effort', metavar='E', help='The effort to put at the site')
+    fork_parser.add_argument('--rerun', action='store_true', help='Change no setting: run the site again')
+    fork_parser.add_argument('--snapshots', type=snapshots_dir, metavar='DIR',
                              help='The --snapshots DIR of the parent run')
-    fork_parser.add_argument('--into', required=True, metavar='FORK_DIR', help='The new fork directory')
+    fork_parser.add_argument('--into', metavar='FORK_DIR', help='The new fork directory')
+    fork_parser.add_argument('--no-run', action='store_true', help='Make the fork and print how to continue it')
+    fork_parser.add_argument('--continue', dest='continue_dir', metavar='FORK_DIR',
+                             help='Continue a fork made earlier, in its namespace')
 
     input_parser = subparsers.add_parser(
         'input',

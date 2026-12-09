@@ -1,0 +1,165 @@
+"""`orchestrator fork` refusals (design run_fork_and_tune, F5): each raised before any step runs, with exit 2 and no
+fork directory left behind, on the stand-ins of `tests/fork_tune_kit.py`."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests import fork_tune_kit
+from tests.fork_tune_kit import SITE, build, tree_digest
+
+CHEAP = "claude-haiku-5-5"
+CHANGE = SITE.format("change")
+
+if shutil.which("bwrap") is None or subprocess.run(["bwrap", "--dev-bind", "/", "/", "true"]).returncode:
+    pytest.skip("a fork needs bubblewrap: `bwrap --dev-bind / / true` fails here", allow_module_level=True)
+
+
+def _parent(tmp_path: Path, source: str = fork_tune_kit.PIPE, *, snapshots: bool = True):
+    kit = build(tmp_path / "k", source)
+    extra = ("--snapshots", str(tmp_path / "snaps")) if snapshots else ()
+    result = kit.run(*extra)
+    assert result.returncode == 0, result.stderr
+    (run_id,) = kit.run_ids()
+    return kit, run_id
+
+
+def _fork(kit, run_id: str, tmp_path: Path, *settings: str, at: str = CHANGE, env=None):
+    argv = ["fork", run_id, "--at", at, *settings, "--snapshots", str(tmp_path / "snaps"), "--into",
+            str(tmp_path / "fork")]
+    if env is None:
+        return kit.orc(*argv)
+    return subprocess.run([sys.executable, "-B", "-m", "orchestrator", *argv], cwd=kit.ws, env=env,
+                          capture_output=True, text=True, timeout=180)
+
+
+def _refused(result, code: str, tmp_path: Path, kit, calls_before: int) -> tuple:
+    return (result.returncode, f"[{code}]" in result.stderr, (tmp_path / "fork").exists(),
+            len(kit.calls()) == calls_before)
+
+
+def _assert_refused(kit, run_id, tmp_path, code, *settings, at=CHANGE, env=None):
+    calls, before = len(kit.calls()), tree_digest(kit.ws)
+    result = _fork(kit, run_id, tmp_path, *settings, at=at, env=env)
+    assert _refused(result, code, tmp_path, kit, calls) == (2, True, False, True), result.stderr
+    assert tree_digest(kit.ws) == before
+
+
+def test_a_running_parent_is_refused(tmp_path):
+    from orchestrator.run_lock import run_writer_lock
+
+    kit, run_id = _parent(tmp_path)
+    with run_writer_lock(kit.ws / ".orchestrate" / "runs" / run_id):
+        _assert_refused(kit, run_id, tmp_path, "fork_parent_running", "--model", CHEAP)
+
+
+def test_an_edited_parent_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    assert kit.orc("invalidate", run_id, SITE.format("docs")).returncode == 0
+    _assert_refused(kit, run_id, tmp_path, "fork_parent_edited", "--model", CHEAP)
+
+
+def test_an_unknown_site_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    _assert_refused(kit, run_id, tmp_path, "fork_site_unknown", "--model", CHEAP, at=SITE.format("nowhere"))
+
+
+def test_a_command_site_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    _assert_refused(kit, run_id, tmp_path, "fork_site_not_provider", "--model", CHEAP, at=SITE.format("report"))
+
+
+def test_a_site_the_parent_did_not_reach_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path, fork_tune_kit.REPAIR)
+    (repair,) = [site for site in _sites(kit, run_id) if site.endswith("/ repair")]
+    _assert_refused(kit, run_id, tmp_path, "fork_site_not_reached", "--model", CHEAP, at=repair)
+
+
+def test_a_setting_given_as_an_input_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path, fork_tune_kit.INPUT_MODEL)
+    _assert_refused(kit, run_id, tmp_path, "fork_setting_not_literal", "--model", CHEAP)
+
+
+def test_a_role_the_manifest_does_not_bind_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    _assert_refused(kit, run_id, tmp_path, "fork_provider_unbound", "--provider", "providers.nowhere")
+
+
+def test_a_fork_that_changes_nothing_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    _assert_refused(kit, run_id, tmp_path, "fork_no_change", "--model", fork_tune_kit.PARENT_MODEL)
+
+
+def test_a_literal_shared_by_two_sites_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path, fork_tune_kit.SHARED)
+    site = next(identity for identity in _sites(kit, run_id) if identity.startswith(SITE.format("change")))
+    _assert_refused(kit, run_id, tmp_path, "fork_edit_not_local", "--model", CHEAP, at=site)
+
+
+def test_a_parent_run_without_snapshots_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path, snapshots=False)
+    _assert_refused(kit, run_id, tmp_path, "fork_snapshot_missing", "--model", CHEAP)
+
+
+def test_a_snapshot_whose_journal_prefix_changed_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    index = tmp_path / "snaps" / run_id / "index.jsonl"
+    rows = [json.loads(line) for line in index.read_text().splitlines()]
+    rows[2]["journal_sha256"] = "0" * 64
+    index.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    _assert_refused(kit, run_id, tmp_path, "fork_snapshot_stale", "--model", CHEAP)
+
+
+def test_a_program_with_a_parallel_map_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path, fork_tune_kit.PARALLEL)
+    _assert_refused(kit, run_id, tmp_path, "fork_class_unsupported", "--model", CHEAP, at=SITE.format("docs"))
+
+
+def test_a_cut_before_the_site_is_refused(tmp_path):
+    """`change` rewrites the prompt `plan` bound, so the plan at `docs` cuts at `plan`."""
+    kit = build(tmp_path / "k")
+    kit.flaws({fork_tune_kit.PARENT_MODEL: {"change": "rewrite_plan_prompt"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    _assert_refused(kit, run_id, tmp_path, "fork_cut_moved", "--model", CHEAP, at=SITE.format("docs"))
+
+
+def test_a_missing_bwrap_is_refused(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    env = {**kit.env(), "PATH": os.pathsep.join([str(kit.bin), os.path.dirname(sys.executable)])}
+    assert shutil.which("bwrap", path=env["PATH"]) is None
+    _assert_refused(kit, run_id, tmp_path, "fork_same_path_unavailable", "--model", CHEAP, env=env)
+
+
+def test_an_existing_destination_is_refused_and_kept(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    (tmp_path / "fork").mkdir()
+    (tmp_path / "fork" / "mine").write_text("keep\n")
+    result = _fork(kit, run_id, tmp_path, "--model", CHEAP)
+    assert (result.returncode, "[fork_destination_exists]" in result.stderr,
+            (tmp_path / "fork" / "mine").read_text()) == (2, True, "keep\n"), result.stderr
+
+
+def test_a_refused_fork_leaves_no_directory(tmp_path):
+    """Refused inside the namespace, after the fork directory was written."""
+    kit = build(tmp_path / "k")
+    kit.flaws({fork_tune_kit.PARENT_MODEL: {"change": "rewrite_plan_prompt"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    result = _fork(kit, run_id, tmp_path, "--model", CHEAP, at=SITE.format("docs"))
+    assert (result.returncode, (tmp_path / "fork").exists(), list(tmp_path.glob("fork*"))) == (2, False, []), \
+        result.stderr
+
+
+def _sites(kit, run_id: str) -> list[str]:
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.machine import site_nodes
+
+    return list(site_nodes(load_run_authority(kit.ws / ".orchestrate" / "runs" / run_id).program))

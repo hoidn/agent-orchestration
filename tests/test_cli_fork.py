@@ -4,12 +4,16 @@ of `tests/fork_tune_kit.py`."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from orchestrator.cli.commands.fork import own_usage
+from tests import fork_tune_kit
 from tests.fork_tune_kit import PARENT_MODEL, SITE, build, outcome, tree_digest
 
 CHEAP = "claude-haiku-5-5"
@@ -73,3 +77,120 @@ def test_the_parent_is_unchanged_and_the_fork_ran_at_its_path(tmp_path):
     assert [(call["role"], call["model"], call["cwd"]) for call in kit.calls()[parent_calls:]] == [
         ("change", CHEAP, str(kit.ws)), ("docs", PARENT_MODEL, str(kit.ws))]
     assert (tmp_path / "fork" / "workspace" / ".orchestrate" / "runs" / run_id / "memo.jsonl").exists()
+
+
+def _fork(kit, run_id: str, tmp_path: Path, *settings: str, at: str = CHANGE, into: str = "fork"):
+    return kit.orc("fork", run_id, "--at", at, *settings, "--snapshots", str(tmp_path / "snaps"), "--into",
+                   str(tmp_path / into))
+
+
+def _usage(kit, workspace: Path) -> list[dict]:
+    return [json.loads(path.read_text()) for path in sorted(workspace.glob(".orchestrate/runs/*/effects/*/attempt-*/usage.json"))]
+
+
+def test_a_cross_vendor_fork_runs_the_site_on_the_other_cli_and_meters_it(tmp_path):
+    kit, snapshots, run_id = _parent(tmp_path)
+    parent_calls = len(kit.calls())
+    fork = _fork(kit, run_id, tmp_path, "--provider", "providers.codex", "--model", "gpt-6-luna", "--effort", "medium")
+    assert (fork.returncode, outcome(fork, tmp_path / "fork" / "workspace")) == (0, "DONE"), fork.stderr
+    assert [(call["tool"], call["role"], call["model"], call["effort"]) for call in kit.calls()[parent_calls:]] == [
+        ("codex", "change", "gpt-6-luna", "medium"), ("claude", "docs", PARENT_MODEL, "high")]
+    record = json.loads((tmp_path / "fork" / "fork.json").read_text())
+    assert record["changes"] == [{"setting": "provider", "before": "providers.claude", "after": "providers.codex"},
+                                 {"setting": "model", "before": PARENT_MODEL, "after": "gpt-6-luna"},
+                                 {"setting": "effort", "before": "high", "after": "medium"}]
+    own = own_usage(tmp_path / "fork")
+    luna = (1000 * 0.1 + 200 * 0.5) / 1e6
+    sonnet = (1000 * 2 + 200 * 10) / 1e6
+    assert (own["calls"], own["unknown_attempts"], round(own["cost_usd"], 9), own["models"]["served"]) == (
+        2, 0, round(luna + sonnet, 9), ["claude-sonnet-5-5", "gpt-6-luna"])
+    assert "turn.completed.usage" in [usage["source"] for usage in _usage(kit, tmp_path / "fork" / "workspace")]
+
+
+def test_rerun_runs_the_parents_setting_again_from_the_site(tmp_path):
+    kit, snapshots, run_id = _parent(tmp_path)
+    parent_calls = len(kit.calls())
+    fork = _fork(kit, run_id, tmp_path, "--rerun")
+    rows = _journal(tmp_path / "fork" / "workspace")
+    assert (fork.returncode, outcome(fork, tmp_path / "fork" / "workspace")) == (0, "DONE"), fork.stderr
+    assert [(call["role"], call["model"]) for call in kit.calls()[parent_calls:]] == [
+        ("change", PARENT_MODEL), ("docs", PARENT_MODEL)]
+    assert ([row["record"] for row in rows if row["record"] in ("invalidated", "rebased")],
+            json.loads((tmp_path / "fork" / "fork.json").read_text())["changes"]) == (["invalidated"], [])
+
+
+def test_a_fork_at_a_loop_site_runs_every_later_round_again(tmp_path):
+    kit = build(tmp_path / "k", fork_tune_kit.LOOP)
+    kit.flaws({CHEAP: {"change": "nothing"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    parent_calls = len(kit.calls())
+    site = SITE.format("change / body / loop:n[*] / round")
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP, at=site)
+    fresh_kit = build(tmp_path / "fresh", fork_tune_kit.LOOP.replace('"claude-sonnet-5-5" :effort "high" :returns Note)))',
+                                                                   f'"{CHEAP}" :effort "high" :returns Note)))'))
+    fresh_kit.flaws({CHEAP: {"change": "nothing"}})
+    fresh = fresh_kit.run()
+    assert [(call["role"], call["model"]) for call in kit.calls()[parent_calls:]] == [
+        ("change", CHEAP), ("change", CHEAP), ("docs", PARENT_MODEL)], fork.stderr
+    assert (outcome(fork, tmp_path / "fork" / "workspace"), outcome(fresh, fresh_kit.ws)) == ("FAILED", "FAILED")
+
+
+def test_a_workspace_file_that_names_its_path_points_into_the_fork(tmp_path):
+    kit = build(tmp_path / "k", linked=True)
+    kit.flaws({CHEAP: {"change": "nothing"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP)
+    assert ((kit.ws / "link.txt").read_text().strip(), (kit.ws / "src/app.txt").read_text()) == (
+        str(kit.ws / "src/app.txt"), "correct\n")
+    assert (fork.returncode, outcome(fork, tmp_path / "fork" / "workspace")) == (0, "FAILED"), fork.stderr
+
+
+def test_own_usage_counts_only_attempts_after_the_fork(tmp_path):
+    kit, snapshots, run_id = _parent(tmp_path)
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP, at=SITE.format("docs"))
+    assert fork.returncode == 0, fork.stderr
+    own = own_usage(tmp_path / "fork")
+    record = json.loads((tmp_path / "fork" / "fork.json").read_text())
+    assert (own["calls"], round(own["cost_usd"], 9), len(_usage(kit, tmp_path / "fork" / "workspace"))) == (
+        1, round((1000 * 0.1 + 200 * 0.5) / 1e6, 9), 4)
+    assert record["parent"]["journal_bytes"] == len(_journal_bytes(kit.ws))
+
+
+def test_a_source_outside_the_workspace_is_edited_in_a_copy_at_its_path(tmp_path):
+    kit = build(tmp_path / "k", outside=True)
+    kit.flaws({CHEAP: {"change": "nothing"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    source = kit.source.read_bytes()
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP)
+    assert (fork.returncode, outcome(fork, tmp_path / "fork" / "workspace"), kit.source.read_bytes() == source,
+            [call["model"] for call in kit.calls()][-2:]) == (0, "FAILED", True, [CHEAP, PARENT_MODEL]), fork.stderr
+
+
+def test_no_run_records_the_fork_and_continue_runs_it(tmp_path):
+    kit, snapshots, run_id = _parent(tmp_path)
+    parent_calls = len(kit.calls())
+    made = _fork(kit, run_id, tmp_path, "--model", CHEAP, "--no-run")
+    record = json.loads((tmp_path / "fork" / "fork.json").read_text())
+    assert (made.returncode, len(kit.calls()), "--continue" in made.stdout) == (0, parent_calls, True), made.stderr
+    journal = _journal_bytes(kit.ws)
+    assert (record["parent"]["workspace"], record["parent"]["run_id"], record["parent"]["journal_bytes"],
+            record["parent"]["journal_sha256"], record["site"], record["snapshot"]["identity"],
+            record["snapshot"]["seq"], record["token"].startswith("plan-"),
+            record["program_digest"] != record["parent"]["program_digest"]) == (
+        str(kit.ws), run_id, len(journal), hashlib.sha256(journal).hexdigest(), CHANGE, CHANGE, 2, True, True)
+    continued = kit.orc("fork", "--continue", str(tmp_path / "fork"))
+    assert (continued.returncode, outcome(continued, tmp_path / "fork" / "workspace"),
+            [call["model"] for call in kit.calls()[parent_calls:]]) == (0, "FAILED", [CHEAP, PARENT_MODEL]), \
+        continued.stderr
+
+
+def _journal_bytes(workspace: Path) -> bytes:
+    (memo,) = workspace.glob(".orchestrate/runs/*/memo.jsonl")
+    return memo.read_bytes()
+
+
+def _journal(workspace: Path) -> list[dict]:
+    return [json.loads(line) for line in _journal_bytes(workspace).splitlines()]

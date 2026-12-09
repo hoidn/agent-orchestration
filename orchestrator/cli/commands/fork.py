@@ -1,23 +1,33 @@
-"""`orchestrator fork RUN_ID --at SITE --model M --snapshots DIR --into FORK_DIR` (design run_fork_and_tune, F1 to F4).
+"""`orchestrator fork` (design run_fork_and_tune, F1 to F9).
 
-A fork continues a copy of a finished run from one provider site with one setting changed: `FORK_DIR/workspace` is
-the snapshot taken before the site's first effect (`snapshots.py`) plus a copy of the parent's run root, with the
-model literal at the site's call form replaced in the copied source. Every process of the continuation runs under
-`bwrap` with `FORK_DIR/workspace` bound at the parent workspace's path. Inside that namespace the plan of an edited
-program (`rebase.compute_plan`) must cut at the snapshot's effect and keep exactly the commits before it; its token is
-then accepted by plain `resume --accept-changes=TOKEN` (rule C10 unchanged).
+`fork RUN_ID --at SITE [--provider ROLE] [--model M] [--effort E] | --rerun --snapshots DIR --into FORK_DIR`
+continues a copy of a finished run from one provider site with one setting changed. `FORK_DIR/workspace` is the
+snapshot taken before the site's first effect (`snapshots.py`) plus a copy of the parent's run root. The role symbol
+and the string literals the flags name are replaced at the site's call form in a copy of the source; a source outside
+the workspace is copied to `FORK_DIR/sources/` and bound read-only at its own path. Every process of the
+continuation runs under `bwrap` with `FORK_DIR/workspace` bound at the parent workspace's path (F4).
 
-Reads the parent's run root, its journal and the snapshot index; never writes the parent's workspace, run root or
-source. A refusal exits 2 and leaves no `FORK_DIR`; otherwise the exit status is the continued run's.
+Inside that namespace the edited program must differ from the parent's at SITE only, and its plan
+(`rebase.compute_plan`) must cut at the snapshot's effect and keep exactly the commits before it; plain
+`resume --accept-changes=TOKEN` then continues the fork (rule C10 unchanged). `--rerun` changes no setting: the fork
+invalidates the site's first commit and plain `resume` runs the parent's program from there (F9).
+`FORK_DIR/fork.json` records the fork (F6); `own_usage` reads a fork's own attempts and their priced usage (F7).
+`--continue FORK_DIR` resumes a fork in its namespace (F8); `--no-run` stops once the fork is made.
+
+Reads the parent's run root, journal, provider manifest and source, and the snapshot index; never writes the
+parent's workspace, run root or source. A refusal exits 2 and leaves no `FORK_DIR`; otherwise the exit status is the
+continued run's.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -25,12 +35,28 @@ import sys
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
 PLAN_MODULE = "orchestrator.cli.commands.fork"
+UNSUPPORTED_CLASSES = frozenset({"run_ref", "request_input", "agent", "agent_turn"})
+LITERAL_SETTINGS = ("model", "effort")
 
 
 class ForkRefusal(ValueError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class Edit:
+    """One replacement in a source file: `old` at the 1-based `line` and `column` becomes `new`."""
+
+    setting: str
+    path: Path
+    line: int
+    column: int
+    old: str
+    new: str
+    before: str
+    after: str
 
 
 @dataclass(frozen=True)
@@ -41,32 +67,36 @@ class Prepared:
     run_root: Path
     site: str
     identity: str           # the first effect of SITE the parent started
+    row: dict               # the snapshot's index row
     snapshot: Path          # DIR/<run id>/<seq>
-    journal_bytes: int
-    source: Path            # the file holding the literal
-    line: int               # 1-based position of the literal's opening quote
-    column: int
-    old: str                # the literal as written
-    new: str
+    journal: bytes          # the parent's journal when the fork was made
+    program_digest: str
+    edits: tuple[Edit, ...]  # empty for --rerun
 
 
 def fork_command(args) -> int:
-    workspace = Path.cwd()
+    if args.continue_dir is not None:
+        return continue_fork(Path(os.path.abspath(args.continue_dir)))
+    if not (args.run_id and args.at and args.snapshots and args.into):
+        return _refused(ForkRefusal("fork_usage", "RUN_ID, --at, --snapshots and --into are required"))
     into = Path(os.path.abspath(args.into))
     try:
         if os.path.lexists(into):
             raise ForkRefusal("fork_destination_exists", f"{into} exists")
-        prepared = prepare(args, workspace)
-        require_same_path(workspace)
+        prepared = prepare(args, Path.cwd())
+        require_same_path(prepared.workspace)
     except (OSError, ValueError) as exc:
         return _refused(exc)
     try:
-        token = make(prepared, into)
+        make(prepared, into)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         shutil.rmtree(into, ignore_errors=True)
         return _refused(exc)
-    return in_namespace(prepared.workspace, into, [sys.executable, "-m", "orchestrator", "resume",
-                                                   prepared.run_root.name, f"--accept-changes={token}", "--no-chat"])
+    if args.no_run:
+        from orchestrator.cli.progress import launcher
+        print(f"fork made in {into}; continue it with: {launcher()} fork --continue {into}")
+        return 0
+    return continue_fork(into)
 
 
 def _refused(exc: Exception) -> int:
@@ -74,28 +104,70 @@ def _refused(exc: Exception) -> int:
     return 2
 
 
+# ---- the parent, read only ---------------------------------------------------------------------------------------
+
 def prepare(args, workspace: Path) -> Prepared:
+    """Every refusal of F5 that the parent decides, in the order of the design's table."""
     from orchestrator.workflow.evaluated.authority import load_run_authority
-    from orchestrator.workflow.evaluated.machine import site_nodes
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
     authority = load_run_authority(run_root)
     journal = authority.memo_path.read_bytes()
-    identity = first_start(journal, args.at)
+    rows = [json.loads(line) for line in journal.splitlines()]
+    require_idle(authority, run_root)
+    if any(row["record"] in ("rebased", "invalidated") for row in rows):
+        raise ForkRefusal("fork_parent_edited", "the parent's journal holds a rebased or invalidated record")
+    node = provider_node(authority.program, args.at)
+    identity = first_start(rows, args.at)
     row = snapshot_row(Path(args.snapshots), args.run_id, identity, journal)
-    literal = site_nodes(authority.program)[args.at]["policy"]["model"]
-    path, line, column = literal["@"]["span"].rsplit(":", 2)
-    return Prepared(workspace, run_root, args.at, identity, Path(args.snapshots) / args.run_id / str(row["seq"]),
-                    row["journal_bytes"], Path(path), int(line), int(column), json.dumps(literal["v"]),
-                    json.dumps(args.model))
+    snapshot = Path(args.snapshots) / args.run_id / str(row["seq"])
+    edits = () if args.rerun else setting_edits(args, node, authority.header, workspace, snapshot)
+    require_supported(authority.program)
+    return Prepared(workspace, run_root, args.at, identity, row, snapshot, journal, authority.program.digest, edits)
 
 
-def first_start(journal: bytes, site: str) -> str:
+def require_idle(authority, run_root: Path) -> None:
+    """No writer holds `run.lock` and the journal has no pending start."""
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.evaluated.memo import read_memo
+
+    descriptor = os.open(run_root / "run.lock", os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ForkRefusal("fork_parent_running", f"a writer holds {run_root / 'run.lock'}") from None
+    finally:
+        os.close(descriptor)
+    if read_memo(authority.memo_path, site_classes(authority.program)).pending_starts:
+        raise ForkRefusal("fork_parent_running", "the parent's journal has a pending start")
+
+
+def provider_node(program, site: str):
+    from orchestrator.workflow.evaluated.machine import site_nodes
+
+    node = site_nodes(program).get(site)
+    if node is None:
+        raise ForkRefusal("fork_site_unknown", f"{site} is not a site of the parent's program")
+    if node["class"] != "provider":
+        raise ForkRefusal("fork_site_not_provider", f"{site} is a {node['class']} site")
+    return node
+
+
+def require_supported(program) -> None:
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.evaluated.parallel import has_parallel
+
+    found = sorted(UNSUPPORTED_CLASSES & set(site_classes(program).values())) + (
+        ["parallel map"] if has_parallel(program) else [])
+    if found:
+        raise ForkRefusal("fork_class_unsupported", f"the parent's program holds {', '.join(found)}")
+
+
+def first_start(rows: list[dict], site: str) -> str:
     """The identity of the first `started` row whose site key is `site`."""
     from orchestrator.workflow.evaluated.memo_reducer import _DYNAMIC_INDEX
 
-    for line in journal.splitlines():
-        row = json.loads(line)
+    for row in rows:
         if row["record"] == "started" and site in (row["identity"], _DYNAMIC_INDEX.sub("[*]", row["identity"])):
             return row["identity"]
     raise ForkRefusal("fork_site_not_reached", f"the parent started no effect of {site}")
@@ -112,15 +184,70 @@ def snapshot_row(root: Path, run_id: str, identity: str, journal: bytes) -> dict
     return row
 
 
-def require_same_path(workspace: Path) -> None:
-    probe = ["bwrap", "--dev-bind", "/", "/", "--bind", str(workspace), str(workspace), "true"]
-    if shutil.which("bwrap") is None or subprocess.run(probe, capture_output=True).returncode:
-        raise ForkRefusal("fork_same_path_unavailable", f"`{' '.join(probe)}` fails here")
+# ---- the edit (F2) -----------------------------------------------------------------------------------------------
+
+def setting_edits(args, node, header, workspace: Path, snapshot: Path) -> tuple[Edit, ...]:
+    edits = [literal_edit(node, setting, getattr(args, setting)) for setting in LITERAL_SETTINGS
+             if getattr(args, setting) is not None]
+    if args.provider is not None:
+        edits.insert(0, role_edit(node, args.provider, header, workspace, snapshot))
+    if not edits:
+        raise ForkRefusal("fork_no_change", "name --provider, --model or --effort, or --rerun")
+    if all(edit.old == edit.new for edit in edits):
+        raise ForkRefusal("fork_no_change", "every setting named already has that value at the site")
+    return tuple(edits)
 
 
-def make(prepared: Prepared, into: Path) -> str:
-    """Write FORK_DIR (the snapshot, the run root, the edited source) and return the plan token computed in the
-    namespace."""
+def literal_edit(node, setting: str, value: str) -> Edit:
+    literal = node["policy"].get(setting)
+    if literal is None or literal.get("k") != "lit" or not isinstance(literal.get("v"), str):
+        raise ForkRefusal("fork_setting_not_literal", f":{setting} is not a string literal at the call form")
+    path, line, column = _position(literal)
+    return Edit(setting, path, line, column, json.dumps(literal["v"]), json.dumps(value), literal["v"], value)
+
+
+def role_edit(node, role: str, header, workspace: Path, snapshot: Path) -> Edit:
+    """The role symbol after `(provider-result` at the call form's recorded position."""
+    manifest = workspace / header["resume_request"]["provider_externs_path"]
+    if role not in json.loads(manifest.read_text(encoding="utf-8")):
+        raise ForkRefusal("fork_provider_unbound", f"{manifest} binds no role {role}")
+    path, line, column = _position(node)
+    text = source_text(path, workspace, snapshot).splitlines()[line - 1][column - 1:]
+    found = re.match(r"\(provider-result(\s+)([^\s()]+)", text)
+    if found is None:
+        raise ForkRefusal("fork_setting_not_literal", f"{path}:{line}:{column} is not a provider-result form")
+    start = column + len("(provider-result") + len(found.group(1))
+    return Edit("provider", path, line, start, found.group(2), role, found.group(2), role)
+
+
+def _position(node) -> tuple[Path, int, int]:
+    path, line, column = node["@"]["span"].rsplit(":", 2)
+    return Path(path), int(line), int(column)
+
+
+def source_text(path: Path, workspace: Path, snapshot: Path) -> str:
+    """The source as the parent ran it: the snapshot's copy of a file inside the workspace, else the file itself."""
+    inside = workspace in path.parents
+    return (snapshot / path.relative_to(workspace) if inside else path).read_text(encoding="utf-8")
+
+
+def edited(text: str, edits) -> str:
+    """`text` with each edit's `old` at its position replaced by `new`, right to left."""
+    lines = text.splitlines(keepends=True)
+    for edit in sorted(edits, key=lambda edit: (edit.line, edit.column), reverse=True):
+        line, start = lines[edit.line - 1], edit.column - 1
+        if line[start:start + len(edit.old)] != edit.old:
+            raise ForkRefusal("fork_setting_not_literal", f"{edit.path}:{edit.line}:{edit.column} does not hold "
+                              f"{edit.old}")
+        lines[edit.line - 1] = line[:start] + edit.new + line[start + len(edit.old):]
+    return "".join(lines)
+
+
+# ---- the fork directory ------------------------------------------------------------------------------------------
+
+def make(prepared: Prepared, into: Path) -> dict:
+    """Write FORK_DIR (the snapshot, the run root, the edited sources), check the cut in the namespace and write
+    `fork.json` (F3, F6); return the record."""
     target = into / "workspace"
     target.mkdir(parents=True)
     copy_tree(prepared.snapshot, target)
@@ -128,37 +255,90 @@ def make(prepared: Prepared, into: Path) -> str:
     run_copy.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cp", "-a", "--reflink=auto", "--", str(prepared.run_root), str(run_copy)], check=True,
                    capture_output=True)
-    source = target / prepared.source.relative_to(prepared.workspace)
-    source.write_text(edited(source.read_text(encoding="utf-8"), prepared), encoding="utf-8")
-    planned = subprocess.run(namespace(prepared.workspace, into) + [
-        sys.executable, "-m", PLAN_MODULE, "plan", prepared.run_root.name, prepared.site, prepared.identity,
-        str(prepared.journal_bytes)], capture_output=True, text=True)
-    answer = json.loads(planned.stdout.splitlines()[-1]) if planned.stdout.strip() else {
-        "code": "fork_plan_failed", "message": planned.stderr.strip()}
-    if planned.returncode:
-        raise ForkRefusal(answer["code"], answer["message"])
-    return answer["token"]
+    binds = write_sources(prepared, into)
+    mode = "plan" if prepared.edits else "rerun"
+    answer = inside(prepared.workspace, into, binds, [mode, prepared.run_root.name, prepared.site, prepared.identity,
+                                                      str(prepared.row["journal_bytes"])])
+    record = {"parent": {"workspace": str(prepared.workspace), "run_id": prepared.run_root.name,
+                         "program_digest": prepared.program_digest, "journal_bytes": len(prepared.journal),
+                         "journal_sha256": hashlib.sha256(prepared.journal).hexdigest()},
+              "snapshot": {key: prepared.row[key] for key in ("seq", "identity", "journal_bytes")},
+              "site": prepared.site,
+              "changes": [{"setting": edit.setting, "before": edit.before, "after": edit.after}
+                          for edit in prepared.edits],
+              "program_digest": answer["program_digest"], "token": answer["token"], "binds": binds}
+    (into / "fork.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record
 
 
-def edited(text: str, prepared: Prepared) -> str:
-    """`text` with the literal at the recorded position replaced (F2)."""
-    lines = text.splitlines(keepends=True)
-    line, start = lines[prepared.line - 1], prepared.column - 1
-    if line[start:start + len(prepared.old)] != prepared.old:
-        raise ForkRefusal("fork_setting_not_literal", f"{prepared.source}:{prepared.line}:{prepared.column} does not "
-                          f"hold {prepared.old}")
-    lines[prepared.line - 1] = line[:start] + prepared.new + line[start + len(prepared.old):]
-    return "".join(lines)
+def write_sources(prepared: Prepared, into: Path) -> list[list[str]]:
+    """Write each edited source: in the fork's workspace when it lies in the parent's, else under FORK_DIR/sources/
+    with a read-only bind at its own path; return the binds `[copy, original]`."""
+    binds = []
+    for index, path in enumerate(sorted({edit.path for edit in prepared.edits})):
+        text = edited(source_text(path, prepared.workspace, prepared.snapshot),
+                      [edit for edit in prepared.edits if edit.path == path])
+        inside_workspace = prepared.workspace in path.parents
+        copy = (into / "workspace" / path.relative_to(prepared.workspace) if inside_workspace
+                else into / "sources" / str(index) / path.name)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(text, encoding="utf-8")
+        binds += [] if inside_workspace else [[str(copy), str(path)]]
+    return binds
 
 
-def namespace(workspace: Path, into: Path) -> list[str]:
-    """The `bwrap` prefix that puts FORK_DIR/workspace at the parent workspace's path (F4)."""
-    return ["bwrap", "--dev-bind", "/", "/", "--bind", str(into / "workspace"), str(workspace),
+def require_same_path(workspace: Path) -> None:
+    probe = ["bwrap", "--dev-bind", "/", "/", "--bind", str(workspace), str(workspace), "true"]
+    if shutil.which("bwrap") is None or subprocess.run(probe, capture_output=True).returncode:
+        raise ForkRefusal("fork_same_path_unavailable", f"`{' '.join(probe)}` fails here")
+
+
+def namespace(workspace: Path, into: Path, binds) -> list[str]:
+    """The `bwrap` prefix that puts FORK_DIR/workspace at the parent workspace's path and each edited outside
+    source at its own (F4)."""
+    sources = [option for copy, original in binds for option in ("--ro-bind", copy, original)]
+    return ["bwrap", "--dev-bind", "/", "/", "--bind", str(into / "workspace"), str(workspace), *sources,
             "--chdir", str(workspace), "--die-with-parent", "--"]
 
 
-def in_namespace(workspace: Path, into: Path, command: list[str]) -> int:
-    return subprocess.run(namespace(workspace, into) + command).returncode
+def inside(workspace: Path, into: Path, binds, arguments: list[str]) -> dict:
+    """Run this module's plan or rerun step in the namespace; its answer, or its refusal raised."""
+    done = subprocess.run(namespace(workspace, into, binds) + [sys.executable, "-m", PLAN_MODULE, *arguments],
+                          capture_output=True, text=True)
+    answer = json.loads(done.stdout.splitlines()[-1]) if done.stdout.strip() else {
+        "code": "fork_plan_failed", "message": done.stderr.strip()}
+    if done.returncode:
+        raise ForkRefusal(answer["code"], answer["message"])
+    return answer
+
+
+def continue_fork(into: Path) -> int:
+    """Resume the fork in its namespace: accepting its plan's token the first time, plain `resume` after (F8)."""
+    record = json.loads((into / "fork.json").read_text(encoding="utf-8"))
+    run_id, workspace = record["parent"]["run_id"], Path(record["parent"]["workspace"])
+    journal = (into / "workspace" / ".orchestrate" / "runs" / run_id / "memo.jsonl").read_bytes()
+    accepted = any(json.loads(line)["record"] == "rebased" for line in journal.splitlines())
+    accept = [f"--accept-changes={record['token']}"] if record["token"] and not accepted else []
+    return subprocess.run(namespace(workspace, into, record["binds"]) + [
+        sys.executable, "-m", "orchestrator", "resume", run_id, *accept, "--no-chat"]).returncode
+
+
+def own_usage(fork_dir: Path) -> dict:
+    """The fork's own provider attempts, those started at or after the parent's journal length (F7): `calls` and
+    `providers.usage.summed_usage` over their `usage.json`."""
+    from orchestrator.providers.pricing import load_price_table
+    from orchestrator.providers.usage import summed_usage
+
+    record = json.loads((Path(fork_dir) / "fork.json").read_text(encoding="utf-8"))
+    run_root = Path(fork_dir) / "workspace" / ".orchestrate" / "runs" / record["parent"]["run_id"]
+    usages, offset = [], 0
+    for line in (run_root / "memo.jsonl").read_bytes().splitlines(keepends=True):
+        row, start, offset = json.loads(line), offset, offset + len(line)
+        attempt = run_root / Path(row.get("result_path") or ".").parent
+        if row["record"] == "started" and start >= record["parent"]["journal_bytes"] and (attempt / "prompt.txt").is_file():
+            usage = attempt / "usage.json"
+            usages.append(json.loads(usage.read_text(encoding="utf-8")) if usage.is_file() else None)
+    return {"calls": len(usages), **summed_usage(usages, load_price_table())}
 
 
 # ---- inside the namespace ----------------------------------------------------------------------------------------
@@ -181,8 +361,32 @@ def plan_inside(run_id: str, site: str, identity: str, journal_bytes: int) -> di
         plan = compute_plan(authority, candidate, inputs, workspace=workspace, provider_io=provider_io)
     finally:
         files.close()
-    check_cut(plan, identity, journal_bytes)
+    check_cut(plan.runs_first, plan.kept, plan.cancelled, identity, journal_bytes, plan.cut_reason)
     return {"token": plan.token, "program_digest": candidate.digest}
+
+
+def rerun_inside(run_id: str, site: str, identity: str, journal_bytes: int) -> dict:
+    """Run in the fork's namespace: invalidate `identity`'s commit, then require that the workspace as restored
+    changes no kept commit's input (the plan under the run's own program has nothing to accept) (F9)."""
+    from orchestrator.cli.commands.invalidate import invalidate_run
+    from orchestrator.workflow.evaluated.authority import load_run_authority
+    from orchestrator.workflow.evaluated.machine import site_classes
+    from orchestrator.workflow.evaluated.memo import read_memo
+    from orchestrator.workflow.evaluated.rebase import PlanRefusal, plan_resume
+
+    workspace = Path.cwd()
+    run_root = workspace / ".orchestrate" / "runs" / run_id
+    invalidate_run(run_id, identity)
+    try:
+        plan = plan_resume(run_root, workspace)
+    except PlanRefusal as exc:
+        if exc.code != "resume_preflight_failed":
+            raise
+        authority = load_run_authority(run_root)
+        commits = read_memo(authority.memo_path, site_classes(authority.program)).active_commits.values()
+        check_cut((identity,), commits, (), identity, journal_bytes, "a commit after the snapshot is kept")
+        return {"token": None, "program_digest": authority.program.digest}
+    raise ForkRefusal("fork_cut_moved", f"the restored workspace changes a kept step's input: {plan.cut_reason}")
 
 
 def _candidate(run_root: Path, workspace: Path, files):
@@ -205,16 +409,16 @@ def changed_sites(stored, fresh) -> list[str]:
     return [line.strip().split(None, 1)[1] for line in _changed_sites(stored, fresh)]
 
 
-def check_cut(plan, identity: str, journal_bytes: int) -> None:
-    if (plan.runs_first != (identity,) or any(entry.offset >= journal_bytes for entry in plan.kept)
-            or any(entry.offset < journal_bytes for entry in plan.cancelled)):
-        raise ForkRefusal("fork_cut_moved", f"the plan runs {list(plan.runs_first)} first, not {identity}: "
-                          f"{plan.cut_reason}")
+def check_cut(runs_first, kept, cancelled, identity: str, journal_bytes: int, reason: str) -> None:
+    if (tuple(runs_first) != (identity,) or any(entry.offset >= journal_bytes for entry in kept)
+            or any(entry.offset < journal_bytes for entry in cancelled)):
+        raise ForkRefusal("fork_cut_moved", f"the plan runs {list(runs_first)} first, not {identity}: {reason}")
 
 
 if __name__ == "__main__":
+    step = {"plan": plan_inside, "rerun": rerun_inside}[sys.argv[1]]
     try:
-        print(json.dumps(plan_inside(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))))
+        print(json.dumps(step(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))))
     except (OSError, ValueError) as exc:
         print(json.dumps({"code": getattr(exc, "code", "fork_plan_failed"), "message": str(exc)}))
         sys.exit(2)
