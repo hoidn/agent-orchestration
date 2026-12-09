@@ -160,3 +160,108 @@ def test_every_figure_of_the_report_is_in_the_log(tmp_path):
     whole = result.stdout.split("\nscreen ", 1)[1].splitlines()[1]
     assert FIGURE.findall(whole)[:3] == [str(len(rows)), str(sum(row["run_equivalent_calls"] for row in rows)),
                                          f"{sum(row['run_equivalent_usd'] for row in rows):.4f}"], result.stdout
+
+
+# ---- T4: the combined choice, run whole ------------------------------------------------------------------------
+
+VERIFY = '''import sys
+from pathlib import Path
+sys.exit(0 if Path("docs.md").read_text() == "docs\\n" else 1)
+'''
+
+
+def _whole(rows: list[dict]) -> list[dict]:
+    return [row for row in rows if row["tag"] == "whole"]
+
+
+def test_the_patch_applies_to_the_parents_source_and_compiles(tmp_path):
+    kit, run_id = _parent(tmp_path, flaws=P7_FLAWS)
+    source = (kit.ws / "pipe.orc").read_text()
+    result = _tune(kit, run_id, tmp_path, [HAIKU, LUNA])
+    copy = tmp_path / "copy"
+    shutil.copytree(kit.ws, copy, ignore=shutil.ignore_patterns(".orchestrate"))
+    applied = subprocess.run(["patch", "-p1", "-i", str(tmp_path / "out" / "tuned.patch")], cwd=copy,
+                             capture_output=True, text=True)
+    compiled = kit.orc("compile", "pipe.orc", *fork_tune_kit.MANIFESTS[:6], cwd=copy)
+    assert (applied.returncode, compiled.returncode, (kit.ws / "pipe.orc").read_text() == source) == (0, 0, True), (
+        result.stderr, applied.stdout, compiled.stderr)
+    patched = (copy / "pipe.orc").read_text()
+    assert (patched.count('"claude-haiku-5-5"'), patched.count('"gpt-6-luna"'), patched.count("providers.codex"),
+            patched.count(f'"{PARENT_MODEL}"')) == (2, 1, 1, 0)
+    assert FIGURE.findall(_lines(result, "tuned")[0])[:1] == ["3"]
+
+
+def test_confirm_runs_the_patched_program_whole_under_new_run_ids(tmp_path):
+    kit, run_id = _parent(tmp_path, flaws=P7_FLAWS)
+    result = _tune(kit, run_id, tmp_path, [HAIKU, LUNA], "--confirm", "2")
+    whole = _whole(_log(tmp_path))
+    assert (result.returncode, len(whole), len({row["run_id"] for row in whole} | {run_id}), [row["pass"] for row in whole],
+            [row["own_calls"] for row in whole]) == (0, 2, 3, [True, True], [3, 3]), result.stderr
+    for row in whole:
+        rows = [json.loads(line) for line in (Path(row["run_root"]) / "memo.jsonl").read_text().splitlines()]
+        assert ([entry["identity"] for entry in rows if entry["record"] == "started"],
+                [entry for entry in rows if entry["record"] in ("rebased", "invalidated")]) == (
+            [SITE.format(name) for name in ("plan", "change", "docs", "report")], [])
+    confirm_calls = [(call["tool"], call["role"], call["model"]) for call in kit.calls()[-6:]]
+    assert confirm_calls == [("claude", "plan", "claude-haiku-5-5"), ("codex", "change", "gpt-6-luna"),
+                             ("claude", "docs", "claude-haiku-5-5")] * 2
+    fork = Path(_forks(_log(tmp_path), SITE.format("docs"))[0]["fork"])
+    assert ([path.name for path in (fork / "workspace").iterdir()], (fork / "fork.json").exists(),
+            [path.name for path in (fork / "workspace" / ".orchestrate" / "runs").iterdir()]) == (
+        [".orchestrate"], True, [run_id])
+
+
+def test_choices_that_fail_together_fail_the_confirmation(tmp_path):
+    """The cheap planner marks its plan; the cheap coder writes a wrong file after a marked plan: each passes at its
+    own site, and together they fail."""
+    from orchestrator.cli.commands.tune import decide
+
+    kit, run_id = _parent(tmp_path, flaws={"claude-haiku-5-5": {"plan": "mark", "change": "wrong_if_marked"}})
+    result = _tune(kit, run_id, tmp_path, [HAIKU])
+    rows = _log(tmp_path)
+    assert [decide(rows, SITE.format(name), 1)[1] for name in ("plan", "change")] == [HAIKU, HAIKU], result.stderr
+    assert [row["pass"] for row in _whole(rows)] == [False]
+    assert (FIGURE.findall(_lines(result, "result")[0])[:2], FIGURE.findall(_lines(result, "combined")[0])[:2]) == (
+        ["0", "1"], ["1", "1"]), result.stdout
+
+
+def test_verify_decides_and_no_step_can_read_it(tmp_path):
+    """The cheap model writes a wrong `docs.md` at `docs`: the pipeline's check passes, `--verify` does not."""
+    from orchestrator.cli.commands.tune import decide
+
+    kit, run_id = _parent(tmp_path, flaws={"claude-haiku-5-5": {"docs": "wrong"}})
+    verifier = tmp_path / "hidden" / "verify_docs.py"
+    verifier.parent.mkdir()
+    verifier.write_text(VERIFY)
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--verify", f"python {verifier}")
+    rows = _log(tmp_path)
+    docs = [row for row in _forks(rows, SITE.format("docs")) if row["setting"] == HAIKU]
+    assert ([(row["check"], row["verify"], row["pass"]) for row in docs], decide(rows, SITE.format("docs"), 1)[0],
+            [row["verify"] for row in _whole(rows)]) == ([(True, False, False)], "kept", [True]), result.stderr
+    seen = [path for root in (tmp_path / "out", kit.ws) for path in root.rglob("*")
+            if path.is_file() and "verify_docs" in path.read_text(errors="replace")]
+    assert seen == []
+
+
+def test_only_whole_runs_reach_the_result_line(tmp_path):
+    kit, run_id = _parent(tmp_path, flaws=P7_FLAWS)
+    result = _tune(kit, run_id, tmp_path, [HAIKU, LUNA], "--confirm", "2")
+    rows = _log(tmp_path)
+    whole, forks = _whole(rows), [row for row in rows if row["tag"] == "inherited"]
+    parent_cost = sum(row["own_cost_usd"] for row in forks if row["setting"] == "control" and row["site"] == SITE.format("plan"))
+    share = sum(row["own_cost_usd"] for row in whole) / len(whole) / parent_cost * 100
+    assert (FIGURE.findall(_lines(result, "result")[0])[:3], FIGURE.findall(_lines(result, "confirm")[0])[:2],
+            _lines(result, "combined"), len(forks)) == (
+        ["2", "2", f"{share:.1f}%"], ["2", "2/2"], [], 9), result.stdout
+
+
+def test_repeats_require_every_fork_of_a_setting_to_pass():
+    from orchestrator.cli.commands.tune import decide
+
+    def row(setting, passed, cost):
+        return {"tag": "inherited", "site": "s", "setting": setting, "pass": passed, "run_equivalent_usd": cost}
+
+    rows = [row("control", True, 1.0), row("control", True, 1.0), row(HAIKU, True, 0.1), row(HAIKU, False, 0.1),
+            row(LUNA, True, 0.3), row(LUNA, True, 0.5)]
+    assert (decide(rows, "s", 2), decide(rows[:4], "s", 2), decide(rows[:1], "s", 2)) == (
+        ("chosen", LUNA), ("kept", None), ("not screened", None))

@@ -659,7 +659,11 @@ def create_parser() -> argparse.ArgumentParser:
                              help='JSON list of {"provider", "model", "effort"} settings, in order of preference')
     tune_parser.add_argument('--out', required=True, metavar='OUT', help='The new directory for the log and forks')
     tune_parser.add_argument('--check', metavar='SITE[:FIELD]', help='The command site and Bool field that decide')
+    tune_parser.add_argument('--verify', metavar='CMD',
+                             help='A command that must also exit 0 in a run\'s final workspace; no step sees it')
     tune_parser.add_argument('--repeats', type=int, default=1, metavar='K', help='Forks per setting (default 1)')
+    tune_parser.add_argument('--confirm', type=int, default=1, metavar='N',
+                             help='Whole runs of the combined choice (default 1)')
     tune_parser.add_argument('--max-calls', type=int, metavar='N', help='Stop before a run past N own provider calls')
     tune_parser.add_argument('--max-cost-usd', type=usd, metavar='USD', help='Stop once own priced usage reaches USD')
 

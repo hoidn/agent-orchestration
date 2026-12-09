@@ -1,5 +1,5 @@
-"""`orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SITE[:FIELD]] [--repeats K]
-[--max-calls N] [--max-cost-usd X]` (design run_fork_and_tune, T1 to T9).
+"""`orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SITE[:FIELD]] [--verify CMD]
+[--repeats K] [--confirm N] [--max-calls N] [--max-cost-usd X]` (design run_fork_and_tune, T1 to T9).
 
 Per provider site of a finished, passing parent run, `tune` forks with the parent's own setting (the control) and
 with each candidate setting, reads the pipeline's check in each fork, and reports per site the cheapest setting that
@@ -9,8 +9,14 @@ evidence (`inherited`); only whole runs are results.
 The check is found by contract (T2): the one `command` site whose result is a record with one `Bool` field, or the
 one `--check` names. Before any fork runs, `tune` makes every fork it will need with `fork --no-run` and refuses,
 naming the site and the fork's code, when any is refused; a site whose setting is not a literal is listed as not
-tunable. `OUT/tune.jsonl` holds one row per fork (T8); the printed report is computed from those rows and the
-parent's usage.
+tunable. `OUT/tune.jsonl` holds one row per fork and per confirmation run (T8); the printed report is computed from
+those rows and the parent's usage. A fork's workspace is deleted once its row is written; its run root and
+`fork.json` are kept.
+
+The combined choice is written as `OUT/tuned.patch` and run whole `--confirm` times from the parent's first snapshot,
+under the parent's recipe, at the parent's path (T7); only those runs reach the report's `result` line, and a choice
+that passed per site and failed combined is reported as that (`combined`). `--verify CMD` must also exit 0 in a
+run's final workspace, in the run's namespace; CMD is an argument of `tune` and is written nowhere a step can read.
 
 Depends on the public `orchestrator fork` command (run as a subprocess) and on readers: the parent's checked program
 and journal, the snapshot index, and the attempts' `usage.json`. Writes only under OUT and the forks it makes; never
@@ -20,15 +26,19 @@ the parent's run root or workspace.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import difflib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 
-from orchestrator.cli.commands.fork import (ForkRefusal, first_start, literal_edit, own_usage, provider_attempts,
-                                            site_role, snapshot_row, usage_of, bound_roles)
+from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, literal_edit, namespace, own_usage,
+                                            provider_attempts, role_edit, site_role, snapshot_row, source_text,
+                                            usage_of, bound_roles)
+from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
 BOOL = {"kind": "primitive", "name": "Bool"}
 
@@ -93,6 +103,7 @@ def tune_command(args) -> int:
     status = 0
     try:
         screen(tune)
+        confirm(tune)
     except TuneStop as exc:
         print(f"[{exc.code}] {exc}", file=sys.stderr)
         status = 1
@@ -108,9 +119,9 @@ def prepare(args, workspace: Path) -> Tune:
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
     authority = load_run_authority(run_root)
     check = find_check(authority.program, args.check)
-    if not check_passes(run_root, check):
+    if not check_passes(run_root, check) or not parent_verifies(args, workspace):
         raise TuneRefusal("tune_parent_not_passing", f"run {args.run_id} did not complete with {check[0]} "
-                          f".{check[1]} true")
+                          f".{check[1]} true" + (" and --verify passing" if args.verify else ""))
     candidates = load_candidates(Path(args.candidates), bound_roles(authority.header, workspace))
     sites = reached_sites(authority, run_root, Path(args.snapshots), workspace)
     out = Path(os.path.abspath(args.out))
@@ -159,6 +170,25 @@ def check_passes(run_root: Path, check: tuple[str, str]) -> bool:
     values = [row["value"] for row in rows if row["record"] == "committed"
               and check[0] in (row["identity"], _DYNAMIC_INDEX.sub("[*]", row["identity"]))]
     return completed and bool(values) and values[-1].get(check[1]) is True
+
+
+def parent_verifies(args, workspace: Path) -> bool:
+    """`--verify` in a copy of the parent's final workspace bound at its path, so CMD cannot write the parent."""
+    if not args.verify:
+        return True
+    into = Path(os.path.abspath(args.out)).with_name(Path(args.out).name + ".parent-verify")
+    (into / "workspace").mkdir(parents=True)
+    try:
+        copy_tree(workspace, into / "workspace")
+        return verifies(args.verify, workspace, into, [])
+    finally:
+        shutil.rmtree(into)
+
+
+def verifies(command: str, workspace: Path, into: Path, binds) -> bool:
+    """CMD (split as a shell would, run without one) exits 0 in INTO/workspace bound at the parent's path."""
+    done = subprocess.run(namespace(workspace, into, binds) + shlex.split(command), capture_output=True)
+    return done.returncode == 0
 
 
 def load_candidates(path: Path, roles: set[str]) -> list[dict]:
@@ -285,17 +315,38 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
         status = _orc(tune, _fork_argv(tune, site, setting, into), stdout=log).returncode
     if status == 2:
         raise TuneStop("tune_site_refused", f"{site.key}: the fork into {into} was refused (see its log)")
-    run_root = into / "workspace" / tune.run_root.relative_to(tune.workspace)
+    relative = tune.run_root.relative_to(tune.workspace)
     own = own_usage(into)
-    passed = check_passes(run_root, tune.check)
+    passed, verified = answers(tune, into, relative, json.loads((into / "fork.json").read_text())["binds"])
     row = {"tag": "inherited", "site": site.key, "setting": setting, "fork": str(into), "exit": status,
-           "check": passed, "verify": None, "pass": passed, "own_calls": own["calls"],
+           "check": passed, "verify": verified, "pass": passed and verified is not False, "own_calls": own["calls"],
            "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": site.calls_before + own["calls"],
            "run_equivalent_usd": site.cost_before + (own["cost_usd"] or 0.0)}
     _append(tune, row)
+    strip_workspace(into, relative)
+    _require_metered(own, into)
+    return row
+
+
+def answers(tune: Tune, into: Path, relative: Path, binds) -> tuple[bool, bool | None]:
+    """(the check, `--verify` or None) of the run in INTO/workspace."""
+    run_root = into / "workspace" / relative
+    verified = verifies(tune.args.verify, tune.workspace, into, binds) if tune.args.verify else None
+    return check_passes(run_root, tune.check), verified
+
+
+def strip_workspace(into: Path, relative: Path) -> None:
+    """Delete a fork's workspace once its row is written, keeping its run root at its place (T8)."""
+    kept = into / "run-root"
+    (into / "workspace" / relative).rename(kept)
+    shutil.rmtree(into / "workspace")
+    (into / "workspace" / relative).parent.mkdir(parents=True)
+    kept.rename(into / "workspace" / relative)
+
+
+def _require_metered(own: dict, into: Path) -> None:
     if own["unknown_attempts"] or own["partial"]:
         raise TuneStop("tune_unmetered", f"an attempt of {into} has no complete priced usage")
-    return row
 
 
 def require_budget(tune: Tune, upcoming: int) -> None:
@@ -327,6 +378,89 @@ def _orc(tune: Tune, argv: list[str], *, capture: bool = False, stdout=None):
     """`python -m orchestrator ARGV` in the parent's workspace."""
     output = {"capture_output": True} if capture else {"stdout": stdout, "stderr": subprocess.STDOUT}
     return subprocess.run([sys.executable, "-m", "orchestrator", *argv], cwd=tune.workspace, text=True, **output)
+
+
+# ---- the combined choice, run whole (T7) ------------------------------------------------------------------------
+
+def confirm(tune: Tune) -> None:
+    """Write `tuned.patch` and run the patched program whole `--confirm` times; nothing when no site changed."""
+    sources = patched_sources(tune)
+    if not sources:
+        return
+    (tune.out / "tuned.patch").write_text("".join(
+        _diff(tune, path, before, after) for path, (before, after) in sources.items()), encoding="utf-8")
+    for number in range(1, tune.args.confirm + 1):
+        require_budget(tune, tune.parent["calls"])
+        whole_row(tune, number, sources)
+
+
+def choices(tune: Tune) -> dict[str, dict]:
+    """The chosen candidate per site that has one (T6)."""
+    decided = {site.key: decide(tune.rows, site.key, tune.args.repeats) for site in tune.tunable}
+    return {key: setting for key, (status, setting) in decided.items() if status == "chosen"}
+
+
+def patched_sources(tune: Tune) -> dict[Path, tuple[str, str]]:
+    """{source file: (text as the parent ran it, text with every choice applied)}, from the first snapshot."""
+    first = first_snapshot(tune)
+    edits = []
+    for site in tune.tunable:
+        setting = choices(tune).get(site.key)
+        if setting is not None:
+            edits += [role_edit(site.node, setting["provider"], tune.header, tune.workspace, first),
+                      literal_edit(site.node, "model", setting["model"]),
+                      literal_edit(site.node, "effort", setting["effort"])]
+    sources = {}
+    for path in sorted({edit.path for edit in edits}):
+        before = source_text(path, tune.workspace, first)
+        sources[path] = (before, edited(before, [edit for edit in edits if edit.path == path]))
+    return sources
+
+
+def first_snapshot(tune: Tune) -> Path:
+    """`DIR/<run id>/<seq>` of the snapshot taken before the run's first effect (S1)."""
+    row = next(row for row in index_rows(Path(tune.args.snapshots), tune.run_root.name) if row["identity"] is None)
+    return Path(tune.args.snapshots) / tune.run_root.name / str(row["seq"])
+
+
+def _diff(tune: Tune, path: Path, before: str, after: str) -> str:
+    inside = tune.workspace in path.parents
+    name = path.relative_to(tune.workspace).as_posix() if inside else str(path)
+    labels = (f"a/{name}", f"b/{name}") if inside else (name, name)
+    return "".join(difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True), *labels))
+
+
+def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> dict:
+    """One run of the patched program from the first snapshot, under the parent's recipe, at the parent's path."""
+    from orchestrator.cli.recovery import run_command
+
+    into = tune.out / f"confirm-{number}"
+    copy_tree(first_snapshot(tune), _made(into / "workspace"))
+    binds = []
+    for index, (path, (_before, after)) in enumerate(sources.items()):
+        inside = tune.workspace in path.parents
+        copy = into / "workspace" / path.relative_to(tune.workspace) if inside else into / "sources" / str(index) / path.name
+        _made(copy.parent).joinpath(copy.name).write_text(after, encoding="utf-8")
+        binds += [] if inside else [[str(copy), str(path)]]
+    recipe = shlex.split(run_command(tune.header, launcher="", state_dir=None))
+    with open(tune.out / f"confirm-{number}.log", "w", encoding="utf-8") as log:
+        status = subprocess.run(namespace(tune.workspace, into, binds) + [
+            sys.executable, "-m", "orchestrator", *recipe, "--no-chat"], stdout=log, stderr=subprocess.STDOUT).returncode
+    (run_root,) = (into / "workspace" / ".orchestrate" / "runs").iterdir()
+    own = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
+    passed, verified = answers(tune, into, run_root.relative_to(into / "workspace"), binds)
+    row = {"tag": "whole", "site": None, "setting": "tuned", "confirm": str(into), "run_id": run_root.name,
+           "run_root": str(run_root), "exit": status, "check": passed, "verify": verified,
+           "pass": passed and verified is not False, "own_calls": own["calls"], "own_cost_usd": own["cost_usd"] or 0.0,
+           "run_equivalent_calls": own["calls"], "run_equivalent_usd": own["cost_usd"] or 0.0}
+    _append(tune, row)
+    _require_metered(own, into)
+    return row
+
+
+def _made(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
 
 
 # ---- the decision and the report ---------------------------------------------------------------------------------
@@ -369,7 +503,7 @@ def report(tune: Tune) -> str:
               f"  {'against parent':>14}"]
     for site in tune.tunable:
         lines += _site_lines(tune, site, parent_cost)
-    lines += ["", *_screen_lines(tune)]
+    lines += ["", *_screen_lines(tune), *_whole_lines(tune, parent_cost)]
     return "\n".join(lines)
 
 
@@ -398,3 +532,26 @@ def _screen_lines(tune: Tune) -> list[str]:
             f"         the same {len(forks)} as whole runs, from the parent's recorded usage: "
             f"{sum(row['run_equivalent_calls'] for row in forks)} calls, "
             f"USD {sum(row['run_equivalent_usd'] for row in forks):.4f}"]
+
+
+def _whole_lines(tune: Tune, parent_cost: float) -> list[str]:
+    """`tuned`, `confirm`, `result` and, when per-site choices failed together, `combined`: only whole runs count."""
+    changed = len(choices(tune))
+    if not changed:
+        return ["tuned    no site changed: the parent's settings are kept and nothing is confirmed"]
+    whole = [row for row in tune.rows if row["tag"] == "whole"]
+    passes, runs = sum(row["pass"] for row in whole), len(whole)
+    decider = "the check and --verify" if tune.args.verify else "the check"
+    lines = [f"tuned    {tune.out / 'tuned.patch'}: {changed} sites changed",
+             f"confirm  {runs} whole runs of the patched program: {decider} passed {passes}/{runs}, "
+             f"{sum(row['own_calls'] for row in whole)} calls, USD {sum(row['own_cost_usd'] for row in whole):.4f} priced"]
+    if not runs:
+        return lines
+    share = sum(row["own_cost_usd"] for row in whole) / runs / parent_cost * 100 if parent_cost else None
+    lines.append(f"result   {passes} of {runs} whole runs of the tuned program passed {decider}"
+                 + (f" at {share:.1f}% of the parent's priced cost (USD {parent_cost:.4f})." if share is not None else "."))
+    if passes < runs:
+        lines.append(f"combined {runs - passes} of {runs} whole runs failed although each chosen setting passed at "
+                     "its own site: the per-site choices do not hold together")
+    return lines + ["         Fork rows are screening evidence (inherited) and are not counted here. One parent: "
+                    "no rate is claimed."]
