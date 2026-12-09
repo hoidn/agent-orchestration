@@ -570,7 +570,9 @@ def _execute_reported(reporter: TerminalReporter, execute, authority, inputs, *,
         reporter.run_failed()
         reporter.ended("interrupted")
         raise
-    reporter.ended(_report_outcome(reporter, authority, exit_code, value))
+    outcome = _report_outcome(reporter, authority, exit_code, value)
+    if outcome is not None:
+        reporter.ended(outcome)
     return exit_code, value
 
 
@@ -590,12 +592,13 @@ def _memo_or_none(authority):
         return None
 
 
-def _report_outcome(reporter: TerminalReporter, authority, exit_code: int, value: Any) -> str:
-    """The resume line after a failure; the result, or the waiting line of a suspended run. Returns the outcome."""
+def _report_outcome(reporter: TerminalReporter, authority, exit_code: int, value: Any) -> str | None:
+    """The resume line after a failure; the result, or the waiting line of a suspended run. Returns the outcome,
+    None for a resume preflight refusal (exit 2 with a reported error), which leaves the run as it was."""
     if exit_code != 0:
         if reporter.resumable(exit_code):
             reporter.run_failed()
-        return "failed"
+        return None if exit_code == 2 and reporter.error_code is not None else "failed"
     snapshot = _memo_or_none(authority)
     if snapshot is not None and snapshot.terminal is None:
         reporter.waiting(snapshot.suspensions)

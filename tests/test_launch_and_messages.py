@@ -139,6 +139,17 @@ def test_quiet_drops_the_summary_line(tmp_path: Path) -> None:
     assert not any(line.startswith("ended") for line in stderr.splitlines()), stderr
 
 
+def test_a_resume_refused_under_an_edited_script_prints_no_summary_line(tmp_path: Path) -> None:
+    from tests.test_workflow_evaluated_script_fix_retry import refuses_without_writes, run_four, write_four_steps
+    write_four_steps(tmp_path)
+    assert run_four(tmp_path).returncode == 0
+    (tmp_path / "s2.py").write_text((tmp_path / "s2.py").read_text() + "# edited\n")
+
+    refused = refuses_without_writes(tmp_path, "effect_input_diverged")  # the run stays completed, byte for byte
+
+    assert not any(line.startswith("ended") for line in refused.stderr.splitlines()), refused.stderr
+
+
 def test_an_offending_value_with_unicode_line_separators_stays_one_line_and_readable() -> None:
     message = str(OutputContractError([ContractViolation("missing_target", "relpath target does not exist",
                                                          {"value": "café\u2028a\u0085b\u2029c"})]))
