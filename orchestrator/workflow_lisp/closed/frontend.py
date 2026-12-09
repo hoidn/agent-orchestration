@@ -602,7 +602,7 @@ def _select_and_finalize_typed_program(
 ) -> TypedProgram:
     """Select a typed workflow without admitting it as an executable entry."""
 
-    from ..build import _select_entry_workflow_from_surface, entry_candidates_note
+    from ..build import _select_entry_workflow_from_surface, entry_candidates_note, entry_required_message
     from ..build_manifest_io import _cli_request_diagnostic
 
     available_names = [workflow.definition.name for workflow in result.typed_workflows]  # in declaration order
@@ -627,7 +627,7 @@ def _select_and_finalize_typed_program(
             if len(exported) != 1:
                 raise LispFrontendCompileError((LispFrontendDiagnostic(
                     code="entry_workflow_required",
-                    message="`--entry-workflow` is required when the entry module exports multiple workflows",
+                    message=entry_required_message(exported),
                     span=result.module.span,
                     form_path=("workflow-lisp",),
                     notes=entry_candidates_note(exported),

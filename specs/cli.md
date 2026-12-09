@@ -444,13 +444,13 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   stdout, and `--diagnostics-json` output is unchanged.
 - Entry selection: without `--entry-workflow`, a module that does not export
   exactly one workflow, or a file without `defmodule`, refuses with
-  `entry_workflow_required` (exit `2`). Its first line is unchanged; the
-  rendered diagnostic adds one line `note: workflows, in declaration order:
+  `entry_workflow_required` (exit `2`). The rendered diagnostic adds one line `note: workflows, in declaration order:
   <names>` naming the workflows `--entry-workflow` accepts (a module's
   exported workflows; when it exports none, as in a file without
   `defmodule`, every workflow of the file by its full name), at most 20,
   followed by `and <n> more` when there are more. A file without workflows
-  has no note.
+  has no note, and its first line says that the entry module has no
+  workflow to select.
 - `repl` loads and inspects module declarations/types, launches its entry through public `run`, attaches
   read-only to an evaluated run and evaluates pure expressions over captured
   bindings; see [REPL commands and diagnostics](#workflow-lisp-repl-targets-235-and-236).

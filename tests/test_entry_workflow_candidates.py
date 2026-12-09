@@ -45,3 +45,18 @@ def test_a_long_list_of_candidates_is_cut_after_twenty(tmp_path: Path) -> None:
 
     (note,) = refused.value.diagnostics[0].notes
     assert note.endswith(", ".join(names[:20]) + " and 5 more")
+
+
+@pytest.mark.parametrize("declarations", ["(defmodule lib) (export helper)", ""], ids=["module", "no-defmodule"])
+def test_a_file_without_workflows_is_told_so(tmp_path: Path, declarations: str) -> None:
+    source = tmp_path / "lib.orc"
+    source.write_text(f'(workflow-lisp (:language "0.1") (:target-dsl "2.40")\n  {declarations}\n'
+                      "  (defproc helper ((x String)) -> String x))\n", encoding="utf-8")
+
+    with pytest.raises(LispFrontendCompileError) as refused:
+        build_closed_program_bundle(FrontendBuildRequest(source_path=source, source_roots=(tmp_path,),
+                                                         workspace_root=tmp_path))
+
+    diagnostic = refused.value.diagnostics[0]
+    assert (diagnostic.code, diagnostic.message, diagnostic.notes) == (
+        "entry_workflow_required", "the entry module has no workflow to select as the entry", ())
