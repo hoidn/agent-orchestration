@@ -299,7 +299,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
     `--backup-state` have no evaluated recovery effect. Retired profiles refuse
     regardless of these flags; see [Evaluated execution](#evaluated-execution-target-235))
   - Error handling: `--on-error stop|continue|interactive` (interactive optional/post-MVP)
-  - Retries: `--max-retries <n>`, `--retry-delay <ms>`
+  - Retries: `--max-retries <n>`, `--retry-delay <ms>` (hidden; not read by evaluated execution, which prints one line saying so; see [Evaluated execution](#evaluated-execution-target-235))
 
 - Output control
   - `--quiet`, `--verbose`, `--json` (optional/post-MVP), `--log-level debug|info|warn|error`
@@ -522,7 +522,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--live-agent-*` flags, `--clean-processed` or `--archive-processed`;
   `--backup-state` has no effect, and `--debug`, `--verbose` and
   `--log-level` affect logging only. Outside `--debug`, log lines carry no
-  timestamp prefix. The run's workflow
+  timestamp prefix. When `--max-retries` or `--retry-delay` is given, `run`,
+  `py run` and `resume` print one stderr line before anything else of the
+  run, `--max-retries has no effect: a failed step is not retried by itself;
+  resume runs it again` (both flags named, with `have`, when both are
+  given), under `--quiet` too; the exit code and everything else are
+  unchanged. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
@@ -602,6 +607,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 
   ```text
   run     <run id>  <run root>
+  stopped <run id>  <how>  <when>  <n> committed steps  <time> of step time
+          <whether the program changed since>
+          cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   start   <identity>  attempt <n>
   commit  <identity>  attempt <n>
   failed  <identity>  attempt <n>  [<code>]
@@ -620,8 +628,34 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `waiting` commands run from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
-  stays first. `start` and `commit` follow the journal; effects reused from
-  the memo print nothing. A `failed` row prints its block, with the stderr
+  stays first. The `stopped` notice follows the `run` line of `run` and `py
+  run` (and the REPL's `:run`), before the first effect, when the runs root
+  holds an earlier run of the same workflow (the same header
+  `workflow_file` and requested `entry_workflow`; a header without
+  `resume_request` is not one) that stopped without completing and committed
+  at least one step. Of the newest ten such runs by `started_at`, it names
+  the newest that is `failed` or `interrupted` (no terminal and no live
+  writer) with at least one active commit, however long ago it stopped; a
+  `completed` run among them ends the search, so a run before it is not
+  named. At most one run is named. `<how>` is `failed [<code>]` or
+  `interrupted`, `<when>` the time of its last journal row as
+  `YYYY-MM-DD HH:MM:SS UTC`, `<n> committed steps` (`1 committed step`) its
+  active commits and `<time> of step time` the sum of their recorded
+  durations. The second line is `the program is unchanged; to continue that
+  run instead of starting over:` when the new run's program digest equals
+  the program in force of that run (the last `rebased` record's, else the
+  header's), and otherwise `the program was edited since; resume prints a
+  plan of the steps it keeps and cancels:` (the `resume_program_changed`
+  refusal and its plan, below); the third is the `resume` command, as on
+  the `resume` line. The runs are read with the readers of `report` and the
+  dashboard (the header, then the view of a run of the same workflow); a run
+  that cannot be read is skipped. The notice is a view: it is not a prompt
+  or a refusal, the new run proceeds, and it changes no exit code, digest or
+  journal row. It is not printed under `--quiet` or `--log-level error`
+  (the runs root is not read then), by `--dry-run`, by `resume`, or by the
+  Python SDK; a live run in the workspace already refuses the new one with
+  `workspace_run_already_active`. `start` and `commit` follow the journal; effects
+  reused from the memo print nothing. A `failed` row prints its block, with the stderr
   lines when the attempt's `stderr.txt` exists; when the exception line of
   the last Python traceback within the last 64 KiB of that file falls before
   its last ten lines (a long exception message), it takes the place of the
@@ -1493,8 +1527,8 @@ behavior and any evidence that public execution legitimately wrote.
 
 # Error handling
 --on-error stop|continue|interactive
---max-retries <n>
---retry-delay <ms>
+--max-retries <n>       # Not read; prints one line saying it has no effect
+--retry-delay <ms>      # Not read; prints one line saying it has no effect
 
 # Output control
 --quiet

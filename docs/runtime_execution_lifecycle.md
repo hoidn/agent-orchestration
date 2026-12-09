@@ -192,6 +192,19 @@ says that the change may be, or is, in force and that nothing was
 dispatched; `report --run-id RUN_ID` lists the run's programs and `resume`
 continues under the one in force.
 
+After a stop, `resume` keeps every committed step; a new `run` of the same
+file starts over and runs them again. When `run` starts in a workspace that
+holds a failed or interrupted run of the same workflow with at least one
+committed step, it prints a `stopped` notice after its `run` line: that
+run's id, how and when it stopped, its committed steps and their recorded
+time, whether the program is unchanged since (plain `resume` continues it)
+or was edited (`resume` prints a plan of the steps it keeps and cancels,
+as in [Edit the workflow and continue](#edit-the-workflow-and-continue)),
+and the `resume` command. The new run goes on; press Ctrl-C and run the
+printed command to continue the old one instead. `--quiet` and
+`--log-level error` drop the notice. Which run is named, and when none is:
+[CLI, terminal lines](../specs/cli.md#evaluated-execution-target-235).
+
 ### Interrupt a run
 
 Each provider call and command runs in a process group of its own. Ctrl-C
