@@ -898,3 +898,42 @@ def test_a_subject_whose_name_has_a_backslash_is_refused_before_any_folder(tmp_p
     done = _review(world, "draft\\v2.md", "--out", "d.review")
 
     assert (done.returncode, (world / "d.review").exists(), "rename" in done.stderr) == (2, False, True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+@pytest.mark.parametrize("signum", ["SIGTERM", "SIGHUP"])
+def test_sigterm_or_sighup_to_the_command_ends_the_seats_and_writes_the_report(tmp_path, signum):
+    import os
+    import signal
+    import time
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "hang"})
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "note.md"], cwd=world, env=_env(world),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not ((world / "kit" / "hanging-gemini").exists()
+               and sum(row.get("record") == "committed" for row in _memo(world)) == 2):
+        assert time.monotonic() < deadline and review.poll() is None
+        time.sleep(0.05)
+    hanging = int((world / "kit" / "hanging-gemini").read_text())
+    run = [int(pid) for pid in Path(f"/proc/{review.pid}/task/{review.pid}/children").read_text().split()]
+
+    review.send_signal(getattr(signal, signum))
+    out, _ = review.communicate(timeout=60)
+    deadline = time.monotonic() + 30
+    while _alive(hanging) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    try:
+        assert not _alive(hanging)
+        assert review.returncode == 128 + getattr(signal, signum)
+        assert "orchestrator review --resume note.review" in out
+        assert "CLAUDE-ASSERTED value" in _report(world)
+    finally:
+        for pid in (hanging, *run):       # stop what the command left behind
+            if _alive(pid):
+                os.kill(pid, signal.SIGKILL)

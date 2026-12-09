@@ -24,7 +24,8 @@ Where the command differs from the contracts below, the spec states the built be
 - A seat is marked as contradicting its findings when it accepts with a blocker or major finding, or does
   not accept with none (C4).
 - `--check` reads each CLI's `--version`; it makes no review call (C6).
-- Only Ctrl-C (SIGINT) is passed to the run; a SIGTERM sent to the command ends the command alone (C8).
+- SIGHUP and SIGTERM are handled as Ctrl-C is: passed to the run, which ends its calls; the command exits
+  `128 + signal` (C8).
 - The command prints a line per call as it starts, delivers or fails.
 
 **What it owns and what it consumes.** It owns the contracts C1 to C13 below. It consumes,

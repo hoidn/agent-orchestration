@@ -175,8 +175,10 @@ missing referee is called again; the report is rewritten:
 $ orchestrator review --resume note.review
 ```
 
-Ctrl-C stops the running referees and prints the same `--resume` line.
-Nothing already delivered is lost.
+Ctrl-C, closing the terminal or a dropped ssh session (SIGHUP) and SIGTERM
+all do the same: the running referees are stopped, the report of what was
+delivered is written and the same `--resume` line is printed (exit 130, 129
+or 143). Nothing already delivered is lost.
 
 ## Limits
 

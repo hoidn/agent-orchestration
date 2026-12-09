@@ -23,11 +23,12 @@ A seat that fails (C8) leaves the run failed with the other seats' verdicts comm
 `orchestrator resume` once, which launches only the failed calls. A report is written in every outcome; when the run
 did not finish it shows what was committed and is marked incomplete. `--resume DIR` resumes the folder's run once
 and rewrites the report; on a finished review it launches nothing. The run's own output goes to `run.log` in the
-folder. Ctrl-C reaches only this process (the run is in its own process group); it is passed to the run, which ends
-its calls, and the command exits 130 with the `--resume` line.
+folder. Ctrl-C, a closed terminal (SIGHUP) or SIGTERM reaches only this process (the run is in its own process
+group); the signal is passed to the run, which ends its calls, and the command writes the report of what was
+delivered and exits `128 + signal` (130, 129, 143) with the `--resume` line.
 
 Exit status (design C1): 0 when every seat delivered a verdict, 1 when the review is incomplete, 2 when the command
-refuses before any launch, 130 when interrupted.
+refuses before any launch, `128 + signal` when ended by a signal.
 """
 
 from __future__ import annotations
@@ -73,13 +74,30 @@ MAX_ROUNDS = 4      # the program's loop bound (`loop/recur :max 4`)
 SEAT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 
 
+ENDING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
 class Refusal(Exception):
     """The command refuses before any launch (exit 2)."""
+
+
+class Ended(KeyboardInterrupt):
+    """SIGINT, SIGTERM or SIGHUP received by the command while a run goes."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
+
+
+def _ended(signum: int, _frame: Any) -> None:
+    raise Ended(signum)
 
 
 def review_command(args: argparse.Namespace) -> int:
     if args.check:
         return check_vendors()
+    for signum in ENDING:       # a closed terminal or a dropped session ends the seats as Ctrl-C does (C8)
+        signal.signal(signum, _ended)
     if args.resume:
         return resume_review(Path(args.resume), args.max_cost_usd)
     try:
@@ -100,7 +118,7 @@ def review_command(args: argparse.Namespace) -> int:
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
     code = _engine(folder, "run", PROGRAM, *cap)
     run_dir = _run_dir(folder)
-    if code not in (0, 130) and run_dir is not None:
+    if code != 0 and code - 128 not in ENDING and run_dir is not None:
         code = _engine(folder, "resume", run_dir.name, *cap)     # the one automatic retry of the failed seats
     return _finish(folder, code)
 
@@ -137,7 +155,8 @@ def _run_dir(folder: Path) -> Path | None:
 def _engine(folder: Path, *argv: str) -> int:
     """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status. Each of the
     run's `start`, `commit` and `failed` lines is also printed as a progress line (`_progress`). The child has its own
-    process group, so a terminal's Ctrl-C reaches only this process, which passes each SIGINT on once."""
+    process group, so a terminal's Ctrl-C or hang-up reaches only this process, which passes each SIGINT, SIGTERM
+    or SIGHUP it receives on to the run once; the run ends its calls and exits `128 + signal`."""
     with (folder / "run.log").open("ab") as log:
         log.write(f"$ orchestrator {' '.join(argv)}\n".encode())
         log.flush()
@@ -150,8 +169,8 @@ def _engine(folder: Path, *argv: str) -> int:
                     log.flush()
                     _progress(folder, line.decode("utf-8", errors="replace"))
                 return child.wait()
-            except KeyboardInterrupt:
-                child.send_signal(signal.SIGINT)
+            except KeyboardInterrupt as ended:
+                child.send_signal(getattr(ended, "signum", signal.SIGINT))
 
 
 PROGRESS = {"start": "started", "commit": "delivered", "failed": "failed"}
@@ -353,9 +372,9 @@ def _finish(folder: Path, code: int) -> int:
     (folder / "report.html").write_text(render_review(panel), encoding="utf-8")
     for line in summary_lines(panel):
         print(line)
-    if code == 130:
-        print(f"interrupted. Continue with: {resume_command(folder)}")
-        return 130
+    if code - 128 in ENDING:
+        print(f"interrupted ({signal.Signals(code - 128).name}). Continue with: {resume_command(folder)}")
+        return code
     if not panel["complete"]:
         print(incomplete_line(panel))
         return 1

@@ -1526,8 +1526,11 @@ orchestrator review --check
   error code and the last lines of its CLI's error output. `--resume DIR`
   resumes the folder's run once (no committed call is launched again) and
   rewrites the report; on a finished review it launches nothing. Ctrl-C
-  reaches only the command, which passes it to the run; the run ends its
-  calls and the command exits `130` with the `--resume` line.
+  (SIGINT), a closed terminal or dropped session (SIGHUP) and SIGTERM reach
+  only the command, which passes the same signal to the run; the run ends its
+  calls, the command writes the report of what was delivered, prints the
+  `--resume` line and exits `128 + signal` (`130`, `129`, `143`); it does not
+  retry after a signal.
 - Spend cap. `--max-cost-usd USD` is refused before any launch when the
   packaged price table does not price a seat's model (or the author's, with
   more than one round), naming each such model; otherwise it is the run's
@@ -1572,7 +1575,8 @@ orchestrator review --check
   ran, whatever the verdicts say; `1` when the review is incomplete; `2` when
   the command refuses before any launch (the subject, the standard, the seats,
   the author, `--rounds`, an unpriced model under `--max-cost-usd`, an
-  existing folder, a bad option); `130` after Ctrl-C.
+  existing folder, a bad option); `128 + signal` after SIGINT, SIGHUP or
+  SIGTERM (`130`, `129`, `143`).
 
 ### Extended CLI Options
 
