@@ -282,13 +282,31 @@ def _effect_rows(snapshot):
 
 def _retry_times(rows, snapshot):
     """RT16: a failed row whose `failed` record admitted a retry carries its `retry_at` (ISO time), while the run is
-    running; a run that stopped will not start that attempt by itself."""
+    running and the promise is the running invocation's: it is dropped once a later row shows that invocation gone
+    (`_later_invocation`) or carries a time past it."""
+    promised, pending = {}, set()
     for entry in snapshot.entries:
         row = entry.data
-        target = rows.get(row.get("identity"))
-        if (row["record"] == "failed" and "retry_at" in row and target is not None and target["status"] == "failed"
-                and target["attempt"] == row["attempt"]):
-            target["retry_at"] = _timestamp(row["retry_at"])
+        if _later_invocation(row, pending):
+            promised.clear()
+        promised = {identity: kept for identity, kept in promised.items() if kept[1] >= row.get("time", 0)}
+        if row["record"] == "started":
+            pending.add(row["identity"])
+        elif row["record"] in ("committed", "failed", "suspended"):
+            pending.discard(row["identity"])
+        if row["record"] == "failed" and "retry_at" in row:
+            promised[row["identity"]] = (row["attempt"], row["retry_at"])
+    for identity, (attempt, when) in promised.items():
+        target = rows.get(identity)
+        if target is not None and target["status"] == "failed" and target["attempt"] == attempt:
+            target["retry_at"] = _timestamp(when)
+
+
+def _later_invocation(row, pending) -> bool:
+    """A row only an invocation after the one that admitted a retry writes: a terminal, an invalidation or an accepted
+    edit (each needs that writer gone), or a `started` that replaces an attempt left pending (a resume)."""
+    return row["record"] in ("terminal", "invalidated", "rebased") or (
+        row["record"] == "started" and row["identity"] in pending)
 
 
 def _programs(header, snapshot):

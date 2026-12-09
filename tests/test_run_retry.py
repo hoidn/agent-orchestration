@@ -570,3 +570,27 @@ def test_the_bounds_themselves_are_accepted(kit) -> None:
     parsed = create_parser().parse_args(["run", "w.orc", "--max-retries", "100", "--retry-delay", "86400000"])
 
     assert (parsed.max_retries, parsed.retry_delay) == (100, 86400000)
+
+
+def test_a_later_invocation_does_not_show_an_earlier_invocations_retry_time(kit) -> None:
+    from orchestrator.workflow.evaluated.views import load_evaluated_view
+
+    kit.plan({"serial": "fail_first:1"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "600000")
+    _wait_for(_serial_failed(kit), process)
+    process.send_signal(signal.SIGKILL)
+    process.communicate(timeout=60)
+    run_root = _run_root(kit)
+    (first,) = [row["identity"] for row in _memo(run_root) if row["record"] == "started" and "r[0]" in row["identity"]]
+    assert start_cli(kit, "invalidate", run_root.name, first).wait(timeout=60) == 0
+    kit.plan({"item0": "block"})
+    resumed = start_cli(kit, "resume", run_root.name, "--no-chat", "--max-retries", "0")
+    try:
+        _wait_for(lambda: ("started", 2) in _item(run_root, 0), resumed)
+        view = load_evaluated_view(run_root)
+        (serial,) = [row for identity, row in view["steps"].items() if "par-map" not in identity]
+        assert (view["status"], serial["status"]) == ("running", "failed")
+        assert "retry_at" not in serial
+    finally:
+        kit.release("item0")
+        resumed.communicate(timeout=120)
