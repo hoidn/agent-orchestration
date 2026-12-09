@@ -679,3 +679,30 @@ def test_log_line_holds_no_raw_control_character_of_an_unauthenticated_request(t
         time.sleep(0.2)
         err = capfd.readouterr().err
     assert ([char for char in "\x1b\x07" if char in err], "\\x1b" in err) == ([], True)
+
+
+def test_connection_that_never_finishes_its_request_is_closed_without_a_traceback(live_write, capfd):
+    """F2: a request whose header or body never finishes is closed after the handler's timeout (30 s, set to 1 s
+    here), with a log line and no traceback; a request sent slowly, each piece within the timeout, is still served."""
+    _kit, run_root, _process, server, identity = live_write
+    port = server.server_address[1]
+    configured = server.RequestHandlerClass.timeout
+    server.RequestHandlerClass.timeout = 1
+    capfd.readouterr()
+    started = time.monotonic()
+    header = _raw(port, b"GET /runs HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n" % port)
+    body = urlencode(_fields(server, run_root, identity)).encode()
+    short = _raw(port, b"POST /runs/w0/%s/chat/messages HTTP/1.0\r\nHost: 127.0.0.1:%d\r\nAuthorization: %s\r\n"
+                       b"Origin: http://127.0.0.1:%d\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s" % (
+                           quote(run_root.name).encode(), port, basic(server.app.write.secret).encode(), port,
+                           FORM.encode(), len(body) + 10, body))
+    elapsed = time.monotonic() - started
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        for piece in (b"GET /runs HTTP/1.0\r\n", b"Host: 127.0.0.1:%d\r\n" % port,
+                      b"Authorization: %s\r\n\r\n" % basic(server.app.write.secret).encode()):
+            connection.sendall(piece)
+            time.sleep(0.5)
+        slow = connection.recv(64)
+    err = capfd.readouterr().err
+    assert (configured, header, short, elapsed < 5, slow.startswith(b"HTTP/1.0 200"), "Traceback" in err,
+            _message_files(run_root, identity)) == (30, b"", b"", True, True, False, [])

@@ -465,6 +465,8 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
     app = DashboardApp(scanner)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30        # seconds a socket read or write may wait: a request that never finishes ends its thread
+
         def do_GET(self) -> None:  # noqa: N802 - stdlib hook name
             self._send(self._refusal() or app.handle("GET", self.path))
 
