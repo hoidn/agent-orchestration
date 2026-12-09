@@ -610,7 +610,10 @@ tmux -S /tmp/claude-tmux-sockets/claude.sock capture-pane -p -J -t orchestrator-
   stalled, so a silent call is bounded only by its `:timeout-sec`. Each
   attempt's stall notifies once. One scan reports one stall per run, the
   attempt quiet longest; a later stall of another attempt or step is reported
-  once the earlier attempt ends or writes output. For a historical flat-route run, the run still
+  once the earlier attempt ends or writes output. Right after `resume` takes the
+  run lock (about a third of a second, longer with compile and preflight), the
+  view can still show the interrupted attempt as running, so a scan in that
+  window can report a stall of an attempt that is gone. For a historical flat-route run, the run still
   says `running`, and the active execution cursor heartbeat, or fallback
   `state.updated_at`, is older than the configured stale threshold.
 
