@@ -23,6 +23,7 @@ continued run's.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -157,15 +158,25 @@ def require_idle(authority, run_root: Path) -> None:
     from orchestrator.workflow.evaluated.machine import site_classes
     from orchestrator.workflow.evaluated.memo import read_memo
 
-    descriptor = os.open(run_root / "run.lock", os.O_RDONLY | os.O_CLOEXEC)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        raise ForkRefusal("fork_parent_running", f"a writer holds {run_root / 'run.lock'}") from None
-    finally:
-        os.close(descriptor)
+    with parent_locked(run_root):
+        pass
     if read_memo(authority.memo_path, site_classes(authority.program)).pending_starts:
         raise ForkRefusal("fork_parent_running", "the parent's journal has a pending start")
+
+
+@contextmanager
+def parent_locked(run_root: Path):
+    """Hold the parent's writer lock (an `flock` of `run.lock`, opened read-only, so nothing is written);
+    `fork_parent_running` when a writer holds it."""
+    descriptor = os.open(run_root / "run.lock", os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ForkRefusal("fork_parent_running", f"a writer holds {run_root / 'run.lock'}") from None
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def provider_node(program, site: str):
@@ -291,8 +302,11 @@ def make(prepared: Prepared, into: Path) -> dict:
     copy_tree(prepared.snapshot, target)
     run_copy = target / prepared.run_root.relative_to(prepared.workspace)
     run_copy.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["cp", "-a", "--reflink=auto", "--", str(prepared.run_root), str(run_copy)], check=True,
-                   capture_output=True)
+    with parent_locked(prepared.run_root):
+        if (prepared.run_root / "memo.jsonl").read_bytes() != prepared.journal:
+            raise ForkRefusal("fork_parent_running", "the parent's journal changed after the fork was prepared")
+        subprocess.run(["cp", "-a", "--reflink=auto", "--", str(prepared.run_root), str(run_copy)], check=True,
+                       capture_output=True)
     truncate_run_root(run_copy, prepared.row["journal_bytes"])
     binds = write_sources(prepared, into)
     mode = "plan" if prepared.edits else "rerun"

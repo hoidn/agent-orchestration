@@ -1473,7 +1473,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `fork_destination_inside_parent` | `fork`: `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
 | `fork_run_not_found` | `fork`: the working directory's `.orchestrate/runs` holds no run RUN_ID (a mistyped id, or a run under `--state-dir`) | 2 | Nothing |
 | `fork_git_worktree` | `fork`: the workspace's `.git` is a file (a git worktree, whose index and branch lie outside the workspace); `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
-| `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start | 2 | Nothing |
+| `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start; or, while the run root is copied under that lock, the journal changed after the fork was prepared | 2 | Nothing |
 | `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included) | 2 | Nothing |
 | `fork_site_unknown`, `fork_site_not_provider`, `fork_site_not_reached` | `fork`: SITE is not a site key, not a provider site, or the parent started no effect of it | 2 | Nothing |
 | `fork_setting_value_invalid` | `fork`: a `--model` or `--effort` value is not printable ASCII | 2 | Nothing |

@@ -492,6 +492,10 @@ The prototype differs from §3 to §5 in these points; the
   the parent's program only (the edit changes a literal or the role and cannot
   add a class). A call without RUN_ID, `--at`, `--snapshots` or `--into` is
   refused with `fork_usage`; naming no setting is `fork_no_change`.
+- **F3.** The parent's run root is copied while the fork holds the parent's
+  writer lock (an `flock` of `run.lock`, opened read-only); a writer holding
+  it, or a journal changed since the fork was prepared, is
+  `fork_parent_running`.
 - **F6.** `fork.json` also holds `binds`, each outside source's copy and
   original path (with `--rerun`, SITE's own source outside the workspace,
   bound read-only at its path), which `--continue` needs, and the snapshot

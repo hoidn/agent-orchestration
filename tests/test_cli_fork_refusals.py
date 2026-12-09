@@ -292,3 +292,19 @@ def test_tune_refuses_by_name(tmp_path, case):
         result, code = _tune(kit, run_id, tmp_path, [{**HAIKU, "effort": "hígh"}]), "tune_candidates_invalid"
     assert (result.returncode, f"[{code}]" in result.stderr, "Traceback" in result.stderr,
             len(kit.calls()) - calls) == (2, True, False, 0), result.stderr[-400:]
+
+
+def test_the_run_root_is_copied_under_the_parents_writer_lock(tmp_path):
+    """A writer that takes the parent's lock after the fork was prepared refuses the copy, and nothing is left."""
+    from argparse import Namespace
+
+    from orchestrator.cli.commands.fork import ForkRefusal, make, prepare
+    from orchestrator.run_lock import run_writer_lock
+
+    kit, run_id = _parent(tmp_path)
+    args = Namespace(run_id=run_id, at=CHANGE, snapshots=str(tmp_path / "snaps"), rerun=False, provider=None,
+                     model=CHEAP, effort=None)
+    prepared = prepare(args, kit.ws)
+    with run_writer_lock(kit.ws / ".orchestrate" / "runs" / run_id), pytest.raises(ForkRefusal) as refused:
+        make(prepared, tmp_path / "fork")
+    assert refused.value.code == "fork_parent_running"
