@@ -527,6 +527,12 @@ Create a monitor config outside the repository, for example:
 }
 ```
 
+`poll_interval_seconds` (default 60) is the time between scans.
+`stale_after_seconds` (default 900) is the quiet time after which `monitor`
+reports `STALLED`: for an evaluated run, the time since a running step's
+attempt last wrote output; for a historical flat-route run, the age of its
+heartbeat ([Event meanings](#event-meanings)).
+
 Secrets belong in environment variables, not in the config file:
 
 ```bash
@@ -696,6 +702,7 @@ Settlement only commits the typed reply; explicitly resume to continue. An
 elapsed deadline remains pending until resume commits `EXPIRED`. The monitor
 never answers, cancels, expires or resumes a request. Changed/missing show-only
 evidence requires an explicit recorded override; unsafe paths and semantic
-input changes always retain their checks. Dashboard/report are read-only views
-of checked authority; they expose no settlement endpoints. Notification testing
+input changes always retain their checks. Dashboard and report are views of
+checked authority; they expose no settlement endpoints, also under
+`dashboard --write`, whose one write is an operator message. Notification testing
 uses a recording transport and does not establish live-email qualification.
