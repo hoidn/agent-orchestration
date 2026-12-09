@@ -10,6 +10,7 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 - `fail`: print to stderr and exit 3;
 - `fail_escaped`: start a child in a session of its own, with no standard streams, that keeps the result locator
   (it waits for `Kit.release(name)`, at most 60 s), then fail as `fail`;
+- `fail_locked`: remove every permission from its attempt directory, then fail as `fail` (a test restores the mode);
 - `fail_first:<k>`: each of the call's first `k` launches behaves as `fail`, later ones as `ok` (the launch number is
   the line count of `kit/argvs-<name>.jsonl`; `Kit.launches(name)` reads it);
 - `missing`: write a result bundle naming `reviews/<name>-missing.md`, which it does not create, and exit 0;
@@ -309,7 +310,9 @@ if mode == "fail_escaped":     # a child in a session of its own keeps the resul
         "deadline = time.monotonic() + 60\n"
         "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)],
         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-if mode in {"fail", "fail_escaped"}:
+if mode == "fail_locked":       # the agent took every permission from its attempt directory, then its CLI failed
+    os.chmod(Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent, 0)
+if mode in {"fail", "fail_escaped", "fail_locked"}:
     print(f"{name}: stand-in failure", file=sys.stderr, flush=True)
     sys.exit(3)
 if mode == "lines":

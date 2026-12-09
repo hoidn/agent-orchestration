@@ -11,6 +11,7 @@ attempt.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import logging
 from pathlib import Path
 import time
 
@@ -25,6 +26,8 @@ TRANSIENT = frozenset({"provider_exit_nonzero", "provider_timeout"})
 # The error type of a launch whose processes the runtime could not show ended (specs/providers.md, Timeouts).
 CLEANUP_FAILED = "provider_process_cleanup_failed"
 CEILING_MS = 600_000
+
+logger = logging.getLogger(__name__)
 
 
 def delay_ms(base_ms: int, k: int) -> int:
@@ -96,8 +99,14 @@ def _capped_out(attempt) -> bool:
 
 
 def decide(attempt, error: Exception, used: int) -> float | None:
-    """`retry_time`, also written on `error` as `retry_at` for the loop that waits (the exception reaches it)."""
-    when = retry_time(attempt, error, used)
+    """`retry_time`, also written on `error` as `retry_at` for the loop that waits (the exception reaches it). A
+    decision that cannot be made (an attempt directory or memo that cannot be read, a policy value of the wrong type)
+    is no retry: the provider failure stands and is recorded as it is without retry, and one warning names why."""
+    try:
+        when = retry_time(attempt, error, used)
+    except (OSError, ValueError, OverflowError, TypeError) as exc:
+        logger.warning("[retry_undecided] %s attempt=%s: %s", attempt.identity, attempt.ordinal, exc)
+        return None
     if when is not None:
         error.retry_at = when
     return when

@@ -24,8 +24,14 @@ from tests.test_workflow_evaluated_spend_cap import _calls, _capped, _run as _ca
 
 
 def _run(kit, *flags: str, timeout: float = 120) -> subprocess.CompletedProcess:
+    """The kit's run to its end; a run still going after `timeout` (a retry that never ends) is killed."""
     process = start_cli(kit, *RUN, "--no-chat", *flags)
-    stdout, stderr = process.communicate(timeout=timeout)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
     return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
 
@@ -74,6 +80,8 @@ def _serial_failed(kit, attempt: int = 1):
 def kit(tmp_path):
     kit = build_kit(tmp_path)
     yield kit
+    for attempt in kit.ws.glob(".orchestrate/runs/*/effects/*/attempt-*"):     # `fail_locked` took its mode
+        attempt.chmod(0o700)
     kill_call_processes(kit)
 
 
@@ -503,3 +511,30 @@ def test_a_later_error_after_a_retried_failure_still_gets_its_recovery_lines(tmp
               "exit_info": {}}
 
     assert printed([{**failed, "retry_at": time.time()}]) == printed([]) != printed([failed])
+
+
+# Review round 1
+
+def test_a_failure_whose_retry_decision_cannot_be_made_is_recorded_as_without_retry(kit) -> None:
+    kit.plan({"serial": "fail_locked"})
+
+    result = _run(kit, "--max-retries", "1", "--retry-delay", "0")
+
+    assert result.returncode == 1, result.stderr
+    assert _serial(_run_root(kit)) == [("started", 1), ("failed", 1), ("terminal", "failed")]
+    assert "[provider_exit_nonzero]" in result.stderr
+
+
+def test_a_map_items_undecidable_retry_does_not_cost_its_siblings_their_commits(kit) -> None:
+    kit.plan({"item0": "block", "item1": "fail_locked"})
+    process = start_cli(kit, *RUN, "--no-chat", "--max-retries", "1", "--retry-delay", "0")
+    try:
+        kit.wait_started("item0", "item1", process=process)
+    finally:
+        kit.release("item0")
+    _, stderr = process.communicate(timeout=120)
+
+    run_root = _run_root(kit)
+    assert process.returncode == 1, stderr
+    assert _item(run_root, 0) == _item(run_root, 2) == [("started", 1), ("committed", 1)]
+    assert _item(run_root, 1) == [("started", 1), ("failed", 1)]

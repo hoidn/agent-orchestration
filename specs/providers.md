@@ -1768,6 +1768,9 @@ A code the table does not name is never retried. A transient failure is still no
   no usage. An attempt that left no `usage.json` is still in flight at that moment; the retry is
   scheduled, and the check before the next `started` refuses it, leaving the run without a terminal
   row, as any refusal does.
+- the decision cannot be made: the attempt's directory, the journal or a usage file cannot be read,
+  or a policy value reaching the runtime has the wrong type. The failure is recorded as it is
+  without retry, and one `[retry_undecided]` warning names the cause.
 
 Only effects of class `provider` are retried: an agent turn, a phased provider call, a run reference
 (and every call of its child run), a command and a host-input request keep their own rules. A
