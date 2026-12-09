@@ -690,9 +690,12 @@ def create_parser() -> argparse.ArgumentParser:
     review_parser = subparsers.add_parser(
         'review', help='Referee one document with a panel of agents from different vendors; writes an HTML report')
     review_parser.add_argument('subject', metavar='SUBJECT', nargs='?', help='The document to review: UTF-8 text, '
-                               'or a PDF (converted once with pdftotext)')
+                               'a PDF (converted once with pdftotext), or - to read it from standard input')
+    review_parser.add_argument('--diff', nargs='?', const='', metavar='RANGE',
+                               help='Review the output of git diff RANGE instead of a file (default: the working tree '
+                                    'against HEAD)')
     review_parser.add_argument('--standard', metavar='NAME|FILE', help='What the referees judge against: a UTF-8 '
-                               'Markdown file, or paper, change or memo (default: paper)')
+                               'Markdown file, or paper, change or memo (default: paper, or change with --diff)')
     review_parser.add_argument('--seat', action='append', metavar='NAME=VENDOR:MODEL[:EFFORT]',
                                help='A referee (repeatable, at most 5; VENDOR claude, codex or gemini); replaces the '
                                     'default panel of one seat per vendor whose CLI is on PATH')

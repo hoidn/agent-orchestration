@@ -7,8 +7,8 @@ the file the user gave, whether it was converted, and the vendors left out). It 
 (`python -m orchestrator run review_panel.orc`, which takes the folder as its workspace and the two manifests beside
 the program), then writes `report.html` from the read model (`orchestrator.observability.review_report`) and prints a
 summary. Package data read: the program, the packaged standards and the default seat table under
-`orchestrator/review_assets/`. External tools, found on `PATH`: each vendor's CLI (`CLI`) and `pdftotext` (poppler)
-for a PDF subject.
+`orchestrator/review_assets/`. External tools, found on `PATH`: each vendor's CLI (`CLI`), `pdftotext` (poppler)
+for a PDF subject and `git` for `--diff`.
 
 Seats (design C5, C6): the default panel is one seat per vendor whose CLI is on `PATH`, from the packaged table; a
 default seat whose CLI is absent is left out and named. `--seat` replaces the table, and a named seat whose CLI is
@@ -79,14 +79,11 @@ def review_command(args: argparse.Namespace) -> int:
     if args.resume:
         return resume_review(Path(args.resume))
     try:
-        if args.subject is None:
-            raise Refusal("give a SUBJECT, or --check")
-        subject = Path(args.subject)
-        folder = Path(args.out) if args.out else Path(f"{subject.stem}.review")
+        name, data, extracted, given = read_input(args.subject, args.diff)
+        folder = Path(args.out) if args.out else Path(f"{Path(name).stem}.review")
         if folder.exists():
             raise Refusal(f"{folder} exists; continue it with: orchestrator review --resume {folder}")
-        name, data, extracted = read_subject(subject)
-        standard = read_standard(args.standard or "paper")
+        standard = read_standard(args.standard or ("change" if args.diff is not None else "paper"))
         check_size(name, data, standard)
         seats, absent = choose_seats(args.seat or [], args.single_vendor)
         author = choose_author(args.author, seats, args.rounds)
@@ -94,7 +91,7 @@ def review_command(args: argparse.Namespace) -> int:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
     _prepare(folder, (name, data), standard, seats, author, args.rounds)
-    facts = {"given": subject.name, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
+    facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
     code = _engine(folder, "run", PROGRAM)
     run_dir = _run_dir(folder)
@@ -234,6 +231,34 @@ def parse_seat(value: str) -> dict[str, str]:
     return {"name": name, "vendor": parts[0], "model": parts[1], "effort": parts[2] if len(parts) == 3 else "high"}
 
 
+def read_input(subject: str | None, diff: str | None) -> tuple[str, bytes, bool, str]:
+    """`(name under subject/, bytes, extracted from a PDF, what the user gave)` from a file, `-` (standard input)
+    or `--diff [RANGE]` (C2)."""
+    if diff is not None and subject is not None:
+        raise Refusal("give a SUBJECT or --diff, not both")
+    if diff is not None:
+        return "change.diff", read_diff(diff), False, f"git diff {diff or 'HEAD'}"
+    if subject is None:
+        raise Refusal("give a SUBJECT, - (standard input), --diff [RANGE] or --check")
+    if subject == "-":
+        return "stdin.txt", _utf8("standard input", sys.stdin.buffer.read()), False, "standard input"
+    return (*read_subject(Path(subject)), Path(subject).name)
+
+
+def read_diff(revisions: str) -> bytes:
+    """The output of `git diff RANGE` (default: the working tree against `HEAD`); an empty diff is refused."""
+    git = shutil.which("git")
+    if git is None:
+        raise Refusal("--diff needs git, which is not on PATH")
+    done = subprocess.run([git, "diff", "--no-color", "--no-ext-diff", revisions or "HEAD"], capture_output=True,
+                          check=False)
+    if done.returncode != 0:
+        raise Refusal(f"git diff {revisions or 'HEAD'} failed: {done.stderr.decode(errors='replace').strip()}")
+    if not done.stdout.strip():
+        raise Refusal(f"git diff {revisions or 'HEAD'} is empty: there is no change to review")
+    return _utf8("the diff", done.stdout)
+
+
 def read_subject(path: Path) -> tuple[str, bytes, bool]:
     """`(name under subject/, bytes, extracted from a PDF)`; refuses a missing file, a PDF without `pdftotext` and
     anything that is not UTF-8 text."""
@@ -359,6 +384,7 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
     for rnd in panel["rounds"]:
         lines.extend(_round_lines(panel, rnd))
     if len(panel["rounds"]) > 1:
-        lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   ({panel['given']} was not changed)")
+        lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   (the subject you gave was not "
+                     "changed)")
     lines.append(f"report   {panel['folder'] / 'report.html'}" + ("" if panel["complete"] else "   (marked incomplete)"))
     return lines

@@ -570,3 +570,58 @@ def test_report_shows_the_diff_and_marks_the_authors_vendor_seat(tmp_path):
     round_two = report.split("<h3>Round 2")[1].split("</table>")[0]
     marked = [row for row in _rows(round_two, "verdict") if "author" in row]
     assert (len(marked), ">claude<" in marked[0]) == (1, True)
+
+
+def _git(repo: Path, *argv: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "init.defaultBranch=main",
+                           *argv], cwd=repo, capture_output=True, check=True, env={"PATH": "/usr/bin:/bin",
+                                                                                    "HOME": str(repo.parent / "home")})
+
+
+def _repository(world: Path) -> Path:
+    repo = world / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", "calc.py")
+    _git(repo, "commit", "-q", "-m", "add")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "subtract")
+    return repo
+
+
+def _review_in(world: Path, cwd: Path, *argv: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-m", "orchestrator", "review", *argv], cwd=cwd, env=_env(world),
+                          input=stdin, capture_output=True, text=True, check=False, timeout=300)
+
+
+def test_a_git_range_becomes_the_subject(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    repo = _repository(world)
+
+    done = _review_in(world, repo, "--diff", "HEAD~1..HEAD")
+
+    assert done.returncode == 0, done.stderr
+    folder = repo / "change.review"
+    assert (folder / "subject" / "change.diff").read_bytes() == _git(repo, "diff", "HEAD~1..HEAD").stdout
+    assert (folder / "standard" / "change.md").is_file()
+
+
+def test_an_empty_diff_is_refused(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    repo = _repository(world)
+
+    done = _review_in(world, repo, "--diff")
+
+    assert done.returncode == 2
+    assert "empty" in done.stderr
+    assert (_launches(world), (repo / "change.review").exists()) == ([], False)
+
+
+def test_subject_from_standard_input(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+
+    done = _review_in(world, world, "-", stdin=NOTE)
+
+    assert done.returncode == 0, done.stderr
+    assert (world / "stdin.review" / "subject" / "stdin.txt").read_text(encoding="utf-8") == NOTE
