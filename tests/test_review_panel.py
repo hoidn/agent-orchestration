@@ -970,3 +970,14 @@ def test_an_empty_subject_is_refused_before_any_launch(tmp_path):
     done = _review(world, "empty.md")
 
     assert (done.returncode, _launches(world), (world / "empty.review").exists()) == (2, [], False)
+
+
+def test_a_quote_of_soft_hyphens_only_is_not_located_over_the_whole_document(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "codex": verdict(False, "x", finding("minor", "­­", "CODEX-SOFT"))})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert [row for row in _rows(report, "not-found") if "CODEX-SOFT" in row]
+    assert not [row for row in _rows(report, "passage") if "CODEX-SOFT" in row]

@@ -263,7 +263,7 @@ def locate(text: str, loose_text: tuple[str, list[int]], quote: str) -> tuple[tu
     if at >= 0:
         return _lines(text, at, at + len(quote)), False
     wanted = normalised(quote)[0].strip()
-    at = loose_text[0].find(wanted)
+    at = loose_text[0].find(wanted) if wanted else -1     # a quote of soft hyphens only occurs nowhere
     if at < 0:
         return None, False
     offsets = loose_text[1]
