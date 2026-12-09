@@ -6,6 +6,7 @@ and `agy` on a closed `PATH`, so no provider is reached. The stand-in answers by
 launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself), `hang`, or
 `wait` (until `kit/release` exists, then the verdict `<seat>:after`).
 `--version` alone prints a version line and is not recorded.
+A cross-examination (its prompt's output contract names `no_view`) returns `plan["positions"][seat]`.
 With `plan["usage"]` a `claude` or `codex` stand-in prints its CLI's transport lines with fixed usage (as the
 metering tests' stand-ins do), so the run records priced usage; `agy` prints none.
 A key `<seat>@<round>` overrides a seat's entry in that round (the round is the number of files under `subject/`).
@@ -72,6 +73,10 @@ if plan.get("usage") and "--json" in argv and Path(sys.argv[0]).name == "codex":
                                                    "cache_write_input_tokens": 0, "output_tokens": 7,
                                                    "reasoning_output_tokens": 0}})
 sys.stdout.flush()
+if "no_view" in prompt:      # a cross-examination: the output contract names the stance `no_view`
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
+        json.dumps({"items": plan.get("positions", {}).get(seat, [])}))
+    sys.exit(0)
 steps = plan.get(f"{seat}@{rounds}", plan.get(seat))
 step = steps[min(launch, len(steps) - 1)] if isinstance(steps, list) else steps
 if step == "die":
@@ -701,3 +706,28 @@ def test_review_runs_from_an_installed_wheel(tmp_path):
     installed = subprocess.run([str(venv / "bin" / "python"), "-c", "import orchestrator; print(orchestrator.__file__)"],
                                cwd=world, env=env, capture_output=True, text=True, check=True)
     assert installed.stdout.startswith(str(venv))
+
+
+POSITIONS = {"codex": [{"seat": "claude", "finding": 1, "stance": "dispute", "why": "CODEX-DISPUTES the claim"}],
+             "gemini": [{"seat": "claude", "finding": 1, "stance": "uphold", "why": "GEMINI-UPHOLDS the claim"}],
+             "claude": [{"seat": "claude", "finding": 1, "stance": "uphold", "why": "CLAUDE-OWN-POSITION"}]}
+
+
+def test_cross_examination_adds_one_launch_per_seat_and_shows_positions(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "positions": POSITIONS})
+
+    done = _review(world, "note.md", "--cross-examine")
+
+    assert done.returncode == 0, done.stderr
+    assert sorted(row["seat"] for row in _launches(world)) == sorted([*SEATS, *SEATS])
+    (row,) = [row for row in _rows(_report(world), "passage") if "CLAUDE-ASSERTED" in row]
+    assert ("CODEX-DISPUTES" in row, "GEMINI-UPHOLDS" in row) == (True, True)
+
+
+def test_a_seats_position_on_its_own_finding_is_not_shown(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "positions": POSITIONS})
+
+    done = _review(world, "note.md", "--cross-examine")
+
+    assert done.returncode == 0, done.stderr
+    assert "CLAUDE-OWN-POSITION" not in _report(world).split('id="record"')[0]

@@ -24,7 +24,7 @@
   (defprompt revise (:fills (doc :doc Subject) (verdicts :value List[Verdict])) -> Revision
     "Revise the injected document to answer the referees' reviews below, and write the revision as a new file under subject/, leaving the existing files as they are. Fix a finding, or leave it and say why in your replies: a finding can be wrong. Replace the passage a finding is about instead of adding a second version beside it. Return the new file's path and your replies.\nReviews: {verdicts}")
   (defprompt examine (:fills (standard :doc Standard) (doc :doc Subject) (seats :value List[Seat]) (verdicts :value List[Verdict])) -> Positions
-    "Other referees reviewed the injected document against the injected standard. Their verdicts follow in seat order. For each finding give your position: uphold, dispute or no_view, and why.\nSeats: {seats}\nVerdicts: {verdicts}")
+    "Other referees reviewed the injected document against the injected standard. Their verdicts follow in seat order. For each finding of another seat give your position: uphold, dispute or no_view, and why, naming the seat and the finding's number in that seat's list, counting from 1.\nSeats: {seats}\nVerdicts: {verdicts}")
 
   (defproc seat-ask :forall (T) ((seat Seat) (prompt Prompt[T])) -> T
     (cond ((= seat.vendor "claude") (ask providers.claude seat.model seat.effort 1800 prompt))

@@ -93,7 +93,7 @@ def review_command(args: argparse.Namespace) -> int:
     except Refusal as refusal:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
-    _prepare(folder, (name, data), standard, seats, author, args.rounds)
+    _prepare(folder, (name, data), standard, seats, author, (args.rounds, args.cross_examine))
     facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
     code = _engine(folder, "run", PROGRAM, *cap)
@@ -172,7 +172,7 @@ def _progress(folder: Path, line: str) -> None:
     who = seat_of(step) or "author"
     detail = {"commit": duration(step.get("duration_ms")),
               "failed": line.rsplit("[", 1)[-1].rstrip("]\n") if "[" in line else ""}.get(word, "")
-    print(f"round {round_of(step) or '-'}  {who:<8} {PROGRESS[word]:<10} {detail}  attempt {step['attempt']}",
+    print(f"round {round_of(step) or 'x'}  {who:<8} {PROGRESS[word]:<10} {detail}  attempt {step['attempt']}",
           flush=True)
 
 
@@ -321,7 +321,7 @@ def check_size(name: str, data: bytes, standard: tuple[str, bytes]) -> None:
 
 
 def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, bytes], seats: list[dict[str, str]],
-             author: dict[str, str], rounds: int) -> None:
+             author: dict[str, str], shape: tuple[int, bool]) -> None:
     for directory in ("subject", "standard", *(f"seats/{seat['name']}" for seat in seats)):
         (folder / directory).mkdir(parents=True)
     (folder / "subject" / subject[0]).write_bytes(subject[1])
@@ -329,7 +329,7 @@ def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, byte
     (folder / PROGRAM).write_bytes((ASSETS / PROGRAM).read_bytes())
     (folder / "providers.json").write_text(json.dumps(PROVIDERS, indent=2) + "\n", encoding="utf-8")
     inputs = {"doc": f"subject/{subject[0]}", "standard": f"standard/{standard[0]}", "seats": seats,
-              "author": author, "rounds": rounds, "cross": False}
+              "author": author, "rounds": shape[0], "cross": shape[1]}
     (folder / "inputs.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
 
 
@@ -404,6 +404,9 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
     if len(panel["rounds"]) > 1:
         lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   (the subject you gave was not "
                      "changed)")
+    if panel["positions"]:
+        count = sum(map(len, panel["positions"].values()))
+        lines.append(f"cross    {count} position{'s' if count > 1 else ''} on other seats' findings of the last round")
     lines.append(f"usage    {usage_line(panel['usage'])}")
     lines.append(f"report   {panel['folder'] / 'report.html'}" + ("" if panel["complete"] else "   (marked incomplete)"))
     return lines

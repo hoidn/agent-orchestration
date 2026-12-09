@@ -704,6 +704,9 @@ def create_parser() -> argparse.ArgumentParser:
                                     'as a new file between rounds, until every seat accepts')
     review_parser.add_argument('--author', metavar='VENDOR:MODEL[:EFFORT]',
                                help='Who writes the revisions (default: the first seat\'s vendor and model)')
+    review_parser.add_argument('--cross-examine', action='store_true',
+                               help='After the last round, give each seat every verdict and record its position '
+                                    '(uphold, dispute, no_view) on the other seats\' findings: one more call per seat')
     review_parser.add_argument('--single-vendor', action='store_true',
                                help='Run a panel whose referees are all from one vendor')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')

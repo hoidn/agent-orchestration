@@ -61,7 +61,19 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
             "complete": review is not None, "given": given["given"], "extracted": given["extracted"],
             "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": file_facts(folder / inputs["standard"]), "program": file_facts(folder / "review_panel.orc"),
-            "launches": _launches(run_dir, steps), "usage": _usage(snapshot)}
+            "launches": _launches(run_dir, steps), "usage": _usage(snapshot),
+            "positions": _positions(seats, review["positions"] if review else [])}
+
+
+def _positions(seats: list[dict[str, Any]], positions: list[dict[str, Any]]) -> dict[tuple[str, int], list[dict]]:
+    """C13: `(seat, finding number)` of a last-round finding to the other seats' positions on it; a seat's position
+    on its own finding is dropped."""
+    found: dict[tuple[str, int], list[dict]] = {}
+    for seat, held in zip(seats, positions):
+        for position in held["items"]:
+            if position["seat"] != seat["name"]:
+                found.setdefault((position["seat"], position["finding"]), []).append({**position, "by": seat["name"]})
+    return found
 
 
 def round_of(step: dict[str, Any]) -> int | None:
@@ -242,9 +254,9 @@ def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
     located, whole, missing, loose_text = [], {}, {}, normalised(rnd["text"])
     for cell in rnd["cells"]:
         name = cell["seat"]["name"]
-        for finding in (cell["verdict"] or {}).get("findings", []):
+        for index, finding in enumerate((cell["verdict"] or {}).get("findings", []), 1):
             span, loose = locate(rnd["text"], loose_text, finding["quote"])
-            finding = {**finding, "loose": loose}
+            finding = {**finding, "loose": loose, "seat": name, "index": index}
             if span is None:
                 missing.setdefault(name, []).append(finding)
             elif span == WHOLE:
@@ -363,16 +375,24 @@ def _verdicts(panel: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def _findings(findings: list[dict[str, Any]] | None, delivered: bool = True) -> str:
+def _stances(positions: list[dict[str, Any]]) -> str:
+    return "".join(f"<div class=stance>{_e(position['by'])}: <b>{_e(position['stance'])}</b> {_md(position['why'])}"
+                   "</div>" for position in positions)
+
+
+def _findings(findings: list[dict[str, Any]] | None, delivered: bool = True,
+              positions: dict[tuple[str, int], list[dict]] | None = None) -> str:
     if not delivered:
         return "<span class=muted>no verdict</span>"
     if not findings:
         return "<span class=muted>raised nothing here</span>"
+    positions = positions or {}
     return "".join(f"<div class=finding><b class=sev>{_e(f['severity'].upper())}</b> {_md(f['claim'])}"
                    + (f"<blockquote>{_e(f['quote'])}</blockquote>" if f["quote"] else "")
                    + ("<div class=muted>located after normalising whitespace and soft hyphens</div>"
                       if f["loose"] else "")
-                   + f"<div class=muted>{_md(f['why'])}</div></div>" for f in findings)
+                   + f"<div class=muted>{_md(f['why'])}</div>"
+                   + _stances(positions.get((f["seat"], f["index"]), [])) + "</div>" for f in findings)
 
 
 def _disagreement(panel: dict[str, Any]) -> str:
@@ -380,6 +400,7 @@ def _disagreement(panel: dict[str, Any]) -> str:
     for rnd in panel["rounds"]:
         view, names = disagreement(rnd), [cell["seat"]["name"] for cell in rnd["cells"]]
         delivered = {cell["seat"]["name"] for cell in rnd["cells"] if cell["verdict"] is not None}
+        positions = panel["positions"] if rnd is panel["rounds"][-1] else {}     # cross-examined: the last round
         parts.append(f"<h3>Round {rnd['n']}</h3><p class=acceptance>{_e(acceptance(rnd['cells']))}</p>"
                      "<table><tr><th>where</th>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>")
         rows = [("passage", f"lines {p['lines'][0]}–{p['lines'][1]}", p["by"]) for p in view["passages"]]
@@ -389,7 +410,8 @@ def _disagreement(panel: dict[str, Any]) -> str:
             rows.append(("not-found", "quote not found in the subject", view["missing"]))
         for kind, where, by in rows:
             parts.append(f'<tr class="{kind}"><td>{_e(where)}</td>'
-                         + "".join(f"<td>{_findings(by.get(name), name in delivered)}</td>" for name in names)
+                         + "".join(f"<td>{_findings(by.get(name), name in delivered, positions)}</td>"
+                                   for name in names)
                          + "</tr>")
         alone = " · ".join(f"{_e(name)} {count}" for name, count in view["alone"].items())
         parts.append(f"</table><p>passages raised by one seat only: {alone}</p>")
@@ -462,7 +484,7 @@ def render_review(panel: dict[str, Any]) -> str:
             + f'<h2 id="limits">Limits</h2><p>{_e(LIMITS)}</p>')
     style = (STYLE + "main{max-width:1200px;margin:0 auto;padding:16px}table{border-collapse:collapse;margin:8px 0}"
              "td,th{border:1px solid #DFE2E8;padding:6px 8px;vertical-align:top;text-align:left}"
-             ".muted{color:#5B6170}.warn{color:#A4262C}.sev{font-size:12px}blockquote{margin:4px 0;padding-left:8px;"
+             ".stance{margin-top:4px;padding-left:8px;border-left:3px solid #C9D6EE}.muted{color:#5B6170}.warn{color:#A4262C}.sev{font-size:12px}blockquote{margin:4px 0;padding-left:8px;"
              "border-left:3px solid #DFE2E8;font-family:ui-monospace,monospace;font-size:12.5px}")
     return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport "
             f"content=\"width=device-width,initial-scale=1\"><title>Review panel: {_e(panel['subject']['name'])}"
