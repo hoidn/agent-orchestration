@@ -4,8 +4,8 @@
 directory with the installed `orchestrator` command: wrap a shell script as a
 step, run it, read a failure, fix it and continue the same run. No model is
 called. Every output below was produced by running the commands shown; your
-run ids, paths and times will differ. The build key and program digest are the
-same on every machine and change between releases.
+run ids, paths, times, offsets and plan tokens will differ. The build key and
+program digest are the same on every machine and can change between releases.
 
 ## Install and start
 

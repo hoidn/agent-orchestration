@@ -161,7 +161,15 @@ def check_step(step: Step, previous: Step | None) -> None:
     if last_shown(step.block)[:1] and last_shown(step.block)[0].startswith("{"):
         assert step.stdout.splitlines()[-1:] == last_shown(step.block), step.stdout
     assert ended(step.block.shown) == ended(step.stderr.splitlines()), step.stderr
-    assert all(line in step.stdout for line in step.block.shown if '"program_digest"' in line), step.stdout
+    check_digest(step)
+
+
+def check_digest(step: Step) -> None:
+    """A shown `program_digest` line is one the compiler printed."""
+    stale = [line for line in step.block.shown if '"program_digest"' in line and line not in step.stdout]
+    printed = [line.strip() for line in step.stdout.splitlines() if '"program_digest"' in line]
+    assert not stale, (f"docs/tutorial_first_pipeline.md shows {stale[0].strip()} but the compiler printed "
+                       f"{printed}: re-capture the tutorial's console blocks from a clean run")
 
 
 def test_tutorial_blocks_run_as_written(installed: dict[str, str], workspace: Path) -> None:
