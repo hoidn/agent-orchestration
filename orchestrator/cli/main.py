@@ -689,11 +689,18 @@ def create_parser() -> argparse.ArgumentParser:
 
     review_parser = subparsers.add_parser(
         'review', help='Referee one document with a panel of agents from different vendors; writes an HTML report')
-    review_parser.add_argument('subject', metavar='SUBJECT', help='The document to review: UTF-8 text, or a PDF '
-                               '(converted once with pdftotext)')
+    review_parser.add_argument('subject', metavar='SUBJECT', nargs='?', help='The document to review: UTF-8 text, '
+                               'or a PDF (converted once with pdftotext)')
     review_parser.add_argument('--standard', metavar='NAME|FILE', help='What the referees judge against: a UTF-8 '
                                'Markdown file, or paper, change or memo (default: paper)')
+    review_parser.add_argument('--seat', action='append', metavar='NAME=VENDOR:MODEL[:EFFORT]',
+                               help='A referee (repeatable, at most 5; VENDOR claude, codex or gemini); replaces the '
+                                    'default panel of one seat per vendor whose CLI is on PATH')
+    review_parser.add_argument('--single-vendor', action='store_true',
+                               help='Run a panel whose referees are all from one vendor')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
+    review_parser.add_argument('--check', action='store_true',
+                               help='Print, per vendor, whether its CLI is on PATH and its version; review nothing')
 
     dashboard_parser = subparsers.add_parser('dashboard', help='Serve local workflow dashboard')
     dashboard_parser.add_argument(

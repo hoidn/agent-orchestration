@@ -26,6 +26,7 @@ from orchestrator.providers.pricing import load_price_table
 from orchestrator.workflow.evaluated.views import effect_place, load_evaluated_view, report_snapshot
 
 SEVERITIES = ("blocker", "major", "minor")
+SINGLE_VENDOR = "single-vendor panel: every referee is from one vendor"
 WHOLE = (0, 0)      # the place of a finding with an empty quote: the whole document
 LIMITS = ("Referees are language models. This report shows what each said and where they differ; it does not say "
           "who is right. A seat is not confined: each ran with its CLI's permission bypass and could read the "
@@ -46,7 +47,7 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
               for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
     return {"folder": folder, "run_id": snapshot["run"]["run_id"], "started_at": snapshot["run"]["started_at"],
             "seats": seats, "rounds": rounds, "complete": True, "given": given["given"],
-            "extracted": given["extracted"],
+            "extracted": given["extracted"], "absent": given["absent"],
             "subject": file_facts(folder / inputs["doc"]), "standard": file_facts(folder / inputs["standard"])}
 
 
@@ -151,6 +152,9 @@ def _header(panel: dict[str, Any]) -> str:
             ("standard", f"{standard['name']} · {standard['size']:,} bytes · sha256 {standard['sha256']}"),
             ("date", panel["started_at"][:10]),
             ("panel", " · ".join(seat_text(seat) for seat in panel["seats"])),
+            *([("absent", " · ".join(f"{vendor} (its CLI was not found on PATH)" for vendor in panel["absent"]))]
+              if panel["absent"] else []),
+            *([("note", SINGLE_VENDOR)] if len({seat["vendor"] for seat in panel["seats"]}) == 1 else []),
             ("outcome", outcome_line(panel))]
     cells = "".join(f"<tr><th>{_e(key)}</th><td>{_e(value)}</td></tr>" for key, value in rows)
     return f"<h1>Review panel: {_e(subject['name'])}</h1><table class=meta>{cells}</table>"

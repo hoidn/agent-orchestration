@@ -3,11 +3,17 @@
 The command checks the subject and the standard, then prepares a review folder, an ordinary workspace: the subject
 under `subject/`, the standard under `standard/`, one empty directory per seat under `seats/`, the packaged program
 `review_panel.orc`, `providers.json`, `inputs.json` and `review.json` (what the command knows that the run does not:
-the file the user gave and whether it was converted). It runs the program there as a subprocess
+the file the user gave, whether it was converted, and the vendors left out). It runs the program there as a subprocess
 (`python -m orchestrator run review_panel.orc`, which takes the folder as its workspace and the two manifests beside
 the program), then writes `report.html` from the read model (`orchestrator.observability.review_report`) and prints a
 summary. Package data read: the program, the packaged standards and the default seat table under
-`orchestrator/review_assets/`. External tool: `pdftotext` (poppler) for a PDF subject, found on `PATH`.
+`orchestrator/review_assets/`. External tools, found on `PATH`: each vendor's CLI (`CLI`) and `pdftotext` (poppler)
+for a PDF subject.
+
+Seats (design C5, C6): the default panel is one seat per vendor whose CLI is on `PATH`, from the packaged table; a
+default seat whose CLI is absent is left out and named. `--seat` replaces the table, and a named seat whose CLI is
+absent is refused. At most `MAX_SEATS` seats; fewer than two vendors is refused unless `--single-vendor` is given.
+Presence is not login: a CLI that is installed and not logged in is a failed seat.
 
 The subject is one UTF-8 text, the same bytes for every seat, whole or refused (design C2): a PDF is converted once
 with `pdftotext -layout`; anything that is not UTF-8 text is refused with the export line; subject plus standard
@@ -21,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator.observability.review_report import (
+    SINGLE_VENDOR,
     acceptance,
     collect,
     contradicts,
@@ -41,6 +49,9 @@ PROGRAM = "review_panel.orc"
 PROVIDERS = {"providers.claude": "claude_unrestricted_workspace", "providers.codex": "codex",
              "providers.gemini": "agy"}
 STANDARDS = ("paper", "change", "memo")
+CLI = {"claude": "claude", "codex": "codex", "gemini": "agy"}     # vendor to the CLI its seats launch
+MAX_SEATS = 5
+SEAT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 LIMIT = 200_000     # bytes of subject plus standard; below the runtime's 262,144-byte injection cap, which truncates
 
 
@@ -49,24 +60,86 @@ class Refusal(Exception):
 
 
 def review_command(args: argparse.Namespace) -> int:
-    subject = Path(args.subject)
-    folder = Path(args.out) if args.out else Path(f"{subject.stem}.review")
+    if args.check:
+        return check_vendors()
     try:
+        if args.subject is None:
+            raise Refusal("give a SUBJECT, or --check")
+        subject = Path(args.subject)
+        folder = Path(args.out) if args.out else Path(f"{subject.stem}.review")
         if folder.exists():
             raise Refusal(f"{folder} exists; continue it with: orchestrator review --resume {folder}")
         name, data, extracted = read_subject(subject)
         standard = read_standard(args.standard or "paper")
         check_size(name, data, standard)
+        seats, absent = choose_seats(args.seat or [], args.single_vendor)
     except Refusal as refusal:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
-    seats = json.loads((ASSETS / "seats.json").read_text(encoding="utf-8"))
     _prepare(folder, (name, data), standard, seats)
-    (folder / "review.json").write_text(json.dumps({"given": subject.name, "extracted": extracted}, indent=2) + "\n",
-                                        encoding="utf-8")
+    facts = {"given": subject.name, "extracted": extracted, "absent": absent}
+    (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
     done = subprocess.run([sys.executable, "-m", "orchestrator", "run", PROGRAM], cwd=folder,
                           capture_output=True, text=True, check=False)
     return _finish(folder, done)
+
+
+def check_vendors() -> int:
+    """`--check`: per vendor, whether its CLI is on `PATH` and the first line of its `--version`; no review call."""
+    for vendor, cli in CLI.items():
+        path = shutil.which(cli)
+        if path is None:
+            print(f"{vendor:<8} {cli:<7} not found on PATH")
+            continue
+        try:
+            done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=30, check=False)
+        except subprocess.TimeoutExpired:
+            print(f"{vendor:<8} {cli:<7} {path}   did not answer --version within 30 s")
+            continue
+        first = (done.stdout.strip() or done.stderr.strip() or f"--version exited {done.returncode}").splitlines()[0]
+        print(f"{vendor:<8} {cli:<7} {path}   {first}")
+    return 0
+
+
+def choose_seats(named: list[str], single_vendor: bool) -> tuple[list[dict[str, str]], list[str]]:
+    """`(seats, vendors left out)`: the named seats, or the default table less the vendors whose CLI is absent."""
+    seats, absent = (_named_seats(named), []) if named else _default_seats()
+    vendors = sorted({seat["vendor"] for seat in seats})
+    if not seats:
+        raise Refusal("no vendor CLI found on PATH (claude, codex, agy); see: orchestrator review --check")
+    if len(vendors) < 2 and not single_vendor:
+        raise Refusal(f"only {vendors[0]} would be seated; a panel needs two vendors, or give --single-vendor to "
+                      "run one vendor's referees")
+    return seats, absent
+
+
+def _default_seats() -> tuple[list[dict[str, str]], list[str]]:
+    table = json.loads((ASSETS / "seats.json").read_text(encoding="utf-8"))
+    present = [seat for seat in table if shutil.which(CLI[seat["vendor"]])]
+    return present, [seat["vendor"] for seat in table if seat not in present]
+
+
+def _named_seats(values: list[str]) -> list[dict[str, str]]:
+    if len(values) > MAX_SEATS:
+        raise Refusal(f"{len(values)} seats given; a panel has at most {MAX_SEATS} seats")
+    seats = [parse_seat(value) for value in values]
+    if len({seat["name"] for seat in seats}) < len(seats):
+        raise Refusal("two seats have the same name")
+    for seat in seats:
+        if shutil.which(CLI[seat["vendor"]]) is None:
+            raise Refusal(f"seat {seat['name']} needs `{CLI[seat['vendor']]}`, which is not on PATH")
+    return seats
+
+
+def parse_seat(value: str) -> dict[str, str]:
+    """`NAME=VENDOR:MODEL[:EFFORT]`; the effort defaults to `high`."""
+    name, _, rest = value.partition("=")
+    parts = rest.split(":")
+    if not SEAT_NAME.fullmatch(name) or len(parts) not in (2, 3) or parts[0] not in CLI or not all(parts[1:]):
+        raise Refusal(f"--seat {value}: expected NAME=VENDOR:MODEL[:EFFORT], NAME letters, digits, '.', '_' or '-', "
+                      f"VENDOR one of {', '.join(CLI)}")
+    return {"name": name, "vendor": parts[0], "model": parts[1], "effort": parts[2] if len(parts) == 3 else "high"}
 
 
 def read_subject(path: Path) -> tuple[str, bytes, bool]:
@@ -157,6 +230,8 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
     vendors = len({seat["vendor"] for seat in seats})
     lines = ["panel    " + " · ".join(f"{seat['name']} ({seat['model']}, {seat['effort']})" for seat in seats)
              + f"    {vendors} vendor{'s' if vendors > 1 else ''}",
+             *(f"absent   {vendor}: `{CLI[vendor]}` not found on PATH" for vendor in panel["absent"]),
+             *([SINGLE_VENDOR] if vendors == 1 else []),
              f"subject  {subject['name']}   {subject['size']:,} bytes   sha256 {subject['sha256'][:12]}"
              + (f"   extracted from {panel['given']}" if panel["extracted"] else ""),
              f"standard {standard['name']}   {standard['size']:,} bytes   sha256 {standard['sha256'][:12]}",

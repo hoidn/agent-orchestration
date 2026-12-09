@@ -4,6 +4,7 @@ Every test drives the public command line in a temporary world. One stand-in scr
 and `agy` on a closed `PATH`, so no provider is reached. The stand-in answers by the directory it runs in
 (`seats/<name>` is that seat) and by `kit/plan.json`: a seat's entry is a verdict, or a list of steps used one per
 launch of that seat (the last repeats); a step is a verdict or `die` (exit 7), `kill` (SIGKILL itself) or `hang`.
+`--version` alone prints a version line and is not recorded.
 Each launch appends a row to `kit/calls.jsonl` and keeps its prompt as `kit/prompts/<seat>-<launch>.txt`.
 """
 
@@ -23,6 +24,9 @@ SEATS = ("claude", "codex", "gemini")
 
 STAND_IN = r'''import json, os, signal, sys, time
 from pathlib import Path
+if sys.argv[1:] == ["--version"]:
+    print(f"9.9.9 ({Path(sys.argv[0]).name} stand-in)")
+    sys.exit(0)
 prompt = sys.stdin.readline() if "--input-format" in sys.argv else sys.stdin.read()
 root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 kit = Path(os.environ["STAND_IN_KIT"])
@@ -229,3 +233,84 @@ def test_seat_whose_accept_contradicts_its_findings_is_marked(tmp_path):
     assert done.returncode == 0, done.stderr
     marked = [row for row in _rows(_report(world), "verdict") if "contradicts" in row]
     assert (len(marked), ">codex<" in marked[0]) == (1, True)
+
+
+def test_absent_vendor_is_left_out_and_named(tmp_path):
+    world = _world(tmp_path, DISAGREEING, clis=("claude", "codex"))
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    assert sorted(row["seat"] for row in _launches(world)) == ["claude", "codex"]
+    assert [line for line in done.stdout.splitlines() if line.startswith("absent") and "gemini" in line and "agy" in line]
+    assert re.search(r"<th>absent</th><td>[^<]*gemini", _report(world))
+
+
+def test_one_vendor_is_refused_without_the_flag(tmp_path):
+    world = _world(tmp_path, DISAGREEING, clis=("claude",))
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 2
+    assert "--single-vendor" in done.stderr
+    assert (_launches(world), (world / "note.review").exists()) == ([], False)
+
+
+def test_single_vendor_panel_says_so(tmp_path):
+    world = _world(tmp_path, {"a": DISAGREEING["claude"], "b": DISAGREEING["codex"]}, clis=("claude",))
+
+    done = _review(world, "note.md", "--seat", "a=claude:claude-haiku-5-5:low", "--seat", "b=claude:claude-haiku-5-5",
+                   "--single-vendor")
+
+    assert done.returncode == 0, done.stderr
+    assert sorted(row["seat"] for row in _launches(world)) == ["a", "b"]
+    line = "single-vendor panel: every referee is from one vendor"
+    assert (line in done.stdout, line in _report(world)) == (True, True)
+
+
+def test_no_seat_prompt_holds_another_seats_output(tmp_path):
+    tokens = {seat: f"TOKEN{index}X{seat.upper()}" for index, seat in enumerate(SEATS)}
+    world = _world(tmp_path, {seat: verdict(False, tokens[seat], finding("major", "", tokens[seat])) for seat in SEATS})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    prompts = {row["seat"]: (world / "kit" / "prompts" / f"{row['seat']}-{row['launch']}.txt").read_text()
+               for row in _launches(world) if row["round"] == 1}
+    assert sorted(prompts) == sorted(SEATS)
+    leaks = [(seat, other) for seat, prompt in prompts.items() for other, token in tokens.items()
+             if other != seat and token in prompt]
+    assert leaks == []
+
+
+def test_named_seat_without_its_cli_is_refused(tmp_path):
+    world = _world(tmp_path, DISAGREEING, clis=("claude", "codex"))
+
+    done = _review(world, "note.md", "--seat", "claude=claude:claude-haiku-5-5", "--seat", "gemini=gemini:gemini-4-neon")
+
+    assert done.returncode == 2
+    assert "agy" in done.stderr
+    assert _launches(world) == []
+
+
+def test_sixth_seat_is_refused(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    seats = [arg for n in range(6) for arg in ("--seat", f"s{n}={('claude', 'codex')[n % 2]}:m")]
+
+    done = _review(world, "note.md", *seats)
+
+    assert done.returncode == 2
+    assert "at most 5 seats" in done.stderr
+    assert _launches(world) == []
+
+
+def test_check_launches_nothing(tmp_path):
+    world = _world(tmp_path, DISAGREEING, clis=("claude", "codex"))
+
+    done = _review(world, "--check")
+
+    assert done.returncode == 0, done.stderr
+    found = {line.split()[0]: line for line in done.stdout.splitlines() if line.strip()}
+    assert ("stand-in" in found["claude"], "stand-in" in found["codex"]) == (True, True)
+    assert "not found" in found["gemini"]
+    assert _launches(world) == []
