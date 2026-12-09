@@ -296,8 +296,9 @@ def resume_evaluated_workflow(run_root: Path, *, workspace: Path, force_restart:
 
     `terminal_lines` (the command line sets it) prints progress, recovery lines and the result;
     `max_cost_usd` is this invocation's spend cap, `max_retries` and `retry_delay_ms` its retry policy (retry.py),
-    `chat` its open-input launch and `interactive` its request for interactive task turns (`chat_flags`), none stored. `accept_changes` is the bare flag (True) or a plan
-    token (`--accept-changes=TOKEN`): the plan it names is accepted before anything is evaluated (C10).
+    `chat` its open-input launch and `interactive` its request for interactive task turns (`chat_flags`), none
+    stored. `accept_changes` is the bare flag (True) or a plan token (`--accept-changes=TOKEN`): the plan it names
+    is accepted before anything is evaluated (C10).
     """
     reporter = TerminalReporter(run_root.name, run_root, workspace=workspace, quiet=quiet, state_dir=state_dir,
                                 enabled=terminal_lines)
@@ -422,7 +423,8 @@ def run_evaluated_workflow(
                 chat, interactive = chat_flags(getattr(args, "chat", False))
                 exit_code, value = _execute_reported(
                     reporter, execute_pure_run, authority, bound_inputs,
-                    spend_cap_usd=getattr(args, "max_cost_usd", None), retry_policy=retry_policy(getattr(args, "max_retries", None), getattr(args, "retry_delay", None)),
+                    spend_cap_usd=getattr(args, "max_cost_usd", None),
+                    retry_policy=retry_policy(getattr(args, "max_retries", None), getattr(args, "retry_delay", None)),
                     run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
