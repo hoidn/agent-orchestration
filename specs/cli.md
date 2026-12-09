@@ -1333,10 +1333,12 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   own program must have nothing to accept over the cut journal (no kept
   step's input changed), and plain `resume` continues it from SITE. `FORK_DIR/fork.json` records: `parent`
   (`workspace`, `run_id`, `program_digest`, `journal_bytes`,
-  `journal_sha256`), `snapshot` (`seq`, `identity`, `journal_bytes`), `site`,
+  `journal_sha256`), `snapshot` (`root`, the snapshot directory; `seq`,
+  `identity`, `journal_bytes`), `site`,
   `changes` (`setting`, `before`, `after`; empty for `--rerun`), the fork's
   `program_digest`, the plan `token` (null for `--rerun`) and `binds` (each
-  outside source's copy and original path). The runtime never reads it. The
+  edited outside source's copy and original path; with `--rerun`, SITE's
+  source outside the workspace at its own path). The runtime never reads it. The
   fork then runs `resume RUN_ID --accept-changes=TOKEN --no-chat` (`--rerun`:
   `resume RUN_ID --no-chat`) in the namespace; continuations always launch
   calls with their input closed, whatever the parent used, which changes no
@@ -1352,9 +1354,11 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   workspace, run root, source or snapshots.
 - The namespace. Every process of a continuation runs under
   `bwrap --dev-bind / / --bind FORK_DIR/workspace PARENT_WORKSPACE
-  [--ro-bind COPY ORIGINAL ...] --unshare-pid --proc /proc --chdir
-  PARENT_WORKSPACE --die-with-parent`, so it sees the fork's workspace at the
-  parent's absolute path, and every process it starts ends when the command
+  [--ro-bind COPY ORIGINAL ...] --ro-bind DIR DIR [--ro-bind FORK_DIR/fork.json
+  FORK_DIR/fork.json] --unshare-pid --proc /proc --chdir PARENT_WORKSPACE
+  --die-with-parent`, so it sees the fork's workspace at the parent's absolute
+  path, cannot write the snapshot directory or (once it is written) the fork's
+  record, and every process it starts ends when the command
   ends or when the `fork` (or `tune`) that started it dies, by any signal. It
   is not a sandbox ([security](security.md#fork-namespace)).
 - Stopping. SIGTERM, SIGKILL or Ctrl-C of `fork` leaves no process of the

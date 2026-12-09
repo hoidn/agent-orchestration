@@ -307,3 +307,47 @@ def test_an_interrupted_fork_is_refused_beside_a_live_attempt_and_continues_afte
     assert (beside.returncode, "workspace_run_already_active" in beside.stderr, after.returncode,
             outcome(after, into / "workspace")) == (2, True, 0, "DONE"), (
         beside.stderr[-400:], after.stderr[-400:])
+
+
+# ---- what a forked step cannot write (review finding 5) -----------------------------------------------------------
+
+# At `docs` the stand-in tries to overwrite the parent's snapshot of the workspace before `change`, the fork's
+# record (found from the mount table, as any process in the namespace can) and the file TAMPER_SOURCE.
+TAMPER = '''if role == "docs" and os.environ.get("TAMPER"):
+    targets = list(Path(os.environ["TAMPER"]).glob("*/2/src/app.txt"))
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        if line.split()[4] == str(root):
+            targets.append(Path(line.split()[3]).parent / "fork.json")
+    if os.environ.get("TAMPER_SOURCE"):
+        targets.append(Path(os.environ["TAMPER_SOURCE"]))
+    for target in targets:
+        try:
+            target.write_text("{}")
+        except OSError:
+            pass
+if flaw == "break":'''
+
+
+def test_a_forked_step_cannot_write_the_parents_snapshots_or_the_forks_record(tmp_path, monkeypatch):
+    kit = build(tmp_path / "k")
+    kit.stand_in('if flaw == "break":', TAMPER)
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    before = tree_digest(tmp_path / "snaps")
+    monkeypatch.setenv("TAMPER", str(tmp_path / "snaps"))
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP, at=SITE.format("docs"))
+    record = json.loads((tmp_path / "fork" / "fork.json").read_text())
+    assert (fork.returncode, tree_digest(tmp_path / "snaps") == before, record.get("site")) == (
+        0, True, SITE.format("docs")), fork.stderr
+
+
+def test_a_rerun_step_cannot_write_a_source_outside_the_workspace(tmp_path, monkeypatch):
+    kit = build(tmp_path / "k", outside=True)
+    kit.stand_in('if flaw == "break":', TAMPER)
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    source = kit.source.read_bytes()
+    monkeypatch.setenv("TAMPER", str(tmp_path / "snaps"))
+    monkeypatch.setenv("TAMPER_SOURCE", str(kit.source))
+    fork = _fork(kit, run_id, tmp_path, "--rerun", at=SITE.format("docs"))
+    assert (fork.returncode, kit.source.read_bytes() == source) == (0, True), fork.stderr

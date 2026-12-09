@@ -400,10 +400,14 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
 ([CLI](cli.md#run-fork-and-tune-prototype)) run a fork's continuation, a
 confirmation run and a `--verify` command under
 `bwrap --dev-bind / / --bind FORK_WORKSPACE PARENT_WORKSPACE [--ro-bind COPY ORIGINAL ...]
---unshare-pid --proc /proc --chdir PARENT_WORKSPACE --die-with-parent`. The namespace binds exactly two kinds of
-path: the fork's workspace over the parent workspace's path, read-write, and each
-edited source that lies outside the workspace over its original path, read-only.
-Everything else is the host's file system, bound read-write as it is.
+--ro-bind DIR DIR [--ro-bind FORK_DIR/fork.json FORK_DIR/fork.json] --unshare-pid --proc /proc
+--chdir PARENT_WORKSPACE --die-with-parent`. The namespace binds: the fork's
+workspace over the parent workspace's path, read-write; each edited source that
+lies outside the workspace over its original path, read-only (with `--rerun`,
+SITE's own source outside the workspace, read-only at its path); the snapshot
+directory `DIR`, read-only; and, once the fork is made, `FORK_DIR/fork.json`,
+read-only. Everything else, `$HOME` included, is the host's file system, bound
+read-write as it is.
 
 The namespace has a PID namespace of its own, with its own `/proc`, so that no
 process of a continuation outlives it: when its command ends, or when the
@@ -418,8 +422,8 @@ It is not a sandbox. It exists to give the fork the parent's path and to end
 its processes with it, and it isolates nothing else: a step runs with the same
 user, network, environment and credentials as the host. A step can still write, outside the
 fork's workspace, anything the user can: the home directory and the agent CLI's
-own files there (sessions, per-directory memory), `/tmp`, the snapshot directory
-and its index, `OUT` of a `tune` (its log included), other forks' directories, and
+own files there (sessions, per-directory memory), `/tmp`, `OUT` of a `tune`
+(its log included), other forks' directories, and
 the parent's workspace through any path other than its own (a symbolic link to
 it, or another mount of it). Only the parent
 workspace's own path is shadowed. The parent's journal and files are protected

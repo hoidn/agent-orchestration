@@ -203,14 +203,15 @@ def parent_verifies(args, workspace: Path) -> bool:
     (into / "workspace").mkdir(parents=True)
     try:
         copy_tree(workspace, into / "workspace")
-        return verifies(args.verify, workspace, into, [])
+        return verifies(args.verify, workspace, into, [], [args.snapshots])
     finally:
         shutil.rmtree(into)
 
 
-def verifies(command: str, workspace: Path, into: Path, binds) -> bool:
-    """CMD (split as a shell would, run without one) exits 0 in INTO/workspace bound at the parent's path."""
-    done = subprocess.run(namespace(workspace, into, binds) + shlex.split(command), capture_output=True)
+def verifies(command: str, workspace: Path, into: Path, binds, read_only) -> bool:
+    """CMD (split as a shell would, run without one) exits 0 in INTO/workspace bound at the parent's path, with
+    `read_only` bound read-only."""
+    done = subprocess.run(namespace(workspace, into, binds, read_only) + shlex.split(command), capture_output=True)
     return done.returncode == 0
 
 
@@ -360,7 +361,8 @@ def answers(tune: Tune, into: Path, relative: Path, binds, start: int = 0) -> tu
     """(the check, whether the run reached it at or after journal byte `start`, `--verify` or None) of the run in
     INTO/workspace."""
     run_root = into / "workspace" / relative
-    verified = verifies(tune.args.verify, tune.workspace, into, binds) if tune.args.verify else None
+    read_only = [str(tune.args.snapshots), *([str(into / "fork.json")] if (into / "fork.json").exists() else [])]
+    verified = verifies(tune.args.verify, tune.workspace, into, binds, read_only) if tune.args.verify else None
     return *check_passes(run_root, tune.check, start), verified
 
 
@@ -495,7 +497,7 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
         binds += [] if inside else [[str(copy), str(path)]]
     recipe = shlex.split(run_command(tune.header, launcher="", state_dir=None))
     with open(tune.out / f"confirm-{number}.log", "w", encoding="utf-8") as log:
-        status = subprocess.run(namespace(tune.workspace, into, binds) + [
+        status = subprocess.run(namespace(tune.workspace, into, binds, [str(tune.args.snapshots)]) + [
             sys.executable, "-m", "orchestrator", *recipe, "--no-chat"], stdout=log, stderr=subprocess.STDOUT).returncode
     (run_root,) = (into / "workspace" / ".orchestrate" / "runs").iterdir()
     own = usage_of([usage for _offset, _identity, usage in provider_attempts(run_root)])
