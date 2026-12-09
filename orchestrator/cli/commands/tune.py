@@ -546,19 +546,24 @@ def _made(directory: Path) -> Path:
 
 def decide(rows: list[dict], site: str, repeats: int) -> tuple[str, dict | None]:
     """T6: (`chosen`, the holding candidate with the lowest mean run-equivalent cost, first in the file on a tie),
-    (`kept`, None) when none holds, (`unstable`, None) when a control failed, (`not screened`, None)."""
+    where a candidate holds when all its forks pass and its mean cost is below the control's (the coordinator's
+    ruling); (`kept`, None) when none holds, (`unstable`, None) when a control failed, (`not screened`, None)."""
     forks = [row for row in rows if row["tag"] == "inherited" and row["site"] == site]
     controls = [row for row in forks if row["setting"] == "control"]
     if not all(row["pass"] for row in controls):
         return "unstable", None
     if len(controls) < repeats:
         return "not screened", None
-    holding = []
+    holding, control = [], _mean_cost(controls)
     for order, setting in enumerate(_settings(forks)[1:]):
         tried = [row for row in forks if row["setting"] == setting]
-        if len(tried) == repeats and all(row["pass"] for row in tried):
-            holding.append((sum(row["run_equivalent_usd"] for row in tried) / repeats, order, setting))
+        if len(tried) == repeats and all(row["pass"] for row in tried) and _mean_cost(tried) < control:
+            holding.append((_mean_cost(tried), order, setting))
     return ("chosen", min(holding, key=lambda entry: entry[:2])[2]) if holding else ("kept", None)
+
+
+def _mean_cost(rows: list[dict]) -> float:
+    return sum(row["run_equivalent_usd"] for row in rows) / len(rows)
 
 
 def _settings(forks: list[dict]) -> list:
@@ -588,7 +593,10 @@ def report(tune: Tune) -> str:
 
 def _site_lines(tune: Tune, site: Site, parent_cost: float) -> list[str]:
     forks = [row for row in tune.rows if row["tag"] == "inherited" and row["site"] == site.key]
+    if not forks:
+        return []
     status, chosen = decide(tune.rows, site.key, tune.args.repeats)
+    control = _mean_cost([row for row in forks if row["setting"] == "control"])
     lines = []
     for index, setting in enumerate(_settings(forks)):
         tried = [row for row in forks if row["setting"] == setting]
@@ -597,6 +605,7 @@ def _site_lines(tune: Tune, site: Site, parent_cost: float) -> list[str]:
         against = ("unstable" if setting == "control" and status == "unstable"
                    else "check not reached" if not all(row["check_reached"] for row in tried)
                    else "check failed" if passes < len(tried)
+                   else "passes, not cheaper" if setting != "control" and equivalent >= control
                    else f"{(equivalent / parent_cost - 1) * 100:.1f}%" if parent_cost else "unpriced")
         label = "control" if setting == "control" else f"{setting['provider']} {setting['model']} {setting['effort']}"
         lines.append(f"{site.key if index == 0 else '':<28}  {label:<40}  {passes}/{len(tried):<2}  "

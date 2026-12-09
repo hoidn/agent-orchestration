@@ -1403,7 +1403,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   with `--rerun` (the control), then K forks per candidate; a candidate's
   forks stop at its first failure. When a control fork does not pass, the
   site is `unstable`, keeps the parent's setting, and no candidate is tried.
-  A candidate holds when all K of its forks pass; the site's choice is the
+  A candidate holds when all K of its forks pass and its mean run-equivalent
+  cost is below the control's (a dearer passing setting is listed as
+  `passes, not cheaper`); the site's choice is the
   holding candidate with the lowest mean run-equivalent cost (the parent's
   priced cost before the site's first effect plus the fork's own cost),
   first in FILE on a tie; with none, the site keeps the parent's setting.

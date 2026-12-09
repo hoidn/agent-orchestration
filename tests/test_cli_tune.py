@@ -521,3 +521,19 @@ def test_the_cheaper_of_two_passing_candidates_is_chosen_wherever_it_stands_in_t
     rows = _log(tmp_path)
     assert ({row["pass"] for row in rows}, [decide(rows, SITE.format(name), 1) for name in ("plan", "change", "docs")]) == (
         {True}, [("chosen", low)] * 3), result.stdout
+
+
+# ---- a candidate is chosen only when it is cheaper than the control (coordinator's ruling) -----------------------
+
+def test_a_passing_candidate_that_costs_more_than_the_control_is_not_chosen(tmp_path):
+    from orchestrator.cli.commands.tune import decide
+
+    dear = {**HAIKU, "effort": "max"}
+    kit, run_id = _parent(tmp_path)
+    kit.stand_in("tokens_in, tokens_out = TOKENS.get(model, (1000, 200))",
+                 'tokens_in, tokens_out = (100000, 20000) if effort == "max" else TOKENS.get(model, (1000, 200))')
+    result = _tune(kit, run_id, tmp_path, [dear], "--confirm", "0")
+    rows = _log(tmp_path)
+    labelled = [line for line in result.stdout.splitlines() if "passes, not cheaper" in line]
+    assert ({row["pass"] for row in rows}, [decide(rows, SITE.format(name), 1) for name in ("plan", "change", "docs")],
+            len(labelled), result.returncode) == ({True}, [("kept", None)] * 3, 3, 0), result.stdout
