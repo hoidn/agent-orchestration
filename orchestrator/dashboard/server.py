@@ -38,6 +38,7 @@ from orchestrator.dashboard.file_pages import (
     e,
     error_response,
     file_route,
+    html_headers,
     html_response,
     json_html,
     page,
@@ -46,7 +47,8 @@ from orchestrator.dashboard.file_pages import (
 )
 from orchestrator.dashboard.projection import RunProjector
 from orchestrator.dashboard.run_list import STATUS_FILTERS, run_list
-from orchestrator.dashboard.run_page import file_links, run_page
+from orchestrator.dashboard.preview import FRAME_CSP, RUN_PAGE_WRITE_CSP
+from orchestrator.dashboard.run_page import chat_stream, file_links, run_page
 from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.terminal import EXIT_LINES, USER, Terminal, TerminalError, start, startup_lines, stop
 from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, attempt_directory, attempt_ended,
@@ -200,7 +202,7 @@ class DashboardApp:
 
     def _run_route(self, segments: list[str], query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
         workspace_id, run_dir_id, rest = segments[1], segments[2], segments[3:]
-        links_files = not rest or (len(rest) >= 2 and rest[0] == "steps")
+        links_files = not rest or rest[0] in ("steps", "chat")
         detail = self._find_detail(workspace_id, run_dir_id, now, attempt_files=links_files)
         if detail is None:
             return error_response(404, "Run not found")
@@ -216,15 +218,31 @@ class DashboardApp:
         if len(rest) >= 3 and rest[0] == "files":
             return file_route(detail, scope=rest[1], route_path="/".join(rest[2:]),
                               raw=self._first(query, "raw") == "1")
+        if rest[0] == "chat":
+            return self._chat_stream(detail, rest, query)
         return error_response(404, "Not found")
 
     def _run_page(self, detail, query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
-        """The run page; under `--write`, with the refusal a message post's redirect names (B2)."""
+        """The run page; under `--write`, with the message form, the refusal a message post's redirect names (B2) and
+        the content policy that lets it frame the stream and post the form (S7)."""
         commands = CommandBuilder().build(self._run_record_for_detail(detail))
         step = query.get("step", [None])[0]     # parse_qs has decoded it once; an identity may hold `%`
         refused = self._first(query, "refused") if self.write is not None else None
-        return html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab"),
-                                      terminal=self.terminal, refused=refused))
+        response = html_response(run_page(detail, commands, now=now, step=step, tab=self._first(query, "tab"),
+                                          terminal=self.terminal, write=self.write, refused=refused))
+        if self.write is None:
+            return response
+        return DashboardResponse(response.status, response.body,
+                                 {**response.headers, "Content-Security-Policy": RUN_PAGE_WRITE_CSP})
+
+    def _chat_stream(self, detail, rest: list[str], query: Mapping[str, list[str]]) -> DashboardResponse:
+        """B3, S7: the Chat tab's frame, `chat/stream?step=<identity>`, under `--write` only; any other `chat/`
+        route, and this one without `--write`, is the 404 of an unknown route."""
+        body = (chat_stream(detail, query.get("step", [None])[0], self._first(query, "n"))
+                if self.write is not None and rest == ["chat", "stream"] else None)
+        if body is None:
+            return error_response(404, "Not found")
+        return DashboardResponse(200, body.encode("utf-8"), {**html_headers(), "Content-Security-Policy": FRAME_CSP})
 
     def _runs_index(self, query: Mapping[str, list[str]], now: datetime) -> DashboardResponse:
         scan = self.scanner.scan()

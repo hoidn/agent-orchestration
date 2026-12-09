@@ -5,6 +5,7 @@ or to `python -m orchestrator dashboard` in a subprocess. Reasons are read by th
 from __future__ import annotations
 
 import base64
+import html
 import http.client
 import io
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,8 +27,10 @@ from orchestrator.dashboard.scanner import RunScanner
 from orchestrator.dashboard.server import WriteRefused, make_dashboard_server
 from orchestrator.workflow.evaluated import operator_messages as om
 from orchestrator.workflow.evaluated.views import load_evaluated_view
+from tests.dashboard_html import chat, refreshes
 from tests.stand_in_kit import REPO
 from tests.test_dashboard_chat_tab import _names, chat_live, ended  # noqa: F401
+from tests.test_dashboard_terminal import Dashboard as TerminalDashboard, _end_every_dashboard, dashboard_kit  # noqa: F401
 from tests.test_workflow_evaluated_invalidate import _tree_bytes
 
 WRITE_HEADERS = {"Referrer-Policy": "same-origin", "Cache-Control": "no-store",
@@ -351,10 +355,10 @@ def test_post_reaches_the_call_and_reads_offered(live_write):
     kit, run_root, _process, server, identity = live_write
     assert _post(server, run_root, _fields(server, run_root, identity))[0] == 303
     outcome = _messages_dir(run_root, identity) / "0001.outcome.json"
-    deadline = __import__("time").monotonic() + 10
+    deadline = time.monotonic() + 10
     while not outcome.exists():
-        assert __import__("time").monotonic() < deadline, "the run did not answer"
-        __import__("time").sleep(0.05)
+        assert time.monotonic() < deadline, "the run did not answer"
+        time.sleep(0.05)
     assert json.loads(outcome.read_text())["status"] == "offered"
 
 
@@ -476,3 +480,171 @@ def test_post_without_write_is_refused_by_the_server_as_before(chat_live):
         status = request(port, "POST", f"/runs/w0/{quote(run_root.name)}/chat/messages", body=b"text=x",
                          headers={"Content-Type": FORM, "Content-Length": "6", "Origin": f"http://127.0.0.1:{port}"})[0]
     assert (status, _message_files(run_root, _names(run_root)["item0"])) == (501, [])
+
+
+# T4.3: B2 to B4 and the rest of S7: the form, the frame and the content policy
+
+ATTRIBUTE = re.compile(r'([a-z-]+)="([^"]*)"')
+
+
+def _forms(page: str) -> list[dict]:
+    """Each `<form>` of a page: its attributes, its hidden fields, the names of its text areas and its buttons."""
+    found = []
+    for attributes, inner in re.findall(r"<form ([^>]*)>(.*?)</form>", page, re.S):
+        hidden = {}
+        for tag in re.findall(r'<input [^>]*type="hidden"[^>]*>', inner):
+            fields = {name: html.unescape(value) for name, value in ATTRIBUTE.findall(tag)}
+            hidden[fields["name"]] = fields["value"]
+        found.append({"attributes": {name: html.unescape(value) for name, value in ATTRIBUTE.findall(attributes)},
+                      "hidden": hidden, "textareas": re.findall(r'<textarea [^>]*name="([^"]*)"', inner),
+                      "buttons": len(re.findall(r"<button\b", inner))})
+    return found
+
+
+def _get(server, target: str):
+    """A GET as a browser makes it: without the address's fragment."""
+    return request(server.server_address[1], "GET", target.split("#", 1)[0], secret=server.app.write.secret)
+
+
+def _stream(server, run_root: Path, identity: str) -> Path:
+    """The row's readable stream, once a message posted through the form has been offered and shown in it (the
+    blocked stand-in writes nothing of its own until it is released)."""
+    assert _post(server, run_root, _fields(server, run_root, identity, text="shown in the stream"))[0] == 303
+    path = run_root / Path(load_evaluated_view(run_root)["steps"][identity]["result_path"]).parent / "activity.txt"
+    deadline = time.monotonic() + 30
+    while not (path.exists() and path.stat().st_size > 0):
+        assert time.monotonic() < deadline, "the stream stayed empty"
+        time.sleep(0.05)
+    return path
+
+
+def _chat_tab(run_root: Path, identity: str, tab: str = "chat") -> str:
+    return f"/runs/w0/{quote(run_root.name)}?step={quote(identity, safe='')}&tab={tab}"
+
+
+def _frame_src(page: str) -> str:
+    (src,) = re.findall(r'<iframe [^>]*src="([^"]*)"', page)
+    return html.unescape(src)
+
+
+def _refresh(page: str):
+    """The frame's reload: (seconds, the address it loads), or None."""
+    found = re.findall(r'<meta http-equiv="refresh" content="([^"]*)">', page)
+    if not found:
+        return None
+    seconds, _, address = html.unescape(found[0]).partition("; url=")
+    return int(seconds), address
+
+
+def test_form_on_the_chat_tab_of_a_row_that_accepts_messages_under_write(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    status, pairs, body = _get(server, _chat_tab(run_root, identity))
+    page = body.decode()
+    (form,) = _forms(page)
+    assert (status, form["attributes"]["method"], form["attributes"]["action"], form["hidden"], form["textareas"],
+            form["buttons"], [command[3:5] for command in chat(page)["commands"]]) == (
+        200, "post", f"/runs/w0/{run_root.name}/chat/messages",
+        {"step": identity, "attempt": "1", "token": server.app.write.token("w0", run_root.name, identity, "1")},
+        ["text"], 1, [[]])
+
+
+def test_form_posted_as_the_page_gives_it_creates_the_message(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    status, pairs, body = _get(server, _chat_tab(run_root, identity))
+    (form,) = _forms(body.decode())
+    posted = _post(server, run_root, {**form["hidden"], "text": "from the form"}, path=form["attributes"]["action"])
+    message = json.loads((_messages_dir(run_root, identity) / "0001.json").read_text())
+    assert (_header(pairs, "Referrer-Policy"), posted[0], message["text"], message["via"]) == (
+        "same-origin", 303, "from the form", "dashboard")
+
+
+def test_form_is_absent_without_write_and_the_message_line_is_shown(chat_live):
+    kit, run_root, _process = chat_live
+    identity = _names(run_root)["item0"]
+    with serving(kit.ws, write=False) as server:
+        page = request(server.server_address[1], "GET", _chat_tab(run_root, identity))[2].decode()
+    assert (_forms(page), "<iframe" in page, chat(page)["commands"][-1][3:5]) == ([], False, ["orchestrator", "message"])
+
+
+def test_form_is_absent_for_an_ended_row_another_tab_and_a_row_that_cannot_be_messaged(ended, live_write):
+    kit, run_root = ended
+    with serving(kit.ws, write=True) as server:
+        ended_pages = [_get(server, _chat_tab(run_root, identity))[2].decode()
+                       for identity in _names(run_root).values()]
+    _kit, live_root, _process, live_server, identity = live_write
+    other_tabs = [_get(live_server, _chat_tab(live_root, identity, tab))[2].decode()
+                  for tab in ("activity", "prompt", "result", "errors", "source")]
+    assert [page for page in ended_pages + other_tabs if "<form" in page or "<iframe" in page] == []
+
+
+def test_form_page_does_not_reload_itself_and_its_frame_reloads_while_the_row_is_live(live_write):
+    kit, run_root, process, server, identity = live_write
+    stream = _stream(server, run_root, identity)
+    page = _get(server, _chat_tab(run_root, identity))[2].decode()
+    src = _frame_src(page)
+    frames = [_get(server, src)]
+    seconds, following = _refresh(frames[0][2].decode())
+    frames.append(_get(server, following))
+    later = _refresh(frames[1][2].decode())
+    size = stream.stat().st_size
+    kit.release("item0")
+    kit.release("serial")
+    process.communicate(timeout=120)
+    ended_frame = _get(server, src)[2].decode()
+    first, second = urlsplit(following), urlsplit(later[1])
+    assert (refreshes(page), urlsplit(src).path, seconds, first.path, first.fragment,
+            parse_qs(first.query)["step"], first.query != second.query, second.fragment,
+            parse_qs(first.query)["size"], [status for status, _, _ in frames], _refresh(ended_frame)) == (
+        False, f"/runs/w0/{run_root.name}/chat/stream", 3, f"/runs/w0/{run_root.name}/chat/stream", "last",
+        [identity], True, "last", [str(size)], [200, 200], None)
+
+
+def test_frame_names_the_stream_s_last_line_by_the_fragment_of_its_reload(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    stream = _stream(server, run_root, identity)
+    frame = _get(server, _frame_src(_get(server, _chat_tab(run_root, identity))[2].decode()))[2].decode()
+    (last,) = re.findall(r'<span id="last">(.*?)</span>', frame, re.S)
+    assert html.unescape(last) == stream.read_text().splitlines()[-1]
+
+
+def test_frame_of_an_unknown_step_is_404(live_write):
+    _kit, run_root, _process, server, _identity = live_write
+    target = f"/runs/w0/{quote(run_root.name)}/chat/stream?step=root%2Fno-such-step"
+    assert [_get(server, target)[0], _get(server, f"/runs/w0/{quote(run_root.name)}/chat/stream")[0]] == [404, 404]
+
+
+def test_frame_policy_lets_the_run_page_frame_and_post_and_only_the_dashboard_frame_the_stream(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    run_page = _header(_get(server, _chat_tab(run_root, identity))[1], "Content-Security-Policy")
+    frame = _header(_get(server, f"/runs/w0/{quote(run_root.name)}/chat/stream?step={quote(identity, safe='')}")[1],
+                    "Content-Security-Policy")
+    others = {_header(_get(server, target)[1], "Content-Security-Policy")
+              for target in ("/runs", f"/runs/w0/{quote(run_root.name)}/state")}
+    directives = lambda policy: {part.strip() for part in policy.split(";")}     # noqa: E731
+    assert ({"frame-src 'self'", "form-action 'self'", "frame-ancestors 'none'", "script-src 'none'"}
+            <= directives(run_page),
+            {"frame-ancestors 'self'", "script-src 'none'"} <= directives(frame), "frame-ancestors 'none'" in frame,
+            "frame-src 'self'" in frame, [policy for policy in others if "frame-src" in policy or "form-action" in policy
+                                          or "frame-ancestors 'none'" not in policy]) == (True, True, False, False, [])
+
+
+def test_form_no_response_under_write_holds_a_script(live_write):
+    _kit, run_root, _process, server, identity = live_write
+    targets = _run_targets(run_root) + [_frame_src(_get(server, _chat_tab(run_root, identity))[2].decode())]
+    responses = [_get(server, target) for target in targets]
+    html_policies = [_header(pairs, "Content-Security-Policy") for _, pairs, _ in responses
+                     if (_header(pairs, "Content-Type") or "").startswith("text/html")]
+    assert ([target for target, (_, _, body) in zip(targets, responses) if b"<script" in body.lower()],
+            [policy for policy in html_policies if "script-src 'none'" not in policy]) == ([], [])
+
+
+def test_credential_of_write_and_the_terminal_s_password_are_separate_under_both_flags(dashboard_kit):
+    """`--write` with `--terminal`: each prints its own credential once; the dashboard's routes take only its own."""
+    import signal as signals
+    dashboard = TerminalDashboard(dashboard_kit, "--terminal", "--write")
+    port = dashboard.wait_serving()
+    out = dashboard.stdout()
+    secret, password = re.search(r"Dashboard secret: (\S+)", out)[1], re.search(r"Terminal password: (\S+)", out)[1]
+    statuses = [request(port, "GET", "/runs", secret=value)[0] for value in (password, secret)]
+    assert (dashboard.end(signals.SIGINT), secret != password, out.count(secret), out.count(password), statuses) == (
+        0, True, 1, 1, [401, 200])

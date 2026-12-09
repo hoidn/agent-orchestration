@@ -10,7 +10,9 @@ files (the readable stream's last 60 lines, the prompt, stderr) and the run's `u
 reads what `chat_state` reads and the row's operator messages (design A5); the Source tab reads what `source_view`
 reads (the run's `closed_program.json` and one confined source file). Nothing else. Under `dashboard --terminal` the Chat tab of an ended call
 with a continue command, and of a live interactive row with its attach lines, links to the browser terminal (design
-dashboard_chat X10).
+dashboard_chat X10). Under `dashboard --write` the Chat tab of a row that accepts messages holds the message form in
+place of the `orchestrator message` line and the readable stream in a frame (`chat_stream`), and does not reload
+itself (B2 to B4).
 """
 
 from __future__ import annotations
@@ -42,9 +44,10 @@ _ICONS = {"completed": "✓", "running": "●", "settling": "●", "suspended": 
 
 
 def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab: Optional[str] = None,
-             terminal=None, refused: Optional[str] = None) -> str:
-    """The run page; `terminal` is the dashboard's `Terminal` under `--terminal`, else None; `refused` the code of a
-    message post that wrote nothing (`dashboard --write`, design dashboard_chat B2), shown on the Chat tab."""
+             terminal=None, write=None, refused: Optional[str] = None) -> str:
+    """The run page; `terminal` is the dashboard's `Terminal` under `--terminal`, else None; `write` its `WriteAccess`
+    under `--write`, which makes the form's tokens, else None; `refused` the code of a message post that wrote
+    nothing (design dashboard_chat B2), shown on the Chat tab. A page that holds the form does not reload itself."""
     row = detail.row
     crumbs = (workflow_name(row),)
     lines = _summary(detail, now)
@@ -57,12 +60,13 @@ def run_page(detail, commands, *, now: datetime, step: Optional[str] = None, tab
     selected = _selected(detail, step)
     tab = tab if tab in TABS else "activity"
     source = source_view(detail, selected, page_order(detail.steps)) if tab == "source" and selected is not None else None
+    chat, form = _chat(detail, selected, terminal, write, refused) if tab == "chat" else ([], False)
     lines.extend(['<div class="columns">', *_steps_section(detail, commands, selected, tab, source),
-                  *_panel(detail, selected, tab, terminal, source, refused), "</div>"])
+                  *_panel(detail, selected, tab, source, chat), "</div>"])
     if isinstance(detail.state, Mapping) and detail.state.get("programs"):
         lines.extend(_programs_section(detail.state["programs"]))
     lines.extend(_values_section(detail))
-    return page(f"{workflow_name(row)} run", lines, crumbs=crumbs, refresh=row.display_status in LIVE)
+    return page(f"{workflow_name(row)} run", lines, crumbs=crumbs, refresh=row.display_status in LIVE and not form)
 
 
 def file_links(row, file_refs) -> list[str]:
@@ -221,7 +225,7 @@ def _commands_block(commands) -> list[str]:
             *([] if shown else ["<p>Commands unavailable for this run.</p>"]), "</div>"]
 
 
-def _panel(detail, step, tab: str, terminal=None, source=None, refused: Optional[str] = None) -> list[str]:
+def _panel(detail, step, tab: str, source=None, chat: Optional[list[str]] = None) -> list[str]:
     """D3: the selected row's label and identity, the six tabs as links, the selected tab and the row's files."""
     if step is None:
         return []
@@ -229,7 +233,7 @@ def _panel(detail, step, tab: str, terminal=None, source=None, refused: Optional
     current = {name: ' aria-current="page"' if name == tab else "" for name in TABS}
     links = "".join(f'<a href="{select_href(row, step.ref, name)}"{current[name]}>{name.capitalize()}</a>' for name in TABS)
     files = ["<h3>Files</h3>", *file_links(row, step.file_refs)] if step.file_refs else []
-    content = (_chat(detail, step, terminal, refused) if tab == "chat" else source.lines if tab == "source"
+    content = (chat if tab == "chat" else source.lines if tab == "source"
                else _TAB_CONTENT[tab](detail, step))
     return ['<section class="panel" aria-label="Selected step">', f"<h2>{e(step.label or step.name)}</h2>",
             f'<p class="meta"><code>{e(step.ref)}</code> · <a href="{step_href(row, step)}">Effect page</a></p>',
@@ -283,25 +287,101 @@ REFUSED = {"call_ended": "The message was not sent: the attempt this page showed
            "too_many_messages": "The message was not sent: the attempt has 100 messages, its limit."}
 
 
-def _chat(detail, step, terminal=None, refused: Optional[str] = None) -> list[str]:
+def _chat(detail, step, terminal=None, write=None, refused: Optional[str] = None) -> tuple[list[str], bool]:
     """A1: the state line with its reason (A2), the readable stream as Activity shows it, then the commands (A3, A4),
     each with its notes; before them the terminal's link and its line (X10). First, the line of a message post that
-    wrote nothing (B2), for a code of `REFUSED`."""
+    wrote nothing (B2), for a code of `REFUSED`. Under `--write` (`write`), a row that accepts messages has the
+    stream in a frame and the message form in place of the `orchestrator message` line, its last command (B2 to
+    B4). Returns the lines and whether they hold the form; nothing for a run without rows (`step` None)."""
+    if step is None:
+        return [], False
     row = detail.row
-    reason, commands = chat_state(row.workspace_root, row.run_root, detail.state["steps"][step.ref],
-                                  live=step.status in IN_FLIGHT)
+    payload = detail.state["steps"][step.ref]
+    reason, commands = chat_state(row.workspace_root, row.run_root, payload, live=step.status in IN_FLIGHT)
     linked, sentence = _terminal_lines(row, step, reason, commands, terminal)
-    held, interactive = (_interactive_state(row, detail.state["steps"][step.ref]) if reason == "interactive"
-                         else ("", None))
+    held, interactive = _interactive_state(row, payload) if reason == "interactive" else ("", None)
     sentence = sentence or interactive
     state = (f'<p class="state" data-reason="{e(reason)}"{held}>{e(sentence or CHAT_REASONS[reason])}</p>' if reason
              else '<p class="state">This call accepts messages.</p>')
-    shown = [line for command in commands for line in
-             (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
-    notice = ([f'<p class="refused" data-refused="{e(refused)}">{e(REFUSED[refused])}</p>'] if refused in REFUSED
-              else [])
-    return [*notice, state, *_activity(detail, step), *_messages(detail, step),
-            '<div role="group" aria-label="Chat commands">', *linked, *shown, "</div>"]
+    form = _form(row, step, payload, write) if write is not None and reason is None else []
+    stream = [_frame(row, step)] if form else _activity(detail, step)
+    return [*_refused(refused), state, *stream, *_messages(detail, step), *form,
+            '<div role="group" aria-label="Chat commands">', *linked,
+            *_command_lines(commands[:-1] if form else commands), "</div>"], bool(form)
+
+
+def _command_lines(commands) -> list[str]:
+    """Each command as selectable text, then its notes."""
+    return [line for command in commands for line in
+            (f"<pre>{e(command.shell_text)}</pre>", *(f'<p class="note">{e(note)}</p>' for note in command.warnings))]
+
+
+def _refused(code: Optional[str]) -> list[str]:
+    """B2: the line of a message post that wrote nothing, for a code of `REFUSED`; nothing for another value."""
+    return [f'<p class="refused" data-refused="{e(code)}">{e(REFUSED[code])}</p>'] if code in REFUSED else []
+
+
+def _form(row, step, payload, write) -> list[str]:
+    """B2: the message form: one text area and one button, posting to `chat/messages` with the step, the attempt the
+    page shows and the token `write` makes for them (S4)."""
+    attempt = str(payload.get("attempt"))
+    action = f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/messages"
+    hidden = (("step", step.ref), ("attempt", attempt),
+              ("token", write.token(row.workspace_id, row.run_dir_id, step.ref, attempt)))
+    return [f'<form method="post" action="{e(action)}" accept-charset="utf-8" aria-label="Send a message">',
+            *(f'<input type="hidden" name="{name}" value="{e(value)}">' for name, value in hidden),
+            '<textarea name="text" rows="4" required aria-label="Message" style="width:100%"></textarea>',
+            '<button type="submit">Send</button></form>']
+
+
+def _frame(row, step) -> str:
+    """B3: the frame that holds the readable stream (`chat_stream`), opened at the stream's last line."""
+    src = (f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/stream?step={quote(step.ref, safe='')}"
+           f"#{LAST_LINE}")
+    return (f'<iframe src="{e(src)}" title="Readable stream" '
+            'style="width:100%;height:28em;border:1px solid #DFE2E8;border-radius:6px"></iframe>')
+
+
+LAST_LINE = "last"          # the id of the frame's last stream line, and its reload address's fragment (B3)
+FRAME_RELOAD_SECONDS = 3
+_FRAME_STYLE = ("body{margin:0;background:#FFF;color:#16181D;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,"
+                "Consolas,monospace}pre{margin:0;padding:10px 12px;white-space:pre-wrap;word-break:break-word}"
+                "p{margin:10px 12px;color:#4A5060}")
+
+
+def chat_stream(detail, ref: Optional[str], parity: Optional[str]) -> Optional[str]:
+    """B3: the page of the Chat tab's frame for the row `ref` names: the readable stream's last `STREAM_LINES` lines,
+    the last one with the id `LAST_LINE`; while the row is live, a reload after `FRAME_RELOAD_SECONDS` to an address
+    whose query differs from this one's (the stream's size in bytes and `n`, which alternates between 0 and 1 with
+    each load, so that a stream that did not grow still reloads) and whose fragment names the last line. None for a
+    row the run does not have."""
+    step = next((candidate for candidate in detail.steps if candidate.ref == ref), None)
+    if step is None:
+        return None
+    text, size = _stream_text(step)
+    head = ['<!doctype html>', '<html lang="en"><head><meta charset="utf-8">', "<title>Readable stream</title>"]
+    if step.status in IN_FLIGHT:
+        row = detail.row
+        again = (f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/stream?step={quote(ref, safe='')}"
+                 f"&size={size}&n={'0' if parity == '1' else '1'}#{LAST_LINE}")
+        head.append(f'<meta http-equiv="refresh" content="{FRAME_RELOAD_SECONDS}; url={e(again)}">')
+    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>", text, "</body></html>"])
+
+
+def _stream_text(step) -> tuple[str, int]:
+    """The readable stream (`activity.txt`, else `stdout.txt`) of a row as the frame shows it, and its size in
+    bytes; a line that says why when there is none to show."""
+    ref = step.file_refs.get("activity.txt") or step.file_refs.get("stdout.txt")
+    if ref is None:
+        return "<p>This step has no readable stream.</p>", 0
+    preview = PreviewRenderer().tail(ref.absolute_path, STREAM_LINES) if ref.status == "ok" else None
+    status = ref.status if preview is None else preview.status
+    if status != "ok":
+        return f"<p>{e(Path(ref.route_path).name)}: {e(status)}</p>", 0
+    if not preview.display_text:
+        return f'<p id="{LAST_LINE}">The stream is empty.</p>', preview.size_bytes
+    head, newline, last = preview.display_text.rpartition("\n")
+    return f'<pre>{head}{newline}<span id="{LAST_LINE}">{last}</span></pre>', preview.size_bytes
 
 
 def _interactive_state(row, payload) -> tuple[str, Optional[str]]:
@@ -380,7 +460,7 @@ def _anchor(href: str, text: str) -> str:
     return f'<p><a href="{e(href)}" target="_blank" rel="noopener noreferrer">{e(text)}</a></p>'
 
 
-_TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors, "chat": _chat}
+_TAB_CONTENT = {"activity": _activity, "prompt": _prompt, "result": _result, "errors": _errors}
 
 
 def _file_text(ref, read) -> list[str]:
