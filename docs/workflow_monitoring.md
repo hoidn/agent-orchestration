@@ -268,7 +268,8 @@ Plain calls, agent turns and phased calls never get one. The Chat tab and
   `activity.txt` a line, and the Chat tab's state reads `held`. In a Claude
   or Codex call each line you submit also shows in `activity.txt` as
   `Operator (terminal): <text>` within about half a second of the CLI
-  storing it; an `agy` call shows only the count afterwards.
+  storing it (a line stored in the last moment before the terminal closes
+  is counted but not shown); an `agy` call shows only the count afterwards.
 - **Leave** with Ctrl-b d (or close the terminal). Once nobody is attached to
   type and the agent has stopped, with no background work of its own still
   running, the call closes the terminal a few seconds later and sends the
