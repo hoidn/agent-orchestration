@@ -59,7 +59,7 @@ __all__ = ["DashboardApp", "DashboardResponse", "WriteAccess", "WriteRefused", "
 # S7: on every response under `--write`
 WRITE_HEADERS = {"Referrer-Policy": "same-origin", "Cache-Control": "no-store",
                  "Cross-Origin-Resource-Policy": "same-origin"}
-FORM_LIMIT = 16 * 1024                          # S4: bytes of a message form's body
+FORM_LIMIT = 32 * 1024      # S4: bytes of a message form's body; form encoding triples each byte of O3's 8,000
 FORM_FIELDS = ("attempt", "step", "text", "token")
 MESSAGE_ROUTE = "chat/messages"
 _LENGTH = re.compile(r"[0-9]{1,5}")

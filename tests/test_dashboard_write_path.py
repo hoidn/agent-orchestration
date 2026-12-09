@@ -399,7 +399,7 @@ def test_post_body_outside_s4_is_403_and_writes_nothing(live_write, case):
     fields = _fields(server, run_root, identity)
     good = urlencode(fields)
     body, headers = {
-        "over_limit": ((good + "&pad=" + "x" * 16_384).encode(), {}),
+        "over_limit": ((good + "&pad=" + "x" * 32_768).encode(), {}),
         "no_length": (good.encode(), {"Content-Length": None}),
         "chunked": (good.encode(), {"Content-Length": None, "Transfer-Encoding": "chunked"}),
         "text_plain": (good.encode(), {"Content-Type": "text/plain"}),
@@ -706,3 +706,14 @@ def test_connection_that_never_finishes_its_request_is_closed_without_a_tracebac
     err = capfd.readouterr().err
     assert (configured, header, short, elapsed < 5, slow.startswith(b"HTTP/1.0 200"), "Traceback" in err,
             _message_files(run_root, identity)) == (30, b"", b"", True, True, False, [])
+
+
+@pytest.mark.parametrize("text", ["中" * 2_000, "中" * 2_666 + "\r\n", "\r\n" * 4_000],
+                         ids=["2000_cjk", "8000_bytes_cjk", "4000_line_breaks"])
+def test_post_of_a_non_ascii_message_within_the_o3_limit_is_written(live_write, text):
+    """F3: a message O3 allows (at most 8,000 bytes of UTF-8) fits the form body even when form encoding triples each
+    byte, as it does for non-ASCII text and line breaks."""
+    _kit, run_root, _process, server, identity = live_write
+    status = _post(server, run_root, _fields(server, run_root, identity, text=text))[0]
+    written = json.loads((_messages_dir(run_root, identity) / "0001.json").read_text())["text"] if status == 303 else None
+    assert (status, written) == (303, text)
