@@ -5,9 +5,8 @@ machine can check without trusting the machine that produced it: a rule that sto
 agent changes a check's files, the evidence a check must leave to be run again, the `attest` and
 `verify` commands, and the format of the record (a "receipt").
 
-**Status.** `Proposed, not accepted` (2026-12-09). It was written for a pitch track and has had no
-review. The frozen rule, F1 to F6, is built on branch `pivot/attest` and not merged; where it is
-merged, [Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235) ("Frozen
+**Status.** `Partial` (2026-12-09). The receipt is proposed and not accepted; it was written for a pitch
+track. The frozen rule, F1 to F6, is implemented, after two independent reviews (the plan's ledger); [Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235) ("Frozen
 closures"), [State](../../specs/state.md#evaluated-execution-persistence-profile-target-235) and the
 [CLI diagnostics](../../specs/cli.md#diagnostics) own its behaviour, and this page's F contracts do
 not. F7 and the contracts E, B, S, V and K are not built: the commands `attest` and `verify` do not
