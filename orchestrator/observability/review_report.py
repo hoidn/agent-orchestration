@@ -31,6 +31,7 @@ from orchestrator.workflow.evaluated.operator_messages import attempt_directory
 from orchestrator.workflow.evaluated.views import effect_place, load_evaluated_view, report_snapshot
 
 SEVERITIES = ("blocker", "major", "minor")
+LIMIT = 200_000     # bytes of subject plus standard; below the runtime's 262,144-byte injection cap, which truncates
 POLICY = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
 SINGLE_VENDOR = "single-vendor panel: every referee is from one vendor"
 WHOLE = (0, 0)      # the place of a finding with an empty quote: the whole document
@@ -53,16 +54,18 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
                    "cells": [_cell(run_dir, seat, judged.get((n, seat["name"])), verdict)
                              for seat, verdict in zip(seats, rnd["verdicts"])]}
                   for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
+    standard = file_facts(folder / inputs["standard"])
     for rnd in rounds:
         rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8")
+        rnd["size"] = (folder / rnd["doc"]).stat().st_size + standard["size"]     # C2: above LIMIT a seat got it cut
         for cell in rnd["cells"]:     # C7: from round 2 on, a seat may judge its own vendor's revision
             cell["authored"] = rnd["n"] > 1 and cell["seat"]["vendor"] == inputs["author"]["vendor"]
     return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
             "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
             "author": inputs["author"], "max_rounds": inputs["rounds"],
-            "complete": review is not None, "given": given["given"], "extracted": given["extracted"],
+            "complete": review is not None and all(rnd["size"] <= LIMIT for rnd in rounds), "given": given["given"], "extracted": given["extracted"],
             "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
-            "standard": file_facts(folder / inputs["standard"]), "program": file_facts(folder / "review_panel.orc"),
+            "standard": standard, "program": file_facts(folder / "review_panel.orc"),
             "launches": _launches(run_dir, steps), "usage": _usage(snapshot),
             "positions": _positions(seats, review["positions"] if review else [])}
 
@@ -294,12 +297,20 @@ def outcome_line(panel: dict[str, Any]) -> str:
     return f"{acceptance(rounds[-1]['cells'])} after {len(rounds)} round{'s' if len(rounds) > 1 else ''}"
 
 
+def cut_short(panel: dict[str, Any]) -> list[str]:
+    """C2: each round whose subject plus the standard is above `LIMIT`, so the run gave its seats a cut copy."""
+    return [f"round {rnd['n']}: {rnd['doc']} plus the standard is {rnd['size']:,} bytes, above the {LIMIT:,}-byte "
+            "limit; its referees were given it cut short" for rnd in panel["rounds"] if rnd["size"] > LIMIT]
+
+
 def incomplete_line(panel: dict[str, Any]) -> str:
-    """`incomplete: k of n verdicts` in the last round that ran, and how to continue (C8)."""
+    """Why the review is incomplete (C2, C8) and, when a call failed, how to continue."""
     cells = panel["rounds"][-1]["cells"]
     delivered = sum(cell["verdict"] is not None for cell in cells)
-    return (f"incomplete: {delivered} of {len(cells)} verdicts. Continue with: "
-            f"{resume_command(panel['folder'])}")
+    parts = [f"round {rnd['n']} was reviewed cut short" for rnd in panel["rounds"] if rnd["size"] > LIMIT]
+    if delivered < len(cells) or not parts:
+        parts.insert(0, f"{delivered} of {len(cells)} verdicts. Continue with: {resume_command(panel['folder'])}")
+    return "incomplete: " + "; ".join(parts)
 
 
 def resume_command(folder: Path) -> str:
@@ -342,7 +353,8 @@ def _notes(panel: dict[str, Any]) -> list[tuple[str, str]]:
         notes.append(("absent", " · ".join(f"{vendor} (its CLI was not found on PATH)" for vendor in panel["absent"])))
     if len({seat["vendor"] for seat in panel["seats"]}) == 1:
         notes.append(("note", SINGLE_VENDOR))
-    if not panel["complete"]:
+    notes.extend(("cut short", line) for line in cut_short(panel))
+    if any(cell["error"] for rnd in panel["rounds"] for cell in rnd["cells"]):
         notes.append(("failed", " · ".join(f"round {rnd['n']} {cell['seat']['name']}: {cell['error']}"
                                            for rnd in panel["rounds"] for cell in rnd["cells"] if cell["error"])))
     if not panel["prompts"]:

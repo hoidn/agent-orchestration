@@ -810,3 +810,29 @@ def test_no_text_a_referee_the_author_the_subject_or_the_standard_wrote_can_run_
     assert _active_markup(report) == []
     assert report.split("<head>", 1)[1].startswith(
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">')
+
+
+def _stand_in(world: Path, before: str, inserted: str) -> None:
+    """Replace the stand-in of every CLI with one that runs `inserted` just before the line `before`."""
+    body = STAND_IN.replace(before, inserted + before, 1)
+    assert body != STAND_IN
+    for cli in CLIS:
+        (world / "bin" / cli).write_text(f"#!{sys.executable}\n" + body, encoding="utf-8")
+
+
+def test_a_revision_above_the_limit_is_not_reviewed_truncated_in_silence(tmp_path):
+    world = _world(tmp_path, NEVER)
+    _stand_in(world, 'if seat == "author":\n',
+              'if seat == "author":\n'
+              '    revision = f"subject/rev-{rounds + 1}.md"\n'
+              '    (root / revision).write_text(docs[-1].read_text() + "BIG " * 70000 + "\\nTAILMARK\\n")\n'
+              '    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(\n'
+              '        json.dumps({"doc": revision, "replies": "grew"}))\n'
+              '    sys.exit(0)\n')
+
+    done = _review(world, "note.md", "--rounds", "2")
+
+    assert done.returncode == 1
+    header = _report(world).split('id="verdicts"')[0]
+    assert re.search(r"<th>cut short</th><td>[^<]*round 2", header)
+    assert [line for line in done.stdout.splitlines() if "round 2" in line and "cut short" in line]

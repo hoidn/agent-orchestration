@@ -43,10 +43,12 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator.observability.review_report import (
+    LIMIT,
     SINGLE_VENDOR,
     acceptance,
     collect,
     contradicts,
+    cut_short,
     disagreement,
     incomplete_line,
     render_review,
@@ -68,7 +70,6 @@ CLI = {"claude": "claude", "codex": "codex", "gemini": "agy"}     # vendor to th
 MAX_SEATS = 5
 MAX_ROUNDS = 4      # the program's loop bound (`loop/recur :max 4`)
 SEAT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
-LIMIT = 200_000     # bytes of subject plus standard; below the runtime's 262,144-byte injection cap, which truncates
 
 
 class Refusal(Exception):
@@ -403,6 +404,7 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
              f"folder   {panel['folder']}"]
     for rnd in panel["rounds"]:
         lines.extend(_round_lines(panel, rnd))
+    lines.extend(f"cut      {line}" for line in cut_short(panel))
     if len(panel["rounds"]) > 1:
         lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   (the subject you gave was not "
                      "changed)")

@@ -1472,7 +1472,11 @@ orchestrator review --check
   extracted text; without `pdftotext` on `PATH` the command refuses and names
   it. Any other input that is not UTF-8 (a Word file, slides) is refused with
   the line "export it to text or PDF". Subject plus standard above 200,000
-  bytes is refused with both sizes and the limit; nothing is truncated.
+  bytes is refused with both sizes and the limit. An author's revision is
+  not checked before its round runs; a round whose subject plus standard is
+  above the limit is named in the report's header ("cut short") and in the
+  terminal, and the review counts as incomplete (exit `1`), since the runtime
+  gave its referees a cut copy.
 - Standard. `--standard FILE` is any UTF-8 file, copied to `DIR/standard/`
   and given whole to every review call. `--standard NAME` selects a packaged
   standard: `paper`, `change` or `memo`; a file of that name in the current
