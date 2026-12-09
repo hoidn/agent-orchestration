@@ -172,7 +172,8 @@ def _progress(folder: Path, line: str) -> None:
     who = seat_of(step) or "author"
     detail = {"commit": duration(step.get("duration_ms")),
               "failed": line.rsplit("[", 1)[-1].rstrip("]\n") if "[" in line else ""}.get(word, "")
-    print(f"round {round_of(step) or 'x'}  {who:<8} {PROGRESS[word]:<10} {detail}  attempt {step['attempt']}",
+    place = f"round {round_of(step)}" if round_of(step) else "cross  "
+    print(f"{place}  {who:<8} {PROGRESS[word]:<10} {detail}  attempt {step['attempt']}",
           flush=True)
 
 
@@ -378,7 +379,8 @@ def _round_lines(panel: dict[str, Any], rnd: dict[str, Any]) -> list[str]:
     shared = sum(len(passage["by"]) > 1 for passage in view["passages"])
     missing = sum(map(len, view["missing"].values()))
     lines = [*(_cell_line(rnd["n"], cell) for cell in rnd["cells"]),
-             f"         {acceptance(rnd['cells'])}; {len(view['passages'])} passages, {shared} raised by more than "
+             f"         {acceptance(rnd['cells'])}; {len(view['passages'])} passage"
+             f"{'' if len(view['passages']) == 1 else 's'}, {shared} raised by more than "
              f"one seat; {missing} quote{'' if missing == 1 else 's'} not found"]
     later = [after for after in panel["rounds"] if after["n"] == rnd["n"] + 1]
     if later:

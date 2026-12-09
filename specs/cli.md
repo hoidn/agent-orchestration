@@ -1530,7 +1530,7 @@ orchestrator review --check
   `resume` the command starts.
 - Terminal. While the run goes, one line per call as it starts, delivers or
   fails: `round <n>  <seat>  started|delivered|failed  [<time>|<code>]
-  attempt <k>` (`author` for a revision, round `x` for a cross-examination).
+  attempt <k>` (`author` for a revision; `cross` in place of the round for a cross-examination).
   At the end: the panel, the vendors absent, the subject and standard with
   size and digest, the folder, per round one line per seat (verdict, counts
   by severity, time, and marks for a verdict that contradicts its findings or
