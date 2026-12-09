@@ -650,6 +650,19 @@ def create_parser() -> argparse.ArgumentParser:
     fork_parser.add_argument('--continue', dest='continue_dir', metavar='FORK_DIR',
                              help='Continue a fork made earlier, in its namespace')
 
+    tune_parser = subparsers.add_parser(
+        'tune', help='Screen cheaper settings per provider step on forks of a finished run, against its own check')
+    tune_parser.add_argument('run_id', metavar='RUN_ID')
+    tune_parser.add_argument('--snapshots', required=True, type=snapshots_dir, metavar='DIR',
+                             help='The --snapshots DIR of the parent run')
+    tune_parser.add_argument('--candidates', required=True, metavar='FILE',
+                             help='JSON list of {"provider", "model", "effort"} settings, in order of preference')
+    tune_parser.add_argument('--out', required=True, metavar='OUT', help='The new directory for the log and forks')
+    tune_parser.add_argument('--check', metavar='SITE[:FIELD]', help='The command site and Bool field that decide')
+    tune_parser.add_argument('--repeats', type=int, default=1, metavar='K', help='Forks per setting (default 1)')
+    tune_parser.add_argument('--max-calls', type=int, metavar='N', help='Stop before a run past N own provider calls')
+    tune_parser.add_argument('--max-cost-usd', type=usd, metavar='USD', help='Stop once own priced usage reaches USD')
+
     input_parser = subparsers.add_parser(
         'input',
         help='Query or settle a pending human-input request',
@@ -873,6 +886,9 @@ def _main(args: Optional[list]) -> int:
     elif parsed_args.command == 'fork':
         from orchestrator.cli.commands.fork import fork_command
         return fork_command(parsed_args)
+    elif parsed_args.command == 'tune':
+        from orchestrator.cli.commands.tune import tune_command
+        return tune_command(parsed_args)
     elif parsed_args.command == 'input':
         from orchestrator.cli.commands import human_input_command
         return human_input_command(parsed_args)

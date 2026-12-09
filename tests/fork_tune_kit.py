@@ -11,7 +11,11 @@
 The stand-in finds its role by the marker `ROLE=<role>` in its prompt (read from stdin) and its model by `--model`.
 At `change` it writes `correct` to `src/app.txt`, at `docs` it writes `docs.md`, at `plan` `plan.md`. A flaw per
 model and role comes from `kit/flaws.json` (`Kit.flaws({model: {role: flaw}})`): `nothing` (write no file), `wrong`
-(write `wrong` where the step writes `correct`), `break` (at `docs`: also overwrite `src/app.txt` with `broken`).
+(write `wrong` where the step writes `correct`), `break` (at `docs`: also overwrite `src/app.txt` with `broken`),
+`rewrite_plan_prompt` (also rewrite the prompt `plan` read), `flaky` (`break` on every call after the first of that
+role, counted in `kit/`), `mark` (write `cheap` where the step writes its role) and `wrong_if_marked` (`wrong` when
+`plan.md` holds `cheap`): a cheap planner and a cheap coder that pass alone and fail together.
+`Kit.tokens({role: (input, output)})` overrides the token counts per role.
 With `--output-format stream-json` (Claude) or `--json` (Codex) it prints that vendor's transport with fixed token
 counts per model (`TOKENS`), so every attempt is priced from the packaged table. Every launch appends
 `{tool, role, model, effort, cwd}` to `kit/calls.jsonl`.
@@ -19,7 +23,8 @@ counts per model (`TOKENS`), so every attempt is priced from the packaged table.
 Variants of `PIPE` for the fork's cases: `LOOP` (the coding site `round` inside a loop the run passes twice),
 `REPAIR` (a provider site `repair` reached only when the check fails), `INPUT_MODEL` (the coding step's model is the
 input `model`), `SHARED` (one model literal in a procedure that two sites call), `PARALLEL` (the coding step in a
-parallel map). `build(..., linked=True)` writes `link.txt`, holding the absolute path of `src/app.txt`, and a check
+parallel map). For `tune`'s check: `RENAMED` (the check site `gate`, its record `Verdict`), `TWO_CHECKS` (a
+second check site `again`), `NO_CHECK` (no command site). `build(..., linked=True)` writes `link.txt`, holding the absolute path of `src/app.txt`, and a check
 that reads the app through it; `build(..., outside=True)` puts `pipe.orc` outside the workspace, in `root/source`.
 """
 from __future__ import annotations
@@ -84,6 +89,17 @@ PARALLEL = PIPE.replace(CHANGE, '''           (change (list/map-effect ((part (l
                      (provider-result providers.claude :prompt prompts.change :inputs (task part)
                        :model "claude-sonnet-5-5" :effort "high" :returns Note)))''')
 
+RENAMED = PIPE.replace("Check", "Verdict").replace("(report ", "(gate ").replace("report.", "gate.")
+TWO_CHECKS = PIPE.replace('''           (report (command-result check :argv ("python" "check.py") :returns Check)))''',
+                          '''           (report (command-result check :argv ("python" "check.py") :returns Check))
+           (again (command-result check :argv ("python" "check.py") :returns Check)))''')
+NO_CHECK = PIPE.replace('''
+           (report (command-result check :argv ("python" "check.py") :returns Check)))
+      (if report.passed
+        (variant Outcome DONE :summary docs.summary)
+        (variant Outcome FAILED :excerpt report.excerpt)))))''', ''')
+      (variant Outcome DONE :summary docs.summary))))''')
+
 CHECK_LINKED = CHECK.replace('Path("src/app.txt").read_text()', 'Path(Path("link.txt").read_text().strip()).read_text()')
 
 # (input, output) tokens a stand-in reports per call, by model.
@@ -103,13 +119,22 @@ with (kit / "calls.jsonl").open("a") as log:
 flaw = json.loads((kit / "flaws.json").read_text()).get(model, {}).get(role)
 root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 writes = {"plan": "plan.md", "change": "src/app.txt", "docs": "docs.md"}
+seen = kit / f"seen-{role}"
+if flaw == "flaky":
+    flaw = "break" if seen.exists() else None
+    seen.write_text("")
+if flaw == "wrong_if_marked":
+    flaw = "wrong" if (root / "plan.md").exists() and (root / "plan.md").read_text() == "cheap\n" else None
 if flaw != "nothing":
-    (root / writes[role]).write_text("wrong\n" if flaw == "wrong" else "correct\n" if role == "change" else role + "\n")
+    text = "correct\n" if role == "change" else role + "\n"
+    (root / writes[role]).write_text("wrong\n" if flaw == "wrong" else "cheap\n" if flaw == "mark" else text)
 if flaw == "rewrite_plan_prompt":       # a later step rewrites a file an earlier step's input bound
     (root / "prompts/plan.md").write_text("ROLE=plan\nrewritten\n")
 if flaw == "break":
     (root / "src/app.txt").write_text("broken\n")
 tokens_in, tokens_out = TOKENS.get(model, (1000, 200))
+if (kit / "tokens.json").exists():
+    tokens_in, tokens_out = json.loads((kit / "tokens.json").read_text()).get(role, (tokens_in, tokens_out))
 def line(row):
     sys.stdout.write(json.dumps(row) + "\n")
 if tool == "claude" and "stream-json" in argv:
@@ -156,6 +181,9 @@ class Kit:
 
     def flaws(self, flaws: dict[str, dict[str, str]]) -> None:
         (self.control / "flaws.json").write_text(json.dumps(flaws), encoding="utf-8")
+
+    def tokens(self, tokens: dict[str, tuple[int, int]]) -> None:
+        (self.control / "tokens.json").write_text(json.dumps(tokens), encoding="utf-8")
 
     def calls(self) -> list[dict]:
         path = self.control / "calls.jsonl"

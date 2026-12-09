@@ -207,17 +207,27 @@ def literal_edit(node, setting: str, value: str) -> Edit:
 
 
 def role_edit(node, role: str, header, workspace: Path, snapshot: Path) -> Edit:
-    """The role symbol after `(provider-result` at the call form's recorded position."""
+    if role not in bound_roles(header, workspace):
+        raise ForkRefusal("fork_provider_unbound", f"the run's provider manifest binds no role {role}")
+    path, line, start, old = site_role(node, workspace, snapshot)
+    return Edit("provider", path, line, start, old, role, old, role)
+
+
+def bound_roles(header, workspace: Path) -> set[str]:
+    """The roles the run's provider manifest binds."""
     manifest = workspace / header["resume_request"]["provider_externs_path"]
-    if role not in json.loads(manifest.read_text(encoding="utf-8")):
-        raise ForkRefusal("fork_provider_unbound", f"{manifest} binds no role {role}")
+    return set(json.loads(manifest.read_text(encoding="utf-8")))
+
+
+def site_role(node, workspace: Path, snapshot: Path) -> tuple[Path, int, int, str]:
+    """(file, line, column, symbol) of the role symbol after `(provider-result` at the call form's recorded position
+    (the checked program records the template, not the role)."""
     path, line, column = _position(node)
     text = source_text(path, workspace, snapshot).splitlines()[line - 1][column - 1:]
     found = re.match(r"\(provider-result(\s+)([^\s()]+)", text)
     if found is None:
         raise ForkRefusal("fork_setting_not_literal", f"{path}:{line}:{column} is not a provider-result form")
-    start = column + len("(provider-result") + len(found.group(1))
-    return Edit("provider", path, line, start, found.group(2), role, found.group(2), role)
+    return path, line, column + len("(provider-result") + len(found.group(1)), found.group(2)
 
 
 def _position(node) -> tuple[Path, int, int]:
@@ -326,19 +336,31 @@ def continue_fork(into: Path) -> int:
 def own_usage(fork_dir: Path) -> dict:
     """The fork's own provider attempts, those started at or after the parent's journal length (F7): `calls` and
     `providers.usage.summed_usage` over their `usage.json`."""
+    record = json.loads((Path(fork_dir) / "fork.json").read_text(encoding="utf-8"))
+    run_root = Path(fork_dir) / "workspace" / ".orchestrate" / "runs" / record["parent"]["run_id"]
+    return usage_of([usage for offset, _identity, usage in provider_attempts(run_root)
+                     if offset >= record["parent"]["journal_bytes"]])
+
+
+def usage_of(usages: list) -> dict:
+    """`calls` and `providers.usage.summed_usage` over attempts' usage (None: unknown)."""
     from orchestrator.providers.pricing import load_price_table
     from orchestrator.providers.usage import summed_usage
 
-    record = json.loads((Path(fork_dir) / "fork.json").read_text(encoding="utf-8"))
-    run_root = Path(fork_dir) / "workspace" / ".orchestrate" / "runs" / record["parent"]["run_id"]
-    usages, offset = [], 0
-    for line in (run_root / "memo.jsonl").read_bytes().splitlines(keepends=True):
-        row, start, offset = json.loads(line), offset, offset + len(line)
-        attempt = run_root / Path(row.get("result_path") or ".").parent
-        if row["record"] == "started" and start >= record["parent"]["journal_bytes"] and (attempt / "prompt.txt").is_file():
-            usage = attempt / "usage.json"
-            usages.append(json.loads(usage.read_text(encoding="utf-8")) if usage.is_file() else None)
     return {"calls": len(usages), **summed_usage(usages, load_price_table())}
+
+
+def provider_attempts(run_root: Path) -> list[tuple[int, str, dict | None]]:
+    """(offset of its `started` row, identity, usage or None) of each provider attempt of a run, in journal order."""
+    attempts, offset = [], 0
+    for line in (Path(run_root) / "memo.jsonl").read_bytes().splitlines(keepends=True):
+        row, start, offset = json.loads(line), offset, offset + len(line)
+        attempt = Path(run_root) / Path(row.get("result_path") or ".").parent
+        if row["record"] == "started" and (attempt / "prompt.txt").is_file():
+            usage = attempt / "usage.json"
+            attempts.append((start, row["identity"],
+                             json.loads(usage.read_text(encoding="utf-8")) if usage.is_file() else None))
+    return attempts
 
 
 # ---- inside the namespace ----------------------------------------------------------------------------------------
