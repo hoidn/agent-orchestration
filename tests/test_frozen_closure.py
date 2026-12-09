@@ -164,8 +164,9 @@ def test_baseline_of_an_unreadable_entry_refuses_before_the_header(tmp_path: Pat
 
     result = run_cli(kit, *RUN)
 
-    assert (result.code, "[command_closure_unreadable]" in result.stderr,
-            result.run_root is not None and (result.run_root / "run.json").exists()) == (2, True, False)
+    refusal = [line for line in result.stderr.splitlines() if line.startswith("[command_closure_unreadable]")]
+    assert (result.code, len(refusal), "`check`" in "".join(refusal),
+            result.run_root is not None and (result.run_root / "run.json").exists()) == (2, 1, True, False)
 
 
 def test_a_frozen_row_fixes_the_script_its_stable_command_names(tmp_path: Path) -> None:

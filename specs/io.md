@@ -423,7 +423,8 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
       C2 otherwise skips, since a planted cache file would run instead of its
       source; a cache present before the run is part of the baseline. An
       entry that cannot be read refuses the run with
-      `command_closure_unreadable`, exit 2, and no header is written. So does a frozen binding whose stable command names a
+      `command_closure_unreadable`, naming the binding, exit 2, and no header
+      is written. So does a frozen binding whose stable command names a
       workspace file (C2's automatic selection, resolved from the workspace)
       that no declared entry is or contains after symlinks are resolved, with
       `command_boundary_manifest_invalid`: the script a frozen row runs must be
