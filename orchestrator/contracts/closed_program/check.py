@@ -1976,9 +1976,7 @@ class _Checker:
             kind = row.get("kind")
             if not isinstance(kind, str) or kind not in {"external_tool", "certified_adapter"}:
                 self.fail("configuration_scope", "command configuration kind is unsupported")
-            expected = _COMMAND_COMMON_FIELDS | (
-                _COMMAND_CERTIFIED_FIELDS if kind == "certified_adapter" else frozenset()
-            )
+            expected = self._command_row_fields(row, kind)
             if set(row) != expected:
                 self.fail("configuration_scope", "command configuration row has missing or extra fields")
             if not isinstance(row.get("name"), str):
@@ -2080,6 +2078,15 @@ class _Checker:
                 or promoted != sorted(set(promoted))
             ):
                 self.fail("configuration_scope", "certified command promoted fields are not canonical")
+
+    def _command_row_fields(self, row: Mapping[str, Any], kind: str) -> frozenset[str]:
+        """The exact field set of a command row; `frozen` only as `true` on an external tool row with a closure."""
+        expected = _COMMAND_COMMON_FIELDS | (_COMMAND_CERTIFIED_FIELDS if kind == "certified_adapter" else frozenset())
+        if "frozen" not in row:
+            return expected
+        if row["frozen"] is not True or kind != "external_tool" or not row.get("closure"):
+            self.fail("configuration_scope", "command frozen key is only `true` on an external tool row with a closure")
+        return expected | {"frozen"}
 
     def _check_command_configuration(self, node, scope, owner):
         boundary = node.get("boundary")

@@ -99,6 +99,14 @@ the same source runs against different agents.
 | `{"findings":["add tests", 7]}` | wrong element type; rejected |
 | `{}` | required field missing; rejected |
 
+The compile-time check needs no run. Fill `review-plan`'s `:steps` with
+`draft`, the whole record, in place of `draft.steps`, and `compile` exits 2
+before any agent is called (its first line, directory left out):
+
+```text
+plan_review_execute.orc:30:63: [prompt_slot_type_mismatch] prompt fill `steps` of `review-plan` takes `List[String]`, and the value given is `Plan`
+```
+
 A second example adds a loop and parallel calls. Claude writes a document;
 Claude, Codex and Gemini (through Google's `agy` CLI) review it side by side; unless all three accept,
 Claude revises it with their verdicts, for at most four rounds. This is
@@ -285,7 +293,9 @@ statuses follow the
   `run --chat`, a two-turn call runs its task turn in the agent's own
   terminal UI, where a person can attach and type, and its typed result is
   still collected and validated in a second, headless turn of the same
-  session. See the [guide](docs/workflow_monitoring.md#type-into-a-live-call)
+  session. Left: reading the task turn's usage, which a run under
+  `--max-cost-usd` needs before its calls can take a terminal. See the
+  [guide](docs/workflow_monitoring.md#type-into-a-live-call)
   and [`specs/providers.md`](specs/providers.md#interactive-task-turns-run---chat).
 - **Provider isolation** (partial; integration not scheduled). A backend
   launches agents under `bubblewrap` from a sealed, digest-verified root
@@ -360,12 +370,12 @@ Inspect a run:
 | What did each step produce, and what failed? | `.orchestrate/runs/<run_id>/state.json`, the effect memo `memo.jsonl` beside it, or `orchestrator repl --run-id <run_id>` |
 | What did the agent actually see, including the injected contract? | `.orchestrate/runs/<run_id>/effects/<effect>/attempt-<n>/prompt.txt` |
 | Readable report | `python -m orchestrator report --run-id <run_id> --format md` |
-| What is a running call doing now? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
+| What is a running call doing now, and is it still writing? | `tail -f` the stream path `report` prints under "In Flight", or the dashboard's Activity tab; both `report` and the dashboard say how long ago the call last wrote output (`last output 12s ago`, or `no output yet`); see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
 | Local read-only dashboard | `python -m orchestrator dashboard --workspace "$(pwd)"` |
 | Which form of the `.orc` source ran a step? | the Source tab of the dashboard's run page; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
-| Send a message to a running call, or reopen an ended call's conversation | while the run runs (its calls open their input unless it was started with `--no-chat`), `python -m orchestrator message <run_id> "text"`; the dashboard's Chat tab shows the command for each step, and `dashboard --terminal` adds a browser terminal; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
-| Work in the agent's own terminal during a call | start the run with `--chat`: a two-turn Claude, Codex or `agy` call runs its task turn in its CLI's terminal UI in a private tmux server, the console prints the command to attach, and `dashboard --terminal` links to it from the Chat tab; how to: [type into a live call](docs/workflow_monitoring.md#type-into-a-live-call); rules: [interactive task turns](specs/providers.md#interactive-task-turns-run---chat) |
-| Headless email alerts on completion, failure, or crash | `python -m orchestrator monitor --config <file>`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md) |
+| Send a message to a running call, or reopen an ended call's conversation | while the run runs (its calls open their input unless it was started with `--no-chat`), `python -m orchestrator message <run_id> "text"`; the dashboard's Chat tab shows the command for each step, `dashboard --write` adds a message box to it (loopback only; sign in as `orc` with the secret it prints), and `dashboard --terminal` adds a browser terminal; see [watch a running run](docs/workflow_monitoring.md#watch-a-running-run) |
+| Work in the agent's own terminal during a call | start the run with `--chat`: a two-turn Claude, Codex or `agy` call runs its task turn in its CLI's terminal UI in a private tmux server, the console prints the command to attach, `dashboard --terminal` links to it from the Chat tab, and a line typed in a Claude or Codex terminal also shows in the call's `activity.txt`; how to: [type into a live call](docs/workflow_monitoring.md#type-into-a-live-call); rules: [interactive task turns](specs/providers.md#interactive-task-turns-run---chat) |
+| Headless email alerts when a run waits for input, completes, fails, crashes or goes quiet (`STALLED`) | `python -m orchestrator monitor --config <file>`; see [`docs/workflow_monitoring.md`](docs/workflow_monitoring.md#event-meanings) |
 
 If agent behavior looks wrong, read the composed prompt before changing
 workflow logic. If routing looks wrong, read `state.json` and the declared

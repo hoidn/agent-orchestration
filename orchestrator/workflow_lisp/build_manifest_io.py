@@ -415,11 +415,14 @@ def _parse_command_boundaries_manifest(
             if shared_closure is not None and local_closure is not None
             else local_closure
         )
+        frozen = _require_frozen_field(raw_entry, kind=kind, closure=closure, binding_name=name,
+                                       manifest_path=manifest_path)
         if kind == "external_tool":
             bindings[name] = ExternalToolBinding(
                 name=name,
                 stable_command=stable_command,
                 closure=closure,
+                frozen=frozen,
                 must_not_repeat=_require_boolean_field(
                     raw_entry.get("must_not_repeat", False),
                     field_name="must_not_repeat",
@@ -739,6 +742,30 @@ def _require_boolean_field(
             )
         )
     return value
+
+
+def _require_frozen_field(
+    raw_entry: Mapping[str, object],
+    *,
+    kind: str,
+    closure: tuple[str, ...] | None,
+    binding_name: str,
+    manifest_path: Path | None,
+) -> bool:
+    """`frozen` (design attested_runs F1): a boolean, true only on an external tool row whose closure has an entry."""
+    frozen = _require_boolean_field(raw_entry.get("frozen", False), field_name="frozen",
+                                    binding_name=binding_name, manifest_path=manifest_path)
+    if frozen and (kind != "external_tool" or not closure):
+        raise LispFrontendCompileError(
+            (
+                _cli_request_diagnostic(
+                    code="command_boundary_manifest_invalid",
+                    message=f"`frozen` for `{binding_name}` needs an external_tool row with a nonempty closure",
+                    path=manifest_path or Path(binding_name),
+                ),
+            )
+        )
+    return frozen
 
 
 def _require_string_field(

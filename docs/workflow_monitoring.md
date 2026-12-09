@@ -12,8 +12,9 @@ and continue it, see the lifecycle guide's
 ## Watch A Running Run
 
 Every view below is read-only; the run's memo is the only authority
-([CLI readers](../specs/cli.md#evaluated-readers)). Two items act on a call:
-`orchestrator message` and the browser terminal.
+([CLI readers](../specs/cli.md#evaluated-readers)). Three items act on a call:
+`orchestrator message`, the dashboard's message form under `--write`, and
+the browser terminal.
 
 - **The console.** `run` and `resume` stream each provider call's output to
   the terminal by default (`--quiet` turns it off; `--stream-output` is
@@ -80,8 +81,8 @@ Every view below is read-only; the run's memo is the only authority
   an accepted change), or why a file is not shown (missing, too large, or
   outside the workspace and the standard library). The step's files, inputs
   and outputs are on the other tabs.
-  The Chat tab sends nothing itself (a message box on the tab is designed,
-  not built). It shows one line that says why the
+  Without `--write` the Chat tab sends nothing itself
+  ([the message form](#send-from-the-dashboard) is below). It shows one line that says why the
   call cannot be messaged, when it cannot; the messages its attempts
   received, each with its state; and the commands that apply to the step, as
   text to copy into your own terminal: `tail -f` on a live call's stream; for
@@ -122,6 +123,28 @@ Every view below is read-only; the run's memo is the only authority
   has stopped is refused (`call_not_running`, `input_closed`); a killed run's
   unanswered message reads `offer_failed (call_ended)`, and `resume` runs the
   call again without it. [CLI](../specs/cli.md) lists every refusal.
+- <a id="send-from-the-dashboard"></a>**Send it from the dashboard.**
+  `orchestrator dashboard --workspace "$(pwd)" --write` prints, under its
+  address, `Dashboard user: orc` and `Dashboard secret: <secret>`, new at
+  every launch; the browser asks for them on the first page. It serves only on
+  a loopback address (`--host 0.0.0.0` exits 2); from another machine, forward
+  the same port over SSH (`ssh -L 8765:127.0.0.1:8765 host`), since the
+  dashboard checks that the browser names its own port. The Chat tab of a call
+  that accepts messages then has a text box and a Send button in place of the
+  `orchestrator message` line, and shows the call's messages with their states
+  and its stream (newest line at the bottom) in a frame that updates every 3
+  seconds while the call runs; the page itself does not reload, so text typed
+  in the box is kept. Send writes the message as `orchestrator message` does
+  (`via: dashboard`, your login as the sender) and returns to the tab; the
+  message, its state, the `Operator (...)` entry and the reply appear in the
+  frame. When the call ends the frame says so, with a link that reloads the
+  tab. Because the page does not reload, its header (status, elapsed time,
+  steps done, usage), the step list and the state line stay as they were when
+  it was loaded: reload the tab to refresh them. A message for a call that has
+  ended, or whose input has closed, is not written, and the tab says why in
+  one line at its top. The form sends to the attempt the page showed:
+  after the call is retried, reload the tab before sending. Without `--write`
+  the dashboard is read-only and unchanged.
 - **The browser terminal.** With `ttyd` and tmux installed,
   `orchestrator dashboard --workspace "$(pwd)" --terminal` also starts
   `ttyd` on loopback and prints, under its address, the terminal's address,
@@ -504,6 +527,12 @@ Create a monitor config outside the repository, for example:
 }
 ```
 
+`poll_interval_seconds` (default 60) is the time between scans.
+`stale_after_seconds` (default 900) is the quiet time after which `monitor`
+reports `STALLED`: for an evaluated run, the time since a running step's
+attempt last wrote output; for a historical flat-route run, the age of its
+heartbeat ([Event meanings](#event-meanings)).
+
 Secrets belong in environment variables, not in the config file:
 
 ```bash
@@ -581,7 +610,10 @@ tmux -S /tmp/claude-tmux-sockets/claude.sock capture-pane -p -J -t orchestrator-
   stalled, so a silent call is bounded only by its `:timeout-sec`. Each
   attempt's stall notifies once. One scan reports one stall per run, the
   attempt quiet longest; a later stall of another attempt or step is reported
-  once the earlier attempt ends or writes output. For a historical flat-route run, the run still
+  once the earlier attempt ends or writes output. Right after `resume` takes the
+  run lock (about a third of a second, longer with compile and preflight), the
+  view can still show the interrupted attempt as running, so a scan in that
+  window can report a stall of an attempt that is gone. For a historical flat-route run, the run still
   says `running`, and the active execution cursor heartbeat, or fallback
   `state.updated_at`, is older than the configured stale threshold.
 
@@ -673,6 +705,7 @@ Settlement only commits the typed reply; explicitly resume to continue. An
 elapsed deadline remains pending until resume commits `EXPIRED`. The monitor
 never answers, cancels, expires or resumes a request. Changed/missing show-only
 evidence requires an explicit recorded override; unsafe paths and semantic
-input changes always retain their checks. Dashboard/report are read-only views
-of checked authority; they expose no settlement endpoints. Notification testing
+input changes always retain their checks. Dashboard and report are views of
+checked authority; they expose no settlement endpoints, also under
+`dashboard --write`, whose one write is an operator message. Notification testing
 uses a recording transport and does not establish live-email qualification.

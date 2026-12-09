@@ -161,6 +161,7 @@ def _common_command_row(
         "expiry_condition": binding.expiry_condition,
         "evidence_refs": list(binding.evidence_refs),
         "retirement_status": binding.retirement_status,
+        **({"frozen": True} if getattr(binding, "frozen", False) else {}),
     }
 
 

@@ -26,12 +26,24 @@ class DocumentInputError(ValueError):
 
 
 def command_binding_kind(program, owner, boundary):
+    return _command_binding(program, owner, boundary)["kind"]
+
+
+def command_binding_scope(program, owner):
+    """The configuration that holds `owner`'s command rows: None for the root, else the import's digest."""
+    return program.tree["definitions"].get(owner, {}).get("configuration")
+
+
+def command_binding_frozen(program, owner, boundary) -> bool:
+    return _command_binding(program, owner, boundary).get("frozen", False)
+
+
+def _command_binding(program, owner, boundary):
     configuration = program.tree["configuration"]
-    definition = program.tree["definitions"].get(owner, {})
-    selected = definition.get("configuration")
+    selected = command_binding_scope(program, owner)
     if selected is not None:
         configuration = configuration["imports"][selected]
-    return configuration["commands"][boundary]["kind"]
+    return configuration["commands"][boundary]
 
 
 def prepare_command_document(node, operands, *, external, workspace, workspace_files):

@@ -261,14 +261,21 @@ this locking rule does not retain workflow supervision or watchdog execution.
     - This controller-only authoring command proves the fixed packaged
       shim/interpreter bootstrap closure. It does not launch a provider and
       does not by itself make provider-phase isolation available.
-  - `orchestrate dashboard --workspace <root> [--workspace <root> ...] [--host 127.0.0.1] [--port <port>] [--terminal]`
-    - Serves a local, read-only dashboard for explicit workspace roots.
+  - `orchestrate dashboard --workspace <root> [--workspace <root> ...] [--host 127.0.0.1] [--port <port>] [--terminal] [--write]`
+    - Serves a local dashboard for explicit workspace roots, read-only unless started with `--write`.
     - The dashboard scans `<workspace>/.orchestrate/runs/*/` at request time and keys runs by `(resolved workspace root, run directory name)`. A directory with evaluated authority is rendered from its checked view (see the [readers](#evaluated-readers)); a directory with only a `state.json` entry is a retired run, listed with status `retired` and the `workflow_execution_profile_retired` line, its state never read; a run directory that resolves outside the workspace is listed as `unreadable`; other directories are not listed.
     - The default bind host is `127.0.0.1`; binding to another host is an explicit operator choice.
     - Every request must carry a `Host` header naming `127.0.0.1`, `localhost`, `[::1]` or the bound host, with the bound port (the port may be omitted only on port 80); any other or missing `Host` gets 421 before any route work, so a DNS-rebinding page cannot read the dashboard. With `--host 0.0.0.0` only the loopback names pass, so a LAN client gets 421; to serve a LAN, bind that interface's address.
-    - Routes: `/runs`, `/runs/<workspace_id>/<run_dir>` (run page), `.../steps/<identity>` (effect page), `.../state` (derived-view preview) and `.../files/<workspace|run>/<path>` (route-scoped previews, `?raw=1` download). The summary, live-summary and tmux routes are removed and return 404. Every route below a retired run's page returns 404 with the refusal line.
+    - Routes: `/runs`, `/runs/<workspace_id>/<run_dir>` (run page), `.../steps/<identity>` (effect page), `.../state` (derived-view preview) and `.../files/<workspace|run>/<path>` (route-scoped previews, `?raw=1` download); under `--write` also `.../chat/stream?step=<identity>` (the Chat tab's frame) and `POST .../chat/messages` (the message form), below. The summary, live-summary and tmux routes are removed and return 404. Every route below a retired run's page returns 404 with the refusal line.
     - Dashboard routes must not execute `resume`, `report`, tmux, provider CLIs, shell commands, or child processes. Copyable commands are rendered as inert text only; the one exception is the browser terminal's link on the Chat tab (below), a plain anchor to another program's port.
-    - Without `--terminal` the `dashboard` command starts no process either. With `--terminal` ([design](../docs/design/dashboard_chat.md#level-3-a-terminal-in-the-browser) X1 to X10) it starts one `ttyd` at startup, before it serves, and ends it when it exits; a request to the terminal's port, which is not a dashboard route, can start tmux and, after the operator's answer, the provider CLI command the Chat tab displays, or attach a read-write tmux client to the pane of a live interactive task turn, which holds that call's turn while it is attached. The dashboard's own routes are unchanged: GET only, read-only, no script.
+    - Without `--write` every route answers GET only (another method gets the server's own 501, and no route writes), and no response carries the headers or the credential below. With `--write` ([design](../docs/design/dashboard_chat.md#level-2-the-message-box) B1 to B4, S1 to S9):
+      - It refuses with the reason on standard error and exit status 2, before it serves or prints anything on standard output, when the address it bound is not a loopback address (the check is on the bound address: `--host localhost` and `--host 127.0.0.2` are served). Remote use is an SSH port forward that keeps the port number, since `Host` and `Origin` name the bound port.
+      - At startup it draws a secret (256 random bits, URL-safe base64), keeps it in memory only, and prints under its address, once each, `Dashboard user: orc` and `Dashboard secret: <secret>`. Every GET and POST, on every route, must carry the user `orc` and the secret as HTTP Basic credentials, compared in constant time (another method gets the server's own 501 and reaches no route); any other request gets 401 with `WWW-Authenticate: Basic realm="orc dashboard"`, so the browser asks for them. The `Host` check above runs first. The secret is in no page, no log line, no argument and no file. With `--terminal` too, the terminal keeps its own user and password, and each program takes only its own.
+      - Every response, the server's own error responses included, carries `Referrer-Policy: same-origin`, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. The server's own error pages (400, 414, 501 and the like) also carry the dashboard's content policy and `X-Content-Type-Options: nosniff`, and every answer has a status line and headers: a request line without an HTTP version, which the standard library would answer as HTTP/0.9, gets 400. Without `--write` those error pages are as the standard library makes them. The run page's content policy adds `frame-src 'self'` and `form-action 'self'`; `chat/stream` sends `frame-ancestors 'self'` in place of `'none'`; every other page keeps the policy it has without `--write`, and every page keeps `script-src 'none'`.
+      - `POST /runs/<workspace_id>/<run_dir>/chat/messages`, with no query, is the one write; a POST to any other route gets 405. Each of these checks, in order, refuses with 403 and writes nothing: exactly one `Origin` header, `http://` and a loopback name (`127.0.0.1`, `localhost`, `[::1]`) or the bound host with the bound port (a missing or `null` `Origin` is refused); a `Sec-Fetch-Site` header that, when present, is `same-origin` or `none`; `Content-Type: application/x-www-form-urlencoded`, exactly one `Content-Length` of at most 32,768 bytes (form encoding can triple each byte of a message's 8,000) and no `Transfer-Encoding` (the body is read only then); an ASCII body that holds exactly the fields `step`, `attempt`, `token` and `text`, once each, their values UTF-8; and a `token` equal to the HMAC-SHA256, under the secret, of the route, the workspace id, the run directory, the step identity and the attempt. Then the run and the step are looked up among the run's rows (404 for either unknown), and the text goes to the step's attempt the form named through the function behind `orchestrator message`, with `via: "dashboard"` and `by` the dashboard's login; nothing from the request becomes an argument, a path or an environment variable. The answer is `303` to the Chat tab of that step; when nothing was written it adds `&refused=<code>`: `call_ended` when the named attempt is not the row's latest, the row is not in flight or the run is not live (a message never goes to another attempt), `no_open_input`, or the sender's refusal (`input_closed`, `message_invalid`, `too_many_messages`). A message file that cannot be created gets 500.
+      - `GET .../chat/stream?step=<identity>` is the page of the Chat tab's frame: the operator messages of the row's attempts with their states, as the Chat tab lists them, then the row's readable stream as the Activity tab reads it (its last 60 lines) in a box laid out as a reversed column that scrolls (`display:flex; flex-direction:column-reverse; overflow-y:auto`), which a browser keeps anchored at its end, so the newest line is in view without a fragment or a script. While the row is in flight it carries `<meta http-equiv="refresh" content="3; url=...">` to the same route with `&size=<the stream's size in bytes>&n=<0 or 1, alternating with each load>` and no fragment, so the address differs from the frame's current one in its query even when the stream did not grow and the browser fetches it again; once the row has ended it carries none and ends with a line that the call has ended (its `data-ended` attribute, `call`) and a link to the Chat tab with `target="_top"`, which reloads the page that holds the frame. A row the run does not have, and any other `chat/` route, get 404.
+      - Each request's socket reads and writes wait at most 30 seconds, with and without `--write`: a request that never finishes is closed and logged, and holds no thread. The request log on standard error escapes control characters, as the standard library's own log does, with and without `--write`.
+    - Without `--terminal` the `dashboard` command starts no process either. With `--terminal` ([design](../docs/design/dashboard_chat.md#level-3-a-terminal-in-the-browser) X1 to X10) it starts one `ttyd` at startup, before it serves, and ends it when it exits; a request to the terminal's port, which is not a dashboard route, can start tmux and, after the operator's answer, the provider CLI command the Chat tab displays, or attach a read-write tmux client to the pane of a live interactive task turn, which holds that call's turn while it is attached. The dashboard's own routes are unchanged: GET only and read-only without `--write`, and no script.
       - It refuses with the reason on standard error and exit status 2, before it serves, when the address the dashboard bound is not a loopback address, when `ttyd` or `tmux` is not on `PATH` (the message names the missing one), or when `ttyd` has not started within 5 seconds (it counts as started when a GET of its base path answers 401 with `realm="ttyd"` and the process is alive).
       - `ttyd` runs with `-d 1 -i lo -p <port> -b /<path> -c orc:<password> -O -a -W -t disableLeaveAlert=true -t disableReconnect=true -t titleFixed=<title>`, then the dashboard's interpreter with `-P -m orchestrator.dashboard.terminal` and the resolved workspace roots as one JSON list. The port is a free loopback port; the password (256 random bits, URL-safe base64) and the path (32 hexadecimal digits) are new at every launch. Its environment is the dashboard's without `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every variable whose name starts with `CLAUDE_CODE_`, with `PYTHONPATH` set to the parent directory of the dashboard's `orchestrator` package; its standard error is the dashboard's. It is started from the main thread with the parent-death signal, so it ends with the dashboard however the dashboard ends.
       - At startup, under the dashboard's address, standard output carries once each: `Terminal listening on http://127.0.0.1:<port>/`, `Terminal user: orc`, `Terminal password: <password>`, and a sentence that every account on the machine can read the password and path in the process list. The path is printed nowhere: it is in the terminal links only. On a normal exit and on Ctrl-C the dashboard ends `ttyd` and prints the commands that list and end the sessions: `tmux -L orc-chat ls`, `tmux -L orc-chat kill-session -t =<name>`, `tmux -L orc-chat kill-server`. There is no signal handler.
@@ -292,7 +299,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
     `--backup-state` have no evaluated recovery effect. Retired profiles refuse
     regardless of these flags; see [Evaluated execution](#evaluated-execution-target-235))
   - Error handling: `--on-error stop|continue|interactive` (interactive optional/post-MVP)
-  - Retries: `--max-retries <n>`, `--retry-delay <ms>`
+  - Retries: `--max-retries <n>`, `--retry-delay <ms>` (hidden; not read by evaluated execution, which prints one line saying so; see [Evaluated execution](#evaluated-execution-target-235))
 
 - Output control
   - `--quiet`, `--verbose`, `--json` (optional/post-MVP), `--log-level debug|info|warn|error`
@@ -347,6 +354,9 @@ orchestrator dashboard --workspace "$(pwd)" --host 127.0.0.1 --port 8765
 
 # The same, with a browser terminal for an ended call's conversation or a live interactive pane (needs ttyd and tmux)
 orchestrator dashboard --workspace "$(pwd)" --terminal
+
+# The same, with the Chat tab's message form (loopback only; the browser asks for the printed secret)
+orchestrator dashboard --workspace "$(pwd)" --write
 
 # Monitor configured workspaces once without sending email
 orchestrator monitor --config ~/.config/orchestrator/monitor.json --once --dry-run
@@ -512,7 +522,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `--live-agent-*` flags, `--clean-processed` or `--archive-processed`;
   `--backup-state` has no effect, and `--debug`, `--verbose` and
   `--log-level` affect logging only. Outside `--debug`, log lines carry no
-  timestamp prefix. The run's workflow
+  timestamp prefix. When `--max-retries` or `--retry-delay` is given, `run`,
+  `py run` and `resume` print one stderr line before anything else of the
+  run, `--max-retries has no effect: a failed step is not retried by itself;
+  resume runs it again` (both flags named, with `have`, when both are
+  given), under `--quiet` too; the exit code and everything else are
+  unchanged. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
@@ -592,6 +607,9 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
 
   ```text
   run     <run id>  <run root>
+  stopped <run id>  <how>  <when>  <n> committed steps  <time> of step time
+          <whether the program changed since>
+          cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   start   <identity>  attempt <n>
   commit  <identity>  attempt <n>
   failed  <identity>  attempt <n>  [<code>]
@@ -610,8 +628,34 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   `waiting` commands run from any directory. All of these lines go to stderr. The
   `run` line comes first, once the run root exists; `resume` prints it before
   its first new effect row or failure, so a preflight refusal's `[code]` line
-  stays first. `start` and `commit` follow the journal; effects reused from
-  the memo print nothing. A `failed` row prints its block, with the stderr
+  stays first. The `stopped` notice follows the `run` line of `run` and `py
+  run` (and the REPL's `:run`), before the first effect, when the runs root
+  holds an earlier run of the same workflow (the same header
+  `workflow_file` and requested `entry_workflow`; a header without
+  `resume_request` is not one) that stopped without completing and committed
+  at least one step. Of the newest ten such runs by `started_at`, it names
+  the newest that is `failed` or `interrupted` (no terminal and no live
+  writer) with at least one active commit, however long ago it stopped; a
+  `completed` run among them ends the search, so a run before it is not
+  named. At most one run is named. `<how>` is `failed [<code>]` or
+  `interrupted`, `<when>` the time of its last journal row as
+  `YYYY-MM-DD HH:MM:SS UTC`, `<n> committed steps` (`1 committed step`) its
+  active commits and `<time> of step time` the sum of their recorded
+  durations. The second line is `the program is unchanged; to continue that
+  run instead of starting over:` when the new run's program digest equals
+  the program in force of that run (the last `rebased` record's, else the
+  header's), and otherwise `the program was edited since; resume prints a
+  plan of the steps it keeps and cancels:` (the `resume_program_changed`
+  refusal and its plan, below); the third is the `resume` command, as on
+  the `resume` line. The runs are read with the readers of `report` and the
+  dashboard (the header, then the view of a run of the same workflow); a run
+  that cannot be read is skipped. The notice is a view: it is not a prompt
+  or a refusal, the new run proceeds, and it changes no exit code, digest or
+  journal row. It is not printed under `--quiet` or `--log-level error`
+  (the runs root is not read then), by `--dry-run`, by `resume`, or by the
+  Python SDK; a live run in the workspace already refuses the new one with
+  `workspace_run_already_active`. `start` and `commit` follow the journal; effects
+  reused from the memo print nothing. A `failed` row prints its block, with the stderr
   lines when the attempt's `stderr.txt` exists; when the exception line of
   the last Python traceback within the last 64 KiB of that file falls before
   its last ten lines (a long exception message), it takes the place of the
@@ -634,7 +678,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   printed, so a failed or interrupted quiet run still names its `resume`
   command. The `ended` line is the last stderr line of a `run` or `resume`
   that evaluated the program (not of a refusal before evaluation, such as a
-  compile, binding or preflight error, nor of `--dry-run`): `<outcome>` is
+  compile, binding or preflight error, nor of `--dry-run`). A refusal (exit
+  `2` with its `[code]` line) reached while the invocation had appended no
+  memo row prints none either, also when it is found in replay, such as
+  `effect_input_diverged` after an edit of a script; a refusal after the
+  invocation appended a row prints `ended failed`. `<outcome>` is
   `completed` (it printed its result), `waiting` (it suspended on a host
   request), `failed` (any other non-zero exit) or `interrupted` (Ctrl-C,
   SIGTERM or SIGHUP, after the `resume` line), `<elapsed>` is this
@@ -846,7 +894,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   after it when that differs and its `run:` locator as the link's title).
   The Chat tab ([design](../docs/design/dashboard_chat.md#level-1-the-command) A1 to A5) shows one
   state line, the readable stream as Activity shows it, then the commands
-  that apply as inert text; it sends nothing. The state line gives at most
+  that apply as inert text; without `dashboard --write` it sends nothing. The state line gives at most
   one reason, by its code, the first that applies: `not_a_provider_call` (a
   command, run reference, host request or agent allocation); `agent_turn`;
   for an ended row, `call_ended` when it has a continue command, else
@@ -925,6 +973,20 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   (`data-terminal="unavailable"`), no link, and the command text unchanged.
   Every other row, every other page, and every page of a
   dashboard started without `--terminal`, is unchanged, headers included.
+  Under `dashboard --write`, the Chat tab of a live call that accepts
+  messages (no reason) shows the stream and the row's messages in an
+  `<iframe>` of `chat/stream?step=<identity>` in place of the inline stream
+  and message list, then a form (`method="post"`, its action
+  `chat/messages`) with one text area named `text`, one button and the
+  hidden fields `step`, `attempt` (the attempt the page shows) and `token`
+  (made for them); the `orchestrator message` line is not shown, and the
+  page carries no self-reload, so typing is not interrupted; its summary,
+  step list and state line are those of the moment it was loaded, and the
+  frame says when the call has ended. Every other row
+  and tab is as without `--write`. A Chat tab reached by a post's `303` with
+  `refused=<code>` starts with one line that names it (its `data-refused`
+  attribute) for the codes the post gives; another value is ignored, and
+  without `--write` the query value is not read.
   The Source tab starts with links to the previous and the next row in the
   step list's order, each keeping the tab and the fragment below, with the
   position (`3 of 8`) and the row's label between them; at an end the link is
@@ -1184,7 +1246,7 @@ the `resume` command.
 
 | Code | Raised by | Exit | Effect on evidence |
 | --- | --- | --- | --- |
-| `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume` | 2 | None; `run` creates no run root |
+| `closed_program_gap`, `compiled_workflow_source_required`, `compiled_workflow_snapshot_conflict`, `command_boundary_closure_missing`, `command_boundary_manifest_invalid`, `command_result_inputs_invalid` | `compile`; `run`; the fresh build of `resume`; `command_boundary_manifest_invalid` also at `run` publication, when a frozen row has a stable-command token that exists as a path inside the workspace and that no declared closure entry covers, or declares a Python module as a single file outside any declared directory ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen closures") | 2 | None; `run` creates no run root |
 | `form_retired` | `compile`; `run`; the fresh build of `resume`: a list head naming a removed form (`trial`) that no user definition or binding shadows, at every target and also where the entry does not reach it; the message names git tag `archive/dead-executors-2026-11-11` | 2 | None; `run` creates no run root |
 | `workflow_lisp_cli_input_unsupported` | `compile` with a flat-route export flag | 2 | None |
 | `prompt_asset_missing`, `provider_template_unknown` | `run` and `run --dry-run`, after binding and before any call: an `asset_file` prompt a provider site uses that does not exist, a template a provider site uses that is not a built-in one (see "Extern targets" above) | 2 | None; `run` creates no run root |
@@ -1219,7 +1281,8 @@ the `resume` command.
 | `agent_bootstrap_restarted` | `resume` abandoning a first-turn candidate | diagnostic | Logged; the abandoned attempt's `failed` row carries this code with `exit_info {abandoned_attempt, locator}` |
 | `invalidate_agent_session_advanced` | `invalidate` over an agent turn attempt whose native session advanced or may have advanced; `resume` whose plan's cancelled range holds such an attempt | 2 | None written |
 | `undefined_variables`, `effect_input_invalid` | a reached command's template or input document before its `started` | 1; 2 in resume preflight at a command with a retry baseline | No `started`, directory or dispatch; failed terminal where the journal permits. Against an active commit the same condition is `effect_input_diverged`; with only a prior start the code is kept |
-| `command_closure_unreadable` | a reached command's closure before a first attempt (missing, unreadable, cyclic or unsupported entry), or a C4 destination overlap (reason `runtime destination overlaps command closure`) | 1 | No `started`, directory or dispatch; failed terminal where the journal permits. Against a prior start or commit a resolution failure is `effect_input_diverged`; a destination overlap keeps this code |
+| `command_closure_unreadable` | a reached command's closure before a first attempt (missing, unreadable, cyclic or unsupported entry), or a C4 destination overlap (reason `runtime destination overlaps command closure`); also `run` when a frozen binding's declared closure cannot be read for the header's baseline | 1; 2 at `run` publication (no run header is written) | No `started`, directory or dispatch; failed terminal where the journal permits. Against a prior start or commit a resolution failure is `effect_input_diverged`; a destination overlap keeps this code |
+| `frozen_closure_changed` | a reached frozen command (`"frozen": true`, [IO](io.md#evaluated-command-and-provider-io-target-235)) about to be started, or its commit about to be reused (the replay of `resume`), after its evidence is resolved: a declared closure entry differs from the run header's `frozen_closures` baseline, or its binding has no baseline (reason `no baseline for this binding`); the message names the entry, the digest at the start of the run and now, and the step, and for a changed directory the `__pycache__` and `.pytest_cache` directories it now holds; for a binding of an imported configuration, it says that any change to that configuration needs a new run. Also the reason no plan can be accepted for an edited program whose frozen bindings or their declared entries differ from the baseline (the refusal stays `resume_program_changed`, exit 2) | 1 during execution; 2 in `resume` preflight (a commit's replay or a retry baseline) | No `started`, directory or dispatch; failed terminal where the journal permits. `resume` offers no plan, and no form of `--accept-changes` admits a changed frozen closure. Recovery (printed): restore the named entry to its digest at the start of the run, then `resume`, which continues with nothing cancelled; or, only if the edit is yours, start a new `run` to adopt an edited check |
 | `input_file_read_failed`, `asset_file_read_failed` | a reached provider or agent turn whose declared prompt file is missing or unreadable, before its `started`; a plain `run` refuses a missing `asset_file` at launch instead (`prompt_asset_missing`, "Extern targets" above), so `asset_file_read_failed` is for one that becomes unreadable after launch or is reached by `resume` | 1; 2 in `resume` preflight at a pending start | No `started`, directory or launch; failed terminal where the journal permits. Against an active commit the condition is `effect_input_diverged`; with only a prior start (failed or pending) the code is kept |
 | `provider_timeout_nonpositive` | a reached provider or agent turn whose `:timeout-sec` from a name or a field resolves below 1, before its `started` (a literal is checked at compile time) | 1; `resume` reaches the same value and exits 1 again | No `started`, directory or launch; failed terminal where the journal permits |
 | `provider_two_turn_unsupported` | a reached `:delivery :two-turn` provider whose template, looked up as it will be launched, has no session support with a fresh and a resume command and a Claude, Codex or agy stream ([providers](providers.md#two-turn-contract-delivery)), before its `started`; the message names the template | 1 | No row, directory or launch; stops without a terminal; never a one-turn fallback |
@@ -1469,8 +1532,8 @@ behavior and any evidence that public execution legitimately wrote.
 
 # Error handling
 --on-error stop|continue|interactive
---max-retries <n>
---retry-delay <ms>
+--max-retries <n>       # Not read; prints one line saying it has no effect
+--retry-delay <ms>      # Not read; prints one line saying it has no effect
 
 # Output control
 --quiet
