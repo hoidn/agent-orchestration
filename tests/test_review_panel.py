@@ -731,3 +731,24 @@ def test_a_seats_position_on_its_own_finding_is_not_shown(tmp_path):
 
     assert done.returncode == 0, done.stderr
     assert "CLAUDE-OWN-POSITION" not in _report(world).split('id="record"')[0]
+
+
+GUIDE = REPO / "docs" / "review_panel.md"
+GUIDE_MARK = re.compile(r"<!-- (file: (?P<file>\S+)|run(?:: exit (?P<exit>\d+))?) -->\n```\w*\n(?P<body>.*?)```", re.S)
+
+
+def test_guide_commands_run_as_written(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    ran = []
+    for block in GUIDE_MARK.finditer(GUIDE.read_text(encoding="utf-8")):
+        if block["file"]:
+            (world / block["file"]).write_text(block["body"], encoding="utf-8")
+            continue
+        commands = [line[2:] for line in block["body"].splitlines() if line.startswith("$ orchestrator ")]
+        for n, command in enumerate(commands, 1):
+            argv = [sys.executable, "-m", "orchestrator", *command.split()[1:]]
+            done = subprocess.run(argv, cwd=world, env=_env(world), capture_output=True, text=True, timeout=300)
+            expected = int(block["exit"] or 0) if n == len(commands) else 0
+            ran.append((command, done.returncode == expected or done.stderr))
+
+    assert ran and all(ok is True for _, ok in ran), ran

@@ -433,3 +433,31 @@ no-replace installation. Existing bundles must match exact expected
 files/bytes; divergent or symlinked destinations refuse. Keep generated source
 and its diagnostic map while runs reference them. Resume uses recorded generated
 source/manifests and never imports original Python or rereads authoring templates.
+
+## Review Panel (`orchestrator review`)
+
+- A seat is a directory and a prompt, not a confinement. Each referee's CLI
+  is launched in `seats/<name>/` of the review folder through the built-in
+  templates `claude_unrestricted_workspace`, `codex` and `agy`, which pass
+  their CLI's permission bypass. A referee can read and write anything the
+  user can, the folder included: the subject, the standard, run records and
+  another seat's committed result. The report shows what each seat was sent;
+  it cannot show that a seat read nothing else.
+- The subject is trusted input. Text written by someone else can carry
+  instructions to referees that can run commands. The command is for the
+  user's own documents and changes; it has no mode for untrusted input.
+- The subject and the standard go, whole, to every vendor seated, and to the
+  author's vendor when there is more than one round. The command adds no
+  other recipient: it calls no service of its own and reads no key; each CLI
+  uses its own login.
+- `report.html` embeds, by default, every prompt as sent (which holds the
+  subject and the standard), every result as delivered and the diffs between
+  rounds: sending the report sends the document. `--no-prompts` leaves those
+  out; the referees' findings, with their short quotes of the subject, stay.
+- The report runs nothing and loads nothing: it has no script, stylesheet
+  link, frame or image, and no link that leaves the page. Every text from a
+  referee, the author, the subject or the standard is HTML-escaped; Markdown
+  in a referee's text is rendered with raw HTML off and links and images shown
+  as text.
+- `run.log` in the folder holds the output of each `run` and `resume` the
+  command started, including the last lines of a failed call's error stream.

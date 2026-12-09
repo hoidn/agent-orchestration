@@ -8,12 +8,24 @@ returns a typed verdict. The command writes one self-contained HTML report: who 
 where they disagree, what changed between rounds, what it cost, and the record on disk. A
 person uses it without reading or writing Workflow Lisp.
 
-**Status.** `Proposed, not accepted` (2026-12-09). Nothing is built. No provider call was
-made for it. The [plan](../plans/2026-12-09-cross-vendor-review-panel-plan.md) holds the
-work, the gated live checks and the kill criterion. This page is not copy-safe guidance:
-the command it describes does not exist. What runs today is the tracked example
-[`panel_review.orc`](../../workflows/examples/panel_review.orc) with
-[its test](../../tests/test_workflow_lisp_panel_review_example.py).
+**Status.** `Implemented with stand-in referees, not accepted for outside use.` The command exists:
+`orchestrator review` is built on the unchanged engine with contracts C1 to C13, and its checks
+(`tests/test_review_panel.py`) run it through the public command line with stand-in referees on a closed
+`PATH`. No real vendor CLI has been seated: the plan's live checks L1 and L2 have not run, and the
+[plan](../plans/2026-12-09-cross-vendor-review-panel-plan.md) still holds them and the kill criterion. The
+copy-safe pages are the [guide](../review_panel.md) and the [CLI spec](../../specs/cli.md#review-panel-orchestrator-review).
+Where the command differs from the contracts below, the spec states the built behavior:
+
+- The folder also holds `review.json` (the input given, whether it was extracted, the vendors left out,
+  whether prompts are kept) and `run.log` (the engine's output).
+- A quote not found exactly is searched again with whitespace collapsed and soft hyphens removed on both
+  sides; a location found that way says so (C4, C10).
+- `--no-prompts` leaves the prompts, the results as delivered and the diffs out of the report (C9, C11).
+- A seat is marked as contradicting its findings when it accepts with a blocker or major finding, or does
+  not accept with none (C4).
+- `--check` reads each CLI's `--version`; it makes no review call (C6).
+- Only Ctrl-C (SIGINT) is passed to the run; a SIGTERM sent to the command ends the command alone (C8).
+- The command prints a line per call as it starts, delivers or fails.
 
 **What it owns and what it consumes.** It owns the contracts C1 to C13 below. It consumes,
 and does not change, the compiler, the evaluated runtime, the memo, `resume`, the read
@@ -620,7 +632,7 @@ Index, README and roadmap rows are added by the coordinator if the track goes ah
 - Task 1 of the plan demonstrated with stand-ins.
 - The first live check (plan, L1), reported with measure-free figures.
 
-Until then readers use `panel_review.orc` and the engine's commands.
+Until then the command is for the owner's own use and for demonstration.
 
 ## Open Questions For The Owner
 
