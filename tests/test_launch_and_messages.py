@@ -150,6 +150,29 @@ def test_a_resume_refused_under_an_edited_script_prints_no_summary_line(tmp_path
     assert not any(line.startswith("ended") for line in refused.stderr.splitlines()), refused.stderr
 
 
+def test_a_resume_refused_after_it_continued_the_run_ends_failed(tmp_path: Path, monkeypatch, capfd) -> None:
+    import sys
+    from orchestrator.cli.main import main
+    from orchestrator.workflow.evaluated import run_ref
+    from tests.agent_session_shims import closed_path
+    from tests.test_workflow_evaluated_script_fix_retry import BAD, fix, run_four, run_id, write_four_steps
+    write_four_steps(tmp_path, {"s3": BAD})
+    assert run_four(tmp_path).returncode == 1
+    fix(tmp_path, "s3")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", closed_path(Path(sys.executable).parent))
+
+    def cleanup_fails(*_args, **_kwargs):
+        raise ValueError("cleanup failed after the terminal")
+
+    monkeypatch.setattr(run_ref, "retry_evaluated_cleanup", cleanup_fails)
+
+    exit_code = main(["resume", run_id(tmp_path)])
+    stderr = capfd.readouterr().err
+
+    assert (exit_code, stderr.splitlines()[-1].split()[:2]) == (2, ["ended", "failed"]), stderr
+
+
 def test_an_offending_value_with_unicode_line_separators_stays_one_line_and_readable() -> None:
     message = str(OutputContractError([ContractViolation("missing_target", "relpath target does not exist",
                                                          {"value": "café\u2028a\u0085b\u2029c"})]))
