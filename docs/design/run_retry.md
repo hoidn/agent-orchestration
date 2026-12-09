@@ -7,13 +7,13 @@ and what the console, `report`, the dashboard and `monitor` show. It also decide
 process cleanup that fails a call which had finished
 ([RT14](#rt14-a-finished-call-is-not-failed-for-its-children)).
 
-**Status.** `Proposed, not accepted` (2026-12-09). Nothing here is built. What runs today: a
-provider call that fails stops the run, and a person continues it with `resume`
-([evaluated execution §8.2](workflow_lisp_evaluated_execution.md#82-running-an-attempt),
-[CLI](../../specs/cli.md#evaluated-execution-target-235)). The hidden flags `--max-retries` and
-`--retry-delay` are accepted and not read. Use that until this design is accepted and its
-[plan](../plans/2026-12-09-run-retry-plan.md) is built. This page is not copy-safe guidance; the
-command lines in it are probes against stand-ins.
+**Status.** `Proposed, not accepted` (2026-12-09). Built with stand-ins, on the branch of its
+[plan](../plans/2026-12-09-run-retry-plan.md) (Tasks 1, 2, 3 and 5): RT1 to RT13, RT15 and RT16.
+`--max-retries` and `--retry-delay` are read, and `--max-retries` defaults to `0`, so a run
+retries only when the flag is given ([CLI](../../specs/cli.md#evaluated-execution-target-235),
+"Retry"). Not built, and waiting for the owner: RT14 (Task 4, [decision 2](#owner-decisions))
+and the default of RT8 (Task 6, decision 1). Not observed against a real CLI's failure. This
+page is not copy-safe guidance; the command lines in it are probes against stand-ins.
 
 **What it owns and what it consumes.** It owns the contracts RT1 to RT16 below. It consumes, and
 does not change: effect identity, the memo's record kinds, attempt numbering and `resume` of
@@ -396,7 +396,9 @@ recorded.
 An attempt is attended when its directory holds `interactive.json` (its task turn ran in the
 CLI's own terminal under `run --chat`:
 [providers](../../specs/providers.md#interactive-task-turns-run---chat)) or its `messages/` holds
-a message ([operator messages](dashboard_chat.md#operator-messages)). The person is present and
+a message ([operator messages](dashboard_chat.md#operator-messages)), or cannot be opened or listed.
+An interactive turn whose client did not take the task and that then ran headless keeps its
+`interactive.json`, so it is not retried either: the cautious side. The person is present and
 can type `resume`; a retry would repeat a turn they watched, in a new terminal, or drop what they
 wrote. The rule reads the attempt, not the invocation: other calls of a `--chat` run are retried
 as usual. Test: plan Task 2.
@@ -425,17 +427,19 @@ on every failure path (P1); the scan finds a descendant that left the group. Tes
 
 ### RT8. The bound and the delay
 
-- **`--max-retries N`**: an integer, zero or more: how many further attempts of one effect this
+- **`--max-retries N`**: an integer from `0` to `100`: how many further attempts of one effect this
   invocation may start after its first. Proposed default `2`
   ([owner decision 1](#owner-decisions)). `0` turns retry off, and the run behaves as today.
-- **`--retry-delay MS`**: an integer of milliseconds, zero or more: the wait before the first
+- **`--retry-delay MS`**: an integer of milliseconds from `0` to `86400000` (a day): the wait before the first
   retry. Proposed default `30000`. The wait before retry `k` is
   `min(MS × 2^(k−1), max(MS, 600000))`: it doubles, and no single wait is longer than ten minutes
   unless `MS` itself is.
 - **Total wait** for one effect in one invocation is the sum of its waits: 90 s with the defaults
   (30 s, then 60 s), and never more than `N × max(MS, 600 s)`.
 - No randomness: the waits are a function of `N`, `MS` and `k`.
-- The parser refuses a negative or non-integer value as a usage error (exit `2`).
+- The parser refuses any other value as a usage error (exit `2`). The bounds keep a call that
+  always fails from looping without end and keep every `retry_at` a time the readers can show; the
+  Python SDK's values are held to them.
 - **`:timeout-sec`.** Each attempt gets the call's full timeout, as an attempt started by
   `resume` does (a two-turn attempt takes a new deadline). The worst case for one call with
   timeout `T` is `(N+1) × T` plus the total wait: `3T + 90 s` with the defaults. The timeout
@@ -500,7 +504,8 @@ says that is right.
 | After `failed n`, during the wait | `failed n` with `retry_at`; no terminal | Attempt `n+1` at once, under a fresh budget; `retry_at` is not read (probe 6) |
 | After `started n+1` | `started n+1`, pending | As the first row |
 | After the last admitted attempt failed | `failed` without `retry_at`; `terminal failed` | Today's rule |
-| A wait ended in a refusal before `started n+1` (the cap after a sibling spent, a prompt file made unreadable) | `failed n` with `retry_at`; no terminal | The refusal's own recovery lines, as for any refusal today |
+| A wait ended in a refusal before `started n+1` (the cap after a sibling spent) | `failed n` with `retry_at`; no terminal | The refusal's own recovery lines, as for any refusal today |
+| A wait ended in another error before `started n+1` (a prompt file removed: `asset_file_read_failed`) | `failed n` with `retry_at`; a failed terminal with that error's code, as the same error writes today | Today's rule for that terminal |
 
 Test: plan Tasks 1 and 3.
 
@@ -555,7 +560,8 @@ later steps. Test: plan Task 4 (probes 2 and 9).
 
 ### RT15. When retry ends, the failure stands as today
 
-When the budget is used up, or RT4 to RT9 do not admit a retry, nothing differs from today: the
+When the budget is used up, RT4 to RT9 do not admit a retry, or the decision cannot be made (an
+attempt directory, the journal or a usage file that cannot be read), nothing differs from today: the
 `failed` row has no `retry_at`, the failed terminal carries that attempt's code and message, the
 exit status is `1` and the `resume` line is printed once. Test: plan Task 1.
 
@@ -649,6 +655,23 @@ orchestrator resume RUN_ID --max-retries 1
    controller design) and whether `scripts/watch_workflow_usage_limit.sh` is kept meanwhile.
 5. **Timeouts.** Recommended: retried like a non-zero exit, because a timeout in practice is a
    hung launch. The alternative, never, keeps a step's worst case at `T` instead of `(N+1) × T`.
+
+### Open questions from the review
+
+Observations of the independent review of Tasks 1, 2, 3 and 5, put to the owner as questions; none
+is ruled here.
+
+- With retries on, a hidden leftover process (one that cleared its environment, so the scan of RT7
+  cannot see it), a call that wrote a valid result and then exited non-zero, and a CLI someone
+  killed by hand are all relaunched with nobody looking. Should any of them stand instead?
+- A two-turn call whose contract launch fails reruns its whole task turn (RT13). Is that the cost
+  the owner accepts until re-sending only the contract is built?
+- Under a spend cap a launch that fails early reports no usage, so it is almost never retried
+  (RT9). Should a capped run retry such a failure, which needs a price for a cut-off attempt?
+- A task turn that always uses its whole `:timeout-sec` repeats up to `N` times, so the step's
+  worst case is `(N+1) × T` plus the waits (RT8, decision 5). Is that acceptable as a default?
+- A build older than this change reads any run that retried (a `failed` row with `retry_at`) as
+  `memo_inconsistent`. Is forward-only reading acceptable for such runs?
 
 ## What This Makes Harder Later
 
