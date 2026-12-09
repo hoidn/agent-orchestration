@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, replace
 from reprlib import recursive_repr
@@ -856,12 +857,14 @@ class FrontendTypeEnvironment:
                     form_path=form_path,
                     expansion_stack=expansion_stack,
                 )
+        owner = f" for record `{record_type.name}`" if isinstance(record_type, RecordTypeRef) else ""
         _raise_error(
-            f"unknown field `{field_name}`",
+            f"unknown field `{field_name}`{owner}",
             code="record_field_unknown",
             span=span,
             form_path=form_path,
             expansion_stack=expansion_stack,
+            notes=unknown_field_notes(field_name, tuple(field.name for field in fields)),
         )
 
     def union_variant(
@@ -1848,6 +1851,19 @@ def _type_ref_contains_proc_ref(type_ref: TypeRef) -> bool:
             for field_type in field_types.values()
         )
     return False
+
+
+def unknown_field_notes(field_name: str, field_names: tuple[str, ...]) -> tuple[str, ...]:
+    """A `did you mean` note for a close field name, else the field list of a small record."""
+
+    close = difflib.get_close_matches(field_name, field_names, n=1)
+    if close:
+        return (f"did you mean `{close[0]}`?",)
+    if len(field_names) == 1:
+        return (f"its field is `{field_names[0]}`",)
+    if 1 < len(field_names) <= 8:
+        return ("its fields are " + ", ".join(f"`{name}`" for name in field_names),)
+    return ()
 
 
 def _raise_error(

@@ -1087,8 +1087,9 @@ After them come the [parked work](#parked-work), the
   file or unknown template refused before the first call, one closing line); the run list and run
   page restyled; usage recorded by default for every call of a built-in `claude*`, `codex*` or `agy`
   name, with the served and requested model (Tranche 3; its one live Codex call was made on
-  2026-11-29, two calls priced USD 0.0012). Not built: the stall signal (Tranche 4, not started); the
-  records tranche is partly done. The plan's status line and its ledger list the merge commits.
+  2026-11-29, two calls priced USD 0.0012). The stall signal (Tranche 4) is on `main` (2026-12-09): `report` and the
+  dashboard show a running call's last output time, and `monitor` reports a call quiet for longer than its
+  threshold, once per attempt. The records tranche is partly done. The plan's status line and its ledger list the merge commits.
 - Side work, done on the owner's requests of 2026-11-29, read on `main` at `93c56fda` (2026-11-30);
   none has a weight in the table. Provider calls from an existing session (`:fork-session`,
   `:continue-session`; [plan](2026-11-29-provider-session-context-plan.md), merged `d0d006b2`) and
@@ -1104,8 +1105,10 @@ After them come the [parked work](#parked-work), the
   [Chat tab plan](2026-11-29-dashboard-chat-plan.md) and
   [interactive calls plan](2026-11-30-interactive-provider-calls-plan.md). On `main` (2026-12-03):
   the tab, open input and `orchestrator message`, the browser terminal, and interactive task turns
-  under `run --chat` for Claude, Codex and `agy` with the browser link to a live pane. Not built:
-  the tab's message box and the interactive plan's T4. The two changes the owner selected on
+  under `run --chat` for Claude, Codex and `agy` with the browser link to a live pane. A line typed into a live Claude
+  or Codex call's terminal is shown in that call's `activity.txt` (the interactive plan's T4.1, 2026-12-09;
+  `agy` lines are counted and not shown). Not built:
+  the tab's message box and the interactive plan's T4.2. The two changes the owner selected on
   2026-12-03 (decision 22) are on `main`: `agy`'s session-only trust (its live check passed) and
   a hold of the start grace (stand-ins only). The plans' status lines and ledgers list the merges,
   live checks and spend.

@@ -131,6 +131,7 @@ from .type_env import (
     RecordTypeRef,
     TypeRef,
     UnionTypeRef,
+    unknown_field_notes,
 )
 from .workflow_refs import resolve_workflow_ref_name, workflow_ref_type_from_signature
 
@@ -726,6 +727,7 @@ def _typecheck(
                     code="record_field_unknown",
                     span=field_expr.span,
                     form_path=field_expr.form_path,
+                    notes=unknown_field_notes(field_name, tuple(expected_fields)),
                 )
             field_expected_type = record_type.field_types.get(field_name)
             if field_expected_type is None:

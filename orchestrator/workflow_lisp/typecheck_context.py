@@ -20,7 +20,7 @@ from .parametric_constraints import SharedUnionFieldCapability
 from .procedure_refs import ResolvedProcRefValue
 from .procedures import TypedProcedureDef
 from .spans import SourceSpan
-from .type_env import TypeRef, UnionTypeRef, VariantCaseTypeRef, type_refs_compatible
+from .type_env import DiscriminantTypeRef, TypeRef, UnionTypeRef, VariantCaseTypeRef, type_refs_compatible
 
 if TYPE_CHECKING:
     from .functions import FunctionCatalog
@@ -538,6 +538,8 @@ def _type_label(type_ref: TypeRef | LoopControlTypeRef) -> str:
         return f"LoopControl[{_type_label(type_ref.state_type_ref)} -> {result_label}]"
     if isinstance(type_ref, VariantCaseTypeRef):
         return f"{type_ref.union_name}.{type_ref.variant_name}"
+    if isinstance(type_ref, DiscriminantTypeRef):
+        return f"{type_ref.union_name}.variant"
     return type_ref.name
 
 

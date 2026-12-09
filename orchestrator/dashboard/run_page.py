@@ -186,13 +186,15 @@ def _icon(status: str) -> str:
 
 
 def _second_line(row, step) -> str:
-    """A completed row's produced files (R5), a failed row's error code, else its attempt; and its program."""
+    """A completed row's produced files (R5), a failed row's error code, else its attempt and, running, its last output
+    (L1); and its program."""
     if step.status == "completed" and step.produced:
         parts = [" ".join(f'<a href="{file_href(row, ref)}">{e(ref.label or ref.route_path)}</a>' for ref in step.produced)]
     elif step.status == "failed":
         parts = [e(error_code(step.error))]
     else:
         parts = [] if step.attempt is None else [f"attempt {e(step.attempt)}"]
+        parts += [e(step.last_output)] if step.last_output else []
     if step.program is not None:
         parts.append(f"program {e(step.program)}")
     return " · ".join(parts)

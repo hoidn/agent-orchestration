@@ -2281,3 +2281,23 @@ def test_watched_configuration_drift_clears_and_notifies_exactly_once(
         process.shutdown()
     finally:
         process.close()
+
+
+def test_language_server_without_its_extra_says_to_install_it() -> None:
+    # `-S` skips site-packages, so the `[lsp]` extra's modules are really absent.
+    completed = subprocess.run(
+        (sys.executable, "-S", "-m", "orchestrator.lsp"),
+        cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert completed.returncode != 0
+    assert "Traceback" not in completed.stderr
+    assert 'pip install -e ".[lsp]"' in completed.stderr
+    assert "python -m pip install 'pygls>=2.1.1,<3'" in completed.stderr
+    assert "orchestrator[lsp]" not in completed.stderr
+    assert completed.stdout == ""
