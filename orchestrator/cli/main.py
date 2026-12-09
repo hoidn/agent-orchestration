@@ -7,8 +7,8 @@ from typing import Optional
 
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
-PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "dashboard",
-                   "monitor")
+PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "review",
+                   "dashboard", "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
 HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--max-retries",
                     "--retry-delay", "--step-summaries", "--summary-", "--live-agent-", "--backup-state",
@@ -687,6 +687,11 @@ def create_parser() -> argparse.ArgumentParser:
         help='Price table JSON used instead of the packaged one'
     )
 
+    review_parser = subparsers.add_parser(
+        'review', help='Referee one document with a panel of agents from different vendors; writes an HTML report')
+    review_parser.add_argument('subject', metavar='SUBJECT', help='The document to review')
+    review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
+
     dashboard_parser = subparsers.add_parser('dashboard', help='Serve local workflow dashboard')
     dashboard_parser.add_argument(
         '--workspace',
@@ -848,6 +853,9 @@ def _main(args: Optional[list]) -> int:
             output=parsed_args.output,
             price_table=parsed_args.price_table,
         )
+    elif parsed_args.command == 'review':
+        from orchestrator.cli.commands.review import review_command
+        return review_command(parsed_args)
     elif parsed_args.command == 'dashboard':
         from orchestrator.cli.commands import dashboard_workflow
         return dashboard_workflow(

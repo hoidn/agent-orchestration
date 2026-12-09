@@ -366,13 +366,22 @@ def _render_code(self, tokens, idx, options, env) -> str:
     return _mathml(content, "inline", code) if _is_formula(content) else code
 
 
-_MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable("table")
-_MARKDOWN.inline.ruler.before("escape", "math", _math_rule)
-_MARKDOWN.add_render_rule("math", _render_math)
-_MARKDOWN.add_render_rule("code_inline", _render_code)
+def _markdown(*, links: bool) -> MarkdownIt:
+    renderer = MarkdownIt("commonmark", {"html": False}).enable("table")
+    renderer.inline.ruler.before("escape", "math", _math_rule)
+    renderer.add_render_rule("math", _render_math)
+    renderer.add_render_rule("code_inline", _render_code)
+    if not links:
+        renderer.validateLink = lambda url: False
+    return renderer
 
 
-def render_markdown_preview(escaped_text: str) -> str:
+_MARKDOWN = _markdown(links=True)
+_MARKDOWN_NO_LINKS = _markdown(links=False)
+
+
+def render_markdown_preview(escaped_text: str, *, links: bool = True) -> str:
     """CommonMark with tables, `$...$` math and formulas in code spans, from text `PreviewRenderer` already escaped. Raw HTML in the file is
-    shown as text, never as markup (`html` is off); math is converted here to MathML, since the page runs no script."""
-    return _MARKDOWN.render(html.unescape(escaped_text))
+    shown as text, never as markup (`html` is off); math is converted here to MathML, since the page runs no script.
+    `links=False` shows links, autolinks and images as their source text, so the output has no `href` or `src`."""
+    return (_MARKDOWN if links else _MARKDOWN_NO_LINKS).render(html.unescape(escaped_text))
