@@ -22,7 +22,9 @@ from orchestrator.dashboard.models import (
     RunRecord,
 )
 from orchestrator.workflow.evaluated.authority import PROFILE
-from orchestrator.workflow.evaluated.views import IN_FLIGHT, effect_label, retired_run_refusal, row_time
+from orchestrator.workflow.evaluated.views import (
+    IN_FLIGHT, effect_label, last_output, last_output_text, retired_run_refusal, row_time,
+)
 
 
 class RunProjector:
@@ -52,7 +54,8 @@ class RunProjector:
         steps = [self._evaluated_step(identity, payload, resolver, warnings, attempt_files)
                  for identity, payload in state["steps"].items()]
         if state["status"] == "interrupted":    # its process is gone: no row is still running, no time still runs
-            steps = [replace(step, status="interrupted", time_text="") if step.status in IN_FLIGHT else step
+            steps = [replace(step, status="interrupted", time_text="", last_output="") if step.status in IN_FLIGHT
+                     else step
                      for step in steps]
         cursor = self.cursor_projector.project(state)
         row = DashboardIndexRow(
@@ -72,6 +75,7 @@ class RunProjector:
         call = payload.get("call", {})
         return DashboardStep(ref=identity, name=identity, step_id=identity,
             label=effect_label(payload), time_text=row_time(payload, self.now), source=call.get("source"),
+            last_output=last_output_text(last_output(resolver.run_root, payload), self.now),
             produced=_produced_refs(call.get("files", ()), resolver, warnings) if attempt_files else [],
             kind=payload["effect_class"], status=payload["status"],
             duration_ms=payload.get("duration_ms"), error=payload.get("error"),
