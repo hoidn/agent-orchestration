@@ -331,3 +331,4 @@ exact commit and exactly the kit's caps for its scope (`stage_a.caps_text`). A r
 
 | Date | Entry | Detail |
 | --- | --- | --- |
+| 2026-12-09 | APPROVE ft1-stage-a scope=stage-a runtime=4b8fa4f52f03 caps=sonnet:32,haiku:8,luna:8 ceiling=USD40 | Approved by the coordinating session under the owner's directive of 2026-12-09 ("model spend approved. dont ask for my word again, you have carte blanche"; "you can run any and all experiments you think are appropriate"; `AGENTS.md`, "Spend and experiments"). A new experiment line, opened on that directive. At most 32 `claude-sonnet-5-5`, 8 `claude-haiku-5-5` and 8 `gpt-6-luna` calls at effort `medium`; priced ceiling USD 40; the two-task wiring check first, capped at USD 7; subscription logins only; no Fable model; study 2's task packages serve it read-only and its records are never pooled with this line's. If the Luna arm cannot start under the pinned Codex version, the stage runs without it and says so. |
