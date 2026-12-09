@@ -115,3 +115,99 @@ def test_cli_and_library_emit_identical_rejected_full_compile_document(
     assert captured.out == (
         canonical_json_bytes(library_document).decode("utf-8") + "\n"
     )
+
+
+
+_NEWCOMER_SOURCE = """\
+(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule candidate)
+  (export run)
+  (defrecord Plan (steps List[String]))
+  (defrecord Feedback (findings List[String]))
+  (defrecord Execution (summary String))
+  (defpath Report :kind relpath :under "reports" :must-exist true)
+  (defprompt review-plan (:fills (task :text) (steps :value List[String])) -> Feedback "Task: {task} Plan: {steps}")
+  (defprompt execute-plan (:fills (task :text) (steps :value List[String]) (report :doc)) -> Execution
+    "Task: {task} Plan: {steps}")
+  (defworkflow run ((task String) (plan Plan) (report Report))
+    -> Execution
+    (let* ((feedback (provider-result providers.codex
+                       :prompt (review-plan :task task :steps plan.steps))))
+      (provider-result providers.codex
+        :prompt (execute-plan :task task :steps feedback.findings :report report)))))
+"""
+
+
+def _newcomer_build(tmp_path: Path, source: str):
+    source_path = tmp_path / "candidate.orc"
+    source_path.write_text(source, encoding="utf-8")
+    (tmp_path / "providers.json").write_text('{"providers.codex": "codex"}', encoding="utf-8")
+    return build_closed_program_bundle(FrontendBuildRequest(
+        source_path=source_path,
+        source_roots=(tmp_path,),
+        entry_workflow="run",
+        provider_externs_path=tmp_path / "providers.json",
+        workspace_root=tmp_path,
+    ))
+
+
+def _newcomer_refusal(tmp_path: Path, old: str, new: str, value: str):
+    """The one diagnostic of the source with `old` replaced by `new`, and the line and column of `value` in `new`."""
+    source = _NEWCOMER_SOURCE.replace(old, new, 1)
+    assert source != _NEWCOMER_SOURCE
+    with pytest.raises(LispFrontendCompileError) as excinfo:
+        _newcomer_build(tmp_path, source)
+    (diagnostic,) = excinfo.value.diagnostics
+    lines = source.splitlines()
+    line_index = next(index for index, line in enumerate(lines) if new in line)
+    column = lines[line_index].index(new) + new.index(value) + 1
+    return diagnostic, (line_index + 1, column)
+
+
+def test_newcomer_source_compiles(tmp_path: Path) -> None:
+    assert _newcomer_build(tmp_path, _NEWCOMER_SOURCE).program.digest
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "value", "named"),
+    [
+        (":steps feedback.findings", ":steps task", "task",
+         ("`steps`", "`execute-plan`", "`List[String]`", "`String`")),
+        (":task task :steps feedback", ":task feedback.findings :steps feedback", "feedback.findings",
+         ("`task`", "`execute-plan`", "`String`", "`List[String]`")),
+        (":report report", ":report task", "task",
+         ("`report`", "`execute-plan`", "relpath", "`String`")),
+    ],
+    ids=["value-fill", "text-fill", "doc-fill"],
+)
+def test_prompt_fill_type_mismatch_names_declared_and_given_types(
+    tmp_path: Path, old: str, new: str, value: str, named: tuple[str, ...]
+) -> None:
+    diagnostic, position = _newcomer_refusal(tmp_path, old, new, value)
+
+    assert diagnostic.code == "prompt_slot_type_mismatch"
+    assert (diagnostic.span.start.line, diagnostic.span.start.column) == position
+    assert all(name in diagnostic.message for name in named), diagnostic.message
+    assert "defworkflow" in diagnostic.form_path
+
+
+def test_unknown_record_field_names_the_record_and_suggests_the_close_field(tmp_path: Path) -> None:
+    diagnostic, position = _newcomer_refusal(
+        tmp_path, ":steps feedback.findings", ":steps feedback.findingz", "feedback.findingz"
+    )
+
+    assert diagnostic.code == "record_field_unknown"
+    assert (diagnostic.span.start.line, diagnostic.span.start.column) == position
+    assert "`Feedback`" in diagnostic.message
+    assert "did you mean `findings`?" in diagnostic.notes
+
+
+def test_unknown_record_field_lists_a_small_record_s_fields_when_none_is_close(tmp_path: Path) -> None:
+    diagnostic, _ = _newcomer_refusal(
+        tmp_path, ":steps feedback.findings", ":steps feedback.zzz", "feedback.zzz"
+    )
+
+    assert diagnostic.code == "record_field_unknown"
+    assert any("`findings`" in note for note in diagnostic.notes), diagnostic.notes

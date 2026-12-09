@@ -1895,7 +1895,7 @@ def test_prompt_value_fill_selects_current_union_renderer(
                 slot,
                 union,
                 fill=fill,
-
+                application=expr.prompt,
             )
         assert _diagnostic_code(excinfo) == "prompt_fill_renderer_unsupported"
     else:
@@ -1903,7 +1903,7 @@ def test_prompt_value_fill_selects_current_union_renderer(
             slot,
             union,
             fill=fill,
-
+            application=expr.prompt,
         ) == renderer_id
 
 
