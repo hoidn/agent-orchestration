@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -340,8 +341,13 @@ def write_sources(prepared: Prepared, into: Path) -> list[list[str]]:
 
 def remove_tree(path: Path) -> None:
     """Remove a directory tree that may hold directories without write permission (copied as the workspace had
-    them): make every entry writable, then remove it, raising on any error."""
-    subprocess.run(["chmod", "-R", "u+rwx", "--", str(path)], check=True, capture_output=True)
+    them): give the owner full access to every directory, top down, then remove it, raising on any error."""
+    os.chmod(path, os.lstat(path).st_mode | stat.S_IRWXU)
+    for root, directories, _files in os.walk(path):
+        for name in directories:
+            child = os.path.join(root, name)
+            if not os.path.islink(child):
+                os.chmod(child, os.lstat(child).st_mode | stat.S_IRWXU)
     shutil.rmtree(path)
 
 
