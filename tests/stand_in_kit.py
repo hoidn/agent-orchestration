@@ -8,6 +8,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 
 - `ok` (default): write `reviews/<name>.md` and the result bundle naming it, exit 0;
 - `fail`: print to stderr and exit 3;
+- `fail_first:<k>`: each of the call's first `k` launches behaves as `fail`, later ones as `ok` (the launch number is
+  the line count of `kit/argvs-<name>.jsonl`; `Kit.launches(name)` reads it);
 - `missing`: write a result bundle naming `reviews/<name>-missing.md`, which it does not create, and exit 0;
 - `block`: wait until `Kit.release(name)`, then succeed;
 - `lines`: print two stdout lines, then block as above;
@@ -258,6 +260,9 @@ if AGY and sys.argv[1:] == ["--version"]:
 (kit / f"argv-{name}.json").write_text(json.dumps(sys.argv[1:]))
 with (kit / f"argvs-{name}.jsonl").open("a") as argvs:
     argvs.write(json.dumps(sys.argv[1:]) + "\n")
+if mode.startswith("fail_first:"):     # the first k launches of the call fail, later ones succeed
+    launch = len((kit / f"argvs-{name}.jsonl").read_text().splitlines())
+    mode = "fail" if launch <= int(mode.split(":", 1)[1]) else "ok"
 with (kit / f"envs-{name}.jsonl").open("a") as envs:     # the `AGY_` names each launch's environment holds
     envs.write(json.dumps(sorted(key for key in os.environ if key.startswith("AGY_"))) + "\n")
 TUI_MODES = {"dialog", "exit_unstarted", "interrupted", "bg_after_end", "bg_during_turn", "bg_never", "no_registry",
@@ -358,6 +363,11 @@ class Kit:
     def attempt_dir(self, name: str) -> Path:
         """The attempt directory of the latest launch of `name` (the directory of its result locator)."""
         return Path((self.control / f"attempt-{name}").read_text()).parent
+
+    def launches(self, name: str) -> int:
+        """How many times `name` was launched (the lines of `kit/argvs-<name>.jsonl`)."""
+        argvs = self.control / f"argvs-{name}.jsonl"
+        return len(argvs.read_text().splitlines()) if argvs.exists() else 0
 
     def forget_starts(self) -> None:
         for marker in self.control.glob("started-*"):

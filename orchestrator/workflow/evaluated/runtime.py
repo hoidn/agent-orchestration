@@ -47,7 +47,7 @@ from .resume_prefix import (
     _validate_discovered_prefix,
 )
 from .views import ViewPublicationError
-from . import effect_inputs
+from . import effect_inputs, retry
 from . import agent_turns, phased_providers, host_input
 from .agent_views import AgentViews
 
@@ -343,12 +343,22 @@ def _append_failed_terminal_if_clear(
 
 
 def _execute_effect(authority, node, operands, identity, **kwargs):
+    """Prepare and perform the effect's attempt; after a failure that `retry.decide` admitted, wait and prepare the
+    next attempt by the rule `resume` uses (design run_retry RT1). `used` is bounded by `authority.max_retries`."""
     if node['class'] == 'request_input':
         return host_input.execute_request(authority, node, operands, identity, **kwargs)
-    attempt = prepare_effect(authority, node, operands, identity, **kwargs)
-    if isinstance(attempt, EvaluatedValue):
-        return attempt
-    return _start_and_perform_effect(attempt)
+    used = 0
+    while True:
+        attempt = prepare_effect(authority, node, operands, identity, **kwargs)
+        if isinstance(attempt, EvaluatedValue):
+            return attempt
+        try:
+            return _start_and_perform_effect(attempt, used)
+        except Exception as exc:
+            if getattr(exc, "retry_at", None) is None:
+                raise
+            retry.wait_until(exc.retry_at)
+            used += 1
 
 
 def prepare_effect(
@@ -498,11 +508,12 @@ def _reuse_reached_commit(authority, node, identity, parts, input_digest, depend
     return result
 
 
-def _start_and_perform_effect(attempt):
+def _start_and_perform_effect(attempt, used=0):
     try:
         _require_retained_root(attempt.authority.run_files)
         outcome = perform_external(attempt)
     except Exception as exc:
+        retry.decide(attempt, exc, used)
         return finish_effect(attempt, error=exc)
     except BaseException:
         attempt.attempt_files.close()
@@ -657,5 +668,6 @@ def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, clo
     except ViewPublicationError:
         raise
     except (MemoError, OSError, ValueError) as publication_error:
+        exc.retry_at = None     # a failure that is not durable schedules no retry
         return publication_error
     return None

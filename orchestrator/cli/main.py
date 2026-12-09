@@ -10,9 +10,8 @@ from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "dashboard",
                    "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
-HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--max-retries",
-                    "--retry-delay", "--step-summaries", "--summary-", "--live-agent-", "--backup-state",
-                    "--repair", "--force-restart", "--stream-output")
+HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--step-summaries",
+                    "--summary-", "--live-agent-", "--backup-state", "--repair", "--force-restart", "--stream-output")
 
 
 def _hide_flags(parser: argparse.ArgumentParser, prefixes: tuple[str, ...]) -> None:
@@ -39,6 +38,35 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
         type=usd,
         metavar='USD',
         help='Stop before a provider call once the priced usage of the run reaches USD (metered templates only)'
+    )
+
+
+def count(value: str) -> int:
+    """A non-negative integer (`--max-retries`, `--retry-delay`)."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer, zero or more") from None
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be an integer, zero or more")
+    return number
+
+
+def _add_retry(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--max-retries',
+        type=count,
+        default=0,
+        metavar='N',
+        help='Try a provider call whose process exited non-zero or timed out again, up to N more times, as its next '
+             'attempt; 0 turns retry off'
+    )
+    parser.add_argument(
+        '--retry-delay',
+        type=count,
+        default=30000,
+        metavar='MS',
+        help='Milliseconds to wait before the first retry of a call; each later wait doubles, up to ten minutes'
     )
 
 
@@ -224,16 +252,7 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         default='stop',
         help='Error handling strategy'
     )
-    parser.add_argument(
-        '--max-retries',
-        type=int,
-        help='Maximum retry attempts'
-    )
-    parser.add_argument(
-        '--retry-delay',
-        type=int,
-        help='Retry delay in milliseconds'
-    )
+    _add_retry(parser)
     parser.add_argument(
         '--quiet',
         action='store_true',
@@ -538,16 +557,7 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         help='Canonical absolute runtime root matching the persisted run binding'
     )
-    resume_parser.add_argument(
-        '--max-retries',
-        type=int,
-        help='Maximum retry attempts'
-    )
-    resume_parser.add_argument(
-        '--retry-delay',
-        type=int,
-        help='Retry delay in milliseconds'
-    )
+    _add_retry(resume_parser)
     resume_parser.add_argument(
         '--summary-mode',
         choices=['async', 'sync'],
@@ -804,11 +814,6 @@ def _main(args: Optional[list]) -> int:
         if not getattr(parsed_args, "quiet", False):
             say(f"using {used} beside {parsed_args.workflow}")
     parsed_args.terminal_lines = True  # library entry points (the SDK) leave it unset and print nothing
-    ignored = [flag for flag, name in (("--max-retries", "max_retries"), ("--retry-delay", "retry_delay"))
-               if getattr(parsed_args, name, None) is not None]
-    if ignored:
-        say(f"{' and '.join(ignored)} {'has' if len(ignored) == 1 else 'have'} no effect: "
-            "a failed step is not retried by itself; resume runs it again")
     if parsed_args.command in {"run", "resume", "py"}:
         track_stdout()
 

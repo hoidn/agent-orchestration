@@ -439,7 +439,8 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     a builtin adapter whose module resolves outside its declared package
     tree is `command_module_origin_mismatch`. One memo attempt
     is one external dispatch: internal executor retries are bypassed, and
-    `--max-retries` and `--retry-delay` are not read.
+    `--max-retries` and `--retry-delay` do not apply to commands, which are
+    never retried.
 - Typed command input documents (external tools)
   - `:inputs ((field expression) ...)` with explicit or binding-supplied argv
     is admitted at evaluated targets 2.35–2.40 only for `external_tool` bindings.
