@@ -836,3 +836,15 @@ def test_a_revision_above_the_limit_is_not_reviewed_truncated_in_silence(tmp_pat
     header = _report(world).split('id="verdicts"')[0]
     assert re.search(r"<th>cut short</th><td>[^<]*round 2", header)
     assert [line for line in done.stdout.splitlines() if "round 2" in line and "cut short" in line]
+
+
+def test_a_diff_range_cannot_pass_an_option_to_git(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    repo = _repository(world)
+    victim = world / "victim.txt"
+    victim.write_text("precious\n", encoding="utf-8")
+
+    done = _review_in(world, repo, f"--diff=--output={victim}")
+
+    assert done.returncode == 2
+    assert (victim.read_text(encoding="utf-8"), (repo / "change.review").exists()) == ("precious\n", False)

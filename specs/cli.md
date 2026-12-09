@@ -1465,8 +1465,9 @@ orchestrator review --check
 - Subject. `SUBJECT` is a UTF-8 text file (Markdown, plain text, LaTeX
   source, source code), copied unchanged to `DIR/subject/`. `-` reads it
   from standard input as `subject/stdin.txt`. `--diff [RANGE]` takes the
-  output of `git diff --no-color --no-ext-diff RANGE` (default `HEAD`: the
-  working tree against `HEAD`) as `subject/change.diff`; an empty diff is
+  output of `git diff --no-color --no-ext-diff --no-textconv RANGE` (default
+  `HEAD`: the working tree against `HEAD`) as `subject/change.diff`; an empty
+  diff, and a RANGE that starts with `-` (git would read it as an option), are
   refused. A `.pdf` is converted once with `pdftotext -layout` (poppler) to
   `subject/<stem>.txt`, and the report says the subject was reviewed as
   extracted text; without `pdftotext` on `PATH` the command refuses and names

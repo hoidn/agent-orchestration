@@ -266,12 +266,16 @@ def read_input(subject: str | None, diff: str | None) -> tuple[str, bytes, bool,
 
 
 def read_diff(revisions: str) -> bytes:
-    """The output of `git diff RANGE` (default: the working tree against `HEAD`); an empty diff is refused."""
+    """The output of `git diff RANGE` (default: the working tree against `HEAD`); an empty diff is refused, and so
+    is a RANGE that starts with `-`, which git would read as an option (`--output=FILE` writes a file); this holds
+    for every git version, unlike `--end-of-options`. No external diff driver or text conversion runs."""
+    if revisions.startswith("-"):
+        raise Refusal(f"--diff {revisions}: a range cannot start with '-'")
     git = shutil.which("git")
     if git is None:
         raise Refusal("--diff needs git, which is not on PATH")
-    done = subprocess.run([git, "diff", "--no-color", "--no-ext-diff", revisions or "HEAD"], capture_output=True,
-                          check=False)
+    done = subprocess.run([git, "diff", "--no-color", "--no-ext-diff", "--no-textconv", revisions or "HEAD"],
+                          capture_output=True, check=False)
     if done.returncode != 0:
         raise Refusal(f"git diff {revisions or 'HEAD'} failed: {done.stderr.decode(errors='replace').strip()}")
     if not done.stdout.strip():
