@@ -166,6 +166,11 @@ class TerminalReporter:
         if not lazy:
             self._progress(f"run     {self.run_id}  {self.run_root}")
 
+    def notice(self, *lines: str) -> None:
+        """Lines that inform and report no error, such as an earlier stopped run of the workflow; `--quiet` drops them."""
+        for line in lines:
+            self._progress(line)
+
     def _announce_now(self) -> None:
         if self._announce_pending:
             self.announce()

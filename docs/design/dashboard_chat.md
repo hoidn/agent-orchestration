@@ -9,7 +9,7 @@ task turn ([Interactive Provider Calls](provider_interactive_calls.md) N10), whi
 its type line; a live headless call still has no terminal
 ([its section](#level-3-a-terminal-in-the-browser)).
 
-**Status.** `Partially implemented`: level 1 (the Chat tab with its one reason and the commands
+**Status.** `Implemented`: level 1 (the Chat tab with its one reason and the commands
 to copy) is built and stated in [`specs/cli.md`](../../specs/cli.md#evaluated-readers); the
 browser terminal of level 3 (X1 to X10) is built and stated in the same spec and in
 [`specs/security.md`](../../specs/security.md), tested with stand-ins and with the real tmux and
@@ -18,8 +18,8 @@ browser terminal of level 3 (X1 to X10) is built and stated in the same spec and
 against `claude` 2.1.332 (gate G1b); `agy` open input and the two-turn task turn are built after
 gate G2 and confirmed live once, by a two-turn `agy` call messaged in its task turn; a plain `agy` call and a two-turn Claude call with open input are covered by stand-ins only; the message box (B1 to B4,
 S1 to S9) is built (plan T4.1 to T4.3) and stated in `specs/cli.md` and `specs/security.md`, tested with
-stand-ins, attack-reviewed (plan T4.4; its four findings fixed) and checked in headless Chromium, whose observations
-changed B3; the recorded check in a real browser (T4.5) is not done. The
+stand-ins, attack-reviewed (plan T4.4; its findings fixed) and checked in headless Chromium, whose observations
+changed B3; that check, driven by a script, is recorded as T4.5, and no person's check in a browser is. The
 [plan](../plans/2026-11-29-dashboard-chat-plan.md) orders the work and holds the ledger. The owner
 asked on 2026-11-29: "could we have a 'chat' tab
 where if the provider / agent is active we drop into chat/tui and are able to message the agent?
@@ -449,7 +449,10 @@ argument. Limits: UTF-8, no NUL, at most 8,000 bytes; at most 100 messages per a
 `Operator (<by>): <text>` to `activity.txt` and, unless quiet, to the console, sanitized as
 assistant text is. Re-emitted user messages are not printed a second time. For `agy` the entry
 falls where the line was written, which for a line written mid-turn is before the rest of that
-turn's text; the line's own reply follows that turn, as the next turn's text.
+turn's text; the line's own reply follows that turn, as the next turn's text. A line a person types
+in the terminal of an interactive task turn shows in the same stream as `Operator (terminal): <text>`
+([Interactive Provider Calls](provider_interactive_calls.md) N9); it is not an operator message: it
+has no message file and no state.
 
 **O5. The step's contract and the memo are unchanged.** The call must still write its typed
 result; a call that was told to stop and writes none fails as today. The memo gains no field and
@@ -1082,7 +1085,7 @@ tmux:
 | A question before an attach | It would guard nothing that closing the tab does not undo: an attach starts nothing (X6) |
 | A request value that names the link's kind | The row's records decide (X5). A value would let a link shown for one kind choose a path the row no longer has |
 | A link to a live phased call's pane, read-only (the withdrawn X11) | The owner asked for the ended call only. Level 1's attach line (A3) already opens the pane in the operator's own terminal. It would need a second `ttyd` without `-W`, and it rests on a check that has not been run: that a client attached to a phased attempt leaves the attempt's shutdown proof intact ([Not Established](#not-established)) |
-| A dashboard route that starts one `ttyd` per click | It needs the write path's credential and `Origin` checks (S1 to S9, not built), makes the dashboard start a process per request, and gives every session a port and a credential of its own. What it would add, that another site's page cannot start a session, the path of X3 gives |
+| A dashboard route that starts one `ttyd` per click | It needs the write path's credential and `Origin` checks (S1 to S9), makes the dashboard start a process per request, and gives every session a port and a credential of its own. What it would add, that another site's page cannot start a session, the path of X3 gives |
 | The operator's default tmux server | The sessions would sit among the operator's own, where other tools on the machine list panes and type into them. `-L orc-chat` is one flag, and one place to list and end them |
 | The terminal in a frame inside the tab | A `frame-src` exception in the content policy, and a run page that reloads every 5 seconds while its run is live |
 | A relay in the dashboard in front of a `ttyd` on a UNIX socket | The one way found to keep the password and the path out of the process list (X3). It puts a live connection and an authentication check into the standard-library server, which `ttyd` was chosen to avoid |
@@ -1434,7 +1437,7 @@ narrow selectors, the sampled suite and one end-to-end run through the public co
 3. **Operator messages (O1 to O6).** The message module, delivery in the launch, the `message`
    command, the stream entry, `report`. *Gate:* the O tests through `main()`; kill and `resume`;
    then *G1b*, run and passed.
-4. **The web form and the write path (B1 to B4, S1 to S9).** After tranche 3 has shown
+4. **The web form and the write path (B1 to B4, S1 to S9).** Built. After tranche 3 has shown
    `orchestrator message` working from a terminal. *Gate:* the B and S tests against a real
    server; the check by hand in a browser; an independent security review of the diff.
 5. **`agy` and Codex reach.** `agy` open input, and the task turn of two-turn calls, built after

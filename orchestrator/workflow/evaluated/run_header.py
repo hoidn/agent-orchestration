@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from orchestrator.workflow.evaluated.closure_evidence import validate_implementation_evidence
 from orchestrator.workflow.evaluated.interpreters import (
     _valid_digest,
     validate_command_interpreter_pin_shape,
@@ -25,6 +26,9 @@ _HEADER_FIELDS = {
     "workflow_checksum", "started_at", "program_digest", "input_digest",
     "bound_inputs", "representation", "interpreters",
 }
+
+
+_OPTIONAL_HEADER_FIELDS = {"resume_request", "run_ref_root", "result_root", "frozen_closures"}
 
 
 class RunAuthorityError(ValueError):
@@ -152,7 +156,7 @@ def _validate_header_shape(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise RunAuthorityError("run header has missing or unknown fields")
     fields = set(value)
-    if not _HEADER_FIELDS <= fields or fields - (_HEADER_FIELDS | {"resume_request", "run_ref_root", "result_root"}):
+    if not _HEADER_FIELDS <= fields or fields - (_HEADER_FIELDS | _OPTIONAL_HEADER_FIELDS):
         raise RunAuthorityError("run header has missing or unknown fields")
     if value.get("schema_version") != SCHEMA_VERSION:
         raise RunAuthorityError("unsupported evaluated run schema")
@@ -165,7 +169,39 @@ def _validate_header_shape(value: object) -> dict[str, Any]:
         _validate_run_ref_root(value["run_ref_root"])
     if "result_root" in value:
         _validate_result_root(value["result_root"], value.get("run_id"))
+    if "frozen_closures" in value:
+        _validate_frozen_closures(value["frozen_closures"])
     return value
+
+
+def frozen_closure_order(row: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """Baseline rows sort by scope (the root configuration, null, first) and then boundary."""
+    return row["scope"] is not None, row["scope"] or "", row["boundary"]
+
+
+def _validate_frozen_closures(value: object) -> None:
+    """`frozen_closures` (design attested_runs F3): a nonempty sorted list of unique `{scope, boundary, files}` rows,
+    `files` a nonempty evidence map of declared closure entries."""
+    if not isinstance(value, list) or not value:
+        raise RunAuthorityError("frozen closure baseline is not a nonempty array")
+    for row in value:
+        _validate_frozen_closure_row(row)
+    orders = [frozen_closure_order(row) for row in value]
+    if orders != sorted(set(orders)):
+        raise RunAuthorityError("frozen closure baseline rows are not unique and sorted")
+
+
+def _validate_frozen_closure_row(row: object) -> None:
+    if (not isinstance(row, dict) or set(row) != {"scope", "boundary", "files"}
+            or not (row["scope"] is None or isinstance(row["scope"], str))
+            or not isinstance(row["boundary"], str) or not row["boundary"] or not row["files"]):
+        raise RunAuthorityError("frozen closure baseline row is malformed")
+    try:
+        checked = validate_implementation_evidence(row["files"])
+    except ValueError as exc:
+        raise RunAuthorityError(f"frozen closure baseline evidence is malformed: {exc}") from exc
+    if list(checked) != list(row["files"]) or any(json.loads(key)[2] is not None for key in checked):
+        raise RunAuthorityError("frozen closure baseline holds other than declared entries in canonical order")
 
 
 def _validate_header_metadata(run_root: Path, header: Mapping[str, Any]) -> None:
