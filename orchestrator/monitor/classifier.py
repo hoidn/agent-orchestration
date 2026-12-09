@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from orchestrator._common.status import is_run_terminal
 from orchestrator.dashboard.cursor import ExecutionCursorProjector
 from orchestrator.workflow.evaluated.authority import PROFILE
-from orchestrator.workflow.evaluated.views import load_evaluated_view
+from orchestrator.workflow.evaluated.views import duration_text, last_output, load_evaluated_view
 
 from .models import MonitorEvent, MonitorEventKind, MonitorRun
 from .process import process_identity_matches
@@ -19,11 +19,11 @@ from .process import process_identity_matches
 def classify_run(run: MonitorRun, *, now: datetime | None = None,
                  stale_after_seconds: int) -> MonitorEvent | None:
     if run.state is not None and run.state.get("result_persistence_profile") == PROFILE:
-        return _classify_evaluated_run(run, now=now)
+        return _classify_evaluated_run(run, now=now, stale_after_seconds=stale_after_seconds)
     return _classify_legacy_run(run, now=now, stale_after_seconds=stale_after_seconds)
 
 
-def _classify_evaluated_run(run, *, now):
+def _classify_evaluated_run(run, *, now, stale_after_seconds):
     run = _refresh_evaluated_run(run)
     if run.state is None:
         return None
@@ -38,8 +38,25 @@ def _classify_evaluated_run(run, *, now):
             if isinstance(request, Mapping) and isinstance(request.get("request_id"), str):
                 return MonitorEvent(MonitorEventKind.SUSPENDED, run, "pending_host_input",
                     _normalize_now(now).isoformat(), request_id=request["request_id"])
+        if run.state["status"] == "running":
+            return _stalled_attempt(run, _normalize_now(now), stale_after_seconds)
         return None
     return MonitorEvent(event[0], run, event[1], _normalize_now(now).isoformat())
+
+
+def _stalled_attempt(run, now, stale_after_seconds):
+    """L2: `STALLED` naming the running step whose attempt has been quiet longest, when that is over the threshold.
+    An attempt with no output yet (`last_output_at` None) is never stalled."""
+    quiet = []
+    for identity, row in run.state["steps"].items():
+        at = last_output(run.run_root, row).get("last_output_at")
+        if at is not None:
+            quiet.append(((now - datetime.fromisoformat(at)).total_seconds(), identity, row["attempt"]))
+    if not quiet or max(quiet)[0] <= stale_after_seconds:
+        return None
+    seconds, identity, attempt = max(quiet)
+    return MonitorEvent(MonitorEventKind.STALLED, run, f"quiet for {duration_text(seconds)}", now.isoformat(),
+                        step=identity, attempt=attempt)
 
 
 def _refresh_evaluated_run(run):

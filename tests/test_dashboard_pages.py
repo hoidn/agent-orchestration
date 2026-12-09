@@ -121,7 +121,7 @@ def test_a_parallel_map_is_one_card_with_its_counts_and_one_row_per_item(held):
     body = _get(kit.ws, f"/runs/w0/{run_root.name}")
     rows = step_rows(body)
     assert ("3 items — 2 completed, 1 running" in body, sorted(row["status"] for row in rows),
-            [row["sub"] for row in rows if row["status"] == "running"]) == (
+            [row["sub"].split(" · ")[0] for row in rows if row["status"] == "running"]) == (
         True, ["completed", "completed", "running"], ["attempt 1"])
 
 

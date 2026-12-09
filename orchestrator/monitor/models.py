@@ -90,3 +90,5 @@ class MonitorEvent:
     reason: str
     observed_at: str
     request_id: str | None = None
+    step: str | None = None             # STALLED of an evaluated run: the quiet step's identity and attempt
+    attempt: int | None = None

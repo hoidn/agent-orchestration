@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import os
 import re
+import stat
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -415,6 +416,34 @@ def live_terminal(run_root: Path, row: Mapping[str, Any]) -> dict[str, str]:
     return {} if terminal is None or turn_ended(attempt) else {"terminal": terminal.type}
 
 
+def last_output(run_root: Path, row: Mapping[str, Any]) -> dict[str, str | None]:
+    """L1: `{"last_output_at": time}` for a running row: the newest modification time among its attempt's non-empty
+    regular `stdout.txt`, `stderr.txt` and `result.json`, None while it has none; `{}` for any other row. Reads file
+    metadata, no content."""
+    if row["status"] != "running" or not row.get("result_path"):
+        return {}
+    attempt = Path(run_root).absolute() / Path(row["result_path"]).parent
+    times = []
+    for name in ("stdout.txt", "stderr.txt", "result.json"):
+        try:
+            found = os.lstat(attempt / name)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(found.st_mode) and found.st_size:
+            times.append(found.st_mtime)
+    return {"last_output_at": _timestamp(max(times)) if times else None}
+
+
+def last_output_text(row: Mapping[str, Any], now: datetime) -> str:
+    """`last output 12s ago`, or `no output yet`, for a row with `last_output_at` (`last_output`); else empty."""
+    if "last_output_at" not in row:
+        return ""
+    if row["last_output_at"] is None:
+        return "no output yet"
+    quiet = (now - datetime.fromisoformat(row["last_output_at"])).total_seconds()
+    return f"last output {duration_text(max(quiet, 0))} ago"
+
+
 def in_flight(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """R3: every row running, settling or suspended, in start order."""
     return sorted((row for row in rows if row["status"] in IN_FLIGHT),
@@ -446,7 +475,7 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     Provider-class steps gain `usage` and, when there is one, the run `run.usage`, read from the attempts' `usage.json`
     (`run_usage`) and priced with `table` (default: the packaged price table); a step in flight gains `stream`, the
     absolute path of its readable stream (`readable_stream`) and, when its task turn runs in a terminal, the command
-    that attaches to it (`live_terminal`); a provider-class step with operator message files gains
+    that attaches to it (`live_terminal`); a running step gains `last_output_at` (`last_output`); a provider-class step with operator message files gains
     their counts (`_operator_message_counts`); the view stays memo-only.
     """
     table = load_price_table() if table is None else table
@@ -455,7 +484,7 @@ def report_snapshot(view: dict[str, Any], run_root: Path, table: dict | None = N
     steps = [{**row, "kind": row.get("effect_class", "unknown"),
               "output": {"output_preview": repr(row.get("output")),
                          "duration_ms": row.get("duration_ms")}, **readable_stream(run_root, row),
-              **live_terminal(run_root, row)}
+              **live_terminal(run_root, row), **last_output(run_root, row)}
              for row in view["steps"].values()]
     metered = [step for step in steps if step["kind"] in PROVIDER_CLASSES or "metered_attempts" in step]
     per_step, total = run_usage(run_root, metered, table)
