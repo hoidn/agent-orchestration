@@ -104,24 +104,24 @@ def runtime_of(root):
 
 
 def setup(root, only=()):
-    """The rehearsal's runtime, stand-ins, home, sandbox declaration and approved plan copy."""
+    """The rehearsal's runtime, approved plan copy, stand-ins, home and sandbox declaration (the directory under the
+    sandbox-visible cache is made last, so a failing setup leaves nothing there)."""
     root.mkdir()
+    runtime, commit = runtime_of(root)
+    selected = load(stage_a.ORACLE)["selected"]
+    plan = root / "plan.md"
+    plan.write_text((CHECKOUT / stage_a.PLAN).read_text() + f"| 2026-12-09 | APPROVE ft1-stage-a scope=stage-a "
+                    f"runtime={commit} {stage_a.caps_text('stage-a')} | rehearsal on stand-ins |\n")
     OUTSIDE_SANDBOX_MOUNTS.mkdir(parents=True, exist_ok=True)
     outside = Path(tempfile.mkdtemp(dir=OUTSIDE_SANDBOX_MOUNTS))  # what the sandbox must see: not under /tmp
-    home, fakebin = root / "home", outside / "fakebin"
+    home, fakebin, stub_plan = root / "home", outside / "fakebin", outside / "stub-plan.json"
     for directory in (home, fakebin):
         directory.mkdir()
-    runtime, commit = runtime_of(root)
     install_stand_ins(fakebin, home)
-    selected = load(stage_a.ORACLE)["selected"]
-    stub_plan = outside / "stub-plan.json"
     dump(stub_plan, stand_in_plan(selected, only))
     with home_as(home):
         sandbox = write_test_sandbox_config(fakebin, root / "sandbox.json", readonly_files=(stub_plan,),
                                             environment_names=("SEED_SET_STUB_PLAN",))
-    plan = root / "plan.md"
-    plan.write_text((runtime / stage_a.PLAN).read_text() + f"| 2026-12-09 | APPROVE ft1-stage-a scope=stage-a "
-                    f"runtime={commit} {stage_a.caps_text('stage-a')} | rehearsal on stand-ins |\n")
     return SimpleNamespace(root=root, outside=outside, home=home, fakebin=fakebin, runtime=runtime, commit=commit,
                            selected=selected, stub_plan=stub_plan, sandbox=sandbox, plan=plan, work=outside / "work",
                            ledger=home / ".local" / "state" / "ft1-stage-a" / "ledger.jsonl")
