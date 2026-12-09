@@ -20,6 +20,15 @@ dashboard's artifacts and chat (recorded with stand-in agents, time compressed).
 
 https://github.com/user-attachments/assets/f3ea7408-5625-4f22-b3c8-b86d9ced6d80
 
+The full walkthrough, 14 minutes on YouTube, is recorded with real agents:
+Claude Code, Codex and Antigravity referee a manuscript while an editor agent
+rules. It covers the language and its editor support, a live run in the
+dashboard, chat with a finished referee, the compiler and evaluator, and a
+refused result followed by `resume`. One fault is injected on purpose, waiting
+time is cut, and the manuscript's title is masked.
+
+<a href="https://www.youtube.com/watch?v=14lZrTkK3jI"><img src="https://img.youtube.com/vi/14lZrTkK3jI/maxresdefault.jpg" alt="The full walkthrough on YouTube (14 minutes): click to watch" width="480"></a>
+
 ## Motivation
 
 Most agent frameworks check one call at a time. A schema validates what a
