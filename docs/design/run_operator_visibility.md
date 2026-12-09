@@ -11,8 +11,8 @@ dashboard, `monitor`) answer five questions from data the runtime already has.
 [processes and interruption](#processes-and-interruption) (P1 to P3),
 [live output](#live-output) (V1 to V3), [readable rows](#readable-rows) (R1 to R6, R2 and
 R3 as amended), [usage by default](#usage-by-default) (M1 to M3),
-[messages and launch](#messages-and-launch) (E1 to E5) and the
-[dashboard's presentation](#dashboard-presentation) (D1 to D5). Designed, not built:
+[messages and launch](#messages-and-launch) (E1 to E5), the
+[dashboard's presentation](#dashboard-presentation) (D1 to D5) and
 [liveness](#liveness) (L1, L2). The
 owner agreed to the direction ("yes; write up the design and plan"); an independent review
 returned "accept after fixes" (no blocker, six majors), which this text carries. The
@@ -90,8 +90,13 @@ is in the [plan](../plans/2026-11-29-run-operator-visibility-plan.md#probes-that
 - Dashboard (D1 to D5). The run list and run page of `orchestrator/dashboard/` follow
   D1 to D5; [specs/cli.md](../../specs/cli.md#evaluated-readers) states the layout,
   including that the content-security policy leaves no copy button.
-- Not yet: `report` shows no last-output time; `monitor` never classifies an evaluated
-  run as stalled; a provider call has no default deadline.
+- Liveness (L1, L2). `last_output` in `orchestrator/workflow/evaluated/views.py` gives a
+  running row's `last_output_at`, which `report` and the dashboard show;
+  `_classify_evaluated_run` in `orchestrator/monitor/classifier.py` reports `STALLED`, and
+  the notification ledger keys it by step and attempt;
+  [specs/cli.md](../../specs/cli.md#evaluated-readers) and
+  [specs/observability.md](../../specs/observability.md) state the rules.
+- Not yet: a provider call has no default deadline.
 
 ## Live Output
 
