@@ -1472,7 +1472,8 @@ orchestrator review --check
   `subject/<stem>.txt`, and the report says the subject was reviewed as
   extracted text; without `pdftotext` on `PATH` the command refuses and names
   it. Any other input that is not UTF-8 (a Word file, slides) is refused with
-  the line "export it to text or PDF". Subject plus standard above 200,000
+  the line "export it to text or PDF". A subject with no text (an empty
+  file, a PDF without a text layer) is refused, naming it. Subject plus standard above 200,000
   bytes is refused with both sizes and the limit. An author's revision is
   not checked before its round runs; a round whose subject plus standard is
   above the limit is named in the report's header ("cut short") and in the

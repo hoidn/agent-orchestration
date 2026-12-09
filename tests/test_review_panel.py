@@ -951,3 +951,22 @@ def test_no_prompts_leaves_a_failed_calls_error_stream_and_the_folders_path_out(
     assert done.returncode == 1
     report = _report(world)
     assert ("Confidential line" in report, str(world) in report) == (False, False)
+
+
+def test_a_pdf_without_text_is_refused_before_any_launch(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    _install(world, "pdftotext", "import sys\nsys.stdout.write('\\f\\n')\n")
+    (world / "scan.pdf").write_bytes(b"%PDF-1.4\n")
+
+    done = _review(world, "scan.pdf")
+
+    assert (done.returncode, _launches(world), "scan.pdf" in done.stderr) == (2, [], True)
+
+
+def test_an_empty_subject_is_refused_before_any_launch(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    (world / "empty.md").write_text("\n \n", encoding="utf-8")
+
+    done = _review(world, "empty.md")
+
+    assert (done.returncode, _launches(world), (world / "empty.review").exists()) == (2, [], False)

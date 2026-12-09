@@ -273,7 +273,15 @@ def parse_seat(value: str) -> dict[str, str]:
 
 def read_input(subject: str | None, diff: str | None) -> tuple[str, bytes, bool, str]:
     """`(name under subject/, bytes, extracted from a PDF, what the user gave)` from a file, `-` (standard input)
-    or `--diff [RANGE]` (C2)."""
+    or `--diff [RANGE]` (C2); a subject with no text (an empty file, a PDF without a text layer) is refused."""
+    name, data, extracted, given = _source(subject, diff)
+    if not data.decode("utf-8").strip():
+        raise Refusal(f"{given} has no text to review"
+                      + (" (a PDF without a text layer, such as a scan, yields none)" if extracted else ""))
+    return name, data, extracted, given
+
+
+def _source(subject: str | None, diff: str | None) -> tuple[str, bytes, bool, str]:
     if diff is not None and subject is not None:
         raise Refusal("give a SUBJECT or --diff, not both")
     if diff is not None:
