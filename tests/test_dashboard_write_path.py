@@ -11,6 +11,7 @@ import io
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -651,3 +652,30 @@ def test_credential_of_write_and_the_terminal_s_password_are_separate_under_both
 def test_credential_secret_is_not_in_the_repr_of_the_write_path(tmp_path):
     with serving(tmp_path, write=True) as server:
         assert server.app.write.secret not in repr(server.app.write)
+
+
+# T4.4: the attack review's findings (F1 to F4)
+
+
+def _raw(port: int, data: bytes, *, timeout: float = 10.0) -> bytes:
+    """`data` sent as it is on one connection; everything the server answers until it closes."""
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as connection:
+        connection.sendall(data)
+        chunks = []
+        while chunk := connection.recv(65536):
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+
+@pytest.mark.parametrize("write", [True, False], ids=["write", "read-only"])
+def test_log_line_holds_no_raw_control_character_of_an_unauthenticated_request(tmp_path, capfd, write):
+    """F1: a request line with terminal escape sequences, sent without the credential, reaches the log escaped, so it
+    cannot rewrite the screen that shows the address and the secret."""
+    with serving(tmp_path, write=write) as server:
+        port = server.server_address[1]
+        capfd.readouterr()
+        _raw(port, b"GET /\x1b[1A\x1b[2K\x1b[GDashboard\x1b[1Clistening\x1b[1Con\x1b[1Chttp://127.0.0.1:1/runs\x07"
+                   b" HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n" % port)
+        time.sleep(0.2)
+        err = capfd.readouterr().err
+    assert ([char for char in "\x1b\x07" if char in err], "\\x1b" in err) == ([], True)

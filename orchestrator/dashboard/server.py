@@ -484,7 +484,9 @@ def make_dashboard_server(*, scanner: RunScanner, host: str = "127.0.0.1", port:
             self.wfile.write(response.body)
 
         def log_message(self, format: str, *args: object) -> None:
-            print(format % args, file=sys.stderr)
+            """One line on standard error, its control characters escaped as the standard library's own log does, so
+            a request cannot write terminal sequences to the screen that shows the address and the secret."""
+            print((format % args).translate(self._control_char_table), file=sys.stderr)
 
         if write:
             def do_POST(self) -> None:  # noqa: N802 - stdlib hook name
