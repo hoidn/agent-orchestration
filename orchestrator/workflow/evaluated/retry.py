@@ -8,11 +8,20 @@ written; the loop in `runtime._execute_effect` waits and prepares the next attem
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from pathlib import Path
 import time
+
+from .attempt_processes import attempt_processes
+from .memo import read_memo
+from .operator_messages import numbers, open_messages
+from .spend_cap import SpendCapRefusal, check_spend_cap
 
 # The failures of a launch itself (RT3): the CLI's process ended non-zero, its stream ended in an error marker or
 # failed its transport check, or it ran past `:timeout-sec`. Every other code is never retried (RT4).
 TRANSIENT = frozenset({"provider_exit_nonzero", "provider_timeout"})
+# The error type of a launch whose processes the runtime could not show ended (specs/providers.md, Timeouts).
+CLEANUP_FAILED = "provider_process_cleanup_failed"
 CEILING_MS = 600_000
 
 
@@ -26,10 +35,62 @@ def retry_time(attempt, error: Exception, used: int) -> float | None:
     """The Unix time after which the failed `attempt`'s effect is tried again, or None when it is not: `used` is
     how many retries of this effect the invocation already started."""
     authority = attempt.authority
-    if (attempt.node["class"] != "provider" or getattr(error, "code", None) not in TRANSIENT
-            or used >= authority.max_retries):
+    if not _transient(attempt.node, error) or used >= authority.max_retries or _must_stand(attempt):
         return None
     return time.time() + max(0, delay_ms(authority.retry_delay_ms, used + 1)) / 1000
+
+
+def _transient(node: Mapping, error: Exception) -> bool:
+    """A plain provider call that may run twice, whose launch failed and whose processes were shown ended (RT3, RT4)."""
+    exit_error = (getattr(error, "exit_info", None) or {}).get("error")
+    return (node["class"] == "provider" and node.get("repeat") != "never"
+            and getattr(error, "code", None) in TRANSIENT
+            and not (isinstance(exit_error, Mapping) and exit_error.get("type") == CLEANUP_FAILED))
+
+
+def _must_stand(attempt) -> bool:
+    """Whether the failure stands although it is transient: a person took part (RT6), a process of the attempt may
+    be alive (RT7), or the spend cap would refuse the next attempt (RT9)."""
+    directory = Path(attempt.result_path).parent
+    return attended(attempt.attempt_files, attempt.authority.run_root, directory) \
+        or _process_may_live(attempt.authority.run_root.name, directory.as_posix()) or _capped_out(attempt)
+
+
+def attended(attempt_files, run_root: Path, directory: Path) -> bool:
+    """The attempt's task turn ran in its CLI's terminal (`interactive.json`), or its `messages/` holds a message.
+    A `messages/` that cannot be listed counts as holding one."""
+    if attempt_files.exists("interactive.json"):
+        return True
+    messages = open_messages(run_root, directory)
+    if messages is None:
+        return False
+    try:
+        return bool(numbers(messages))
+    except OSError:
+        return True
+    finally:
+        messages.close()
+
+
+def _process_may_live(run_id: str, directory: str) -> bool:
+    """A live process carries the attempt's result locator, or this platform cannot tell (run visibility P2)."""
+    found = attempt_processes(run_id, [directory])
+    return found is None or bool(found[directory])
+
+
+def _capped_out(attempt) -> bool:
+    """The cap's check, made now with the failed attempt counted, refuses (`spend_cap_*`). An attempt that left no
+    `usage.json` is still in flight here, so the check at the next `started` catches it instead."""
+    authority = attempt.authority
+    if authority.spend_cap_usd is None:
+        return False
+    snapshot = read_memo(authority.memo_path, attempt.site_classes, run_files=authority.run_files)
+    try:
+        check_spend_cap(authority, snapshot, attempt.node, executor=attempt.provider_executor,
+                        policy=getattr(attempt.resolved, "policy", None))
+    except SpendCapRefusal:
+        return True
+    return False
 
 
 def decide(attempt, error: Exception, used: int) -> float | None:

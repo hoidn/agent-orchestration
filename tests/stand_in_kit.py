@@ -8,6 +8,8 @@ file is read at every launch, so a test can change it before `resume`. Modes:
 
 - `ok` (default): write `reviews/<name>.md` and the result bundle naming it, exit 0;
 - `fail`: print to stderr and exit 3;
+- `fail_escaped`: start a child in a session of its own, with no standard streams, that keeps the result locator
+  (it waits for `Kit.release(name)`, at most 60 s), then fail as `fail`;
 - `fail_first:<k>`: each of the call's first `k` launches behaves as `fail`, later ones as `ok` (the launch number is
   the line count of `kit/argvs-<name>.jsonl`; `Kit.launches(name)` reads it);
 - `missing`: write a result bundle naming `reviews/<name>-missing.md`, which it does not create, and exit 0;
@@ -302,7 +304,12 @@ if mode in {"descendant", "stubborn"}:
 (kit / f"started-{name}").write_text(str(os.getpid()))      # after the descendant exists
 if mode == "interrupt":     # an in-process caller's Ctrl-C: SIGINT to the process that runs the orchestrator
     os.kill(os.getppid(), signal.SIGINT)
-if mode == "fail":
+if mode == "fail_escaped":     # a child in a session of its own keeps the result locator; the leader exits 3
+    subprocess.Popen([sys.executable, "-c", "import sys, time\nfrom pathlib import Path\n"
+        "deadline = time.monotonic() + 60\n"
+        "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)", str(release)],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if mode in {"fail", "fail_escaped"}:
     print(f"{name}: stand-in failure", file=sys.stderr, flush=True)
     sys.exit(3)
 if mode == "lines":

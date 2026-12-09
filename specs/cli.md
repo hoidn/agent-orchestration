@@ -620,8 +620,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   runtime prints carries neither flag. The Python SDK
   `orchestrator.py.run()` takes them as the keywords `max_retries` and
   `retry_delay`; a value of zero or less there is no retry, and no wait. A
-  run-reference child run is evaluated without retry. Command steps are
-  never retried.
+  run-reference child run is evaluated without retry. What is retried and
+  what never is: [providers](providers.md#retry-inside-a-run); among the
+  failures never retried are a missing or invalid result, every refusal
+  before `started`, a call that must not repeat, an attempt a person took
+  part in and, under `--max-cost-usd`, an attempt the cap's check would
+  refuse to follow. Command steps are never retried.
 - Terminal lines of `run` and `resume`. The command-line `run`, `resume` and
   `py run`, and the REPL's `:run`, print them; the Python SDK
   `orchestrator.py.run()` prints none and leaves the caller's streams

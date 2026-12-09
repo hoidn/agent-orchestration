@@ -8,11 +8,18 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from orchestrator.workflow.evaluated import retry
+from orchestrator.workflow.evaluated.providers import ProviderPerformerError
+from orchestrator.workflow.workspace_files import WorkspaceFiles
 from tests.agent_session_shims import closed_path
 from tests.stand_in_kit import REPO, RUN, build_kit, kill_call_processes, resume_lines, start_cli
+from tests.test_cli_run_output import run_pipeline, write_pipeline
+from tests.test_workflow_evaluated_provider_usage import _memo as _usage_memo
+from tests.test_workflow_evaluated_spend_cap import _calls, _capped, _run as _capped_run
 
 
 def _run(kit, *flags: str, timeout: float = 120) -> subprocess.CompletedProcess:
@@ -171,6 +178,142 @@ def test_a_run_failed_without_retries_is_resumed_with_them(kit) -> None:
 @pytest.mark.parametrize(("base_ms", "k", "expected"), [
     (30000, 1, 30000), (30000, 2, 60000), (30000, 3, 120000), (30000, 6, 600000), (900000, 2, 900000), (0, 1, 0)])
 def test_the_delay_doubles_up_to_ten_minutes(base_ms: int, k: int, expected: int) -> None:
-    from orchestrator.workflow.evaluated import retry
-
     assert retry.delay_ms(base_ms, k) == expected
+
+
+# Task 2: what is never retried (RT4, RT6, RT7, RT9, RT13)
+
+UNIT_RUN = "20261209T000000Z-unit00"
+ATTEMPT = Path("effects/0123/attempt-1")
+
+
+def _attempt(tmp_path: Path, node: dict | None = None):
+    """A failed attempt of a provider call over a real attempt directory, as `retry.retry_time` reads it."""
+    run_root = tmp_path / UNIT_RUN
+    (run_root / ATTEMPT).mkdir(parents=True)
+    authority = SimpleNamespace(run_root=run_root, max_retries=2, retry_delay_ms=0, spend_cap_usd=None)
+    return SimpleNamespace(authority=authority, node=node or {"class": "provider", "policy": {}},
+                           attempt_files=WorkspaceFiles(run_root / ATTEMPT), result_path=str(ATTEMPT / "result.json"))
+
+
+def _failure(code: str = "provider_exit_nonzero", error=None):
+    return ProviderPerformerError(code, "failed", exit_info={"exit_code": 3, "error": error})
+
+
+def _interactive(attempt) -> None:
+    attempt.attempt_files.create("interactive.json", b"{}\n", exclusive=True)
+
+
+def _message(attempt) -> None:
+    (attempt.authority.run_root / ATTEMPT / "messages").mkdir()
+    (attempt.authority.run_root / ATTEMPT / "messages" / "0001.json").write_text("{}")
+
+
+NEVER = [
+    *[(code, code, {}, None) for code in (
+        "provider_result_missing", "provider_result_invalid", "provider_result_unreadable", "provider_result_contract",
+        "provider_result_projection")],
+    *[(f"refusal-{code}", code, {}, None) for code in (
+        "provider_timeout_nonpositive", "provider_two_turn_unsupported", "spend_cap_reached", "spend_cap_unmetered",
+        "effect_input_diverged")],
+    ("provider_preparation_failed", "provider_preparation_failed", {}, None),
+    *[(f"records-{code}", code, {}, None) for code in (
+        "memo_inconsistent", "view_write_failed", "reserved_run_root_changed", "effect_attempt_path_exists",
+        "effect_attempt_allocation_failed")],
+    ("cleanup-not-shown-complete", "provider_exit_nonzero", {"error": {"type": "provider_process_cleanup_failed"}},
+     None),
+    ("repeat-never", "provider_exit_nonzero", {"node": {"class": "provider", "policy": {}, "repeat": "never"}}, None),
+    *[(f"class-{kind}", "provider_exit_nonzero", {"node": {"class": kind, "policy": {}}}, None) for kind in (
+        "command", "provider_phased", "agent", "agent_turn", "run_ref", "request_input")],
+    ("interactive-turn", "provider_exit_nonzero", {}, _interactive),
+    ("operator-message", "provider_exit_nonzero", {}, _message),
+    ("retries-used-up", "provider_exit_nonzero", {"used": 2}, None),
+]
+
+
+@pytest.mark.parametrize(("code", "options", "setup"), [row[1:] for row in NEVER], ids=[row[0] for row in NEVER])
+def test_never_retried(tmp_path: Path, code: str, options: dict, setup) -> None:
+    attempt = _attempt(tmp_path, options.get("node"))
+    if setup is not None:
+        setup(attempt)
+
+    assert retry.retry_time(attempt, _failure(code, options.get("error")), options.get("used", 0)) is None
+
+
+@pytest.mark.parametrize("code", sorted(retry.TRANSIENT))
+def test_a_failed_launch_is_retried(tmp_path: Path, code: str) -> None:
+    attempt = _attempt(tmp_path)
+
+    assert retry.retry_time(attempt, _failure(code), 1) is not None
+
+
+def test_a_closed_message_box_without_a_message_is_retried(tmp_path: Path) -> None:
+    attempt = _attempt(tmp_path)
+    (attempt.authority.run_root / ATTEMPT / "messages").mkdir()
+    (attempt.authority.run_root / ATTEMPT / "messages" / "closed").write_text("")
+
+    assert retry.retry_time(attempt, _failure(), 0) is not None
+
+
+def test_never_retried_beside_a_live_process_of_the_attempt(tmp_path: Path) -> None:
+    attempt = _attempt(tmp_path)
+    locator = str(attempt.authority.run_root / ATTEMPT / "result.json")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             env={**os.environ, "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": locator})
+    try:
+        assert retry.retry_time(attempt, _failure(), 0) is None
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_a_missing_result_is_not_retried(kit) -> None:
+    kit.plan({"serial": "missing"})
+
+    result = _run(kit, "--max-retries", "2", "--retry-delay", "0")
+
+    assert (result.returncode, kit.launches("serial")) == (1, 1), result.stderr
+    assert _serial(_run_root(kit)) == [("started", 1), ("failed", 1), ("terminal", "failed")]
+
+
+def test_no_retry_beside_a_live_process_of_the_failed_attempt(kit) -> None:
+    kit.plan({"serial": "fail_escaped"})
+
+    result = _run(kit, "--max-retries", "2", "--retry-delay", "0")
+
+    assert (result.returncode, kit.launches("serial")) == (1, 1), result.stderr
+    assert _serial(_run_root(kit)) == [("started", 1), ("failed", 1), ("terminal", "failed")]
+
+
+def test_a_command_failure_is_not_retried(tmp_path: Path) -> None:
+    write_pipeline(tmp_path)
+    (tmp_path / "fail-two").write_text("", encoding="utf-8")
+
+    result = run_pipeline(tmp_path, "--max-retries", "2", "--retry-delay", "0")
+
+    rows = [(row["record"], row.get("attempt")) for row in _memo(Path(result.stderr.splitlines()[0].split()[2]))
+            if row["record"] in {"started", "failed", "terminal"}]
+    assert result.returncode == 1, result.stderr
+    assert rows == [("started", 1), ("started", 1), ("failed", 1), ("terminal", None)]
+
+
+def test_a_capped_run_does_not_retry_an_attempt_without_usage(tmp_path: Path) -> None:
+    root = _capped(tmp_path)
+
+    stopped = _capped_run(root, "--max-cost-usd", "1", "--max-retries", "2", "--retry-delay", "0", mode="fail_bare")
+
+    assert (stopped.returncode, _calls(root)) == (1, 1), stopped.stderr
+    assert [row["record"] for row in _usage_memo(root)] == ["started", "failed", "terminal"]
+
+
+def test_a_capped_run_retries_an_attempt_that_left_no_usage_file_and_the_cap_refuses_it(tmp_path: Path) -> None:
+    root = _capped(tmp_path)
+
+    stopped = _capped_run(root, "--max-cost-usd", "1", "--max-retries", "2", "--retry-delay", "0",
+                          mode="fail_unrecorded")
+    for attempt in root.glob(".orchestrate/runs/*/effects/*/attempt-*"):
+        attempt.chmod(0o700)
+
+    assert (stopped.returncode, _calls(root)) == (1, 1), stopped.stderr
+    assert [row["record"] for row in _usage_memo(root)] == ["started", "failed"]
+    assert "[spend_cap_unmetered]" in stopped.stderr
