@@ -353,26 +353,28 @@ def _form(row, step, payload, write) -> list[str]:
 
 
 def _frame(row, step) -> str:
-    """B3: the frame that holds the readable stream (`chat_stream`), opened at the stream's last line."""
-    src = (f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/stream?step={quote(step.ref, safe='')}"
-           f"#{LAST_LINE}")
+    """B3: the frame that holds the readable stream (`chat_stream`). Its address has no fragment: a fragment's
+    navigation scrolls the page that holds the frame."""
+    src = f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/stream?step={quote(step.ref, safe='')}"
     return (f'<iframe src="{e(src)}" title="Readable stream" '
             'style="width:100%;height:28em;border:1px solid #DFE2E8;border-radius:6px"></iframe>')
 
 
-LAST_LINE = "last"          # the id of the frame's last stream line, and its reload address's fragment (B3)
 FRAME_RELOAD_SECONDS = 3
-_FRAME_STYLE = ("body{margin:0;background:#FFF;color:#16181D;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,"
-                "Consolas,monospace}pre{margin:0;padding:10px 12px;white-space:pre-wrap;word-break:break-word}"
+# B3: the stream's box is a reversed column that scrolls, which a browser keeps anchored at its end, so the newest line
+# is in view after every reload without a fragment or a script.
+_FRAME_STYLE = ("html,body{height:100%}body{margin:0;display:flex;flex-direction:column;background:#FFF;color:#16181D;"
+                "font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}"
+                ".stream{display:flex;flex-direction:column-reverse;overflow-y:auto;flex:1 1 auto;min-height:0}"
+                "pre{margin:0;padding:10px 12px;white-space:pre-wrap;word-break:break-word}"
                 "p{margin:10px 12px;color:#4A5060}")
 
 
 def chat_stream(detail, ref: Optional[str], parity: Optional[str]) -> Optional[str]:
-    """B3: the page of the Chat tab's frame for the row `ref` names: the readable stream's last `STREAM_LINES` lines,
-    the last one with the id `LAST_LINE`; while the row is live, a reload after `FRAME_RELOAD_SECONDS` to an address
-    whose query differs from this one's (the stream's size in bytes and `n`, which alternates between 0 and 1 with
-    each load, so that a stream that did not grow still reloads) and whose fragment names the last line. None for a
-    row the run does not have."""
+    """B3: the page of the Chat tab's frame for the row `ref` names: the readable stream's last `STREAM_LINES` lines
+    in a box shown from its end; while the row is live, a reload after `FRAME_RELOAD_SECONDS` to an address whose query
+    differs from this one's (the stream's size in bytes and `n`, which alternates between 0 and 1 with each load, so
+    that a stream that did not grow still reloads). None for a row the run does not have."""
     step = next((candidate for candidate in detail.steps if candidate.ref == ref), None)
     if step is None:
         return None
@@ -381,9 +383,10 @@ def chat_stream(detail, ref: Optional[str], parity: Optional[str]) -> Optional[s
     if step.status in IN_FLIGHT:
         row = detail.row
         again = (f"/runs/{quote(row.workspace_id)}/{quote(row.run_dir_id)}/chat/stream?step={quote(ref, safe='')}"
-                 f"&size={size}&n={'0' if parity == '1' else '1'}#{LAST_LINE}")
+                 f"&size={size}&n={'0' if parity == '1' else '1'}")
         head.append(f'<meta http-equiv="refresh" content="{FRAME_RELOAD_SECONDS}; url={e(again)}">')
-    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>", text, "</body></html>"])
+    return "\n".join([*head, f"<style>{_FRAME_STYLE}</style>", "</head><body>", f'<div class="stream"><div>{text}</div></div>',
+                      "</body></html>"])
 
 
 def _stream_text(step) -> tuple[str, int]:
@@ -397,9 +400,8 @@ def _stream_text(step) -> tuple[str, int]:
     if status != "ok":
         return f"<p>{e(Path(ref.route_path).name)}: {e(status)}</p>", 0
     if not preview.display_text:
-        return f'<p id="{LAST_LINE}">The stream is empty.</p>', preview.size_bytes
-    head, newline, last = preview.display_text.rpartition("\n")
-    return f'<pre>{head}{newline}<span id="{LAST_LINE}">{last}</span></pre>', preview.size_bytes
+        return "<p>The stream is empty.</p>", preview.size_bytes
+    return f"<pre>{preview.display_text}</pre>", preview.size_bytes
 
 
 def _interactive_state(row, payload) -> tuple[str, Optional[str]]:

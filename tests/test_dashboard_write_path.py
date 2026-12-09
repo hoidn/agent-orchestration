@@ -594,19 +594,35 @@ def test_form_page_does_not_reload_itself_and_its_frame_reloads_while_the_row_is
     process.communicate(timeout=120)
     ended_frame = _get(server, src)[2].decode()
     first, second = urlsplit(following), urlsplit(later[1])
-    assert (refreshes(page), urlsplit(src).path, seconds, first.path, first.fragment,
-            parse_qs(first.query)["step"], first.query != second.query, second.fragment,
-            parse_qs(first.query)["size"], [status for status, _, _ in frames], _refresh(ended_frame)) == (
-        False, f"/runs/w0/{run_root.name}/chat/stream", 3, f"/runs/w0/{run_root.name}/chat/stream", "last",
-        [identity], True, "last", [str(size)], [200, 200], None)
+    assert (refreshes(page), urlsplit(src).path, seconds, first.path, parse_qs(first.query)["step"],
+            first.query != second.query, parse_qs(first.query)["size"], [status for status, _, _ in frames],
+            _refresh(ended_frame)) == (
+        False, f"/runs/w0/{run_root.name}/chat/stream", 3, f"/runs/w0/{run_root.name}/chat/stream", [identity], True,
+        [str(size)], [200, 200], None)
 
 
-def test_frame_names_the_stream_s_last_line_by_the_fragment_of_its_reload(live_write):
+def test_frame_addresses_carry_no_fragment_so_a_reload_moves_no_page(live_write):
+    """B3 as built: neither the frame's address nor its reload address has a fragment, whose navigation scrolled the
+    top page to the frame at every reload; the stream's end is shown by its box (`test_frame_box_...`)."""
+    _kit, run_root, _process, server, identity = live_write
+    _stream(server, run_root, identity)
+    src = _frame_src(_get(server, _chat_tab(run_root, identity))[2].decode())
+    following = _refresh(_get(server, src)[2].decode())[1]
+    assert (urlsplit(src).fragment, urlsplit(following).fragment, "#" in src + following) == ("", "", False)
+
+
+def test_frame_box_shows_the_stream_from_its_end_without_script(live_write):
+    """B3 as built: the stream's text is the one child of a box laid out as a reversed column that scrolls, which a
+    browser keeps anchored at its end; the stream's last line is the last line of that box."""
     _kit, run_root, _process, server, identity = live_write
     stream = _stream(server, run_root, identity)
     frame = _get(server, _frame_src(_get(server, _chat_tab(run_root, identity))[2].decode()))[2].decode()
-    (last,) = re.findall(r'<span id="last">(.*?)</span>', frame, re.S)
-    assert html.unescape(last) == stream.read_text().splitlines()[-1]
+    style = re.search(r"<style>(.*?)</style>", frame, re.S)[1]
+    rule = re.search(r"\.stream\{([^}]*)\}", style)[1]
+    (box,) = re.findall(r'<div class="stream"><div><pre>(.*?)</pre></div></div>', frame, re.S)
+    assert ({"display:flex", "flex-direction:column-reverse", "overflow-y:auto"} <= set(rule.split(";")),
+            html.unescape(box).splitlines()[-1], "<script" in frame) == (
+        True, stream.read_text().splitlines()[-1], False)
 
 
 def test_frame_of_an_unknown_step_is_404(live_write):
