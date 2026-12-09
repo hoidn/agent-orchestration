@@ -138,6 +138,9 @@ def check_vendors() -> int:
         except subprocess.TimeoutExpired:
             print(f"{vendor:<8} {cli:<7} {path}   did not answer --version within 30 s")
             continue
+        except OSError as exc:      # found on PATH and cannot be started, such as a script without an interpreter line
+            print(f"{vendor:<8} {cli:<7} {path}   cannot be started: {exc.strerror}")
+            continue
         first = (done.stdout.strip() or done.stderr.strip() or f"--version exited {done.returncode}").splitlines()[0]
         print(f"{vendor:<8} {cli:<7} {path}   {first}")
     return 0
