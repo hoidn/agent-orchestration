@@ -235,3 +235,60 @@ def test_a_refused_fork_leaves_no_directory_when_the_workspace_holds_a_read_only
             2, True, False), result.stderr
     finally:
         subprocess.run(["chmod", "-R", "u+rwx", str(tmp_path)], check=False)     # so pytest can delete its basetemp
+
+
+# ---- named refusals in place of tracebacks and wrong codes (review finding 11) ------------------------------------
+
+def _failing_bwrap(kit, tmp_path: Path) -> dict:
+    """The kit's environment with a `bwrap` on PATH that fails every call."""
+    stub = tmp_path / "failing-bwrap"
+    stub.mkdir()
+    (stub / "bwrap").write_text("#!/bin/sh\nexit 1\n")
+    (stub / "bwrap").chmod(0o755)
+    return {**kit.env(), "PATH": os.pathsep.join([str(stub), str(kit.bin), os.path.dirname(sys.executable)])}
+
+
+def test_a_mistyped_run_id_is_refused_by_name(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    _assert_refused(kit, run_id + "x", tmp_path, "fork_run_not_found", "--model", CHEAP)
+
+
+def test_a_setting_that_is_not_printable_ascii_is_refused_by_name(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    _assert_refused(kit, run_id, tmp_path, "fork_setting_value_invalid", "--model", "claude-haikü")
+
+
+def test_continue_without_a_working_bwrap_is_refused_by_name(tmp_path):
+    kit, run_id = _parent(tmp_path)
+    assert _fork(kit, run_id, tmp_path, "--model", CHEAP, "--no-run").returncode == 0
+    calls = len(kit.calls())
+    result = subprocess.run([sys.executable, "-B", "-m", "orchestrator", "fork", "--continue", str(tmp_path / "fork")],
+                            cwd=kit.ws, env=_failing_bwrap(kit, tmp_path), capture_output=True, text=True, timeout=180)
+    assert (result.returncode, "[fork_same_path_unavailable]" in result.stderr, "Traceback" in result.stderr,
+            len(kit.calls()) - calls) == (2, True, False, 0), result.stderr[-400:]
+
+
+def _tune(kit, run_id: str, tmp_path: Path, candidates: list[dict], *extra: str, env=None):
+    (tmp_path / "candidates.json").write_text(json.dumps(candidates))
+    return subprocess.run([sys.executable, "-B", "-m", "orchestrator", "tune", run_id, "--snapshots",
+                           str(tmp_path / "snaps"), "--candidates", str(tmp_path / "candidates.json"), "--out",
+                           str(tmp_path / "out"), *extra], cwd=kit.ws, env=env or kit.env(), capture_output=True,
+                          text=True, timeout=180)
+
+
+HAIKU = {"provider": "providers.claude", "model": CHEAP, "effort": "high"}
+
+
+@pytest.mark.parametrize("case", ["failing bwrap", "mistyped run id", "non-ascii candidate"])
+def test_tune_refuses_by_name(tmp_path, case):
+    kit, run_id = _parent(tmp_path)
+    calls = len(kit.calls())
+    if case == "failing bwrap":
+        result, code = _tune(kit, run_id, tmp_path, [HAIKU], "--verify", "true",
+                             env=_failing_bwrap(kit, tmp_path)), "fork_same_path_unavailable"
+    elif case == "mistyped run id":
+        result, code = _tune(kit, run_id + "x", tmp_path, [HAIKU]), "tune_run_not_found"
+    else:
+        result, code = _tune(kit, run_id, tmp_path, [{**HAIKU, "effort": "hígh"}]), "tune_candidates_invalid"
+    assert (result.returncode, f"[{code}]" in result.stderr, "Traceback" in result.stderr,
+            len(kit.calls()) - calls) == (2, True, False, 0), result.stderr[-400:]

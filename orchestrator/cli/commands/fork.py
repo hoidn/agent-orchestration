@@ -80,7 +80,12 @@ class Prepared:
 
 def fork_command(args) -> int:
     if args.continue_dir is not None:
-        return continue_fork(Path(os.path.abspath(args.continue_dir)))
+        into = Path(os.path.abspath(args.continue_dir))
+        try:
+            require_same_path(Path(json.loads((into / "fork.json").read_text(encoding="utf-8"))["parent"]["workspace"]))
+        except (OSError, ValueError) as exc:
+            return _refused(exc)
+        return continue_fork(into)
     if not (args.run_id and args.at and args.snapshots and args.into):
         return _refused(ForkRefusal("fork_usage", "RUN_ID, --at, --snapshots and --into are required"))
     into = Path(os.path.abspath(args.into))
@@ -125,6 +130,9 @@ def prepare(args, workspace: Path) -> Prepared:
     from orchestrator.workflow.evaluated.authority import load_run_authority
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
+    if not (run_root / "run.json").is_file():
+        raise ForkRefusal("fork_run_not_found", f"{run_root} holds no run (fork reads the working directory's "
+                          ".orchestrate/runs only; a run under --state-dir cannot be forked)")
     if (workspace / ".git").is_file():
         raise ForkRefusal("fork_git_worktree", f"{workspace}/.git is a file (a git worktree): its index and branch "
                           "lie outside the workspace, so a forked step would write the parent's")
@@ -217,6 +225,8 @@ def setting_edits(args, node, header, workspace: Path, snapshot: Path) -> tuple[
 
 
 def literal_edit(node, setting: str, value: str) -> Edit:
+    if not (value.isascii() and value.isprintable()):
+        raise ForkRefusal("fork_setting_value_invalid", f"--{setting} {value!r} is not printable ASCII")
     literal = node["policy"].get(setting)
     if literal is None or literal.get("k") != "lit" or not isinstance(literal.get("v"), str):
         raise ForkRefusal("fork_setting_not_literal", f":{setting} is not a string literal at the call form")

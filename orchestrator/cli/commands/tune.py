@@ -42,7 +42,8 @@ import sys
 import time
 
 from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, literal_edit, namespace, own_usage,
-                                            provider_attempts, remove_tree, role_edit, site_role, snapshot_row,
+                                            provider_attempts, remove_tree, require_same_path, role_edit,
+                                            site_role, snapshot_row,
                                             source_text, usage_of, bound_roles, within)
 from orchestrator.providers.pricing import load_price_table, prices_model
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
@@ -139,6 +140,10 @@ def prepare(args, workspace: Path) -> Tune:
     from orchestrator.workflow.evaluated.authority import load_run_authority
 
     run_root = workspace / ".orchestrate" / "runs" / args.run_id
+    if not (run_root / "run.json").is_file():
+        raise TuneRefusal("tune_run_not_found", f"{run_root} holds no run (tune reads the working directory's "
+                          ".orchestrate/runs only)")
+    require_same_path(workspace)
     if within(Path(args.out), workspace, Path(args.snapshots)):
         raise TuneRefusal("tune_out_inside_parent", f"{args.out} lies at or inside the parent's workspace or snapshot "
                           "directory")
@@ -227,9 +232,11 @@ def load_candidates(path: Path, roles: set[str]) -> list[dict]:
     candidates = json.loads(path.read_text(encoding="utf-8"))
     keys = {"provider", "model", "effort"}
     if not isinstance(candidates, list) or not all(
-            isinstance(entry, dict) and set(entry) == keys and all(isinstance(entry[key], str) for key in keys)
+            isinstance(entry, dict) and set(entry) == keys
+            and all(isinstance(entry[key], str) and entry[key].isascii() and entry[key].isprintable() for key in keys)
             for entry in candidates):
-        raise TuneRefusal("tune_candidates_invalid", f"{path} is not a list of {{provider, model, effort}} strings")
+        raise TuneRefusal("tune_candidates_invalid", f"{path} is not a list of {{provider, model, effort}} strings "
+                          "of printable ASCII")
     unbound = sorted({entry["provider"] for entry in candidates} - roles)
     if unbound:
         raise TuneRefusal("tune_candidates_invalid", f"the run's provider manifest binds no role {', '.join(unbound)}")

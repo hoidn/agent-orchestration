@@ -478,7 +478,12 @@ The prototype differs from §3 to §5 in these points; the
 - **F2.** The checked program records the provider template, not the role;
   the role symbol is read from the source text after `(provider-result` at the
   call form's recorded position. A call form that is not `provider-result` is
-  refused with `fork_setting_not_literal`.
+  refused with `fork_setting_not_literal`, and a value that is not printable
+  ASCII with `fork_setting_value_invalid` (the edit writes it as a string
+  literal of the source). A run id with no run under the working directory's
+  `.orchestrate/runs` (mistyped, or a run under `--state-dir`) is refused with
+  `fork_run_not_found` (`tune`: `tune_run_not_found`), and `fork --continue`
+  and `tune` probe `bwrap` first (`fork_same_path_unavailable`).
 - **F3.** The plan is computed inside the namespace, in a separate process,
   and the fork continues with a second process there.
 - **F5.** The refusals are checked in the order of the table except that the

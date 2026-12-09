@@ -1467,20 +1467,23 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `snapshot_failed` | `run`, `resume` with `--snapshots`, before a provider attempt is reserved | 1 | No row, no terminal; the copy's directory may remain without an index row; `resume` continues |
 | `fork_destination_exists` | `fork` | 2 | Nothing; the existing directory is left as it was |
 | `fork_destination_inside_parent` | `fork`: `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
+| `fork_run_not_found` | `fork`: the working directory's `.orchestrate/runs` holds no run RUN_ID (a mistyped id, or a run under `--state-dir`) | 2 | Nothing |
 | `fork_git_worktree` | `fork`: the workspace's `.git` is a file (a git worktree, whose index and branch lie outside the workspace); `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
 | `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start | 2 | Nothing |
 | `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included) | 2 | Nothing |
 | `fork_site_unknown`, `fork_site_not_provider`, `fork_site_not_reached` | `fork`: SITE is not a site key, not a provider site, or the parent started no effect of it | 2 | Nothing |
+| `fork_setting_value_invalid` | `fork`: a `--model` or `--effort` value is not printable ASCII | 2 | Nothing |
 | `fork_setting_not_literal`, `fork_provider_unbound` | `fork`: a named setting is not a string literal at the call form, or the call form is not `provider-result`; `--provider` names a role the manifest does not bind | 2 | Nothing |
 | `fork_no_change`, `fork_edit_not_local` | `fork`: no setting named, every named setting already has that value, or the edited program differs at no site; it differs at a site other than SITE (a literal shared through a procedure) | 2 | No fork directory |
 | `fork_snapshot_missing`, `fork_snapshot_stale` | `fork`: the index has no row for the site's first effect; the parent's journal no longer starts with the bytes the row digests | 2 | Nothing |
 | `fork_class_unsupported` | `fork`: the parent's program holds a run reference, a host request, an agent, an agent turn or a parallel map | 2 | Nothing |
 | `fork_cut_moved` | `fork`, in the namespace: the plan runs another effect first or cancels a commit before the snapshot (a later step rewrote a file an earlier step read); `--rerun`: the restored workspace changes a kept step's input | 2 | No fork directory |
-| `fork_same_path_unavailable` | `fork`: `bwrap` is not on `PATH`, or `bwrap --dev-bind / / --bind WS WS true` fails | 2 | Nothing |
+| `fork_same_path_unavailable` | `fork`, `fork --continue`, `tune`: `bwrap` is not on `PATH`, or `bwrap --dev-bind / / --bind WS WS true` fails | 2 | Nothing |
+| `tune_run_not_found` | `tune`: the working directory's `.orchestrate/runs` holds no run RUN_ID | 2 | Nothing |
 | `fork_usage` | `fork` without RUN_ID, `--at`, `--snapshots` or `--into` (and without `--continue`) | 2 | Nothing |
 | `tune_check_missing`, `tune_check_ambiguous` | `tune`: no check by contract, or `--check` names none; several sites or fields qualify | 2 | Nothing |
 | `tune_parent_not_passing` | `tune`: the parent did not complete with the check (and `--verify`) passing | 2 | Nothing |
-| `tune_candidates_invalid` | `tune`: FILE is not a list of `{provider, model, effort}` strings, or names an unbound role | 2 | Nothing |
+| `tune_candidates_invalid` | `tune`: FILE is not a list of `{provider, model, effort}` strings of printable ASCII, or names an unbound role | 2 | Nothing |
 | `tune_out_exists` | `tune` | 2 | Nothing |
 | `tune_first_snapshot_missing` | `tune`: the index has no snapshot taken before the run's first effect (the invocation that started the run had no `--snapshots`), where the whole runs of the tuned program start | 2 | Nothing |
 | `tune_out_inside_parent` | `tune`: OUT lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
