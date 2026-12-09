@@ -29,7 +29,8 @@ from orchestrator.workflow.evaluated.interpreters import (
     pin_image_interpreter,
     validate_command_interpreter_pin_shape,
 )
-from .closure import resolve_command_evidence
+from .closure import FrozenClosureChanged, resolve_command_evidence
+from .closure_evidence import command_evidence_key
 from .run_header import (
     PROFILE,
     SCHEMA_VERSION,
@@ -417,12 +418,36 @@ def frozen_closure_baseline(program: ClosedProgram, workspace: Path | None, imag
     An entry that cannot be read raises `ClosureEvidenceError` (`command_closure_unreadable`)."""
     if image is not None:
         return None
-    configuration = program.tree["configuration"]
-    scopes = [(None, configuration), *configuration["imports"].items()]
     rows = [{"scope": scope, "boundary": name,
              "files": resolve_command_evidence((), row["closure"], workspace_root=workspace)}
-            for scope, rows in scopes for name, row in rows["commands"].items() if row.get("frozen")]
+            for scope, name, row in _frozen_rows(program)]
     return sorted(rows, key=frozen_closure_order) or None
+
+
+def _frozen_rows(program: ClosedProgram):
+    """(scope, boundary, configuration row) of every frozen binding, root (scope None) and imported."""
+    configuration = program.tree["configuration"]
+    for scope, rows in [(None, configuration), *configuration["imports"].items()]:
+        for name, row in rows["commands"].items():
+            if row.get("frozen"):
+                yield scope, name, row
+
+
+def check_frozen_bindings(header: Mapping[str, Any], program: ClosedProgram) -> None:
+    """Design attested_runs F5: an edited program freezes exactly the bindings the run's baseline holds, each with the
+    same declared entries; the baseline is never rewritten, so a freeze added, removed or changed needs a new run.
+    Raises `FrozenClosureChanged` naming the first binding that differs."""
+    baselined = {(row["scope"], row["boundary"], frozenset(row["files"])) for row in header.get("frozen_closures", ())}
+    edited = {(scope, name, frozenset(command_evidence_key(entry["base"], entry["path"]) for entry in row["closure"]))
+              for scope, name, row in _frozen_rows(program)}
+    added = sorted(binding[1] for binding in edited - baselined)
+    if added:
+        raise FrozenClosureChanged(added[0], "no baseline for this binding: the edited program freezes it, or declares "
+                                   "other entries for it, unlike the run's baseline; start a new run")
+    removed = sorted(binding[1] for binding in baselined - edited)
+    if removed:
+        raise FrozenClosureChanged(removed[0], "the run's baseline freezes this binding and the edited program does "
+                                   "not; restore the key, or start a new run")
 
 
 def _header(

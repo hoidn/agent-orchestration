@@ -264,15 +264,50 @@ def test_a_retry_of_a_frozen_check_meets_the_rule_in_the_resume_preflight(tmp_pa
         1, 2, "frozen_closure_changed", len(_started(failed)))
 
 
-def test_an_accepted_edit_that_freezes_a_binding_has_no_baseline(tmp_path: Path) -> None:
+# An edited program keeps the run's frozen bindings exactly, or no plan can be accepted: the baseline is never
+# rewritten, so a freeze removed, added or changed needs a new run.
+
+FORGED = "--accept-changes=plan-00000000-00000000-00000000-00000000"
+PLAIN_ROW = {"stable_command": ["python", "check_order.py"], "closure": ["check_order.py"]}
+
+
+def _no_plan(result, failed) -> tuple:
+    return (result.code, "[frozen_closure_changed]" in result.stderr, "--accept-changes=plan-" in result.stderr,
+            _started(result), result.journal()[-1])
+
+
+def test_an_accepted_edit_that_removes_the_key_does_not_start_the_check_with_changed_bytes(tmp_path: Path) -> None:
+    kit, run_id, _starts = _tampered_run(tmp_path)
+    before = run_cli(kit, "resume", run_id)          # the journal as the refusal left it, with the key in place
+    (kit.ws / "commands.json").write_text(json.dumps({"check": PLAIN_ROW}))
+
+    shown, forged = run_cli(kit, "resume", run_id), run_cli(kit, "resume", run_id, FORGED)
+
+    expected = (2, True, False, _started(before), before.journal()[-1])
+    assert (_no_plan(shown, before), _no_plan(forged, before)) == (expected, expected)
+
+
+def test_an_accepted_edit_that_freezes_a_binding_offers_no_plan(tmp_path: Path) -> None:
     kit = build_kit(tmp_path)
     (kit.ws / "check_order.py").unlink()
     failed = run_cli(kit, *RUN)
     (kit.ws / "check_order.py").write_text(CHECK)
     (kit.ws / "commands.json").write_text(json.dumps({"check": check_row(True)}))
-    token = re.search(r"--accept-changes=(plan-\S+)", run_cli(kit, "resume", failed.run_root.name).stderr).group(1)
 
-    result = run_cli(kit, "resume", failed.run_root.name, f"--accept-changes={token}")
+    shown, forged = run_cli(kit, "resume", failed.run_root.name), run_cli(kit, "resume", failed.run_root.name, FORGED)
 
-    assert (result.code, result.journal()[-1]["code"], "no baseline for this binding" in result.journal()[-1]["message"],
-            len(_started(result))) == (1, "frozen_closure_changed", True, len(_started(failed)))
+    expected = (2, True, False, _started(failed), failed.journal()[-1])
+    assert (_no_plan(shown, failed), _no_plan(forged, failed)) == (expected, expected)
+
+
+def test_an_edit_that_changes_a_frozen_closure_has_no_baseline_and_no_plan(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    (kit.ws / "extra.txt").write_text("x\n")
+    kit.plan("broken")
+    failed = run_cli(kit, *RUN)
+    (kit.ws / "commands.json").write_text(json.dumps({"check": {**check_row(True), "closure": ["extra.txt"]}}))
+
+    result = run_cli(kit, "resume", failed.run_root.name)
+
+    assert (result.code, "[frozen_closure_changed] check: no baseline for this binding" in result.stderr,
+            "--accept-changes=plan-" in result.stderr, _started(result)) == (2, True, False, _started(failed))

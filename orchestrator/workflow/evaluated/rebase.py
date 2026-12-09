@@ -334,14 +334,16 @@ def _pending_changed(planning, snapshot, reached, pending, workspace) -> str | N
 # ---- refusals (design §5) ----------------------------------------------------------------------------------------
 
 def _check_candidate(authority, candidate) -> None:
-    """A run keeps its entry workflow, target and representation, and a later program uses only pinned interpreters."""
-    from .authority import _emitted_bare_interpreters, _validate_interpreter_pins
+    """A run keeps its entry workflow, target and representation, and its frozen bindings (attested_runs F5), and a
+    later program uses only pinned interpreters."""
+    from .authority import _emitted_bare_interpreters, _validate_interpreter_pins, check_frozen_bindings
 
     for key, name in (("entry", "entry workflow"), ("target", "target"), ("representation", "representation")):
         before, after = authority.program.tree.get(key), candidate.tree.get(key)
         if before != after:
             raise PlanRefusal("resume_program_changed", f"the edited program's {name} is {after!r}, the run's is "
                               f"{before!r}: a run keeps its entry workflow, target and representation")
+    check_frozen_bindings(authority.header, candidate)
     pins = authority.header["interpreters"]
     try:
         _validate_interpreter_pins(candidate, pins, later=True)

@@ -424,10 +424,13 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     evidence (keys without a token position) must equal the baseline row of
     its binding (`scope` and `boundary`): otherwise the attempt is refused with
     `frozen_closure_changed`, naming the entry, the digest at the start of the
-    run, the digest now and the step. A binding with no baseline row, or whose
-    declared entries are not the baselined ones (after an accepted edit that
-    freezes a binding or changes a frozen closure), is refused with the same
-    code and the reason `no baseline for this binding`. The baseline is never
+    run, the digest now and the step. An edited program offered to `resume`
+    must freeze exactly the baselined bindings, each with the same declared
+    entries: for one that adds, removes or changes a freeze no plan can be
+    accepted, and the reason is `frozen_closure_changed` (`no baseline for this
+    binding` for a freeze added or changed), so adopting or dropping a freeze
+    needs a new run. At an attempt, a binding with no matching baseline row is
+    refused with the same code and reason. The baseline is never
     rewritten: resume refuses while the bytes differ, whatever
     `--accept-changes` form is given, and continues once they are restored. A
     deleted frozen entry is `command_closure_unreadable`, as for any closure.
