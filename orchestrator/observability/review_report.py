@@ -22,6 +22,7 @@ import difflib
 import hashlib
 import html
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -56,14 +57,16 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
                   for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
     standard = file_facts(folder / inputs["standard"])
     for rnd in rounds:
-        rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8")
+        rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8", errors="replace")
         rnd["size"] = (folder / rnd["doc"]).stat().st_size + standard["size"]     # C2: above LIMIT a seat got it cut
         for cell in rnd["cells"]:     # C7: from round 2 on, a seat may judge its own vendor's revision
             cell["authored"] = rnd["n"] > 1 and cell["seat"]["vendor"] == inputs["author"]["vendor"]
     return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
             "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
             "author": inputs["author"], "max_rounds": inputs["rounds"],
-            "complete": review is not None and all(rnd["size"] <= LIMIT for rnd in rounds), "given": given["given"], "extracted": given["extracted"],
+            "complete": review is not None and all(rnd["size"] <= LIMIT for rnd in rounds),
+            "finished": review is not None, "failures": _failures(steps),
+            "engine_error": None if review is not None else _engine_error(folder, snapshot), "given": given["given"], "extracted": given["extracted"],
             "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": standard, "program": file_facts(folder / "review_panel.orc"),
             "launches": _launches(run_dir, steps), "usage": _usage(snapshot),
@@ -79,6 +82,32 @@ def _positions(seats: list[dict[str, Any]], positions: list[dict[str, Any]]) -> 
             if position["seat"] != seat["name"]:
                 found.setdefault((position["seat"], position["finding"]), []).append({**position, "by": seat["name"]})
     return found
+
+
+def _failures(steps: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """C8: every call whose latest attempt failed, named by its place: `round N SEAT`, `author after round N` or
+    `cross SEAT`, with its error code."""
+    found = []
+    for step in steps:
+        if step["status"] != "failed":
+            continue
+        seat, n = seat_of(step), round_of(step)
+        label = f"round {n} {seat}" if seat and n else f"cross {seat}" if seat else f"author after round {n}"
+        found.append({"label": label, "code": (step.get("error") or {}).get("code") or "failed"})
+    return found
+
+
+ENGINE_LINE = re.compile(r"^\[[a-z0-9_]+\] .*$", re.M)
+
+
+def _engine_error(folder: Path, snapshot: dict[str, Any]) -> str | None:
+    """Why a run that did not finish stopped, when no call failed: the read model's error, else the last
+    `[code] message` line the engine wrote to `run.log`."""
+    error = snapshot["run"].get("error")
+    if error:
+        return f"[{error['code']}] {error['message']}"
+    lines = ENGINE_LINE.findall(_read(folder / "run.log"))
+    return lines[-1] if lines else None
 
 
 def round_of(step: dict[str, Any]) -> int | None:
@@ -303,14 +332,23 @@ def cut_short(panel: dict[str, Any]) -> list[str]:
             "limit; its referees were given it cut short" for rnd in panel["rounds"] if rnd["size"] > LIMIT]
 
 
+def problems(panel: dict[str, Any]) -> list[str]:
+    """What failed (C8): each failed call with its code, else, for a run that did not finish, the engine's error."""
+    found = [f"{failure['label']}: {failure['code']}" for failure in panel["failures"]]
+    if not found and not panel["finished"]:
+        found.append(panel["engine_error"] or "the run did not finish")
+    return found
+
+
 def incomplete_line(panel: dict[str, Any]) -> str:
-    """Why the review is incomplete (C2, C8) and, when a call failed, how to continue."""
+    """Why the review is incomplete (C2, C8) and, when the run did not finish, how to continue."""
     cells = panel["rounds"][-1]["cells"]
     delivered = sum(cell["verdict"] is not None for cell in cells)
-    parts = [f"round {rnd['n']} was reviewed cut short" for rnd in panel["rounds"] if rnd["size"] > LIMIT]
-    if delivered < len(cells) or not parts:
-        parts.insert(0, f"{delivered} of {len(cells)} verdicts. Continue with: {resume_command(panel['folder'])}")
-    return "incomplete: " + "; ".join(parts)
+    parts = [f"{delivered} of {len(cells)} verdicts in round {panel['rounds'][-1]['n']}"] if delivered < len(cells) else []
+    parts += [f"{problem}" for problem in problems(panel)]
+    parts += [f"round {rnd['n']} was reviewed cut short" for rnd in panel["rounds"] if rnd["size"] > LIMIT]
+    resume = "" if panel["finished"] else f". Continue with: {resume_command(panel['folder'])}"
+    return "incomplete: " + "; ".join(parts) + resume
 
 
 def resume_command(folder: Path) -> str:
@@ -354,9 +392,8 @@ def _notes(panel: dict[str, Any]) -> list[tuple[str, str]]:
     if len({seat["vendor"] for seat in panel["seats"]}) == 1:
         notes.append(("note", SINGLE_VENDOR))
     notes.extend(("cut short", line) for line in cut_short(panel))
-    if any(cell["error"] for rnd in panel["rounds"] for cell in rnd["cells"]):
-        notes.append(("failed", " · ".join(f"round {rnd['n']} {cell['seat']['name']}: {cell['error']}"
-                                           for rnd in panel["rounds"] for cell in rnd["cells"] if cell["error"])))
+    if problems(panel):
+        notes.append(("failed", " · ".join(problems(panel))))
     if not panel["prompts"]:
         notes.append(("left out", LEFT_OUT))
     return notes

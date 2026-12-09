@@ -51,6 +51,7 @@ from orchestrator.observability.review_report import (
     cut_short,
     disagreement,
     incomplete_line,
+    problems,
     render_review,
     resume_command,
     round_of,
@@ -262,6 +263,9 @@ def read_input(subject: str | None, diff: str | None) -> tuple[str, bytes, bool,
         raise Refusal("give a SUBJECT, - (standard input), --diff [RANGE] or --check")
     if subject == "-":
         return "stdin.txt", _utf8("standard input", sys.stdin.buffer.read()), False, "standard input"
+    if "\\" in Path(subject).name:     # a workspace path cannot hold one: the run could never start
+        raise Refusal(f"{Path(subject).name}: the file name holds a backslash, which a review folder cannot hold; "
+                      "rename the file")
     return (*read_subject(Path(subject)), Path(subject).name)
 
 
@@ -409,6 +413,7 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
     for rnd in panel["rounds"]:
         lines.extend(_round_lines(panel, rnd))
     lines.extend(f"cut      {line}" for line in cut_short(panel))
+    lines.extend(f"failed   {problem}" for problem in problems(panel))
     if len(panel["rounds"]) > 1:
         lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   (the subject you gave was not "
                      "changed)")

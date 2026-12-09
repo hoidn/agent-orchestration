@@ -848,3 +848,53 @@ def test_a_diff_range_cannot_pass_an_option_to_git(tmp_path):
 
     assert done.returncode == 2
     assert (victim.read_text(encoding="utf-8"), (repo / "change.review").exists()) == ("precious\n", False)
+
+
+def _failed_row(report: str) -> str:
+    found = re.search(r"<th>failed</th><td>(.*?)</td>", report)
+    return found[1] if found else ""
+
+
+def test_a_failed_author_is_named_in_the_report(tmp_path):
+    world = _world(tmp_path, NEVER)
+    _stand_in(world, 'if seat == "author":\n', 'if seat == "author":\n    sys.exit(9)\n')
+
+    done = _review(world, "note.md", "--rounds", "2")
+
+    assert done.returncode == 1
+    assert "author after round 1" in _failed_row(_report(world))
+    assert [line for line in done.stdout.splitlines() if "author after round 1" in line]
+
+
+def test_an_author_revision_that_is_not_text_is_named_in_the_report(tmp_path):
+    world = _world(tmp_path, NEVER)
+    _stand_in(world, 'if seat == "author":\n',
+              'if seat == "author":\n'
+              '    (root / "subject" / "rev-2.md").write_bytes(b"\\xff\\xfe not text")\n'
+              '    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(\n'
+              '        json.dumps({"doc": "subject/rev-2.md", "replies": "binary"}))\n'
+              '    sys.exit(0)\n')
+
+    done = _review(world, "note.md", "--rounds", "2")
+
+    assert done.returncode == 1
+    assert "utf8" in _failed_row(_report(world)).lower()
+
+
+def test_a_failed_cross_examination_is_named_in_the_report(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    _stand_in(world, 'if "no_view" in prompt:', 'if "no_view" in prompt:\n    sys.exit(8)\n')
+
+    done = _review(world, "note.md", "--cross-examine")
+
+    assert done.returncode == 1
+    assert "cross claude" in _failed_row(_report(world))
+
+
+def test_a_subject_whose_name_has_a_backslash_is_refused_before_any_folder(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    (world / "draft\\v2.md").write_text(NOTE, encoding="utf-8")
+
+    done = _review(world, "draft\\v2.md", "--out", "d.review")
+
+    assert (done.returncode, (world / "d.review").exists(), "rename" in done.stderr) == (2, False, True)
