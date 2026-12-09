@@ -18,6 +18,10 @@ under the parent's recipe, at the parent's path (T7); only those runs reach the 
 that passed per site and failed combined is reported as that (`combined`). `--verify CMD` must also exit 0 in a
 run's final workspace, in the run's namespace; CMD is an argument of `tune` and is written nowhere a step can read.
 
+SIGTERM stops `tune` as Ctrl-C does: the fork in flight is stopped, its workspace removed, the report of what was
+done printed, and the exit is 130. Every `fork` it starts dies with it, by any signal (`PR_SET_PDEATHSIG`), and a
+fork's processes end with their `fork` (its PID namespace).
+
 Depends on the public `orchestrator fork` command (run as a subprocess) and on readers: the parent's checked program
 and journal, the snapshot index, and the attempts' `usage.json`. Writes only under OUT and the forks it makes; never
 the parent's run root or workspace.
@@ -25,6 +29,7 @@ the parent's run root or workspace.
 
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass, field
 import difflib
 import json
@@ -32,12 +37,14 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 from orchestrator.cli.commands.fork import (ForkRefusal, edited, first_start, literal_edit, namespace, own_usage,
-                                            provider_attempts, role_edit, site_role, snapshot_row, source_text,
-                                            usage_of, bound_roles)
+                                            provider_attempts, remove_tree, role_edit, site_role, snapshot_row,
+                                            source_text, usage_of, bound_roles)
 from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
 
 BOOL = {"kind": "primitive", "name": "Bool"}
@@ -94,12 +101,16 @@ class Tune:
 
 
 def tune_command(args) -> int:
+    signal.signal(signal.SIGTERM, _interrupted)
     try:
         tune = prepare(args, Path.cwd())
         preflight(tune)
     except (OSError, ValueError) as exc:
         print(f"[{getattr(exc, 'code', 'tune_refused')}] {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("[tune_interrupted] stopped before any fork ran", file=sys.stderr)
+        return 130
     status = 0
     try:
         screen(tune)
@@ -107,8 +118,16 @@ def tune_command(args) -> int:
     except TuneStop as exc:
         print(f"[{exc.code}] {exc}", file=sys.stderr)
         status = 1
+    except KeyboardInterrupt:
+        print("[tune_interrupted] stopped by a signal; the fork in flight was stopped and its workspace removed",
+              file=sys.stderr)
+        status = 130
     print(report(tune))
     return status
+
+
+def _interrupted(_signum, _frame):
+    raise KeyboardInterrupt
 
 
 # ---- the parent --------------------------------------------------------------------------------------------------
@@ -312,8 +331,12 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     number = len(tune.rows) + 1
     into = tune.out / "forks" / f"{number:03d}"
     into.parent.mkdir(exist_ok=True)
-    with open(tune.out / "forks" / f"{number:03d}.log", "w", encoding="utf-8") as log:
-        status = _orc(tune, _fork_argv(tune, site, setting, into), stdout=log).returncode
+    try:
+        with open(tune.out / "forks" / f"{number:03d}.log", "w", encoding="utf-8") as log:
+            status = _orc(tune, _fork_argv(tune, site, setting, into), stdout=log).returncode
+    except KeyboardInterrupt:
+        _remove_stopped(into / "workspace")
+        raise
     if status == 2:
         raise TuneStop("tune_site_refused", f"{site.key}: the fork into {into} was refused (see its log)")
     relative = tune.run_root.relative_to(tune.workspace)
@@ -336,6 +359,21 @@ def answers(tune: Tune, into: Path, relative: Path, binds, start: int = 0) -> tu
     run_root = into / "workspace" / relative
     verified = verifies(tune.args.verify, tune.workspace, into, binds) if tune.args.verify else None
     return *check_passes(run_root, tune.check, start), verified
+
+
+def _remove_stopped(workspace: Path) -> None:
+    """Remove a stopped fork's workspace. Its namespace ends just after its killed `fork` process, so a process there
+    may still write it for a moment."""
+    # ponytail: bounded retry (5 s); wait on the namespace itself if a step ever outlives that.
+    for _ in range(50):
+        try:
+            remove_tree(workspace)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.1)
+    remove_tree(workspace)
 
 
 def strip_workspace(into: Path, relative: Path) -> None:
@@ -378,9 +416,16 @@ def _fork_argv(tune: Tune, site: Site, setting, into: Path, *extra: str) -> list
 
 
 def _orc(tune: Tune, argv: list[str], *, capture: bool = False, stdout=None):
-    """`python -m orchestrator ARGV` in the parent's workspace."""
+    """`python -m orchestrator ARGV` in the parent's workspace, killed when `tune` dies by any signal; on an
+    interrupt `subprocess.run` kills it before re-raising."""
     output = {"capture_output": True} if capture else {"stdout": stdout, "stderr": subprocess.STDOUT}
-    return subprocess.run([sys.executable, "-m", "orchestrator", *argv], cwd=tune.workspace, text=True, **output)
+    return subprocess.run([sys.executable, "-m", "orchestrator", *argv], cwd=tune.workspace, text=True,
+                          preexec_fn=_die_with_parent, **output)
+
+
+def _die_with_parent() -> None:
+    """In the child before exec: SIGKILL when the parent dies (PR_SET_PDEATHSIG)."""
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)
 
 
 # ---- the combined choice, run whole (T7) ------------------------------------------------------------------------

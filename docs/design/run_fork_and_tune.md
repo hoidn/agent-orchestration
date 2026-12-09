@@ -196,7 +196,7 @@ copies pass its disk budget.
 | F1 | `orchestrator fork RUN_ID --at SITE [--provider ROLE] [--model M] [--effort E] --snapshots DIR --into FORK_DIR`, with at least one of the three settings, or `--rerun` in their place (F9). It creates `FORK_DIR`, which must not exist, and continues the run there to its end. Exit status: that of the continued run (0 completed, 1 failed), or 2 for a refusal, after which `FORK_DIR` does not exist. `--no-run` stops after the fork is made and prints the command that continues it |
 | F2 | **One site changed.** The edit replaces, at SITE's call form in the source file the parent's checked program names, the role symbol and the string literals named by the flags (R1), in a copy of that file. The fork's program is built by the ordinary compiler, and the sites at which it differs from the parent's program are exactly SITE (R2). A compile refusal is reported with the compiler's own code |
 | F3 | **The workspace at the cut.** `FORK_DIR/workspace` is the snapshot whose row names the first effect of SITE that the parent started, plus a copy of the parent's run root at its recorded relative place, cut back to what existed when the snapshot was taken: the journal truncated to the row's `journal_bytes`, the attempt directories of the effects whose `started` record lies before that offset, and no derived view (`state.json`, which the continuation publishes again). No step of the fork can read what the parent's later steps recorded. The row's `journal_sha256` equals the digest of the first `journal_bytes` bytes of the parent's journal. The plan computed there (R3) has that effect as the only one in `runs_first`, and keeps exactly the commits before `journal_bytes`. The fork accepts that plan's token with `resume --accept-changes`. The reuse rule C10 is unchanged |
-| F4 | **The parent's path.** Every process of the continuation runs in a mount namespace in which `FORK_DIR/workspace` is at the parent workspace's absolute path, and the edited source file is at its original path when that lies outside the workspace (`bwrap --dev-bind / / --bind … --ro-bind …`). The parent's workspace, run root and source files are not written |
+| F4 | **The parent's path.** Every process of the continuation runs in a mount and PID namespace (its own `/proc`; every process ends when the command ends or its caller dies, by any signal) in which `FORK_DIR/workspace` is at the parent workspace's absolute path, and the edited source file is at its original path when that lies outside the workspace (`bwrap --dev-bind / / --bind … --ro-bind …`). The parent's workspace, run root and source files are not written |
 | F5 | **Refusals**, each before any step runs: the table below |
 | F6 | **The record.** `FORK_DIR/fork.json`, outside the bound workspace, so no step of the fork can read or change it: the parent's workspace path, run id, program digest, journal length and digest when the fork was made; the snapshot's `seq`, identity and `journal_bytes`; the site; each changed setting before and after; the fork's program digest; the accepted token. It is evidence. The runtime does not read it |
 | F7 | **Cost and tag.** A fork's own attempts are those whose `started` record lies at or after the snapshot's `journal_bytes` in F6, where the fork's journal starts to differ from the parent's. A fork is `inherited` evidence in the sense of the [checkpoint design's cost rule](orc_search_checkpoint_controller.md#47-the-cost-rule-and-the-evidence-tag): its journal holds results produced under another program. No whole-program claim rests on a fork |
@@ -492,6 +492,15 @@ The prototype differs from §3 to §5 in these points; the
 - **F9.** `--rerun` requires that the run's own program has nothing to accept
   over the cut journal, which is how a cut that moved shows under an
   unchanged program. It writes no `invalidated` record.
+- **F4.** The namespace has its own PID namespace and `/proc`
+  (`--unshare-pid --proc /proc`): `--die-with-parent` alone ends `bwrap` and
+  not its command (bubblewrap 0.9.0), so a stopped fork kept running. With it,
+  SIGTERM and SIGKILL of the caller leave no process. `resume`'s check for live
+  attempt processes then sees only the namespace's processes; no attempt
+  outlives its namespace, and a second continuation is refused by the
+  workspace lock. `tune` starts each `fork` with `PR_SET_PDEATHSIG` and turns
+  SIGTERM into the Ctrl-C path: the fork in flight is stopped, its workspace
+  removed, the report printed, exit 130 (`tune_interrupted`).
 - **Continuations** always launch calls with their input closed
   (`--no-chat`), whatever the parent used; the launch mode changes no digest.
 - **A pipeline whose steps write files that earlier steps read** is refused

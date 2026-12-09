@@ -6,15 +6,19 @@ figures), never its wording."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from tests import fork_tune_kit
-from tests.fork_tune_kit import PARENT_MODEL, SITE, build, tree_digest
+from tests.fork_tune_kit import PARENT_MODEL, SITE, SLEEPY, build, in_another_namespace_at, tree_digest, wait_for
 
 HAIKU = {"provider": "providers.claude", "model": "claude-haiku-5-5", "effort": "high"}
 LUNA = {"provider": "providers.codex", "model": "gpt-6-luna", "effort": "high"}
@@ -393,3 +397,45 @@ def test_a_check_committed_before_the_fork_is_not_the_forks_answer(tmp_path):
     forks = [row for row in _log(tmp_path) if row["tag"] == "inherited"]
     assert ({(row["check"], row["check_reached"], row["pass"]) for row in forks}, len(_lines(result, "tuned"))) == (
         {(False, False, False)}, 1), result.stdout
+
+
+# ---- a stopped tune leaves no process and prints what it did (review finding 6) ----------------------------------
+
+def _stopped_tune(tmp_path: Path, signum: int):
+    """A tune stopped by `signum`, sent to its process group as a terminal sends Ctrl-C, while the first fork runs
+    `docs`: (exit status, stdout, stderr, processes left in a fork's namespace)."""
+    kit = build(tmp_path / "k")
+    kit.stand_in('if flaw == "break":', SLEEPY)
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    (kit.control / "sleep").write_text("")
+    (tmp_path / "candidates.json").write_text(json.dumps([HAIKU]))
+    with open(tmp_path / "stdout", "w") as stdout, open(tmp_path / "stderr", "w") as stderr:
+        tune = subprocess.Popen([sys.executable, "-B", "-m", "orchestrator", "tune", run_id, "--snapshots",
+                                 str(tmp_path / "snaps"), "--candidates", str(tmp_path / "candidates.json"), "--out",
+                                 str(tmp_path / "out")], cwd=kit.ws, env=kit.env(), stdout=stdout, stderr=stderr,
+                                start_new_session=True)
+        try:
+            wait_for(kit.control / "started-docs", tune, "the first fork's docs step")
+            os.killpg(tune.pid, signum) if signum == signal.SIGINT else tune.send_signal(signum)
+            status = tune.wait(timeout=60)
+            time.sleep(2)
+            left = in_another_namespace_at(kit.ws)
+        finally:
+            for pid in in_another_namespace_at(kit.ws):
+                os.kill(pid, signal.SIGKILL)
+    return status, (tmp_path / "stdout").read_text(), (tmp_path / "stderr").read_text(), left
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGKILL])
+def test_a_terminated_tune_leaves_no_process_running(tmp_path, signum):
+    status, stdout, stderr, left = _stopped_tune(tmp_path, signum)
+    assert left == [], stderr[-400:]
+
+
+def test_ctrl_c_stops_the_fork_removes_its_workspace_and_prints_the_report(tmp_path):
+    status, stdout, stderr, left = _stopped_tune(tmp_path, signal.SIGINT)
+    assert (status, "Traceback" in stderr, "[tune_interrupted]" in stderr, left,
+            (tmp_path / "out" / "forks" / "001" / "workspace").exists(),
+            [line.split(None, 1)[:1] for line in stdout.splitlines()][:1]) == (
+        130, False, True, [], False, [["tune"]]), (stdout[-600:], stderr[-600:])

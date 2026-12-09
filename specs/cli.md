@@ -1350,9 +1350,18 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   workspace, run root, source or snapshots.
 - The namespace. Every process of a continuation runs under
   `bwrap --dev-bind / / --bind FORK_DIR/workspace PARENT_WORKSPACE
-  [--ro-bind COPY ORIGINAL ...] --chdir PARENT_WORKSPACE --die-with-parent`,
-  so it sees the fork's workspace at the parent's absolute path. It is not a
-  sandbox ([security](security.md#fork-namespace)).
+  [--ro-bind COPY ORIGINAL ...] --unshare-pid --proc /proc --chdir
+  PARENT_WORKSPACE --die-with-parent`, so it sees the fork's workspace at the
+  parent's absolute path, and every process it starts ends when the command
+  ends or when the `fork` (or `tune`) that started it dies, by any signal. It
+  is not a sandbox ([security](security.md#fork-namespace)).
+- Stopping. SIGTERM, SIGKILL or Ctrl-C of `fork` leaves no process of the
+  continuation; `fork --continue FORK_DIR` then continues it. A second
+  `--continue` while one runs is refused by the workspace lock
+  (`workspace_run_already_active`). `tune` starts each `fork` so that it dies
+  with `tune` by any signal; SIGTERM and Ctrl-C stop `tune` cleanly: the fork
+  in flight is stopped and its workspace removed, `[tune_interrupted]` is
+  printed, the report of what was done follows, and the exit is `130`.
 - A fork's own cost. A fork's run root carries the parent's run id and the
   parent's journal up to the snapshot, so `report` on it counts the parent's
   attempts before SITE too. Its own attempts are those whose `started` row

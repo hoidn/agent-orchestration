@@ -35,6 +35,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -269,3 +270,31 @@ def tree_digest(path: Path) -> str:
         elif entry.is_file():
             digest.update(entry.read_bytes())
     return digest.hexdigest()
+
+
+# At `docs`, while `kit/sleep` exists, the stand-in marks `kit/started-docs` and sleeps: a step to stop a run in.
+SLEEPY = '''if role == "docs" and (kit / "sleep").exists():
+    import time
+    (kit / "started-docs").write_text("")
+    time.sleep(20)
+if flaw == "break":'''
+
+
+def in_another_namespace_at(path: Path) -> list[int]:
+    """Pids of processes whose working directory is `path` in a mount namespace other than this one."""
+    mine, found = os.readlink("/proc/self/ns/mnt"), []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                if os.readlink(entry / "cwd") == str(path) and os.readlink(entry / "ns" / "mnt") != mine:
+                    found.append(int(entry.name))
+            except OSError:
+                continue
+    return found
+
+
+def wait_for(path: Path, process: subprocess.Popen, what: str) -> None:
+    deadline = time.monotonic() + 120
+    while not path.exists():
+        assert time.monotonic() < deadline and process.poll() is None, f"{what} did not start"
+        time.sleep(0.1)

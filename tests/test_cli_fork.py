@@ -6,15 +6,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from orchestrator.cli.commands.fork import own_usage
 from tests import fork_tune_kit
-from tests.fork_tune_kit import PARENT_MODEL, SITE, build, outcome, tree_digest
+from tests.fork_tune_kit import (PARENT_MODEL, SITE, SLEEPY, build, in_another_namespace_at, outcome,
+                                 tree_digest, wait_for)
 
 CHEAP = "claude-haiku-5-5"
 CHANGE = SITE.format("change")
@@ -244,3 +249,61 @@ def test_a_forks_run_root_holds_only_what_existed_before_the_step(tmp_path):
     assert ((run_root / "memo.jsonl").read_bytes() == parent_journal[:offset], attempts == before,
             sorted(name for name in files if not name.startswith("effects/"))) == (
         True, True, ["closed_program.json", "memo.jsonl", "run.json", "run.lock"]), files
+
+
+# ---- a fork's processes end with it (review finding 6) ------------------------------------------------------------
+
+def _start(kit, *argv: str) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-B", "-m", "orchestrator", *argv], cwd=kit.ws, env=kit.env(),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _sleepy_parent(tmp_path: Path):
+    kit = build(tmp_path / "k")
+    kit.stand_in('if flaw == "break":', SLEEPY)
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    (kit.control / "sleep").write_text("")
+    return kit, run_id
+
+
+def test_a_terminated_fork_leaves_no_process_running(tmp_path):
+    kit, run_id = _sleepy_parent(tmp_path)
+    fork = _start(kit, "fork", run_id, "--at", CHANGE, "--model", CHEAP, "--snapshots", str(tmp_path / "snaps"),
+                  "--into", str(tmp_path / "fork"))
+    try:
+        wait_for(kit.control / "started-docs", fork, "the forked docs step")
+        fork.send_signal(signal.SIGTERM)
+        fork.wait(timeout=30)
+        time.sleep(2)
+        left = in_another_namespace_at(kit.ws)
+    finally:
+        for pid in in_another_namespace_at(kit.ws):
+            os.kill(pid, signal.SIGKILL)
+    assert left == []
+
+
+def test_an_interrupted_fork_is_refused_beside_a_live_attempt_and_continues_after_it(tmp_path):
+    kit, run_id = _sleepy_parent(tmp_path)
+    into = tmp_path / "fork"
+    fork = _start(kit, "fork", run_id, "--at", CHANGE, "--model", CHEAP, "--snapshots", str(tmp_path / "snaps"),
+                  "--into", str(into))
+    first = None
+    try:
+        wait_for(kit.control / "started-docs", fork, "the forked docs step")
+        fork.send_signal(signal.SIGTERM)
+        fork.wait(timeout=30)
+        (kit.control / "started-docs").unlink()
+        first = _start(kit, "fork", "--continue", str(into))
+        wait_for(kit.control / "started-docs", first, "the continued docs step")
+        beside = kit.orc("fork", "--continue", str(into))
+        first.send_signal(signal.SIGTERM)
+        first.wait(timeout=30)
+    finally:
+        for pid in in_another_namespace_at(kit.ws):
+            os.kill(pid, signal.SIGKILL)
+    (kit.control / "sleep").unlink()
+    after = kit.orc("fork", "--continue", str(into))
+    assert (beside.returncode, "workspace_run_already_active" in beside.stderr, after.returncode,
+            outcome(after, into / "workspace")) == (2, True, 0, "DONE"), (
+        beside.stderr[-400:], after.stderr[-400:])

@@ -320,6 +320,13 @@ def write_sources(prepared: Prepared, into: Path) -> list[list[str]]:
     return binds
 
 
+def remove_tree(path: Path) -> None:
+    """Remove a directory tree that may hold directories without write permission (copied as the workspace had
+    them): make every entry writable, then remove it, raising on any error."""
+    subprocess.run(["chmod", "-R", "u+rwx", "--", str(path)], check=True, capture_output=True)
+    shutil.rmtree(path)
+
+
 def require_same_path(workspace: Path) -> None:
     probe = ["bwrap", "--dev-bind", "/", "/", "--bind", str(workspace), str(workspace), "true"]
     if shutil.which("bwrap") is None or subprocess.run(probe, capture_output=True).returncode:
@@ -328,10 +335,11 @@ def require_same_path(workspace: Path) -> None:
 
 def namespace(workspace: Path, into: Path, binds) -> list[str]:
     """The `bwrap` prefix that puts FORK_DIR/workspace at the parent workspace's path and each edited outside
-    source at its own (F4)."""
+    source at its own (F4). The command runs in a PID namespace of its own (with its own `/proc`), so every process
+    it starts ends when it ends or when the caller dies (`--die-with-parent`), by any signal."""
     sources = [option for copy, original in binds for option in ("--ro-bind", copy, original)]
     return ["bwrap", "--dev-bind", "/", "/", "--bind", str(into / "workspace"), str(workspace), *sources,
-            "--chdir", str(workspace), "--die-with-parent", "--"]
+            "--unshare-pid", "--proc", "/proc", "--chdir", str(workspace), "--die-with-parent", "--"]
 
 
 def inside(workspace: Path, into: Path, binds, arguments: list[str]) -> dict:
