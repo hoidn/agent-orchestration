@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
+import os
 from pathlib import Path
 import time
 
@@ -63,12 +64,12 @@ def _must_stand(attempt) -> bool:
 
 def attended(attempt_files, run_root: Path, directory: Path) -> bool:
     """The attempt's task turn ran in its CLI's terminal (`interactive.json`), or its `messages/` holds a message.
-    A `messages/` that cannot be listed counts as holding one."""
+    A `messages/` that cannot be opened or listed counts as holding one."""
     if attempt_files.exists("interactive.json"):
         return True
     messages = open_messages(run_root, directory)
     if messages is None:
-        return False
+        return os.path.lexists(run_root / directory / "messages")
     try:
         return bool(numbers(messages))
     except OSError:

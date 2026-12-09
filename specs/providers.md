@@ -1756,7 +1756,7 @@ A code the table does not name is never retried. A transient failure is still no
 - its `exit_info.error.type` is `provider_process_cleanup_failed`: the runtime could not show that
   the call's processes ended;
 - a person took part in the attempt: its directory holds `interactive.json` (the task turn ran in
-  the CLI's terminal) or its `messages/` holds a message, or cannot be listed. Other calls of the
+  the CLI's terminal) or its `messages/` holds a message, or cannot be opened or listed. Other calls of the
   same run are retried as usual;
 - a process of the attempt may be alive: before the `failed` row is written, a live same-user
   process carries a result locator under the attempt's directory (the scan `resume` applies to a

@@ -538,3 +538,15 @@ def test_a_map_items_undecidable_retry_does_not_cost_its_siblings_their_commits(
     assert process.returncode == 1, stderr
     assert _item(run_root, 0) == _item(run_root, 2) == [("started", 1), ("committed", 1)]
     assert _item(run_root, 1) == [("started", 1), ("failed", 1)]
+
+
+@pytest.mark.parametrize("mode", [0o300, 0o000])
+def test_never_retried_when_the_message_box_cannot_be_opened(tmp_path, mode: int) -> None:
+    attempt = _attempt(tmp_path)
+    _message(attempt)
+    box = attempt.authority.run_root / ATTEMPT / "messages"
+    box.chmod(mode)
+    try:
+        assert retry.retry_time(attempt, _failure(), 0) is None
+    finally:
+        box.chmod(0o700)
