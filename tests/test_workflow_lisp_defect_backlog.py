@@ -156,7 +156,9 @@ let-proc-arm-binder-if-condition-passed-other-module, -copy-in-own-arm(-beside-c
 -macro-two-modules-command-in-lib and -nested-macro-two-modules, and its differential the open row
 let-proc-arm-binder-two-modules-own-local; its guard (an arm in a procedure whose name two modules define keeps
 `main`'s behaviour) put -two-modules-beside-command back in KNOWN, and its review entered the open rows
--two-modules-own-local-generic(-callee).
+-two-modules-own-local-generic(-callee). The re-review of that design's Task 3 (parked, 2026-12-08) found the open
+rows generic-instance-local-other-module(-passed-effect, -non-generic) and the twin control
+let-proc-local-name-two-modules-generic (digest pinned).
 """
 
 from __future__ import annotations
@@ -304,6 +306,9 @@ KNOWN: dict[str, tuple] = {
     "let-proc-arm-binder-two-modules-own-local": CAPTURED_COMMAND,
     "let-proc-arm-binder-two-modules-own-local-generic": CAPTURED_COMMAND,
     "let-proc-arm-binder-two-modules-own-local-generic-callee": CAPTURED_COMMAND,
+    "generic-instance-local-other-module": ("refused", "proc_ref_unknown"),
+    "generic-instance-local-other-module-passed-effect": ("refused", "proc_ref_unknown"),
+    "generic-instance-local-other-module-non-generic": ("refused", "proc_ref_unknown"),
     "effect-literal-argument-consumer-match-arm": crash("CheckedFormError",
                                                         "contracts/closed_program/check.py:_Checker._validate_closed_body"),
     "procref-parameter-self-apply": refused("proc_ref_binding_parameter_unsupported"),
@@ -661,6 +666,9 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "let-proc-arm-binder-two-modules-own-local": CAPTURED_COMMAND,
     "let-proc-arm-binder-two-modules-own-local-generic": CAPTURED_COMMAND,
     "let-proc-arm-binder-two-modules-own-local-generic-callee": CAPTURED_COMMAND,
+    "generic-instance-local-other-module": refused("proc_ref_unknown"),
+    "generic-instance-local-other-module-passed-effect": refused("proc_ref_unknown"),
+    "generic-instance-local-other-module-non-generic": refused("proc_ref_unknown"),
 }
 
 # Every row and its wanted outcome, frozen at T0 and never edited: a row is never deleted silently and a
@@ -1115,6 +1123,10 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "let-proc-arm-binder-two-modules-own-local": ("value", 105, "l"),
     "let-proc-arm-binder-two-modules-own-local-generic": ("value", 105, "l"),
     "let-proc-arm-binder-two-modules-own-local-generic-callee": ("value", 105, "l"),
+    "let-proc-local-name-two-modules-generic": ("value", 67, "ape", "ape"),
+    "generic-instance-local-other-module": ("value", 50),
+    "generic-instance-local-other-module-passed-effect": ("value", 50, "ape"),
+    "generic-instance-local-other-module-non-generic": ("value", 50),
     "local-if-match-procedure-copied-twice": ("value", 1725),
     "binder-origin-local-from-other-module-macro": ("value", 7),
     "binder-origin-same-named-files": ("value", 57, "e", "l"),
@@ -1374,6 +1386,8 @@ T95_KEPT = "(let* ((w (+ v 10)) (r (bind-proc (proc-ref add) :n VALUE))) CALL)"
 EACHL = "(defproc eachl ((f ProcRef[Int -> Int]) (xs List[Int])) -> List[Int] (list/map-effect ((x xs)) :max 2 (f x)))"
 WQ = "(defproc wq ((f ProcRef[Int -> Int]) (v Int)) -> Int (let* ((w (workflow-ref lib-w))) (f v)))"
 APE = f"(defproc ape ((f ProcRef[Int -> Int]) (v Int)) -> Int (+ (f v) {E('ape', 0, 'Int')}))"
+LOCAL_P = "(defproc p FORALL((k Int)) -> Int (let* ((a k)) (let-proc ((r ((x Int)) -> Int (+ x a))) USE)))"
+GENERIC_LOCAL_P = LOCAL_P.replace("FORALL(", ":forall (T) ((t T) ")
 MKC = "(defmacro mkc (x) (bind-proc (proc-ref add) :n (+ x 0)))"
 MKC_RUN = "() -> Int (let* (ARGS (ra (mkc A)) (rb (mkc B))) (+ (apply1 ra 1) (* 1000 (apply1 rb 1))))"
 T95_LOCAL = ("(let* ((r (bind-proc (proc-ref add) :n VALUE))) (let-proc ((g ((q Int)) -> Int (r q))) "
@@ -2568,6 +2582,21 @@ ROWS: dict[str, Row] = {
                         head="(import lib :as L) (export run)"),
         "lib.orc": ARM_OWN_LIB.replace("(defproc p ((f ProcRef[Int -> Int]) (k Int))",
                                        "(defproc p :forall (T) ((f ProcRef[Int -> Int]) (k Int) (t T))")}),
+    # Open on `main` 64d38ab99, found by the re-review of binding-identity Task 3 (parked, 2026-12-08): a procedure of
+    # `lib` whose `let-proc` local is called by name, or, generic, passed to a procedure lowered on its own, refused
+    # where `m` calls it (`proc_ref_unknown`; `lib`'s own `run` calling it gives 50, and a generic local passed to a
+    # pure procedure runs). `m` looks the local up by a generated name it registered only for a procedure of its own.
+    "generic-instance-local-other-module": two(value(50), '() -> Int (L.p "s" 40)', (),
+        (GENERIC_LOCAL_P.replace("USE", "(r 10)"),), exports="p"),
+    "generic-instance-local-other-module-passed-effect": two(value(50, "ape"), '() -> Int (L.p "s" 40)', (),
+        (GENERIC_LOCAL_P.replace("USE", "(ape (proc-ref r) 10)"), APE), exports="p ape"),
+    "generic-instance-local-other-module-non-generic": two(value(50), "() -> Int (L.p 40)", (),
+        (LOCAL_P.replace("FORALL(", "(").replace("USE", "(r 10)"),), exports="p"),
+    # Its twin control, right on `main` and at `main`'s digest: `m`'s `p` is the same text at the same line and
+    # column, so the two locals share one generated name and `m` finds it.
+    "let-proc-local-name-two-modules-generic": two(value(67, "ape", "ape"), '() -> Int (+ (p "s" 7) (L.p "s" 40))',
+        (GENERIC_LOCAL_P.replace("USE", "(ape (proc-ref r) 10)"), APE),
+        (GENERIC_LOCAL_P.replace("USE", "(ape (proc-ref r) 10)"), APE), exports="p ape"),
     # Open, found by that differential, the same on `main` and unchanged by the fix (value and digest): a local whose
     # body reads a `match` in an `if` condition and in a branch, called twice, in a procedure copied twice into the
     # workflow: the first copy gives the second's value (1717 where 1725 is right; one copy, or the `match` in only one
@@ -3372,6 +3401,8 @@ MAIN_DIGESTS = {
         "sha256:4e4c323bae0505b520260944ee74cc9d22688c103e90275ef3293268b3a02ea4",  # main 84b9dca89
     "let-proc-arm-binder-nested-macro-two-modules":
         "sha256:bad6f350926fd31d366b2e3019ebca805699de63a5a7bfe5fdfca019125114fd",  # main 84b9dca89
+    "let-proc-local-name-two-modules-generic":
+        "sha256:4f22dde13e073da7977a90c5c302aad61c77c104a9a5020bf9af3e7635c13e31",  # main 64d38ab99
 }
 
 
