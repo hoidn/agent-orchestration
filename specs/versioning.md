@@ -2062,6 +2062,21 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   `python_parallel_map_items_untyped`. No Python source that builds today changes its generated
   text, source map or program digest. No target and no row in the compatibility table
   ([frontend design](../docs/design/python_workflow_frontend.md#parallel-map)).
+- **Frozen command closures.** `"frozen": true` on a command boundary row of the commands manifest
+  is given a meaning ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen
+  closures"): the configuration row of that binding in the closed program carries the key, the run
+  header carries the optional field `frozen_closures`
+  ([State](state.md#evaluated-execution-persistence-profile-target-235)), and a reached frozen
+  command whose declared closure changed is refused with `frozen_closure_changed`. No target is
+  added. No closed program, digest, effect identity, header or journal row of a program whose
+  manifests lack the key moves, and its recorded runs resume (a generated differential against
+  the base, `tests/test_frozen_closure_differential.py`, and the closed-program corpus show it).
+  One exception: a manifest that already carried a key named `frozen` compiled before with the key
+  ignored, and now builds another program (with `true`), the same program (with `false`), or is
+  refused with `command_boundary_manifest_invalid` (any other value, or `true` on a certified
+  adapter or on a row with no closure entry); a run of it recorded before with `true` is refused by
+  `resume` with `resume_program_changed`. No tracked manifest carries the key. A release that does
+  not know `frozen_closures` refuses a header that has it. No row in the compatibility table.
 
 ### Run-time corrections without a new target
 

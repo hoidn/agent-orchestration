@@ -5,11 +5,13 @@ machine can check without trusting the machine that produced it: a rule that sto
 agent changes a check's files, the evidence a check must leave to be run again, the `attest` and
 `verify` commands, and the format of the record (a "receipt").
 
-**Status.** `Proposed, not accepted` (2026-12-09). Nothing here is built. It was written for a
-pitch track and has had no review. Until it is accepted and built, use what exists: `resume`
-refuses a run whose verifier changed, after the fact ([What Is True Today](#what-is-true-today)).
-Read against `main` at `2af5ad09c`. This page is not copy-safe guidance: the commands `attest` and
-`verify`, the manifest key `frozen` and the code `frozen_closure_changed` do not exist.
+**Status.** `Proposed, not accepted` (2026-12-09). It was written for a pitch track and has had no
+review. The frozen rule, F1 to F6, is built on branch `pivot/attest` and not merged; where it is
+merged, [Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235) ("Frozen
+closures"), [State](../../specs/state.md#evaluated-execution-persistence-profile-target-235) and the
+[CLI diagnostics](../../specs/cli.md#diagnostics) own its behaviour, and this page's F contracts do
+not. F7 and the contracts E, B, S, V and K are not built: the commands `attest` and `verify` do not
+exist. Read against `main` at `2af5ad09c`. This page is not copy-safe guidance.
 
 **What it owns and what it consumes.** It owns the contracts numbered below (F, E, B, S, V, K; the
 ids are local to this page). It consumes, and changes only where a contract says so: the command

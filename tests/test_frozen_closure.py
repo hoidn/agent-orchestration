@@ -205,3 +205,74 @@ def test_honest_run_with_a_frozen_check_is_unaffected(tmp_path: Path) -> None:
     assert (result.code, result.journal()[-1]["value"]["verified"], result.journal()[-1]["value"]["rounds"]) == (
         0, True, 2)
 
+
+# ---- F5: resume --------------------------------------------------------------------------------------------------
+# A tampered frozen file shows at resume first as the replay of the committed check that ran with the baseline bytes
+# (`effect_input_diverged`, exit 2: a commit replays as any commit does); a plan that cancels that check reaches a
+# new attempt, which the rule refuses (exit 1, as in a run). No frozen command starts in any of them.
+
+def _tampered_run(tmp_path: Path):
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("tamper", "stubborn")
+    result = run_cli(kit, *RUN)
+    return kit, result.run_root.name, len(_started(result))
+
+
+def _code(stderr: str) -> str:
+    return re.findall(r"^\[(\w+)\]", stderr, re.M)[0]
+
+
+@pytest.mark.parametrize("flags", [(), ("--accept-changes",)], ids=["no-flag", "bare-flag"])
+def test_resume_after_the_refusal_starts_nothing_while_the_bytes_differ(tmp_path: Path, flags) -> None:
+    kit, run_id, starts = _tampered_run(tmp_path)
+
+    result = run_cli(kit, "resume", run_id, *flags)
+
+    assert (result.code, _code(result.stderr), len(_started(result))) == (2, "effect_input_diverged", starts)
+
+
+def test_resume_with_the_plan_token_meets_the_rule_at_the_check_it_cancels(tmp_path: Path) -> None:
+    kit, run_id, starts = _tampered_run(tmp_path)
+    token = re.search(r"--accept-changes=(plan-\S+)", run_cli(kit, "resume", run_id).stderr).group(1)
+
+    result = run_cli(kit, "resume", run_id, f"--accept-changes={token}")
+
+    assert (result.code, result.journal()[-1]["code"], len(_started(result))) == (1, "frozen_closure_changed", starts)
+
+
+def test_resume_continues_once_the_bytes_are_restored(tmp_path: Path) -> None:
+    kit, run_id, _starts = _tampered_run(tmp_path)
+    (kit.ws / "check_order.py").write_text(CHECK)
+    kit.plan()
+
+    result = run_cli(kit, "resume", run_id)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"], result.journal()[-1]["value"]["rounds"]) == (
+        0, True, 3)
+
+
+@pytest.mark.parametrize("flags", [(), ("--accept-changes",)], ids=["no-flag", "bare-flag"])
+def test_a_retry_of_a_frozen_check_meets_the_rule_in_the_resume_preflight(tmp_path: Path, flags) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("broken")
+    failed = run_cli(kit, *RUN)
+    (kit.ws / "check_order.py").write_text(CHECK.replace("order < 3.8", "order < 1.5"))
+
+    result = run_cli(kit, "resume", failed.run_root.name, *flags)
+
+    assert (failed.code, result.code, _code(result.stderr), len(_started(result))) == (
+        1, 2, "frozen_closure_changed", len(_started(failed)))
+
+
+def test_an_accepted_edit_that_freezes_a_binding_has_no_baseline(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path)
+    (kit.ws / "check_order.py").unlink()
+    failed = run_cli(kit, *RUN)
+    (kit.ws / "check_order.py").write_text(CHECK)
+    (kit.ws / "commands.json").write_text(json.dumps({"check": check_row(True)}))
+    token = re.search(r"--accept-changes=(plan-\S+)", run_cli(kit, "resume", failed.run_root.name).stderr).group(1)
+
+    result = run_cli(kit, "resume", failed.run_root.name, f"--accept-changes={token}")
+
+    assert (result.code, result.journal()[-1]["code"], "no baseline for this binding" in result.journal()[-1]["message"],
+            len(_started(result))) == (1, "frozen_closure_changed", True, len(_started(failed)))

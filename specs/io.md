@@ -397,9 +397,45 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     static declaration carries. After the command exits the
     runtime rehashes the closure and fails the attempt with
     `command_closure_written` when the evidence changed. There is no startup scan of all effects or
-    routes, no protection of a closure from other effects or from run-root
+    routes, no protection of the closure of a binding that is not frozen
+    (next item) from other effects, no protection of any closure from run-root
     bookkeeping, and no rollback. A memo hit creates no attempt and performs
     no destination check. Commands run with `PYTHONDONTWRITEBYTECODE=1`.
+  - Frozen closures. A command boundary row of the commands manifest (flat or
+    in the `workflow-command-boundaries.v1` envelope) may carry
+    `"frozen": true`. A value other than a JSON boolean, the key on a
+    `certified_adapter` row, or the key on a row whose closure (shared plus
+    local) has no entry refuses the build with
+    `command_boundary_manifest_invalid`; `"frozen": false` is the same as no
+    key. The configuration row of a frozen binding in the closed program
+    carries `"frozen": true` and the checker accepts the key with no other
+    value; a row that is not frozen carries no key, so a program whose
+    manifests do not use it keeps its closed program, digest and effect
+    identities. The key enters no `input_parts`. When a host run is
+    published, before its run root is made, the runtime resolves the declared
+    closure entries of every frozen binding (root and imported configurations,
+    C2 encoding) and writes them in the run header as `frozen_closures`
+    ([State](state.md#evaluated-execution-persistence-profile-target-235)); an
+    entry that cannot be read refuses the run with
+    `command_closure_unreadable`, exit 2, and no header is written. Before each
+    new attempt of a frozen command (a first attempt or a retry, in a run or a
+    resume, serial or in a parallel map; not the replay of a commit), after its
+    evidence is resolved and before `started`, the declared entries of the live
+    evidence (keys without a token position) must equal the baseline row of
+    its binding (`scope` and `boundary`): otherwise the attempt is refused with
+    `frozen_closure_changed`, naming the entry, the digest at the start of the
+    run, the digest now and the step. A binding with no baseline row, or whose
+    declared entries are not the baselined ones (after an accepted edit that
+    freezes a binding or changes a frozen closure), is refused with the same
+    code and the reason `no baseline for this binding`. The baseline is never
+    rewritten: resume refuses while the bytes differ, whatever
+    `--accept-changes` form is given, and continues once they are restored. A
+    deleted frozen entry is `command_closure_unreadable`, as for any closure.
+    Confined children ignore the key: their closures are pinned in the image
+    and their header has no baseline. The rule is detection between attempts,
+    not confinement: a file the command reads but does not declare, a change
+    made and reverted between two attempts, and the interpreter are not
+    covered.
   - C7: a changed manifest or stable command changes the program digest and
     refuses resume with `resume_program_changed`; a changed bound file
     diverges only the effects that bind it, `effect_input_diverged` at the

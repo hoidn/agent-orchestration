@@ -684,6 +684,34 @@ compilation; public `resume` still checks recorded source/configuration
 currentness before reusing retained authority. Rewriting source or manifests
 is a migration and does not promise cross-build resume.
 
+### Freezing a check an agent must not change
+
+When a command checks an agent's work, an agent of the same run can edit the
+check script, and a later check then runs the weaker script. Add
+`"frozen": true` to that command's row:
+
+```json
+{"check": {"stable_command": ["python", "check.py"], "closure": ["check.py"], "frozen": true}}
+```
+
+The run records the bytes of the row's declared closure before its first step
+(`frozen_closures` in `run.json`). If they differ when the command is about to
+start again, the run ends `failed` with `frozen_closure_changed`, naming the
+file and both digests, and the check does not start. Restore the file and
+`resume`; no `--accept-changes` form accepts the change.
+
+Freeze only the verifier: the closure lists the check script and any held-out
+test directory. Pass the files being checked as arguments (`:argv` path
+values); they are expected to change, and the rule does not read them. Do not
+freeze a command whose files an agent is meant to change (a test suite the agent
+writes, a script it repairs); leave that row without the key, or split the
+held-out part into its own frozen row. A file the script reads but the closure
+does not declare is not covered, so declare its directory. The rule detects a
+change between attempts; it does not stop the write, and it is not applied in
+confined children, whose closures are already pinned in their image. Contract:
+[Step IO](../specs/io.md#evaluated-command-and-provider-io-target-235),
+"Frozen closures".
+
 <a id="a-complete-235-recipe-compile-run-resume-report-invalidate"></a>
 
 ### A complete recipe: compile, run, resume, report, invalidate
