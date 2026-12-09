@@ -29,7 +29,8 @@ and in the fork step; and by the coordinator's decision of the same day, a read-
 the start grace (N5). Both are built. The session-only trust ran live through the built turn on
 `agy` 1.5.23 (L3 stage D, 2026-12-03), and through the fork step on the same release (the fork
 plan's L2); the hold of the start grace and a dialog shown all the same are covered by stand-ins
-only.
+only. **Typed lines in `activity.txt`** (N9; plan T4.1) are built for Claude and Codex, tested
+with stand-ins only; `agy` has none (N9). The usage rule after L2 (plan T4.2) is not built.
 The plan orders the work and holds the ledger, the live checks and the owner's decisions. This
 page is not copy-safe guidance; the [providers spec](../../specs/providers.md#interactive-task-turns-run---chat)
 owns the built behavior.
@@ -454,7 +455,7 @@ Every line is an object with `timestamp`, `ordinal`, `type` and `payload`; some 
 | `task_started` | `payload.type` | yes | `turn_attribution` (with `turn_trigger`), `root_turn_id`, `started_at` |
 | `task_complete` | `payload.type` | yes | `root_turn_id`, `completed_at`, `last_agent_message` |
 | `turn_aborted` | `payload.type` | yes | `reason`, `root_turn_id`, `completed_at` |
-| `item_completed` | `payload.type` | yes | `thread_id`, `item` (with `id` and `type`) |
+| `item_completed` | `payload.type` | yes | `thread_id`, `item` (with `id` and `type`; a `UserMessage` item's `content`, *Store*) |
 | `token_count` | `payload.type` | no | `info` (with `total_token_usage`, `last_token_usage`), `rate_limits` |
 | `thread_settings_applied` | `payload.type` | no | `thread_id`, `thread_settings` |
 | `thread_goal_updated` (0.164 to 0.170 only) | `payload.type` | no | `threadId`, `goal` (with `status`) |
@@ -1046,7 +1047,7 @@ Two-turn's deadline is unchanged: `t0 + :timeout-sec`, taken before the task tur
 | `interactive.json` | Created exclusively before the client starts | `{"schema_version": "interactive_task_turn.v1", "cli", "reservation"}`: the adapter's reservation, as `phased-attempt.json` holds it. For Claude, also `"session_id"` |
 | `session.jsonl` | Created exclusively, mode 0600, when the client has ended | A byte copy of the session's store file (Claude transcript, Codex rollout) as it stood at hang-up. It is unmasked provider content, as `stdout.txt` is, and is labelled so wherever it is linked |
 | `interactive-turn.json` | Created exclusively when the client has ended, however the turn ended (`interactive_turn.v1`) | The session id; how the turn ended (`idle`, `timeout`, `signal`, `client_exited`, `not_taken`, `session_switched`, or the failure code for any other failure); `typed`, the number of lines a person submitted; `peer`, the number of messages from other Claude sessions; `models`, the models the assistant rows name (Claude `message.model`, Codex `turn_context`); for Claude, the last registry `sessionId` and `status` the poll saw |
-| `activity.txt` | Appended | At start, one line with the attach commands. Then one line when the turn ends, one when a hold starts and one when it ends, and, with tranche T4, one `Operator (terminal): <text>` line per typed line, written by the end rule's poller. The contract launches then append their readable streams, as for two-turn |
+| `activity.txt` | Appended | At start, one line with the attach commands. Then one line when the turn ends, one when a hold starts and one when it ends, and, for Claude and Codex, one `Operator (terminal): <text>` line per typed line (`typed`'s rows, in order; Codex: a `UserMessage` item's `content` text), terminal-safe as an operator message's, written by the end rule's poller. `agy` gets none: a `USER_INPUT` row's `content` wraps the line in text the CLI adds, whose end is not established. The contract launches then append their readable streams, as for two-turn |
 | `stdout.txt`, `stderr.txt` | Appended by the contract launches | The client has no pipe |
 | `usage.json` | As two-turn D6 | N12 |
 | `prompt.txt`, `result.json` | Unchanged | |
