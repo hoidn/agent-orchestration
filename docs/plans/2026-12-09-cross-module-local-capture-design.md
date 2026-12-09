@@ -3,14 +3,15 @@
 Design (role: design; artifact: design document), 2026-12-09, against `main` `4b524528d`. Written on Opus at the
 coordinator's decision: the design role runs on Fable, whose weekly limit is reached until 2026-12-12.
 
-**Status: designed, not built.** It is the fix of the Defect Table rows `cross-module-local-capture-…` of the
-[backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md) and of the matching open line of
-[specification §7.8](../design/workflow_lisp_frontend_specification.md#78-procedure-references), and the precondition
-of the parked Task 1 of the cross-module local identity design (that design and Task 1's code are only on branch
-`worktree-agent-a4f74b150b2fb4123`, tip `a2fe716b1`, `docs/plans/2026-12-09-cross-module-local-identity-design.md`
-there). Behaviour stays owned by §7.8 and by the backlog plan's Defect Table and ledger; until the tasks below
-merge, `main` behaves as they record. Nothing here is copy-safe source. Every number comes from the probes and
-prototypes in [What was run](#what-was-run).
+**Status: folded into the `0.5.0` batch** (the coordinator's ruling of 2026-12-09 on the review: the fix does not
+land alone under rule 2). Designed, not built. It is the fix of the Defect Table rows `cross-module-local-capture-…`
+of the [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md) and of the matching open line of
+[specification §7.8](../design/workflow_lisp_frontend_specification.md#78-procedure-references), and the
+precondition of the parked Task 1 of the [cross-module local identity
+design](2026-12-09-cross-module-local-identity-design.md) (Task 1's code is on branch
+`worktree-agent-a4f74b150b2fb4123`, tip `a2fe716b1`). Behaviour stays owned by §7.8 and by the backlog plan's Defect
+Table and ledger; until the batch merges, `main` behaves as they record. Nothing here is copy-safe source. Every
+number comes from the probes and prototypes in [What was run](#what-was-run).
 
 ## Decision in brief
 
@@ -26,25 +27,35 @@ prototypes in [What was run](#what-was-run).
    types. In one module neither happens. `closed/names.py:Renamer.ref` (kc, kc3) is the open one-module row
    `effect-literal-argument-bind-proc-local`; `closed/names.py:_unify_type_params` is the twin's shared local
    name, Part N's class.
-2. **Recommended: Option B, narrow (`B1`).** A copy drops each stale row whose value is a parameter it renamed (the
-   test the one-module expansion applies), and a row matches a kept owner's own parameter of the same nominal
-   declaration. Two clauses keep `main`'s outcome: a row under an `if` (the copied-twice class) and a row that
-   finds an equal-identity binder of the caller (a wrong value whose correction moves digests). Wider variants
-   were measured and set aside for crash → wrong: renaming by binder (4), matching any binder of the declaration
-   (44), deleting the reference refusal `_binders_readable_in` (16 refused → crash). Option A (copy the unexpanded
-   body) turns right programs refused; Option C (alias identities in the closed build) changes three places to
-   reach a program unlike the one-module one.
-3. **Task 1, rule 2, now**: 830 of the 118,216 programs and 37 of the 844 computed variants go from crash to right,
-   and nothing else changes (every gate 0). **Task 2, rule 3, in the `0.5.0` batch**: the rule-2 clause deleted,
-   16 wrong → right, with or before binding-identity Task 3.
-4. **Identity Task 1 on top:** its guards stay, with the kept-owner guard's first clause narrowed to captures that
-   are not a parameter or a field of one (28 more programs right on `sub.jsonl`, identity Task 1's other outcomes
-   unchanged). Each remaining guard hides a class Task 1 leaves: G2 the shapes the narrow criterion keeps
-   crashing, the `ProcRef` guard site 2 (kc3 shows a `ProcRef` parameter was never the condition), G3 site 3 until
-   N, the arm and `if` guards their own classes. Unguarded it exposes 278 refused → crash and 50 refused → wrong.
-5. **N, K, binding-identity Task 3 and `pat2`** are untouched by Task 1: the identity design's 23 twin probes and
-   site 3's 209 crashes are `main`'s, and `pat2` shares no file and no mechanism (on `pat2`, `B1` changes the same
-   830 programs to the same digests).
+2. **Recommended: Option B in its batch form (`BB`), in the `0.5.0` batch (rule 3).** A copy drops each stale row
+   whose value is a parameter it renamed (the test the one-module expansion applies), unless an `if`, `cond` or
+   `match` of the copy holds a capture row (the copied-twice class: then the copy keeps every row and `main`'s
+   crash); a row matches a kept owner's own parameter of the same nominal declaration. There is no rule-2 clause,
+   so finding 9's wrong value is corrected and its digest moves. Wider variants were set aside for crash → wrong:
+   renaming by binder (4), matching any binder of the declaration (44), deleting the reference refusal
+   `_binders_readable_in` (16 refused → crash). Option A (copy the unexpanded body) turns right programs refused;
+   Option C (alias identities in the closed build) changes three places to reach a program unlike the one-module
+   one.
+3. **Why not rule 2 (the review).** The first form, `B1`, kept `main`'s outcome per row and per node and measured
+   830 crash → right and nothing else on the 118,216; the review's 4,814 programs gave it 130 crash → wrong and 9
+   crash-site changes. `main`'s crash is an outcome of the whole program: where one part of a program gives
+   finding 9's wrong value and another crashes on a stale row, any fix of the crash exposes the wrong value (review
+   finding 5). Only correcting finding 9 makes such programs right, a rule-3 change. `B1w` (both clauses decided
+   over the whole copy, rule-2 clause kept) is the documented fallback: crash → wrong 0 on the 118,216 (827 crash →
+   right) and on the review's 4,814 (92 crash → right), every other gate 0; only finding 5's class keeps it from 0
+   (`f3-composite`: 66 for 76).
+4. **Batch-form figures** (against `main`). The 118,216: 845 changed, 829 crash → right and 16 wrong → right with
+   the digest moved (finding 9's value corrected). The review's 4,814: 202 changed, 185 crash → right and 17 wrong →
+   right with the digest moved. On both, crash → wrong 0, digest moved with the value unchanged 0, every other gate
+   0. The 844 computed variants: 37 crash → right. The backlog module: the three rows of this class right, 508
+   pass.
+5. **Composition.** Identity Task 1 (`a2fe716b1`) on the batch form, on `sub.jsonl`: with its guards as built,
+   1,301 refused → right and the batch form's 314 crash → right, refused → wrong 0, kc3's 24 refused → crash as on
+   its branch; with the kept-owner guard's first clause narrowed, 1,329 refused → right, the rest the same. None of
+   its guards can be deleted yet (each hides a class this fix leaves). `pat2` (`bdf6bffa5`) with the batch form
+   changes exactly the batch form's 845 programs, at its digests, and none of `pat2`'s own changes. The identity
+   design's 23 twin probes and site 3's 209 crashes are `main`'s, so N and K land as designed, and binding-identity
+   Task 3 lands in either order.
 
 ## What was run
 
@@ -55,10 +66,12 @@ nothing is committed to `orchestrator/`.
 
 | Tree | What it is | Script |
 | --- | --- | --- |
-| `main` | `4b524528d` | - |
+| `main` | `4b524528d`; `4b3d304a4`, to which the design is rebased, has the same `orchestrator/` | - |
 | `F` | Option B's part B: a copied body loses the capture rows whose value is a renamed parameter | `apply_F.py` (`F.diff`) |
 | `Fi`, `Fg`, `Fgi` | `F` with the `if` clause, the rule-2 clause, both | `apply_Fi.py`, `apply_Fg.py` |
-| `B1` | `Fgi` with B-T narrowed to a kept owner's own parameter: the recommended Task 1 | `apply_T2.py` (`B1.diff`) |
+| `B1` | `Fgi` with B-T narrowed to a kept owner's own parameter: the first form (rule 2), set aside after review | `apply_T2.py` (`B1.diff`) |
+| `BB` | `F`, the branch clause decided over the whole copy (`if`, `cond`, `match`), no rule-2 clause, B-T narrowed: the batch form, recommended | `apply_whole.py` (`BB.diff`) |
+| `B1w` | `BB` with the rule-2 clause, also decided over the whole copy: the review's variant, the rule-2 fallback | `apply_whole.py --rule2` |
 | `H`, `T`, `HT` | variants set aside: B by binder; B-T matching any binder of the same declaration; both | `apply_H.py`, `apply_T.py` |
 | `HT2` | `HT` with B2: `functions._binders_readable_in`'s whole-program refusal deleted | `apply_F2.py` (`HT2.diff`) |
 | `A` | Option A: an earlier module's procedure copied from its body before normalization (probes only) | `apply_A.py` (`A.diff`) |
@@ -69,13 +82,19 @@ nothing is committed to `orchestrator/`.
 | `t1B1g`, `t1B1k`, `t1B1p` | `t1B1` less G2; less the kept-owner guard; less the `ProcRef` guard | `apply_guards.py --no-g2`, `--no-kept`, `--no-procref` |
 | `t1B1n` | `t1B1` with G2 narrowed to an owner holding an `if` and the kept-owner guard narrowed to its `bind-proc` clause | `apply_narrow.py --g2if --keptbind` |
 | `t1B1q` | `t1B1` with the kept-owner guard's first clause narrowed to a capture that is not a parameter or a field of one | `apply_narrow.py --keptparam` |
+| `t1BB`, `t1BBq`, `t1uBB` | `t1`, `t1B1q`'s narrowing, `t1u` on `BB` instead of `B1` | `mk.sh` |
+| `pat2B1`, `pat2BB` | `pat2` with `B1`; with `BB` | `mk.sh` |
 
 Families. `all.jsonl`, 118,216 programs: the 114,219 of the cross-module local identity design (`clid/progs.jsonl`:
 the union, the Task 3 review and re-review families, `pat2`'s, XL, BK) and 3,997 more from that design's five
 review rounds (`clid3/out/rv4.jsonl`: kc, kc2, cx, mac, mac2, ko, g1, g1b and the probes ey, nest, imp, wfo, two;
 `clid3/fam/kc3.jsonl`; `rv-clid/nrm.jsonl`). `computed.jsonl`, 844: the kc, kc2 and kc3 programs with the entry's
 literal argument computed (`(p 2)` → `(p (+ 1 1))`). `sub.jsonl`, 10,314: the programs refused `proc_ref_unknown`
-on `main` (the only ones identity Task 1 can change), the 3,997 review programs and `computed.jsonl`.
+on `main` (the only ones identity Task 1 can change), the 3,997 review programs and `computed.jsonl`. The review of
+this design added `rv-xmlc/progs.jsonl`, 4,814 programs with hand values (`rv-xmlc/gen.py`: owners with one or two
+locals capturing a parameter, an alias, two parameters, a hidden or rebound name, in plain, `if`, `match`, `cond`
+and nested contexts, reached by 17 kinds of caller), and `rv-xmlc/minimal.py`, the minimal spellings of its
+findings.
 
 Each program is built in process on a tree (`clid/../t3r/urun.py`); the programs whose build or digest differs from
 `main`'s are built and run with `orchestrator run` on both trees (`measure.sh`) and classified by the columns of
@@ -97,7 +116,7 @@ from one `main` already has in one module.
 ### The three crash sites are three defects
 
 Each site was traced on `main` with a control: a program that reaches it with no other module's `let-proc` local
-resolved, so Task 1 plays no part. Probes `p0.py` and `p1.py` (values; `CSC` is a crash at
+resolved, so identity Task 1 plays no part. Probes `p0.py` and `p1.py` (values; `CSC` is a crash at
 `closed/command_templates.py:CommandScopeContext.bind`, `ref` the refusal `proc_ref_unknown`):
 
 | Probe | Shape | `main` |
@@ -248,64 +267,95 @@ nested calls then expand inside the copy with the renamed parameters live, as in
 - Complexity: small code, a large surface: it needs identity Task 1 and visibility of other modules' private
   procedures. Rejected.
 
-### Option B — drop the stale rows of a copy, and match a kept owner's parameter by declaration (recommended)
+### Option B — drop a copy's stale rows unless a branch of it holds a row, and match a kept owner's parameter by declaration (recommended, batch form)
 
-Two parts, each a small change at the place the defect is made (`B1.diff`, 70 lines with comments):
+Three parts, each a small change at the place the defect is made (`BB.diff`, 79 lines with comments):
 
 - **B, the stale rows (`functions.py`).** After a copied body is renamed and rewritten (the `rewrite` branch,
   after the `parameters_renamed` block), `_without_renamed_parameter_rows` removes the capture row of every `let*`
   binding whose value is a parameter the expansion renamed (`_reads_renamed_formal`): the criterion
   `_static_capture_row` applies where it makes a row. The value then reads the copy's fresh parameter by name, as
-  in one module. One helper of about 20 lines and its call (`apply_F.py`, with the clauses `apply_Fi.py`,
-  `apply_Fg.py`).
+  in one module (`apply_F.py`).
+- **The branch clause, decided over the whole copy (`functions.py`).** `_without_stale_rows` keeps every row of
+  the copy when any `if`, `cond` or `match` of the copied body holds a capture row, so that program keeps `main`'s
+  outcome. Two copies of one body in one frame bind equal identities, and a row read in a branch reads the later
+  copy's binder: on `main`, with no parameter row to crash first, `cx-let-only-two-calls` (a local capturing a
+  `let*` alias, under an `if`, `lib`'s `p` called twice from `m`) gives 35 where 109 is right, and in one module the
+  same program is refused `proc_ref_binding_parameter_unsupported`: the class of the open row
+  `local-if-match-procedure-copied-twice`. Dropping only some of a copy's rows exposes it (review findings 3 and 4
+  below). `cond` reaches the expansion as an `if`: the `f2-cond` and `f2-if` spellings build one closed program, and
+  the clause without `CondExpr` gives the same outcomes, so the `if` test covers it. `apply_whole.py`: one function
+  of 8 lines.
 - **B-T, a kept owner's parameter (`closed/command_templates.py`).** `CommandScopeContext._capture_row` also
   matches a retained binder whose type differs from the row's when the binder is a procedure parameter (`kind`
   `root`) written in the row binder's file (`origin`) and both types name one nominal declaration (the same
   `definition`): `Bx` in the rows of `lib::lo`, `lib::Bx` on its retained parameter (the second path above).
   `apply_T2.py`: one predicate of 4 lines.
 
-Two clauses of B keep `main`'s outcome where dropping the row would expose another defect or move a digest:
+There is no rule-2 clause. A stale row whose binder has an equal identity among the binders the body being
+normalized binds (`frame_binders`: a same-named procedure of the copying module with a parameter of the same name)
+is dropped like any other, so the value reads the copy's own parameter: finding 9's wrong value is corrected and
+its digest moves, which is why the fix belongs to the `0.5.0` batch (rule 3).
 
-- **The `if` clause.** A row inside an `if` branch of the copied body is kept. Two copies of one body in one frame
-  bind equal identities, and a row read under an `if` reads the later copy's binder: on `main`, with no parameter
-  row to crash first, `cx-let-only-two-calls` (a local capturing a `let*` alias, under an `if`, `lib`'s `p` called
-  twice from `m`) gives 35 where 109 is right, and in one module the same program is refused
-  `proc_ref_binding_parameter_unsupported`. It is the class of the open row `local-if-match-procedure-copied-twice`.
-  Without the clause, 4 cx programs (`*/two/ifpure/diamond`, `*/two/ifpure/twoargs`) go from crash to that wrong
-  value (72 for 109, 16053 for 16090).
-- **The rule-2 clause.** A row whose binder has an equal identity among the binders the body being normalized
-  binds (`frame_binders`) is kept. On `main` such a row reads that binder: a same-named procedure of the copying
-  module with a parameter of the same name, finding 9's wrong value. Dropping it corrects 16 xm values and moves
-  their digests, a rule-3 change that belongs to the `0.5.0` batch.
+**The first recommendation and the review.** The first form of this design (`B1`, under rule 2) decided its two
+keep clauses per row (the rule-2 clause: keep a row whose binder the caller binds) and per node (keep the rows
+under an `if`). It measured 830 crash → right and nothing else on the 118,216, but `main`'s crash is an outcome of
+the whole program, and the review's 4,814 programs (`rv-xmlc/gen.py`, with hand values; minimal spellings in
+`rv-xmlc/minimal.py`) gave 130 crash → wrong and 9 crash-site changes:
 
-Measured. B alone and its clause variants (`F` on the 118,216; the variants on the 624 programs `F` changes, which
-hold every program they can change, since each clause only keeps rows `F` drops), and the recommended Task 1 (`B1`:
-B with both clauses and B-T) on the 118,216:
+- **Finding 2** (`f1`): `lib`'s `P ((k Int) (j Int))` has a local capturing both; `m`'s own `P ((k Int))`, with a
+  command, calls `(L.P (+ k 10) 3)`. The rule-2 clause keeps `k`'s row (it reads `m`'s `k`) and drops `j`'s: 81
+  for 91, where `main` crashes on `j`'s row.
+- **Finding 3** (`f2-if`, `f2-match`, `f2-cond`): `lib`'s `P` has a local `r0` capturing a `let*` alias of `k`,
+  used in an `if`, `match` or `cond`, and a local `r1` capturing `k` outside it; `m` copies `P` twice. The per-node
+  clause kept `r0`'s row (under the `if`, which a `cond` becomes) and dropped `r1`'s, exposing the copied-twice
+  class: 26063 for 26100. A `match` was not covered at all, with the same result.
+- **Finding 4** (`f4-twiceif`): the same `P` copied twice under an `if` of the caller: the crash moves to
+  `closed/build.py:Definition.resolved_binding_name` (9 programs).
+- **Finding 5** (`f3-composite`): `m`'s `P` (with a command, kept) reads its own `k` through the copied `L.P`'s
+  stale row, finding 9's wrong value (51 for 61), while `lib`'s `Q`, copied into `run`, crashes on `main`. Any fix
+  of `Q`'s crash exposes the wrong value elsewhere in the program (66 for 76); no clause that keeps `main`'s
+  outcome per copy can prevent it. Correcting finding 9 (no rule-2 clause) makes it right.
 
-| Tree | changed | crash → right | wrong → right (digest moved) | crash → wrong | other columns |
-| --- | --- | --- | --- | --- | --- |
-| `F` | 624 | 604 | 16 | 4 | 0 |
-| `Fi` | 588 | 572 | 16 | 0 | 0 |
-| `Fg` | 606 | 602 | 0 | 4 | 0 |
-| `Fgi` | 570 | 570 | 0 | 0 | 0 |
-| `B1` | 830 | 830 | 0 | 0 | 0 |
+The batch form answers findings 3 and 4 by deciding the branch clause over the whole copy, with `cond` and `match`
+covered, and findings 2 and 5 by deleting the rule-2 clause. `B1w`, the review's variant that decides both clauses
+over the whole copy and keeps the rule-2 clause, is the [rule-2 fallback](#fallback-b1w-under-rule-2).
 
-"Other columns" are right on `main` then different, digest moved with the value unchanged, refused → crash or
-wrong, refusal code changed, builds but fails at run, log differs and crash site changed. The counts take the mac2
-programs `{gen,plain}/param/pure/before` as right at 114: their hand value, 115, is wrong (the generator adds 1 for
-`t`'s `q`, but that variant's `q` is `(+ (Z.filler 0) (L.p k))`; `Z.p 7` gives 24 and `T.q 40` gives 90). `F`'s
-changes by family: xm 294 (278 crash → right, the 16 wrong → right), cx 108, the union's elf3 87 and cscb 38, kc2
-37, ko 20, sp 12, xl 10, g1b 8, g1 4, mac2 4, mac 2; `main`'s multi-module `CommandScopeContext.bind` crashes go
-from 5,917 to 5,309, the rest other classes (the imported literal binder, computed captures, arm binders, the
-shapes below). The `if` clause gives up 36 cx `*/ifpure/*` programs (32 crash → right and the 4 crash → wrong).
-`B1`'s changes by family: xm 406, cx 138, the union's cscb 125 (the same programs counted in ccf, csc3 and
-t2impl) and elf3 87, ko 84, kc2 37, sp 12, lpv 11, xl 10, g1b 8, g1 4, mac2 4, mac 2; B-T adds the record
-parameters of a kept owner (xm `rec`, ko `Bx`/`Cx` direct) to `Fgi`'s 570. Every change is a
-`CommandScopeContext.bind` crash that now builds: `main`'s 7,397 such crashes on the 118,216 become 6,567, and
-site 3's 209 are unchanged. On `computed.jsonl` (844) the 37 kc2 programs go from crash to right and nothing else
-changes. The backlog module on `B1`: 508 pass and 3 fail, the three rows of this class now right
+Measured against `main`: B alone and its first-form clause variants (`F` on the 118,216; the variants on the 624
+programs `F` changes, which hold every program they can change, since each clause only keeps rows `F` drops); the
+first form `B1`; the batch form `BB`; the fallback `B1w`. "Review" is the review's 4,814 programs
+(`rv-xmlc/progs.jsonl`, `B1`'s row as the review measured it).
+
+| Tree | set | changed | crash → right | wrong → right (digest moved, value corrected) | digest moved, value unchanged | crash → wrong | other columns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `F` | 118,216 | 624 | 604 | 16 | 0 | 4 | 0 |
+| `Fi` | 118,216 | 588 | 572 | 16 | 0 | 0 | 0 |
+| `Fg` | 118,216 | 606 | 602 | 0 | 0 | 4 | 0 |
+| `Fgi` | 118,216 | 570 | 570 | 0 | 0 | 0 | 0 |
+| `B1` | 118,216 | 830 | 830 | 0 | 0 | 0 | 0 |
+| `B1` | review | 328 | 189 | 0 | 0 | 130 | 9 crash sites changed |
+| `BB` | 118,216 | 845 | 829 | 16 | 0 | 0 | 0 |
+| `BB` | review | 202 | 185 | 17 | 0 | 0 | 0 |
+| `B1w` | 118,216 | 827 | 827 | 0 | 0 | 0 | 0 |
+| `B1w` | review | 92 | 92 | 0 | 0 | 0 | 0 |
+
+"Other columns" are right on `main` then different, refused → crash or wrong, refusal code changed, builds but fails
+at run, log differs and crash site changed. The counts take the mac2 programs `{gen,plain}/param/pure/before` as
+right at 114: their hand value, 115, is wrong (the generator adds 1 for `t`'s `q`, but that variant's `q` is
+`(+ (Z.filler 0) (L.p k))`; `Z.p 7` gives 24 and `T.q 40` gives 90).
+
+`BB`'s changes by family: xm 424 (408 crash → right, the 16 finding-9 programs wrong → right), cx 138, the union's
+cscb 122 (the same programs counted in ccf, csc3 and t2impl) and elf3 87, ko 84, kc2 37, sp 12, xl 10, lpv 8, g1b 8,
+g1 4, mac2 4, mac 2. Against `B1`, the whole-copy branch clause gives up 3 cscb `plr1:*|arm|*` programs (a `match`
+of the copy holds a row) and the deleted rule-2 clause adds the 16 finding-9 xm programs and 2 xm `rec` `same-eff`
+programs (crash → right); `B1w` is `B1` less the same 3. Every crash → right is a `CommandScopeContext.bind` crash:
+`main`'s 7,397 such crashes on the 118,216 become 6,568 on `BB` (6,570 on `B1w`), and site 3's 209 are unchanged.
+On `computed.jsonl` (844) the 37 kc2 programs go from crash to right on `BB` and on `B1w`, and nothing else
+changes. The backlog module on `BB` and on `B1w`: 508 pass and 3 fail, the three rows of this class now right
 (`-control`, `-input-other`, `c-mod-lib-local-input`); the identity design's 23 twin probes give `main`'s outcome
-and digest.
+and digest on `BB`. `B1`'s changes by family were xm 406, cx 138, cscb 125, elf3 87, ko 84, kc2 37, sp 12, lpv 11,
+xl 10, g1b 8, g1 4, mac2 4, mac 2; the per-node `if` clause of the first form gave up 36 cx `*/ifpure/*` programs
+(32 crash → right and the 4 crash → wrong of `F`).
 
 Three wider variants were measured and set aside, each for crash → wrong:
 
@@ -339,15 +389,15 @@ Three wider variants were measured and set aside, each for crash → wrong:
   go to the `if` clause's kept crash, and 1 xl program changes its refusal code (`proc_ref_unknown`). It waits for
   those classes' fixes.
 
-- Digests: none moves for a program that compiles, with the rule-2 clause; without it, the 16 wrong → right. The
-  repaired copy is the one-module program: `ctl` builds at `ctl-one`'s digest `e040a8896f23`, `kc2-noloc` at
-  `kc2-noloc-direct`'s `0529ef4222ec`.
-- Resume: with both clauses no recorded run can be of a changed program (each crashed at build); rule 2. Deleting
-  the rule-2 clause is the rule-3 step.
+- Digests: the 16 finding-9 programs of the 118,216 (17 of the review's) move, each with its value corrected; no
+  other digest of a program that compiles moves. The repaired copy is the one-module program: `ctl` builds at
+  `ctl-one`'s digest `e040a8896f23`, `kc2-noloc` at `kc2-noloc-direct`'s `0529ef4222ec`.
+- Resume: a recorded run of a finding-9 program cannot be resumed across the move (rule 3, `v0.4.0` the last
+  release that resumes it); every other changed program crashed at build on `main`, so no run of it exists.
 - Capture routes: none added. The copy reads the parameter by name, so the closed program holds no capture slot
   for it, exactly as the one-module program; B-T changes which retained binder a row may match, not the routes.
   `pat2` is a different mechanism (Option C).
-- Complexity: one helper beside `_static_capture_row`, whose criterion it repeats; one predicate in
+- Complexity: two helpers beside `_static_capture_row`, whose criterion the first repeats; one predicate in
   `_capture_row`.
 
 ### Option C — bind the copy's parameter under the identity its rows name
@@ -363,7 +413,7 @@ parameter.
 - The cross-module copy would then lower to a capture read where the one-module program reads a name: a closed
   program, and digest, different from the one-module spelling's, for no difference in meaning.
 - Digests: none for programs that crash today; where the copying module binds an equal identity (finding 9), the
-  innermost alias is found first and the value is corrected, the same rule-3 move as Option B without its clause.
+  innermost alias is found first and the value is corrected, the same rule-3 move as Option B's batch form.
 - Capture routes: this is the shape of `pat2`'s mechanism (a value read from a slot found under the passing
   parameter's path), applied to `let*` rows. `pat2` itself does not cover this crash: its change routes a
   reference's bound value through a kept callee's capture slot (`closed/build.py:Builder._prepare_reference_capture`,
@@ -373,30 +423,59 @@ parameter.
 
 ## Recommendation
 
-Option B, in two steps.
+Option B in its batch form (`BB`), one task in the `0.5.0` batch (rule 3), beside N, K, binding-identity Task 3,
+`pat2` and the parked identity Task 1.
 
-- **Task 1 — B with both clauses and the narrowed B-T (`B1`), rule 2, now.** It makes a cross-module copy the
-  one-module program where the copy's rows read a renamed parameter, and ends the second path for a kept owner's
-  own parameters. It moves no digest, and its clauses and narrowing keep `main`'s outcome exactly where a
-  correction would move a digest or expose another class (the copied-twice class, a name the copy leaves
-  unrenamed, an equal-identity binder of another copy). It does not wait for the owner's `0.5.0` decision. B2 is
-  left out: `_binders_readable_in` hides other crash classes too.
-- **Task 2 — the rule-2 clause deleted, rule 3, in the `0.5.0` batch** with N, K, binding-identity Task 3 and
-  `pat2`. It must land with binding-identity Task 3 or before it: Task 3 compares `origin`, so a kept row finds
-  no binder (finding 9's 16 wrong → crash); deleting the clause in the same batch turns them right.
-- The `if` clause goes with the fix of the copied-twice class (`local-if-match-procedure-copied-twice`): two
+- It makes a cross-module copy the one-module program where the copy's rows read a renamed parameter, ends the
+  second path for a kept owner's own parameters, and corrects finding 9's wrong value. Where a branch of the copy
+  holds a row it keeps `main`'s crash, so the copied-twice class stays a crash and not a wrong value.
+- It does not depend on the order of the batch's tasks. Binding-identity Task 3 compares `origin`; without a rule-2
+  clause no stale row is left to find a binder, so finding 9's programs (16 wrong → crash under Task 3 alone) are
+  right in the batch's release whichever of the two merges first (between the two merges, with Task 3 first, they
+  crash).
+- The branch clause goes with the fix of the copied-twice class (`local-if-match-procedure-copied-twice`): two
   copies of one body in one frame must not bind equal identities, or a row must read the copy's own binder. That
-  fix is not designed here; the clause costs 36 cx programs (32 that would be right).
-- B2 lands with the fixes of the classes it exposes (above), when the four reference rows become right with no
-  refused → crash. The by-binder criterion and the wider B-T wait the same way: each is right once the class it
-  exposes is fixed (the copy renaming every read of a parameter, and identities that tell copies and modules
-  apart: binding-identity Task 3 for modules, the copied-twice fix for copies).
+  fix is not designed here.
+- B2, the by-binder criterion and the wider B-T wait for the classes they expose (above): the copy renaming every
+  read of a parameter, and identities that tell copies and modules apart.
+- If the batch is not taken, the [fallback](#fallback-b1w-under-rule-2) `B1w` can land alone under rule 2 only with
+  its finding-5 programs accepted as crash → wrong, which the coordinator's rule forbids; it stays documented, not
+  recommended.
+
+### Fallback: B1w under rule 2
+
+`B1w` is B with both keep clauses decided over the whole copy and B-T narrowed (`apply_whole.py --rule2`): a copy
+keeps every row when a branch of it holds a row, or when any of its stale rows names a binder the caller binds with
+an equal identity. It moves no digest of a program that compiles. Measured: on the 118,216, 827 changed, all
+crash → right (the two mac2 programs at 114), every gate 0; on the review's 4,814, 92 changed, all crash → right,
+every gate 0; on the computed variants, 37 crash → right; the backlog module as on `BB`. Nothing in either family
+keeps its crash → wrong from 0. Finding 5's program does (`f3-composite`: 66 for 76), and its class cannot be
+excluded by any clause that decides per copy: a program in which finding 9's wrong value, which `main` gives, sits
+beside a copy that crashes on a stale row. Against the batch form `B1w` gives up 18 xm programs of the 118,216 (the
+16 of finding 9 and 2 `rec` `same-eff`) and 110 of the review's 202 (finding 2's shapes among them, which it keeps
+crashing). It stays documented, not recommended.
 
 ### Composition
 
-**Identity Task 1** (branch `worktree-agent-a4f74b150b2fb4123`). Rebased on Task 1, each guard against the defect
-it hides, measured on `sub.jsonl` (10,314 programs; build outcomes against `main`, and the changed programs run
-where said):
+**Identity Task 1** (`a2fe716b1`'s code), on `sub.jsonl` (10,314 programs), the changed programs built and run
+against `main`. On the batch form:
+
+| Tree | changed | refused → right | crash → right | refused → crash | refused → wrong | refusal code changed | other columns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `t1BB` (guards as built) | 1,989 | 1,301 | 314 | 24 (kc3, `Renamer.ref`) | 0 | 350 | 0 |
+| `t1BBq` (kept-owner guard's first clause narrowed) | 2,029 | 1,329 | 314 | 24 | 0 | 362 | 0 |
+
+Crash → right counts the two mac2 `*/param/pure/before` programs at 114. `t1BB` is identity Task 1 on `main`
+(`t1`: 1,301 refused → right, 350 refusal codes changed, kc3's 24 `Renamer.ref` crashes) plus the batch form's 314
+programs of `sub.jsonl`, nothing else; `t1BBq` adds the 28 xm `rec` and ko `Bx`/`Cx` direct programs the narrowed
+clause admits, all right. The 16 finding-9 programs are not in `sub.jsonl` (they build on `main`); on the 118,216
+the batch form moves them with identity Task 1 or without it, since identity Task 1 changes only programs refused
+`proc_ref_unknown` on `main`.
+
+Each guard against the defect it hides, measured on the first form `B1` (build outcomes on `sub.jsonl`; the
+programs `t1B1`, `t1B1q` and `t1B1n` newly build all run right, measured on `t1B1n` and judged at equal digests for
+the others). The batch form differs from `B1` on `sub.jsonl` in nothing identity Task 1 admits: `t1BB` and `t1B1`
+give the same build outcome and digest for every program.
 
 | Tree | refused → builds | refused → crash | what the removed guard hid |
 | --- | --- | --- | --- |
@@ -406,18 +485,18 @@ where said):
 | `t1B1k` (less the kept-owner guard) | 1,371 | 72 | 40 `CommandScopeContext.bind` (ko `Bx`/`Cx` `alias`, `alias-call`, `reclet`), 8 `Renamer.ref` (ko `Int/*/bind`) |
 | `t1B1p` (less the `ProcRef` guard) | 1,810 | 64 | 40 `Renamer.ref` (kc2 `procref/kept` 24, kc 12, elf3 and ey 4) |
 | `t1B1n` (G2 to an owner with an `if`, kept-owner guard to its `bind-proc` clause) | 1,925, all right | 67 | the 43 of `t1B1g` |
-| `t1uB1` (no guard) | 3,762: 3,712 right, 50 wrong (48 xm `same-eff`, finding 9's class that the rule-2 clause keeps; 2 g1/g1b loop arm binders) | 278 | 129 `CommandScopeContext.bind`, 120 `Renamer.ref`, 18 `_Checker._require_type`, 6 `Definition.resolved_binding_name`, 5 `_unify_type_params` |
+| `t1uB1` (no guard) | 3,762: 3,712 right, 50 wrong (48 xm `same-eff`, finding 9's class that `B1`'s rule-2 clause keeps, right on the batch form; 2 g1/g1b loop arm binders) | 278 | 129 `CommandScopeContext.bind`, 120 `Renamer.ref`, 18 `_Checker._require_type`, 6 `Definition.resolved_binding_name`, 5 `_unify_type_params` |
 
 On every tree Task 1's own 314 programs of `sub.jsonl` go from crash to right, and identity Task 1's own refusal
 code changes (350 with its guards as built) are as on its branch: `t1B1` is `t1` (identity Task 1 on `main`) plus
 those 314, with nothing else different. "All right" is from runs: every program that newly builds on `t1B1`,
 `t1B1q` and `t1B1n` runs to its wanted value (refused → wrong 0; `t1B1n` measured, the others at the digests
 `t1B1n` ran). The six mac2 `*/call/before` programs `t1uB1` builds count right at the corrected oracle (114 and 69),
-like the two of Task 1.
+like the two of `B1`.
 
-- **G2** (a copied owner's local capturing its parameter, or a field of it) hides site 1. Task 1 builds the plain
-  shape right, so G2 refuses programs Task 1 would build right (without it 637 more build; the 578 of them run are
-  right); but it also hides three shapes Task 1 leaves crashing: a captured parameter the owner binds again before
+- **G2** (a copied owner's local capturing its parameter, or a field of it) hides site 1. This fix builds the plain
+  shape right, so G2 refuses programs it would build right (without it 637 more build; the 578 of them run are
+  right); but it also hides three shapes the fix leaves crashing: a captured parameter the owner binds again before
   the call (elf3 `lp-rebound`, 15), a parameter read inside a computed `let*` value (cscb `L7/*/pure-let-u`, 8),
   and a local referenced under an `if` (elf3 `*/if/pure`, 20, the copied-twice class). G2 stays until the
   by-binder criterion can land (a copy that renames every read of its parameter); narrowing it to the shapes above
@@ -428,122 +507,127 @@ like the two of Task 1.
   that is not a parameter or a field of one" (`t1B1q`: 28 more build, all right, nothing more crashes). Captures
   through a `let*` alias of a record (ko `Bx`/`Cx` `alias`, `alias-call`, `reclet`, 40) still crash, and the
   `bind-proc` clause hides site 2 (ko `Int/*/bind`).
-- **The `ProcRef` guard** hides site 1 where the owner is copied (kc2's `CommandScopeContext.bind`, fixed by Task 1)
+- **The `ProcRef` guard** hides site 1 where the owner is copied (kc2's `CommandScopeContext.bind`, fixed here)
   and site 2 where it is kept (kc's and kc2's `Renamer.ref`, 40 programs without the guard). kc3 shows a `ProcRef`
   parameter was never the condition: the hazard is a caller specialized for a literal argument passing a `bind-proc`
   over its capturing local, whatever the callee's parameter types. It goes when
   `effect-literal-argument-bind-proc-local` is fixed; until then it stays, and kc3's 24 refused → crash stay with it
   (identity Task 1's open finding, on every tree).
 - **G3** hides site 3 (the twin name): it stays until N, as designed. **The arm and `if` guards** hide their own
-  classes (an arm binder hidden inside an inner arm; a local referenced under an `if`, which is also Task 1's `if`
+  classes (an arm binder hidden inside an inner arm; a local referenced under an `if`, which is also this fix's branch
   clause): they stay.
 
-So identity Task 1 lands on Task 1 with its guard set unchanged (`t1B1`: identity Task 1's outcomes plus Task 1's
-314 crash → right, nothing else) or with the kept-owner guard's first clause narrowed (`t1B1q`: 28 more right);
-none of its guards can be deleted yet. Unguarded (278 refused → crash, 50 refused → wrong) it still exposes site 2,
-site 3, the arm and `if` classes, the three G2 shapes, the kept owner's `let*` aliases and, through G2's shapes,
-finding 9's class until Task 2.
+So identity Task 1 lands on the batch form with its guard set unchanged (`t1BB`) or with the kept-owner guard's
+first clause narrowed (`t1BBq`); none of its guards can be deleted yet. Unguarded (`t1uB1`: 278 refused → crash, 50
+refused → wrong) it still exposes site 2, site 3, the arm and `if` classes, the three G2 shapes and the kept owner's
+`let*` aliases. Of the 50 wrong, the batch form corrects 48: on the unguarded tree with `BB` (`t1uBB`, run on those
+56 programs) the 48 xm `same-eff` programs are right, the six mac2 `*/call/before` give the corrected oracle's
+values, and the 2 g1/g1b loop arm binders stay wrong (the arm guard's class).
 
-**N, K and binding-identity Task 3.** Task 1 touches neither the generated name nor the specialization key: on the
-identity design's 23 twin probes (`c_p1.py`, `c_p2.py`: `a-twin`, `bp-twin`, `bp-other-name`, `c-call-twin`, …)
-`B1` gives `main`'s outcome and digest, and site 3's 209 crashes are unchanged. N and K land in the batch as
-designed. Task 3 needs Task 2 beside it (above).
+**N, K and binding-identity Task 3.** The fix touches neither the generated name nor the specialization key: on
+the identity design's 23 twin probes (`c_p1.py`, `c_p2.py`: `a-twin`, `bp-twin`, `bp-other-name`, `c-call-twin`,
+…) `BB` (and `B1`) give `main`'s outcome and digest, and site 3's 209 crashes are unchanged. N and K land in the
+batch as designed. Binding-identity Task 3 and this fix land in either order (see the Recommendation).
 
 **`pat2`** changes only `closed/build.py` (a forwarded reference capture read under the passing parameter's
-path); Task 1 changes `functions.py` and `closed/command_templates.py`. No file is shared, and the mechanisms
-differ (`pat2` routes a reference's bound value through a kept callee's capture slot; Task 1 repairs `let*`
-capture rows of a copy and the type match of a retained binder). Measured (`pat2B1` against `pat2`, on `B1`'s
-830 programs and a seeded sample of 5,000 others of the 118,216): exactly the 830 change, each from the same
-`CommandScopeContext.bind` crash to a build at the digest `B1` gives on `main`, so the same closed program
-(run: 830 right, the two mac2 programs at 114, every other column 0); `pat2`'s own 338 changes in the sample (269
-of them `Builder._prepare_reference_capture` crashes that build) are untouched, and none of the 830 is among them.
+path); this fix changes `functions.py` and `closed/command_templates.py`. No file is shared, and the mechanisms
+differ (`pat2` routes a reference's bound value through a kept callee's capture slot; this fix repairs `let*`
+capture rows of a copy and the type match of a retained binder). Measured (`pat2BB` against `pat2`, on `BB`'s
+845 programs and a seeded sample of 5,000 others of the 118,216): exactly the 845 change, each to a build at the
+digest `BB` gives on `main`, so the same closed program (run: 829 crash → right, the two mac2 programs at 114, and
+the 16 finding-9 programs wrong → right with the digest moved; every other column 0); `pat2`'s own 329 changes in
+the sample (269 of them `Builder._prepare_reference_capture` crashes that build) are untouched, and none of the 845
+is among them. (On the first form: `pat2B1` against `pat2` changed exactly `B1`'s 830, at `B1`'s digests.)
 
 ## Versioning
 
 Under [rules 2 and 3](../../specs/versioning.md#targets-and-identity):
 
-- **Task 1 (`B1`): rule 2.** It turns crashes into right values (830 of the 118,216 programs and 37 of the 844
-  computed variants), moves no digest of a program that compiles, and turns nothing that compiled, or was refused,
-  into a crash or a different value. Its entry in the change list ("Source admitted without a new target") names
-  the class: a pure procedure whose `let-proc` local captures its parameter, called from another module, builds as
-  it does in one module, and a procedure of another module lowered on its own whose local captures its record
-  parameter or a field of it builds. It names what stays crashing: a copy whose local is used under an `if` (the
+- **The batch task (`BB`): rule 3**, in package `0.5.0` with N, K, binding-identity Task 3, `pat2` and identity
+  Task 1, `v0.4.0` the last release that resumes the moved programs. One compatibility-table row: "A copied procedure of
+  another module reads its own parameter, not a same-named binder of the caller" (finding 9's value corrected).
+  Digests moved, each with its value corrected: 16 of the 118,216 (the xm `same-eff` programs) and 17 of the
+  review's 4,814; digest moved with the value unchanged: 0. Its change-list entry names the class: a pure procedure
+  whose `let-proc` local captures its parameter, called from another module, builds as it does in one module, and a
+  procedure of another module lowered on its own whose local captures its record parameter or a field of it builds.
+  It names what stays crashing: a copy one of whose branches (`if`, `cond`, `match`) holds a capture row (the
   `local-if-match-procedure-copied-twice` class), a copy whose parameter is read under a nested callee's binder of
-  the same name or inside a computed value, a kept owner's record captured through a `let*` alias, and an arm
-  binder captured in a procedure whose name another module also defines (306 programs the wider variants build
-  right, at the cost of 48 wrong ones); and a copy whose caller binds a parameter of the same name in a procedure of
-  the same name keeps its wrong value until Task 2.
-- **Task 2 (the rule-2 clause deleted): rule 3**, in package `0.5.0` with N, K, binding-identity Task 3 and `pat2`,
-  `v0.4.0` the last release that resumes the moved programs, one compatibility-table row ("A copied procedure of
-  another module reads its own parameter, not a same-named binder of the caller"). It corrects the 16 xm values and
-  moves their digests. It must not land after binding-identity Task 3 alone: with the clause kept and `origin`
-  compared, the kept row finds no binder and those 16 become crashes (the identity design's finding 9).
+  the same name or inside a computed value, a kept owner's record captured through a `let*` alias, and an arm binder
+  captured in a procedure whose name another module also defines.
+- **The fallback (`B1w`) would be rule 2** only if crash → wrong were 0; it is not (finding 5's class), so it is
+  no rule-2 change under the coordinator's rule.
 
 ## Task plan
 
-Every task is measured against `main` (and the next against the tip of the previous) on `all.jsonl` (118,216)
-and `computed.jsonl`, with the columns of `t3/cmp.py`, runs the backlog module, the probes of
+Every task is measured against `main` (and the next against the tip of the previous) on `all.jsonl` (118,216),
+the review's `progs.jsonl` (4,814) and `computed.jsonl`, with the columns of `t3/cmp.py`, runs the backlog module, the probes of
 [What was run](#what-was-run) and the identity design's twin probes, and records its rows, the versioning entry,
 the Defect Table, §7.8's open line and the ledger. The gates, each 0 unless said: right on `main` then different;
 digest moved (listed by id with the value, for a rule-3 task); refused → crash; builds but fails at run;
 refused → wrong; crash → wrong; log differs; refusal code changed (listed with each code). Crash-site changes are
 listed. The two mac2 `*/param/pure/before` programs count right at 114 once the oracle is corrected.
 
-**Task 1 — `B1`: B with both clauses and the narrowed B-T. Rule 2. Merges now.**
+**The batch task — `BB`. Rule 3. In the `0.5.0` batch.**
 
-- Files: `functions.py` (`_without_renamed_parameter_rows` with its two clauses, each with a `ponytail:` comment
-  naming what deletes it, complexity at most 12; called on the copied body after the `parameters_renamed` block as
-  prototyped) and `closed/command_templates.py` (`_own_parameter_declared_type` in `_capture_row`). Moving the
-  call before the rewrite (rows the rewrite makes are already right; the walk then covers only the copied body) is
-  allowed only with the families' table unchanged.
+- Files: `functions.py` (`_without_renamed_parameter_rows` and `_without_stale_rows`, the branch clause with a
+  `ponytail:` comment naming the copied-twice fix that deletes it, complexity at most 12 each; called on the copied
+  body after the `parameters_renamed` block as prototyped) and `closed/command_templates.py`
+  (`_own_parameter_declared_type` in `_capture_row`); the compatibility table and the versioning entry.
 - Rows leaving `KNOWN`: `cross-module-local-capture-control` (7), `-input-other` (27), `c-mod-lib-local-input`
-  (27). `-reference`, `-reference-other`, `t4` and `t4b` stay known (B2). New right rows: `ctl-inproc` (7, the copy
-  inside a procedure of the caller), `kc2-noloc` (13, through a third module), `xm-nongeneric` (10 with log `ape`,
-  the second path), the mac2 `plain/param/pure/before` program (114, two copies of same-named procedures, one
-  emitted by a macro), and a two-spelling row `ctl` against `ctl-one` with outcome `("digests", 1)` (the copy
-  builds the one-module program). New known rows, each with its wanted value, pinned at `main`'s outcome: the cx
-  `plain/pure/two/ifpure/twoargs` shape (the `if` clause's kept crash, wanted 16090); `cx-let-only-two-calls` (35,
-  wanted 109: the copied-twice class across modules, a wrong value `main` already gives); the finding-9 xm
-  `k/pure/apply1/pure/same-eff/lit` program (7, wanted 17) with its digest pinned to `main`'s; cscb
-  `L7/param/pure-let-u/beside-arg/pure/literal/cross` (crash, wanted 115: the name the copy leaves unrenamed); t2gen
-  `guard:deep/tail/tail/True/hf` (crash, wanted 105: two same-named procedures' arm binders); ko
-  `Cx/reclet/bind/plain` (crash, wanted 12: a record captured through a `let*` alias of a kept owner).
-- Gates as above, with digest moved 0. Measured on the prototype (`B1`): 830 changed, all crash → right (the two
-  mac2 programs at 114), every gate 0, no crash site changed; computed variants 37 crash → right.
-- Mutations: the helper removed (the three crash rows return); the `if` clause removed (the cx known row becomes
-  the wrong value 16053); the rule-2 clause removed (the finding-9 pin moves); the criterion by binder (`H`: the
-  cscb `beside-arg` row gives 173); B-T removed (the `xm-nongeneric` row crashes); B-T not narrowed (`T`: the t2gen
-  row gives 138, the ko row crashes at `Builder._prepare_reference_capture`).
+  (27). `-reference`, `-reference-other`, `t4` and `t4b` stay known (B2).
+- New right rows: `ctl-inproc` (7, the copy inside a procedure of the caller); `kc2-noloc` (13, through a third
+  module); `xm-nongeneric` (10 with log `ape`, the second path); the mac2 `plain/param/pure/before` program (114);
+  a two-spelling row `ctl` against `ctl-one` with outcome `("digests", 1)` (the copy builds the one-module program);
+  review finding 2, `f1` (91 with log `pe`: two captured parameters, the caller binding one); review finding 5,
+  `f3-composite` (76 with log `pe`); and finding 9, `f1-one-row` (61 with log `pe`, 51 and another digest on
+  `main`) and the xm `k/pure/apply1/pure/same-eff/lit` program (17, 7 on `main`).
+- New known rows, each with its wanted value, pinned at `main`'s crash: review finding 3, `f2-if`, `f2-match` and
+  `f2-cond` (26100: a local capturing a `let*` alias in the branch beside one capturing the parameter outside it,
+  the procedure copied twice); review finding 4, `f4-twiceif` (26100, the two copies under the caller's `if`); the
+  cx `plain/pure/two/ifpure/twoargs` shape (16090); cscb `L7/param/pure-let-u/beside-arg/pure/literal/cross` (115:
+  the name the copy leaves unrenamed); t2gen `guard:deep/tail/tail/True/hf` (105: two same-named procedures' arm
+  binders); ko `Cx/reclet/bind/plain` (12: a record captured through a `let*` alias of a kept owner); and
+  `cx-let-only-two-calls` (35 on `main`, wanted 109: the copied-twice class across modules, a wrong value `main`
+  already gives, its digest pinned).
+- Gates as above. Digests moved: only programs whose value is corrected, each listed; digest moved with the value
+  unchanged 0. Measured on the prototype (`BB`): on the 118,216, 845 changed, 829 crash → right (the two mac2
+  programs at 114) and 16 wrong → right with the digest moved, every gate 0; on the review's
+  4,814, 202 changed, 185 crash → right and 17 wrong → right with the digest moved, every gate 0; no crash site
+  changed; digest moved with the value unchanged 0 on both.
+- Mutations: the helper removed (the three crash rows return); the branch clause removed (`f2-if`, `f2-match` and
+  `f2-cond` give 26063, `f4-twiceif` crashes at `Definition.resolved_binding_name`); the branch clause decided per
+  node, as in `B1` (the same); the branch clause without `match` (`f2-match` gives 26063); the rule-2 clause restored
+  as in `B1w` (`f1` crashes, `f3-composite` gives 66, `f1-one-row` 51); the criterion by binder
+  (`H`: the cscb `beside-arg` row gives 173); B-T removed (the `xm-nongeneric` row crashes); B-T not narrowed (`T`:
+  the t2gen row gives 138, the ko row crashes at `Builder._prepare_reference_capture`).
 - Evidence beside the families: `inv.sh` on both sides, the owner's `ptycho-2026` workflows compiled unchanged.
 
-**Task 2 — the rule-2 clause deleted. Rule 3. In the `0.5.0` batch, with or before binding-identity Task 3.**
-
-- Files: `functions.py` (the clause), the compatibility table, the versioning entry.
-- Rows: the finding-9 row becomes right (17) and its pin moves; the identity design's finding 9 (16 wrong → crash
-  under Task 3) becomes 16 wrong → right in the batch.
-- Gates as above; digests moved: exactly the 16 xm programs, each with its value corrected.
-
-**Then — identity Task 1 rebased on Task 1** ([Composition](#composition)). Its guard set stays, with the kept-owner
-guard's first clause narrowed to captures that are not a parameter or a field of one, so the xm `rec` and ko
-`Bx`/`Cx` direct programs it refused build right (28 on `sub.jsonl`). The `ProcRef` guard goes once
-`effect-literal-argument-bind-proc-local` is fixed (its own task: a `bind-proc`'s capture of a parameter erased by
-the literal specialization reads the literal, as `_capture_read` does for a capture), G2 once the copy renames every
-read of its parameter, G3 with N. Its gates are the same, on `sub.jsonl` and `all.jsonl`; its mutations gain:
-Task 1's helper removed under identity Task 1 (the kc2 and `ctl` rows crash), the narrowed clause widened back (the
-record rows refused).
+**Then, in the same batch — identity Task 1 rebased on this task** ([Composition](#composition)). Its guard set
+stays, with the kept-owner guard's first clause narrowed to captures that are not a parameter or a field of one, so
+the xm `rec` and ko `Bx`/`Cx` direct programs it refused build right (28 on `sub.jsonl`). The `ProcRef` guard goes
+once `effect-literal-argument-bind-proc-local` is fixed (its own task: a `bind-proc`'s capture of a parameter erased
+by the literal specialization reads the literal, as `_capture_read` does for a capture), G2 once the copy renames
+every read of its parameter, G3 with N. Its gates are the same, on `sub.jsonl` and `all.jsonl`; its mutations gain:
+this task's helper removed under identity Task 1 (the kc2 and `ctl` rows crash), the narrowed clause widened back
+(the record rows refused).
 
 ## What this makes harder
 
 - The expansion now has two places that decide whether a capture of a renamed parameter keeps its row:
-  `_static_capture_row` where a nested call expands live, and the new helper where an expanded body is copied. A
+  `_static_capture_row` where a nested call expands live, and the new helpers where an expanded body is copied. A
   change to one criterion must change the other; the backlog rows of both spellings (`ctl-one` and `ctl`, which
   share a digest) catch a divergence.
-- The `if` clause keeps a crash on purpose, and the rule-2 clause keeps a wrong value on purpose. Each is marked
-  `ponytail:` with the fix that deletes it (the copied-twice class; Task 2).
+- The branch clause keeps a crash on purpose, for the whole copy: it gives up the copies whose branches hold a row
+  even where the copy alone would be right. It is marked `ponytail:` with the fix that deletes it (the
+  copied-twice class).
 - An earlier module's procedure is still copied from its expanded body. Any other metadata an expansion attaches
   by binder identity (condition-normalization inputs, arm scope identities) is copied with it unrenamed, and a
-  name it reads under a nested callee's binder of the same name is not renamed at all. The `if` clause and the
-  `beside-arg` shape are the cases found; the gates rerun on every family are what finds the next.
+  name it reads under a nested callee's binder of the same name is not renamed at all. The branch clause and the
+  `beside-arg` shape are the cases found; the gates rerun on every family, the review's included, are what finds
+  the next.
+- The fix exposes, by design, the wrong values `main` masks behind a stale-row crash elsewhere in the same program
+  (finding 5); the batch form corrects the only such class found (finding 9). Another masked wrong value would
+  show as crash → wrong in the batch's gates, not in this task's own rows.
 - B-T lets a row match a kept owner's parameter by declaration as well as by type equality. It relies on two
   facts the families confirm today: a copy never retains the copied procedure's parameter binders, and `origin`
   tells a same-named procedure of another module apart. A change to either (a copy that retains them, an `origin`
@@ -554,11 +638,11 @@ record rows refused).
 1. **Order against the effect-literal row.** Identity Task 1 can drop the `ProcRef` guard only after
    `effect-literal-argument-bind-proc-local` is fixed (site 2). That row has no design yet; it is one module and
    needs none of this.
-2. **The narrow criterion's cost.** `B1` leaves 306 programs crashing that the wider variants (`H`, `T`) build
-   right, to keep 48 others from turning wrong. Each wider part waits for a fix not designed here: the copy reading
-   every use of its parameter by the fresh name (the unrenamed `bind-proc` argument under a nested callee's
-   binder), and identities that tell two copies apart (the copied-twice class, which also deletes the `if`
-   clause and its 36 cx programs).
+2. **The narrow criterion's cost.** The batch form leaves about 300 programs crashing that the wider variants
+   (`H`, `T`) build right (306 against `B1`), to keep 48 others from turning wrong, and its whole-copy branch clause
+   gives up 3 more. Each wider part waits for a fix not designed here: the copy reading every use of its parameter
+   by the fresh name (the unrenamed `bind-proc` argument under a nested callee's binder), and identities that tell
+   two copies apart (the copied-twice class, which also deletes the branch clause).
 3. **The mac2 oracle.** The two `*/param/pure/before` programs' hand value should be corrected to 114 in the
    reviewers' generator (`rv-clid1/gen_mac2.py`, `before` uses `t_z`, whose `q` adds `(Z.filler 0)`), so the gate
    counts them right without a note.
