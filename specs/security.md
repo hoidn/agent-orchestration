@@ -457,7 +457,13 @@ source/manifests and never imports original Python or rereads authoring template
 - The report runs nothing and loads nothing: it has no script, stylesheet
   link, frame or image, and no link that leaves the page. Every text from a
   referee, the author, the subject or the standard is HTML-escaped; Markdown
-  in a referee's text is rendered with raw HTML off and links and images shown
-  as text.
+  in a referee's text is rendered with raw HTML off, no math, and links and
+  images shown as their source text. The page's first `<head>` element is a
+  content security policy (`default-src 'none'; style-src 'unsafe-inline'`).
+- The dashboard's Markdown preview draws `$...$` math as MathML only when the
+  converter's output is MathML and nothing else (allow-listed elements and
+  attributes with plain values, no comment, CDATA or processing instruction);
+  any other formula is shown as its escaped source, so a formula cannot put
+  markup or a link into the page.
 - `run.log` in the folder holds the output of each `run` and `resume` the
   command started, including the last lines of a failed call's error stream.

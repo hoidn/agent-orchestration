@@ -353,8 +353,9 @@ shows what they said, not whether it is true).
 - Self-contained: the file has no `<script`, `<link`, `<iframe` or `src=`, and no `href=`
   other than to an anchor in itself. It renders with the dashboard stopped and the folder
   absent.
-- Text from a referee, the author, the subject or the standard is escaped; Markdown and
-  `$...$` math in it are rendered by the existing `render_markdown_preview`.
+- Text from a referee, the author, the subject or the standard is escaped; Markdown in it is
+  rendered by the existing `render_markdown_preview` in its inert form (no math, links and images
+  as source text), and the page carries a content security policy that allows inline style only.
 - It is a view. It is rendered from the read model (`report_snapshot`) and the folder's
   files, and nothing routes on it. `--resume` on a finished review rewrites it and launches
   nothing.

@@ -1553,10 +1553,11 @@ orchestrator review --check
   asked and served, the digests of the files it was given, its result digest
   or error code, and in a collapsed block the prompt as sent and the result
   as delivered; the folder, the run id and the program's digest); the limits.
-  It has no `<script`, `<link`, `<iframe` or `src=` and no `href=` but to an
-  anchor in itself. Every text from a referee, the author, the subject or the
-  standard is escaped; Markdown and `$...$` math in a referee's text are
-  rendered with links and images shown as text. `--no-prompts` leaves out the
+  It has no `<script`, `<link`, `<iframe` or `src=` and no `href=`, and its
+  `<head>` starts with a content security policy that allows inline style
+  only. Every text from a referee, the author, the subject or the standard is
+  escaped; Markdown in a referee's text is rendered with raw HTML off, no math,
+  and links and images shown as their source text. `--no-prompts` leaves out the
   prompts, the results as delivered and the diff, so the subject's text is
   not in the report, and the report says so; the referees' short quotes stay.
 - `--check` prints, per vendor, whether its CLI is on `PATH` and the first

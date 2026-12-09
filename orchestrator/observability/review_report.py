@@ -9,8 +9,9 @@ seat's (`call.workspace`) and whose place (`effect_place`) names the round; iden
 `render_review(panel)` turns that data into one HTML string.
 
 The report is a view (design C9): nothing routes on it. It has no script, no stylesheet link, no image and no link
-that leaves the page. Every text a referee, the subject or the standard wrote is escaped; Markdown and `$...$` math
-in a referee's text are rendered by the dashboard's renderer with links off. The disagreement view (C10) groups
+that leaves the page, and its first `<head>` element is a content security policy that allows inline style only.
+Every text a referee, the subject or the standard wrote is escaped; Markdown in a referee's text is rendered by the
+dashboard's renderer in its inert form (no math, links and images shown as their source text). The disagreement view (C10) groups
 findings by place only: a finding's quote is found in the round's subject by exact search, and findings whose line
 ranges overlap form one passage. Nothing is averaged or merged.
 """
@@ -30,6 +31,7 @@ from orchestrator.workflow.evaluated.operator_messages import attempt_directory
 from orchestrator.workflow.evaluated.views import effect_place, load_evaluated_view, report_snapshot
 
 SEVERITIES = ("blocker", "major", "minor")
+POLICY = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
 SINGLE_VENDOR = "single-vendor panel: every referee is from one vendor"
 WHOLE = (0, 0)      # the place of a finding with an empty quote: the whole document
 LIMITS = ("Referees are language models. This report shows what each said and where they differ; it does not say "
@@ -313,7 +315,7 @@ def _e(text: Any) -> str:
 
 
 def _md(text: str) -> str:
-    return render_markdown_preview(html.escape(text), links=False)
+    return render_markdown_preview(html.escape(text), inert=True)
 
 
 def _header(panel: dict[str, Any]) -> str:
@@ -491,6 +493,6 @@ def render_review(panel: dict[str, Any]) -> str:
              "td,th{border:1px solid #DFE2E8;padding:6px 8px;vertical-align:top;text-align:left}"
              ".stance{margin-top:4px;padding-left:8px;border-left:3px solid #C9D6EE}.muted{color:#5B6170}.warn{color:#A4262C}.sev{font-size:12px}blockquote{margin:4px 0;padding-left:8px;"
              "border-left:3px solid #DFE2E8;font-family:ui-monospace,monospace;font-size:12.5px}")
-    return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport "
+    return (f"<!doctype html><html lang=en><head>{POLICY}<meta charset=utf-8><meta name=viewport "
             f"content=\"width=device-width,initial-scale=1\"><title>Review panel: {_e(panel['subject']['name'])}"
             f"</title><style>{style}</style></head><body><main>{body}</main></body></html>\n")

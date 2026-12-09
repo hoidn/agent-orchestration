@@ -752,3 +752,61 @@ def test_guide_commands_run_as_written(tmp_path):
             ran.append((command, done.returncode == expected or done.stderr))
 
     assert ran and all(ok is True for _, ok in ran), ran
+
+
+MATH_SCRIPT = r"$\text{<script>alert(1)</script>}$"
+MATH_LINK = r"$\href{javascript:alert(1)}{x}$"
+HOSTILE = (f"{MATH_SCRIPT} {MATH_LINK} <script>alert(2)</script> <img src=x onerror=alert(3)> "
+           "![i](javascript:alert(4)) [r][1] <https://evil.example/a> [d](data:text/html,<script>alert(5)</script>) "
+           '<svg onload=alert(6)> <meta http-equiv="refresh" content="0;url=https://evil.example"> '
+           '<base href="https://evil.example/"> <iframe src="https://evil.example"></iframe>\n\n'
+           "[1]: javascript:alert(7)\n")
+
+
+def _active_markup(report: str) -> list[str]:
+    """Everything in the page that could run or load: script-like elements, a `src`, an `href`, an event attribute,
+    an `http-equiv` other than the report's own content security policy."""
+    from html.parser import HTMLParser
+
+    class Active(HTMLParser):
+        found: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            self.found += [tag] if tag in {"script", "iframe", "base", "object", "embed", "img", "svg"} else []
+            for name, value in attrs:
+                policy = name == "http-equiv" and (value or "").lower() == "content-security-policy"
+                if name in {"src", "href", "action", "srcdoc", "http-equiv"} and not policy or name.startswith("on"):
+                    self.found.append(f"{tag} {name}={value}")
+
+    parser = Active()
+    parser.feed(report)
+    return parser.found
+
+
+def test_math_in_a_referees_text_puts_no_markup_or_link_in_the_report(tmp_path):
+    hostile = verdict(False, f"Summary {MATH_SCRIPT}", finding("major", "claims x = 2", f"Claim {MATH_LINK}"))
+    world = _world(tmp_path, {**DISAGREEING, "claude": hostile})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert "<script" not in report
+    assert all(target.startswith("#") for target in re.findall(r'href="([^"]*)"', report))
+
+
+def test_no_text_a_referee_the_author_the_subject_or_the_standard_wrote_can_run_in_the_report(tmp_path):
+    hostile = verdict(False, f"S {HOSTILE}", finding("major", f"Q {HOSTILE}", f"C {HOSTILE}", f"W {HOSTILE}"))
+    positions = {seat: [{"seat": "claude", "finding": 1, "stance": "dispute", "why": f"P {HOSTILE}"}]
+                 for seat in ("codex", "gemini")}
+    world = _world(tmp_path, {**{seat: hostile for seat in SEATS}, "replies": f"R {HOSTILE}", "positions": positions})
+    (world / "note.md").write_text(NOTE + HOSTILE, encoding="utf-8")
+    (world / "hostile.md").write_text(f"# Standard\n\n1. {HOSTILE}", encoding="utf-8")
+
+    done = _review(world, "note.md", "--standard", "hostile.md", "--rounds", "2", "--cross-examine")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert _active_markup(report) == []
+    assert report.split("<head>", 1)[1].startswith(
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">')

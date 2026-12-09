@@ -12,6 +12,7 @@ import html
 import json
 import re
 from dataclasses import dataclass, field
+from xml.etree import ElementTree
 from datetime import datetime
 from pathlib import Path
 
@@ -324,12 +325,48 @@ def _math_rule(state, silent: bool) -> bool:
     return True
 
 
-def _mathml(source: str, display: str, fallback: str) -> str:
-    """MathML for LaTeX `source` (browsers draw it without script), or `fallback` when it does not parse."""
+_MATHML_NAMESPACE = "{http://www.w3.org/1998/Math/MathML}"
+_MATHML_ELEMENTS = frozenset((
+    "math", "mrow", "mi", "mn", "mo", "ms", "mtext", "mspace", "msup", "msub", "msubsup", "mfrac", "msqrt", "mroot",
+    "mstyle", "merror", "mpadded", "mphantom", "mfenced", "menclose", "munder", "mover", "munderover",
+    "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd", "mlabeledtr", "semantics", "annotation"))
+_MATHML_ATTRIBUTES = frozenset((
+    "display", "mathvariant", "mathsize", "mathcolor", "mathbackground", "stretchy", "fence", "separator",
+    "separators", "open", "close", "lspace", "rspace", "accent", "accentunder", "movablelimits", "largeop",
+    "symmetric", "minsize", "maxsize", "form", "linethickness", "width", "height", "depth", "columnalign",
+    "columnspacing", "columnlines", "rowalign", "rowspacing", "rowlines", "frame", "framespacing", "equalrows",
+    "equalcolumns", "displaystyle", "scriptlevel", "notation", "encoding", "align"))
+_MATHML_VALUE = re.compile(r"[\w#.%+\- ]*")
+
+
+def _only_mathml(markup: str) -> bool:
+    """Whether latex2mathml's output is MathML and nothing else: well-formed, every element a MathML element on the
+    allow-list, every attribute on the allow-list with a plain value, and no comment, CDATA section or processing
+    instruction. latex2mathml copies the argument of `\\text` and of some commands into its output unescaped and
+    turns `\\href` into an `href` attribute, so a formula in a file could otherwise put markup or a link in the page."""
+    if "<!" in markup or "<?" in markup:
+        return False
     try:
-        return latex_to_mathml(source, display=display)
+        root = ElementTree.fromstring(markup)
+    except ElementTree.ParseError:
+        return False
+    for element in root.iter():
+        name = element.tag.removeprefix(_MATHML_NAMESPACE)
+        if name not in _MATHML_ELEMENTS or any(
+                key not in _MATHML_ATTRIBUTES or not _MATHML_VALUE.fullmatch(value)
+                for key, value in element.attrib.items()):
+            return False
+    return True
+
+
+def _mathml(source: str, display: str, fallback: str) -> str:
+    """MathML for LaTeX `source` (browsers draw it without script), or `fallback` when it does not parse or its
+    MathML is not only MathML (`_only_mathml`)."""
+    try:
+        markup = latex_to_mathml(source, display=display)
     except Exception:  # latex2mathml raises several unrelated types on malformed input; the page shows the source
         return fallback
+    return markup if _only_mathml(markup) else fallback
 
 
 def _render_math(self, tokens, idx, options, env) -> str:
@@ -366,22 +403,24 @@ def _render_code(self, tokens, idx, options, env) -> str:
     return _mathml(content, "inline", code) if _is_formula(content) else code
 
 
-def _markdown(*, links: bool) -> MarkdownIt:
+def _markdown(*, inert: bool) -> MarkdownIt:
     renderer = MarkdownIt("commonmark", {"html": False}).enable("table")
+    if inert:
+        renderer.validateLink = lambda url: False
+        return renderer
     renderer.inline.ruler.before("escape", "math", _math_rule)
     renderer.add_render_rule("math", _render_math)
     renderer.add_render_rule("code_inline", _render_code)
-    if not links:
-        renderer.validateLink = lambda url: False
     return renderer
 
 
-_MARKDOWN = _markdown(links=True)
-_MARKDOWN_NO_LINKS = _markdown(links=False)
+_MARKDOWN = _markdown(inert=False)
+_MARKDOWN_INERT = _markdown(inert=True)
 
 
-def render_markdown_preview(escaped_text: str, *, links: bool = True) -> str:
+def render_markdown_preview(escaped_text: str, *, inert: bool = False) -> str:
     """CommonMark with tables, `$...$` math and formulas in code spans, from text `PreviewRenderer` already escaped. Raw HTML in the file is
     shown as text, never as markup (`html` is off); math is converted here to MathML, since the page runs no script.
-    `links=False` shows links, autolinks and images as their source text, so the output has no `href` or `src`."""
-    return (_MARKDOWN if links else _MARKDOWN_NO_LINKS).render(html.unescape(escaped_text))
+    `inert=True` draws no math and shows links, autolinks and images as their source text, so the output has no
+    `href`, no `src` and no markup but CommonMark's own."""
+    return (_MARKDOWN_INERT if inert else _MARKDOWN).render(html.unescape(escaped_text))

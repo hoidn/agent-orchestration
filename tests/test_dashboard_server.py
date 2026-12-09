@@ -306,6 +306,32 @@ def test_markdown_file_preview_renders_dollar_math_as_mathml(tmp_path: Path):
     assert 'display="block"' in body and "&#x0003C;" in body
 
 
+def test_markdown_file_preview_puts_no_markup_or_link_from_a_formula_in_the_page(tmp_path: Path):
+    from html.parser import HTMLParser
+
+    class Active(HTMLParser):
+        found: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            self.found += [tag] if tag in {"script", "iframe", "base", "object", "embed", "img"} else []
+            self.found += [f"{tag} {name}" for name, _ in attrs if name in {"href", "src"} or name.startswith("on")]
+
+    note = tmp_path / "docs" / "hostile.md"
+    note.parent.mkdir()
+    note.write_text("A $\\text{<script>alert(1)</script>}$ and $\\href{javascript:alert(1)}{x}$ and "
+                    "$\\text{<img src=x onerror=alert(1)>}$ and `\\text{<script>x</script>}` and $n = 9$.\n",
+                    encoding="utf-8")
+    run_root = _pure_run(tmp_path)
+
+    body = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}/files/workspace/docs/hostile.md").body.decode()
+
+    article = body.split('<article class="markdown-preview">', 1)[1].split("</article>", 1)[0]
+    parser = Active()
+    parser.feed(article)
+    assert parser.found == []
+    assert "<math" in article          # a harmless formula is still drawn
+
+
 def test_markdown_file_preview_draws_a_formula_in_a_code_span_and_keeps_quoted_latex_as_code(tmp_path: Path):
     from orchestrator.dashboard.file_pages import render_markdown_preview
 
