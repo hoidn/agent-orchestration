@@ -26,7 +26,7 @@ import secrets
 import shlex
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Mapping, Optional
@@ -75,7 +75,7 @@ class WriteAccess:
     """The write path of one launch (S3): its secret, drawn at startup and kept in memory only, and the host and port
     the dashboard is bound to."""
 
-    secret: str
+    secret: str = field(repr=False)        # never in a log line or a traceback's repr
     host: str
     port: int
 

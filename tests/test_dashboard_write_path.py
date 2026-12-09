@@ -648,3 +648,8 @@ def test_credential_of_write_and_the_terminal_s_password_are_separate_under_both
     statuses = [request(port, "GET", "/runs", secret=value)[0] for value in (password, secret)]
     assert (dashboard.end(signals.SIGINT), secret != password, out.count(secret), out.count(password), statuses) == (
         0, True, 1, 1, [401, 200])
+
+
+def test_credential_secret_is_not_in_the_repr_of_the_write_path(tmp_path):
+    with serving(tmp_path, write=True) as server:
+        assert server.app.write.secret not in repr(server.app.write)
