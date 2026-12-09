@@ -686,6 +686,7 @@ def _renderer_for_fill(
                 fill,
                 declared="an existing relpath type (`:kind relpath :must-exist true`)",
                 given=type_ref,
+                reason=_relpath_without_must_exist(type_ref),
             )
         return "required-document"
     if kind is PromptSlotKind.TEXT:
@@ -718,6 +719,7 @@ def _raise_fill_type_mismatch(
     *,
     declared: str,
     given: object,
+    reason: str = "",
 ) -> NoReturn:
     from .typecheck_context import _type_label
 
@@ -725,11 +727,19 @@ def _raise_fill_type_mismatch(
         "prompt_slot_type_mismatch",
         (
             f"prompt fill `{fill.name}` of `{application.prompt.declaration.name}` "
-            f"takes {declared}, and the value given is `{_type_label(given)}`"
+            f"takes {declared}, and the value given is `{_type_label(given)}`{reason}"
         ),
         node=fill,
         form_path=application.form_path,
     )
+
+
+def _relpath_without_must_exist(type_ref: object) -> str:
+    from .type_env import PathTypeRef
+
+    if isinstance(type_ref, PathTypeRef) and type_ref.definition.kind == "relpath":
+        return ", which is declared without `:must-exist true`"
+    return ""
 
 
 def _typed_expression_identity(

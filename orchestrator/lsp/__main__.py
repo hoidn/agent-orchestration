@@ -22,7 +22,8 @@ def main() -> None:
                 raise
             raise SystemExit(
                 f"orchestrator.lsp: the language server needs the `[lsp]` extra (missing `{error.name}`); "
-                'install it with `pip install -e ".[lsp]"` from a checkout, or `pip install "orchestrator[lsp]"`'
+                'install it with `pip install -e ".[lsp]"` from a checkout, '
+                "or `python -m pip install 'pygls>=2.1.1,<3'`"
             ) from None
 
         create_server().start_io(

@@ -2297,5 +2297,7 @@ def test_language_server_without_its_extra_says_to_install_it() -> None:
 
     assert completed.returncode != 0
     assert "Traceback" not in completed.stderr
-    assert "[lsp]" in completed.stderr
+    assert 'pip install -e ".[lsp]"' in completed.stderr
+    assert "python -m pip install 'pygls>=2.1.1,<3'" in completed.stderr
+    assert "orchestrator[lsp]" not in completed.stderr
     assert completed.stdout == ""

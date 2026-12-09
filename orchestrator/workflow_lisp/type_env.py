@@ -857,13 +857,9 @@ class FrontendTypeEnvironment:
                     form_path=form_path,
                     expansion_stack=expansion_stack,
                 )
-        owner = (
-            f"record `{record_type.name}`"
-            if isinstance(record_type, RecordTypeRef)
-            else f"variant `{record_type.union_name}.{record_type.variant_name}`"
-        )
+        owner = f" for record `{record_type.name}`" if isinstance(record_type, RecordTypeRef) else ""
         _raise_error(
-            f"unknown field `{field_name}` for {owner}",
+            f"unknown field `{field_name}`{owner}",
             code="record_field_unknown",
             span=span,
             form_path=form_path,
@@ -1863,7 +1859,9 @@ def unknown_field_notes(field_name: str, field_names: tuple[str, ...]) -> tuple[
     close = difflib.get_close_matches(field_name, field_names, n=1)
     if close:
         return (f"did you mean `{close[0]}`?",)
-    if 0 < len(field_names) <= 8:
+    if len(field_names) == 1:
+        return (f"its field is `{field_names[0]}`",)
+    if 1 < len(field_names) <= 8:
         return ("its fields are " + ", ".join(f"`{name}`" for name in field_names),)
     return ()
 
