@@ -88,7 +88,7 @@ def _run_targets(run_root: Path) -> list[str]:
     return ["/", "/runs", base, f"{base}/state", f"{base}/files/run/run.json", f"{base}/files/run/run.json?raw=1",
             *(f"{base}?step={quote(identity, safe='')}&tab={tab}" for identity in rows for tab in TABS),
             *(f"{base}/steps/{quote(identity)}" for identity in rows),
-            f"{base}/chat/stream?step={quote(rows[0], safe='')}", f"{base}/no/such/route"]
+            f"{base}/chat/stream?step={quote(rows[0], safe='')}", f"{base}/no/such/route", "/nope"]
 
 
 # T4.1: S1 to S3 and the headers of S7
