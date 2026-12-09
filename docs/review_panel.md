@@ -196,8 +196,10 @@ or 143). Nothing already delivered is lost.
   your own documents: text written by someone else can carry instructions to
   agents that can run commands.
 - **The report holds the document.** By default it embeds every prompt, and
-  the prompts hold the document. `--no-prompts` leaves the prompts, the
-  results as delivered and the diffs out; the referees' short quotes stay.
+  the prompts hold the document. `--no-prompts` leaves out the prompts,
+  the results as delivered, the diffs and the error output of failed calls.
+  What the referees and the author wrote stays, and it can quote your
+  document at any length.
 - **Spend.** `--max-cost-usd USD` stops the review before a call once the
   priced usage reaches the cap. It is refused when a referee's model is not in
   the price table, so it cannot be used with a Gemini seat.

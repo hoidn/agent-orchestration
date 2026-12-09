@@ -376,7 +376,7 @@ def _finish(folder: Path, code: int) -> int:
         print(f"interrupted ({signal.Signals(code - 128).name}). Continue with: {resume_command(folder)}")
         return code
     if not panel["complete"]:
-        print(incomplete_line(panel))
+        print(incomplete_line(panel, folder))
         return 1
     return 0
 

@@ -937,3 +937,17 @@ def test_sigterm_or_sighup_to_the_command_ends_the_seats_and_writes_the_report(t
         for pid in (hanging, *run):       # stop what the command left behind
             if _alive(pid):
                 os.kill(pid, signal.SIGKILL)
+
+
+def test_no_prompts_leaves_a_failed_calls_error_stream_and_the_folders_path_out(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "die"})
+    _stand_in(world, 'if step == "die":\n',
+              'if step == "die":\n    sys.stderr.write((root / "subject" / "note.md").read_text())\n')
+    secret = "".join(f"Confidential line {n} of the manuscript.\n" for n in range(20))
+    (world / "note.md").write_text(NOTE + secret, encoding="utf-8")
+
+    done = _review(world, "note.md", "--no-prompts")
+
+    assert done.returncode == 1
+    report = _report(world)
+    assert ("Confidential line" in report, str(world) in report) == (False, False)

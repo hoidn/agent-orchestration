@@ -453,7 +453,11 @@ source/manifests and never imports original Python or rereads authoring template
 - `report.html` embeds, by default, every prompt as sent (which holds the
   subject and the standard), every result as delivered and the diffs between
   rounds: sending the report sends the document. `--no-prompts` leaves those
-  out; the referees' findings, with their short quotes of the subject, stay.
+  out, and the error output of failed calls (a CLI's error output can quote
+  what it read). What stays can still hold text of the subject: the
+  referees' quotes (of any length), summaries, claims and reasons, the
+  author's replies, the positions and file names. The report names the folder
+  by its name, never by an absolute path.
 - The report runs nothing and loads nothing: it has no script, stylesheet
   link, frame or image, and no link that leaves the page. Every text from a
   referee, the author, the subject or the standard is HTML-escaped; Markdown

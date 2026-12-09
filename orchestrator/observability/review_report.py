@@ -61,6 +61,8 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
         rnd["size"] = (folder / rnd["doc"]).stat().st_size + standard["size"]     # C2: above LIMIT a seat got it cut
         for cell in rnd["cells"]:     # C7: from round 2 on, a seat may judge its own vendor's revision
             cell["authored"] = rnd["n"] > 1 and cell["seat"]["vendor"] == inputs["author"]["vendor"]
+            if not given.get("prompts", True):
+                cell["message"] = ""      # a CLI's error output can quote what it read
     return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
             "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
             "author": inputs["author"], "max_rounds": inputs["rounds"],
@@ -322,7 +324,7 @@ def severity_counts(verdict: dict[str, Any]) -> list[int]:
 def outcome_line(panel: dict[str, Any]) -> str:
     rounds = panel["rounds"]
     if not panel["complete"]:
-        return incomplete_line(panel)
+        return incomplete_line(panel, Path(panel["folder"].name))     # the report names no absolute path
     return f"{acceptance(rounds[-1]['cells'])} after {len(rounds)} round{'s' if len(rounds) > 1 else ''}"
 
 
@@ -340,14 +342,14 @@ def problems(panel: dict[str, Any]) -> list[str]:
     return found
 
 
-def incomplete_line(panel: dict[str, Any]) -> str:
-    """Why the review is incomplete (C2, C8) and, when the run did not finish, how to continue."""
+def incomplete_line(panel: dict[str, Any], folder: Path) -> str:
+    """Why the review is incomplete (C2, C8) and, when the run did not finish, how to continue with `folder`."""
     cells = panel["rounds"][-1]["cells"]
     delivered = sum(cell["verdict"] is not None for cell in cells)
     parts = [f"{delivered} of {len(cells)} verdicts in round {panel['rounds'][-1]['n']}"] if delivered < len(cells) else []
     parts += [f"{problem}" for problem in problems(panel)]
     parts += [f"round {rnd['n']} was reviewed cut short" for rnd in panel["rounds"] if rnd["size"] > LIMIT]
-    resume = "" if panel["finished"] else f". Continue with: {resume_command(panel['folder'])}"
+    resume = "" if panel["finished"] else f". Continue with: {resume_command(folder)}"
     return "incomplete: " + "; ".join(parts) + resume
 
 
@@ -474,8 +476,10 @@ def _disagreement(panel: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-LEFT_OUT = ("The prompts, the results as delivered and the subject's text are left out of this report (--no-prompts); "
-            "the referees' short quotes are kept.")
+LEFT_OUT = ("Left out of this report (--no-prompts): the prompts as sent, the results as delivered, the diffs between "
+            "rounds and the error output of failed calls. Kept, and able to hold text of the subject: the referees' "
+            "quotes of any length, their summaries, claims and reasons, the author's replies, the positions, and the "
+            "file names.")
 
 
 def _launch_row(launch: dict[str, Any], prompts: bool) -> str:
@@ -511,8 +515,9 @@ def _usage_section(panel: dict[str, Any]) -> str:
 def _record(panel: dict[str, Any]) -> str:
     program = panel["program"]
     return ('<h2 id="record">The record</h2>'
-            f"<p>Folder {_e(panel['folder'].resolve())} · run {_e(panel['run_id'])} · program {_e(program['name'])} "
-            f"sha256 {_e(program['sha256'])}. Continue or re-render: {_e(resume_command(panel['folder']))}</p>"
+            f"<p>Folder {_e(panel['folder'].name)} · run {_e(panel['run_id'])} · program {_e(program['name'])} "
+            f"sha256 {_e(program['sha256'])}. Continue or re-render, from the folder's parent directory: "
+            f"{_e(resume_command(Path(panel['folder'].name)))}</p>"
             + ("" if panel["prompts"] else f"<p>{_e(LEFT_OUT)}</p>") +
             "<table><tr><th>seat</th><th>round</th><th>attempt</th><th>model asked</th><th>model served</th>"
             "<th>files given</th><th>outcome</th><th></th></tr>"
