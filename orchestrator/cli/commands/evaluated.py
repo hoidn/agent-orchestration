@@ -19,6 +19,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 from orchestrator.workflow.evaluated.authority import (
     publish_run_authority, load_run_authority, load_run_header, refuse_retired_run_target,
 )
+from orchestrator.workflow.evaluated.closure import ClosureEvidenceError
 from orchestrator.workflow.evaluated.commands import workspace_relative_path
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
@@ -413,6 +414,7 @@ def run_evaluated_workflow(
                 run_ref_root=getattr(args, "run_ref_root", None),
                 run_files=run_files,
                 result_root=workspace_relative_path(state_manager.workspace, state_manager.run_root),
+                workspace=workspace,
             ) as authority:
                 reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),
@@ -424,6 +426,9 @@ def run_evaluated_workflow(
                     spend_cap_usd=getattr(args, "max_cost_usd", None), run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
+    except ClosureEvidenceError as exc:
+        logger.error("[%s] %s", exc.code, exc)
+        return 2, None, None, {}
     finally:
         state_manager.close()
 

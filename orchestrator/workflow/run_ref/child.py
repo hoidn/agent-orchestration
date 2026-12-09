@@ -637,7 +637,8 @@ def _execute_closed_path(request, admitted):
     with publish_run_authority(request.child_state_dir / request.child_run_id, program,
         run_id=request.child_run_id, workflow_file=path_program.path,
         workflow_checksum=admitted.workflow_checksum, bound_inputs=bound, resume_request=recipe,
-        result_root=workspace_relative_path(request.clone_root, request.child_state_dir / request.child_run_id)) as authority:
+        result_root=workspace_relative_path(request.clone_root, request.child_state_dir / request.child_run_id),
+        workspace=request.clone_root) as authority:
         status, value = execute_pure_run(authority, bound, run_id=request.child_run_id,
                                         workspace=request.clone_root)
     if status != 0:

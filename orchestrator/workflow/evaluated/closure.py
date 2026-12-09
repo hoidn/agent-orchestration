@@ -34,6 +34,12 @@ class ClosureEvidenceError(ValueError):
         self.reason = reason
 
 
+class FrozenClosureChanged(ClosureEvidenceError):
+    """A frozen binding's declared closure differs from the run's baseline, or has none (design attested_runs F4, F5)."""
+
+    code = "frozen_closure_changed"
+
+
 class PriorEvidenceUnbindable(ClosureEvidenceError):
     """Recorded evidence binds a stable-command token that the current stable command does not have at that position:
     the command changed since the evidence was recorded (an edited manifest), so that evidence cannot be re-bound."""
@@ -422,5 +428,6 @@ def _require_disjoint_destinations(
 
 __all__ = [
     "ClosureEvidenceError",
+    "FrozenClosureChanged",
     "resolve_command_evidence",
 ]

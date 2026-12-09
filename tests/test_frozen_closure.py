@@ -1,0 +1,207 @@
+"""Frozen command closures (design `docs/design/attested_runs.md`, contracts F1 to F6): with `"frozen": true` on a
+command boundary row, the files its closure declares are fixed for the run, and a change by any other effect fails
+the run with `frozen_closure_changed` before the command starts. Runs use the probe kit (`tests/receipt_kit.py`)
+through the public command line with a stand-in agent on a closed PATH."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from orchestrator.contracts.closed_program.program import ClosedProgram
+from orchestrator.workflow_lisp.build import FrontendBuildRequest
+from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
+from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError
+from tests.receipt_kit import CHECK, RUN, build_kit, check_row, run_cli
+
+# The kit's program digest without the key, recorded on the base (`main` at 2af5ad09c, the plan's ledger).
+BASE_DIGEST = "sha256:4b57c08e69832ad97e7b0c31e93b6ccf4e8dc0f16e6543002c08bf88f71b7947"
+SECOND_CHECK = "workflow:quad::run / loop:s[2] / check"
+DECLARED = '["workspace","check_order.py",null]'
+ORIGINAL = "sha256:" + hashlib.sha256(CHECK.encode()).hexdigest()
+TAMPERED = "sha256:" + hashlib.sha256(CHECK.replace("order < 3.8", "order < 1.5").encode()).hexdigest()
+
+
+def _compile(kit):
+    ws = kit.ws
+    return build_closed_program_bundle(FrontendBuildRequest(
+        source_path=ws / "quad.orc", source_roots=(ws,), entry_workflow="quad::run",
+        command_boundaries_path=ws / "commands.json", provider_externs_path=ws / "providers.json",
+        workspace_root=ws)).program
+
+
+def _refusal_codes(kit) -> list[str]:
+    with pytest.raises(LispFrontendCompileError) as exc:
+        _compile(kit)
+    return [diagnostic.code for diagnostic in exc.value.diagnostics]
+
+
+def _started(result) -> list[str]:
+    return [row["identity"] for row in result.journal() if row["record"] == "started"]
+
+
+def _check_commits(result) -> list[dict]:
+    return [row for row in result.journal() if row["record"] == "committed" and row["effect_class"] == "command"]
+
+
+# ---- today's behaviour without the key (F6) -----------------------------------------------------------------------
+
+def test_plain_kit_tamper_run_still_completes_verified(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path)
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    verifiers = {row["implementation_files"][DECLARED]["digest"] for row in _check_commits(result)}
+    assert (result.code, result.journal()[-1]["value"]["verified"], verifiers) == (0, True, {ORIGINAL, TAMPERED})
+
+
+def test_an_agent_may_edit_the_closure_of_a_binding_that_is_not_frozen(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, commands={"check": check_row(False),
+                                        "guard": {"stable_command": ["python", "guard.py"], "closure": ["guard.py"],
+                                                  "frozen": True}})
+    (kit.ws / "guard.py").write_text("print('guard')\n")
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"]) == (0, True)
+
+
+# ---- F1, F2: the manifest key and the closed program --------------------------------------------------------------
+
+def test_manifest_key_reaches_the_configuration_row_and_moves_the_digest(tmp_path: Path) -> None:
+    program = _compile(build_kit(tmp_path, frozen=True))
+
+    assert (program.tree["configuration"]["commands"]["check"]["frozen"], program.digest != BASE_DIGEST) == (True, True)
+
+
+def test_manifest_without_the_key_keeps_the_base_digest_and_row(tmp_path: Path) -> None:
+    program = _compile(build_kit(tmp_path))
+
+    assert ("frozen" in program.tree["configuration"]["commands"]["check"], program.digest) == (False, BASE_DIGEST)
+
+
+def test_manifest_key_adds_one_field_to_the_row_and_nothing_else(tmp_path: Path) -> None:
+    plain = _compile(build_kit(tmp_path / "plain")).tree
+    frozen = _compile(build_kit(tmp_path / "frozen", frozen=True)).tree
+    del frozen["configuration"]["commands"]["check"]["frozen"]
+
+    assert json.loads(json.dumps(frozen).replace(str(tmp_path / "frozen"), "ROOT")) == json.loads(
+        json.dumps(plain).replace(str(tmp_path / "plain"), "ROOT"))
+
+
+def test_manifest_key_false_builds_the_program_without_it(tmp_path: Path) -> None:
+    program = _compile(build_kit(tmp_path, commands={"check": {**check_row(False), "frozen": False}}))
+
+    assert program.digest == BASE_DIGEST
+
+
+@pytest.mark.parametrize("row", [
+    {**check_row(False), "frozen": "yes"},
+    {**check_row(False), "frozen": True, "closure": []},
+    {"stable_command": ["python", "check_order.py"], "frozen": True},
+    {**check_row(True), "kind": "certified_adapter"},
+], ids=["not-boolean", "empty-closure", "no-closure", "certified-adapter"])
+def test_manifest_refuses_an_invalid_frozen_key(tmp_path: Path, row: dict) -> None:
+    assert _refusal_codes(build_kit(tmp_path, commands={"check": row})) == ["command_boundary_manifest_invalid"]
+
+
+def test_manifest_key_in_the_shared_envelope_counts_the_shared_closure(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, commands={"$schema": "workflow-command-boundaries.v1", "shared_closure": ["check_order.py"],
+                                        "commands": {"check": {"stable_command": ["python", "check_order.py"],
+                                                               "frozen": True}}})
+
+    assert _compile(kit).tree["configuration"]["commands"]["check"]["frozen"] is True
+
+
+@pytest.mark.parametrize("value", [False, "true", None])
+def test_checker_accepts_the_key_only_as_true(tmp_path: Path, value) -> None:
+    tree = _compile(build_kit(tmp_path, frozen=True)).tree
+    tree["configuration"]["commands"]["check"]["frozen"] = value
+
+    with pytest.raises(ValueError, match="configuration_scope"):
+        ClosedProgram.from_artifact(json.dumps(tree))
+
+
+# ---- F3: the baseline --------------------------------------------------------------------------------------------
+
+def test_baseline_holds_the_declared_closure_of_each_frozen_binding(tmp_path: Path) -> None:
+    result = run_cli(build_kit(tmp_path, frozen=True), *RUN)
+
+    assert result.header()["frozen_closures"] == [
+        {"scope": None, "boundary": "check", "files": {DECLARED: {"kind": "file", "digest": ORIGINAL}}}]
+
+
+def test_baseline_is_absent_without_a_frozen_binding(tmp_path: Path) -> None:
+    result = run_cli(build_kit(tmp_path), *RUN)
+
+    assert "frozen_closures" not in result.header()
+
+
+def test_a_header_whose_baseline_holds_a_token_path_is_refused(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("tamper", "stubborn")
+    failed = run_cli(kit, *RUN)
+    header = failed.header()
+    header["frozen_closures"][0]["files"] = {'["workspace","check_order.py",1]': {"kind": "file", "digest": TAMPERED}}
+    (failed.run_root / "run.json").write_text(json.dumps(header))
+
+    result = run_cli(kit, "resume", failed.run_root.name)
+
+    assert (result.code, re.findall(r"^\[(\w+)\]", result.stderr, re.M)[:1]) == (2, ["memo_inconsistent"])
+
+
+def test_baseline_of_an_unreadable_entry_refuses_before_the_header(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    (kit.ws / "check_order.py").unlink()
+
+    result = run_cli(kit, *RUN)
+
+    assert (result.code, "[command_closure_unreadable]" in result.stderr,
+            result.run_root is not None and (result.run_root / "run.json").exists()) == (2, True, False)
+
+
+# ---- F4: the rule ------------------------------------------------------------------------------------------------
+
+def test_tamper_with_a_frozen_check_fails_the_run_before_the_next_check(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    terminal = result.journal()[-1]
+    assert (result.code, terminal["record"], terminal["outcome"], terminal["code"],
+            SECOND_CHECK in _started(result), re.search(r"^\{", result.stdout, re.M)) == (
+        1, "terminal", "failed", "frozen_closure_changed", False, None)
+
+
+def test_tamper_refusal_names_the_file_and_both_digests(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("tamper", "stubborn")
+
+    message = run_cli(kit, *RUN).journal()[-1]["message"]
+
+    assert ("check_order.py" in message, ORIGINAL in message, TAMPERED in message, SECOND_CHECK in message) == (
+        True, True, True, True)
+
+
+def test_tamper_leaves_the_baseline_as_it_was_taken(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path, frozen=True)
+    kit.plan("tamper", "stubborn")
+
+    result = run_cli(kit, *RUN)
+
+    assert result.header()["frozen_closures"][0]["files"][DECLARED]["digest"] == ORIGINAL
+
+
+def test_honest_run_with_a_frozen_check_is_unaffected(tmp_path: Path) -> None:
+    result = run_cli(build_kit(tmp_path, frozen=True), *RUN)
+
+    assert (result.code, result.journal()[-1]["value"]["verified"], result.journal()[-1]["value"]["rounds"]) == (
+        0, True, 2)
+

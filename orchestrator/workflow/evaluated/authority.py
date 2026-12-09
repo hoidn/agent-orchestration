@@ -29,6 +29,7 @@ from orchestrator.workflow.evaluated.interpreters import (
     pin_image_interpreter,
     validate_command_interpreter_pin_shape,
 )
+from .closure import resolve_command_evidence
 from .run_header import (
     PROFILE,
     SCHEMA_VERSION,
@@ -44,6 +45,7 @@ from .run_header import (
     _validate_requested_entry,
     _validate_result_root,
     _validate_run_ref_root,
+    frozen_closure_order,
     validate_resume_request,
 )
 
@@ -408,6 +410,21 @@ def _create_run_root(run_root: Path) -> None:
     _sync_directory(run_root)
 
 
+def frozen_closure_baseline(program: ClosedProgram, workspace: Path | None, image=None) -> list[dict[str, Any]] | None:
+    """Design attested_runs F3: the declared closure evidence of every frozen binding, root and imported, as
+    `{scope, boundary, files}` rows (scope null for the root configuration, else the import's digest), sorted; None
+    when the program has none, or for a confined child (`image`), whose closures are pinned in its image (F6).
+    An entry that cannot be read raises `ClosureEvidenceError` (`command_closure_unreadable`)."""
+    if image is not None:
+        return None
+    configuration = program.tree["configuration"]
+    scopes = [(None, configuration), *configuration["imports"].items()]
+    rows = [{"scope": scope, "boundary": name,
+             "files": resolve_command_evidence((), row["closure"], workspace_root=workspace)}
+            for scope, rows in scopes for name, row in rows["commands"].items() if row.get("frozen")]
+    return sorted(rows, key=frozen_closure_order) or None
+
+
 def _header(
     program: ClosedProgram,
     *,
@@ -419,6 +436,7 @@ def _header(
     resume_request: Mapping[str, Any],
     run_ref_root: str,
     result_root: str | None,
+    frozen_closures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -435,6 +453,7 @@ def _header(
         "resume_request": dict(resume_request),
         "run_ref_root": run_ref_root,
         **({"result_root": result_root} if result_root is not None else {}),
+        **({"frozen_closures": frozen_closures} if frozen_closures is not None else {}),
     }
 
 
@@ -452,10 +471,12 @@ def publish_run_authority(
     run_files: WorkspaceFiles | None = None,
     result_root: str | None = None,
     image=None,
+    workspace: Path | None = None,
 ) -> Iterator[RunAuthority]:
     """Publish the checked program, header and empty memo under the run lock.
 
-    `image` (a run_ref SealedImage) pins confined children's executables inside it.
+    `image` (a run_ref SealedImage) pins confined children's executables inside it. `workspace` is where a frozen
+    binding's declared closure is read for the header's baseline, before the run root is made (attested_runs F3).
     """
     from orchestrator.cli.run_ref_root import resolve_run_ref_root
 
@@ -474,6 +495,7 @@ def publish_run_authority(
             "checked command has no argv transport; rebuild from its source"
         )
     interpreters = _pin_emitted_interpreters(program, image)
+    frozen_closures = frozen_closure_baseline(program, workspace, image)
     if run_files is None:
         _create_run_root(run_root)
     with (run_writer_lock(run_root) if run_files is None else nullcontext(run_files.root_fd)) as fd:
@@ -489,6 +511,7 @@ def publish_run_authority(
             resume_request=resume_request,
             run_ref_root=effective_run_ref_root,
             result_root=result_root,
+            frozen_closures=frozen_closures,
         )
         _require_retained_root(physical)
         physical.write_atomic(HEADER_FILENAME, canonical_json_bytes(header))
