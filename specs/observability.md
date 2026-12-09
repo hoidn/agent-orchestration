@@ -186,7 +186,9 @@ derives solely from the validated `.orc` executable and `state.json`.
     `report --format json` is the snapshot, whose steps carry `call` when
     the replay reached them; `run.current_step` is the most recent start.
   - Dashboard status projection is advisory and read-only: it shows the derived
-    view's status and never writes to a run directory.
+    view's status and never writes to a run directory, except the one operator
+    message file a post from the Chat tab creates under `dashboard --write`
+    ([CLI](cli.md)).
   - Dashboard run identity is the resolved workspace root plus the scanned run directory name. `state.run_id` is display metadata and mismatch context only.
   - Dashboard pages refresh by page-level meta refresh only: the run list while a listed run is running or settling, and the run page of such a run, every 5 seconds; a page whose run has ended does not refresh, and no query parameter changes this ([readers](cli.md#evaluated-readers)). Refresh adds no background worker and no route-triggered state change.
   - Dashboard file previews are observability views over existing artifacts and logs only; missing prompt audits, stdout/stderr spill files, provider-session files, and backups are display states rather than run failures.
@@ -424,7 +426,8 @@ requiring explicit resume, and committed request effect rows expose typed
 `value`, `host_reply` provenance and `host_settlement` attribution. Exact fields
 are owned by [State](state.md#evaluated-durable-host-input-target-240).
 
-Reports and dashboard remain read-only and expose no settlement endpoints.
+Reports and dashboard remain read-only (the dashboard but for the operator message file a post
+creates under `dashboard --write`) and expose no settlement endpoints.
 Runtime workflow attribution for Python-authored runs is the retained generated
 `.orc` in `workflow_file`; effect/request and reply attribution use the ordinary
 evaluated rows. The original Python declaration/line lives in the retained

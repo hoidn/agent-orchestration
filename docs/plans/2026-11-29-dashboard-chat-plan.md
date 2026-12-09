@@ -266,6 +266,10 @@ in bytes), which keeps B3's wording true. This is reasoned from the navigation r
 T4.5's third observation tests it. If the frame still does not update, T4 stops and B3 returns to
 design.
 
+Note (2026-12-09): the frame's addresses carry no fragment, and the form limit is 32 KiB; the
+current rules are the [design's](../design/dashboard_chat.md) B3 and S4
+and `specs/cli.md` (the `dashboard` command).
+
 **Closes.** B1 to B4, S1 to S9.
 
 **End-to-end check.** T4.5's check, and the same post from a Python client against
