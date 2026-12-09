@@ -552,7 +552,9 @@ design is [Run fork and tune](design/run_fork_and_tune.md).
 at a time, a fork continues as a fresh run of the edited program would from the
 changed step on, as far as the workspace directory decides it: every kept
 result was committed before the snapshot was taken, the snapshot is the
-directory the step first saw, and every process sees it at the parent's path,
+directory the step first saw, the fork's run root holds only the journal and the
+attempt files that existed then (no step reads what the parent's later steps
+recorded), and every process sees it at the parent's path,
 so a workspace file that names the workspace's absolute path (a virtual
 environment, an editable install) points into the fork. It is not sound for
 anything outside the workspace: the home directory and an agent CLI's files

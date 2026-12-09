@@ -1311,7 +1311,12 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   `--effort` is named, or `--rerun`. The refusals of the table below are
   checked first, without writing. Then `FORK_DIR/workspace` is made from the
   snapshot taken before the parent's first effect of SITE, plus a copy of the
-  parent's run root at its place. The edit replaces, in a copy of the source:
+  parent's run root at its place that holds only what existed when that
+  snapshot was taken: the journal cut to the row's `journal_bytes`, the
+  attempt directories of the effects whose `started` row lies before that
+  offset, and no `state.json` (the continuation publishes it again); so no
+  step of the fork can read what the parent's later steps recorded. The edit
+  replaces, in a copy of the source:
   the role symbol after `(provider-result` at the call form's recorded
   position, read from the source text (the checked program records the
   provider template, not the role), and the `:model` and `:effort` string
@@ -1322,10 +1327,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   program must differ from the parent's at SITE only, and the plan of
   [edit and continue](#evaluated-execution-target-235) must have the
   snapshot's effect as the only one that runs first and keep exactly the
-  commits before `journal_bytes`. With `--rerun` nothing is edited: the fork
-  invalidates SITE's first commit, and the run's own program must then have
-  nothing to accept (no kept step's input changed) with every kept commit
-  before `journal_bytes`. `FORK_DIR/fork.json` records: `parent`
+  commits before `journal_bytes`. With `--rerun` nothing is edited: the run's
+  own program must have nothing to accept over the cut journal (no kept
+  step's input changed), and plain `resume` continues it from SITE. `FORK_DIR/fork.json` records: `parent`
   (`workspace`, `run_id`, `program_digest`, `journal_bytes`,
   `journal_sha256`), `snapshot` (`seq`, `identity`, `journal_bytes`), `site`,
   `changes` (`setting`, `before`, `after`; empty for `--rerun`), the fork's
@@ -1349,10 +1353,10 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   [--ro-bind COPY ORIGINAL ...] --chdir PARENT_WORKSPACE --die-with-parent`,
   so it sees the fork's workspace at the parent's absolute path. It is not a
   sandbox ([security](security.md#fork-namespace)).
-- A fork's own cost. A fork's run root is a copy of its parent's and carries
-  the parent's run id, so `report` on it counts the parent's attempts too.
-  Its own attempts are those whose `started` row lies at or after the
-  parent's journal length in `fork.json`;
+- A fork's own cost. A fork's run root carries the parent's run id and the
+  parent's journal up to the snapshot, so `report` on it counts the parent's
+  attempts before SITE too. Its own attempts are those whose `started` row
+  lies at or after the snapshot's `journal_bytes` in `fork.json`;
   `orchestrator.cli.commands.fork.own_usage(FORK_DIR)` returns their count
   (`calls`) and their summed usage and priced cost, as `report` prices
   ([providers](providers.md#metered-templates-and-usage)). Fork evidence is

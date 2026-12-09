@@ -272,7 +272,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
     `report` on a fork's run root ([CLI](cli.md#run-fork-and-tune-prototype)) counts the
-    attempts the fork inherited from its parent together with its own; a fork's own
+    attempts the fork inherited from its parent before the forked step together with its own; a fork's own
     attempts and cost are those `orchestrator.cli.commands.fork.own_usage` reads.
   - <a id="operator-messages"></a>Operator messages (`report`, design
     [dashboard_chat](../docs/design/dashboard_chat.md#operator-messages) O6).

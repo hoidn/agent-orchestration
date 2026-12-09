@@ -2,15 +2,17 @@
 
 `fork RUN_ID --at SITE [--provider ROLE] [--model M] [--effort E] | --rerun --snapshots DIR --into FORK_DIR`
 continues a copy of a finished run from one provider site with one setting changed. `FORK_DIR/workspace` is the
-snapshot taken before the site's first effect (`snapshots.py`) plus a copy of the parent's run root. The role symbol
+snapshot taken before the site's first effect (`snapshots.py`) plus a copy of the parent's run root cut back to what
+existed when that snapshot was taken (`truncate_run_root`): the journal's first `journal_bytes`, the attempt
+directories started before them, and no derived view. The role symbol
 and the string literals the flags name are replaced at the site's call form in a copy of the source; a source outside
 the workspace is copied to `FORK_DIR/sources/` and bound read-only at its own path. Every process of the
 continuation runs under `bwrap` with `FORK_DIR/workspace` bound at the parent workspace's path (F4).
 
 Inside that namespace the edited program must differ from the parent's at SITE only, and its plan
 (`rebase.compute_plan`) must cut at the snapshot's effect and keep exactly the commits before it; plain
-`resume --accept-changes=TOKEN` then continues the fork (rule C10 unchanged). `--rerun` changes no setting: the fork
-invalidates the site's first commit and plain `resume` runs the parent's program from there (F9).
+`resume --accept-changes=TOKEN` then continues the fork (rule C10 unchanged). `--rerun` changes no setting: plain
+`resume` continues the truncated journal under the parent's program from the site (F9).
 `FORK_DIR/fork.json` records the fork (F6); `own_usage` reads a fork's own attempts and their priced usage (F7).
 `--continue FORK_DIR` resumes a fork in its namespace (F8); `--no-run` stops once the fork is made.
 
@@ -265,6 +267,7 @@ def make(prepared: Prepared, into: Path) -> dict:
     run_copy.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cp", "-a", "--reflink=auto", "--", str(prepared.run_root), str(run_copy)], check=True,
                    capture_output=True)
+    truncate_run_root(run_copy, prepared.row["journal_bytes"])
     binds = write_sources(prepared, into)
     mode = "plan" if prepared.edits else "rerun"
     answer = inside(prepared.workspace, into, binds, [mode, prepared.run_root.name, prepared.site, prepared.identity,
@@ -279,6 +282,26 @@ def make(prepared: Prepared, into: Path) -> dict:
               "program_digest": answer["program_digest"], "token": answer["token"], "binds": binds}
     (into / "fork.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
+
+
+def truncate_run_root(run_root: Path, journal_bytes: int) -> None:
+    """Cut a copied run root back to what existed when the snapshot was taken (F3): the journal's first
+    `journal_bytes`, only the attempt directories whose `started` row lies before them, and no `state.json` (a view
+    `resume` publishes again)."""
+    journal = run_root / "memo.jsonl"
+    kept, offset = set(), 0
+    for line in journal.read_bytes()[:journal_bytes].splitlines(keepends=True):
+        row, offset = json.loads(line), offset + len(line)
+        if row["record"] == "started":
+            kept.add(run_root / Path(row["result_path"]).parent)
+    os.truncate(journal, journal_bytes)
+    (run_root / "state.json").unlink(missing_ok=True)
+    for effect in (run_root / "effects").glob("*"):
+        for attempt in effect.iterdir():
+            if attempt not in kept:
+                shutil.rmtree(attempt)
+        if not any(effect.iterdir()):
+            effect.rmdir()
 
 
 def write_sources(prepared: Prepared, into: Path) -> list[list[str]]:
@@ -334,12 +357,13 @@ def continue_fork(into: Path) -> int:
 
 
 def own_usage(fork_dir: Path) -> dict:
-    """The fork's own provider attempts, those started at or after the parent's journal length (F7): `calls` and
-    `providers.usage.summed_usage` over their `usage.json`."""
+    """The fork's own provider attempts, those started at or after the snapshot's journal offset, where the fork's
+    journal begins to differ from the parent's (F7): `calls` and `providers.usage.summed_usage` over their
+    `usage.json`."""
     record = json.loads((Path(fork_dir) / "fork.json").read_text(encoding="utf-8"))
     run_root = Path(fork_dir) / "workspace" / ".orchestrate" / "runs" / record["parent"]["run_id"]
     return usage_of([usage for offset, _identity, usage in provider_attempts(run_root)
-                     if offset >= record["parent"]["journal_bytes"]])
+                     if offset >= record["snapshot"]["journal_bytes"]])
 
 
 def usage_of(usages: list) -> dict:
@@ -388,9 +412,8 @@ def plan_inside(run_id: str, site: str, identity: str, journal_bytes: int) -> di
 
 
 def rerun_inside(run_id: str, site: str, identity: str, journal_bytes: int) -> dict:
-    """Run in the fork's namespace: invalidate `identity`'s commit, then require that the workspace as restored
-    changes no kept commit's input (the plan under the run's own program has nothing to accept) (F9)."""
-    from orchestrator.cli.commands.invalidate import invalidate_run
+    """Run in the fork's namespace: require that the workspace as restored changes no kept commit's input (the plan
+    of the truncated journal under the run's own program has nothing to accept) (F9)."""
     from orchestrator.workflow.evaluated.authority import load_run_authority
     from orchestrator.workflow.evaluated.machine import site_classes
     from orchestrator.workflow.evaluated.memo import read_memo
@@ -398,7 +421,6 @@ def rerun_inside(run_id: str, site: str, identity: str, journal_bytes: int) -> d
 
     workspace = Path.cwd()
     run_root = workspace / ".orchestrate" / "runs" / run_id
-    invalidate_run(run_id, identity)
     try:
         plan = plan_resume(run_root, workspace)
     except PlanRefusal as exc:

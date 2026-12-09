@@ -116,7 +116,7 @@ def test_rerun_runs_the_parents_setting_again_from_the_site(tmp_path):
     assert [(call["role"], call["model"]) for call in kit.calls()[parent_calls:]] == [
         ("change", PARENT_MODEL), ("docs", PARENT_MODEL)]
     assert ([row["record"] for row in rows if row["record"] in ("invalidated", "rebased")],
-            json.loads((tmp_path / "fork" / "fork.json").read_text())["changes"]) == (["invalidated"], [])
+            json.loads((tmp_path / "fork" / "fork.json").read_text())["changes"]) == ([], [])
 
 
 def test_a_fork_at_a_loop_site_runs_every_later_round_again(tmp_path):
@@ -154,8 +154,9 @@ def test_own_usage_counts_only_attempts_after_the_fork(tmp_path):
     own = own_usage(tmp_path / "fork")
     record = json.loads((tmp_path / "fork" / "fork.json").read_text())
     assert (own["calls"], round(own["cost_usd"], 9), len(_usage(kit, tmp_path / "fork" / "workspace"))) == (
-        1, round((1000 * 0.1 + 200 * 0.5) / 1e6, 9), 4)
-    assert record["parent"]["journal_bytes"] == len(_journal_bytes(kit.ws))
+        1, round((1000 * 0.1 + 200 * 0.5) / 1e6, 9), 3)
+    assert (record["parent"]["journal_bytes"], record["snapshot"]["journal_bytes"] < len(_journal_bytes(kit.ws))) == (
+        len(_journal_bytes(kit.ws)), True)
 
 
 def test_a_source_outside_the_workspace_is_edited_in_a_copy_at_its_path(tmp_path):
@@ -194,3 +195,52 @@ def _journal_bytes(workspace: Path) -> bytes:
 
 def _journal(workspace: Path) -> list[dict]:
     return [json.loads(line) for line in _journal_bytes(workspace).splitlines()]
+
+
+# ---- a fork's run root holds only what existed before the forked step (review finding 1) -------------------------
+
+# The cheap coder is right only when it finds the stronger model's result for this very step somewhere under the
+# workspace. A fresh run has no such file; a fork whose run root held the parent's later records would.
+PEEK = '''if flaw == "peek":
+    found = any("change by claude-sonnet-5-5" in path.read_text(errors="replace")
+                for path in root.rglob("*") if path.is_file())
+    flaw = None if found else "wrong"
+if flaw != "nothing":'''
+
+
+def test_a_forked_step_cannot_read_what_the_parents_later_steps_recorded(tmp_path):
+    kit = build(tmp_path / "k")
+    kit.stand_in('if flaw != "nothing":', PEEK)
+    kit.flaws({CHEAP: {"change": "peek"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP)
+    fresh_kit = build(tmp_path / "fresh")
+    fresh_kit.stand_in('if flaw != "nothing":', PEEK)
+    fresh_kit.flaws({CHEAP: {"change": "peek"}})
+    (fresh_kit.ws / "pipe.orc").write_text(_edited((fresh_kit.ws / "pipe.orc").read_text(), "change", CHEAP))
+    fresh = fresh_kit.run()
+    assert (fork.returncode, fresh.returncode) == (0, 0), (fork.stderr, fresh.stderr)
+    assert outcome(fork, tmp_path / "fork" / "workspace") == outcome(fresh, fresh_kit.ws) == "FAILED"
+
+
+def test_a_forks_run_root_holds_only_what_existed_before_the_step(tmp_path):
+    """Every file under a fork's run root, before it continues, existed when the snapshot was taken: the journal is
+    the parent's first `journal_bytes`, no derived view, and only attempt directories started before that offset."""
+    kit, snapshots, run_id = _parent(tmp_path)
+    made = _fork(kit, run_id, tmp_path, "--model", CHEAP, "--no-run", at=SITE.format("docs"))
+    assert made.returncode == 0, made.stderr
+    offset = json.loads((tmp_path / "fork" / "fork.json").read_text())["snapshot"]["journal_bytes"]
+    parent_journal = _journal_bytes(kit.ws)
+    before, position = set(), 0
+    for line in parent_journal.splitlines(keepends=True):
+        row = json.loads(line)
+        if row["record"] == "started" and position < offset:
+            before.add(Path(row["result_path"]).parent.as_posix())
+        position += len(line)
+    run_root = tmp_path / "fork" / "workspace" / ".orchestrate" / "runs" / run_id
+    files = sorted(path.relative_to(run_root).as_posix() for path in run_root.rglob("*") if path.is_file())
+    attempts = {"/".join(name.split("/")[:3]) for name in files if name.startswith("effects/")}
+    assert ((run_root / "memo.jsonl").read_bytes() == parent_journal[:offset], attempts == before,
+            sorted(name for name in files if not name.startswith("effects/"))) == (
+        True, True, ["closed_program.json", "memo.jsonl", "run.json", "run.lock"]), files
