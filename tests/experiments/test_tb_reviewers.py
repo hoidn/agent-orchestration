@@ -309,7 +309,8 @@ def call(scope="smoke", reviewer="haiku", estimate=None, n=1):
     spec = reviews.REVIEWERS[reviewer]
     return {"key": f"{scope}/{n}/S1/passing/{reviewer}", "scope": scope, "reviewer": reviewer, "cli": spec["cli"],
             "model": spec["model"], "design": "S1", "pair": n, "member": "passing",
-            "estimate": estimate if estimate is not None else spec["estimate"]["S1"]}
+            "estimate": estimate if estimate is not None else spec["estimate"]["S1"],
+            "reserve": estimate if estimate is not None else spec["reserve"]["S1"]}
 
 
 def test_a_start_past_a_reviewers_cap_is_refused(tmp_path, monkeypatch):
@@ -380,6 +381,17 @@ def test_each_call_outcome_gets_its_status(launcher, mode, reviewer, status):
     reviews.run_call(launcher.ctx, calls_of(launcher.ctx, reviewer, "S2")[0])
     found = only_record(launcher.ctx)
     assert (found["status"], found["verdict"] is not None) == (status, status == "ok"), found["why"]
+
+
+@needs_bwrap
+@pytest.mark.parametrize("left,starts", [(11, 1), (10, 0)], ids=["above-the-floor", "at-the-floor"])
+def test_the_carbon_lane_holds_at_the_gemini_floor(launcher, monkeypatch, left, starts):
+    monkeypatch.setattr(reviews, "agy_usage", lambda: {"exit": 0, "text": f"Gemini Models\tWeekly Limit Remaining\t"
+                                                                          f"{left}%\t2026-12-12T21:58:59Z\n"})
+    launcher.ctx.gemini_floor = True
+    reviews.run_call(launcher.ctx, calls_of(launcher.ctx, "carbon", "S1")[0])
+    entries = reviews.rows(launcher.ctx.ledger)
+    assert (len(reviews.events(entries, "start")), reviews.closed(entries, "agy") is None) == (starts, bool(starts))
 
 
 @needs_bwrap
@@ -489,6 +501,42 @@ def test_claudes_window_at_the_stop_closes_the_claude_lane_only(tmp_path, window
     reviews.after_settle(ctx, call(reviewer="opus"), found)
     entries = reviews.rows(ctx.ledger)
     assert (reviews.closed(entries, "claude") is not None, reviews.closed(entries, "codex")) == (stopped, None)
+
+
+def settles(*statuses):
+    return [{"event": "settle", "reviewer": "carbon", "status": status} for status in statuses]
+
+
+@pytest.mark.parametrize("statuses,stops", [
+    (["timeout"] * 4 + ["ok"] * 16, False), (["timeout"] * 3 + ["invalid", "error"] + ["ok"] * 15, True),
+    (["contaminated"] * 6 + ["ok"] * 14, False), (["ok"] * 20 + ["timeout"] * 9, False)],
+    ids=["four-of-twenty", "five-of-twenty", "contamination-aside", "after-the-first-twenty"])
+def test_the_carbon_guard_counts_non_verdicts_among_its_first_twenty_calls(statuses, stops):
+    assert bool(reviews.carbon_guard(settles(*statuses))) is stops
+
+
+def test_the_gemini_quota_line_is_read_with_its_reset():
+    text = "Gemini Models\tWeekly Limit Remaining\t9%\t2026-12-12T21:58:59Z\nGemini Models\tFive Hour Limit Remaining\t80%\n"
+    assert (reviews.gemini_left(text), reviews.gemini_left("no quota here")) == ((9, "2026-12-12T21:58:59Z"), None)
+
+
+def test_carbons_limit_is_at_least_900_seconds_and_the_others_keep_theirs():
+    assert (reviews.limit_sec(call(reviewer="carbon")), reviews.limit_sec(call(reviewer="opus"))) == (900, 300)
+
+
+def test_a_codex_turn_past_the_long_context_threshold_has_an_upper_bound_at_that_tier():
+    table = reviews.price_table(REPO)
+    usage = {"status": "reported", "complete": True,
+             "rows": [{"model": "gpt-6.2-astra", "tokens": {"input": 100_000, "output": 1_000, "cache_read": 200_000,
+                                                             "cache_write": 0}}]}
+    low, high = reviews.priced_call(usage, call(reviewer="astra"), table)
+    small = dict(usage, rows=[dict(usage["rows"][0], tokens={"input": 1_000, "output": 10, "cache_read": 0,
+                                                              "cache_write": 0})])
+    assert high > low and len(set(reviews.priced_call(small, call(reviewer="astra"), table))) == 1
+
+
+def test_an_unmetered_call_counts_at_least_its_reservation():
+    assert reviews.unmetered_usd(call(reviewer="carbon")) == reviews.REVIEWERS["carbon"]["reserve"]["S1"]
 
 
 # --- the gate -----------------------------------------------------------------------------------------------------------
@@ -615,20 +663,46 @@ def test_the_models_text_never_counts_as_an_error():
             streams.dialog("claude", evs, "")) == (None, None, None)
 
 
+def mask_of(cli, tmp_path):
+    """A call's audit mask over a stand-in home, as the launcher builds it."""
+    home = support.make_home(tmp_path / "home")
+    (home / ".local" / "state" / "tb-p1").mkdir(parents=True)
+    (home / ".codex" / "config.toml").write_text("x")
+    (home / ".gemini" / "antigravity-cli" / "brain" / "own").mkdir(parents=True)
+    (home / ".gemini" / "antigravity-cli" / "brain" / "other").mkdir(parents=True)
+    sandbox = reviews.sandbox_args(cli, home, tmp_path / "work", tmp_path / "schema.json", tmp_path / "out", [])
+    return reviews.audit_mask(cli, home, sandbox, []), home
+
+
 @pytest.mark.parametrize("command,flagged", [
     ("cat /tmp/work/files/a.py", False), ("curl -s example.org", True), ("cd files && wget x", True),
-    ("ls /home", True), ("find / -name x", True), ("cat ../../etc/x", True), ("sed -n 1,9p files/x 2>/dev/null", False),
-    ("grep -rn '/app/no-such-dir/out.txt' files", False), ("grep -rn curl files", False),
-    ("python3 -c 'import urllib.request; urllib.request.urlopen(1)'", True)])
-def test_the_audit_flags_network_and_outside_paths(command, flagged):
-    evs = [{"type": "item.completed", "item": {"type": "command_execution", "command": command}}]
-    assert bool(audit.audit("codex", evs)["findings"]) is flagged
+    ("ls HOME/..", False), ("find / -name x", False), ("cat ../../etc/x", False), ("sed -n 1,9p files/x 2>/dev/null", False),
+    ("grep -rn '/app/no-such-dir/out.txt' files", False), ("grep -rn curl files", False), ("ls /root /var/cache", False),
+    ("python3 -c 'import urllib.request; urllib.request.urlopen(1)'", True), ("cat HOME/.codex/config.toml", True),
+    ("ls HOME/Documents HOME/.local/state/tb-p1", False), ("ls HOME/.local/codex-0.171.0", False)],
+    ids=lambda value: str(value)[:40])
+def test_the_audit_flags_network_and_readable_outside_content_only(tmp_path, command, flagged):
+    mask, home = mask_of("codex", tmp_path)
+    evs = [{"type": "item.completed", "item": {"type": "command_execution", "command": command.replace("HOME", str(home))}}]
+    assert bool(audit.audit("codex", evs, mask)["findings"]) is flagged
 
 
-def test_claudes_structured_output_is_the_verdict_not_a_tool_use():
+@pytest.mark.parametrize("conversation,flagged", [("own", False), ("other", True)])
+def test_agys_own_conversation_is_its_own_state_and_another_is_not(tmp_path, conversation, flagged):
+    mask, home = mask_of("agy", tmp_path)
+    brain = mask["sandbox"].index(str(home / reviews.HIDDEN_STATE["agy"][0]))
+    del mask["sandbox"][brain - 1:brain + 1]  # the brain as the smoke saw it, not yet hidden
+    path = home / ".gemini" / "antigravity-cli" / "brain" / conversation
+    evs = [{"event": "init", "conversation_id": "own"},
+           {"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE", "tool_name": "read_file",
+                                                    "tool_info": {"parameters": {"Path": str(path)}}}}]
+    assert bool(audit.audit("agy", evs, mask)["findings"]) is flagged
+
+
+def test_claudes_structured_output_is_the_verdict_not_a_tool_use(tmp_path):
     evs = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "StructuredOutput",
                                                           "input": VALID | {"failed_requirement": "/home is wrong"}}]}}]
-    assert audit.audit("claude", evs) == {"tool_calls": [], "findings": []}
+    assert audit.audit("claude", evs, mask_of("claude", tmp_path)[0]) == {"tool_calls": [], "findings": []}
 
 
 # --- the read-out -----------------------------------------------------------------------------------------------------
@@ -697,10 +771,18 @@ def test_an_interval_that_includes_its_threshold_is_inconclusive(catch, alarm, e
     assert readout.by_interval(*sides) == expected
 
 
-def test_only_completed_pairs_enter_the_readout():
+def test_a_contaminated_call_is_left_out_of_the_rates_and_listed_as_an_incident():
+    found = readout.readout(hand_records({"1/S1/failing/opus": fail() | {
+        "status": "contaminated", "audit": {"findings": [{"rule": "web tool"}]}}}), PAIRS, "part-a")
+    opus = found["cells"]["opus/S1"]
+    assert (opus["catch"]["n"], opus["pair_accuracy"]["n"], found["incidents"]["opus"]["contaminated"]) == (1, 1, 1)
+
+
+def test_each_reviewer_and_design_enters_with_the_pairs_it_completed():
     found = readout.readout([r for r in hand_records({}) if r["key"] != "part-a/2/S2-pair/pair/carbon"], PAIRS,
                             "part-a")
-    assert (found["pairs_completed"], found["cells"]["opus/S1"]["catch"]["n"]) == (1, 1)
+    assert (found["pairs_completed"], found["cells"]["carbon/S2-pair"]["pair_accuracy"]["n"],
+            found["cells"]["opus/S1"]["catch"]["n"]) == (1, 1, 2)
 
 
 def test_the_readout_fails_on_a_fable_model():

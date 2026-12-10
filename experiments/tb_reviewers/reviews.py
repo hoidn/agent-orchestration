@@ -44,7 +44,7 @@ from types import SimpleNamespace
 
 from experiments.compare.repos import dump, load, runtime_commit
 from experiments.tb_reviewers import audit, sample, scanner, streams
-from orchestrator.providers.pricing import load_price_table, priced
+from orchestrator.providers.pricing import _highest_tier, load_price_table, priced
 from orchestrator.providers.usage import usage_from_stdout
 
 KIT = Path(__file__).resolve().parent
@@ -54,32 +54,43 @@ KIT_PATHS = ("experiments/tb_reviewers", "orchestrator/providers/price_table.jso
 EFFORT = "high"
 S1, S2, PAIR = "S1", "S2", "S2-pair"
 ALL = (S1, S2, PAIR)
-REVIEWERS = {  # reviewer: CLI, model id given to it, price row, designs, estimate per call (USD) per design
+REVIEWERS = {  # reviewer: CLI, model id given to it, price row, designs, estimate per call (USD) per design, and the
+    # admission reservation per call (coordinator's ruling after the smoke: Carbon its smoke maximum, the others twice
+    # their smoke mean, over metered smoke calls)
     "opus": {"cli": "claude", "model": "claude-opus-5-5", "price": "claude-opus-5-5", "designs": ALL,
-             "estimate": {S1: 0.12, S2: 0.45, PAIR: 0.70}},
+             "estimate": {S1: 0.12, S2: 0.45, PAIR: 0.70}, "reserve": {S1: 0.0735, S2: 0.493, PAIR: 1.2776}},
     "astra": {"cli": "codex", "model": "gpt-6.2-astra", "price": "gpt-6.2-astra", "designs": ALL,
-              "estimate": {S1: 0.10, S2: 0.60, PAIR: 0.90}},
+              "estimate": {S1: 0.10, S2: 0.60, PAIR: 0.90}, "reserve": {S1: 0.3197, S2: 0.7441, PAIR: 0.6773}},
     "carbon": {"cli": "agy", "model": "gemini-4-carbon-high", "price": "gemini-4-carbon", "designs": ALL,
-               "estimate": {S1: 0.06, S2: 0.35, PAIR: 0.55}},
+               "estimate": {S1: 0.06, S2: 0.35, PAIR: 0.55}, "reserve": {S1: 0.5067, S2: 2.2526, PAIR: 1.5713}},
     "haiku": {"cli": "claude", "model": "claude-haiku-5-5", "price": "claude-haiku-5-5", "designs": (S1, S2),
-              "estimate": {S1: 0.006, S2: 0.03}},
+              "estimate": {S1: 0.006, S2: 0.03}, "reserve": {S1: 0.0021, S2: 0.0166}},
     "luna": {"cli": "codex", "model": "gpt-6-luna", "price": "gpt-6-luna", "designs": (S1, S2),
-             "estimate": {S1: 0.004, S2: 0.03}},
+             "estimate": {S1: 0.004, S2: 0.03}, "reserve": {S1: 0.0054, S2: 0.0067}},
 }
 TOP_TIER = ("opus", "astra", "carbon")
 CAPS = {"smoke": {"opus": 25, "astra": 25, "carbon": 25, "haiku": 20, "luna": 20},
         "part-a": {"opus": 390, "astra": 390, "carbon": 390, "haiku": 312, "luna": 312}}
-CEILING_USD = {"smoke": 30.0, "part-a": 250.0}
+CEILING_USD = {"smoke": 30.0, "part-a": 560.0}
 LIMIT_SEC = {S1: 300, S2: 900, PAIR: 1200}
+CARBON_LIMIT_SEC = 900  # Carbon's per-call limit is at least this (coordinator's ruling; apparatus, not the view)
+GEMINI_FLOOR = 10  # the Carbon lane holds when agy's weekly Gemini quota shows this many percent or fewer left
+CARBON_GUARD = (20, 4)  # more than 4 non-verdict calls (other than contaminated) among Carbon's first 20 stop it
+NON_VERDICT = ("timeout", "invalid", "error", "refusal")
 BUDGET_MULTIPLE = 4  # Claude's --max-budget-usd, and the figure of an unmetered or interrupted call
 ERROR_RUN = 3  # this many `error` calls in a row on one CLI stop its lane
 CLAUDE_WINDOW_STOP = 0.90  # a Claude rate_limit_event at this utilization or above stops the Claude lane (coordinator)
 VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
 CLIS = ("claude", "codex", "agy")
-ALLOWED_HOME = {  # the home entries a CLI keeps; everything else under the home is hidden, ~/.local entry by entry
-    "claude": (".claude", ".claude.json", ".local/bin", ".local/share/claude", ".local/state/claude"),
-    "codex": (".codex", ".nvm", ".local/codex-0.171.0"), "agy": (".gemini", ".local/bin")}
-HIDDEN_STATE = {"claude": (".claude/projects",), "codex": (".codex/sessions", ".codex/archived_sessions"), "agy": ()}
+INSTALL_HOME = {"claude": (".local/bin", ".local/share/claude"), "codex": (".nvm", ".local/codex-0.171.0"),
+                "agy": (".local/bin",)}
+STATE_KEPT = {"claude": (".claude", ".claude.json", ".local/state/claude"), "codex": (".codex",), "agy": (".gemini",)}
+ALLOWED_HOME = {cli: INSTALL_HOME[cli] + STATE_KEPT[cli] for cli in INSTALL_HOME}  # every other home entry is hidden
+HIDDEN_STATE = {  # conversation traces inside a CLI's kept state, shown empty (a name that is absent is skipped)
+    "claude": (".claude/projects", ".claude/todos", ".claude/file-history", ".claude/shell-snapshots",
+               ".claude/session-env", ".claude/plans"),
+    "codex": (".codex/sessions", ".codex/archived_sessions"), "agy": (".gemini/antigravity-cli/brain",)}
+HIDDEN_ROOTS = ("/home.old", "/Users", "/media", "/mnt", "/srv", "/var/tmp", "/run/user", "/cdrom")
 STATE_HOME = {"claude": (), "codex": (".codex",), "agy": (".gemini",)}  # bound writable inside the mask
 SECRET_NAMES = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.I)
 APPROVAL = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|\n]*\bAPPROVE tb-p1\b([^|\n]*)", re.M)
@@ -204,7 +215,8 @@ def call_spec(scope, pair, design, member, reviewer):
     spec = REVIEWERS[reviewer]
     return {"key": f"{scope}/{pair['n']}/{design}/{member}/{reviewer}", "scope": scope, "pair": pair["n"],
             "round": pair["round"], "task": pair["task"], "design": design, "member": member, "reviewer": reviewer,
-            "cli": spec["cli"], "model": spec["model"], "estimate": spec["estimate"][design]}
+            "cli": spec["cli"], "model": spec["model"], "estimate": spec["estimate"][design],
+            "reserve": spec["reserve"][design]}
 
 
 def planned(frozen, scope):
@@ -273,10 +285,21 @@ def closed(entries, cli=None):
 
 
 def committed_usd(entries):
-    """The scope's settled priced cost plus the estimates of the calls in flight."""
+    """The scope's settled priced cost (its upper bound where one is recorded) plus the reservations of the calls in
+    flight."""
     settled = events(entries, "settle")
-    return sum(row["usd"] for row in settled.values()) + sum(
-        row["estimate"] for key, row in events(entries, "start").items() if key not in settled)
+    return sum(row.get("usd_cap", row["usd"]) for row in settled.values()) + sum(
+        row.get("reserve", row["estimate"]) for key, row in events(entries, "start").items() if key not in settled)
+
+
+def unmetered_usd(call):
+    """The figure of an unmetered or interrupted call: four times its estimate, at least its reservation."""
+    return max(BUDGET_MULTIPLE * call["estimate"], call.get("reserve", 0))
+
+
+def limit_sec(call):
+    return max(LIMIT_SEC[call["design"]], CARBON_LIMIT_SEC) if call["reviewer"] == "carbon" else \
+        LIMIT_SEC[call["design"]]
 
 
 def reserve(ledger, call, call_id):
@@ -292,10 +315,10 @@ def reserve(ledger, call, call_id):
         used = sum(1 for row in started.values() if row["reviewer"] == call["reviewer"])
         if used >= CAPS[scope][call["reviewer"]]:
             raise Halt(f"{call['key']}: {call['reviewer']} is at its cap of {CAPS[scope][call['reviewer']]} calls")
-        if (committed := committed_usd(entries)) + call["estimate"] > CEILING_USD[scope] + 1e-9:
-            raise Halt(f"{call['key']}: USD {committed:.4f} committed and USD {call['estimate']:g} more would pass the "
+        if (committed := committed_usd(entries)) + call["reserve"] > CEILING_USD[scope] + 1e-9:
+            raise Halt(f"{call['key']}: USD {committed:.4f} committed and USD {call['reserve']:g} more would pass the "
                        f"{scope} ceiling of USD {CEILING_USD[scope]:g}")
-        keys = ("key", "scope", "reviewer", "cli", "model", "design", "pair", "member", "estimate")
+        keys = ("key", "scope", "reviewer", "cli", "model", "design", "pair", "member", "estimate", "reserve")
         return record(ledger, "start", call_id=call_id, n=len(started) + 1, **{k: call[k] for k in keys})
 
 
@@ -305,9 +328,9 @@ def recover(ledger, scope):
     for key, start in events(entries, "start").items():
         if key not in events(entries, "settle"):
             record(ledger, "settle", key=key, scope=scope, cli=start["cli"], reviewer=start["reviewer"],
-                   status="error", interrupted=True, usd=BUDGET_MULTIPLE * start["estimate"],
+                   status="error", interrupted=True, usd=unmetered_usd(start),
                    why="its launcher ended before settling it")
-            print(f"{key}: interrupted, counted at USD {BUDGET_MULTIPLE * start['estimate']:g}", file=sys.stderr)
+            print(f"{key}: interrupted, counted at USD {unmetered_usd(start):g}", file=sys.stderr)
 
 
 @contextmanager
@@ -360,6 +383,8 @@ def sandbox_args(cli, home, call_dir, schema, out, dirs):
     writable, the call directory read-only at /tmp/work (Codex: the schema at /tmp/ctl, its output at /tmp/out)."""
     home, masked = Path(home), masked_entries(cli, home)
     args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    for root in HIDDEN_ROOTS:  # other homes, mounts and shared temporary directories: shown empty
+        args += ["--tmpfs", root] if Path(root).is_dir() else []
     args += ["--bind", str(home), str(home)] if cli == "claude" else []
     for entry in masked:
         args += ["--tmpfs", str(entry)] if entry.is_dir() else ["--ro-bind", "/dev/null", str(entry)]
@@ -391,7 +416,7 @@ def cli_args(cli_path, call, schema_text, prompt):
                 "--output-schema", "/tmp/ctl/schema.json", "-o", "/tmp/out/last.json", "-C", "/tmp/work", "-"]
     return [cli_path, "-p", prompt, "--output-format", "stream-json", "--model", model, "--effort", EFFORT,
             "--json-schema", schema_text, "--dangerously-skip-permissions", "--disable-slash-commands",
-            "--print-timeout", f"{LIMIT_SEC[design]}s"]
+            "--print-timeout", f"{limit_sec(call)}s"]
 
 
 def render_prompt(design, call_dir):
@@ -425,7 +450,14 @@ def prepare(ctx, call, root):
     sandbox = sandbox_args(call["cli"], env["HOME"], call_dir, schema_file, out, dirs)
     argv = cli_args(shutil.which(call["cli"]), call, json.dumps(json.loads(schema_text)), prompt)
     return {"call_dir": call_dir, "prompt": prompt, "schema": json.loads(schema_text), "argv": sandbox + argv,
-            "sandbox": sandbox, "env": env, "trials": trials, "rows": row_ids, "scan_ids": ids, "digest": digest}
+            "sandbox": sandbox, "mask": audit_mask(call["cli"], env["HOME"], sandbox, dirs), "env": env, "trials": trials, "rows": row_ids, "scan_ids": ids, "digest": digest}
+
+
+def audit_mask(cli, home, sandbox, dirs):
+    """What the audit needs of a call's mask: the home, the bwrap arguments, the kept install and state paths."""
+    return {"home": str(home), "sandbox": list(sandbox),
+            "install": [str(Path(home) / e) for e in INSTALL_HOME[cli]] + [str(d) for d in dirs],
+            "state": [str(Path(home) / e) for e in STATE_KEPT[cli]]}
 
 
 def require_names_clean(env):
@@ -440,7 +472,7 @@ def launch(call, prepared, root):
         proc = subprocess.Popen(prepared["argv"], stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, stdout=out,
                                 stderr=err, env=prepared["env"], start_new_session=True)
         try:
-            proc.communicate(prepared["prompt"].encode() if stdin else None, timeout=LIMIT_SEC[call["design"]])
+            proc.communicate(prepared["prompt"].encode() if stdin else None, timeout=limit_sec(call))
             timed_out = False
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -452,16 +484,24 @@ def launch(call, prepared, root):
 # --- reading a finished call ------------------------------------------------------------------------------------------
 
 def priced_call(usage, call, table):
-    """The call's priced USD, or None when its usage is not complete or not priced. The declared model's rows are
-    priced at its price row (agy reports the effort-suffixed id); a Claude call takes the larger of the table's figure
-    and the CLI's reported cost."""
+    """(USD, upper bound) of the call, or (None, None) when its usage is not complete or not priced. The declared
+    model's rows are priced at its price row (agy reports the effort-suffixed id); a Claude call takes the larger of the
+    table's figure and the CLI's reported cost. Codex reports one total per turn, so a turn whose input passes a
+    long-context threshold is also priced wholly at that tier: the upper bound the cap counts."""
     if usage.get("status") != "reported" or usage.get("complete") is not True:
-        return None
+        return None, None
     spec = REVIEWERS[call["reviewer"]]
     rows_ = [{"model": spec["price"] if row["model"] in (spec["model"], spec["price"]) else row["model"],
               "tokens": row["tokens"]} for row in usage["rows"]]
     value = priced(rows_, table)
-    return None if value is None else max(value, usage.get("reported_cost_usd") or 0)
+    if value is None:
+        return None, None
+    value = max(value, usage.get("reported_cost_usd") or 0)
+    tier = table["models"].get(spec["price"], {}).get("long_context")
+    prompt = sum(row["tokens"].get(k, 0) for row in rows_ for k in ("input", "cache_read", "cache_write"))
+    if call["cli"] != "codex" or not tier or prompt <= tier["above_input_tokens"]:
+        return value, value
+    return value, max(value, priced(rows_, _highest_tier(table)))
 
 
 def tokens_of(usage):
@@ -476,7 +516,7 @@ def classify(call, outcome, evs, stderr, verdict, found):
     if limit := streams.usage_limit(kind, evs, stderr):
         return "limit", limit["rule"]
     if outcome["timed_out"]:
-        return "timeout", f"over {LIMIT_SEC[call['design']]} s"
+        return "timeout", f"over {limit_sec(call)} s"
     if why := streams.refusal(kind, evs, stderr):
         return "refusal", why
     if found["findings"]:
@@ -497,15 +537,16 @@ def read_call(ctx, call, prepared, outcome, root):
     kind, evs = call["cli"], streams.events(raw)
     out_file = root / "out" / "last.json"
     verdict = streams.verdict(kind, evs, prepared["schema"], out_file.read_text() if out_file.is_file() else None)
-    found = audit.audit(kind, evs)
+    found = audit.audit(kind, evs, prepared["mask"])
     status, why = classify(call, outcome, evs, stderr, verdict, found)
     usage = usage_from_stdout(streams.MODES[kind], raw, model=call["model"])
-    usd = priced_call(usage, call, ctx.table)
+    usd, upper = priced_call(usage, call, ctx.table)
     models = streams.reported_models(kind, evs)
     spec = REVIEWERS[call["reviewer"]]
     return {"status": status, "why": why, "verdict": verdict[0] if status == "ok" else None,
             "parsed_verdict": verdict[0], "usage": usage, "tokens": tokens_of(usage),
-            "usd": BUDGET_MULTIPLE * call["estimate"] if usd is None else round(usd, 6), "usd_missing": usd is None,
+            "usd": unmetered_usd(call) if usd is None else round(usd, 6), "usd_missing": usd is None,
+            "usd_upper": unmetered_usd(call) if upper is None else round(upper, 6),
             "models_reported": models, "model_missing": bool(models) and not {spec["model"], spec["price"]} & set(models),
             "dialog": bool(streams.dialog(kind, evs, stderr)), "paid_usage": streams.paid_usage(kind, evs),
             "claude_window": streams.claude_window(kind, evs),
@@ -529,13 +570,20 @@ def copy_evidence(src, dst, blobs):
 
 
 def blob(source, blobs):
+    """The content-addressed copy of `source`. A blob is created once and never replaced: replacing it while another
+    thread hard-links it drops the inode that thread resolved, and link(2) then fails with ENOENT."""
     target = blobs / sample.sha256_file(source)
     if not target.exists():
         temporary = blobs / f".{target.name}.{secrets.token_hex(4)}"
         shutil.copyfile(source, temporary)
         os.chmod(temporary, scanner.FILE_MODE)
         os.utime(temporary, ns=(scanner.MTIME_NS, scanner.MTIME_NS))
-        os.replace(temporary, target)
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(temporary)
     return target
 
 
@@ -574,6 +622,36 @@ def after_settle(ctx, call, found):
     if error_run(rows(ctx.ledger, scope), call["cli"]):
         record(ctx.ledger, "stop", scope=scope, cli=call["cli"], reason=f"{ERROR_RUN} error calls in a row on "
                f"{call['cli']}")
+    if call["reviewer"] == "carbon" and (why := carbon_guard(rows(ctx.ledger, scope))):
+        record(ctx.ledger, "stop", scope=scope, cli="agy", reason=why)
+
+
+def carbon_guard(entries):
+    """Why the Carbon lane stops: more than `CARBON_GUARD[1]` of its first `CARBON_GUARD[0]` settled calls gave no
+    verdict for a reason other than contamination (a timeout, a malformed verdict, an error, a refusal)."""
+    first, most = CARBON_GUARD
+    statuses = [row["status"] for row in entries if row["event"] == "settle" and row["reviewer"] == "carbon"][:first]
+    if (bad := sum(status in NON_VERDICT for status in statuses)) > most:
+        return f"Carbon guard: {bad} of its first {len(statuses)} calls gave no verdict (not contamination)"
+    return None
+
+
+def gemini_left(text):
+    """agy's weekly Gemini quota left, in percent, from `agy usage`; None when the line is missing."""
+    found = re.search(r"Gemini Models\s+Weekly Limit Remaining\s+(\d+)%\s*(\S*)", text)
+    return (int(found.group(1)), found.group(2)) if found else None
+
+
+def gemini_hold(ctx):
+    """Why the Carbon lane holds: the weekly Gemini quota at or under `GEMINI_FLOOR` percent (or unreadable), so that
+    no call draws credits beyond the quota."""
+    reading = agy_usage()
+    left = gemini_left(reading["text"])
+    if left is None or left[0] <= GEMINI_FLOOR:
+        record(ctx.ledger, "agy_usage", scope=ctx.scope, when="hold", **reading)
+        return f"Gemini weekly quota {'unreadable' if left is None else f'{left[0]}% left, resets {left[1]}'}: " \
+               f"the Carbon lane holds at {GEMINI_FLOOR}%"
+    return None
 
 
 def error_run(entries, cli):
@@ -591,12 +669,16 @@ def run_call(ctx, call):
     root = ctx.scratch / call_id
     root.mkdir(parents=True, mode=0o700)
     try:
+        if call["cli"] == "agy" and getattr(ctx, "gemini_floor", False) and (why := gemini_hold(ctx)):
+            record(ctx.ledger, "stop", scope=call["scope"], cli="agy", reason=why)
+            return
         prepared = prepare(ctx, call, root)
         start = reserve(ctx.ledger, call, call_id)
         outcome = launch(call, prepared, root)
         found = keep(ctx, call, start, prepared, read_call(ctx, call, prepared, outcome, root), root)
         record(ctx.ledger, "settle", key=call["key"], scope=call["scope"], cli=call["cli"], reviewer=call["reviewer"],
-               design=call["design"], status=found["status"], usd=found["usd"], usd_missing=found["usd_missing"],
+               design=call["design"], status=found["status"], usd=found["usd"], usd_cap=found["usd_upper"],
+               usd_missing=found["usd_missing"],
                call_id=call_id, why=found["why"])
         after_settle(ctx, call, found)
     except Closed:
@@ -654,6 +736,7 @@ def context(args):
                           state=state_dir(args.mode), scratch=scratch_root())
     ctx.ledger = ctx.state / "ledger.jsonl"
     ctx.lanes = tuple(args.lanes.split(",")) if args.lanes else CLIS
+    ctx.gemini_floor = args.mode == "live"
     if unknown := sorted(set(ctx.lanes) - set(CLIS)):
         raise Refusal(f"unknown lanes {unknown}; the lanes are {list(CLIS)}")
     ctx.clis = cli_versions(args.mode)
@@ -773,6 +856,48 @@ def cost_failures(by_cell, expected):
     return failures
 
 
+def rescored(work, item):
+    """(new status, new findings) of a settled call under the current audit, from its kept stream, stderr, output file
+    and recorded mask; no call is made."""
+    evidence = Path(work) / "calls" / item["scope"] / f"{item['n']:04d}-{item['call_id']}"
+    sandbox, kind = item["launch"]["sandbox"], item["cli"]
+    exe = item["launch"]["argv"][len(sandbox)]
+    dirs = list(dict.fromkeys([Path(exe).parent, Path(os.path.realpath(exe)).parent]))
+    evs = streams.events((evidence / "stdout.txt").read_bytes())
+    out = evidence / "out_last.json"
+    schema = json.loads((SCHEMAS / SCHEMA_FILE[item["design"]]).read_text())
+    verdict = streams.verdict(kind, evs, schema, out.read_text() if out.is_file() else None)
+    found = audit.audit(kind, evs, audit_mask(kind, Path.home(), sandbox, dirs))
+    status, _ = classify(item, {"exit": item["exit"], "timed_out": item["timed_out"]}, evs,
+                         (evidence / "stderr.txt").read_text(errors="replace"), verdict, found)
+    return status, found["findings"]
+
+
+def validity(items, status_of, carbon_without_timeouts=False):
+    """(valid, counted) of a cell: `ok` calls over calls, Carbon's timeouts left out when asked."""
+    counted = [i for i in items if not (carbon_without_timeouts and status_of(i) == "timeout")]
+    return sum(status_of(i) == "ok" for i in counted), len(counted)
+
+
+def rescore(work, scope):
+    """The scope's calls re-scored under the current audit: old and new status per call, old and new validity per
+    reviewer and design, and the cells below the 80% bar (Carbon's counted without its timeouts), written to
+    `WORK/results/<scope>-rescore.json`."""
+    found = records(work, scope)
+    new = {i["key"]: rescored(work, i) for i in found}
+    cells_out = {}
+    for (reviewer, design), items in sorted(cells(found).items()):
+        old_v, new_v = validity(items, lambda i: i["status"]), validity(items, lambda i: new[i["key"]][0])
+        bar = validity(items, lambda i: new[i["key"]][0], carbon_without_timeouts=reviewer == "carbon")
+        cells_out[f"{reviewer}/{design}"] = {"old": old_v, "new": new_v, "bar": bar,
+                                             "below_bar": bar[0] < 0.8 * bar[1]}
+    result = {"scope": scope, "calls": {i["key"]: {"old": i["status"], "new": new[i["key"]][0],
+                                                   "findings": new[i["key"]][1]} for i in found},
+              "cells": cells_out, "below_bar": [key for key, c in cells_out.items() if c["below_bar"]]}
+    dump(Path(work) / "results" / f"{scope}-rescore.json", result)
+    return result
+
+
 def gate(work, scope, frozen):
     checks = gate_checks(work, scope, frozen)
     for name, failures in checks:
@@ -794,12 +919,19 @@ def main(argv=None):
     go.add_argument("--after-limit", help="the operator's meter reading after a usage limit's reset")
     go.add_argument("--lanes", help="comma-separated CLIs whose calls this launch starts (default all); a held lane's "
                     "calls stay planned for a later launch")
-    check = sub.add_parser("gate")
-    check.add_argument("--work", type=Path, required=True)
-    check.add_argument("--scope", choices=tuple(CAPS), required=True)
+    for name in ("gate", "rescore"):
+        check = sub.add_parser(name)
+        check.add_argument("--work", type=Path, required=True)
+        check.add_argument("--scope", choices=tuple(CAPS), required=True)
     args = parser.parse_args(argv)
     if args.command == "gate":
         return gate(args.work, args.scope, load(FROZEN))
+    if args.command == "rescore":
+        result = rescore(args.work, args.scope)
+        for key, c in result["cells"].items():
+            print(f"{key:16} old {c['old'][0]}/{c['old'][1]}  new {c['new'][0]}/{c['new'][1]}  "
+                  f"{'BELOW THE BAR' if c['below_bar'] else ''}")
+        return 0
     try:
         return run(args)
     except Refusal as error:
