@@ -56,3 +56,19 @@ def test_an_extra_parenthesis_names_where_the_top_form_closed(tmp_path):
     assert changed != source
     report = report_for(tmp_path, changed)
     assert 5 in numbers("\n".join(report.splitlines()[1:]))
+
+
+def test_a_deeply_nested_draft_is_a_refusal_not_a_crash(tmp_path):
+    report = report_for(tmp_path, "(" * 20000 + ")" * 20000 + "\n")
+    assert report.startswith("1:1: [")
+
+
+def test_the_parenthesis_note_is_linear_and_bounded(tmp_path):
+    import time
+    from orchestrator.planning import paren_notes
+    source = "(workflow-lisp\n" + "(a " * 13500
+    assert len(source) > 40000
+    started = time.monotonic()
+    notes = paren_notes(source)
+    assert time.monotonic() - started < 2
+    assert notes and sum(len(note) for note in notes) < 2000

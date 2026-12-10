@@ -152,6 +152,9 @@ def _render_report(diagnostic: LispFrontendDiagnostic, source: str) -> str:
     return "\n".join(lines)
 
 
+NESTED_TOO_DEEP = "1:1: [plan_nested_too_deep] the forms are nested too deeply to check; flatten them with `let*`"
+
+
 def check_plan(plan_dir: Path | str, bindings: Bindings, *, allow_prompt_commands: bool = False) -> CheckResult:
     """Compile `plan.orc` with the plan directory's two manifests passed explicitly and entry `plan::run`, then apply
     the plan rules to the closed program with `bindings`, the person's file read before planning, and the prompt
@@ -171,8 +174,13 @@ def check_plan(plan_dir: Path | str, bindings: Bindings, *, allow_prompt_command
         return CheckResult(False, _render_report(exc.diagnostics[0], source), None, None)
     except (OSError, UnicodeError) as exc:
         return CheckResult(False, f"1:1: [plan_unreadable] {exc}", None, None)
+    except RecursionError:
+        return CheckResult(False, NESTED_TOO_DEEP, None, None)
     closed = json.loads(Path(result.artifact_path).read_text(encoding="utf-8"))
-    refusals = plan_rule_refusals(closed, bindings)
+    try:
+        refusals = plan_rule_refusals(closed, bindings)
+    except RecursionError:
+        return CheckResult(False, NESTED_TOO_DEEP, None, None)
     if not refusals and not allow_prompt_commands:
         refusals = [_tripwire_refusal(flag) for flag in prompt_command_flags(closed, bindings)[:1]]
     if refusals:
@@ -203,18 +211,23 @@ def _paren_events(source: str):
             yield char, line, index
 
 
+NOTE_FORMS = 5  # open forms a note names; the rest are counted
+
+
 def _head(source: str, index: int) -> str:
-    tokens = re.findall(r"[^\s()]+", source[index:].split("\n", 1)[0])
+    end = source.find("\n", index)
+    tokens = re.findall(r"[^\s()]+", source[index:end if end >= 0 else len(source)][:200])
     return " ".join(tokens[:2] if tokens and tokens[0].startswith("def") else tokens[:1])
 
 
 def _end_notes(stack: list[tuple[int, str]], last_child: tuple[str, int, int] | None) -> list[str]:
     if not stack:
         return []
-    notes = [f"{len(stack)} more `(` than `)` at the end of the file; still open: "
-             + ", ".join(f"`({head}` from line {line}" for line, head in stack)]
+    named = ", ".join(f"`({head[:40]}` from line {line}" for line, head in stack[:NOTE_FORMS])
+    more = f" and {len(stack) - NOTE_FORMS} more" if len(stack) > NOTE_FORMS else ""
+    notes = [f"{len(stack)} more `(` than `)` at the end of the file; still open: {named}{more}"]
     if last_child:
-        notes.append(f"the last form that closed inside the top form is `({last_child[0]}` at lines "
+        notes.append(f"the last form that closed inside the top form is `({last_child[0][:40]}` at lines "
                      f"{last_child[1]}-{last_child[2]}")
     return notes
 
@@ -229,8 +242,8 @@ def paren_notes(source: str) -> list[str]:
         if char == "(":
             head = _head(source, index)
             if head.startswith("def") and len(stack) >= 2 and not notes:
-                notes.append(f"`({head}` at line {line} begins inside `({stack[1][1]}` from line {stack[1][0]}, "
-                             "which has not closed")
+                notes.append(f"`({head[:40]}` at line {line} begins inside `({stack[1][1][:40]}` from line "
+                             f"{stack[1][0]}, which has not closed")
             stack.append((line, head))
         elif not stack:
             notes.append(f"the file's top form closed at line {closed_at}, before the end of the file; line {line} "
