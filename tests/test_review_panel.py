@@ -1187,3 +1187,68 @@ def test_sigkill_of_the_command_ends_the_run_and_its_seats(tmp_path):
     review.communicate(timeout=60)
 
     assert (_ends(hanging), _ends(engine)) == (True, True)
+
+
+def test_ctrl_c_twice_mid_round_writes_the_report_and_the_resume_line(tmp_path):
+    import signal
+    import time
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "hang"})
+    review, hanging = _start_hanging(world)
+
+    review.send_signal(signal.SIGINT)
+    time.sleep(0.8)
+    review.send_signal(signal.SIGINT)
+    out, err = review.communicate(timeout=60)
+
+    assert (review.returncode, "Traceback" in err, _ends(hanging)) == (130, False, True), err
+    assert "orchestrator review --resume note.review" in out
+    assert "CLAUDE-ASSERTED value" in _report(world)
+
+
+def test_a_signal_while_reading_standard_input_ends_the_command_with_no_folder(tmp_path):
+    import signal
+    import time
+    world = _world(tmp_path, DISAGREEING)
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "-"], cwd=world, env=_env(world),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not Path(f"/proc/{review.pid}/wchan").read_text().endswith("pipe_read"):     # blocked reading stdin
+        assert time.monotonic() < deadline and review.poll() is None
+        time.sleep(0.05)
+
+    review.send_signal(signal.SIGINT)
+    _, err = review.communicate(timeout=30)
+
+    assert (review.returncode, "Traceback" in err, (world / "stdin.review").exists()) == (130, False, False), err
+
+
+def test_a_signal_just_after_the_run_directory_appears_leaves_a_resumable_review(tmp_path):
+    import signal
+    import time
+    world = _world(tmp_path, DISAGREEING)
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "note.md"], cwd=world, env=_env(world),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not list((world / "note.review" / ".orchestrate" / "runs").glob("*")):
+        assert time.monotonic() < deadline and review.poll() is None
+        time.sleep(0.01)
+
+    review.send_signal(signal.SIGINT)
+    out, err = review.communicate(timeout=60)
+
+    assert (review.returncode, "Traceback" in err, "Error" in err) == (130, False, False), err
+    assert "orchestrator review --resume note.review" in out
+    assert _review(world, "--resume", "note.review").returncode == 0
+
+
+def test_a_prepared_folder_with_no_run_is_resumable(tmp_path):
+    import shutil
+    world = _world(tmp_path, DISAGREEING)
+    assert _review(world, "note.md").returncode == 0
+    shutil.rmtree(world / "note.review" / ".orchestrate")
+    (world / "note.review" / "report.html").unlink()
+
+    done = _review(world, "--resume", "note.review")
+
+    assert done.returncode == 0, done.stderr
+    assert "CLAUDE-ASSERTED value" in _report(world)

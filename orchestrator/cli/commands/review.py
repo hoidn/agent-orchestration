@@ -25,7 +25,8 @@ did not finish it shows what was committed and is marked incomplete. `--resume D
 and rewrites the report; on a finished review it launches nothing. The run's own output goes to `run.log` in the
 folder. Ctrl-C, a closed terminal (SIGHUP) or SIGTERM reaches only this process (the run is in its own process
 group); the signal is passed to the run, which ends its calls, and the command writes the report of what was
-delivered and exits `128 + signal` (130, 129, 143) with the `--resume` line.
+delivered and exits `128 + signal` (130, 129, 143) with the `--resume` line (`Signals`). If the command dies
+otherwise, the run is sent SIGTERM: from a `finally` on an exception, through a parent-death signal on SIGKILL.
 
 Exit status (design C1): 0 when every seat delivered a verdict, 1 when the review is incomplete, 2 when the command
 refuses before any launch, `128 + signal` when ended by a signal.
@@ -83,29 +84,41 @@ class Refusal(Exception):
 
 
 class Ended(KeyboardInterrupt):
-    """SIGINT, SIGTERM or SIGHUP received by the command while a run goes."""
+    """SIGINT, SIGTERM or SIGHUP received before the review folder is prepared: nothing was started."""
 
     def __init__(self, signum: int) -> None:
         super().__init__(signal.Signals(signum).name)
         self.signum = signum
 
 
-def _ended(signum: int, _frame: Any) -> None:
-    raise Ended(signum)
+class Signals:
+    """The handler of SIGINT, SIGTERM and SIGHUP (C8; a closed terminal or a dropped session ends the seats as
+    Ctrl-C does). Until `deferred` is set, a signal ends the command (`Ended`). From then on the first signal is
+    recorded in `received` and passed once to the run while it goes (`child`), and the command finishes what it is
+    doing (the folder, the report) and then prints the resume line; later signals change nothing."""
+
+    def __init__(self) -> None:
+        self.received: int | None = None
+        self.child: subprocess.Popen[bytes] | None = None
+        self.deferred = False
+
+    def __call__(self, signum: int, _frame: Any) -> None:
+        if not self.deferred:
+            raise Ended(signum)
+        if self.received is None:
+            self.received = signum
+            if self.child is not None and self.child.poll() is None:
+                self.child.send_signal(signum)
 
 
 def review_command(args: argparse.Namespace) -> int:
     if args.check:
         return check_vendors()
-    for signum in ENDING:       # a closed terminal or a dropped session ends the seats as Ctrl-C does (C8)
-        signal.signal(signum, _ended)
+    signals = Signals()
+    for signum in ENDING:
+        signal.signal(signum, signals)
     if args.resume:
-        ignored = resume_ignores(args)
-        if ignored:
-            print(f"Error: --resume takes only --max-cost-usd and --no-prompts, not {', '.join(ignored)}",
-                  file=sys.stderr)
-            return 2
-        return resume_review(Path(args.resume), args.max_cost_usd, args.no_prompts)
+        return _resume(args, signals)
     try:
         name, data, extracted, given = read_input(args.subject, args.diff)
         folder = Path(args.out) if args.out else Path(f"{Path(name).stem}.review")
@@ -116,24 +129,39 @@ def review_command(args: argparse.Namespace) -> int:
         seats, absent = choose_seats(args.seat or [], args.single_vendor)
         author = choose_author(args.author, seats, args.rounds)
         cap = spend_cap(args.max_cost_usd, [*seats, *([author] if args.rounds > 1 else [])])
+        signals.deferred = True     # from here a signal no longer interrupts: the folder is prepared whole
     except Refusal as refusal:
         print(f"Error: {refusal}", file=sys.stderr)
         return 2
+    except Ended as ended:
+        print(f"interrupted ({ended}); nothing was started", file=sys.stderr)
+        return 128 + ended.signum
     _prepare(folder, (name, data), standard, seats, author, (args.rounds, args.cross_examine))
     facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
-    return _run_panel(folder, cap)
+    return _run_panel(folder, cap, signals)
 
 
-def _run_panel(folder: Path, cap: list[str]) -> int:
+def _resume(args: argparse.Namespace, signals: Signals) -> int:
+    ignored = resume_ignores(args)
+    if ignored:
+        print(f"Error: --resume takes only --max-cost-usd and --no-prompts, not {', '.join(ignored)}", file=sys.stderr)
+        return 2
+    signals.deferred = True
+    return resume_review(Path(args.resume), args.max_cost_usd, args.no_prompts, signals)
+
+
+def _run_panel(folder: Path, cap: list[str], signals: Signals) -> int:
     """Run the prepared folder's program, resume it once when it failed (not after a signal), and finish."""
-    code, lines = _engine(folder, "run", PROGRAM, *cap)
-    if refused(code, lines):
-        return _refuse(refused(code, lines))
-    run_dir = _run_dir(folder)
-    if code != 0 and code - 128 not in ENDING and run_dir is not None:
-        code, _ = _engine(folder, "resume", run_dir.name, *cap)     # the one automatic retry of the failed seats
-    return _finish(folder, code)
+    code = None
+    if signals.received is None:
+        code, lines = _engine(folder, signals, "run", PROGRAM, *cap)
+        if refused(code, lines) and signals.received is None:
+            return _refuse(refused(code, lines))
+        run_dir = _run_dir(folder)
+        if code != 0 and signals.received is None and run_dir is not None:
+            code, _ = _engine(folder, signals, "resume", run_dir.name, *cap)     # the one automatic retry
+    return _finish(folder, code, signals)
 
 
 def refused(code: int, lines: list[str]) -> str | None:
@@ -175,32 +203,38 @@ def resume_ignores(args: argparse.Namespace) -> list[str]:
         ["--rounds"] if args.rounds != 1 else [])
 
 
-def resume_review(folder: Path, cap: float | None, no_prompts: bool = False) -> int:
+def resume_review(folder: Path, cap: float | None, no_prompts: bool, signals: Signals) -> int:
     """`--resume DIR`: resume the folder's run once (no committed call is launched again) and rewrite the report;
-    `--max-cost-usd` is passed to `resume` unchanged; `--no-prompts` leaves them out from now on (it never puts
-    them back)."""
-    run_dir = _run_dir(folder) if (folder / "inputs.json").is_file() else None
-    if run_dir is None:
-        print(f"Error: {folder} is not a review folder with a run", file=sys.stderr)
+    a prepared folder whose run never started (a signal came first) is run. `--max-cost-usd` is passed on
+    unchanged; `--no-prompts` leaves the prompts out from now on (it never puts them back)."""
+    if not (folder / "review.json").is_file():     # written last when the folder is prepared
+        print(f"Error: {folder} is not a review folder", file=sys.stderr)
         return 2
     if no_prompts:
         facts = json.loads((folder / "review.json").read_text(encoding="utf-8"))
         (folder / "review.json").write_text(json.dumps({**facts, "prompts": False}, indent=2) + "\n", encoding="utf-8")
-    code, lines = _engine(folder, "resume", run_dir.name, *([] if cap is None else ["--max-cost-usd", repr(cap)]))
-    return _refuse(refused(code, lines)) if refused(code, lines) else _finish(folder, code)
+    capped, run_dir = ([] if cap is None else ["--max-cost-usd", repr(cap)]), _run_dir(folder)
+    if run_dir is None:
+        return _run_panel(folder, capped, signals)
+    code, lines = _engine(folder, signals, "resume", run_dir.name, *capped)
+    if refused(code, lines) and signals.received is None:
+        return _refuse(refused(code, lines))
+    return _finish(folder, code, signals)
 
 
 def _run_dir(folder: Path) -> Path | None:
-    runs = sorted((folder / ".orchestrate" / "runs").glob("*"))
+    """The folder's latest run that got as far as its `run.json`; a run stopped before that has nothing to resume
+    or report, and the folder is run again."""
+    runs = sorted(run for run in (folder / ".orchestrate" / "runs").glob("*") if (run / "run.json").is_file())
     return runs[-1] if runs else None
 
 
-def _engine(folder: Path, *argv: str) -> tuple[int, list[str]]:
+def _engine(folder: Path, signals: Signals, *argv: str) -> tuple[int, list[str]]:
     """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status and the lines
     of its error stream (where its terminal lines go). Each of the
     run's `start`, `commit` and `failed` lines is also printed as a progress line (`_progress`). The child has its own
-    process group, so a terminal's Ctrl-C or hang-up reaches only this process, which passes each SIGINT, SIGTERM
-    or SIGHUP it receives on to the run once; the run ends its calls and exits `128 + signal`."""
+    process group, so a terminal's Ctrl-C or hang-up reaches only this process, whose `Signals` handler passes the
+    first SIGINT, SIGTERM or SIGHUP on to the run; the run ends its calls and exits `128 + signal`."""
     lines: list[str] = []
     with (folder / "run.log").open("ab") as log:
         log.write(f"$ orchestrator {' '.join(argv)}\n".encode())
@@ -208,17 +242,16 @@ def _engine(folder: Path, *argv: str) -> tuple[int, list[str]]:
         child = subprocess.Popen([sys.executable, "-m", "orchestrator", *argv], cwd=folder, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.PIPE, process_group=0,
                                  preexec_fn=_end_with_parent if sys.platform == "linux" else None)
+        signals.child = child
+        if signals.received is not None:      # it came while the run was being started
+            child.send_signal(signals.received)
         try:
-            while True:
-                try:
-                    for line in child.stderr:
-                        log.write(line)
-                        log.flush()
-                        lines.append(line.decode("utf-8", errors="replace").rstrip("\n"))
-                        _progress(folder, lines[-1])
-                    return child.wait(), lines
-                except KeyboardInterrupt as ended:
-                    child.send_signal(getattr(ended, "signum", signal.SIGINT))
+            for line in child.stderr:
+                log.write(line)
+                log.flush()
+                lines.append(line.decode("utf-8", errors="replace").rstrip("\n"))
+                _progress(folder, lines[-1])
+            return child.wait(), lines
         finally:
             if child.poll() is None:     # any other exception (a closed standard output): the run ends its calls
                 child.send_signal(signal.SIGTERM)
@@ -434,8 +467,15 @@ def _prepare(folder: Path, subject: tuple[str, bytes], standard: tuple[str, byte
     (folder / "inputs.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
 
 
-def _finish(folder: Path, code: int) -> int:
+def _finish(folder: Path, code: int | None, signals: Signals) -> int:
+    """Write the report and print the summary; after a signal (the command's, or the run's own exit status), the
+    resume line and exit `128 + signal`."""
+    ended = signals.received or (code - 128 if code is not None and code - 128 in ENDING else None)
     run_dir = _run_dir(folder)
+    if run_dir is None and ended:
+        print(f"interrupted ({signal.Signals(ended).name}) before the run started. Continue with: "
+              f"{resume_command(folder)}")
+        return 128 + ended
     if run_dir is None:
         sys.stderr.write((folder / "run.log").read_text(encoding="utf-8", errors="replace"))
         print(f"Error: the panel did not start; its output is in {folder / 'run.log'}", file=sys.stderr)
@@ -444,9 +484,9 @@ def _finish(folder: Path, code: int) -> int:
     (folder / "report.html").write_text(render_review(panel), encoding="utf-8")
     for line in summary_lines(panel):
         print(line)
-    if code - 128 in ENDING:
-        print(f"interrupted ({signal.Signals(code - 128).name}). Continue with: {resume_command(folder)}")
-        return code
+    if ended:
+        print(f"interrupted ({signal.Signals(ended).name}). Continue with: {resume_command(folder)}")
+        return 128 + ended
     if not panel["complete"]:
         print(incomplete_line(panel, folder))
         return 1

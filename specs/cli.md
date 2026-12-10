@@ -1538,7 +1538,12 @@ orchestrator review --check
   only the command, which passes the same signal to the run; the run ends its
   calls, the command writes the report of what was delivered, prints the
   `--resume` line and exits `128 + signal` (`130`, `129`, `143`); it does not
-  retry after a signal. When the command ends any other way (an error such
+  retry after a signal. Only the first signal is passed on; later ones change
+  nothing. A signal before the folder is prepared (while the subject is read
+  or checked) ends the command with `128 + signal` and no folder; from then on
+  the command finishes preparing the folder and writing the report whatever
+  signal comes. A folder whose run never started, or stopped before its
+  `run.json`, is run by `--resume DIR`. When the command ends any other way (an error such
   as a closed standard output, or, on Linux, SIGKILL through the parent-death
   signal it sets on the run), the run is sent SIGTERM and ends its calls; no
   report is written then, and `--resume DIR` continues the review.
