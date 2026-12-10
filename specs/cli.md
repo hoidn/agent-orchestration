@@ -1538,7 +1538,10 @@ orchestrator review --check
   only the command, which passes the same signal to the run; the run ends its
   calls, the command writes the report of what was delivered, prints the
   `--resume` line and exits `128 + signal` (`130`, `129`, `143`); it does not
-  retry after a signal.
+  retry after a signal. When the command ends any other way (an error such
+  as a closed standard output, or, on Linux, SIGKILL through the parent-death
+  signal it sets on the run), the run is sent SIGTERM and ends its calls; no
+  report is written then, and `--resume DIR` continues the review.
 - Spend cap. `--max-cost-usd USD` is refused before any launch when the
   packaged price table does not price a seat's model (or the author's, with
   more than one round), naming each such model. The table prices neither

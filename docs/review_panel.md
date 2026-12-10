@@ -180,7 +180,10 @@ $ orchestrator review --resume note.review
 Ctrl-C, closing the terminal or a dropped ssh session (SIGHUP) and SIGTERM
 all do the same: the running referees are stopped, the report of what was
 delivered is written and the same `--resume` line is printed (exit 130, 129
-or 143). Nothing already delivered is lost.
+or 143). Nothing already delivered is lost. If the command itself is killed
+(`kill -9`, or its output piped into a command that exits early), the
+referees are stopped too, on Linux, but no report is written: run
+`orchestrator review --resume note.review` to finish it.
 
 ## Limits
 

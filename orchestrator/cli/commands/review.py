@@ -34,6 +34,7 @@ refuses before any launch, `128 + signal` when ended by a signal.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import re
 import shutil
@@ -205,17 +206,32 @@ def _engine(folder: Path, *argv: str) -> tuple[int, list[str]]:
         log.write(f"$ orchestrator {' '.join(argv)}\n".encode())
         log.flush()
         child = subprocess.Popen([sys.executable, "-m", "orchestrator", *argv], cwd=folder, stdin=subprocess.DEVNULL,
-                                 stdout=log, stderr=subprocess.PIPE, process_group=0)
-        while True:
-            try:
-                for line in child.stderr:
-                    log.write(line)
-                    log.flush()
-                    lines.append(line.decode("utf-8", errors="replace").rstrip("\n"))
-                    _progress(folder, lines[-1])
-                return child.wait(), lines
-            except KeyboardInterrupt as ended:
-                child.send_signal(getattr(ended, "signum", signal.SIGINT))
+                                 stdout=log, stderr=subprocess.PIPE, process_group=0,
+                                 preexec_fn=_end_with_parent if sys.platform == "linux" else None)
+        try:
+            while True:
+                try:
+                    for line in child.stderr:
+                        log.write(line)
+                        log.flush()
+                        lines.append(line.decode("utf-8", errors="replace").rstrip("\n"))
+                        _progress(folder, lines[-1])
+                    return child.wait(), lines
+                except KeyboardInterrupt as ended:
+                    child.send_signal(getattr(ended, "signum", signal.SIGINT))
+        finally:
+            if child.poll() is None:     # any other exception (a closed standard output): the run ends its calls
+                child.send_signal(signal.SIGTERM)
+                child.wait()
+
+
+PR_SET_PDEATHSIG = 1
+
+
+def _end_with_parent() -> None:
+    """In the run's process before it starts (Linux): SIGTERM when this command dies, even by SIGKILL, so the run
+    ends its calls instead of going on unwatched. The command has no threads, so `preexec_fn` is safe here."""
+    ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
 PROGRESS = {"start": "started", "commit": "delivered", "failed": "failed"}

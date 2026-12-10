@@ -1127,3 +1127,63 @@ def test_resume_refuses_an_option_it_would_ignore(tmp_path, extra):
 
     assert (done.returncode, extra[0] in done.stderr) == (2, True), done.stderr
     assert (world / "note.review" / "report.html").read_bytes() == before
+
+
+def _start_hanging(world: Path, stdout=subprocess.PIPE, argv=("note.md",)) -> tuple[subprocess.Popen, int]:
+    """Start a review whose gemini seat hangs; return the command and the hanging seat's pid once the others
+    delivered."""
+    import time
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", *argv], cwd=world, env=_env(world),
+                              stdout=stdout, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not ((world / "kit" / "hanging-gemini").exists()
+               and sum(row.get("record") == "committed" for row in _memo(world)) == 2):
+        assert time.monotonic() < deadline and review.poll() is None
+        time.sleep(0.05)
+    return review, int((world / "kit" / "hanging-gemini").read_text())
+
+
+def _ends(pid: int) -> bool:
+    """Whether `pid` ends within 30 seconds; kills it when it does not."""
+    import os
+    import signal
+    import time
+    deadline = time.monotonic() + 30
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if _alive(pid):
+        os.kill(pid, signal.SIGKILL)
+        return False
+    return True
+
+
+def _engine_pid(review: subprocess.Popen) -> int:
+    (pid,) = Path(f"/proc/{review.pid}/task/{review.pid}/children").read_text().split()
+    return int(pid)
+
+
+def test_a_closed_standard_output_ends_the_run_and_its_seats(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "hang"})
+    read, write = __import__("os").pipe()
+    review, hanging = None, None
+    try:
+        review, hanging = _start_hanging(world, stdout=write)
+        engine = _engine_pid(review)
+    finally:
+        __import__("os").close(read)
+        __import__("os").close(write)
+    review.communicate(timeout=60)
+
+    assert (_ends(hanging), _ends(engine)) == (True, True)
+
+
+def test_sigkill_of_the_command_ends_the_run_and_its_seats(tmp_path):
+    import signal
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "hang"})
+    review, hanging = _start_hanging(world)
+    engine = _engine_pid(review)
+
+    review.send_signal(signal.SIGKILL)
+    review.communicate(timeout=60)
+
+    assert (_ends(hanging), _ends(engine)) == (True, True)
