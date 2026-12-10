@@ -567,3 +567,15 @@ def test_a_step_in_a_tune_fork_cannot_list_another_fork_or_write_the_log(tmp_pat
     lines = (tmp_path / "out" / "tune.jsonl").read_text().splitlines()
     assert (len(peeks) > 2, max(len(listed) for listed in peeks), all("tag" in json.loads(line) for line in lines)) == (
         True, 1, True), (peeks, result.stderr[-400:])
+
+
+# ---- an unconfirmed patch is never reported as a result (second review, item 4) ----------------------------------
+
+@pytest.mark.parametrize("limit", [("--confirm", "0"), ("--max-calls", "13")])
+def test_a_patch_that_was_not_confirmed_does_not_exit_0(tmp_path, limit):
+    """The screen makes 12 calls; `--confirm 0` runs no whole run, and a cap of 13 stops before the first one."""
+    kit, run_id = _parent(tmp_path)
+    result = _tune(kit, run_id, tmp_path, [HAIKU], *limit)
+    assert (result.returncode, (tmp_path / "out" / "tuned.patch").exists(), _whole(_log(tmp_path)),
+            _lines(result, "result"), "[tune_not_confirmed]" in result.stderr) == (1, True, [], [], True), (
+        result.stdout[-600:], result.stderr[-300:])

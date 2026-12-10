@@ -119,7 +119,6 @@ def tune_command(args) -> int:
     try:
         screen(tune)
         confirm(tune)
-        status = _confirmed(tune)
     except TuneStop as exc:
         print(f"[{exc.code}] {exc}", file=sys.stderr)
         tune.stopped, status = exc.code, 1
@@ -127,17 +126,26 @@ def tune_command(args) -> int:
         print("[tune_interrupted] stopped by a signal; the fork in flight was stopped and its workspace removed",
               file=sys.stderr)
         tune.stopped, status = "tune_interrupted", 130
+    status = max(status, _confirmed(tune))
     print(report(tune))
     return status
 
 
+def _is_confirmed(tune: Tune) -> bool:
+    """`--confirm` whole runs of the patched program, at least one, ran and every one passed."""
+    whole = [row for row in tune.rows if row["tag"] == "whole"]
+    return 0 < len(whole) == tune.args.confirm and all(row["pass"] for row in whole)
+
+
 def _confirmed(tune: Tune) -> int:
-    """1, said on stderr, when a whole run of the patched program failed (the coordinator's ruling); else 0."""
-    failed = [row for row in tune.rows if row["tag"] == "whole" and not row["pass"]]
-    if not failed:
+    """1, said on stderr, when a patch was written and not confirmed (a whole run failed, or fewer than `--confirm`
+    ran: `--confirm 0`, a stop); a patch that was not confirmed is never reported as a result (the coordinator's
+    ruling). 0 otherwise, a tune that changed no site included."""
+    if not (tune.out / "tuned.patch").exists() or _is_confirmed(tune):
         return 0
-    print(f"[tune_not_confirmed] {len(failed)} whole runs of the patched program failed: {tune.out / 'tuned.patch'} "
-          "is not confirmed", file=sys.stderr)
+    whole = [row for row in tune.rows if row["tag"] == "whole"]
+    print(f"[tune_not_confirmed] {tune.out / 'tuned.patch'} is not confirmed: {sum(row['pass'] for row in whole)} "
+          f"of {len(whole)} whole runs passed, {tune.args.confirm} asked", file=sys.stderr)
     return 1
 
 
@@ -658,7 +666,8 @@ def _confirm_lines(tune: Tune, parent_cost: float) -> list[str]:
     whole = [row for row in tune.rows if row["tag"] == "whole"]
     passes, runs = sum(row["pass"] for row in whole), len(whole)
     decider = "the check and --verify" if tune.args.verify else "the check"
-    lines = [f"tuned    {tune.out / 'tuned.patch'}: {changed} sites changed",
+    lines = [f"tuned    {tune.out / 'tuned.patch'}: {changed} sites changed"
+             + ("" if _is_confirmed(tune) else ", not confirmed"),
              f"confirm  {runs} whole runs of the patched program: {decider} passed {passes}/{runs}, "
              f"{sum(row['own_calls'] for row in whole)} calls, USD {sum(row['own_cost_usd'] for row in whole):.4f} priced"]
     if not runs:
