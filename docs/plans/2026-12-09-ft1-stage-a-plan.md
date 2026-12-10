@@ -148,7 +148,9 @@ pipeline starts at about USD 31 settled plus 4.50 and 1.50 reserved). Stage A is
 section's USD 75 for all three stages; its proposal for stages B and C would need revisiting.
 
 **The wiring check, the first step of the live run:** the four cells `30b990b4ca` `pipeline` and `luna`, and
-`3523bab32e` `haiku` and `sonnet` (every arm once, on the two tasks with the fewest hidden nodes). Cap: 4 Sonnet, 1
+`c68c574e64` `haiku` and `sonnet` (every arm once, on the two tasks with the fewest hidden nodes, 2 and 5; an earlier
+version of this page named `3523bab32e`, which has 6, in error; the kit's rule, `stage_a.wiring_cells`, chose as
+stated). Cap: 4 Sonnet, 1
 Haiku, 1 Luna calls, USD 7 (all at their worst cases). They are stage A cells, counted inside its caps and not run
 again. The stage goes on only if each of them that a usage limit did not cut is an observation (no incident) with
 complete metering; otherwise the kit records a stop. With scope `wiring` in the approval row the launcher runs these
@@ -199,8 +201,14 @@ first; study 2's packages may serve it."* The coordinator then writes the approv
 runtime's commit, in the main checkout's copy of this plan, and in a tmux session runs:
 
 ```
-FT1_SPEND_AUTHORIZED=yes /home/ollie/ft1-rt/experiments/ft1/run_stage_a.sh /home/ollie/ft1-rt /home/ollie/ft1-work
+PATH=/home/ollie/ft1-pin/bin:/home/ollie/.local/codex-0.171.0/bin:$PATH FT1_PYTHON=/home/ollie/miniconda3/bin/python \
+  FT1_SPEND_AUTHORIZED=yes /home/ollie/ft1-rt/experiments/ft1/run_stage_a.sh /home/ollie/ft1-rt /home/ollie/ft1-work
 ```
+
+`/home/ollie/ft1-pin/bin/claude` is a byte-identical copy of Claude Code 2.1.339 and
+`/home/ollie/.local/codex-0.171.0/bin/codex` the Codex CLI the harness admits (the ledger's rows of 2026-12-09); a
+paid run refuses any other `--version` (`stage_a.PINS`) and any other Claude binary (`stage_a.CLAUDE_SHA256`), and
+records each CLI's path and sha256 in its launch event.
 
 The readout lands in `/home/ollie/ft1-work/results/readout.{md,json}` (and `stage_a readout --work W` rebuilds it
 from the ledger).
@@ -298,9 +306,12 @@ suite's test of the same path on `30b990b4ca` passes in about one minute (two at
   the contamination scan matches the fix commit's hash, not its content. The pipeline's visible check runs candidate
   code on the host, outside the sandbox, behind the no-provider guard. The agent can read its unit's copy of the
   login during its call (study 2's ruling R9 kept this route).
-- **The Claude CLI is 2.1.339** (its install path); the tool allowlist was taken from 2.1.327 and checked on
-  2.1.330. A built-in tool added since would make every Claude unit an incident; the wiring check would show it at
-  the cost of its cells.
+- **A session's tool surface is not fixed by the binary.** The first wiring check stopped on a built-in tool,
+  `McpTaskCheck`, that the pinned 2.1.339 binary (the same sha256 as study 2's pin) listed in the second call of a
+  pipeline and not in the first: the first call cached the server's feature flags in the unit's home, and the
+  second read them. The kit therefore denies each such tool (`stage_a.DENIED_TOOLS`) in every Claude unit's own
+  user settings, beneath the harness's managed settings, so the frozen allowlist stays unchanged and the audit
+  still refuses any other new tool. A later flag can add another tool; the wiring check is where it shows.
 - **Not verified without a real call or a real CLI start:** that `claude` and `codex` start under the launcher's
   `env -i` PATH; that `codex login status` prints "ChatGPT" for a ChatGPT login (the check requires that word and
   refuses any "API key"); the real per-call costs and durations of Luna and of the pipeline's plan and repair calls;
