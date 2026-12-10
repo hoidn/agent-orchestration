@@ -45,7 +45,11 @@ def demo_plan() -> str:
 
 
 def draft(source: str) -> dict:
-    return {"result": {"source": source}}
+    return {"result": {"source": source, "declined": False, "reason": "", "missing": []}}
+
+
+def decline(reason: str, *missing: str) -> dict:
+    return {"result": {"source": "", "declined": True, "reason": reason, "missing": list(missing)}}
 
 
 def setup(tmp_path: Path, plan: dict) -> dict[str, str]:
@@ -139,6 +143,34 @@ def test_apply_refuses_a_flagged_plan_unless_the_person_allows_its_prompt_comman
     assert runs(tmp_path) == runs(tmp_path)[:1]
     allowed = cli(tmp_path, env, *apply_line, "--allow-prompt-commands")
     assert allowed.returncode == 0, allowed.stderr
+
+
+DECLINED = 3
+
+
+def test_a_planner_that_declines_writes_no_plan_and_says_what_is_missing(tmp_path):
+    env = setup(tmp_path, {"claude": [decline("the job needs docker", "a command row for docker build")], "codex": []})
+
+    planned = cli(tmp_path, env, "plan", JOB)
+
+    assert planned.returncode == DECLINED, planned.stderr
+    assert "the job needs docker" in planned.stdout and "a command row for docker build" in planned.stdout
+    assert "orchestrator apply" not in planned.stdout
+    assert not list((tmp_path / "ws" / ".orchestrate" / "plans").glob("*/plan.orc"))
+    assert len((tmp_path / "bin" / ".claude.calls").read_text()) == 1
+
+
+def test_a_planner_that_declines_after_a_refused_draft(tmp_path):
+    wrong_field = demo_plan().replace("verdict.accept)", "verdict.accepted)")
+    env = setup(tmp_path, {"claude": [draft(wrong_field), decline("no role may review", "a reviewer role")],
+                           "codex": []})
+
+    planned = cli(tmp_path, env, "plan", JOB)
+
+    assert planned.returncode == DECLINED, planned.stderr
+    assert "[record_field_unknown]" in planned.stdout and "a reviewer role" in planned.stdout
+    assert "orchestrator apply" not in planned.stdout
+    assert not list((tmp_path / "ws" / ".orchestrate" / "plans").glob("*/plan.orc"))
 
 
 COMMAND_PLAN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")

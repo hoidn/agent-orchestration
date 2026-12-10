@@ -127,6 +127,14 @@ approves the largest number of steps, so it cannot depend on a result.
                                  :prompt (revise :job job :findings verdict.findings :tail tests.tail))))))))))
 ```
 
+## When the job cannot be done
+
+If the job cannot be done with what this plan may use, do not write a plan
+that works around it: decline. A decline sets `declined` to true, says why in
+`reason`, lists in `missing` what the person would have to add (a command
+row, a role), and leaves `source` empty. A plan sets `declined` to false,
+`reason` to an empty string and `missing` to an empty list.
+
 ## What this plan may use
 
 (The tool writes this section from the workspace's bindings: one line per role

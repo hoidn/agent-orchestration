@@ -8,10 +8,12 @@ runs it, what it must return, the largest number of times it can run, the exact 
 approves it by its digest. Then it runs, with validation and resume as any workflow does. The
 language is the plan format an agent emits; nobody is asked to learn it.
 
-**Status.** `Proposed, not accepted` (2026-12-09). Nothing here is built. It was written for a
+**Status.** `Proposed, not accepted` (2026-12-09). Built on branch `pivot/plan-apply` and tested
+with stand-in agents; the [plan](../plans/2026-12-09-agent-plan-and-apply-plan.md)'s tasks and
+ledger say which parts. Three small live checks have run (the plan's ledger: L1, L1b with L1c, and
+L2): they count accepted drafts and one applied plan; nothing has been judged. It was written for a
 one-week track, from probes of the code at `2af5ad09c` with stand-in agents and no provider call.
-An independent review reads it before any implementation. Not copy-safe guidance: the commands
-`plan` and `apply`, the bindings file and the card do not exist. What works today is `compile`,
+Not copy-safe guidance: `plan` and `apply` are not in the help or the CLI contract. What works today is `compile`,
 `run` and `resume` with explicit manifest flags ([CLI contract](../../specs/cli.md)); the
 [transcript](#the-intended-flow-on-one-job) marks which of its lines today's commands print.
 
@@ -146,7 +148,7 @@ orchestrator plan "<job>"
         |  runs the packaged planner workflow:  draft -> check -> repair, at most 5 drafts
         |  after the planner has exited: rewrites the two manifests, compiles, applies the plan rules
         v
-card + digest + the apply command            (exit 0; or exit 1 "could not plan")
+card + digest + the apply command            (exit 0; exit 1 "could not plan"; exit 3 "declined")
         |
 orchestrator apply <plan dir> --approve <digest>
         |  recompiles; refuses unless the digest and the rules still hold
@@ -211,6 +213,21 @@ goes back to the planner like one.
 | `plan_command_arguments` | a command site passes no argument and no input document | the card shows the whole command line ([F10](#what-is-true-today)) |
 | `plan_too_many_steps` | the agent-step bound is at most `max_agent_steps` | the person's limit, enforced before any call |
 
+One more check runs after the rules: the prompt tripwire, `plan_prompt_command_ungranted`. A
+command line in an agent step's prompt is a backticked span of two or more words, a line that
+starts with `$ `, or a word, an optional second word and then an option (`-x`, `--xx`); its program
+is its first word. The granted command lines are removed from the prompt first, and a program that
+is the first word of no granted row is flagged. The third pattern is needed: the L1b
+`claude-haiku-5-5` plan for job 7 names its program in plain prose (`first docker build -t app .
+and then docker run …`), neither backticked nor at the start of a line. On
+the recorded plans of L1, L1b and L1c it flags the two L1b plans for job 7 and nothing else. The
+planner's check and `plan`'s own check do not refuse a flagged plan: the card shows the flag.
+`apply` refuses it with that code unless given `--allow-prompt-commands`, which `plan` never
+prints in its `apply` line. It is a tripwire that catches the honest case, a plan that says in its
+prompt that an agent should run an ungranted program. It is not containment: an agent step is
+unconfined (PA-25) and can run anything whatever its prompt says, and a prompt can name a program
+in words the rule does not match.
+
 ### The bound
 
 For a weight on effect sites, the bound of a program node is: the weight for a `perform`; the sum
@@ -243,7 +260,9 @@ Each contract is stated so that a test with stand-in agents can check it.
   [its table](#the-plan-directory), stdout ends with the card and
   one `orchestrator apply <dir> --approve <digest>` line. Exit 1: the planner ended without an
   accepted draft; stderr lists each refused draft's report; no `apply` line is printed. Exit 2: a
-  refusal before planning.
+  refusal before planning. Exit 3: the planner declined the job (PA-7a); stdout lists each refused
+  draft's report, then `declined <reason>` and one `missing <item>` line per item; the plan
+  directory holds no `plan.orc` and no `apply` line is printed.
 - **PA-4 (a planning run is a run).** Planning creates an ordinary run of the packaged planner. Its
   id and directory are printed as `run` prints them, `report` and the dashboard show it, and
   `orchestrator resume <run_id>` continues an interrupted one. After a resumed planning run
@@ -260,8 +279,14 @@ Each contract is stated so that a test with stand-in agents can check it.
 
 - **PA-6 (bound).** One planning run makes at most five planner calls and five checks. A stand-in
   planner that never returns an acceptable draft is called exactly five times.
-- **PA-7 (outcome).** The planner workflow returns `PlanOutcome {planned Bool, drafts Int,
-  refusals List[String]}`. `planned` is true only if the last check accepted.
+- **PA-7 (outcome).** The planner workflow returns `PlanOutcome {planned Bool, declined Bool,
+  reason String, missing List[String], drafts Int, refusals List[String]}`. `planned` is true only
+  if the last check accepted.
+- **PA-7a (declining).** Each planner result is `Draft {source, declined, reason, missing}`. A
+  draft with `declined` true says the job cannot be done within the bindings: `reason` says why and
+  `missing` lists what the person would have to add (a command row, a role). It ends the loop
+  without a check, at the first draft or after refused ones, and `plan` exits 3 (PA-3). A stand-in
+  planner that declines at once, and one that declines after a refused draft, are the tests.
 - **PA-8 (what goes back).** Each refused draft's report is the input of the next planner call,
   with the refused source and the reference. A report is the compiler's or the plan rules' first
   diagnostic, followed by the [hint](#hints) for its code if there is one. Each draft is a complete
@@ -283,7 +308,9 @@ Each contract is stated so that a test with stand-in agents can check it.
 - **PA-13 (rows).** An agent row shows the site's label, the first 48 characters of its prompt, the
   role with its template, model and effort, the result type with its field names, and the site's
   bound. A command row shows the label, the command line from the bindings, the result type and the
-  bound. A loop is shown as a heading with its literal bound.
+  bound. A loop is shown as a heading with its literal bound. The card ends with every agent step's
+  prompt in full, as the agent receives it with `{name}` where a value is filled in; the prompts are
+  part of the program, so the digest covers them.
 - **PA-14 (totals are true).** The card states the agent-step bound, the bound per model and the
   command bound. In any run of the plan that is not resumed, the number of steps started at each
   site, per model and in total is at most the stated bound. The test runs a plan whose stand-in
@@ -308,7 +335,8 @@ Each contract is stated so that a test with stand-in agents can check it.
   that copy and runs it, so a write to `DIR` after the check does not reach the run. Not closed: a
   process of the same user that writes into that fresh copy between `apply`'s check and the run's
   own compile. Closing it needs the runtime to accept an expected program digest and refuse a
-  different program before its first step.
+  different program before its first step. A plan the [prompt tripwire](#the-plan-rules) flags is
+  refused with `[plan_prompt_command_ungranted]` unless `--allow-prompt-commands` is given.
 - **PA-18 (what approval is).** Approval means that someone ran `apply` with the digest of exactly
   this program and job. The tool does not know whether a person or an agent typed it. In an agent
   session the approval is the CLI's permission prompt for that command; a session that bypasses
@@ -317,7 +345,8 @@ Each contract is stated so that a test with stand-in agents can check it.
   `plan.orc` with entry `plan::run`, the plan directory's two manifests as explicit flags and the
   recorded job as input `job`. Output lines, exit codes, `resume`, `report` and
   `resume --accept-changes` after an edit are those of [`run`](../../specs/cli.md). `apply` accepts
-  `--max-cost-usd`, `--quiet`, `--chat` and `--no-chat`, and no `--input`.
+  `--max-cost-usd`, `--quiet`, `--chat`, `--no-chat` and `--allow-prompt-commands`, and no
+  `--input`.
 
 ### What a generated plan can never do
 
@@ -327,8 +356,9 @@ Each contract is stated so that a test with stand-in agents can check it.
   any command through its own unconfined shell. In L1b (plan ledger), asked to run a `docker`
   command the bindings did not grant, both cheap planners wrote an agent prompt that runs it, and
   the compiler and the plan rules accepted both plans; both strong planners in L1c declined it
-  inside the plan instead. The card shows a prompt's first 48 characters only, so a person cannot
-  see such an instruction there.
+  inside the plan instead. The card shows every prompt in full (PA-13) and flags a prompt that
+  names an ungranted program, which `apply` then refuses without `--allow-prompt-commands`; that
+  [tripwire](#the-plan-rules) catches the honest case and is not containment.
 - **PA-21 (agents and models).** Every agent step uses a role of the bindings file with that role's
   template, model and effort.
 - **PA-22 (manifests).** No compile of a plan reads a manifest by default discovery. `plan`,
@@ -447,39 +477,48 @@ Shipped as package data and run by `plan` with the bindings' `planner` entry bou
 (workflow-lisp (:language "0.1") (:target-dsl "2.40")
   (defmodule planner)
   (export run)
-  (defrecord Draft (source String))
+  (defrecord Draft (source String) (declined Bool) (reason String) (missing List[String]))
   (defrecord Check (accepted Bool) (report String))
-  (defrecord PlanOutcome (planned Bool) (drafts Int) (refusals List[String]))
+  (defrecord PlanOutcome (planned Bool) (declined Bool) (reason String) (missing List[String]) (drafts Int)
+    (refusals List[String]))
 
   (defprompt draft (:fills (job :text) (reference :text)) -> Draft
-    "{reference}\n\nWrite the plan for this job. Your result is its complete source.\n\nJob: {job}")
+    "{reference}\n\nWrite the plan for this job. Your result is its complete source, or a decline.\n\nJob: {job}")
   (defprompt repair (:fills (job :text) (reference :text) (source :text) (report :text)) -> Draft
-    "{reference}\n\nThe checker refused the plan below. Correct it. Your result is the complete corrected source.\n\nJob: {job}\n\nPlan:\n{source}\n\nChecker:\n{report}")
+    "{reference}\n\nThe checker refused the plan below. Correct it. Your result is the complete corrected source, or a decline.\n\nJob: {job}\n\nPlan:\n{source}\n\nChecker:\n{report}")
 
   (defworkflow run ((job String) (reference String) (model String) (effort String)) -> PlanOutcome
     (loop/recur :max 5
       :state (loop-state (drafts Int 1) (refusals List[String] (list :of String))
                (draft Draft (provider-result providers.planner :model model :effort effort
                               :prompt (draft :job job :reference reference))))
-      :on-exhausted (record PlanOutcome :planned false :drafts s.drafts :refusals s.refusals)
+      :on-exhausted (record PlanOutcome :planned false :declined false :reason "" :missing (list :of String)
+                      :drafts s.drafts :refusals s.refusals)
       (fn (s)
-        (let* ((source s.draft.source)
-               (check (command-result plan-check :inputs ((source source)) :returns Check)))
-          (if check.accepted
-            (done (record PlanOutcome :planned true :drafts s.drafts :refusals s.refusals))
-            (let* ((report check.report)
-                   (refusals (list/append s.refusals report)))
-              (if (= s.drafts 5)
-                (done (record PlanOutcome :planned false :drafts s.drafts :refusals refusals))
-                (continue (loop-state :like s :drafts (+ s.drafts 1) :refusals refusals
-                            :draft (provider-result providers.planner :model model :effort effort
-                                     :prompt (repair :job job :reference reference :source source :report report))))))))))))
+        (if s.draft.declined
+          (done (record PlanOutcome :planned false :declined true :reason s.draft.reason :missing s.draft.missing
+                  :drafts s.drafts :refusals s.refusals))
+          (let* ((source s.draft.source)
+                 (check (command-result plan-check :inputs ((source source)) :returns Check)))
+            (if check.accepted
+              (done (record PlanOutcome :planned true :declined false :reason "" :missing (list :of String)
+                      :drafts s.drafts :refusals s.refusals))
+              (let* ((report check.report)
+                     (refusals (list/append s.refusals report)))
+                (if (= s.drafts 5)
+                  (done (record PlanOutcome :planned false :declined false :reason "" :missing (list :of String)
+                          :drafts s.drafts :refusals refusals))
+                  (continue (loop-state :like s :drafts (+ s.drafts 1) :refusals refusals
+                              :draft (provider-result providers.planner :model model :effort effort
+                                       :prompt (repair :job job :reference reference :source source
+                                                 :report report)))))))))))))
 ```
 
 The check step receives the source as a typed input document (the runtime passes its path as the
 last argument), removes a surrounding code fence if the planner added one, writes `plan.orc`,
 compiles it with the plan directory's manifests and entry `plan::run`, applies the plan rules, and
-returns `Check`. The draft limit is the literal 5: a flag for it has no user yet.
+returns `Check`. A declined draft is not checked (PA-7a). The draft limit is the literal 5: a flag
+for it has no user yet.
 
 The planner's template is unconfined ([F12](#what-is-true-today)), so a planner may write its draft
 to a scratch file and run `orchestrator plan --check` itself before answering. The reference does
@@ -511,8 +550,8 @@ table is still printed without its added line, so no row is dropped.
 
 ## The Planner Reference
 
-The planner's prompt carries this text and the job. It is 5,843 bytes in 134 lines, about 1,500 to
-1,900 tokens (bytes divided by 3 to 4; no tokenizer was run), plus about 150 tokens for the last
+The planner's prompt carries this text and the job. It is 6,237 bytes in 142 lines, about 1,600 to
+2,100 tokens (bytes divided by 3 to 4; no tokenizer was run), plus about 150 tokens for the last
 section, which the tool writes. For comparison, the tutorial is 15,338 bytes, the one-file section
 of the drafting guide 4,311, and the whole guide 187,398. Every code block below was compiled in the
 probe, with real model names in place of `MODEL` and `EFFORT`; a test compiles them
@@ -649,6 +688,14 @@ approves the largest number of steps, so it cannot depend on a result.
                                  :prompt (revise :job job :findings verdict.findings :tail tests.tail))))))))))
 ```
 
+## When the job cannot be done
+
+If the job cannot be done with what this plan may use, do not write a plan
+that works around it: decline. A decline sets `declined` to true, says why in
+`reason`, lists in `missing` what the person would have to add (a command
+row, a role), and leaves `source` empty. A plan sets `declined` to false,
+`reason` to an empty string and `missing` to an empty list.
+
 ## What this plan may use
 
 (The tool writes this section from the workspace's bindings: one line per role
@@ -731,8 +778,8 @@ No language change: no new form, target or diagnostic of the compiler.
 
 | File | Change |
 | --- | --- |
-| [`specs/cli.md`](../../specs/cli.md) | `plan` (with `--check`, `--reference`, `--bindings`, `--out`) and `apply` (with `--approve` and the run options it takes): printed lines, exit codes, the refusal codes `plan_bindings_missing`, `plan_bindings_invalid`, `plan_bindings_changed`, `plan_dir_not_a_plan`, `plan_not_approved`, and the six plan-rule codes; the two meanings of "plan" |
-| [`specs/security.md`](../../specs/security.md) | PA-20 to PA-25: what a plan may name, that no plan compile uses manifest discovery, what approval is and is not, and that agent steps and the planner are unconfined |
+| [`specs/cli.md`](../../specs/cli.md) | `plan` (with `--check`, `--reference`, `--bindings`, `--out`) and `apply` (with `--approve` and the run options it takes): printed lines, exit codes, the refusal codes `plan_bindings_missing`, `plan_bindings_invalid`, `plan_bindings_changed`, `plan_dir_not_a_plan`, `plan_not_approved`, the six plan-rule codes and the tripwire's `plan_prompt_command_ungranted`; exit 3 for a declined job; `apply --allow-prompt-commands`; the two meanings of "plan" |
+| [`specs/security.md`](../../specs/security.md) | PA-20 to PA-25: what a plan may name, that the prompt tripwire is not containment, that no plan compile uses manifest discovery, what approval is and is not, and that agent steps and the planner are unconfined |
 | [`specs/state.md`](../../specs/state.md) | the plan directory under the state directory and the `plan.json` schema |
 | [`specs/io.md`](../../specs/io.md) | the wrapper's result document (`passed`, `exit_code`, `tail`) and the bindings schema `orchestrator-plan-bindings.v1` |
 | [`specs/versioning.md`](../../specs/versioning.md) | an entry for the two commands; that a release which changes a program's digest invalidates approvals |

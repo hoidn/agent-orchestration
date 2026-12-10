@@ -21,6 +21,7 @@ from orchestrator import planning
 
 PLANNER = Path(planning.__file__).resolve().parent / "planning_assets" / "planner.orc"
 REFERENCE = PLANNER.with_name("reference.md")
+DECLINED = 3
 
 
 def _run_args(args: Namespace, workflow: Path, entry: str, providers: Path, commands: Path,
@@ -81,7 +82,8 @@ def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult, bindings
 
 
 def plan_workflow(args: Namespace) -> int:
-    """Draft, check and repair a plan for one job; exit 0 with an `apply` line, 1 without a plan, 2 before planning."""
+    """Draft, check and repair a plan for one job; exit 0 with an `apply` line, 1 without a plan, 2 before planning,
+    3 when the planner declines the job (its reason and what is missing printed, no plan written)."""
     try:
         bindings = planning.load_bindings(args.bindings or "plan-bindings.json")
     except planning.PlanBindingsError as exc:
@@ -102,8 +104,15 @@ def plan_workflow(args: Namespace) -> int:
     outcome = run_workflow(_run_args(args, PLANNER, "planner::run", providers, commands, {
         "job": args.job, "reference": reference,
         "model": bindings.planner["model"], "effort": bindings.planner["effort"]})).workflow_outputs
-    planned = outcome.get("planned") is True
-    _print_refusals(outcome.get("refusals", ()), sys.stdout if planned else sys.stderr)
+    planned, declined = outcome.get("planned") is True, outcome.get("declined") is True
+    _print_refusals(outcome.get("refusals", ()), sys.stdout if planned or declined else sys.stderr)
+    if declined:
+        (plan_dir / "plan.orc").unlink(missing_ok=True)
+        print(f"declined  {outcome.get('reason')}")
+        for item in outcome.get("missing", ()):
+            print(f"missing   {item}")
+        print(f"no plan to approve in {plan_dir}")
+        return DECLINED
     if not planned:
         print(f"could not plan: no accepted draft in {plan_dir}", file=sys.stderr)
         return 1
