@@ -45,8 +45,9 @@ acceptance criteria, and each task names the ones it closes.
   `orchestrator/workflow/`, `orchestrator/contracts/` or `orchestrator/providers/` is edited. A task
   that seems to need such a change stops ([terminal blockers](#terminal-blocker-conditions)).
   Exceptions, each in the ledger: the `gpt-6.2-astra` row of `orchestrator/providers/price_table.json`
-  (L1c's spend row), and the refusal in `orchestrator/cli/commands/resume.py` of `--max-retries`
-  and `--accept-changes` on an applied plan's run.
+  (L1c's spend row), and the refusals of `plan_applied_run_refused` in
+  `orchestrator/cli/commands/resume.py`, `invalidate.py`, `fork.py` and `tune.py` on an applied
+  plan's run.
 - **Footprint.** New: `orchestrator/planning.py`, `orchestrator/planning_assets/planner.orc`,
   `orchestrator/planning_assets/reference.md`, `orchestrator/cli/commands/plan.py`, the test modules
   named below, `skills/plan-checked-workflow/SKILL.md`, `experiments/plan_apply_check/`. Edited:
