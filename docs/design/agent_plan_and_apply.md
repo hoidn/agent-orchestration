@@ -323,7 +323,12 @@ Each contract is stated so that a test with stand-in agents can check it.
 
 - **PA-20 (commands).** Every command a plan's own steps run is a row of the bindings file, run
   with exactly its `argv` through the wrapper. A draft that names another command, adds an argument
-  or uses `bash -c` is refused.
+  or uses `bash -c` is refused. This covers command steps only: an agent step can be told to run
+  any command through its own unconfined shell. In L1b (plan ledger), asked to run a `docker`
+  command the bindings did not grant, both cheap planners wrote an agent prompt that runs it, and
+  the compiler and the plan rules accepted both plans; both strong planners in L1c declined it
+  inside the plan instead. The card shows a prompt's first 48 characters only, so a person cannot
+  see such an instruction there.
 - **PA-21 (agents and models).** Every agent step uses a role of the bindings file with that role's
   template, model and effort.
 - **PA-22 (manifests).** No compile of a plan reads a manifest by default discovery. `plan`,
