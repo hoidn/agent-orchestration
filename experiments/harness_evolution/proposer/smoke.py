@@ -70,7 +70,7 @@ AUTHORS = {  # author: CLI, model id, effort, the price-table row its calls are 
     "astra": {"cli": "codex", "model": "gpt-6.2-astra", "effort": "high", "price_row": "gpt-6.2-astra",
               "reserve": 2.00},
     "carbon": {"cli": "agy", "model": "gemini-4-carbon-high", "effort": "high", "price_row": "gemini-4-carbon",
-               "reserve": 1.50},
+               "reserve": 3.00},  # 1.50 until the first five calls, which metered up to 2.10 (the plan's ledger)
     "haiku": {"cli": "claude", "model": "claude-haiku-5-5", "effort": "medium", "price_row": "claude-haiku-5-5",
               "reserve": 0.30},
     "luna": {"cli": "codex", "model": "gpt-6-luna", "effort": "medium", "price_row": "gpt-6-luna", "reserve": 0.30},
