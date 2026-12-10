@@ -36,6 +36,23 @@ def test_dynamic_sonnet_cell_remains_in_readout_after_it_settles(tmp_path, monke
     assert found["programs"]["direct_sonnet"]["observed"] == 1
 
 
+def test_s4_wide_failure_rate_counts_only_checked_haiku_finals_on_band_tasks(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(kit, "calibration", lambda tasks: [])
+    tasks = ["mixed", "void", "easy", "unfinished"]
+    for task in tasks:
+        observed(ledger, f"s2/{task}/direct_luna/0", passed=task == "easy")
+        observed(ledger, f"s4/{task}/direct_haiku/0", passed=True, wide_check_passed=True)
+    observed(ledger, "s4/mixed/direct_haiku/1", passed=False, wide_check_passed=False)
+    observed(ledger, "s4/easy/direct_haiku/1", passed=True, wide_check_passed=True)
+    kit.record(ledger, "settle", cell="s4/void/direct_haiku/1", status="cut", passed=None, usd=0.5)
+    report = kit.readout(ledger, "s4", tasks)
+    assert report["band_wide_check"] == {"tasks": 2, "scheduled": 4, "checked": 3,
+                                          "failed": 1, "failure_rate": 1 / 3}
+    assert "1/3" in kit.markdown(report)
+    assert kit.readout(ledger, "s4", ["easy"])["band_wide_check"]["failure_rate"] is None
+
+
 @pytest.mark.parametrize("kind", ["empty", "partial", "cut", "missing_meter"])
 def test_smoke_requires_every_observation_with_complete_metering(tmp_path, kind):
     ledger = tmp_path / "ledger"

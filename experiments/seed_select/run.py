@@ -1006,6 +1006,17 @@ CELL_KEYS = ("status", "passed", "calls_by_cli", "tokens", "usd", "wall_sec", "v
              "wide_check_passed", "codex_weekly_used", "why")
 
 
+def band_wide_check(screen_rows, settled):
+    """Count wide-check failures among measured direct Haiku finals of tasks retained by the screen."""
+    tasks = [task for task, row in screen_rows.items() if row["band"].startswith("in band")]
+    cells = [settled.get(f"s4/{task}/direct_haiku/{k}", {}) for task in tasks for k in (0, 1)]
+    outcomes = [row["wide_check_passed"] for row in cells
+                if row.get("status") == "observed" and isinstance(row.get("wide_check_passed"), bool)]
+    failed = outcomes.count(False)
+    return {"tasks": len(tasks), "scheduled": len(cells), "checked": len(outcomes), "failed": failed,
+            "failure_rate": failed / len(outcomes) if outcomes else None}
+
+
 def readout(ledger, stage, tasks):
     entries = rows(ledger)
     mine = stage_entries(entries, stage)
@@ -1027,6 +1038,8 @@ def readout(ledger, stage, tasks):
                    "and left out of every count."}
     if stage in ("s2", "s4"):
         out["screen"] = screen(entries, tasks)
+    if stage == "s4":
+        out["band_wide_check"] = band_wide_check(out["screen"], settled)
     return out
 
 
@@ -1045,6 +1058,10 @@ def markdown(found):
     if "screen" in found:
         lines += ["", "| task | Luna, Haiku, Haiku | Sonnet | band |", "| --- | --- | --- | --- |"]
         lines += [f"| {t} | {r['runs']} | {fmt(r['sonnet'])} | {r['band']} |" for t, r in found["screen"].items()]
+    if wide := found.get("band_wide_check"):
+        rate = f"{wide['failure_rate']:.1%}" if wide["checked"] else "unmeasured"
+        lines += ["", f"Direct Haiku wide-check failures on in-band tasks: {wide['failed']}/{wide['checked']} "
+                  f"({rate}). Checks observed on {wide['checked']} of {wide['scheduled']} scheduled runs."]
     lines += ["", f"Committed: USD {found['usd_committed']:.4f}. Codex weekly: {fmt(found['codex_weekly_used'])}%. "
                   f"Held: {found['held'] or 'none'}. Closed: {found['closed'] or 'no'}.", ""]
     return "\n".join(lines)
