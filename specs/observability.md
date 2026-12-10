@@ -180,7 +180,10 @@ derives solely from the validated `.orc` executable and `state.json`.
     the snapshot's `terminal`); `report` reads no other attempt file for it; `## Steps` has one count line per
     parallel map (`map <name> over <binder>: <n> items — <count> <status>,
     ...`), then one table row per effect (number, label, status, duration or
-    elapsed time, produced files), then each effect's details, which carry
+    elapsed time, produced files; the status of a failed step whose next
+    attempt waits to start by itself, the snapshot's `retry_at`
+    ([State](state.md#memo-records)), reads `failed, retry at <YYYY-MM-DD HH:MM:SS UTC>`, and
+    such a step is not in flight, so it has no last output), then each effect's details, which carry
     the canonical identity and the source position. Labels, `call` and
     durations are those of the [readers](cli.md#evaluated-readers).
     `report --format json` is the snapshot, whose steps carry `call` when
@@ -189,6 +192,9 @@ derives solely from the validated `.orc` executable and `state.json`.
     view's status and never writes to a run directory, except the one operator
     message file a post from the Chat tab creates under `dashboard --write`
     ([CLI](cli.md)).
+  - A failed step whose next attempt waits to start by itself shows its error code and `retry at <time>` on its
+    dashboard row, the time local as the run's start time is shown (`HH:MM`, with the date on another day; the
+    exact time is the element's title); its run stays running, not among the runs that need attention.
   - Dashboard run identity is the resolved workspace root plus the scanned run directory name. `state.run_id` is display metadata and mismatch context only.
   - Dashboard pages refresh by page-level meta refresh only: the run list while a listed run is running or settling, and the run page of such a run, every 5 seconds; a page whose run has ended does not refresh, and no query parameter changes this ([readers](cli.md#evaluated-readers)). Refresh adds no background worker and no route-triggered state change.
   - Dashboard file previews are observability views over existing artifacts and logs only; missing prompt audits, stdout/stderr spill files, provider-session files, and backups are display states rather than run failures.
@@ -273,6 +279,9 @@ derives solely from the validated `.orc` executable and `state.json`.
       among them; no line when neither is known.
     - `usage` is a view of the attempt files, not memo authority
       ([providers](providers.md#metered-templates-and-usage)).
+    `report` on a fork's run root ([CLI](cli.md#run-fork-and-tune-prototype)) counts the
+    attempts the fork inherited from its parent before the forked step together with its own; a fork's own
+    attempts and cost are those `orchestrator.cli.commands.fork.own_usage` reads.
   - <a id="operator-messages"></a>Operator messages (`report`, design
     [dashboard_chat](../docs/design/dashboard_chat.md#operator-messages) O6).
     A provider-class step whose attempts have message files
@@ -318,7 +327,7 @@ derives solely from the validated `.orc` executable and `state.json`.
     - `FAILED`: persisted `state.status` is `failed`.
     - `CRASHED`: persisted `state.status` is `running`, and run-local process metadata confirms the original process identity is no longer alive.
     - `STALLED`: persisted `state.status` is `running`, and the active execution cursor heartbeat or fallback `state.updated_at` is older than the configured stale threshold.
-    - For evaluated authority (profile `evaluated_execution.v1`) the monitor selects the checked header/program/memo route independently of `state.json`, even when that derived file is missing or malformed. It reconstructs the view with the writer lock (`run.lock`): `CRASHED` is that view's `interrupted` status (no writer holds `run.lock` and the run has not ended). `STALLED` is a `running` view in which a running step's attempt has produced output (its `last_output_at`, [readers](cli.md#evaluated-readers), is not null) and none for longer than `stale_after_seconds`; the event names that step and attempt and its reason reads `quiet for <duration>`. One scan reports one stall per run, the attempt quiet longest; a later stall of another attempt or step is reported once the earlier attempt ends or writes output. An attempt with no output yet is never stalled; a run that is quiet for that long is not necessarily hung, and a silent call is bounded only by its `:timeout-sec`. The state-file, process-identity and heartbeat rules apply only to historical flat-route runs. Malformed evaluated authority surfaces a read error and never falls back to historical state.
+    - For evaluated authority (profile `evaluated_execution.v1`) the monitor selects the checked header/program/memo route independently of `state.json`, even when that derived file is missing or malformed. It reconstructs the view with the writer lock (`run.lock`): `CRASHED` is that view's `interrupted` status (no writer holds `run.lock` and the run has not ended). `STALLED` is a `running` view in which a running step's attempt has produced output (its `last_output_at`, [readers](cli.md#evaluated-readers), is not null) and none for longer than `stale_after_seconds`; the event names that step and attempt and its reason reads `quiet for <duration>`. One scan reports one stall per run, the attempt quiet longest; a later stall of another attempt or step is reported once the earlier attempt ends or writes output. An attempt with no output yet is never stalled; a run that is quiet for that long is not necessarily hung, and a silent call is bounded only by its `:timeout-sec`. A failure that is retried inside the run is no event: the run stays `running`, and during the wait no attempt of that step runs, so none is reported quiet; `FAILED` follows the failed terminal once retries end. The state-file, process-identity and heartbeat rules apply only to historical flat-route runs. Malformed evaluated authority surfaces a read error and never falls back to historical state.
   - Freshness classification must prefer the deepest active execution cursor heartbeat, including heartbeats in running reusable call frames, over root `state.updated_at`.
   - A live PID alone is not sufficient process identity. When process identity cannot be confirmed, the monitor must fall back to heartbeat/stale classification rather than suppressing notifications.
   - The notification ledger is external to watched repositories by default and de-duplicates by resolved workspace path, run directory id, and event kind; `SUSPENDED` additionally includes exact `request_id`, so sequential requests notify separately and repeated scans do not; `STALLED` of an evaluated run additionally includes the step and attempt, so a stall of one attempt notifies once and a stall of another attempt or step of the same run, once a scan reports it, notifies separately. Existing event keys and ledger entries retain their meaning.

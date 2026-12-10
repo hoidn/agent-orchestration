@@ -32,6 +32,7 @@ from .prompts import is_two_turn
 from .providers import (AGY_FORK_DELIVERY_NAME, ProviderPerformerError, provider_result, provider_transport,
                         two_turn_capable)
 from .spend_cap import check_spend_cap
+from .snapshots import snapshot_before
 from .agent_sessions import allocation_result
 from . import effect_execution
 from .effect_execution import PreparedAttempt, ExternalOutcome, perform_external
@@ -47,7 +48,7 @@ from .resume_prefix import (
     _validate_discovered_prefix,
 )
 from .views import ViewPublicationError
-from . import effect_inputs
+from . import effect_inputs, retry
 from . import agent_turns, phased_providers, host_input
 from .agent_views import AgentViews
 
@@ -343,12 +344,22 @@ def _append_failed_terminal_if_clear(
 
 
 def _execute_effect(authority, node, operands, identity, **kwargs):
+    """Prepare and perform the effect's attempt; after a failure that `retry.decide` admitted, wait and prepare the
+    next attempt by the rule `resume` uses (design run_retry RT1). `used` is bounded by `authority.max_retries`."""
     if node['class'] == 'request_input':
         return host_input.execute_request(authority, node, operands, identity, **kwargs)
-    attempt = prepare_effect(authority, node, operands, identity, **kwargs)
-    if isinstance(attempt, EvaluatedValue):
-        return attempt
-    return _start_and_perform_effect(attempt)
+    used = 0
+    while True:
+        attempt = prepare_effect(authority, node, operands, identity, **kwargs)
+        if isinstance(attempt, EvaluatedValue):
+            return attempt
+        try:
+            return _start_and_perform_effect(attempt, used)
+        except Exception as exc:
+            if getattr(exc, "retry_at", None) is None:
+                raise
+            retry.wait_until(exc.retry_at)
+            used += 1
 
 
 def prepare_effect(
@@ -415,6 +426,7 @@ def prepare_effect(
             provider_executor=provider_executor, launch_cwd=launch_cwd, stream_output=stream_output, views=views))
     _check_two_turn(provider_executor, node, identity)     # before the cap: its refusal names the fix that works
     check_spend_cap(authority, snapshot, node, executor=provider_executor, policy=getattr(resolved, "policy", None))
+    snapshot_before(authority, snapshot, node, identity, workspace)
     if baseline is not None and node.get("repeat") == "never":
         raise effect_inputs._PreflightRefusal("lexical_restore_pending_effect_unsafe",
             f"{identity}: effect declares that it must not be repeated", identity=identity)
@@ -498,12 +510,12 @@ def _reuse_reached_commit(authority, node, identity, parts, input_digest, depend
     return result
 
 
-def _start_and_perform_effect(attempt):
+def _start_and_perform_effect(attempt, used=0):
     try:
         _require_retained_root(attempt.authority.run_files)
         outcome = perform_external(attempt)
     except Exception as exc:
-        return finish_effect(attempt, error=exc)
+        return finish_effect(attempt, error=exc, retry_at=retry.decide(attempt, exc, used))
     except BaseException:
         attempt.attempt_files.close()
         raise
@@ -511,8 +523,10 @@ def _start_and_perform_effect(attempt):
 
 
 def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = None,
-                  *, error: Exception | None = None, fatal_publication: bool = False) -> EvaluatedValue:
-    """Validate, rehash, publish and settle on the run's coordinator."""
+                  *, error: Exception | None = None, fatal_publication: bool = False,
+                  retry_at: float | None = None) -> EvaluatedValue:
+    """Validate, rehash, publish and settle on the run's coordinator. `retry_at` (`retry.decide`) goes into the
+    `failed` row of `error`."""
     authority, node = attempt.authority, attempt.node
     projected = False
     prepared = None
@@ -565,7 +579,7 @@ def finish_effect(attempt: PreparedAttempt, outcome: ExternalOutcome | None = No
             raise agent_turns.unresolved_after_projection(attempt, exc) from exc
         publication_error = _fail_started_effect(
             authority, attempt.identity, attempt.ordinal, attempt.site_classes, exc,
-            closure=closure_after_failure(attempt))
+            closure=closure_after_failure(attempt), retry_at=retry_at)
         _raise_if_publication_fatal(publication_error, fatal_publication)
         raise
     finally:
@@ -636,7 +650,8 @@ def _check_phased_slots(authority, node, identity, snapshot, resolved, workspace
         raise
 
 
-def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, closure=None) -> Exception | None:
+def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, closure=None,
+                         retry_at=None) -> Exception | None:
     try:
         after = read_memo(authority.memo_path, site_classes, run_files=authority.run_files)
         pending = after.pending_starts.get(identity)
@@ -653,9 +668,12 @@ def _fail_started_effect(authority, identity, ordinal, site_classes, exc, *, clo
                 failure["violations"] = violations
             if closure is not None:
                 failure["closure"] = closure
+            if retry_at is not None:
+                failure["retry_at"] = retry_at
             append_record(authority.memo_path, failure, run_files=authority.run_files, checked_authority=authority)
     except ViewPublicationError:
         raise
     except (MemoError, OSError, ValueError) as publication_error:
+        exc.retry_at = None     # a failure that is not durable schedules no retry
         return publication_error
     return None

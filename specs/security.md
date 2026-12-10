@@ -396,6 +396,51 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
     terminal's wrapper (`dashboard --terminal`) builds its attach from the same check and runs the type line; it is
     a terminal of the owner, not a reader.
 
+## Fork Namespace
+
+`orchestrator fork` and `orchestrator tune`
+([CLI](cli.md#run-fork-and-tune-prototype)) run a fork's continuation, a
+confirmation run and a `--verify` command under
+`bwrap --dev-bind / / --tmpfs DIR [--tmpfs HIDDEN ...] --bind FORK_WORKSPACE PARENT_WORKSPACE
+[--ro-bind COPY ORIGINAL ...] [--ro-bind FORK_DIR/fork.json FORK_DIR/fork.json] --unshare-pid
+--proc /proc --chdir PARENT_WORKSPACE --die-with-parent`. The namespace hides the
+snapshot directory `DIR` and each `fork --hide` directory (a `tune` hides its
+OUT, with its other forks and its log) under an empty tmpfs: a step sees an
+empty directory there, and what it writes there is lost with the namespace.
+It binds the fork's workspace over the parent workspace's path, read-write;
+each edited source that lies outside the workspace over its original path,
+read-only (with `--rerun`, SITE's own source outside the workspace, read-only
+at its path); and, once the fork is made, `FORK_DIR/fork.json`, read-only.
+Everything else, `$HOME` included, is the host's file system, bound read-write
+as it is.
+
+The namespace has a PID namespace of its own, with its own `/proc`, so that no
+process of a continuation outlives it: when its command ends, or when the
+process that started `bwrap` dies by any signal (SIGKILL included;
+`--die-with-parent`), every process in it ends. `tune` starts each `fork` with
+`PR_SET_PDEATHSIG`, so a `tune` killed by any signal ends its forks. Inside,
+`/proc` shows only the continuation's processes, and `resume`'s check for live
+attempt processes looks there: no attempt of a fork outlives its namespace, and
+a second continuation beside a live one is refused by the workspace lock.
+
+It is not a sandbox. It exists to give the fork the parent's path and to end
+its processes with it, and it isolates nothing else: a step runs with the same
+user, network, environment and credentials as the host. A step can still write, outside the
+fork's workspace, anything the user can: the home directory and the agent CLI's
+own files there (sessions, per-directory memory), `/tmp`, `OUT` of a `tune`
+(its log included), other forks' directories, and
+the parent's files by a route that is not a path into its workspace (another
+mount of the directory, or a hard link kept elsewhere to one of its files; a
+symbolic link to the workspace's path resolves into the fork). A step can also rename an ancestor directory of the
+snapshot directory or of the parent's workspace: a hidden or bound path shadows
+only its own mount point, so the rename moves the whole tree on the host, the
+parent's run, its snapshots and other forks with it. Only the parent
+workspace's own path is shadowed. The parent's journal and files are protected
+from a fork's runtime because the runtime writes only under the bound path, not
+because a step is prevented from reaching them. `tune` keeps `--verify CMD` out of
+every file a step can read by keeping it in its own arguments, which a step's
+`/proc` does not show.
+
 ## Durable Host Input And Python Authoring (Target 2.40)
 
 Local run-writer access authorizes `orchestrator.host_input.answer`/`cancel`.
@@ -437,3 +482,48 @@ no-replace installation. Existing bundles must match exact expected
 files/bytes; divergent or symlinked destinations refuse. Keep generated source
 and its diagnostic map while runs reference them. Resume uses recorded generated
 source/manifests and never imports original Python or rereads authoring templates.
+
+## Review Panel (`orchestrator review`)
+
+- A seat is a directory and a prompt, not a confinement. Each referee's CLI
+  is launched in `seats/<name>/` of the review folder through the built-in
+  templates `claude_unrestricted_workspace`, `codex` and `agy`, which pass
+  their CLI's permission bypass. A referee can read and write anything the
+  user can, the folder included: the subject, the standard, run records and
+  another seat's committed result. The report shows what each seat was sent;
+  it cannot show that a seat read nothing else.
+- The subject is trusted input. Text written by someone else can carry
+  instructions to referees that can run commands. The command is for the
+  user's own documents and changes; it has no mode for untrusted input.
+- `--diff RANGE` runs the user's `git diff` in the current repository, with
+  RANGE as one argument (one that starts with `-` is refused) and with
+  `--no-ext-diff` and `--no-textconv`. Git itself may still run programs the
+  repository configures, such as `core.fsmonitor` and a `filter.<name>.clean`
+  driver, so a diff of a repository the user does not trust runs that
+  repository's code.
+- The subject and the standard go, whole, to every vendor seated, and to the
+  author's vendor when there is more than one round. The command adds no
+  other recipient: it calls no service of its own and reads no key; each CLI
+  uses its own login.
+- `report.html` embeds, by default, every prompt as sent (which holds the
+  subject and the standard), every result as delivered and the diffs between
+  rounds: sending the report sends the document. `--no-prompts` leaves those
+  out, and the error output of failed calls (a CLI's error output can quote
+  what it read). What stays can still hold text of the subject: the
+  referees' quotes (of any length), summaries, claims and reasons, the
+  author's replies, the positions and file names. The report names the folder
+  by its name, never by an absolute path.
+- The report runs nothing and loads nothing: it has no script, stylesheet
+  link, frame or image, and no link that leaves the page. Every text from a
+  referee, the author, the subject or the standard is HTML-escaped; Markdown
+  in a referee's text is rendered with raw HTML off, no math, and links and
+  images shown as their source text. The page's first `<head>` element is a
+  content security policy (`default-src 'none'; style-src 'unsafe-inline'; form-action 'none';
+  base-uri 'none'`).
+- The dashboard's Markdown preview draws `$...$` math as MathML only when the
+  converter's output is MathML and nothing else (allow-listed elements and
+  attributes with plain values, no comment, CDATA or processing instruction);
+  any other formula is shown as its escaped source, so a formula cannot put
+  markup or a link into the page.
+- `run.log` in the folder holds the output of each `run` and `resume` the
+  command started, including the last lines of a failed call's error stream.

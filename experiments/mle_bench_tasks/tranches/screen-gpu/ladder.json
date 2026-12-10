@@ -232,7 +232,7 @@
   "check": "price_check.py",
   "table": {
    "path": "orchestrator/providers/price_table.json",
-   "sha256": "41f32e59ee88828b03a8f2e80907f04dc59ff2cb8431eedc268e2aa943182230"
+   "sha256": "b49d1d5bb860b61455ea410b589ffe6a9497f4db8cee4170516b5d344e9af524"
   },
   "cache_write_5m_per_million_usd": 0.125,
   "rule": "orchestrator/providers/price_table.json at the frozen commit, by SHA-256, gives every rate but the five-minute write, which the criterion adds (D4).",
