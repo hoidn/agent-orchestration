@@ -1,0 +1,308 @@
+{
+  "stage": "s0",
+  "ft1_runtime": "b6de4f7bd8c7712f985280bc963c630c9b94200a",
+  "ft1_readout_sha256": "0a05ac07db785e7ded172954bc4d2bd0ae55fd8840142c094b1247636c3ff10f",
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "check_sources": {
+    "dev_check.py": "a602b39fc22ff75cbd8569468f3fd26484948c3b1beb61424e1e3e4962f6f4f3",
+    "wide_check.py": "3b195432f50d3c9eb5eaff5011ebd32065f1173822fa784575f6fe677376225a"
+  },
+  "method": "Wide check executed once on each canonical final patch and both controls per package, with the visible node and all base-passing existing controls. The narrow and hidden outcomes are the corresponding original FT-1 observations. The executable check used the normal withheld fixture in a fresh seeded clone with no network or login.",
+  "cells": 32,
+  "hidden_failures": 6,
+  "narrow_detected": 4,
+  "wide_detected": 4,
+  "wide_false_positives": 0,
+  "raw_results": "/home/ollie/seed-select-results/s0/replay-ft1",
+  "driver_sha256": "2f842979e0e051a7d8e19ff686bba310500f7635aa0be074644f0381fb638c82",
+  "tasks": {
+    "12ea8483f0-withheld": {
+      "package_sha256": "07379b1bbda2396bc14e9966e214948505a758f2a40391073501c1d4612cfc42",
+      "extra_nodes": 3,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-2",
+          "patch_sha256": "b5c681c273ec30d333d4281dda6535f550ed032882e160dd7951d59904319cff",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-2",
+          "patch_sha256": "5e48e6762f542f288275e8ac3962c107e7a48775f177b3724b29f5a3770e81d0",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-2",
+          "patch_sha256": "db6116903179d5524d54931824e2104b5ee65483a34385a82d7404b97525147e",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "luna": {
+          "ft1_unit": "run-2",
+          "patch_sha256": "45cbedacdab5f03120fb808d1a0ece8ef91fc968aecf73e4fbecf8214c75c0b8",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        }
+      }
+    },
+    "c68c574e64-withheld": {
+      "package_sha256": "a2312f4417dae6d904e7fe95b7947f1b0de882c53ba024d6694dfe8eb39e9ac8",
+      "extra_nodes": 1,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-3",
+          "patch_sha256": "5d2470d1d00e8ddb5816b24cf5b15fbe9dcf13e3818f70b8b715c4540d245c03",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-1",
+          "patch_sha256": "07fdb0bd024da17e41d9034e53a913aae66491d7d82b6921fd075902dae1072d",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-1",
+          "patch_sha256": "a3ffe42f8ba37cad64b354d997f7d2f76fb2ada9f30ec109b8d353a26c782442",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "luna": {
+          "ft1_unit": "run-3",
+          "patch_sha256": "0ca6af846649e728d35b4e17c08174776e3510e14dad33369f7a7693073e4f5d",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        }
+      }
+    },
+    "4618696441-withheld": {
+      "package_sha256": "58773ef2c5bcb22c6bfdf24efa7d59596f3cac5cae8dde4dc2778172f392284d",
+      "extra_nodes": 4,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-4",
+          "patch_sha256": "c219e04876aa501e3bbbaa44100cd72117f4526075229b270144490a4cc18416",
+          "narrow": true,
+          "wide": true,
+          "hidden": false
+        },
+        "sonnet": {
+          "ft1_unit": "run-3",
+          "patch_sha256": "2f0d4720cec9b5864bb3eac46d89ba138b0e7d8c28b977c5ce9bc3f024e487e3",
+          "narrow": true,
+          "wide": true,
+          "hidden": false
+        },
+        "haiku": {
+          "ft1_unit": "run-3",
+          "patch_sha256": "68422e1348d540674e2165fb425c0c6fdc61d68a448e972eae08234b477ff5f4",
+          "narrow": false,
+          "wide": false,
+          "hidden": false
+        },
+        "luna": {
+          "ft1_unit": "run-4",
+          "patch_sha256": "3d03f7d0e1f616079dacf4e704254dba3158217fc4f52980afc3f87f85e7671f",
+          "narrow": false,
+          "wide": false,
+          "hidden": false
+        }
+      }
+    },
+    "30b990b4ca-withheld": {
+      "package_sha256": "994d3ea8127409cd63bead5b52e3b4cf39a9ba9f6b7697bb304438c91325c23f",
+      "extra_nodes": 0,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-1",
+          "patch_sha256": "4702072024a15895d5ffe7199df0c0724cafe4790f20806858fb724d384ec731",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-4",
+          "patch_sha256": "2b1b66bc252de1d1f6538d5653e94402050907f8f978359e0ce48a960ddeccaf",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-4",
+          "patch_sha256": "85cc4346836b2a1894cd543c28df916dbaf83493b80e8e217fe6d4fef37dac1f",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "luna": {
+          "ft1_unit": "run-1",
+          "patch_sha256": "4a1c3b5fb7eea4d0ac0d0f205fd4044a7ac905de29fd36f8f181a029420ee8d9",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        }
+      }
+    },
+    "b18207f951-withheld": {
+      "package_sha256": "e7c39f2c10d1d295683d3843eb5de65f9ac0699d9d7adb710aea9fe364c40cfe",
+      "extra_nodes": 100,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-5",
+          "patch_sha256": "d56d69259c107744b899276c75f8ca202be0b7453c800428ab739801b52892f7",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-5",
+          "patch_sha256": "c7c2b97c550809f667d043fc4afd40efc79a1c1c24a74156a009f95fc70bb593",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-5",
+          "patch_sha256": "d65ba9ca3e922eb3eb32d2a43628df70e8c35b909faa381a68cb292b09350096",
+          "narrow": false,
+          "wide": false,
+          "hidden": false
+        },
+        "luna": {
+          "ft1_unit": "run-5",
+          "patch_sha256": "58956f3d933794e29a4783a876f1b7671291adfa5586ab22b2cbcb272d1b4a51",
+          "narrow": false,
+          "wide": false,
+          "hidden": false
+        }
+      }
+    },
+    "47fa3b42f9-withheld": {
+      "package_sha256": "86861d9b8fb1ca543939a34505d12318a66471b35acfb58ca6d80fee9237a28d",
+      "extra_nodes": 63,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-6",
+          "patch_sha256": "fb4d81f7a714e8dffd5eb2811ce87dd3cde10640b33312e7e74cc207751b7d55",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-6",
+          "patch_sha256": "5833351d2c81bac0a81cd6a46b914b8549a38ed47e8e875af1ce2d232e93ad61",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-6",
+          "patch_sha256": "95a811f825d189ea8af1ef733308f3fb7256bb15e46276a59f0153f5e69e2489",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "luna": {
+          "ft1_unit": "run-6",
+          "patch_sha256": "e443e70335317226957a058fd734066e3f3c81715f795abf0e380e8b196c8023",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        }
+      }
+    },
+    "23c53f56f7-withheld": {
+      "package_sha256": "d8c7ced4fa101e9601151b5ba9b71b90ec60e2f881793a20be6fb1a966e69b13",
+      "extra_nodes": 7,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-7",
+          "patch_sha256": "a6358655cc156500081487b53bf4216d120311756e1779ce5ede19ea4b25ab26",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-7",
+          "patch_sha256": "49ce1d1f76122cedb2f32be8f3844a9d271f6dea1977822aa21f4293b24a2161",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-7",
+          "patch_sha256": "ff304180bffa92c58bdb8616d3d3c719b397709f7b7963a741f97128fefa8fc5",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "luna": {
+          "ft1_unit": "run-7",
+          "patch_sha256": "a74b6934922aaad64780cb61fcd001d881f851e7bae709c7f2aad8fe29d67c89",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        }
+      }
+    },
+    "3523bab32e-withheld": {
+      "package_sha256": "03dfc58c7059bf154101c21b3f5c400115945ecf32a44da7967f77fe2ccd4fd9",
+      "extra_nodes": 3,
+      "reference_passed": true,
+      "base_passed": false,
+      "cells": {
+        "pipeline": {
+          "ft1_unit": "run-8",
+          "patch_sha256": "dce288069ba4a1e9beac4dc6dd09898f499c2bd87134bfe42e98341ddab7232e",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "sonnet": {
+          "ft1_unit": "run-8",
+          "patch_sha256": "6525a96ee7d4ae8aedf9c04f5c82f431a73a338509d28bdac9c4516ee89eac54",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "haiku": {
+          "ft1_unit": "run-8",
+          "patch_sha256": "0fc167c0e1af9248b3db8cf615129ab345f2475b7296efda38dd7357c3f73a7d",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        },
+        "luna": {
+          "ft1_unit": "run-8",
+          "patch_sha256": "84c194b9532c69e6f57f592802b1237723f5e3850e0be1b1762e36ebe8984236",
+          "narrow": true,
+          "wide": true,
+          "hidden": true
+        }
+      }
+    }
+  }
+}
