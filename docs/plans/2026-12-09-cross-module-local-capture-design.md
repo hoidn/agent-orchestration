@@ -1,22 +1,23 @@
 # Cross-Module Local Capture — Design
 
 Design (role: design; artifact: design document and measured prototypes), 2026-12-09, reassessed after three rejected
-revisions. Written on Opus at xhigh at the coordinator's decision: the design role runs on Fable, whose weekly limit is
-reached until 2026-12-12. Measured against `main` `5e942c1e2`; `orchestrator/workflow_lisp/` and the backlog module
-are unchanged from there to the base this branch is rebased onto.
+revisions, then one gate round on the candidate built on the corrected root cause. Written on Opus at xhigh at the
+coordinator's decision: the design role runs on Fable, whose weekly limit is reached until 2026-12-12. `L3r`, the
+recommended form, is measured against `main` `7ede27b26`; the earlier forms against `5e942c1e2`.
+`orchestrator/workflow_lisp/` and the backlog module are unchanged from `5e942c1e2` to the base this branch is
+rebased onto, and 240 earlier `main` runs rerun on `7ede27b26` give the same digest, value and log.
 
-**Status: parked — the class stays a crash until a fix of both its defects passes every gate.** Before this
-reassessment the fix was folded into the `0.5.0` batch, waiting on the owner's decision; no form measured here passes
-the gates, so it leaves the batch until one does. The next candidate (`L3r`) is named and probed in
-[Decision in brief](#decision-in-brief), not measured: the brief stopped this round at three failed attempts. Designed,
-not built: nothing is committed to `orchestrator/`; the measured diffs are under [What was run](#what-was-run). It is
-the fix of the Defect Table rows `cross-module-local-capture-…` and `local-if-match-procedure-copied-twice` of the
+**Status: folded into the `0.5.0` batch, waiting on the owner's decision.** `L3r` passes every gate on every set
+([Measurements](#measurements)), the backlog module and the composition with Task 3 in both orders, identity Task 1
+and `pat2` ([Composition](#composition)). Designed, not built: nothing is committed to `orchestrator/`; the measured
+diff is in [The measured tree](#the-measured-tree). It is the fix of the Defect Table rows
+`cross-module-local-capture-…` and `local-if-match-procedure-copied-twice` of the
 [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md), of the matching open lines of
 [specification §7.8](../design/workflow_lisp_frontend_specification.md#78-procedure-references), and the precondition
 of the parked Task 1 of the [cross-module local identity design](2026-12-09-cross-module-local-identity-design.md)
 (Task 1's code: branch `worktree-agent-a4f74b150b2fb4123`, tip `a2fe716b1`). Behaviour stays owned by §7.8 and by the
-backlog plan's Defect Table and ledger; `main` behaves as they record. Every number comes from the runs in
-[What was run](#what-was-run).
+backlog plan's Defect Table and ledger; `main` behaves as they record until the batch lands. Every number comes from
+the runs in [What was run](#what-was-run).
 
 ## Decision in brief
 
@@ -34,33 +35,35 @@ backlog plan's Defect Table and ledger; `main` behaves as they record. Every num
    value of round 3's finding 1 is D2's, not a frame's. H2 (drop finding 9's rows only in a body lowered on its own)
    is refuted as a prototype: six `x1` programs and 9 others of this reassessment's sets go crash → wrong. H3
    (binding-identity Task 3 first) is refuted: Task 3 compares `origin`, which two copies of one body share; D2 stays.
-3. **The fix of both defects, and why no measured form passes.** F drops a copy's row whose value is a parameter the
-   copy renamed (the one-module criterion); S gives each row-named `let*` binder that a body binds more than once an
+3. **The fix: four parts, each where its defect is made.** F drops a copy's row whose value is a parameter the copy
+   renamed (the one-module criterion); S gives each row-named `let*` binder that a body binds more than once an
    identity of its own after normalization, so the closed build reads each copy's own binder; T matches a kept
-   owner's parameter by declaration (D1's second path). F, S and T give no wrong value on any D1 or D2 program
-   measured, every bypass of the three earlier rounds included: each builds right or keeps a crash. What is left is
-   `main`'s other crash, at
-   `closed/build.py:Definition.resolved_binding_name` (the run-reference walk resolving a capture bound in a `select`
-   arm, outside the arm), which hides wrong values of its own and which S's new identities reach:
-   - `LS` (F, S, T and R, R being that walk not resolving a name whose type holds no run reference): **crash → wrong
-     2** on the 118,216, the cscb `L7/if-branch/pure-let-u/beside-arg/pure/{literal,input}/cross` pair (176 where 118
-     is right): R removes a crash behind which a copy reads its parameter under a callee's binder of the same name.
-   - `L3` (F, S, T): **right on `main` → crash 4** on the 118,216, csc3 `if-cond-beside|ctl-record-let|…` (one module:
-     `p` binds `a` at two places with one identity, S separates them, and the walk crashes on the arm's copy).
-   - `LA` (attempt 1, D2 fixed in the closed build by name): crash → wrong 2 in `x2.py`.
-   Every other gate is 0 on every set for `LS` and `L3` ([Measurements](#measurements)).
-4. **Recommendation: park — the class stays a crash until a form passes every gate. X, the next candidate, is
-   `L3r`:** `L3` with R limited to binders S made distinct (whose identity path holds `%copy:`), so `main`'s own crashes
-   at that site stay. Probed, not measured (the brief's three attempts are spent): on the 109 programs of the 118,216
-   whose outcome involves that site, `fam2.jsonl` and the mutation set (308 programs), `L3r` builds the 4 programs `L3`
-   crashes on right, keeps the beside-arg pair at `main`'s crash, keeps the 97 other crashes `LS` fixed at `main`'s
-   crash, turns 19 more right, and gives no wrong value. Its round needs the full gates, the backlog module and the
-   composition, as here. While parked, `main`'s wrong values in this class become known rows
-   ([Task plan](#task-plan)).
-5. **Composition** (measured with `L3`, the form `L3r` extends, on 4,933 programs). Identity Task 1 (`a2fe716b1`)
-   and `pat2` (`bdf6bffa5`) are independent of it, each step under the other being that step alone, program for program. Binding-identity Task 3 alone crashes
-   f5s's 72 right programs and finding 9's 227 wrong ones; with the fix under it they build right, and only Task 3's own
-   10 refusals remain, so the fix lands before Task 3 or with it.
+   owner's parameter by declaration (D1's second path); R keeps the run-reference walk from resolving a binder S made
+   distinct whose type holds no run reference, the walk that resolves a `select` arm's capture outside the arm
+   (`closed/build.py:Definition.resolved_binding_name`). R applies to S's binders only: widened to every name (`LS`)
+   it removes `main`'s own crash at that site where the crash hides a wrong value (the cscb `beside-arg` pair, 176
+   where 118 is right); without R (`L3`) S's distinct binders reach that crash in one-module programs right on `main`
+   (4 csc3 programs of the 118,216; 6 of `x6.py`'s).
+4. **Recommendation: `L3r` (F, S, T and the narrowed R), the measured tree of
+   [The measured tree](#the-measured-tree).** It passes every gate on every set: on the 118,216, 962 programs change
+   (874 crash → right, 26 wrong → right, 62 digests moved with the value unchanged), and on the first review's 4,814,
+   f5b, f5c, f5s, the computed variants, `adv*`, this reassessment's 122 programs and the mutation set no program goes
+   crash → wrong, right → anything else, refused → crash, or builds and fails at run
+   ([Measurements](#measurements)). The backlog module: 507 pass, and its 4 failures are `KNOWN` rows now right, to be
+   removed. The crashes it leaves
+   become known rows: the type spelling of a nominal value captured through a non-parameter binder, the name capture
+   of a `bind-proc` argument, and a single copy under the caller's own `if` ([Task plan](#task-plan)). Each of F, S,
+   T and R has a mutation that fails a row. `L3r` is in the `0.5.0` batch as a rule-3 change, waiting on the owner's
+   decision.
+5. **Composition and merge order** (on 4,941 programs). Identity Task 1 (`a2fe716b1`) and `pat2` (`bdf6bffa5`) are
+   independent of `L3r`, program for program, in either order. Binding-identity Task 3 alone crashes f5s's 72 right
+   programs and finding 9's 227 wrong ones; on `L3r` they build right, and only Task 3's own 10 refusals remain. So
+   `L3r` merges before Task 3 or with it, never after it.
+6. **Separate open option, not part of the recommendation: `L3rw`** (T widened to any binder of the row's file, the
+   type-spelling fix probed as `LSw` in the previous round). Measured on `L3r`, it turns 541 more crashes right in
+   `fam.jsonl` and `fam2.jsonl` but gives 40 crash → wrong on the 118,216 (`t2gen/guard`: two modules' equal
+   arm-binder identities, 138 where 105 is right), so the type-spelling class stays a crash
+   ([Open questions](#open-questions) 1).
 
 ## Root cause
 
@@ -112,7 +115,7 @@ spellings are refused `proc_ref_binding_parameter_unsupported`.
 correct fix of D1 shows D2's value. `x1.py` puts an alias-only `P` (D2's wrong value on `main`, no parameter row)
 beside one copy of `lib`'s `Q`, whose parameter row crashes on `main`:
 
-| Program | `main` | `BD` (round 3) | `H2` | `L3` |
+| Program | `main` | `BD` (round 3) | `H2` | `L3` and `L3r` |
 | --- | --- | --- | --- | --- |
 | `x1-if-run-q` (both in `run`) | crash | 13028 | 13028 | 13065, right |
 | `x1-if-mid-q` (`P`'s two copies inside a pure procedure of a third module) | crash | 13028 | 13028 | 13065 |
@@ -143,12 +146,12 @@ D2 has to be fixed, not masked.
 
 ### The crash sites and their controls
 
-Each site was traced on `main` with a control in the first revision: a program that reaches it with no other
-module's `let-proc` local resolved, so identity Task 1 plays no part. Probes `xmlc/probes/p0.py` (rerun on
-`main`, `LS` and `L3` here) and `p1.py` (`CSC` is a crash at `closed/command_templates.py:CommandScopeContext.bind`; a digest is
-the closed program's, shortened):
+Each site was traced on `main` with a control in the first revision: a program that reaches it with no other module's
+`let-proc` local resolved, so identity Task 1 plays no part. Probes `xmlc/probes/p0.py` (rerun on `main`, `LS`, `L3` and
+`L3r` here) and `p1.py` (`CSC` is a crash at `closed/command_templates.py:CommandScopeContext.bind`; a digest is the
+closed program's, shortened):
 
-| Probe | Shape | `main` | `LS` and `L3` |
+| Probe | Shape | `main` | `LS`, `L3` and `L3r` |
 | --- | --- | --- | --- |
 | `ctl` (row `cross-module-local-capture-control`) | `lib`'s pure `lo ((k Int))` passes its local `g`, capturing `k`, to the pure `apply1`; `m` runs `(L.lo 2)` | CSC (wanted 7) | 7, digest `e040a889` |
 | `ctl-one` | the same in one module | 7, digest `e040a889` | the same |
@@ -159,7 +162,7 @@ the closed program's, shortened):
 | `kc2-noloc-direct` | the same `p` in `m` | 13, digest `0529ef42` | the same |
 | `kc3-noloc`, `kc3-noloc-one` | `m`'s `p ((v Int))` passes `(bind-proc (proc-ref g) :y 1)` (`g` captures `v`) to `lib`'s generic `cn` with a command; `run` is `(p 2)`; in two modules and in one | crash at `closed/names.py:Renamer.ref` (wanted 13) | the same |
 | `kc3-noloc-computed`, `kc3-one-computed` | the same, `run` is `(p (+ 1 1))` | 13, 13 | the same |
-| XL `plain/arm/refe/twin/via/pure` (`p1.py`) | `m` and `lib` each define `p` at one position, whose local captures an arm binder and is passed to the effectful `ape` | crash at `closed/names.py:_unify_type_params` (wanted 115) | not rerun; 209 crashes at that site in the 118,216 on `main`, `LS` and `L3` |
+| XL `plain/arm/refe/twin/via/pure` (`p1.py`) | `m` and `lib` each define `p` at one position, whose local captures an arm binder and is passed to the effectful `ape` | crash at `closed/names.py:_unify_type_params` (wanted 115) | not rerun; 209 crashes at that site in the 118,216 on `main` and on every tree here |
 
 So the copy builds the one-module program (`ctl` and `ctl-one`, `kc2-noloc` and `kc2-noloc-direct`: one digest
 each). The `Renamer.ref` control crashes in one module and only with a literal argument: it is the open known row
@@ -168,8 +171,8 @@ name that the cross-module local identity design's Part N fixes. Neither is this
 
 ## The fix of both defects
 
-Three parts, each where its defect is made (`L3`); a fourth (R) was measured with them (`LS`) and blocks on a
-wrong value it exposes; the next candidate narrows it (`L3r`).
+Four parts, each where its defect is made: `L3r`. F, S and T were measured alone (`L3`) and with R applied to every
+name (`LS`); each of those failed one gate, which R's narrowing closes.
 
 - **F, the stale rows (`functions.py`).** After a copied body is renamed and rewritten (after the `parameters_renamed`
   block), `_without_renamed_parameter_rows` removes the capture row of every `let*` binding whose value is a parameter
@@ -189,46 +192,69 @@ wrong value it exposes; the next candidate narrows it (`L3r`).
 - **T, a kept owner's parameter (`closed/command_templates.py`).** `CommandScopeContext._capture_row` also matches a
   retained procedure parameter (`kind` `root`) written in the row binder's file (`origin`) whose type names the row
   type's nominal declaration (`_own_parameter_declared_type`), as in the earlier forms.
-- **R, withheld: the run-reference walk (`closed/build.py`).** `Builder._run_ref_context_for_binding` returning no
-  producer, without resolving it, for a name whose type holds no run reference. `_run_ref_context_for_value` walks a
-  `select`'s arms in the frame around the `select`, where a capture bound inside an arm has no frozen owner: resolving
-  it there raises "retained capture reference has no frozen lexical owner" (`closed/build.py:Definition.resolved_binding_name`;
-  `main`'s own crash for `c7-if-twice-aliasonly`, `d2-if-runif` and 227 programs of the 118,216, and the second
-  review's finding 3 once D1's crash no longer comes first). R turns 103 of those crashes right, but under 2 others
-  `main`'s crash hides a wrong value R exposes: the cscb `L7/if-branch/pure-let-u/beside-arg/pure/{literal,input}/cross`
-  pair (176 where 118 is right). There `lib`'s pure `p ((v Int))` passes `(bind-proc (proc-ref add) :n v)` to `cn`,
-  whose body binds its own `v`; `lib`'s normalization places the bound argument `v` inside `cn`'s expanded body, so
-  the copy in `m` cannot rename it (`_rename_free_names` does not cross `cn`'s binder) and it reads `cn`'s `v`. The
-  same name capture crashes at `CommandScopeContext.bind` where the read carries a row (`L7/param/…/cross`, on
-  `main` and on every tree here). R waits for that hygiene fix: a copy reads every name written in the copied
-  procedure's text in that procedure's scope, a callee's binders aside.
+- **R, the run-reference walk, for S's binders (`closed/build.py`).** `Builder._run_ref_context_for_binding` returns
+  no producer, without resolving the name, for a binder whose identity S made distinct (its `path` holds `%copy:`)
+  and whose type holds no run reference. `_run_ref_context_for_value` walks a `select`'s arms in the frame around the
+  `select`, where a capture bound inside an arm has no frozen owner: resolving it there raises "retained capture
+  reference has no frozen lexical owner" (`closed/build.py:Definition.resolved_binding_name`). On `main` a binder
+  bound once in an `if`'s condition and once in its branch shares one identity, so the walk finds the condition's
+  frozen binder, which holds the same value; once S separates the two, the branch's binder has no frozen owner in
+  the walk's frame. A name whose type holds no run reference contributes no producer, so skipping it changes no
+  closed program that builds (measured: every program that builds on `L3` and on `L3r` has one digest).
+  R stops at S's binders because `main`'s own crash at that site (227 programs of the 118,216; `c7-if-twice-aliasonly`,
+  `d2-if-runif`; the second review's finding 3) hides a wrong value in 2 of them: the cscb
+  `L7/if-branch/pure-let-u/beside-arg/pure/{literal,input}/cross` pair (176 where 118 is right). There `lib`'s pure
+  `p ((v Int))` passes `(bind-proc (proc-ref add) :n v)` to `cn`, whose body binds its own `v`; `lib`'s normalization
+  places the bound argument `v` inside `cn`'s expanded body, so the copy in `m` cannot rename it
+  (`_rename_free_names` does not cross `cn`'s binder) and it reads `cn`'s `v`. The same name capture crashes at
+  `CommandScopeContext.bind` where the read carries a row (`L7/param/…/cross`, on `main` and on every tree here).
+  R over every name waits for that hygiene fix ([Open questions](#open-questions) 2).
 
-No branch clause, no rule-2 clause, no `origin`-aside test. The prototype line had three attempts. `LA`, the first,
+No branch clause, no rule-2 clause, no `origin`-aside test. The prototype line had three attempts on this root
+cause, then one round on `L3r`. `LA`, the first,
 fixed D2 in the closed build (a capture read takes the frozen binder its name is bound to, a second key of
 `binding_aliases`): right on every program of the earlier rounds and on `x1`, it failed `x2.py`'s `s1-innerlet-q` and
 `s4-callee-a0-q` (13028 where 13065 is right): when a binder of the alias's name (an inner `let*`, or the callee's own
 `a0`) stands between the alias and the read, the read's name no longer leads to its copy. Names are not the copy's
 identity; `LS`, the second, gives the copies identities of their own before the closed build moves anything, and held
-R; on the 118,216 it gave the 2 crash → wrong above. `L3`, the third, is `LS` without R.
+R over every name; on the 118,216 it gave the 2 crash → wrong above. `L3`, the third, is `LS` without R; on the
+118,216 it turned the 4 csc3 programs from right to a crash at `Definition.resolved_binding_name`. `L3r` limits R to
+the binders S made distinct and passes every gate.
 
 ## The measured tree
 
-No form is recommended for landing; the tree every `L3` figure below was measured on is this diff, against `main`
-`5e942c1e2` (it applies unchanged to this branch's base), rebuilt from `main`'s `orchestrator/` and this file alone
-(`mktree.sh L3`); the file holding exactly the block's lines has sha1 `800ec4750d973c4ce7a4b699e01cf645e5df97f9`. The
-backlog module ran on the same tree. To rebuild:
+The recommended form, `L3r`. Every `L3r` figure below was measured on the tree rebuilt from `main` `7ede27b26`'s
+`orchestrator/` and this diff alone (`mktree.sh L3r main2`); the file holding exactly the block's lines has sha1
+`e883cfa07940ccfebe0e5b1baf284db1a8def0e2`, and the diff regenerated from the rebuilt tree is byte-identical to it.
+The backlog module, the mutations and the composition ran on trees built the same way. To rebuild:
 
 ```
-git archive 5e942c1e2 orchestrator | tar -x -C TREE && patch -d TREE -p1 < L3.diff
+git archive 7ede27b26 orchestrator | tar -x -C TREE && patch -d TREE -p1 < L3r.diff
 ```
 
 Complexity (McCabe, counted on the tree): `_without_renamed_parameter_rows` 8, `_with_distinct_copy_binders` 7,
 `_rebound_identities` 7, `_rebound_let_star` 8, `_own_parameter_declared_type` 5, `CommandScopeContext._capture_row`
-8. `LS` is this diff plus R's four lines in `Builder._run_ref_context_for_binding` (`diffs/LS.diff`); the probe
-`L3r` is this diff plus the hunk after it (`diffs/L3r.diff`, sha1 `e883cfa07940ccfebe0e5b1baf284db1a8def0e2`;
-`_run_ref_context_for_binding` 9 there).
+8, `Builder._run_ref_context_for_binding` 9. `L3` is this diff without its `closed/build.py` hunk (`diffs/L3.diff`,
+sha1 `800ec4750d973c4ce7a4b699e01cf645e5df97f9`); `LS` is `L3` with R's test applied to every name
+(`diffs/LS.diff`).
 
 ```diff
+--- a/orchestrator/workflow_lisp/closed/build.py
++++ b/orchestrator/workflow_lisp/closed/build.py
+@@ -1277,6 +1277,13 @@
+ 
+     def _run_ref_context_for_binding(self, value, d, seen):
+         if isinstance(value, WccNameAtom):
++            # A copy's binder made distinct by `functions._with_distinct_copy_binders` whose type holds no run reference
++            # carries no producer. Not resolved: a `select` arm's reads are walked here in the frame around the
++            # `select`, where that binder, bound in the arm, has no frozen owner.
++            identity = value.metadata.binding_identity
++            if (identity is not None and any(str(part).startswith("%copy:") for part in identity.path)
++                    and value.metadata.type_ref is not None and not self._run_ref_type_refs(value.metadata.type_ref)):
++                return ()
+             resolved_name = d.resolved_binding_name(
+                 value.name, value.metadata.binding_identity)
+             return (d.run_ref_names or {}).get(resolved_name, ())
 --- a/orchestrator/workflow_lisp/closed/command_templates.py
 +++ b/orchestrator/workflow_lisp/closed/command_templates.py
 @@ -1027,6 +1027,16 @@
@@ -384,37 +410,75 @@ Complexity (McCabe, counted on the tree): `_without_renamed_parameter_rows` 8, `
      that binder is visible under the name, or the name is a parameter the expansion renamed."""
 ```
 
-`L3r`'s hunk (probe; not measured on the full sets):
-
-```diff
---- a/orchestrator/workflow_lisp/closed/build.py
-+++ b/orchestrator/workflow_lisp/closed/build.py
-@@ -1277,6 +1277,13 @@
- 
-     def _run_ref_context_for_binding(self, value, d, seen):
-         if isinstance(value, WccNameAtom):
-+            # A copy's binder made distinct by `functions._with_distinct_copy_binders` whose type holds no run reference
-+            # carries no producer. Not resolved: a `select` arm's reads are walked here in the frame around the
-+            # `select`, where that binder, bound in the arm, has no frozen owner.
-+            identity = value.metadata.binding_identity
-+            if (identity is not None and any(str(part).startswith("%copy:") for part in identity.path)
-+                    and value.metadata.type_ref is not None and not self._run_ref_type_refs(value.metadata.type_ref)):
-+                return ()
-             resolved_name = d.resolved_binding_name(
-                 value.name, value.metadata.binding_identity)
-             return (d.run_ref_names or {}).get(resolved_name, ())
-```
-
 ## Measurements
 
-Against `main` `5e942c1e2`, with `t3/cmp.py`'s columns (`stage.sh`): build-only on both trees, then the programs
-whose outcome or digest differs built and run on both (`stage2.sh` reuses an earlier run of the same closed program,
-key and digest equal, instead of running it again). The gates, each 0 unless a figure is given: right on `main`
-then different; refused → crash; builds but fails at run; refused → wrong; crash → wrong; log differs; refusal code
-changed. Listed: crash site changed. Wrong → crash and crash → crash are admitted. "Wrong → right" moves the digest
-by construction; "digest moved, value unchanged" is a right program whose closed program changed. The two mac2
-`*/param/pure/before` programs are counted right at 114, their hand value 115 being the reviewers' generator's slip
-(open since round 1; `before` uses `t_z`, whose `q` adds `(Z.filler 0)`).
+With `t3/cmp.py`'s columns (`stage.sh`): build-only on both trees, then the programs whose outcome or digest differs
+built and run on both (`stage2.sh` reuses an earlier run of the same closed program, key and digest equal, instead of
+running it again). `L3r` is built on `main` `7ede27b26`, the earlier forms on `5e942c1e2`; `main`'s side is the build of
+`5e942c1e2`, whose `workflow_lisp/` is the same files, and 240 of its runs, drawn at random, rerun on `7ede27b26` with
+the same digest, value and log. The gates, each 0 unless a figure is given: right on `main` then different; refused →
+crash; builds but fails at run; refused → wrong; crash → wrong; log differs; refusal code changed. Listed: crash site
+changed. Wrong → crash and crash → crash are admitted. "Wrong → right" moves the digest by construction; "digest moved,
+value unchanged" is a program whose closed program changed and whose value did not. The two mac2 `*/param/pure/before`
+programs are counted right at 114, their hand value 115 being the reviewers' generator's slip (open since round 1;
+`before` uses `t_z`, whose `q` adds `(Z.filler 0)`).
+
+### `L3r` (F, S, T, and R for S's binders: the recommendation)
+
+| Set | Programs | Changed | Crash → right | Wrong → right | Digest moved, value unchanged | Crash site changed | Every other gate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| the 118,216 | 118,216 | 962 | 874 | 26 | 62 | 0 | 0 |
+| the first review's 4,814 | 4,814 | 1,029 | 845 | 182 | 2 | 0 | 0 |
+| f5b | 48 | 48 | 48 | 0 | 0 | 0 | 0 |
+| f5c | 240 | 240 | 192 | 48 | 0 | 0 | 0 |
+| f5s | 360 | 360 | 288 | 0 | 72 (accepted in round 3) | 0 | 0 |
+| the computed variants | 844 | 37 | 37 | 0 | 0 | 0 | 0 |
+| `adv`, `adv2`, `adv3` | 86 | 80 | 73 | 6 | 0 | 1 (`c3-if-once`) | 0 |
+| `d2`, `x1`, `x2` | 52 | 36 | 29 | 7 | 0 | 0 | 0 |
+| `x3`, `x4`, `x5`, `minw` | 40 | 30 | 26 | 4 | 0 | 0 | 0 |
+| `x6` (S's binders inside R) | 30 | 8 | 3 | 0 | 5 | 0 | 0 |
+| the mutation set | 196 | 140 | 118 | 16 | 5 | 1 (`c3-if-once`) | 0 |
+| the identity design's twin probes | 23 | 2 | 0 | 0 | 2 (`cp1:c-call-twin`, `cp1:b-gen-call-twin`, 67) | 0 | 0 |
+
+Every gate is 0 on every row, the two mac2 programs counted right at 114. The backlog module on the `L3r` tree: 507
+pass; the 4 failures are `KNOWN` rows now giving their wanted outcome (`cross-module-local-capture-control` 7,
+`-input-other` 27, `c-mod-lib-local-input` 27, `local-if-match-procedure-copied-twice` 1725). `main`: 511 pass. The
+controls of [The crash sites and their controls](#the-crash-sites-and-their-controls) give `L3`'s outcomes.
+
+`L3r` against `L3`. Every program that builds on both trees has the same digest (64,903 of the 118,216, 3,868 of
+`fam.jsonl`, 26 of `fam2.jsonl`): R changes no closed program that builds. It changes 49 outcomes, each a crash at
+`Definition.resolved_binding_name` on `L3` that builds right on `L3r`. On the 118,216: `L3`'s 4 right → crash (csc3
+`if-cond-beside|ctl-record-let|…`, now at `main`'s digest) and 6 csc3 `if-cond-beside|ctl-union-let|…` programs that
+crash there on `main` too. In `fam.jsonl`, 29 of `L3`'s 30 crash-site moves (the `*/twiceif` programs, `c1` … `c5`,
+`a3`, `a4b`) and 6 more `main` crashes at that site (`c7-if-twice-aliasonly`, `d2-if-runif`, `d2-plain-runif` and three
+first-review `*/twiceif` programs); in `fam2.jsonl`, `L3`'s 4 crash-site moves (`x3:cond-run-q`, `x3:three-mixed-q`,
+`x5:if-cond-copy-q`, `f4-twiceif`).
+
+`x6.py`, written for this round, aims at S's renamed binders inside R: one procedure binding one name at two places
+with different values (an `if`'s condition and its branch as in csc3, then and else, three `cond` clauses, two `match`
+arms, nested), pure and kept owners, one and two modules, generics, copies under the caller's `if`. 12 of its 30 are
+refused on `main` and on `L3r` alike (`proc_ref_binding_parameter_unsupported`, a reference to a one-module local over
+a parameter; `let_proc_nested_unsupported`; `proc_ref_unknown`); the 18 that build are right on `L3r`. Without R
+(`L3`) 10 of them crash at `Definition.resolved_binding_name`, 7 of those right on `main` (6 in one module:
+`cb-rec-eff`, `cb-int-eff`, `cb-int-eff-pass`, `cb-int-pure-call`, `cb-int-pure-twice-call`, `cb-gen-call`). No
+program reads the other binder's value.
+
+Digest moved with the value unchanged, the same programs as on `L3`: on the 118,216, 62, of which 34 are right on
+`main` (gp 22, sp 6, gn 4, xl 2), 16 wrong on `main` with the same wrong value (ch 12, gn 4: two same-named
+procedures of two modules at one position, the class binding-identity Task 3 corrects; right on `T3L3r`), and 12
+without a hand value (t2gen/t1); f5s's 72; two first-review programs that expand one macro twice; `x6`'s 5 one-module
+programs (one procedure binding `a` at two places, which S separates); the two twin probes.
+
+What `L3r` leaves crashing: on the 118,216, 6,529 at `CommandScopeContext.bind` (7,397 on `main`), mostly outside
+this class (cscb 1,971, rv-ccf 583, ccf 557, the t2gen families 1,148, nr 388), and 221 at
+`Definition.resolved_binding_name` (227 on `main`); every other site and every refusal as on `main` (209 at
+`_unify_type_params`, 1,424 at `Renamer.ref`). In `fam.jsonl`, 614 at `CommandScopeContext.bind`: 537 a nominal value
+captured through a binder that is not a parameter (`t3`'s 392 and the first review's 145 `*/rec/*` programs;
+[Open questions](#open-questions) 1) and 77 the name capture (`*/def/rebound/*`: `t3`'s 56, the first review's 21;
+[Open questions](#open-questions) 2); and `c3-if-once` at `Definition.resolved_binding_name` (one copy under the
+caller's own `if`, its alias row read in the `select`'s arm; `main`'s crash at `CommandScopeContext.bind`; S does not
+separate a single copy, so R does not reach it: the second review's finding 3). In `fam2.jsonl`, `x3`'s `arm-if-q`,
+`arm-if-alone`, `union-alias-if-q` and `x4`'s `imported-apply1` at `CommandScopeContext.bind` (the type spelling).
 
 ### `L3` (attempt 3: F, S, T)
 
@@ -507,114 +571,126 @@ Measured on the quick sets only (the earlier rounds' programs that reached a wro
 `x1`, `x2`, `x3`): right wherever `LS` is right, except `x2`'s `s1-innerlet-q` and `s4-callee-a0-q`, 13028 where 13065
 is right (crash → wrong). Withdrawn; not measured on the 118,216.
 
-### Mutations of `L3`
+### Mutations of `L3r`
 
-Each mutation built on the probe set `mutset.jsonl` (159 programs: `d2`, `x1`, `x2`, `x3`, `x4`, `x5`, `adv`, `adv2`,
-`adv3`); the programs whose build or digest differs from `L3` run on both:
+Each mutation rebuilt from its diff against `L3r` and built on the mutation set (196 programs: `d2`, `x1`, `x2`, `x3`,
+`x4`, `x5`, `x6`, `adv`, `adv2`, `adv3`, the cscb `beside-arg` pair, `xm-nongeneric` and the 4 csc3 programs `L3`
+crashed); the programs whose build or digest differs from `L3r` run on both (`mutcls.py`):
 
-| Mutation | Programs differing from `L3` | Effect |
+| Mutation | Programs differing from `L3r` | Effect |
 | --- | --- | --- |
-| S removed (`L3m1`): **fails if round 3's finding 1 returns** | 55 | 49 right → wrong: `h1-if-puremid-twice` 26073 (26120), `h3-if-puremid-once-x2` 46083 (46120), `h2-if-puremid-twice-x2` 208311 (208414), `x1-if-run-q` 13028 (13065), `x1-if-alone` 13013 (13050), `s1-innerlet-q` and `s4-callee-a0-q` 13028 (13065), `twin-modules-q` 106031 (106065), `x4:row-one` 1717 (1725), `x4:cond-else-one` 1717 (1700), `d2-if-run` 13013, …; `three-mixed-q` from `L3`'s crash to 15013030 (15013065); `c2-if-one-side` from `L3`'s crash to right; 4 digests moved with the value right (`h5q-*`) |
-| F removed (`L3m2`) | 118 | 102 right → crash at `CommandScopeContext.bind` (`a9-composite-if`, `h1-if-puremid-twice`, `x1-if-run-q`, `nest-kept-arg-q`, …); 6 right → wrong: `b1-alone-if` and `-match` 51 (61), `h4-*-kept-twice` 63110 (26120); 10 crash sites back from `Definition.resolved_binding_name` to `CommandScopeContext.bind` (`c3-if-once`, …) |
-| T removed (`L3m3`) | 0 of the 159 | `xm-nongeneric` crashes at `CommandScopeContext.bind` (`L3`: 10 with log `ape`) |
-| R added (`LS`) | 13 | 13 crashes at `Definition.resolved_binding_name` → right (`c3-if-once` 100, `c7-if-twice-aliasonly`, `d2-if-runif`, `d2-plain-runif`, `a3-caller-if-plain`, `c1-then-else`, `c2-if-one-side`, …); on the 118,216, 2 crash → wrong ([`LS`](#ls-attempt-2-f-s-t-r)) |
+| S removed (`L3rm1`): **fails if round 3's finding 1 returns** | 72 | 50 right → wrong: `h1-if-puremid-twice` 26073 (26120), `h3-if-puremid-once-x2` 46083 (46120), `h2-if-puremid-twice-x2` 208311 (208414), `d2-if-run` 13013 (13050), `x1-if-run-q` 13028 (13065), `s1-innerlet-q` and `s4-callee-a0-q` 13028 (13065), `twin-modules-q` 106031 (106065), `three-mixed-q` 15013030 (15013065), `x4:row-one` 1717 (1725), `x4:cond-else-one` 1717 (1700), …; 13 right → crash at `Definition.resolved_binding_name` (`d2-if-runif`, `c7-if-twice-aliasonly`, `x3:cond-run-q`, `x6:te-xmod-runif`, …); 9 digests moved back with the value right (`h5q-*`, `x6`'s one-module five) |
+| F removed (`L3rm2`) | 118 | 111 right → crash at `CommandScopeContext.bind` (`x1-if-run-q`, `a9-composite-if`, `h1-if-puremid-twice`, `nest-kept-arg-q`, …); 6 right → wrong: `b1-alone-if` and `-match` 51 (61), `h4-*-kept-twice` 63110 (26120); `c3-if-once`'s crash back to `CommandScopeContext.bind` |
+| T removed (`L3rm3`) | 1 | `xm-nongeneric` right → crash at `CommandScopeContext.bind` (`L3r`: 10 with log `ape`) |
+| R removed (`L3rm4`, which is `L3`) | 26 | 26 right → crash at `Definition.resolved_binding_name`: the csc3 `if-cond-beside|ctl-record-let|…` four (right on `main`, one module), `x6`'s ten, `d2-if-runif`, `d2-plain-runif`, `c7-if-twice-aliasonly`, `x3:cond-run-q`, `x3:three-mixed-q`, … |
+| R widened to every name (`L3rm5`, `LS`'s R) | 3 | the cscb `beside-arg/pure/{literal,input}/cross` pair from `main`'s crash to 176 (118 is right: crash → wrong); `c3-if-once` from the crash to 100, right |
+
+The mutations of `L3`, measured in the previous round on the 159 programs of the set then, gave the same effects for
+S, F and T, and `LS` the same effect for R widened.
 
 ## Composition
 
-Measured with `L3` (the form `L3r` extends by one hunk of `closed/build.py`), on `comp/comp.jsonl`: 4,933 programs,
-a seeded sample of 2,000 of the 118,216 and every program `LS` or `L3` changes in the 118,216, in `fam.jsonl` and in
-`fam2.jsonl`. Each tree built in full; every program whose build or digest differs between any two trees run once per
-distinct digest (`compose.py`; a run depends on the closed program alone); `t3/cmp.py` on each step. `T3L3` is `L3` on
-binding-identity Task 3 (T's test placed in Task 3's single loop of `_capture_row`); `t1L3` and `pat2L3` are `L3.diff`
-applied unchanged.
+Measured with `L3r` on `comp2/comp.jsonl`: 4,941 programs, the previous round's 4,933 (a seeded sample of 2,000 of
+the 118,216 and every program `LS` or `L3` changes in the 118,216, in `fam.jsonl` and in `fam2.jsonl`) and the 8
+programs of `x6.py` that `L3r` changes; every program `L3r` changes in any set is in it. Each tree built in full;
+every program whose build or digest differs between any two trees run once per distinct digest (`compose.py`; a run
+depends on the closed program alone, so earlier runs at the same key and digest are reused); `t3/cmp.py` on each
+step. `T3`, `t1` and `pat2` are rebuilt on `main` `7ede27b26` from their diffs (`xmlc/t3-orch.diff`, `t1-orch.diff`,
+`pat2-orch.diff`); `T3L3r` is `L3r` on binding-identity Task 3 with T's test placed in Task 3's single loop of
+`_capture_row` (`diffs/T3L3r.diff`); `t1L3r` and `pat2L3r` are `L3r.diff` applied unchanged (the regenerated diffs
+are byte-identical to it).
 
 | Step (base → tip) | Changed | Result |
 | --- | --- | --- |
-| `main` → `L3` | 2,814 | 2,365 crash → right, 273 wrong → right, 136 digest moved with the value unchanged, 34 crash sites moved, 4 right → crash (the csc3 programs), 2 mac2 at 114 |
+| `main` → `L3r` | 2,830 | 2,415 crash → right, 273 wrong → right, 141 digest moved with the value unchanged, 1 crash site moved (`c3-if-once`); the 2 mac2 programs counted right at 114 |
 | `main` → `t1` (identity Task 1 alone) | 8 | 6 refused → right, 2 refused → crash (kc3's, as on its branch) |
-| `t1` → `t1L3` (this fix on Task 1) | 2,814 | exactly `main` → `L3` |
-| `L3` → `t1L3` (Task 1 on this fix) | 8 | exactly `main` → `t1` |
+| `t1` → `t1L3r` (`L3r` on Task 1) | 2,830 | exactly `main` → `L3r` |
+| `L3r` → `t1L3r` (Task 1 on `L3r`) | 8 | exactly `main` → `t1` |
 | `main` → `pat2` | 441 | 395 crash → right, 43 wrong → right, 1 digest moved with the value unchanged, 2 crash sites moved |
-| `pat2` → `pat2L3` | 2,814 | exactly `main` → `L3` |
-| `L3` → `pat2L3` | 441 | exactly `main` → `pat2` |
+| `pat2` → `pat2L3r` | 2,830 | exactly `main` → `L3r` |
+| `L3r` → `pat2L3r` | 441 | exactly `main` → `pat2` |
 | `main` → `T3` (Task 3 alone) | 410 | 76 right → different (f5s's 72 crash, 4 gp twins refused `proc_ref_unknown`), 227 wrong → crash (finding 9's programs), 46 wrong → right, 15 crash → right, 6 crash → refused |
-| `T3` → `T3L3` (this fix on Task 3) | 2,750 | 2,658 crash → right, 46 wrong → right, 6 digest moved with the value unchanged, 34 crash sites moved, `L3`'s 4 right → crash, 2 mac2 at 114 |
-| `L3` → `T3L3` (Task 3 on this fix) | 85 | 46 wrong → right, 15 crash → right, 8 digest moved with the value unchanged, 6 refused where `L3` builds them right (`sp:param/local/apply1/own/pure/*`, `proc_ref_binding_parameter_unsupported`; crashes on `main`), the 4 gp twins refused as by Task 3 alone |
-| `main` → `T3L3` (both) | 2,861 | 2,374 crash → right, 319 wrong → right, 112 digest moved with the value unchanged, 34 crash sites moved, 6 crash → refused, 8 right → different (the 4 gp twins, Task 3's; the 4 csc3, `L3`'s), 2 mac2 at 114 |
+| `T3` → `T3L3r` (`L3r` on Task 3) | 2,766 | 2,708 crash → right, 46 wrong → right, 11 digest moved with the value unchanged, 1 crash site moved; no right program changes otherwise |
+| `L3r` → `T3L3r` (Task 3 on `L3r`) | 85 | 46 wrong → right, 15 crash → right, 8 digest moved with the value unchanged, Task 3's own 10 refusals of programs `L3r` builds right: the 4 gp twins (`proc_ref_unknown`, as by Task 3 alone) and 6 `sp:param/local/apply1/own/pure/*` (`proc_ref_binding_parameter_unsupported`; crash on `main`) |
+| `main` → `T3L3r` (both) | 2,877 | 2,424 crash → right, 319 wrong → right, 117 digest moved with the value unchanged, 1 crash site moved, 6 crash → refused (the `sp` six), 4 right → refused (the gp twins, Task 3's) |
 
-Identity Task 1 and `pat2` are independent of this fix: each step under the other is that step alone, program for
-program. Task 3 is not: alone it crashes f5s's 72 right programs and finding 9's 227 wrong ones; under this fix they
-build right, and only Task 3's own 4 gp refusals and 6 `sp` refusals remain. So the fix lands before Task 3 or with it.
-N and K were not composed here: the identity design's 23 twin probes give `main`'s outcomes under `L3` (two digests
-move with the value unchanged, listed above), and the 209 `_unify_type_params` crashes N fixes are `main`'s on every
-tree.
+Program for program (`comp2/`, one check per pair over all 4,941): for `t1` and `pat2`, every program is left alone by
+one of the two steps and the composed tree gives the other step's outcome, digest included; neither pair has a
+program both steps change. For `T3`, 4,578 programs follow the same rule; the 363 that both steps change are 227 of
+finding 9 (wrong on `main`, crash on `T3`, right on `L3r` and on `T3L3r`), f5s's 72 (right, crash on `T3`, right on
+`T3L3r`), 26 right everywhere with moved digests, 16 ch and gn programs (wrong on `main` and `L3r` with one value,
+right on `T3` and `T3L3r`), 12 t2gen/t1 programs without a hand value, and Task 3's own 6 `sp` and 4 gp refusals.
+
+**Merge order.** Identity Task 1 and `pat2` merge in either order against `L3r`. `L3r` merges before binding-identity
+Task 3 or with it, never after: Task 3 alone crashes f5s's 72 right programs and finding 9's 227 wrong ones, and on
+`L3r` they build right; Task 3's own 10 refusals are its gates, not `L3r`'s. N and K were not composed here: the
+identity design's 23 twin probes give `L3`'s outcomes under `L3r` (two digests move with the value unchanged, listed
+above), and the 209 `_unify_type_params` crashes N fixes are `main`'s on every tree.
 
 ## Versioning
 
-Parking changes no behaviour: the known rows below pin `main`'s outcomes. When a form lands it is **rule 3**
-([Targets and identity](../../specs/versioning.md#targets-and-identity)), in the release batch of the day (`0.5.0`
-today, with N, K, binding-identity Task 3, `pat2` and identity Task 1), `v0.4.0` the last release that resumes the
-moved programs. Its moved digests, as measured on `L3` (every one is a program that builds on `main`, listed in
-[Measurements](#measurements)): finding 9's wrong values corrected (the xm `same-eff` programs, the first review's
-`sameeff` and `same` programs, f5c's 48, `b1-alone-*`, `f1-one-row`), D2's wrong values corrected (the cx
+`L3r` is **rule 3** ([Targets and identity](../../specs/versioning.md#targets-and-identity)), in the release batch of
+the day (`0.5.0` today, with N, K, binding-identity Task 3, `pat2` and identity Task 1), `v0.4.0` the last release
+that resumes the moved programs. Its moved digests, as measured on `L3r` (each a program that builds on `main`,
+listed in [Measurements](#measurements)): finding 9's wrong values corrected (the xm `same-eff` programs, the first
+review's `sameeff` and `same` programs, f5c's 48, `b1-alone-*`, `f1-one-row`); D2's wrong values corrected (the cx
 `*/pure/let/ifpure/diamond` programs, `lpv`'s `…|proc-twice|…` pair, the first review's `twice` programs,
-`h4-*-kept-twice`, the `x4` and backlog rows), and right programs whose closed program changed with their value: f5s's
-72, and 62 of the 118,216 plus 2 of the 4,814 and the two twin probes where two copies, two expansions of one macro or
-two same-named procedures of two modules bind one identity that a row names (sp, ch, gp, gn, xl, t2gen/t1, `macro2`).
-Two compatibility-table rows then: "A copied procedure of another module reads its own parameter, not a same-named
-binder of the caller" and "Two copies of one procedure body in one owner each read their own binders".
+`h4-*-kept-twice`, the `x4` and backlog rows); right programs whose closed program changed with their value: f5s's
+72, 34 of the 118,216, 2 of the 4,814, `x6`'s 5 and the two twin probes, where two copies, two expansions of one macro,
+two same-named procedures of two modules, or two same-named binders of one procedure bind one identity that a row
+names (sp, gp, gn, xl, `macro2`, `x6`); 16 programs wrong on `main` whose value is unchanged (ch, gn; Task 3 in the
+same batch corrects them); 12 t2gen/t1 programs without a hand value, value unchanged. Two compatibility-table rows:
+"A copied procedure of another module reads its own parameter, not a same-named binder of the caller" and "Two copies
+of one procedure body in one owner each read their own binders".
 
 ## Task plan
 
-**Now (parked): known rows for `main`'s wrong values in this class**, each with its wanted value, pinned at `main`'s
-value and digest, in the backlog module's `KNOWN` (their AMENDED notes name this design): finding 9 — the xm
-`k/pure/apply1/pure/same-eff/lit` program (7, wanted 17), `f1-one-row` (51, wanted 61), `b1-alone-if` (51, wanted 61),
-`f5c:if/out/once/eff/none` (111, wanted 121); D2 — `d2-if-run` (13013, wanted 13050), `h4-if-kept-twice` (63110,
-wanted 26120), the cx `plain/pure/let/ifpure/diamond` program (29, wanted 66), `x4:cond-else-one` (1717, wanted 1700)
-and `x4:two-callers-one` (1717, wanted 1725), beside the existing `local-if-match-procedure-copied-twice`. These are the
-classes of the 273 wrong values `L3` corrects (26 of the 118,216, 243 of `fam.jsonl`, 4 of `fam2.jsonl`). With them,
-round 3's two rows, pinned at `main`'s crash at `CommandScopeContext.bind`: `h1-if-puremid-twice` (wanted 26120) and
-`h3-if-puremid-once-x2` (wanted 46120); both are right on `L3` and on `L3r`'s probe.
-
-**Next round — `L3r`, measured as `L3` was.** Files: `functions.py` (`_without_renamed_parameter_rows`, called on the
-copied body after the `parameters_renamed` block; `_with_distinct_copy_binders`, `_rebound_identities`,
-`_rebound_let_star`, called on the normalized body at the end of `normalize_resolved_inline_procedure_calls`),
-`closed/command_templates.py` (`_own_parameter_declared_type` in `CommandScopeContext._capture_row`), `closed/build.py`
-(R limited to binders S made distinct, in `Builder._run_ref_context_for_binding`); the compatibility table, the
-versioning entry, the Defect Table, §7.8's open lines and the ledger. The probe's diff is `diffs/L3r.diff`. Gates, each
-0 on the 118,216, the first review's 4,814, f5b, f5c, f5s, the computed variants, `adv*`, and this reassessment's
-sets: right on `main` then different; refused → crash; builds but fails at run; refused → wrong; crash → wrong; log
-differs; refusal code changed; listed: digests moved, crash-site changes. Then the backlog module and the composition.
-Its rows, all measured right on `L3` unless said:
+**Now — the owner's decision: land `L3r` in the `0.5.0` batch.** Until then `main` behaves as the Defect Table
+records. The change is `diffs/L3r.diff` as embedded in [The measured tree](#the-measured-tree): `functions.py`
+(`_without_renamed_parameter_rows`, called on the copied body after the `parameters_renamed` block;
+`_with_distinct_copy_binders`, `_rebound_identities`, `_rebound_let_star`, called on the normalized body at the end
+of `normalize_resolved_inline_procedure_calls`), `closed/command_templates.py` (`_own_parameter_declared_type` in
+`CommandScopeContext._capture_row`), `closed/build.py` (R in `Builder._run_ref_context_for_binding`); with it the
+compatibility table, the versioning entry, the Defect Table, §7.8's open lines and the ledger. The rows of the
+backlog module, each measured on `L3r`:
 
 - Leaving `KNOWN`: `cross-module-local-capture-control` (7), `-input-other` (27), `c-mod-lib-local-input` (27),
-  `local-if-match-procedure-copied-twice` (1725; its digest moves), and the known rows added above. `-reference`,
-  `-reference-other`, `t4` and `t4b` stay known (`functions._binders_readable_in` refuses the reference, as on `main`).
+  `local-if-match-procedure-copied-twice` (1725; its digest moves). `-reference`, `-reference-other`, `t4` and `t4b`
+  stay known (`functions._binders_readable_in` refuses the reference, as on `main`).
 - New right rows: `ctl-inproc` (7); `kc2-noloc` (13); `xm-nongeneric` (10 with log `ape`); a two-spelling row `ctl`
-  against `ctl-one` with outcome `("digests", 1)`; `f1` (91 with log `pe`); `f3-composite` (76 with log `pe`);
-  `a9-composite-if` (76 with log `pe`); `f5s:if/out/same/eff2up/none` (101 with log `pe`, the row that must not be
-  refused); `h1-if-puremid-twice` (26120: round 3's finding 1) and `h3-if-puremid-once-x2` (46120); `x1-if-run-q`
-  (13065: D2 beside a crash); `s1-innerlet-q` (13065: the shadowed alias that defeated `LA`); `twin-modules-q`
-  (106065: equal identities from two modules); `x5:nest-kept-arg-q` (22087); and, right on `L3r`'s probe only,
-  `L3`'s 4 right → crash programs (csc3 `if-cond-beside|ctl-record-let|call|proc|twice|input`, 21 with log `c`, at
-  `main`'s digest), `c7-if-twice-aliasonly` and `d2-if-runif` (13050), `f4-twiceif` (26100) and `x3:cond-run-q`
-  (13065), which crash at `Definition.resolved_binding_name` on `main` or on `L3`.
-- Known rows pinned at the outcome `main` and `L3r` give: the cscb `L7/if-branch/pure-let-u/beside-arg/pure/literal/cross`
-  program (118; `main`'s crash at `Definition.resolved_binding_name`; 176 under `LS`'s R) and
-  `L7/param/pure-let-u/beside-arg/pure/literal/cross` (115; `CommandScopeContext.bind`): the name capture;
-  `t3:plain/pure/rec/def/alias/plain/pure/twice` (13050) and `x3:arm-if-q` (13065), both `CommandScopeContext.bind`:
-  the type spelling of [Open questions](#open-questions) 1; `c3-if-once` (100: one copy under the caller's `if`,
-  `main`'s crash at `CommandScopeContext.bind`, `L3`'s and `L3r`'s at `Definition.resolved_binding_name`, the
-  second review's finding 3).
-- Mutations, each failing a row above (measured on `L3`, [Mutations of `L3`](#mutations-of-l3)): S removed
-  (`h1-if-puremid-twice` 26073: the mutation that fails if round 3's finding 1 returns; `x1-if-run-q` 13028;
-  `x4:row-one` 1717), F removed (`a9-composite-if` crashes; `b1-alone-if` 51), T removed (`xm-nongeneric` crashes);
-  for `L3r`, R widened to every name (`LS`: the beside-arg row gives 176) and R removed (`L3`: the csc3 row crashes).
-- Evidence beside the families: `inv.sh` on both sides, the owner's `ptycho-2026` workflows compiled unchanged.
+  against `ctl-one` with outcome `("digests", 1)`; `f1` (91 with log `pe`); `f3-composite` and `a9-composite-if` (76
+  with log `pe`); `f5s:if/out/same/eff2up/none` (101 with log `pe`, the row that must not be refused); `b1-alone-if`
+  (61) and `f1-one-row` (61): finding 9; `d2-if-run` (13050), `h4-if-kept-twice` (26120) and `x4:row-one` (1725):
+  D2; `h1-if-puremid-twice` (26120: round 3's finding 1) and `h3-if-puremid-once-x2` (46120); `x1-if-run-q` (13065: D2
+  beside a crash); `s1-innerlet-q` (13065: the shadowed alias that defeated `LA`); `twin-modules-q` (106065: equal
+  identities from two modules); `x5:nest-kept-arg-q` (22087); `d2-if-runif` (13050) and `x3:cond-run-q` (13065):
+  copies under the caller's `if`; the csc3 `if-cond-beside|ctl-record-let|call|proc|twice|input` (21 with log `c`,
+  pinned at `main`'s digest) and `x6:cb-int-eff` (61 with log `c`): one module, right on `main`, S's binders inside R.
+- Known rows for the crashes `L3r` leaves, each pinned at `L3r`'s outcome with its wanted value, their AMENDED notes
+  naming this design. The name capture ([Open questions](#open-questions) 2): the cscb
+  `L7/if-branch/pure-let-u/beside-arg/pure/literal/cross` (wanted 118; crash at `Definition.resolved_binding_name`, as
+  on `main`), `L7/param/pure-let-u/beside-arg/pure/literal/cross` (wanted 115; `CommandScopeContext.bind`) and
+  `t3:plain/pure/int/def/rebound/plain/pure/twice` (wanted 13050; `CommandScopeContext.bind`). The type spelling
+  ([Open questions](#open-questions) 1): `t3:plain/pure/rec/def/alias/plain/pure/twice` (wanted 13050),
+  `x3:arm-if-q` (wanted 13065) and `x4:imported-apply1` (wanted 1725), each at `CommandScopeContext.bind`. A single
+  copy under the caller's own `if`: `c3-if-once` (wanted 100), at `Definition.resolved_binding_name` (`main`'s crash
+  is at `CommandScopeContext.bind`; the second review's finding 3).
+- Mutations, each failing a row above ([Mutations of `L3r`](#mutations-of-l3r)): F removed (`b1-alone-if` gives 51,
+  `a9-composite-if` crashes); S removed (`h1-if-puremid-twice` gives 26073, the mutation that fails if round 3's
+  finding 1 returns; `d2-if-run` 13013; `x4:row-one` 1717); T removed (`xm-nongeneric` crashes); R removed (the csc3
+  row and `x6:cb-int-eff` crash); R widened to every name (the cscb `beside-arg` known row gives 176). The batch's
+  review reruns the five on the landed code.
+- Gates on the landed commit, as in [Measurements](#measurements): the 118,216, the 4,814, f5b, f5c, f5s, the
+  computed variants, `adv*`, this reassessment's 122 programs, a generated differential against `main` and an
+  independent review; `inv.sh` on both sides and the owner's `ptycho-2026` workflows compiled unchanged.
 
-**Then — identity Task 1 rebased on that form** ([Composition](#composition)). Its guards stay until their own
-preconditions land (the `ProcRef` guard waits for `effect-literal-argument-bind-proc-local`, G3 for N); measured with
-`L3`, Task 1's step is its own 8 programs whatever the order.
+**Merge order.** `L3r` before binding-identity Task 3 or in the same merge, never after it
+([Composition](#composition)). Identity Task 1 and `pat2` in either order; Task 1's guards stay until their own
+preconditions land (the `ProcRef` guard waits for `effect-literal-argument-bind-proc-local`, G3 for N).
+
+**Then — the remaining crashes, each its own task with its own gates:** the type spelling (after two modules' equal
+binder identities are told apart; `L3rw` alone fails, [Open questions](#open-questions) 1), the name capture (2, after
+which R can cover every name), and the single copy under the caller's `if` (3).
 
 ## What this makes harder
 
@@ -633,46 +709,70 @@ preconditions land (the `ProcRef` guard waits for `effect-literal-argument-bind-
   keeps the shared identity, as on `main`). It names no module and is not stable across edits that add or remove a
   copy: it is a lowering identity, not a source identity. It does not appear in the closed program (checked on
   `cp1:c-call-twin` and `x4:row-one`); a digest moves where S changes which internal names the closed build gives
-  the copies' binders, which is why right programs with two copies, two macro expansions or two twin procedures
-  move digest with their value unchanged.
+  the copies' binders, which is why programs with two copies, two macro expansions, two twin procedures or one
+  procedure binding one name at two places move digest with their value unchanged.
 - **S separates `let*` binders only.** A `match` arm binder or a loop binder captured inside a copied body and read
   across two copies would keep D2's wrong value. None was found: every arm-binder capture of a copy measured here
-  crashes first on the type spelling of [Open questions](#open-questions) 1, on `main` and on `L3`, and the probe of
-  that fix (`LSw`) gives `x3.py`'s `arm-if-q` and `union-alias-if-q` right; its full measurement must include them.
-- **Copies under the caller's own `if` keep `main`'s crash at `Definition.resolved_binding_name`** under `L3`, now
-  reached where a stale row crashed first at `CommandScopeContext.bind` (the crash-site changes in
-  [Measurements](#measurements)). `L3r`'s narrowed R removes it where S made the binder distinct; the full R waits
-  for the name-capture fix of [The fix](#the-fix-of-both-defects).
-- **F, S and T expose, by design, any wrong value `main` hides behind a D1 crash elsewhere in the same program.** D2
-  and finding 9 are the classes found and corrected here; another would show as crash → wrong in the batch's gates.
-  R showed one such class behind `main`'s other crash (the name capture), which is why it is withheld.
+  crashes first on the type spelling of [Open questions](#open-questions) 1, on `main` and on `L3r`, and the probe of
+  that fix (`L3rw`, [Open questions](#open-questions) 1) gives `x3.py`'s `arm-if-q` and `union-alias-if-q` right but
+  fails elsewhere.
+- **R reads S's path element.** `closed/build.py` recognizes a binder S made distinct by the `%copy:` element of its
+  identity's `path`, which `functions.py` writes: a change to how S marks its binders must change R's test with it.
+  The mutation "R removed" (the csc3 row crashes) catches a divergence that drops R's effect; nothing catches a marker
+  that R matches too widely except the cscb `beside-arg` known row (176 under R over every name).
+- **A single copy under the caller's own `if` keeps `main`'s crash at `Definition.resolved_binding_name`**, now
+  reached where a stale row crashed first at `CommandScopeContext.bind` (`c3-if-once`, the one crash-site change of
+  [Measurements](#measurements)). S does not separate one copy, so R does not reach it; R over every name waits for
+  the name-capture fix of [The fix](#the-fix-of-both-defects).
+- **F, S, T and R expose, by design, any wrong value `main` hides behind a D1 crash elsewhere in the same program,
+  or behind its crash at `Definition.resolved_binding_name` where S separated the binder.** D2 and finding 9 are the
+  classes found and corrected here; another would show as crash → wrong in the batch's gates. R over every name
+  showed one such class behind `main`'s other crash (the name capture), which is why R stops at S's binders.
 
 ## Open questions
 
-1. **A nominal value captured through a binder that is not a parameter (the next task, measured as a probe).** A
-   copy of another module's procedure retains a `let*` alias or a `match` arm binder of a record or union value at
-   the exported type (`lib::Bx`, `lib::U`) while the row keeps `Bx` (traced with `probes/capdbg2.py` on
-   `t3:plain/pure/rec/def/alias/plain/pure/twice` and `x4:imported-apply1`). T matches a parameter only (`kind`
-   `root`), so these crash at `CommandScopeContext.bind` on `main` and on `L3`: 537 of the 614 programs of
-   `fam.jsonl` that `L3` leaves crashing (`t3`'s `*/rec/def/{alias,two}/*` and the first review's record programs),
-   `x3`'s `arm-if-q`, `arm-alias-if-q` and `union-alias-if-q`, `x4`'s `imported-apply1`. Removing T's `kind` test
-   (`LSw`, probed on `LS`, keeping the `origin` and declaration tests) builds all of them right, 0 wrong; the other
-   77 of the 614 are the name capture (`*/int/def/rebound/*`, `*/twop/def/rebound/*`) and keep the crash. Round 2
-   set aside a match without T's narrowing (44 crash → wrong, the t2gen row among them); `LSw` drops only the `kind`
-   test and keeps the `origin` test that tells same-named procedures of two modules apart.
-   It was not measured on the 118,216 or composed, so it is not part of `L3r`; its task measures it on every set,
-   arm binders read across two copies included (S does not separate them).
-2. **The name capture (R's precondition).** A copy cannot rename its parameter where `lib`'s normalization placed a
-   read of it under a callee's binder of the same name ([The fix](#the-fix-of-both-defects)). The repair belongs
-   where the read is placed (`lib`'s expansion binds a `bind-proc` argument inside the callee's body) or where the copy renames
-   (by the binder the read was written against, not by name); either moves digests and needs the gates. Until then
-   the cscb `beside-arg` and `rebound` programs crash, and R waits.
-3. **Order against the effect-literal row.** Identity Task 1 can drop its `ProcRef` guard only after
+1. **A nominal value captured through a binder that is not a parameter: the open option `L3rw`, measured and
+   refuted; not part of the recommendation.** A copy of another module's procedure retains a `let*` alias or a
+   `match` arm binder of a record or union value at the exported type (`lib::Bx`, `lib::U`) while the row keeps `Bx`
+   (traced with `probes/capdbg2.py` on `t3:plain/pure/rec/def/alias/plain/pure/twice` and `x4:imported-apply1`). T
+   matches a parameter only (`kind` `root`), so these crash at `CommandScopeContext.bind` on `main` and on `L3r`.
+   `L3rw` is `L3r` with T's `kind` test removed, keeping the `origin` and declaration tests (round 2's match without
+   them gave 44 crash → wrong, the t2gen row among them): `diffs/L3rw.diff`, sha1
+   `8966186907b87c6eef75e8c142ded36d8245ea76`, measured as `L3r` was, against `main`. **It fails the crash → wrong
+   gate on the 118,216, so the class stays a crash.**
+
+   | Set | Changed | Crash → right | Wrong → right | Digest moved, value unchanged | Crash site changed | Crash → wrong |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | the 118,216 | 1,314 | 1,174 | 26 | 62 | 12 | **40** |
+   | `fam.jsonl` (6,444) | 2,367 | 2,049 | 243 | 74 | 1 | 0 |
+   | `fam2.jsonl` (40) | 34 | 30 | 4 | 0 | 0 | 0 |
+   | `x6` (30) | 8 | 3 | 0 | 5 | 0 | 0 |
+   | the mutation set (196) | 144 | 122 | 16 | 5 | 1 | 0 |
+
+   Against `L3r`: every program that builds on both has one digest. The 118,216's 352 differing programs (rebuilt
+   alone to confirm) go from `CommandScopeContext.bind` to built (340: cx, ko, t2gen, xl, sp, mac) or to a crash at
+   `Builder._prepare_reference_capture` (12 ko `Cx/reclet/*`); `fam.jsonl`'s 537 (`t3`'s 392 and the first review's
+   145 `*/rec/*`) and `fam2.jsonl`'s 4 (`x3:arm-if-q`, `arm-if-alone`, `union-alias-if-q`, `x4:imported-apply1`) go
+   to right. The backlog module as on `L3r`. The 40 crash → wrong are all `t2gen/guard` programs (20 also listed in
+   `t2gen/s4`), 138 where 105 is right: `m` and `lib` each define `p`, whose `match` binds an arm binder `a` of a
+   union `U` that each module declares, with a local over `a.n`; `m`'s local, passed into `lib`'s copied `p`, reads
+   `lib`'s `a` (40) instead of its own (7). T's `origin` and declaration tests do not prevent it. A form of T for
+   non-parameter binders needs the two modules' equal binder identities told apart first, and its own round, with arm
+   binders read across two copies (which S does not separate); whether binding-identity Task 3, which compares
+   `origin`, is enough was not measured.
+2. **The name capture (R over every name waits for it).** A copy cannot rename its parameter where `lib`'s
+   normalization placed a read of it under a callee's binder of the same name ([The fix](#the-fix-of-both-defects)).
+   The repair belongs where the read is placed (`lib`'s expansion binds a `bind-proc` argument inside the callee's
+   body) or where the copy renames (by the binder the read was written against, not by name); either moves digests and
+   needs the gates. Until then the cscb `beside-arg` programs and the 77 `*/def/rebound/*` programs of `fam.jsonl`
+   crash, and R stops at S's binders.
+3. **A single copy under the caller's own `if`** (`c3-if-once`, the second review's finding 3). The copy's alias row
+   is read in a `select` arm, where the run-reference walk resolves it outside the arm; `L3r` moves `main`'s crash
+   there from `CommandScopeContext.bind`. R over every name builds it right (100, the mutation `L3rm5`), so it closes
+   with item 2.
+4. **Order against the effect-literal row.** Identity Task 1 can drop its `ProcRef` guard only after
    `effect-literal-argument-bind-proc-local` (the one-module `Renamer.ref` crash) is fixed. That row has no design
    yet; it needs none of this.
-4. **Task 3's own right → crash.** Binding-identity Task 3 alone turns f5s's 72 right programs and finding 9's 227
-   wrong programs of the composition set into crashes; with `L3` under it they build right ([Composition](#composition)).
-   If Task 3 were revived before this fix, its f5s gate would fail: an argument for landing this fix first.
 
 ## What was run
 
@@ -683,38 +783,48 @@ Everything is under `rx/` in the scratchpad
 | Tree | What it is | Diff |
 | --- | --- | --- |
 | `main` | an export of `5e942c1e2`'s `orchestrator/`, `tests/`, `experiments/thread_m/` | - |
+| `main2` | `main` `7ede27b26`'s `orchestrator/` (same `workflow_lisp/` files as `main`), `main`'s `tests/` and `experiments/`; the base of `L3r` and of this round's composition trees | - |
 | `H2` | `BD` with the `None` guard, finding 9's drop only in a body lowered on its own (`lowered_on_its_own`), `_holds_capture_row` removed: the third reviewer's suggestion | `diffs/H2.diff` |
 | `LA` | attempt 1: F, T, R, and the closed build resolving a capture read through the frozen binder its name is bound to (`binding_aliases` keyed by identity and wire) | `diffs/LA.diff` |
 | `LS` | attempt 2: F, S, T, R | `diffs/LS.diff` |
 | `L3` | attempt 3: F, S, T | `diffs/L3.diff` |
-| `L3r` | probe only, the next candidate: `L3` with R limited to binders S made distinct | `diffs/L3r.diff` |
+| `L3r` | the recommendation: `L3` with R limited to binders S made distinct, on `main2` | `diffs/L3r.diff` |
+| `L3rm1` … `L3rm5` | `L3r` without S, F, T, R; and with R over every name | `diffs/L3rm*.diff` |
+| `L3rw` | the open option: `L3r` with T's `kind` test removed | `diffs/L3rw.diff` |
 | `L3m1` … `L3m3` | `L3` without S, F, T (`LSm1` … `LSm4`: `LS` without S, F, T, R) | `diffs/L3m*.diff` |
-| `LSw` | probe only: `LS` with T's `kind` test removed | `diffs/LSw.diff` |
-| `T3`, `t1`, `pat2` | binding-identity Task 3 (`xmlc/t3-orch.diff`), identity Task 1 (`a2fe716b1`, `xmlc/t1-orch.diff`), `pat2` (`bdf6bffa5`, `xmlc/pat2-orch.diff`) on `main` | - |
+| `LSw` | the previous round's probe: `LS` with T's `kind` test removed | `diffs/LSw.diff` |
+| `T3`, `t1`, `pat2` | binding-identity Task 3 (`xmlc/t3-orch.diff`), identity Task 1 (`a2fe716b1`, `xmlc/t1-orch.diff`), `pat2` (`bdf6bffa5`, `xmlc/pat2-orch.diff`) on `main2` (copies: `diffs/T3-base.diff`, `t1-base.diff`, `pat2-base.diff`) | - |
+| `T3L3r`, `t1L3r`, `pat2L3r` | `L3r` on each, as `T3L3` was built | `diffs/T3L3r.diff`, `t1L3r.diff`, `pat2L3r.diff` |
 | `T3L3`, `t1L3`, `pat2L3` | `L3` on each; `L3.diff` applies unchanged on `t1` and `pat2` (the generated diffs are byte-identical to it), on `T3` with T's test in Task 3's single loop of `_capture_row` | `diffs/T3L3.diff` |
 
-`mktree.sh NAME [BASE]` writes `diffs/NAME.diff` from `stage/NAME` and rebuilds `trees/NAME` from `BASE` and that
-diff alone; every tree measured was so rebuilt. `stage.sh PROGS NAME BASE TIP` is the third reviewer's `rv-bd/stage.sh`
-on these trees (its `merge.py` patched `BD`'s results for the missing guard and is not needed where each tree is
-rebuilt from its diff): build-only on both, the changed programs built and run on both, `t3/cmp.py`'s columns.
-`compose.py` and `compstage.sh` run the composition set judged at equal digests (a run depends on the closed program
-alone, so a run made at one digest on any tree is reused). `gates.py` sums `cmp.py`'s families into the sets below;
-`tab.py` prints programs side by side; `stays.py` counts the crashes a tree leaves.
+`mktree.sh NAME [BASE]` writes `diffs/NAME.diff` from `stage/NAME` and rebuilds `trees/NAME` from `BASE` and that diff
+alone; every tree measured was so rebuilt. `stage.sh PROGS NAME BASE TIP` is the third reviewer's `rv-bd/stage.sh` on
+these trees (its `merge.py` patched `BD`'s results for the missing guard and is not needed where each tree is rebuilt
+from its diff): build-only on both, the changed programs built and run on both, `t3/cmp.py`'s columns. `compose.py` and
+`compstage.sh` (`compstage2.sh` for `L3r`, in `comp2/`) run the composition set judged at equal digests (a run depends
+on the closed program alone, so a run made at one digest on any tree is reused). `gates.py` sums `cmp.py`'s families
+into the sets below; `tab.py` prints programs side by side; `stays.py` counts the crashes a tree leaves; `mutcls.py`
+classifies a mutation's differing programs; `l3rchanged.py` collects the programs `L3r` changes that the composition set
+lacks.
 
-Program sets. `all.jsonl` (118,216, `xmlc/`); `main`'s build of it is the third review's (`rv-bd/out/all-main-build.jsonl`),
-whose 2,000-program seeded sample (`s2k.jsonl`) rebuilt on this `main` tree differs in nothing. `fam.jsonl` (6,444): the
-first review's 4,814 (`rv-xmlc/progs.jsonl`), f5b (`rv-bb/f5b.jsonl`), f5c and f5s (`xmlc/`), the computed variants
-(`xmlc/computed.jsonl`), `adv.py`, `adv2.py`, `adv3.py` (by `mk_adv.py`), and this reassessment's `d2.py` (14: D2 by owner
-kind), `x1.py` (15: D2 beside a crash, by placement) and `x2.py` (23: the alias hidden between binder and read, chains
-of three and four modules with pure and kept intermediates, generics, aliases through helpers, records, mixed frames, a
-kept `lib` owner). `fam2.jsonl` (40): `x3.py` (10: arm binders, union aliases, equal identities from two modules, a kept
-frame binding the same identity, `cond`, nested `if`, a name read beside the row, three copies), `x4.py` (6: the
-copied-twice row and its widened spellings), `x5.py` (5: copies nested in arguments and in kept callees) and the first
-review's `minimal.py` with its hand values (`minw.py`). `mutset.jsonl` (159) for the mutations; `ctl.jsonl` (`p0.py`)
+Program sets. `all.jsonl` (118,216, `xmlc/`); `main`'s build of it is the third review's
+(`rv-bd/out/all-main-build.jsonl`), whose 2,000-program seeded sample (`s2k.jsonl`) rebuilt on this `main` tree differs
+in nothing. `fam.jsonl` (6,444): the first review's 4,814 (`rv-xmlc/progs.jsonl`), f5b (`rv-bb/f5b.jsonl`), f5c and f5s
+(`xmlc/`), the computed variants (`xmlc/computed.jsonl`), `adv.py`, `adv2.py`, `adv3.py` (by `mk_adv.py`), and this
+reassessment's `d2.py` (14: D2 by owner kind), `x1.py` (15: D2 beside a crash, by placement) and `x2.py` (23: the alias
+hidden between binder and read, chains of three and four modules with pure and kept intermediates, generics, aliases
+through helpers, records, mixed frames, a kept `lib` owner). `fam2.jsonl` (40): `x3.py` (10: arm binders, union aliases,
+equal identities from two modules, a kept frame binding the same identity, `cond`, nested `if`, a name read beside the
+row, three copies), `x4.py` (6: the copied-twice row and its widened spellings), `x5.py` (5: copies nested in arguments
+and in kept callees) and the first review's `minimal.py` with its hand values (`minw.py`). `x6.jsonl` (30, `x6.py`: S's
+binders inside R, described in [Measurements](#measurements)). `mutset3.jsonl` (196: `mutset.jsonl`'s 159, `x6`,
+`rmd.jsonl`, `bpair.jsonl`, `xmng.jsonl`) for `L3r`'s mutations, `mutset.jsonl` (159) for `L3`'s; `ctl.jsonl` (`p0.py`)
 and `twin.jsonl` (`c_p1.py`, `c_p2.py`). Tracers: `probes/aliastrace.py` (each frozen binder and each resolved capture
-read of the closed build), `probes/dumpnorm.py`, `probes/capdbg2.py`, `probes/tb.py`, `probes/dumpclosed.py`.
-Results: `out/cmp-*.out` (`cmp-all-main-L3.out`, `cmp-fam-main-L3.out`, `cmp-fam2-main-L3.out`, the `LS` and `H2`
-ones), `comp/cmp-*.out`, `out/mut3r-*.jsonl`, `out/backlog-*.txt`; working notes in `notes.md`.
+read of the closed build), `probes/dumpnorm.py`, `probes/capdbg2.py`, `probes/tb.py`, `probes/dumpclosed.py`. Results:
+`out/cmp-*.out` (`cmp-all-main-L3r.out`, `cmp-fam-main-L3r.out`, `cmp-fam2-main-L3r.out`, `cmp-x6-main-L3r.out`,
+`cmp-mutset3-main-L3r.out`, the `L3rw`, `L3`, `LS` and `H2` ones), `comp2/cmp-*.out` (`comp/` for `L3`),
+`out/mut4-cls.txt` and `out/mut4[br]-*.jsonl` (`out/mut3r-*.jsonl` for `L3`), `out/backlog-*.txt`,
+`out/runval-main2.jsonl` (the 240 reruns on `7ede27b26`); working notes in `notes.md`.
 
 ## History
 
@@ -741,10 +851,18 @@ mask over D2 by a rule a later program shape bypassed. Their scripts, diffs and 
   (`apply_branch.py --all-rows` over `BC`), not on `BD`, and no mutation failed if finding 1 of the third review
   returned; finding 5: `_holds_capture_row` was defined and unused.
 
-This revision answers them as follows. Finding 1 of the third review is closed by S, not by another clause:
-`h1-if-puremid-twice` and `h3-if-puremid-once-x2` are right on `L3` and on `L3r`'s probe (known rows at `main`'s crash
-while the class is parked), and the mutation "S removed" fails both ([Task plan](#task-plan)). Finding 2: the diff in
-[The measured tree](#the-measured-tree) is the file every `L3` figure was measured on, and each tree was rebuilt from
-its diff alone before each measurement. Finding 3: `BD`'s mutation table is withdrawn with `BD`; the mutations in
-[Mutations of `L3`](#mutations-of-l3) were each built and run on `L3`'s tree. Finding 5: `L3` has no branch clause and
-no `_holds_capture_row`.
+- **Reassessment (attempts `LA`, `LS`, `L3`).** The root cause found to be two defects, D1 and D2 above; `H1`, `H2`
+  and `H3` refuted. Three forms fixing both defects each failed one gate: `LA` 2 crash → wrong in `x2.py`, `LS` 2
+  crash → wrong on the 118,216 (the cscb `beside-arg` pair), `L3` 4 right → crash on the 118,216 (csc3). The
+  reassessment stopped at three attempts and parked the class, naming `L3r` and probing it on 308 programs.
+- **`L3r` round.** Since D1 and D2 were a new root cause, the coordinator ruled that the three-attempt limit had
+  applied to the copy-time guards, and ordered one full gate round on `L3r`, the first form built on the corrected
+  cause: every set, the backlog module, the composition and at least 10 new adversarial programs aimed at S's
+  renamed binders inside R (`x6.py`, 30). It passed every gate, and the design returned to the `0.5.0` batch.
+
+The answers to the third review. Finding 1 is closed by S, not by another clause: `h1-if-puremid-twice` and
+`h3-if-puremid-once-x2` are right on `L3r` (26120, 46120), and the mutation "S removed" fails both
+([Mutations of `L3r`](#mutations-of-l3r)). Finding 2: the diff in [The measured tree](#the-measured-tree) is the file
+every `L3r` figure was measured on, and each tree was rebuilt from its diff alone before each measurement. Finding 3:
+`BD`'s mutation table is withdrawn with `BD`; the mutations of `L3r` were each built and run on trees rebuilt from
+their diffs against `L3r`. Finding 5: `L3r` has no branch clause and no `_holds_capture_row`.
