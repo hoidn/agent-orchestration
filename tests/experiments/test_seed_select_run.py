@@ -1,0 +1,358 @@
+"""Runner gates and evidence, without provider calls or an actual family freeze."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from experiments.seed_select import run as kit
+
+
+def observed(ledger, cell, passed=True, **kwargs):
+    return kit.record(ledger, "settle", cell=cell, status="observed", passed=passed,
+                      usd=0.01, tokens={"input": 1}, usd_missing=[], **kwargs)
+
+
+@pytest.mark.parametrize("passes", [(True, True, None), (False, False, None)])
+def test_void_screen_does_not_establish_a_unanimous_extreme(tmp_path, passes):
+    ledger = tmp_path / "ledger"
+    for name, value in zip(("s2/t/direct_luna/0", "s4/t/direct_haiku/0", "s4/t/direct_haiku/1"), passes):
+        if value is not None:
+            observed(ledger, name, value)
+    assert kit.screen(kit.rows(ledger), ["t"])["t"]["band"].startswith("in band")
+
+
+def test_dynamic_sonnet_cell_remains_in_readout_after_it_settles(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(kit, "calibration", lambda tasks: [])
+    for name in ("s2/t/direct_luna/0", "s4/t/direct_haiku/0", "s4/t/direct_haiku/1"):
+        observed(ledger, name, False)
+    observed(ledger, "s4/t/direct_sonnet/0")
+    found = kit.readout(ledger, "s4", ["t"])
+    assert found["programs"]["direct_sonnet"]["observed"] == 1
+
+
+@pytest.mark.parametrize("kind", ["empty", "partial", "cut", "missing_meter"])
+def test_smoke_requires_every_observation_with_complete_metering(tmp_path, kind):
+    ledger = tmp_path / "ledger"
+    ctx = SimpleNamespace(ledger=ledger, tasks=[kit.SMOKE])
+    names = ["s1/4618696441-withheld/direct_luna/0", "s1/4618696441-withheld/check_repair_luna/0"]
+    if kind != "empty":
+        observed(ledger, names[0])
+    if kind == "cut":
+        kit.record(ledger, "settle", cell=names[1], status="cut", passed=None, usd=1.5)
+    if kind == "missing_meter":
+        kit.record(ledger, "settle", cell=names[1], status="observed", passed=False, tokens=None, usd=0)
+    assert kit.wiring_gate(ctx, "s1") is False
+
+
+def test_stage_dependencies_require_complete_smoke(tmp_path):
+    ledger = tmp_path / "ledger"
+    with pytest.raises(SystemExit, match="s1"):
+        kit.require_prior(ledger, "s2", ["t"])
+    observed(ledger, "s1/4618696441-withheld/direct_luna/0")
+    observed(ledger, "s1/4618696441-withheld/check_repair_luna/0")
+    kit.require_prior(ledger, "s2", ["t"])
+
+
+def test_s3_independent_smoke_needs_s1_but_no_family_freeze_or_luna_screen(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(kit, "family", lambda: pytest.fail("S3 must not read the unfrozen family"))
+    observed(ledger, "s1/4618696441-withheld/direct_luna/0")
+    observed(ledger, "s1/4618696441-withheld/check_repair_luna/0")
+    kit.require_prior(ledger, "s3", [kit.SMOKE])
+
+
+def test_s3_runs_every_candidate_and_the_sonnet_reference():
+    programs = {p for _, p, _ in kit.cells("s3", [kit.SMOKE])}
+    assert programs == {"direct_haiku", "direct_luna", "plan_implement", "check_repair", "review_fix",
+                        "retry", "best_of_2", "test_first", "direct_sonnet"}
+
+
+def test_approval_parses_full_caps_and_rejects_judge_spend():
+    commit = "a" * 40
+    good = (f"| 2026-12-10 | APPROVE seed-select scope=s1 runtime={commit} "
+            "caps=haiku:0,luna:4,sonnet:0,judge-haiku:0,judge-sonnet:0 ceiling=USD2 | approved |")
+    assert kit.approval(good, "s1", commit, [kit.SMOKE])
+    with pytest.raises(SystemExit, match="caps"):
+        kit.approval(good.replace("judge-haiku:0", "judge-haiku:1"), "s1", commit, [kit.SMOKE])
+    with pytest.raises(SystemExit, match="caps"):
+        kit.approval(good.replace(",judge-haiku:0,judge-sonnet:0", ""), "s1", commit, [kit.SMOKE])
+
+
+def test_authorized_luna_stage_bounds_do_not_expand_with_family(monkeypatch):
+    tasks = [str(i) for i in range(50)]
+    monkeypatch.setattr(kit, "split", lambda tasks: dict.fromkeys(tasks, "search"))
+    assert kit.caps("s2", tasks)[kit.L] == 45
+    assert kit.caps("s2l", tasks)[kit.L] == 54
+
+
+def test_codex_weekly_reserve_is_monotone_until_a_verified_new_period(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(kit.time, "time", lambda: 1797520000)  # before 12-17 10:34 PST
+    observed(ledger, "s1/t/direct_luna/0", codex_weekly_used=90)
+    observed(ledger, "s1/t/direct_luna/1", codex_weekly_used=30)
+    assert kit.codex_used(kit.rows(ledger)) == 90
+    with pytest.raises(SystemExit, match="period"):
+        kit.meter_reset(ledger, {"codex": 10})
+    monkeypatch.setattr(kit.time, "time", lambda: 1797535000)  # after the reset
+    kit.meter_reset(ledger, {"codex": 10})
+    assert kit.codex_used(kit.rows(ledger)) == 10
+    observed(ledger, "s2/t/direct_luna/0", codex_weekly_used=20)
+    assert kit.codex_used(kit.rows(ledger)) == 20
+
+
+def test_freeze_rejects_early_then_publishes_once_atomically(tmp_path, monkeypatch):
+    monkeypatch.setattr(kit, "FAMILY", tmp_path / "family.json")
+    monkeypatch.setattr(kit, "L3", tmp_path / "l3")
+    monkeypatch.setattr(kit, "CHECKOUT", tmp_path)
+    kit.L3.mkdir()
+    (kit.L3 / "tasks.json").write_text(json.dumps({"tasks": ["t"]}))
+    monkeypatch.setattr(kit, "oracle_entry", lambda t: {})
+    monkeypatch.setattr(kit.build_tasks, "package_hash", lambda p: "hash")
+    monkeypatch.setattr(kit.time, "time", lambda: 0)
+    with pytest.raises(SystemExit, match="2026-12-15"):
+        kit.freeze()
+    monkeypatch.setattr(kit.time, "time", lambda: 2_000_000_000)
+
+    def attempt(_):
+        try:
+            kit.freeze()
+            return True
+        except SystemExit:
+            return False
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(attempt, range(2))) == 1
+    assert kit.family() == ["t"]
+
+
+def test_wide_tail_uses_approved_placement_and_refuses_unavailable_nodes(tmp_path, monkeypatch):
+    pkg, repo = tmp_path / "pkg", tmp_path / "repo"
+    pkg.mkdir()
+    repo.mkdir()
+    kit.git(repo, "init", "-q")
+    kit.git(repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base")
+    (pkg / "base_commit").write_text(kit.git(repo, "rev-parse", "HEAD"))
+    (pkg / "hidden_tests.txt").write_text("tests/test_x.py::test_new\ntests/test_x.py::test_existing\n")
+    for folder in ("hidden", "withheld"):
+        dest = pkg / folder / "tests/test_x.py"
+        dest.parent.mkdir(parents=True)
+        dest.write_text("def test_new(): pass\ndef test_existing(): pass\n")
+    monkeypatch.setattr(kit, "package", lambda t: pkg)
+    monkeypatch.setattr(kit, "oracle_entry", lambda t: {"expected_base_failing": ["tests/test_x.py::test_new"]})
+    assert kit.wide_nodes("t", repo) == (["tests/test_x.py::test_existing"], [])
+    (pkg / "withheld/tests/test_x.py").unlink()
+    with pytest.raises(SystemExit, match="test_existing"):
+        kit.wide_nodes("t", repo)
+
+
+@pytest.mark.parametrize("tamper", ["runtime", "package", "check", "nodes", "failed", "unqualified"])
+def test_wide_evidence_is_bound_to_every_qualified_input(tmp_path, monkeypatch, tamper):
+    record = tmp_path / "wide.json"
+    monkeypatch.setattr(kit, "wide_nodes", lambda task, runtime: (["tests/test_x.py::test_existing"], []))
+    monkeypatch.setattr(kit, "wide_binding", lambda task, runtime: {"runtime": "a", "package": "b", "check": "c"},
+                        raising=False)
+    entry = {"binding": {"runtime": "a", "package": "b", "check": "c"}, "wide": True,
+             "nodes": ["tests/test_x.py::test_existing"], "left_out": [], "reference": True, "base": False,
+             "reference_assertions": True, "base_assertions": True}
+    if tamper in ("runtime", "package", "check"):
+        entry["binding"][tamper] = "changed"
+    elif tamper == "nodes":
+        entry["nodes"] = []
+    elif tamper == "failed":
+        entry["wide"] = False
+    else:
+        entry["base_assertions"] = False
+    record.write_text(json.dumps({"runtime": "a", "tasks": {"t": entry}}))
+    with pytest.raises(SystemExit, match="wide"):
+        kit.checked_nodes("t", record, tmp_path)
+
+
+def test_pytest_setup_error_does_not_qualify_a_wide_oracle_failure():
+    assertions = {"passed": False, "failing": ["pytest exited 1"],
+                  "excerpt": "FAILED tests/test_x.py::test_new - AssertionError\n1 failed, 3 passed in 0.1s"}
+    setup = assertions | {"excerpt": "ERROR tests/test_x.py::test_new - ImportError\n1 error in 0.1s"}
+    assert kit.check_assertions(assertions)
+    assert not kit.check_assertions(setup)
+
+
+def test_tested_program_error_diagnostic_does_not_mimic_a_pytest_setup_error():
+    report = {"passed": False, "failing": ["pytest exited 1"], "excerpt":
+              "compiler: ERROR invalid input\nFAILED tests/test_x.py::test_new - AssertionError\n"
+              "1 failed, 3 passed in 0.1s"}
+    assert kit.check_assertions(report)
+
+
+@pytest.mark.parametrize("state", ["held", "inflight", "missing"])
+def test_normal_run_does_not_succeed_with_unfinished_cells(tmp_path, monkeypatch, state):
+    ledger = tmp_path / "ledger"
+    ctx = SimpleNamespace(ledger=ledger, state=tmp_path, work=tmp_path, tasks=[kit.SMOKE],
+                          scope="s1", commit="a" * 40, row="approved", mode="rehearsal")
+    monkeypatch.setattr(kit, "context", lambda *args: ctx)
+    monkeypatch.setattr(kit, "providers_files", lambda work: {})
+    monkeypatch.setattr(kit.stage_a, "opened", lambda *args: None)
+    monkeypatch.setattr(kit, "write_readout", lambda *args: None)
+    def cell(ctx, stage, selected):
+        name = kit.cell_name(stage, selected)
+        if state == "held":
+            return kit.record(ledger, "held", cell=name, why="weekly reserve")
+        if state == "inflight":
+            return kit.record(ledger, "start", cell=name, usd_reserved=0.5)
+    monkeypatch.setattr(kit, "run_cell", cell)
+    assert kit.run(tmp_path, tmp_path, tmp_path, "rehearsal", "s1", tmp_path) != 0
+
+
+def test_live_refuses_the_guest_credential_transport_before_opening_a_login(tmp_path):
+    with pytest.raises(SystemExit, match="host.*credential|credential.*host"):
+        kit.context(tmp_path, tmp_path, None, "live", "s1", tmp_path)
+
+
+def test_screen_haiku_records_the_wide_check_separately(tmp_path, monkeypatch):
+    ctx = SimpleNamespace(runtime=tmp_path, wide={"t": ["tests/test_x.py::test_existing"]})
+    monkeypatch.setattr(kit.host, "hidden_check", lambda *args: {"passed": False, "failing": ["hidden"]})
+    monkeypatch.setattr(kit, "hidden_nodes", lambda task: ["visible", "hidden"])
+    monkeypatch.setattr(kit.units, "is_reference_patch", lambda *args: False)
+    monkeypatch.setattr(kit, "wide_check", lambda *args: {"passed": False, "failing": ["existing"]})
+    facts = kit.scored(ctx, "t", {"final_patch": str(tmp_path / "patch")}, screen_wide=True)
+    assert facts["visible_node_passed"] is True
+    assert facts["wide_check_passed"] is False
+
+
+def test_rehearsal_requires_synthetic_home_and_declared_cli_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", kit.pwd.getpwuid(kit.os.getuid()).pw_dir)
+    with pytest.raises(SystemExit, match="synthetic HOME"):
+        kit.require_rehearsal()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("COMPARE_SANDBOX", raising=False)
+    with pytest.raises(SystemExit, match="COMPARE_SANDBOX"):
+        kit.require_rehearsal()
+    config = tmp_path / "sandbox.json"
+    config.write_text(json.dumps({"claude": str(tmp_path / "claude"), "codex": str(tmp_path / "codex")}))
+    monkeypatch.setenv("COMPARE_SANDBOX", str(config))
+    monkeypatch.setattr(kit.shutil, "which", lambda cli: "/a/different/" + cli)
+    with pytest.raises(SystemExit, match="declared stand-in"):
+        kit.require_rehearsal()
+
+
+def test_stage_pin_rejects_changed_family_and_evidence(tmp_path):
+    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="a", family_identity="family-a", wide_identity="wide-a")
+    kit.pin_run(ctx, "s2")
+    kit.pin_run(ctx, "s2")
+    ctx.family_identity = "family-b"
+    with pytest.raises(SystemExit, match="identity"):
+        kit.pin_run(ctx, "s2")
+    ctx.family_identity, ctx.wide_identity = "family-a", "wide-b"
+    with pytest.raises(SystemExit, match="identity"):
+        kit.pin_run(ctx, "s2")
+
+
+def test_approval_pins_runtime_per_stage_while_preserving_family_identity(tmp_path):
+    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="s1-runtime", family_identity=None, wide_identity="wide-a")
+    kit.pin_run(ctx, "s1")
+    ctx.commit, ctx.family_identity, ctx.wide_identity = "s2-runtime", "family-a", "wide-b"
+    kit.pin_run(ctx, "s2")
+    ctx.commit, ctx.wide_identity = "s4-runtime", "wide-c"
+    kit.pin_run(ctx, "s4")
+    ctx.commit = "changed-s4-runtime"
+    with pytest.raises(SystemExit, match="identity"):
+        kit.pin_run(ctx, "s4")
+
+
+def test_wide_nodes_distinguish_same_named_class_methods(tmp_path, monkeypatch):
+    pkg, repo = tmp_path / "pkg", tmp_path / "repo"
+    repo.mkdir()
+    kit.git(repo, "init", "-q")
+    kit.git(repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base")
+    pkg.mkdir()
+    (pkg / "base_commit").write_text(kit.git(repo, "rev-parse", "HEAD"))
+    node = "tests/test_x.py::TestWanted::test_existing[p]"
+    (pkg / "hidden_tests.txt").write_text(node)
+    for folder in ("withheld", "hidden"):
+        source = pkg / folder / "tests/test_x.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("class TestWanted:\n def test_existing(self): assert True\nclass TestOther:\n "
+                          f"def test_existing(self): assert {folder == 'hidden'}\n")
+    monkeypatch.setattr(kit, "package", lambda task: pkg)
+    monkeypatch.setattr(kit, "oracle_entry", lambda task: {"expected_base_failing": []})
+    assert kit.wide_nodes("t", repo) == ([node], [])
+
+
+def test_accepted_wide_evidence_returns_full_nodes(tmp_path, monkeypatch):
+    record = tmp_path / "wide.json"
+    monkeypatch.setattr(kit, "wide_nodes", lambda task, runtime: (["tests/test_x.py::test_existing"], []))
+    monkeypatch.setattr(kit, "wide_binding", lambda task, runtime: {"runtime": "a", "package": "b", "check": "c"})
+    record.write_text(json.dumps({"tasks": {"t": {
+        "binding": {"runtime": "a", "package": "b", "check": "c"}, "wide": True,
+        "nodes": ["tests/test_x.py::test_existing"], "left_out": [], "reference": True, "base": False,
+        "reference_assertions": True, "base_assertions": True}}}))
+    assert kit.checked_nodes("t", record, tmp_path) == ["tests/test_x.py::test_existing"]
+
+
+def test_weekly_claude_reserve_sees_all_work_roots_then_resets(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(kit.time, "time", lambda: 1797430000)  # before 12-16 09:00 PST
+    records = tmp_path / "another-work-root" / "records"
+    stdout = records / "calls/1/stdout.txt"
+    stdout.parent.mkdir(parents=True)
+    stdout.write_text('{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"seven_day","utilization":0.9}}')
+    kit.record(ledger, "prepared", cell="s3/t/direct_haiku/0", records=str(records))
+    observed(ledger, "s3/t/direct_haiku/0", claude_weekly_used=0.2)
+    assert kit.claude_used(kit.rows(ledger)) == 0.9
+    monkeypatch.setattr(kit.time, "time", lambda: 1797445000)  # after reset
+    kit.meter_reset(ledger, {"claude": 0.1})
+    assert kit.claude_used(kit.rows(ledger)) == 0.1
+
+
+def test_codex_reserve_observes_an_inflight_units_own_receipt(tmp_path):
+    ledger, records, home = tmp_path / "ledger", tmp_path / "records", tmp_path / "home"
+    records.mkdir()
+    receipt = home / ".codex/sessions/rollout-own.jsonl"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+        "secondary": {"window_minutes": 10080, "used_percent": 90}}}}) + "\n")
+    (records / "record.json").write_text(json.dumps({"sandbox": {"home": str(home)}}))
+    kit.record(ledger, "prepared", cell="s2/t/direct_luna/0", records=str(records))
+    assert kit.codex_used(kit.rows(ledger)) == 90
+
+
+def test_rehearsal_rejects_real_config_overrides_before_login(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", "/outside/synthetic-home")
+    with pytest.raises(SystemExit, match="CODEX_HOME"):
+        kit.require_rehearsal()
+
+
+def test_wide_oracle_runs_real_approved_fixture_and_reference_patch(tmp_path, monkeypatch):
+    repo, pkg = tmp_path / "repo", tmp_path / "pkg"
+    repo.mkdir()
+    kit.git(repo, "init", "-q")
+    (repo / "answer.py").write_text("VALUE = False\n")
+    kit.git(repo, "add", ".")
+    kit.git(repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
+    base = kit.git(repo, "rev-parse", "HEAD")
+    (pkg / "seed").mkdir(parents=True)
+    (pkg / "base_commit").write_text(base)
+    visible, existing = "tests/test_answer.py::test_new", "tests/test_answer.py::test_existing"
+    (pkg / "hidden_tests.txt").write_text(f"{visible}\n{existing}\n")
+    (pkg / "seed/dev-check.json").write_text(json.dumps({"argv": [kit.sys.executable, "-m", "pytest", "-q", visible],
+                                                        "timeout_sec": 30, "withheld": True}))
+    for folder in ("hidden", "withheld"):
+        path = pkg / folder / "tests/test_answer.py"
+        path.parent.mkdir(parents=True)
+        path.write_text("from answer import VALUE\ndef test_new(): assert VALUE\ndef test_existing(): assert 1 + 1 == 2\n")
+    (pkg / "anchors").mkdir()
+    (pkg / "anchors/t-base.diff").write_text("")
+    (repo / "answer.py").write_text("VALUE = True\n")
+    (pkg / "anchors/t-upstream.diff").write_text(kit.git(repo, "diff") + "\n")
+    kit.git(repo, "checkout", "--", "answer.py")
+    monkeypatch.setattr(kit, "package", lambda task: pkg)
+    monkeypatch.setattr(kit, "oracle_entry", lambda task: {"expected_base_failing": [visible]})
+    monkeypatch.setattr(kit, "wide_check", kit._wide_check)
+    # The temporary repository supplies the task's base, not the installed runtime's scoring code.
+    monkeypatch.setattr(kit.anchors, "scoring_path_hash", lambda runtime: "scoring")
+    result = kit.wide_oracle(repo, ["t"], tmp_path / "wide.json", width=1)
+    assert result["t"]["wide"] is True
+    assert result["t"]["nodes"] == [existing]
+    assert kit.checked_nodes("t", tmp_path / "wide.json", repo) == [existing]
