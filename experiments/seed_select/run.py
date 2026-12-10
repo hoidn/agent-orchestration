@@ -3,6 +3,7 @@ scored by its package's hidden set. Nothing here spends without the plan's appro
 
   python -m experiments.seed_select.run family                         the frozen family, its split, calibration subset
   python -m experiments.seed_select.run freeze                         write family.json from L3's list (once)
+  python -m experiments.seed_select.run freeze-second                  write second_family.json from L3's list (once)
   python -m experiments.seed_select.run wide --tasks T ...             each task's wide-check nodes and what was left out
   python -m experiments.seed_select.run wide-oracle --runtime RT --out F [--tasks T ...]
                                                                        the wide check on base + reference, and on base
@@ -55,6 +56,7 @@ CHECKOUT = KIT.parents[1]
 PROGRAMS, SEED_SET = KIT / "programs", KIT.parent / "seed_set"
 L3 = KIT.parent / "plan_apply_check" / "l3"
 FT1_ORACLE, FAMILY = KIT.parent / "ft1" / "oracle.json", KIT / "family.json"
+SECOND_FAMILY = KIT / "second_family.json"
 PLAN, BRANCH_WORKTREE = Path("docs/plans/2026-12-10-seed-selection-plan.md"), Path(".worktrees/px-seed-select")
 H, L, S = "claude-haiku-5-5", "gpt-6-luna", "claude-sonnet-5-5"
 EFFORT = "medium"
@@ -76,6 +78,13 @@ TERMINAL = {"observed", "incident", "cut", "interrupted", "excluded"}
 WIRING_STAGES = ("s1", "s3")  # every cell an observation with complete metering, or the line stops
 S3_PROGRAMS = (*CANDIDATES, "direct_sonnet")
 FREEZE_AT = datetime(2026, 12, 16, 4, tzinfo=timezone.utc).timestamp()  # 12-15 20:00 PST
+SECOND_FREEZE_AT = FREEZE_AT + 7 * 86400  # 12-22 20:00 PST
+L3_REF = "refs/heads/pivot/plan-apply-l3"
+L3_TASKS_SOURCE = "experiments/plan_apply_check/l3/tasks.json"
+L3_ORACLE_SOURCE = "experiments/plan_apply_check/l3/oracle.json"
+L3_MINED_SOURCE = "experiments/plan_apply_check/l3/mined.jsonl"
+SEED_TASKS_SOURCE = "experiments/seed_set/tasks.jsonl"
+FT1_ORACLE_SOURCE = "experiments/ft1/oracle.json"
 CLAUDE_STOP, CODEX_STOP, S2L_CODEX_AT_MOST = 0.85, 85.0, 60.0  # seven-day utilization; weekly used percent
 STATE, WIDTH = "seed-select", 4
 APPROVAL = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|\n]*\bAPPROVE seed-select\b([^|\n]*)", re.M)
@@ -105,7 +114,9 @@ def row_of(task):
 
 def oracle_entry(task):
     """L3's oracle record of the task, else FT-1's: refused unless it passed at the package's current hash."""
-    records = load(L3 / "oracle.json") | load(FT1_ORACLE)["tasks"]
+    records = load(FT1_ORACLE)["tasks"] if FT1_ORACLE.is_file() else {}
+    if (l3_oracle := L3 / "oracle.json").is_file():
+        records |= load(l3_oracle)
     entry = records.get(task)
     if not entry or not entry["passed"] or entry["sha256"] != build_tasks.package_hash(package(task)):
         raise SystemExit(f"{task}: no passing oracle record at its current package hash")
@@ -121,14 +132,34 @@ def family():
 
 
 def frozen_family():
+    frozen = pinned_family()
+    for task in frozen["tasks"]:
+        if frozen["packages"].get(task) != build_tasks.package_hash(package(task)):
+            raise SystemExit(f"{task}: the frozen package changed")
+    return frozen
+
+
+def pinned_family():
+    """Read the published family identity and membership without checking mutable working-tree package copies."""
     if not FAMILY.is_file():
         raise SystemExit(f"no {FAMILY.name}: the family is frozen by `freeze` at 2026-12-15 20:00 PST")
     frozen = load(FAMILY)
     if frozen.get("identity") != family_identity(frozen):
         raise SystemExit("the frozen family's identity changed")
-    for task in frozen["tasks"]:
-        if frozen["packages"].get(task) != build_tasks.package_hash(package(task)):
-            raise SystemExit(f"{task}: the frozen package changed")
+    tasks = frozen.get("tasks")
+    if not isinstance(tasks, list) or not tasks or any(not isinstance(task, str) for task in tasks):
+        raise SystemExit("the frozen family's task membership is invalid")
+    members = set(tasks)
+    if len(members) != len(tasks):
+        raise SystemExit("the frozen family's task membership is duplicated")
+    for key in ("packages", "tiers", "sides"):
+        value = frozen.get(key)
+        if not isinstance(value, dict) or set(value) != members:
+            raise SystemExit(f"the frozen family's {key} membership differs from its tasks")
+    if any(tier not in ("T1", "T2", "T3", "T4") for tier in frozen["tiers"].values()):
+        raise SystemExit("the frozen family's tier schema is invalid")
+    if any(side not in ("search", "held-out") for side in frozen["sides"].values()):
+        raise SystemExit("the frozen family's side schema is invalid")
     return frozen
 
 
@@ -137,40 +168,193 @@ def family_identity(frozen):
                                      sort_keys=True).encode()).hexdigest()
 
 
+def l3_ref_commit_at(cutoff):
+    """Resolve the official L3 branch tip from its local reflog, as of the fixed cutoff."""
+    try:
+        current = git(CHECKOUT, "rev-parse", "--verify", L3_REF)
+        output = git(CHECKOUT, "reflog", "show", "--format=%H%x09%gD", "--date=unix", L3_REF)
+    except SystemExit as exc:
+        raise SystemExit(f"cannot resolve {L3_REF} cutoff history: {exc}") from None
+    entries = []
+    for row in output.splitlines():
+        pieces = row.split("\t", 1)
+        match = re.search(r"@\{(\d+)\}$", pieces[1]) if len(pieces) == 2 else None
+        if not match or not re.fullmatch(r"[0-9a-f]{40}", pieces[0]):
+            raise SystemExit(f"ambiguous {L3_REF} reflog format; refusing a cutoff freeze")
+        entries.append((pieces[0], int(match.group(1))))
+    if not entries or entries[0][0] != current:
+        raise SystemExit(f"ambiguous or unavailable {L3_REF} reflog; refusing a cutoff freeze")
+    if any(newer[1] < older[1] for newer, older in zip(entries, entries[1:])):
+        raise SystemExit(f"non-monotone {L3_REF} reflog; refusing an ambiguous cutoff freeze")
+    cutoff_second = int(cutoff)
+    selected = next(((commit, timestamp) for commit, timestamp in entries if timestamp <= cutoff_second), None)
+    if selected is None:
+        raise SystemExit(f"{L3_REF} has no reflog entry before the cutoff; refusing an unpinned freeze")
+    return selected[0]
+
+
+def l3_source_bytes(commit, path, optional=False):
+    try:
+        return git(CHECKOUT, "show", f"{commit}:{path}", raw=True)
+    except SystemExit as exc:
+        if optional:
+            return None
+        raise SystemExit(f"cutoff commit {commit} does not publish {path}: {exc}") from None
+
+
+def l3_source_file_digests(commit):
+    paths = (L3_TASKS_SOURCE, L3_ORACLE_SOURCE, L3_MINED_SOURCE, SEED_TASKS_SOURCE, FT1_ORACLE_SOURCE)
+    return {path: hashlib.sha256(data).hexdigest()
+            for path in paths if (data := l3_source_bytes(commit, path, optional=path != L3_TASKS_SOURCE)) is not None}
+
+
+def l3_package(commit, task):
+    if not task or Path(task).name != task or task in (".", ".."):
+        raise SystemExit(f"unsafe task id in L3's published list: {task!r}")
+    for base in ("experiments/plan_apply_check/l3/tasks", "experiments/seed_set/tasks"):
+        root = f"{base}/{task}"
+        listing = git(CHECKOUT, "ls-tree", "-r", "-z", "--full-tree", commit, "--", root, raw=True)
+        rows = []
+        for entry in listing.split(b"\0"):
+            if not entry:
+                continue
+            meta, raw_path = entry.split(b"\t", 1)
+            mode, object_type, object_id = meta.split(b" ", 2)
+            if object_type != b"blob" or mode not in (b"100644", b"100755"):
+                raise SystemExit(f"{task}: unsupported package entry at the cutoff commit")
+            relative = raw_path.decode("utf-8").removeprefix(root + "/")
+            content = git(CHECKOUT, "cat-file", "blob", object_id.decode("ascii"), raw=True)
+            rows.append(f"{relative}\0{hashlib.sha256(content).hexdigest()}\n")
+        if rows:
+            return root, hashlib.sha256("".join(sorted(rows)).encode()).hexdigest()
+    raise SystemExit(f"{task}: package is absent from the published L3 cutoff commit")
+
+
+def l3_task_rows(commit):
+    rows = []
+    for path in (SEED_TASKS_SOURCE, L3_MINED_SOURCE):
+        data = l3_source_bytes(commit, path, optional=True)
+        if data is None:
+            continue
+        try:
+            rows.extend(json.loads(line) for line in data.decode("utf-8").splitlines() if line)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"{path} is not valid task metadata at the cutoff: {exc}") from None
+    return rows
+
+
+def l3_task_row(rows, task):
+    matches = [row for row in rows if row.get("withheld_id") == task]
+    if not matches:
+        raise SystemExit(f"{task}: L3 published this task without its qualified metadata row")
+    return matches[-1]
+
+
+def l3_oracle_records(commit):
+    l3_data = l3_source_bytes(commit, L3_ORACLE_SOURCE, optional=True)
+    ft1_data = l3_source_bytes(commit, FT1_ORACLE_SOURCE, optional=True)
+    try:
+        l3_records = json.loads(l3_data) if l3_data is not None else {}
+        ft1_records = json.loads(ft1_data).get("tasks", {}) if ft1_data is not None else {}
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
+        raise SystemExit(f"oracle evidence is not valid at the cutoff: {exc}") from None
+    return ft1_records | l3_records
+
+
+def l3_inventory(cutoff):
+    commit = l3_ref_commit_at(cutoff)
+    source = l3_source_bytes(commit, L3_TASKS_SOURCE)
+    try:
+        published = json.loads(source)["tasks"]
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise SystemExit(f"{L3_TASKS_SOURCE} is not a valid published L3 task list: {exc}") from None
+    if not isinstance(published, list) or any(not isinstance(task, str) for task in published):
+        raise SystemExit(f"{L3_TASKS_SOURCE} must publish a list of task IDs")
+    if not published or len(published) != len(set(published)):
+        raise SystemExit("the L3 publication needs a nonempty, unique task list")
+    rows, oracles = l3_task_rows(commit), l3_oracle_records(commit)
+    packages, package_sources, tiers = {}, {}, {}
+    for task in published:
+        package_source, package_digest = l3_package(commit, task)
+        oracle = oracles.get(task)
+        if not oracle or not oracle.get("passed") or oracle.get("sha256") != package_digest:
+            raise SystemExit(f"{task}: published list and cutoff oracle/package qualification diverge; ask the L3 operator")
+        tier = l3_task_row(rows, task).get("tier")
+        if tier not in ("T1", "T2", "T3", "T4"):
+            raise SystemExit(f"{task}: cutoff metadata has no supported L3 tier; ask the L3 operator")
+        packages[task], package_sources[task], tiers[task] = package_digest, package_source, tier
+    return {"commit": commit, "tasks": published, "source_bytes": source, "packages": packages,
+            "package_sources": package_sources, "tiers": tiers, "source_files": l3_source_file_digests(commit)}
+
+
+def publish_once(path, value, refusal):
+    path = Path(path)
+    if path.exists():
+        raise SystemExit(refusal)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+        json.dump(value, out)
+        out.flush()
+        os.fsync(out.fileno())
+    try:
+        os.link(temporary, path)
+    except FileExistsError:
+        raise SystemExit(refusal) from None
+    finally:
+        temporary.unlink()
+
+
 def freeze():
-    """family.json from L3's list as it stands, once, with the list's sha256 and the time."""
+    """Publish the official L3 task list resolved from its reflog at the first cutoff, once."""
     if time.time() < FREEZE_AT:
         raise SystemExit("family freeze cannot precede 2026-12-15 20:00 PST")
     if FAMILY.exists():
         raise SystemExit(f"{FAMILY} exists: the family is frozen once")
-    listed = L3 / "tasks.json"
-    source = listed.read_bytes()
-    tasks = json.loads(source)["tasks"]
-    if not tasks or len(tasks) != len(set(tasks)):
-        raise SystemExit("the freeze needs a nonempty, unique task list")
-    for task in tasks:
-        oracle_entry(task)
-    tiers = {task: row_of(task)["tier"] for task in tasks}
-    frozen = {"frozen_at": time.time(), "source": str(listed.relative_to(CHECKOUT)),
-              "sha256": hashlib.sha256(source).hexdigest(), "tasks": tasks,
-              "packages": {task: build_tasks.package_hash(package(task)) for task in tasks},
+    inventory = l3_inventory(FREEZE_AT)
+    tasks, tiers = inventory["tasks"], inventory["tiers"]
+    frozen = {"frozen_at": time.time(), "source": L3_TASKS_SOURCE,
+              "sha256": hashlib.sha256(inventory["source_bytes"]).hexdigest(), "tasks": tasks,
+              "packages": inventory["packages"], "package_sources": inventory["package_sources"],
               "tiers": tiers, "tier_groups": [["T1", "T2"], ["T3", "T4"]],
               "split_seed": SPLIT_SEED, "calibration_seed": CALIBRATION_SEED,
               "sides": split_from_tiers(tasks, tiers),
-              "calibration": sorted(tasks, key=lambda t: rank(CALIBRATION_SEED, t))[:CALIBRATION_SIZE]}
+              "calibration": sorted(tasks, key=lambda t: rank(CALIBRATION_SEED, t))[:CALIBRATION_SIZE],
+              "source_ref": L3_REF, "source_commit": inventory["commit"],
+              "source_cutoff": FREEZE_AT,
+              "source_files": inventory["source_files"]}
     frozen["identity"] = family_identity(frozen)
-    # Publish a fully written file without overwriting a concurrent freeze.
-    with tempfile.NamedTemporaryFile(mode="w", dir=FAMILY.parent, delete=False) as out:
-        temporary = Path(out.name)
-        json.dump(frozen, out)
-        out.flush()
-        os.fsync(out.fileno())
-    try:
-        os.link(temporary, FAMILY)
-    except FileExistsError:
-        raise SystemExit(f"{FAMILY} exists: the family is frozen once") from None
-    finally:
-        temporary.unlink()
+    publish_once(FAMILY, frozen, f"{FAMILY} exists: the family is frozen once")
+
+
+def freeze_second():
+    """Publish only newly listed, oracle-qualified L3 tasks as held-out, once, even when the delta is empty."""
+    if time.time() < SECOND_FREEZE_AT:
+        raise SystemExit("second family freeze cannot precede 2026-12-22 20:00 PST")
+    if SECOND_FAMILY.exists():
+        raise SystemExit(f"{SECOND_FAMILY} exists: the second family is frozen once")
+    parent = pinned_family()
+    inventory = l3_inventory(SECOND_FREEZE_AT)
+    parent_tasks = set(parent["tasks"])
+    omitted = [task for task in parent["tasks"] if task not in inventory["tasks"]]
+    changed = [task for task in parent["tasks"] if task in inventory["packages"]
+               and inventory["packages"][task] != parent["packages"].get(task)]
+    if changed:
+        raise SystemExit(f"first-family package bytes changed in the second cutoff publication {changed}; "
+                         "preserve the first cohorts and ask the L3 operator")
+    tasks = [task for task in inventory["tasks"] if task not in parent_tasks]
+    packages = {task: inventory["packages"][task] for task in tasks}
+    package_sources = {task: inventory["package_sources"][task] for task in tasks}
+    frozen = {"schema": "seed-select-second-family-v1", "frozen_at": time.time(),
+              "parent_family_identity": parent["identity"], "tasks": tasks,
+              "packages": packages, "package_sources": package_sources,
+              "sides": dict.fromkeys(tasks, "held-out"), "omitted_parent_tasks": omitted,
+              "source_ref": L3_REF,
+              "source_commit": inventory["commit"], "source_cutoff": SECOND_FREEZE_AT,
+              "source": L3_TASKS_SOURCE,
+              "sha256": hashlib.sha256(inventory["source_bytes"]).hexdigest(),
+              "source_files": inventory["source_files"]}
+    frozen["identity"] = family_identity(frozen)
+    publish_once(SECOND_FAMILY, frozen, f"{SECOND_FAMILY} exists: the second family is frozen once")
 
 
 def rank(seed, task):
@@ -1090,6 +1274,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("family")
     sub.add_parser("freeze")
+    sub.add_parser("freeze-second")
     sub.add_parser("wide").add_argument("--tasks", nargs="+", required=True)
     oracle = sub.add_parser("wide-oracle")
     oracle.add_argument("--runtime", type=Path, required=True)
@@ -1120,6 +1305,8 @@ def main(argv=None):
         print(json.dumps({"tasks": tasks, "split": split(tasks), "calibration": calibration(tasks)}, indent=1))
     elif args.command == "freeze":
         freeze()
+    elif args.command == "freeze-second":
+        freeze_second()
     elif args.command == "wide":
         print(json.dumps({t: dict(zip(("nodes", "left_out"), wide_nodes(t))) for t in args.tasks}, indent=1))
     elif args.command == "wide-oracle":

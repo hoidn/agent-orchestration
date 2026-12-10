@@ -1,7 +1,9 @@
 """Runner gates and evidence, without provider calls or an actual family freeze."""
 
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +15,54 @@ from experiments.seed_select import run as kit
 def observed(ledger, cell, passed=True, **kwargs):
     return kit.record(ledger, "settle", cell=cell, status="observed", passed=passed,
                       usd=0.01, tokens={"input": 1}, usd_missing=[], **kwargs)
+
+
+L3_REF = "refs/heads/pivot/plan-apply-l3"
+L3_TASKS = "experiments/plan_apply_check/l3/tasks.json"
+
+
+def published_l3_repo(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    kit.git(repo, "init", "-q")
+    kit.git(repo, "switch", "-qc", "pivot/plan-apply-l3")
+    kit.git(repo, "config", "user.name", "seed select test")
+    kit.git(repo, "config", "user.email", "seed-select@example.invalid")
+    monkeypatch.setattr(kit, "CHECKOUT", repo)
+    monkeypatch.setattr(kit, "L3", repo / "experiments/plan_apply_check/l3")
+    monkeypatch.setattr(kit, "FAMILY", tmp_path / "family.json")
+    monkeypatch.setattr(kit, "SECOND_FAMILY", tmp_path / "second_family.json", raising=False)
+    return repo
+
+
+def commit_published_tasks(repo, tasks, published_at, package_contents=None, ft1_oracle=None):
+    l3 = repo / "experiments/plan_apply_check/l3"
+    l3.mkdir(parents=True, exist_ok=True)
+    (l3 / "tasks.json").write_text(json.dumps({"tasks": tasks}, indent=2) + "\n")
+    rows = []
+    oracle = {}
+    for task in tasks:
+        package = l3 / "tasks" / task
+        package.mkdir(parents=True, exist_ok=True)
+        content = (package_contents or {}).get(task, f"tests/test_{task}.py::test_hidden\n")
+        (package / "hidden_tests.txt").write_text(content)
+        package_digest = hashlib.sha256("".join(
+            f"{path.relative_to(package).as_posix()}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n"
+            for path in sorted(p for p in package.rglob("*") if p.is_file())
+        ).encode()).hexdigest()
+        oracle[task] = {"passed": True, "sha256": package_digest,
+                        "expected_base_failing": [f"tests/test_{task}.py::test_hidden"]}
+        rows.append({"withheld_id": task, "tier": "T1"})
+    (l3 / "mined.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (l3 / "oracle.json").write_text(json.dumps(oracle, sort_keys=True) + "\n")
+    ft1 = repo / "experiments/ft1/oracle.json"
+    ft1.parent.mkdir(parents=True, exist_ok=True)
+    ft1.write_text(json.dumps({"tasks": ft1_oracle or {}}, sort_keys=True) + "\n")
+    kit.git(repo, "add", "-A")
+    when = datetime.fromtimestamp(published_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")
+    kit.git(repo, "commit", "--allow-empty", "-qm", "publish L3 tasks",
+            env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    return kit.git(repo, "rev-parse", L3_REF)
 
 
 @pytest.mark.parametrize("passes", [(True, True, None), (False, False, None)])
@@ -124,14 +174,8 @@ def test_codex_weekly_reserve_is_monotone_until_a_verified_new_period(tmp_path, 
 
 
 def test_freeze_rejects_early_then_publishes_once_atomically(tmp_path, monkeypatch):
-    monkeypatch.setattr(kit, "FAMILY", tmp_path / "family.json")
-    monkeypatch.setattr(kit, "L3", tmp_path / "l3")
-    monkeypatch.setattr(kit, "CHECKOUT", tmp_path)
-    kit.L3.mkdir()
-    (kit.L3 / "tasks.json").write_text(json.dumps({"tasks": ["t"]}))
-    monkeypatch.setattr(kit, "oracle_entry", lambda t: {})
-    monkeypatch.setattr(kit, "row_of", lambda t: {"tier": "T1"})
-    monkeypatch.setattr(kit.build_tasks, "package_hash", lambda p: "hash")
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["t"], kit.FREEZE_AT - 60)
     monkeypatch.setattr(kit.time, "time", lambda: 0)
     with pytest.raises(SystemExit, match="2026-12-15"):
         kit.freeze()
@@ -146,6 +190,152 @@ def test_freeze_rejects_early_then_publishes_once_atomically(tmp_path, monkeypat
     with ThreadPoolExecutor(2) as pool:
         assert sum(pool.map(attempt, range(2))) == 1
     assert kit.family() == ["t"]
+
+
+def test_late_first_freeze_uses_the_l3_publication_at_its_cutoff(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    cutoff_commit = commit_published_tasks(repo, ["at-cutoff"], kit.FREEZE_AT - 60)
+    commit_published_tasks(repo, ["at-cutoff", "later-task"], kit.FREEZE_AT + 60)
+    monkeypatch.setattr(kit.time, "time", lambda: kit.FREEZE_AT + 3600)
+
+    kit.freeze()
+
+    frozen = kit.load(kit.FAMILY)
+    assert frozen["tasks"] == ["at-cutoff"]
+    assert frozen["source_ref"] == L3_REF
+    assert frozen["source_commit"] == cutoff_commit
+    assert frozen["source"] == L3_TASKS
+    source_bytes = kit.git(repo, "show", f"{cutoff_commit}:{L3_TASKS}", raw=True)
+    assert frozen["sha256"] == hashlib.sha256(source_bytes).hexdigest()
+    assert frozen["packages"] == {"at-cutoff": kit.build_tasks.package_hash(kit.L3 / "tasks/at-cutoff")}
+    assert kit.family() == ["at-cutoff"]
+
+
+def test_second_freeze_publishes_only_new_tasks_from_its_cutoff(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["first-task"], kit.FREEZE_AT - 60)
+    second_cutoff = kit.FREEZE_AT + 7 * 86400
+    second_commit = commit_published_tasks(repo, ["held-out-task"], second_cutoff - 60)
+    commit_published_tasks(repo, ["held-out-task", "published-later"], second_cutoff + 60)
+    monkeypatch.setattr(kit.time, "time", lambda: second_cutoff + 3600)
+    kit.freeze()
+    first_bytes = kit.FAMILY.read_bytes()
+    first = kit.load(kit.FAMILY)
+
+    kit.main(["freeze-second"])
+
+    second = kit.load(kit.SECOND_FAMILY)
+    assert kit.FAMILY.read_bytes() == first_bytes
+    assert first["tasks"] == ["first-task"]
+    assert second["schema"] == "seed-select-second-family-v1"
+    assert second["parent_family_identity"] == first["identity"]
+    assert second["source_ref"] == L3_REF
+    assert second["source_commit"] == second_commit
+    assert second["tasks"] == ["held-out-task"]
+    assert second["omitted_parent_tasks"] == ["first-task"]
+    assert second["sides"] == {"held-out-task": "held-out"}
+    assert set(second["packages"]) == {"held-out-task"}
+    assert second["identity"] == kit.family_identity(second)
+
+
+def test_second_freeze_records_a_valid_empty_delta_and_refuses_rewrite(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["first-task"], kit.FREEZE_AT - 60)
+    second_cutoff = kit.FREEZE_AT + 7 * 86400
+    commit_published_tasks(repo, ["first-task"], second_cutoff + 60)
+    monkeypatch.setattr(kit.time, "time", lambda: second_cutoff + 3600)
+    kit.freeze()
+    monkeypatch.setattr(kit.time, "time", lambda: second_cutoff - 1)
+    with pytest.raises(SystemExit, match="2026-12-22"):
+        kit.freeze_second()
+    monkeypatch.setattr(kit.time, "time", lambda: second_cutoff + 3600)
+
+    kit.freeze_second()
+
+    saved = kit.SECOND_FAMILY.read_bytes()
+    second = json.loads(saved)
+    assert second["tasks"] == []
+    assert second["packages"] == {}
+    assert second["sides"] == {}
+    assert second["parent_family_identity"] == kit.load(kit.FAMILY)["identity"]
+    with pytest.raises(SystemExit, match="exists|once"):
+        kit.freeze_second()
+    assert kit.SECOND_FAMILY.read_bytes() == saved
+
+
+def test_second_freeze_refuses_a_changed_first_cohort_package(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    first_commit = commit_published_tasks(repo, ["first-task"], kit.FREEZE_AT - 60)
+    second_cutoff = kit.FREEZE_AT + 7 * 86400
+    commit_published_tasks(repo, ["first-task", "new-task"], second_cutoff - 60,
+                           package_contents={"first-task": "rewritten package\n"})
+    monkeypatch.setattr(kit.time, "time", lambda: second_cutoff + 3600)
+    kit.freeze()
+    pinned = tmp_path / "pinned-first-task"
+    pinned.mkdir()
+    pinned_source = kit.git(
+        repo, "show", f"{first_commit}:experiments/plan_apply_check/l3/tasks/first-task/hidden_tests.txt", raw=True)
+    (pinned / "hidden_tests.txt").write_bytes(pinned_source)
+    monkeypatch.setattr(kit, "package", lambda task: pinned if task == "first-task" else pytest.fail(task))
+
+    with pytest.raises(SystemExit, match="first-family package.*changed|preserve"):
+        kit.freeze_second()
+    assert not kit.SECOND_FAMILY.exists()
+
+
+def test_second_freeze_uses_pinned_parent_when_worktree_changes_after_cutoff(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["first-task"], kit.FREEZE_AT - 60)
+    second_cutoff = kit.FREEZE_AT + 7 * 86400
+    second_commit = commit_published_tasks(repo, ["first-task", "new-task"], second_cutoff - 60)
+    commit_published_tasks(repo, ["first-task", "new-task", "published-later"], second_cutoff + 60,
+                           package_contents={"first-task": "changed after the cutoff\n"})
+    monkeypatch.setattr(kit.time, "time", lambda: second_cutoff + 3600)
+    kit.freeze()
+
+    kit.freeze_second()
+
+    second = kit.load(kit.SECOND_FAMILY)
+    assert second["source_commit"] == second_commit
+    assert second["tasks"] == ["new-task"]
+    assert second["omitted_parent_tasks"] == []
+
+
+def test_freeze_uses_the_newest_ref_update_timestamped_at_the_cutoff(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["before-boundary"], kit.FREEZE_AT - 60)
+    commit_published_tasks(repo, ["before-boundary", "boundary-first"], kit.FREEZE_AT)
+    newest = commit_published_tasks(repo, ["before-boundary", "boundary-first", "boundary-latest"], kit.FREEZE_AT)
+    monkeypatch.setattr(kit.time, "time", lambda: kit.FREEZE_AT + 3600)
+
+    kit.freeze()
+
+    frozen = kit.load(kit.FAMILY)
+    assert frozen["tasks"] == ["before-boundary", "boundary-first", "boundary-latest"]
+    assert frozen["source_commit"] == newest
+
+
+def test_freeze_refuses_non_monotone_reflog_timestamps(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["before"], kit.FREEZE_AT - 100)
+    commit_published_tasks(repo, ["before", "later"], kit.FREEZE_AT + 100)
+    commit_published_tasks(repo, ["before", "reordered"], kit.FREEZE_AT - 50)
+    monkeypatch.setattr(kit.time, "time", lambda: kit.FREEZE_AT + 3600)
+
+    with pytest.raises(SystemExit, match="non-monotone"):
+        kit.freeze()
+
+
+def test_l3_oracle_entry_takes_precedence_over_stale_ft1_overlap(tmp_path, monkeypatch):
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, ["overlap"], kit.FREEZE_AT - 60,
+                           ft1_oracle={"overlap": {"passed": False, "sha256": "stale"}})
+    monkeypatch.setattr(kit, "FT1_ORACLE", repo / "experiments/ft1/oracle.json")
+    monkeypatch.setattr(kit.time, "time", lambda: kit.FREEZE_AT + 3600)
+
+    kit.freeze()
+
+    assert kit.oracle_entry("overlap")["passed"] is True
 
 
 def test_wide_tail_uses_approved_placement_and_refuses_unavailable_nodes(tmp_path, monkeypatch):
@@ -398,14 +588,8 @@ def test_wide_oracle_runs_real_approved_fixture_and_reference_patch(tmp_path, mo
 
 
 def test_family_freezes_tiers_sides_and_calibration_before_external_metadata_changes(tmp_path, monkeypatch):
-    monkeypatch.setattr(kit, "FAMILY", tmp_path / "family.json")
-    monkeypatch.setattr(kit, "L3", tmp_path / "l3")
-    monkeypatch.setattr(kit, "CHECKOUT", tmp_path)
-    kit.L3.mkdir()
-    (kit.L3 / "tasks.json").write_text(json.dumps({"tasks": list("abcde")}))
-    monkeypatch.setattr(kit, "oracle_entry", lambda task: {})
-    monkeypatch.setattr(kit.build_tasks, "package_hash", lambda package: "hash")
-    monkeypatch.setattr(kit, "row_of", lambda task: {"tier": "T1"})
+    repo = published_l3_repo(tmp_path, monkeypatch)
+    commit_published_tasks(repo, list("abcde"), kit.FREEZE_AT - 60)
     monkeypatch.setattr(kit.time, "time", lambda: 2_000_000_000)
     kit.freeze()
     frozen = kit.load(kit.FAMILY)
