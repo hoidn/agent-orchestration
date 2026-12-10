@@ -55,7 +55,7 @@ figures, so no family is qualified for this experiment.
 | --- | --- | --- | --- | --- |
 | `opus` | Claude Code | `claude-opus-5-5` | high | 30 |
 | `astra` | Codex | `gpt-6.2-astra` | high | 30 |
-| `carbon` | Antigravity CLI | `gemini-4-carbon` | high | 30 |
+| `carbon` | Antigravity CLI | `gemini-4-carbon-high` (the CLI's ids carry the effort; priced by the `gemini-4-carbon` row) | high | 30 |
 | `haiku` (breadth arm) | Claude Code | `claude-haiku-5-5` | medium | 30 |
 | `luna` (breadth arm) | Codex | `gpt-6-luna` | medium | 30 |
 
@@ -88,10 +88,13 @@ with the lowest priced cost per distinct novel compiled proposal proposes in the
 
 **Caps.** 30 calls an author; priced ceiling USD 80 for the experiment, USD 20 of it for the first five calls of
 each author. A call reserves its worst case before it starts (USD 2.00 `opus` and `astra`, 1.50 `carbon`, 0.30
-`haiku` and `luna`) and the run carries the runtime's `--max-cost-usd` at that figure; a start that would take
+`haiku` and `luna`) and the run carries the runtime's `--max-cost-usd` at that figure (not for `carbon`, whose model
+id has no price row of its own: its reservation, its 900 s limit and the wall-clock guard bound it); a start that would take
 settled cost plus open reservations past the ceiling is refused. Two calls in flight at most.
 
-**Stops.** A usage limit (pause; exit 4). Three `error` calls in a row by one author end that author's part. Any
+**Stops.** A usage limit (pause; exit 4). Three `error` calls in a row by one author end that author's part. The
+Gemini quota is read with `agy usage` before the first `carbon` call, before every fifth and after the last; below
+15% remaining on either of its two meters no `carbon` call starts (at zero the CLI draws paid credits). Any
 record with a model id containing `fable`, or any call that ran without complete priced usage, stops the tranche
 (exit 5).
 
