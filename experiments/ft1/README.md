@@ -3,7 +3,7 @@
 The kit of FT-1's stage A: four arms (a three-step Sonnet pipeline and single agents on Sonnet, Haiku and Luna) on
 eight check-withheld tasks of seed-set study 2, each run scored by its package's hidden set. The
 [plan](../../docs/plans/2026-12-09-ft1-stage-a-plan.md) owns the design, the caps, the rules and the ledger; this page
-only routes. **Not approved: nothing here may spend until the plan's ledger holds an approval row.** Commands are for
+only routes. **Stage A is approved (2026-12-09, the plan's ledger); the launcher spends only under the ledger's last approval row.** Commands are for
 this machine and are not copyable examples.
 
 | File | What it is |

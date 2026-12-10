@@ -130,6 +130,11 @@ exact `claude-sonnet-5-5` / `gpt-5.6-terra` cap, including Fable refusal. An OMP
 and arm sessions
 are restricted to the shimmed Claude and Codex CLIs; an OMP shim with the
 same recording, sandbox and guard is a prerequisite before OMP is used.
+A mutator writes workflows, so the model it runs on is chosen by the owner's
+rule of 2026-12-09 (`AGENTS.md`, experiment rules, "Who writes a workflow"):
+a strong author, not the cost default. The guard above still enforces the
+Sonnet/Terra cap exactly and would refuse a stronger mutator; its allowlist
+is not yet changed. Tranches frozen before that date keep their bound models.
 Within that restriction the session is ordinary (configured tools, project
 instructions, skills, context management, LSP). An interface narrows the edit
 scope validation accepts, never the agent's facilities; `--no-tools`,
