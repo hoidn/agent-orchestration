@@ -642,7 +642,7 @@ screen   9 forks, 18 provider calls, USD 0.0492 priced
          the same 9 as whole runs, from the parent's recorded usage: 27 calls, USD 0.0852
 tuned    /tmp/forkdemo/tune/tuned.patch: 2 sites changed
 confirm  1 whole runs of the patched program: the check passed 1/1, 3 calls, USD 0.0044 priced
-result   1 of 1 whole runs of the tuned program passed the check at 36.7% of the parent's priced cost (USD 0.0120).
+result   1 of 1 whole runs of the tuned program passed the check at 36.7% of the parent's priced cost (USD 0.0120). The confirmation is on the same task and parent that chose the settings: not held-out evidence.
          Fork rows are screening evidence (inherited) and are not counted here. One parent: no rate is claimed.
 ```
 
@@ -668,7 +668,10 @@ runs. `tuned`, `confirm` and `result` are about the combined choice, run whole
 from the first snapshot under new run ids: only those runs are a result. Forks
 are screening evidence, one sample each on one shared prefix. When choices
 that passed at their own steps fail together, a `combined` line says so,
-`result` counts the failure, and `tune` exits 1: the patch is not confirmed.
+`result` counts the failure, and `tune` exits 1: the patch is not confirmed,
+as it is with `--confirm 0` or a stop before the whole runs. The `result` line
+also says the confirmation ran on the same task and parent that chose the
+settings, so it is not held-out evidence.
 After a stop (a cap, unmetered usage, Ctrl-C) a `stopped` line says how many
 sites were not screened, and no patch is named unless it was written. A site whose setting is not a literal is listed on
 a `skip` line and not screened; any other site `fork` would refuse refuses the
