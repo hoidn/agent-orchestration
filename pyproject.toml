@@ -37,6 +37,7 @@ exclude = ["orchestrator.demo", "orchestrator.demo.*"]
 "orchestrator.providers.schemas" = ["*.json"]
 "orchestrator.providers.inference_assets" = ["*.json"]
 "orchestrator.workflow_lisp" = ["stdlib_modules/**/*.orc"]
+"orchestrator.planning_assets" = ["*.orc", "*.md"]
 "orchestrator.omp_assets" = ["confs/**/*.yml", "confs/**/*.md"]
 "orchestrator.review_assets" = ["review_panel.orc", "seats.json", "standards/*.md"]
 

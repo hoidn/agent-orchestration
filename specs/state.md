@@ -731,6 +731,19 @@ before any flat-route status or schema check.
 6. A second writer on the run root and a competing run in the workspace are
    refused; the codes are in [CLI](cli.md#diagnostics).
 
+Snapshots and forks ([CLI](cli.md#run-fork-and-tune-prototype)) add no file and no
+field to a run root. A snapshot directory, `DIR/<run id>/<seq>/`, and its
+`index.jsonl` lie outside the workspace and are not run state: the runtime writes
+them when an invocation asks and never reads them. A fork's run root is a copy
+of its parent's, at the same relative place in the fork's workspace, cut back to
+what existed when the snapshot was taken: the journal's first `journal_bytes`, the
+attempt directories started before them, and no `state.json`. It carries the
+parent's run id; the fork then appends to its own copy only, under the ordinary
+records (`rebased` for a changed setting, none of its own for `--rerun`).
+`FORK_DIR/fork.json` and `tune`'s `OUT/tune.jsonl` are evidence beside run roots,
+read by no runtime path (`resume` and `invalidate` test only whether a
+`fork.json` lies beside the working directory, to refuse a fork's workspace).
+
 Commands, resume precedence, the diagnostic table and invalidation are in
 [CLI](cli.md#evaluated-execution-target-235); command and provider requests,
 closure evidence and typed input documents in

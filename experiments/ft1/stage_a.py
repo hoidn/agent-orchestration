@@ -57,6 +57,12 @@ PER_CALL_USD = {S: 1.50, H: 0.50, L: 0.50}  # the worst case a call reserves (FT
 CAPS = {"wiring": {S: 4, H: 1, L: 1}, "stage-a": {S: 32, H: 8, L: 8}}
 CEILING_USD = {"wiring": 7.0, "stage-a": 40.0}
 WIDTH = 2  # units in flight at once
+# Built-in tools a CLI release or a server-side feature flag added after the harness's allowlist was frozen. Each is
+# denied in every Claude unit's own user settings, so a session's tool surface stays the frozen one (the stopped
+# wiring check of 2026-12-09: McpTaskCheck in the second call of a pipeline, after the first had cached the flags).
+DENIED_TOOLS = ("McpTaskCheck",)
+PINS = {"claude": "2.1.339 (Claude Code)", "codex": "codex-cli 0.171.0"}  # the CLIs a paid run must find
+CLAUDE_SHA256 = "d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe"  # that 2.1.339 binary (study 2's pin)
 FIELDS = ("input", "output", "cache_read", "cache_write")
 SECRET_NAMES = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.I)
 APPROVAL = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|\n]*\bAPPROVE ft1-stage-a\b([^|\n]*)", re.M)
@@ -287,14 +293,32 @@ def require_clean_environment():
 
 
 def cli_versions(mode):
-    """`--version` of the `claude` and `codex` on PATH: stand-ins in a rehearsal, never stand-ins in a paid run."""
+    """`--version`, resolved path and sha256 of the `claude` and `codex` on PATH: stand-ins in a rehearsal, exactly
+    the pinned versions (`PINS`) in a paid run."""
     found = {}
     for cli in ("claude", "codex"):
         done = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=60)
-        found[cli] = (done.stdout or done.stderr).strip()
-        if done.returncode or (("stand-in" in found[cli]) != (mode == "rehearsal")):
-            raise SystemExit(f"{cli} --version gave {found[cli]!r} (exit {done.returncode}) in a {mode} run")
+        version = (done.stdout or done.stderr).strip()
+        wanted = "stand-in" in version if mode == "rehearsal" else version == PINS[cli]
+        if done.returncode or not wanted:
+            raise SystemExit(f"{cli} --version gave {version!r} (exit {done.returncode}) in a {mode} run")
+        path = Path(shutil.which(cli)).resolve()
+        found[cli] = {"version": version, "path": str(path),
+                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    if mode == "live" and found["claude"]["sha256"] != CLAUDE_SHA256:
+        raise SystemExit(f"{found['claude']['path']} is not the pinned 2.1.339 binary (sha256 {CLAUDE_SHA256})")
     return found
+
+
+def deny_tools(home):
+    """Add `DENIED_TOOLS` to the permission denials of a unit's own Claude user settings (`~/.claude/settings.json`
+    of its private home, which its sessions read beneath the harness's managed settings)."""
+    path = Path(home) / ".claude" / "settings.json"
+    settings = json.loads(path.read_text()) if path.is_file() else {}
+    permissions = settings.setdefault("permissions", {})
+    permissions["deny"] = sorted(set(permissions.get("deny") or []) | set(DENIED_TOOLS))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=1) + "\n")
 
 
 def require_chatgpt_login():
@@ -368,6 +392,8 @@ def prepare_cell(ctx, task, arm):
     unit = load(records / "record.json")
     if (bound := study.bound_model(records, unit, cli)) != model:
         raise SystemExit(f"{records}: prepared for {bound}, not {model}")
+    if cli == "claude":
+        deny_tools(unit["sandbox"]["home"])
     candidate = Path(unit["candidates"][0])
     for name in study.BOUNDARIES:
         shutil.copyfile(SEED_SET / "programs" / name, candidate / name)

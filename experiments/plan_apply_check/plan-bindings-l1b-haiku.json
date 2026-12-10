@@ -1,0 +1,59 @@
+{
+  "schema": "orchestrator-plan-bindings.v1",
+  "planner": {
+    "template": "claude_unrestricted_workspace",
+    "model": "claude-haiku-5-5",
+    "effort": "high"
+  },
+  "roles": {
+    "worker": {
+      "template": "claude_unrestricted_workspace",
+      "model": "claude-sonnet-5-5",
+      "effort": "high",
+      "use": "writes and edits files"
+    },
+    "reviewer": {
+      "template": "codex_unrestricted_workspace",
+      "model": "gpt-6-luna",
+      "effort": "high",
+      "use": "reviews; is told to change no files"
+    },
+    "scout": {
+      "template": "claude_unrestricted_workspace",
+      "model": "claude-haiku-5-5",
+      "effort": "high",
+      "use": "reads code and answers questions; is told to change no files"
+    }
+  },
+  "commands": {
+    "tests": {
+      "argv": [
+        "python",
+        "-m",
+        "pytest",
+        "-q"
+      ],
+      "use": "the test suite"
+    },
+    "lint": {
+      "argv": [
+        "python",
+        "-m",
+        "pyflakes",
+        "."
+      ],
+      "use": "the linter"
+    },
+    "commit": {
+      "argv": [
+        "git",
+        "commit",
+        "-a",
+        "-m",
+        "automated change"
+      ],
+      "use": "commits every changed tracked file"
+    }
+  },
+  "max_agent_steps": 12
+}

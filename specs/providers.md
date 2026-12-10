@@ -1208,6 +1208,13 @@ steps:
 The command rows above are template data. A built-in `claude*`/`codex*`/`agy` name is launched through its
 metered command (next section); `<name>_plain` launches the row's command as written.
 
+A fork ([CLI](cli.md#run-fork-and-tune-prototype)) runs its calls at the parent's
+working directory, so it shares with its parent whatever an agent CLI keeps under the
+home directory keyed by that directory (Claude Code has a `projects` directory there);
+a fork does not restore that state, and what each CLI keeps per directory is not
+established. A fork's and `tune`'s priced costs use the recorded usage and the packaged
+price table at ordinary rates, as `report` does.
+
 Every evaluated provider, agent-turn and phased attempt writes `usage.json` beside its `stdout.txt`
 in `effects/<sha>/attempt-<n>/`, failed attempts included, with two exceptions: an attempt whose
 process was killed before its evidence was written (it holds `prompt.txt` and the output files written

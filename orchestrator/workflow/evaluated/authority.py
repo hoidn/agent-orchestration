@@ -86,6 +86,8 @@ class RunAuthority:
     # child builds its own authority and keeps the defaults, so its calls are never retried.
     max_retries: int = field(default=0, compare=False, repr=False)
     retry_delay_ms: int = field(default=DEFAULT_DELAY_MS, compare=False, repr=False)
+    # This invocation's `--snapshots DIR` (snapshots.py); never stored, not authority.
+    snapshot_root: Path | None = field(default=None, compare=False, repr=False)
     # The run's earlier programs (C10), each with the offset of the `rebased` record that ended it; `program` is the
     # current one. () for a run that never switched program.
     earlier: tuple[tuple[ClosedProgram, int], ...] = field(default=(), repr=False)

@@ -3,7 +3,8 @@ through `run_stage_a.sh` in its rehearsal mode, scored by the packages' real hid
 readout. No model is called and no real CLI is started.
 
 The stand-ins are seed-set study 2's scripted `claude` and `codex` (tests/experiments/seed_set_offline_support.py;
-the `codex` also answers `login status` as a ChatGPT login), behind the comparison harness's real shims, sandbox and
+the `claude` also prints an init event offering a built-in tool outside the frozen allowlist unless its settings
+deny it, and the `codex` answers `login status` as a ChatGPT login), behind the comparison harness's real shims, sandbox and
 model guard, on a closed PATH, with an empty HOME that holds only stand-in login files. Per task (its place k in the
 selection) they write the reference fix, a wrong fix, or nothing, by `SCENARIOS[k % 4]`: which arm's model fixes on
 which of its calls in the unit (a pipeline's calls are its plan, change and repair). The full rehearsal also cuts one
@@ -48,6 +49,16 @@ SCENARIOS = [("reference", {H: 1, S: 1, L: None}),   # Haiku, Sonnet and the pip
              ("reference", {H: 1, S: 2, L: 1}),      # the pipeline fixes at its change; Sonnet alone does nothing
              ("wrong", {H: 1, S: 1, L: 1}),          # every arm writes a wrong fix
              ("reference", {H: None, S: 3, L: 1})]   # the pipeline fixes at its repair; Luna fixes
+# The init event a Claude CLI prints first, listing a built-in tool added after the frozen allowlist (McpTaskCheck)
+# unless the managed or the user settings deny it, as the real CLI dropped the denied web tools (study 2, 2026-12-07)
+INIT_EVENT = (
+    'import json as _json\n_denied = set()\n'
+    'for _path in (Path("/etc/claude-code/managed-settings.json"), Path(os.environ["HOME"], ".claude", "settings.json")):\n'
+    '    if _path.is_file():\n'
+    '        _denied |= set((_json.loads(_path.read_text()).get("permissions") or {}).get("deny") or [])\n'
+    'print(_json.dumps({"type": "system", "subtype": "init", "tools": sorted(\n'
+    '    {"Bash", "Edit", "Read", "Write", "McpTaskCheck"} - _denied)}), flush=True)\n')
+MODEL_LINE = 'model = sys.argv[sys.argv.index("--model") + 1]\n'
 LOGIN_STATUS = 'if sys.argv[1:] == ["login", "status"]:\n    print("Logged in using ChatGPT")\n    sys.exit(0)\n'
 
 
@@ -79,8 +90,15 @@ def stand_in_plan(selected, only):
     return {"tasks": dict(sorted(tasks.items(), key=lambda item: -len(item[1]["marker"])))}
 
 
+def claude_stand_in():
+    """Study 2's scripted `claude`, printing `INIT_EVENT` first on every call."""
+    if MODEL_LINE not in STUB:
+        raise SystemExit("the scripted claude no longer reads its --model as the rehearsal expects")
+    return STUB.replace(MODEL_LINE, MODEL_LINE + INIT_EVENT, 1)
+
+
 def install_stand_ins(fakebin, home):
-    (fakebin / "claude").write_text(STUB)
+    (fakebin / "claude").write_text(claude_stand_in())
     (fakebin / "codex").write_text(CODEX_STUB.replace("from pathlib import Path\n", "from pathlib import Path\n"
                                                       + LOGIN_STATUS, 1))
     for name in ("claude", "codex"):
