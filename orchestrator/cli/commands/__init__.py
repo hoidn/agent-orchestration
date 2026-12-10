@@ -6,6 +6,8 @@ __all__ = [
     'compile_workflow',
     'explain_workflow',
     'run_workflow',
+    'plan_workflow',
+    'apply_workflow',
     'repl_workflow',
     'RunWorkflowResult',
     'prompt_workflow',
@@ -25,7 +27,7 @@ def __getattr__(name: str):
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     owner = {
-        "RunWorkflowResult": "run", "monitor_workflows": "monitor",
+        "RunWorkflowResult": "run", "monitor_workflows": "monitor", "apply_workflow": "plan",
         "human_input_command": "human_input",
         "provider_materialization_submit_workflow": "provider_materialization",
     }.get(name, name.removesuffix("_workflow"))

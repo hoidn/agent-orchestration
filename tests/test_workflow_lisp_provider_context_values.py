@@ -41,6 +41,11 @@ def _expression_syntax(source: str) -> SyntaxNode:
     )
 
 
+def _operand_never_elaborated(operand: object, _value_env: object) -> object:
+    """A `let*` operand is bound before the call without a trial elaboration."""
+    raise AssertionError(f"unexpected trial elaboration of {operand!r}")
+
+
 def test_provider_result_elaborates_portable_context_operand_and_capture() -> None:
     expr = elaborate_expression(
         _expression_syntax(
@@ -184,6 +189,7 @@ def test_wcc_prebinds_a_computed_provider_context_operand() -> None:
         value_env={"seed": context_type},
         workflow_return_types={},
         procedure_return_types={},
+        elaborate_value=_operand_never_elaborated,
     )
 
     assert isinstance(rewritten.context_expr, NameExpr)

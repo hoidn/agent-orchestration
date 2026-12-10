@@ -197,6 +197,11 @@ def test_parser_prompt_dependencies_accepts_closed_typed_shape(
     assert expr.prompt_dependencies.form_path == expr.form_path
 
 
+def _operand_never_elaborated(operand: object, _value_env: object) -> object:
+    """A `let*` operand is bound before the call without a trial elaboration."""
+    raise AssertionError(f"unexpected trial elaboration of {operand!r}")
+
+
 def test_parser_prompt_dependencies_ast_omits_absence() -> None:
     expr = elaborate_expression(
         _expression_syntax(
@@ -850,6 +855,7 @@ def test_wcc_prompt_dependency_prebinds_normalized_let_operands() -> None:
         value_env={"required_path": path_type, "optional_path": path_type},
         workflow_return_types={},
         procedure_return_types={},
+        elaborate_value=_operand_never_elaborated,
     )
 
     assert isinstance(rewritten.prompt_dependencies.required[0], NameExpr)

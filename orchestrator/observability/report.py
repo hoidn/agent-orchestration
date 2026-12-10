@@ -155,12 +155,20 @@ def _render_steps(steps, now) -> list[str]:
     lines.extend(["", "| # | step | status | time | produced |", "| --- | --- | --- | --- | --- |"])
     for number, step in enumerate(steps, 1):
         produced = ", ".join(step.get("call", {}).get("files", []))
-        lines.append(f"| {number} | {_cell(effect_label(step))} | {step['status']} | {row_time(step, now)} "
+        lines.append(f"| {number} | {_cell(effect_label(step))} | {_status_cell(step)} | {row_time(step, now)} "
                      f"| {_cell(produced)} |")
     lines.append("")
     for number, step in enumerate(steps, 1):
         lines.extend(_render_step_details(number, step))
     return lines
+
+
+def _status_cell(step: Mapping[str, Any]) -> str:
+    """The step's status; `failed, retry at <YYYY-MM-DD HH:MM:SS UTC>` while its next attempt waits to start (RT16)."""
+    if "retry_at" not in step:
+        return step["status"]
+    when = datetime.fromisoformat(step["retry_at"]).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return f"{step['status']}, retry at {when}"
 
 
 def _render_step_details(number: int, step: Mapping[str, Any]) -> list[str]:

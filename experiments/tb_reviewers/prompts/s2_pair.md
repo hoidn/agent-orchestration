@@ -1,0 +1,1 @@
+The current directory holds `task.md`, a task two agents were given, and `candidate_1/files/` and `candidate_2/files/`, the files each agent's work left behind. Exactly one of them passes a strict hidden check of every requirement the task states; read them, change nothing, and choose that one. Answer with your choice, the reason, and your confidence from 0 to 1.

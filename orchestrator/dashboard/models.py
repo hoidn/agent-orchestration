@@ -100,6 +100,7 @@ class DashboardStep:
     label: str = ""                     # `effect_label` of the row; the identity when the row has no `call`
     time_text: str = ""                 # `row_time`: the duration, or the elapsed time of a row in flight
     last_output: str = ""               # `last_output_text` of a running row (L1); else empty
+    retry_at: Optional[str] = None      # a failed row's next attempt starts by itself then (ISO time, RT16)
     source: Optional[str] = None        # the row's source position (`call.source`)
     produced: list[FileReference] = field(default_factory=list)    # workspace links of `call.files`
 

@@ -152,7 +152,10 @@ Path(os.environ['ORCHESTRATOR_OUTPUT_BUNDLE_PATH']).write_text(json.dumps({'sche
         executor = ProviderExecutor(tmp_path, ProviderRegistry(), provider_observation_enabled=False)
         attempt = prepare_reached(authority, tmp_path, files, reached, executor=executor)
         assert executor.workspace == tmp_path
-        assert str(tmp_path) not in attempt.resolved.prompt
+        assert str(tmp_path) not in attempt.resolved.digested_prompt
+        absolute = str(authority.run_root / attempt.result_path)     # what the CLI is sent, and the bundle variable
+        assert attempt.resolved.prompt.replace(absolute, os.path.relpath(absolute, tmp_path)) == \
+            attempt.resolved.digested_prompt
         inactive = runtime.effect_inputs._resolve_effect_input(authority, reached[0], reached[1], reached[2],
             tmp_path, reached[4], None, None, None, attempt.result_path, owner=reached[3])[0]
         assert inactive.input_parts['prompt'] != attempt.resolved.input_parts['prompt']
@@ -291,3 +294,27 @@ def test_typed_document_paths_keep_outer_containment_before_item_dispatch(tmp_pa
         with pytest.raises(DocumentInputError):
             prepare_reached(authority, tmp_path, files, reached)
         assert not authority.memo_path.read_bytes()
+
+
+def test_a_call_launched_outside_the_root_whose_result_path_line_cannot_be_found_is_refused_before_dispatch(
+        tmp_path, monkeypatch):
+    from orchestrator.workflow.evaluated import prompts
+
+    adapter_inputs(tmp_path)
+    source = f'''(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+        (defmodule main) (export run) {PATH_DECL} {RECORD_DECL}
+        (defworkflow run ((message String)) -> ReviewFindings
+            (provider-result providers.review :prompt prompts.base :inputs (message) :returns ReviewFindings)))'''
+    built = build_closed_program_bundle(_fixture(tmp_path, source)[3])
+    monkeypatch.setenv('PATH', closed_path(tmp_path / 'bin'))
+    rendered = prompts.render_json_shape_contract_block
+    monkeypatch.setattr(prompts, 'render_json_shape_contract_block',     # the path line altered: it cannot match
+                        lambda *args: rendered(*args).replace('- path: ', '- path:  '))
+    reached = reached_serial(built.program, {'message': 'artifacts/work/findings.json'}, provider_io=built.provider_io)
+    with _publish(tmp_path, built.program, inputs={'message': 'artifacts/work/findings.json'}) as authority, \
+            closing(WorkspaceFiles(tmp_path)) as files:
+        executor = ProviderExecutor(tmp_path, ProviderRegistry(), provider_observation_enabled=False)
+        with pytest.raises(ValueError, match='result path line'):
+            prepare_reached(authority, tmp_path, files, reached, executor=executor)
+        assert [row for row in map(json.loads, authority.memo_path.read_text().splitlines())
+                if row['record'] == 'started'] == []

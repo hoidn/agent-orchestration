@@ -532,7 +532,8 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     a builtin adapter whose module resolves outside its declared package
     tree is `command_module_origin_mismatch`. One memo attempt
     is one external dispatch: internal executor retries are bypassed, and
-    `--max-retries` and `--retry-delay` are not read.
+    `--max-retries` and `--retry-delay` do not apply to commands, which are
+    never retried.
 - Typed command input documents (external tools)
   - `:inputs ((field expression) ...)` with explicit or binding-supplied argv
     is admitted at evaluated targets 2.35–2.40 only for `external_tool` bindings.
@@ -564,8 +565,13 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block
     and the output contract; the contract's `- path:` line is the attempt's
-    `result.json` relative to the workspace (R3), and the prompt is written
-    to `prompt.txt` before launch.
+    `result.json` relative to the workspace (R3) in the prompt the run digests
+    and journals (`input_parts["prompt"]`). The prompt sent to a call launched
+    outside the workspace root (`:workspace`) carries on that one line the
+    file's absolute path, the value of `ORCHESTRATOR_OUTPUT_BUNDLE_PATH`, so no
+    CLI resolves it against its own working directory; every other call is sent
+    the digested prompt. The prompt sent is written to `prompt.txt` before
+    launch ([State](state.md#memo-records)).
   - Environment: `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
     [Providers](providers.md) gives this route, and
     `ORCHESTRATOR_PROVIDER_ATTEMPT_SITE_KEY` as `sha256:` of the identity's
@@ -639,6 +645,18 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
   digest) and `inputs`; the child runs in its clone workspace under the
   ledger of [State](state.md#target-224-run-ref-state-settlement-and-resume)
   and the [coordinator records](state.md#coordinator-records-and-child-runs).
+
+### Snapshots and forks
+
+With `--snapshots DIR` ([CLI](cli.md#run-fork-and-tune-prototype)) the workspace is
+copied before a provider attempt's `started` row, after its input parts are
+resolved; the copy changes no input part, digest or request. In a fork, every
+command and provider of the continuation runs inside a mount namespace in which
+the fork's workspace is at the parent workspace's absolute path, so the workspace
+root, the launch directory, the result locators (`ORCHESTRATOR_OUTPUT_BUNDLE_PATH`
+and the rest) and the rendered prompts are the same strings as in the parent, and a
+workspace file that holds the workspace's absolute path points into the fork.
+Continuations launch every call with its input closed (`--no-chat`).
 
 ## Provider-Phase-Isolated Bundle Brokerage
 

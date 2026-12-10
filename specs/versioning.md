@@ -918,7 +918,11 @@ own delivery status and captured evidence.
     neither `evaluated_execution.v1` nor schema `3.0`: a build that predates
     it answers `memo_inconsistent` (from `resume`, `invalidate` and `report`)
     once a host command has failed under a build that writes it, and
-    journals without the field reduce as before. An accepted edit appends a
+    journals without the field reduce as before. The optional `retry_at`
+    field of a `failed` row (retry inside a run, [State](state.md#memo-records))
+    is read the same way: a build that predates it answers
+    `memo_inconsistent` once a retry was scheduled in the run, and journals
+    without it reduce as before. An accepted edit appends a
     `rebased` record and adds a program artifact to the run root
     ([State](state.md#memo-records)). Neither changes
     `evaluated_execution.v1` or schema `3.0`: a build that predates the
@@ -1509,6 +1513,15 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   record the new rendering `file/2-absolute`, which no step selected before; every other call keeps its
   rendering, and no closed program, digest or effect identity of compiling source moves.
 
+- **The result path a provider is sent.** The prompt sent to a provider call or agent turn launched outside the
+  workspace root (`:workspace`), and its attempt's `prompt.txt`, carry the result file's absolute path on the
+  output contract's `- path:` line (before: the workspace-relative path, which `agy` resolved against its launch
+  directory). The digested and journaled prompt keeps the
+  workspace-relative line, so `input_parts`, input digests, effect identities and recorded runs are unchanged. A
+  run recorded before the change resumes as it is: a failed `:workspace` step, such as an `orchestrator review`
+  folder whose Gemini seat failed `provider_result_missing`, is launched again with the same input digest and is now
+  sent the absolute path, so `orchestrator review --resume DIR` can complete such a review.
+
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
   may hold an effect when every part of the value is simple, and a `continue` value and a `match`
@@ -2029,6 +2042,31 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   and the change found none that compiled and moved, no refusal that now crashes or changes code,
   none that builds and fails at run, and no crash that became a wrong value; the invariant scripts
   are byte-identical on both sides.
+- **A pure procedure called inside an operand of an effect.** A `defproc` without effects, or a
+  `ProcRef` parameter bound to one, called inside an operand of a call of a procedure with an
+  effect, of a workflow call or of a command's `:argv` (in `string/concat`, `+`, a record field, an
+  `and`, `or`, `if` or `cond` condition), for example
+  `(role providers.review (string/concat m (f t)) 60 (work :task t))` with `role` a generic
+  procedure over `provider-result`, stopped with `compiler_defect` (`TypeError` in
+  `_elaborate_atomic_value`): the call is inlined as a `let*` whose bindings come before the
+  operand's value, and the operand was bound before the effect only when it was itself a `let*` or
+  `match`. Such a program now builds and runs as the spelling that binds the call with `let*` first
+  (rows role-model-procref-call, -literal, -input, role-model-defproc-call, -workflow,
+  -workflow-input, role-timeout-defproc-call, procedure-model-defproc-call, procedure-task-,
+  procedure-record-argument-, workflow-call-binding-defproc-call, command-argv-defproc-call,
+  effect-procedure-argument-defproc-call, effect-procedure-int-argument-defproc-call,
+  effect-procedure-argument-let, effect-procedure-and-argument-defproc-call, -or-, -input, -in-let,
+  effect-procedure-if-condition-defproc-call). An operand is bound first only when its elaboration
+  leaves bindings before its value; one whose `let*` only renames a reference or holds a `match`
+  builds as before (row effect-procedure-record-argument-procref-rename, digest pinned). Not
+  changed: `provider-result` written with such a `:model` or `:timeout-sec` is refused as before,
+  and so is such a prompt fill (`prompt_fill_identity_unsupported`). No program that compiled
+  before changes its closed program, digest, value or log, and no refusal changes: differentials
+  of 13,460 generated role and provider programs, 2,280 programs of renames inside an effect's
+  operand, an independent reviewer's 4,000 generated and 312 rename programs, and two samples of
+  10,000 programs of the earlier corpus, built and run on the base and the change, found only
+  crashes that now give the right value (4,364, 856 and 719) and one program that crashes at
+  another site; the owner's workflows compile byte-identically on both sides.
 - **Python authoring: delivery and session options on a provider call.** `Provider` and its call
   take `delivery`, `fork_session`, `continue_session` and `materialization_attempts`, written as
   the `provider-result` keywords of those names (before: Python's `TypeError`, reported as
@@ -2080,6 +2118,13 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
 
 ### Run-time corrections without a new target
 
+- **Retry inside a run.** `--max-retries` and `--retry-delay` of `run`, `py run` and `resume`, accepted
+  and unread before, are read ([CLI](cli.md#evaluated-execution-target-235), "Retry"): a provider
+  call whose launch failed (`provider_exit_nonzero`, `provider_timeout`) is tried again inside the
+  run as its next attempt, at most that many times, after a wait. The default is `0`, so a command
+  line without the flags behaves as before. No target, compile outcome, program digest, effect
+  identity or input part changes; the journal gains the optional `retry_at` on a `failed` row
+  (above). A run stopped before the change resumes as before.
 - **Output slots checked before a fresh launch.** A provider, phased provider or agent turn about
   to be started whose output slot is named like an artifact that every result has, whose two
   slots, or one slot and the result bundle, resolve to one file, or whose slot path leaves the

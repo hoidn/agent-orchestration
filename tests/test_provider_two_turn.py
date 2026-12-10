@@ -208,6 +208,18 @@ def attempts(root: Path) -> list[Path]:
     return sorted(path.parent for path in root.glob(".orchestrate/runs/*/effects/*/attempt-*/prompt.txt"))
 
 
+def as_digested(root: Path, attempt: Path) -> str:
+    """The attempt's `prompt.txt` (as sent, its result path absolute) with that path put back in the workspace-relative
+    form the run digested; checked against the attempt's `started` row."""
+    absolute = str(attempt / "result.json")
+    digested = (attempt / "prompt.txt").read_text().replace(absolute, os.path.relpath(absolute, root))
+    run = attempt.parents[2]
+    (started,) = [row for row in map(json.loads, (run / "memo.jsonl").read_text().splitlines())
+                  if row["record"] == "started" and run / row["result_path"] == attempt / "result.json"]
+    assert "sha256:" + hashlib.sha256(digested.encode()).hexdigest() == started["input_parts"]["prompt"]
+    return digested
+
+
 def first_code(done: subprocess.CompletedProcess[str]) -> str:
     return next(line[1:].split("]", 1)[0] for line in done.stderr.splitlines() if line.startswith("["))
 
@@ -663,7 +675,7 @@ def test_launch_workspace_keeps_the_result_locator_out_of_the_task_launch(tmp_pa
         result = os.path.relpath(attempt / "result.json", root)
         session = stream_session(attempt)
         if session is None:
-            checked.append(hashlib.sha256(without_result_path(prompt).encode()).hexdigest())
+            checked.append(hashlib.sha256(without_result_path(as_digested(root, attempt)).encode()).hexdigest())
             continue
         (task,) = [row for row in rows if row["sid"] == session and row["resumed"] is None]
         (contract,) = [row for row in rows if row["resumed"] == session]
@@ -672,3 +684,14 @@ def test_launch_workspace_keeps_the_result_locator_out_of_the_task_launch(tmp_pa
                         variable in contract["prompt"], task["prompt"] + contract["prompt"] == prompt))
     assert sorted(checked, key=str) == sorted([(False, False, True, True, True)] * 2
                                               + [COMPOSED_IN_WORKSPACE_SHA256] * 2, key=str)
+
+
+@pytest.mark.parametrize(("result", "code"), [("invalid", "provider_result_invalid"), ("none", "provider_result_missing")])
+def test_a_two_turn_call_whose_result_is_still_wrong_after_the_correction_is_not_retried(tmp_path, result, code):
+    """A two-turn call's contract failure is raised inside its attempt's launches, where the retry decision sees it;
+    only the code set keeps it from a blind retry (run retry RT4, RT13)."""
+    root = workspace(tmp_path / "w", TWO_TURN, "claude_unrestricted_workspace")
+
+    done = run(root, "--max-retries", "2", "--retry-delay", "0", plan=[{}, {"result": result}, {"result": result}])
+
+    assert (done.returncode, len(requests(root)), failed_codes(root)) == (1, 3, [code]), done.stderr

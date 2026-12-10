@@ -3,6 +3,7 @@ the stage rehearsed end to end on stand-ins on the smallest task. No provider is
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,9 +33,27 @@ def test_the_oracle_record_selects_the_rules_first_passing_tasks_with_the_first_
     assert (found["selected"], found["screen"]) == (passing[:8], passing[:3])
 
 
-def test_the_committed_plan_holds_no_approval_row():
+def test_the_plans_row_form_with_a_placeholder_date_is_no_approval():
+    form = f"| YYYY-MM-DD | APPROVE ft1-stage-a scope=stage-a runtime=abcdef1234 {stage_a.caps_text('stage-a')} | x |\n"
     with pytest.raises(SystemExit, match="no `APPROVE ft1-stage-a` row"):
-        stage_a.approval((REPO / stage_a.PLAN).read_text(), "0" * 40)
+        stage_a.approval(form, "abcdef1234" + "0" * 30)
+
+
+def last_approval():
+    """The committed plan's text and the runtime commit its last approval row names."""
+    text = (REPO / stage_a.PLAN).read_text()
+    return text, re.search(r"runtime=([0-9a-f]+)", stage_a.APPROVAL.findall(text)[-1]).group(1)
+
+
+def test_the_committed_plan_refuses_a_runtime_its_last_approval_row_does_not_name():
+    text, named = last_approval()
+    with pytest.raises(SystemExit, match="another runtime"):
+        stage_a.approval(text, ("f" if named[0] != "f" else "e") + named[1:] + "0" * (40 - len(named)))
+
+
+def test_the_launcher_takes_the_last_approval_row_of_the_committed_plan():
+    text, named = last_approval()
+    assert stage_a.approval(text, named + "0" * (40 - len(named)))[1] == stage_a.APPROVAL.findall(text)[-1].strip()
 
 
 def row(scope="stage-a", commit="abcdef1234", caps=None):
@@ -88,6 +107,30 @@ def test_a_start_left_unsettled_by_a_dead_launcher_counts_at_its_worst_case(tmp_
     stage_a.reserve(ledger, "stage-a", "a/pipeline", S, 3)
     stage_a.recover(ledger)
     assert stage_a.events(stage_a.rows(ledger), "settle")["a/pipeline"]["usd"] == 4.5
+
+
+def offered_breach(tmp_path, home):
+    """The session audit's verdict on one call of the rehearsal's stand-in init event, run with `home` as HOME."""
+    from experiments.ft1 import rehearsal
+    from experiments.seed_set import units
+    script = tmp_path / "init.py"
+    script.write_text("import os\nfrom pathlib import Path\n" + rehearsal.INIT_EVENT)
+    call = tmp_path / "records" / "calls" / "1"
+    call.mkdir(parents=True, exist_ok=True)
+    (call / "provider.txt").write_text("claude")
+    (call / "prompt.txt").write_text("a prompt")
+    (call / "stdout.txt").write_text(subprocess.run([sys.executable, str(script)], env={"HOME": str(home)},
+                                                    capture_output=True, text=True, check=True).stdout)
+    return units.isolation_breach(tmp_path / "records")
+
+
+def test_a_session_offered_a_tool_outside_the_frozen_allowlist_is_an_isolation_breach(tmp_path):
+    assert "McpTaskCheck" in offered_breach(tmp_path, tmp_path)
+
+
+def test_a_unit_whose_settings_deny_the_added_tool_passes_the_audit(tmp_path):
+    stage_a.deny_tools(tmp_path)
+    assert offered_breach(tmp_path, tmp_path) is None
 
 
 def test_the_launcher_refuses_a_paid_run_without_the_spend_switch(tmp_path):
