@@ -319,9 +319,33 @@ def test_resume_of_an_applied_run_refuses_retries_and_accepted_changes(tmp_path,
     capsys.readouterr()
 
     assert main(["resume", run.name, "--max-retries", "3"]) == 2
-    assert "[plan_resume_refused]" in capsys.readouterr().err
+    assert "[plan_applied_run_refused]" in capsys.readouterr().err
     assert main(["resume", run.name, "--accept-changes"]) == 2
-    assert "[plan_resume_refused]" in capsys.readouterr().err
+    assert "[plan_applied_run_refused]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [
+    ["resume", "{run}", "--force-restart"],
+    ["invalidate", "{run}", "some-identity"],
+    ["fork", "{run}", "--at", "#1", "--model", "claude-opus-5-5", "--snapshots", "{snaps}", "--into", "{out}/fork"],
+    ["tune", "{run}", "--snapshots", "{snaps}", "--candidates", "{out}/c.json", "--out", "{out}/tune"],
+])
+def test_an_applied_run_cannot_be_restarted_invalidated_forked_or_tuned(tmp_path, monkeypatch, capsys, command):
+    """Each would start an approved plan's steps again, or with another model, without the digest check."""
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
+    assert main(["apply", "plan", "--approve", approved]) == 0
+    (run,) = (workspace / ".orchestrate" / "runs").iterdir()
+    (tmp_path / "snaps").mkdir()
+    (tmp_path / "out").mkdir()
+    capsys.readouterr()
+    argv = [part.format(run=run.name, snaps=tmp_path / "snaps", out=tmp_path / "out") for part in command]
+
+    assert main(argv) == 2
+    err = capsys.readouterr().err
+    assert "[plan_applied_run_refused]" in err
+    assert "orchestrator run" not in err
 
 
 def test_plan_out_refuses_a_directory_that_is_not_a_plan_directory(tmp_path, monkeypatch, capsys):

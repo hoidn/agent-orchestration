@@ -649,36 +649,48 @@ def plan_digest(job: str, program_digest: str, bindings_digest: str) -> str:
 
 
 def read_plan_json(plan_dir: Path | str) -> dict:
-    """A plan directory's `plan.json`, refused (`plan_json_invalid`) unless it is an object whose `job`, `bindings`
-    and `bindings_sha256` are non-empty strings."""
+    """A plan directory's `plan.json`, refused (`plan_json_invalid`) unless it is an object of `PLAN_SCHEMA` whose
+    `job`, `bindings` and `bindings_sha256` are non-empty strings."""
     path = Path(plan_dir) / "plan.json"
     try:
         plan = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise PlanBindingsError("plan_json_invalid", f"{path}: {exc}") from exc
+    if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
+        raise PlanBindingsError("plan_json_invalid", f"{path}: `schema` must be {PLAN_SCHEMA!r}")
     for key in ("job", "bindings", "bindings_sha256"):
-        if not isinstance(plan, dict) or not isinstance(plan.get(key), str) or not plan[key]:
+        if not isinstance(plan.get(key), str) or not plan[key]:
             raise PlanBindingsError("plan_json_invalid", f"{path}: `{key}` must be a non-empty string")
     return plan
 
 
-def applied_resume_refusal(run_root: Path, workspace: Path, max_retries: int | None, accept_changes) -> str | None:
-    """Why `resume` may not continue an applied plan's run with these options, or None. A retry starts a step again
-    beyond the card's bound, and an accepted change runs a program the plan rules and the digest never saw."""
-    state = run_root / "state.json"
+def is_applied_plan(run_root: Path) -> bool:
+    """Whether a run is an applied plan, read from its closed program, which the approved digest covers: the entry is
+    `plan::run` with exactly `((job String))`, as the plan rules require (a workflow of a person's own with that entry
+    and signature is treated the same)."""
     try:
-        workflow = Path(json.loads(state.read_text(encoding="utf-8"))["workflow_file"])
-    except (OSError, ValueError, KeyError, TypeError):
+        program = json.loads((Path(run_root) / "closed_program.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(program, dict) and (program.get("entry"), program.get("params")) == (
+        f"workflow:{ENTRY}", [["job", {"kind": "primitive", "name": "String"}]])
+
+
+def applied_run_refusal(run_root: Path, what: str) -> str | None:
+    """The refusal message (without its code `plan_applied_run_refused`) when `what` would start an applied plan's
+    steps again or with other settings than its card, without the digest check; None for any other run."""
+    if not is_applied_plan(run_root):
         return None
-    plan = (workspace / workflow).parent / "plan.json"
-    try:
-        applied = json.loads(plan.read_text(encoding="utf-8")).get("schema") == PLAN_SCHEMA
-    except (OSError, ValueError, AttributeError):
-        applied = False
-    if applied and (max_retries or accept_changes):
-        return ("[plan_resume_refused] this run is an applied plan: resume it without --max-retries and "
-                "--accept-changes, which would start steps the approved card does not count")
-    return None
+    return (f"this run is an applied plan: {what} would start its steps beyond the approved card or with other "
+            "settings, without the digest check; run `orchestrator apply` again instead")
+
+
+def applied_resume_refusal(run_root: Path, max_retries: int | None, accept_changes, force_restart: bool) -> str | None:
+    """Why `resume` may not continue an applied plan's run with these options, or None."""
+    options = [name for name, given in (("--max-retries", max_retries), ("--accept-changes", accept_changes),
+                                        ("--force-restart", force_restart)) if given]
+    why = applied_run_refusal(run_root, f"resume with {' and '.join(options)}") if options else None
+    return f"[plan_applied_run_refused] {why}" if why else None
 
 
 def recorded_bindings(plan_dir: Path | str) -> Bindings:

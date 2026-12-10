@@ -137,6 +137,9 @@ def prepare(args, workspace: Path) -> Prepared:
     if not (run_root / "run.json").is_file():
         raise ForkRefusal("fork_run_not_found", f"{run_root} holds no run (fork reads the working directory's "
                           ".orchestrate/runs only; a run under --state-dir cannot be forked)")
+    from orchestrator.planning import applied_run_refusal
+    if why := applied_run_refusal(run_root, "fork"):
+        raise ForkRefusal("plan_applied_run_refused", why)
     if is_fork_workspace(workspace):
         raise ForkRefusal("fork_parent_edited", f"{workspace} is a fork's workspace: a fork of a fork is refused")
     outside = git_outside(workspace)

@@ -172,6 +172,9 @@ def prepare(args, workspace: Path) -> Tune:
     if not (run_root / "run.json").is_file():
         raise TuneRefusal("tune_run_not_found", f"{run_root} holds no run (tune reads the working directory's "
                           ".orchestrate/runs only)")
+    from orchestrator.planning import applied_run_refusal
+    if why := applied_run_refusal(run_root, "tune"):
+        raise TuneRefusal("plan_applied_run_refused", why)
     require_same_path(workspace)
     if within(Path(args.out), workspace, Path(args.snapshots)):
         raise TuneRefusal("tune_out_inside_parent", f"{args.out} lies at or inside the parent's workspace or snapshot "

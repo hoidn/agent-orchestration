@@ -89,8 +89,8 @@ def resume_workflow(
         print(f"Error: No run found with ID '{run_id}'", file=sys.stderr)
         return 1
     from orchestrator.planning import applied_resume_refusal
-    if refusal := applied_resume_refusal(run_root, workspace_dir, kwargs.get("max_retries"),
-                                         kwargs.get("accept_changes")):
+    if refusal := applied_resume_refusal(run_root, kwargs.get("max_retries"), kwargs.get("accept_changes"),
+                                         force_restart):
         print(refusal, file=sys.stderr)
         return 2
 
