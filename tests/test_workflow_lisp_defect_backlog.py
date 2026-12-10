@@ -102,6 +102,9 @@ procedure's `let*`, is bound before the call) added the rows of its spellings an
 way: role-timeout-*, procedure-*-defproc-call, workflow-call-binding-*, command-argv-* and effect-procedure-*;
 its review added the `and`/`or`/`if` condition rows and effect-procedure-record-argument-procref-rename (a `let*`
 that only renames a reference leaves no binding: the program keeps its digest).
+Row bind-proc-effect-run-twice-through-procedure (an effect run once more per call: a `bind-proc` of a pure procedure
+over a call of a procedure that binds a `bind-proc` over an effect), its control and its pins -plain and -effect-base
+were found by the fourth review of the T9.1-bind-proc-if-condition fix (2026-12-10), which they park.
 Rows T9.1-* (finding T9.1 of the corpus rule ledger: a local capturing an effect's result in a condition or a map
 body, a `bind-proc` over an effect in an operand or a map body) were entered by the fix of the condition hoister
 (2026-12-01), Part C of the let-proc capture binders design; rows T9.5-*, E8-computed-literal (finding T9.5: a
@@ -271,6 +274,7 @@ KNOWN: dict[str, tuple] = {
     "T9.1-local-parameter-capture-if-literal": refused("proc_ref_literal_required"),
     "T9.1-local-parameter-capture-if-input": refused("proc_ref_literal_required"),
     "bind-proc-rebound-field": value(4004),
+    "bind-proc-effect-run-twice-through-procedure": value(7, "i", "i"),
     "T9.5-passed-kept-callee": refused("procedure_lowering_unresolved"),
     "T9.5-local-capture-passed": refused("procedure_lowering_unresolved"),
     "T9.5-passed-kept-callee-workflow-ref": refused("procedure_lowering_unresolved"),
@@ -578,6 +582,7 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "T9.1-local-parameter-capture-if-literal": ("refused", "proc_ref_literal_required"),
     "T9.1-local-parameter-capture-if-input": ("refused", "proc_ref_literal_required"),
     "bind-proc-rebound-field": ("value", 4004),
+    "bind-proc-effect-run-twice-through-procedure": ("value", 7, "i", "i"),
     "T9.5-passed-kept-callee": ("refused", "procedure_lowering_unresolved"),
     "T9.5-local-capture-passed": ("refused", "procedure_lowering_unresolved"),
     "computed-capture-kept-callee": ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
@@ -972,6 +977,10 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "E8-computed-literal": ("value", 7),
     "bind-proc-rebound-field": ("value", 101004),
     "bind-proc-rebound-field-computed": ("value", 101004),
+    "bind-proc-effect-run-twice-through-procedure": ("value", 7, "i"),
+    "bind-proc-effect-run-twice-through-procedure-bound": ("value", 7, "i"),
+    "bind-proc-effect-run-twice-through-procedure-plain": ("value", 7, "i"),
+    "bind-proc-effect-run-twice-through-procedure-effect-base": ("value", 7, "i", "s"),
     "T9.5-passed-kept-callee": ("value", [23, 24]),
     "T9.5-passed-kept-callee-let-name": ("value", [12, 13]),
     "T9.5-passed-kept-callee-workflow-ref": ("value", 23),
@@ -1251,6 +1260,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "T9.1-local-parameter-capture-if-literal": ("T9.1-local-if-condition",),
     "T9.1-local-parameter-capture-if-input": ("T9.1-local-if-condition",),
     "bind-proc-rebound-field": ("bind-proc-rebound-field-computed",),
+    "bind-proc-effect-run-twice-through-procedure": ("bind-proc-effect-run-twice-through-procedure-bound",),
     "T9.5-passed-kept-callee": ("T9.5-passed-kept-callee-let-name",),
     "computed-capture-kept-callee": ("T9.5-passed-kept-callee-let-name",),
     "T9.5-passed-kept-callee-workflow-ref": ("T9.5-passed-kept-callee-workflow-ref-let-name",),
@@ -1384,6 +1394,11 @@ SUB = "(defproc sub ((a Int) (b Int)) -> Int (- a b))"
 T91_LOCAL = f"() -> Int (let* ((v {E('e', 1, 'Int')})) (let-proc ((f ((x Int)) -> Int (+ x v))) BODY))"
 T91_MAP = "(list/length (list/map-effect ((y (list 1 2))) :max 2 BODY))"
 T91_BIND = f"(let* ((h (bind-proc (proc-ref sub) :a {E('e', 9, 'Int')}))) CALL)"
+# The fourth review of the T9.1-bind-proc-if-condition fix (2026-12-10): `bindin` binds a `bind-proc` of `sub` over an
+# effect and calls it; `plainin` binds the effect with `let*`; `sube` is `sub` with an effect of its own.
+BINDIN = f"(defproc bindin ((v Int)) -> Int (let* ((h (bind-proc (proc-ref sub) :a {E('i', 9, 'Int')}))) (h v)))"
+PLAININ = f"(defproc plainin ((v Int)) -> Int (let* ((a {E('i', 9, 'Int')})) (- a v)))"
+SUBE_S = f"(defproc sube ((a Int) (b Int)) -> Int (+ (- a b) {E('s', 0, 'Int')}))"
 # A reference over an effectful computed value passed to `spin` in a map body (the review of 2026-12-01), and a local
 # capturing a value that reads `go`'s parameter and an effect, called in an `if` condition.
 T91_SPIN_MAP = "() -> List[Int] (list/map-effect ((y (list 1 2))) :max 2 (+ (let* (BINDINGS) (spin h)) y))"
@@ -2105,6 +2120,19 @@ ROWS: dict[str, Row] = {
     # spelling is keyed by position and runs right.
     "bind-proc-rebound-field": row(value(101004), REBOUND_FIELD.replace("FIELD", "b.n"), AP, ADD, BX),
     "bind-proc-rebound-field-computed": row(value(101004), REBOUND_FIELD.replace("FIELD", "(+ b.n 0)"), AP, ADD, BX),
+    # Found by the fourth review of the T9.1-bind-proc-if-condition fix (2026-12-10), open on `main` and silent: a
+    # `bind-proc` of a pure procedure over a call of `bindin` runs `bindin`'s effect once at the binding and once more
+    # at each call of the reference (the value is right only because the stand-in answers the same each time). The
+    # control binds the call's result with `let*` first; the pins, an effect bound with `let*` in the callee and a
+    # base with an effect of its own, run it once.
+    "bind-proc-effect-run-twice-through-procedure": row(value(7, "i"), "() -> Int (let* ((h (bind-proc (proc-ref sub) "
+        ":a (bindin 1)))) (h 1))", SUB, BINDIN),
+    "bind-proc-effect-run-twice-through-procedure-bound": row(value(7, "i"), "() -> Int (let* ((a (bindin 1)) "
+        "(h (bind-proc (proc-ref sub) :a a))) (h 1))", SUB, BINDIN),
+    "bind-proc-effect-run-twice-through-procedure-plain": row(value(7, "i"), "() -> Int (let* ((h (bind-proc "
+        "(proc-ref sub) :a (plainin 1)))) (h 1))", SUB, PLAININ),
+    "bind-proc-effect-run-twice-through-procedure-effect-base": row(value(7, "i", "s"), "() -> Int (let* ((h "
+        "(bind-proc (proc-ref sube) :a (bindin 1)))) (h 1))", SUB, SUBE_S, BINDIN),
     # Found by this fix's differential: a reference over a computed value passed to a call the expansion keeps, or
     # captured by a local passed on, reaches the closed build, which cannot supply the value (`CommandScopeContext.bind`,
     # the same in a workflow on `main`). In a pure procedure the moved key refused it; the expansion keeps that
