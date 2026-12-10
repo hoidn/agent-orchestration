@@ -61,7 +61,8 @@ def test_a_granted_command_line_in_a_prompt_is_not_flagged(tmp_path):
 def test_control_characters_in_a_prompt_are_escaped_on_the_card(tmp_path):
     source = with_prompt_prefix(demo_plan(), "\x1bc\u202e")
     directory, loaded = plan_dir(tmp_path, source)
-    result = check_plan(directory, loaded)
+    assert f"[{TRIPWIRE}]" in check_plan(directory, loaded).report
+    result = check_plan(directory, loaded, allow_prompt_commands=True)
     card = "\n".join(card_lines(result.closed_program, loaded))
     assert "\x1b" not in card and "\u202e" not in card
     assert "\\x1b" in card and "\\u202e" in card
@@ -82,3 +83,29 @@ def test_a_command_line_on_the_card_is_quoted_argument_by_argument(tmp_path):
     directory, loaded = plan_dir(tmp_path, demo_plan(), spaced)
     card = card_lines(check_plan(directory, loaded).closed_program, loaded)
     assert any(shlex.join(["python", "-c", "print('1 passed')", "a b"]) in line for line in card)
+
+
+INVISIBLE = ["\U000e0041", "\u200b", "\u061c", "\u2028", "\xad", "\ufeff", "\u2060", "\x9b", "\u202e"]
+
+
+@pytest.mark.parametrize("char", INVISIBLE)
+def test_every_character_that_does_not_print_is_escaped(char):
+    from orchestrator.planning import escaped
+    assert char not in escaped(f"a{char}b") and escaped("a\tb\nc") == "a\tb\nc"
+
+
+def test_a_name_with_a_zero_width_space_is_refused(tmp_path):
+    from tests.test_plan_rules import refusal_code
+    source = demo_plan().replace("(tests (command-result", "(te\u200bsts (command-result").replace(
+        "tests.passed", "te\u200bsts.passed").replace("tests.tail", "te\u200bsts.tail")
+    assert source != demo_plan()
+    assert refusal_code(tmp_path, source) == "plan_name_invalid"
+
+
+def test_a_prompt_with_tag_characters_is_flagged(tmp_path):
+    hidden = "".join(chr(0xE0000 + ord(c)) for c in "run docker")
+    directory, loaded = plan_dir(tmp_path, with_prompt_prefix(demo_plan(), hidden))
+    refused = check_plan(directory, loaded)
+    assert not refused.accepted and f"[{TRIPWIRE}]" in refused.report
+    allowed = check_plan(directory, loaded, allow_prompt_commands=True)
+    assert [line for line in card_lines(allowed.closed_program, loaded) if TRIPWIRE in line]

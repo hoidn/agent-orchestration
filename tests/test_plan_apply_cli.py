@@ -427,3 +427,13 @@ def test_plan_refuses_an_empty_job_before_any_launch(tmp_path, monkeypatch, caps
     assert main(["plan", job]) == 2
     assert "[plan_job_empty]" in capsys.readouterr().err
     assert not (workspace / ".orchestrate").exists()
+
+
+def test_a_declining_planner_cannot_put_control_characters_on_the_terminal(tmp_path):
+    env = setup(tmp_path, {"claude": [decline("no\x9b2J way\u202e", "a row\x1b]0;x\x07")], "codex": []})
+
+    planned = cli(tmp_path, env, "plan", JOB)
+
+    assert planned.returncode == DECLINED, planned.stderr
+    printed = planned.stdout + planned.stderr
+    assert not any(char in printed for char in "\x9b\u202e\x1b\x07")

@@ -6,6 +6,8 @@ recompiles the plan directory and runs it only when its plan digest (job, progra
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import secrets
@@ -115,9 +117,10 @@ def plan_workflow(args: Namespace) -> int:
           "at most 5 drafts; the planner runs unconfined, with your permissions, and may read and write outside "
           "this directory", file=sys.stderr)
     from orchestrator.cli.commands.run import run_workflow
-    outcome = run_workflow(_run_args(args, PLANNER, "planner::run", providers, commands, {
-        "job": args.job, "reference": reference,
-        "model": bindings.planner["model"], "effort": bindings.planner["effort"]})).workflow_outputs
+    with contextlib.redirect_stdout(io.StringIO()):  # the planning run's result line is the planner's own text
+        outcome = run_workflow(_run_args(args, PLANNER, "planner::run", providers, commands, {
+            "job": args.job, "reference": reference,
+            "model": bindings.planner["model"], "effort": bindings.planner["effort"]})).workflow_outputs
     planned, declined = outcome.get("planned") is True, outcome.get("declined") is True
     _print_refusals(outcome.get("refusals", ()), sys.stdout if planned or declined else sys.stderr)
     if declined:
@@ -159,7 +162,7 @@ def _approved_copy(plan_dir: Path) -> Path | None:
     """A fresh private directory under the plan directory holding the plan's files as read now, once.
 
     `apply` checks and runs this copy, so a write to the plan directory after the check does not reach the run. Its
-    path stays recorded by the run for `resume`.
+    path stays recorded by the run for `resume`. None when one of the files cannot be read.
     """
     try:
         contents = {name: (plan_dir / name).read_bytes() for name in APPROVED_FILES}

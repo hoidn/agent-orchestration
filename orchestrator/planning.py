@@ -388,15 +388,25 @@ def bound(closed_program: Mapping[str, Any], weight: Callable[[dict], int]) -> i
 
 # The plan rules: a narrower set of programs than the compiler accepts (design, "The plan rules").
 
-# Model-chosen text reaches a terminal: control characters (but tab and line break) and bidirectional formatting
-# characters are refused in names and written as escapes wherever such text is printed.
-UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Model-chosen text reaches a terminal. A character that does not print (`not str.isprintable()`: controls, format
+# characters such as bidirectional overrides, zero-width and tag characters, line and paragraph separators), other than
+# tab and line break, is refused in names, flags a prompt, and is written as an escape wherever such text is printed.
 MAX_NAME = 80
 
 
+def hidden_chars(text: str) -> list[str]:
+    """The characters of `text` that do not print, but tab and line break."""
+    return [char for char in text if not char.isprintable() and char not in "\n\t"]
+
+
+def _escape(char: str) -> str:
+    code = ord(char)
+    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}"
+
+
 def escaped(text: str) -> str:
-    """`text` with each unsafe character written as `\\xNN` or `\\uNNNN`."""
-    return UNSAFE.sub(lambda m: f"\\x{ord(m[0]):02x}" if ord(m[0]) < 0x100 else f"\\u{ord(m[0]):04x}", text)
+    """`text` with each character that does not print, but tab and line break, written as an escape."""
+    return "".join(_escape(char) if not char.isprintable() and char not in "\n\t" else char for char in text)
 
 
 def _type_names(value: Any):
@@ -415,10 +425,10 @@ def _name_problem(closed_program: Mapping[str, Any]) -> Refusal | None:
     MAX_NAME characters."""
     for label, node in _performs(closed_program):
         for name in [*label.split(" / "), *_type_names(node.get("result"))]:
-            if UNSAFE.search(name) or len(name) > MAX_NAME:
+            if not name.isprintable() or len(name) > MAX_NAME:
                 return Refusal("plan_name_invalid", _span(node),
                                f"the name {escaped(name[:40])!s}{'...' if len(name) > 40 else ''} must have at most "
-                               f"{MAX_NAME} characters and no control or bidirectional formatting character")
+                               f"{MAX_NAME} characters, all of which print (no control, format or tag character)")
     return None
 
 PROVIDER_KEYS = {"@", "class", "contract", "dependencies", "inputs", "k", "policy", "provider", "prompt", "repeat",
@@ -570,15 +580,25 @@ def prompt_programs(template: str, granted_lines: list[str]) -> set[str]:
     return {name for name in found if WORD.fullmatch(name)}
 
 
+def _text_problems(text: str, granted_lines: list[str], granted: set[str]) -> list[str]:
+    problems = [f"names {name}" for name in sorted(prompt_programs(text, granted_lines) - granted)]
+    if hidden := hidden_chars(text):
+        shown = ", ".join(f"U+{ord(char):04X}" for char in hidden[:5])
+        problems.append(f"holds {len(hidden)} characters that do not show on a terminal ({shown}"
+                        f"{', ...' if len(hidden) > 5 else ''})")
+    return problems
+
+
 def prompt_command_flags(closed_program: Mapping[str, Any], bindings: Bindings) -> list[tuple[str, dict, list[str]]]:
-    """Each agent step whose prompt names a program no granted command row runs: (label, node, programs)."""
+    """Each agent step whose prompt names a program no granted command row runs, or holds characters that do not
+    print: (label, node, problems)."""
     granted_lines = [" ".join(row["argv"]) for row in bindings.commands.values()]
     granted = {row["argv"][0] for row in bindings.commands.values()}
     flags = []
     for label, node in _performs(closed_program):
-        names = sorted(prompt_programs(node["prompt"]["template"], granted_lines) - granted) if is_agent_step(node) else []
-        if names:
-            flags.append((label, node, names))
+        problems = _text_problems(node["prompt"]["template"], granted_lines, granted) if is_agent_step(node) else []
+        if problems:
+            flags.append((label, node, problems))
     return flags
 
 
@@ -587,9 +607,9 @@ def _granted_text(bindings: Bindings) -> str:
 
 
 def _tripwire_refusal(flag: tuple[str, dict, list[str]]) -> Refusal:
-    label, node, names = flag
-    return Refusal(TRIPWIRE, _span(node), f"the prompt of `{label}` names {', '.join(names)}, which no granted command "
-                   "runs; apply runs this plan only with --allow-prompt-commands")
+    label, node, problems = flag
+    return Refusal(TRIPWIRE, _span(node), f"the prompt of `{label}` {'; '.join(problems)}; apply runs this plan only "
+                   "with --allow-prompt-commands")
 
 
 NOT_LIMITED = ("what an agent step reads, writes or runs, in this directory or outside it (the planner too: it ran "
@@ -616,8 +636,8 @@ def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[st
                  f"(limit {bindings.max_agent_steps}){': ' + per_model if per_model else ''}")
     lines.append(f"commands     at most {bound(closed_program, is_command_step)} in one run"
                  f"{': ' + '; '.join(commands) if commands else ''}")
-    for label, _, names in prompt_command_flags(closed_program, bindings):
-        lines.append(f"flagged      [{TRIPWIRE}] the prompt of `{label}` names {', '.join(names)}; the granted "
+    for label, _, problems in prompt_command_flags(closed_program, bindings):
+        lines.append(f"flagged      [{TRIPWIRE}] the prompt of `{label}` {'; '.join(problems)}; the granted "
                      f"commands run {_granted_text(bindings)}. A tripwire for an honest plan, not containment: apply "
                      "refuses this plan unless given --allow-prompt-commands")
     lines.append(f"not limited  {NOT_LIMITED}")
