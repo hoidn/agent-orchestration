@@ -72,6 +72,23 @@ def test_a_failed_copy_stops_before_the_attempt_and_resume_continues(tmp_path):
     assert (resumed.returncode, len(_index(tmp_path / "snaps")), len(kit.calls())) == (0, 4, 3), resumed.stderr
 
 
+# The `change` launch exits non-zero once: with `--max-retries` the run tries it again as the effect's next attempt.
+FAIL_ONCE = '''if role == "change" and not (kit / "failed-once").exists():
+    (kit / "failed-once").write_text("")
+    sys.exit(1)
+if flaw != "nothing":'''
+
+
+def test_a_retry_inside_the_run_takes_no_second_snapshot(tmp_path):
+    kit = build(tmp_path / "k")
+    kit.stand_in('if flaw != "nothing":', FAIL_ONCE)
+    result = kit.run("--snapshots", str(tmp_path / "snaps"), "--max-retries", "1", "--retry-delay", "1")
+    assert (result.returncode, [call["role"] for call in kit.calls()],
+            [row["identity"] for row in _index(tmp_path / "snaps")]) == (
+        0, ["plan", "change", "change", "docs"],
+        [None, SITE.format("plan"), SITE.format("change"), SITE.format("docs")]), result.stderr
+
+
 # Clock readings two runs cannot share; `memo_offset` is the journal's length, which varies with the digits of the
 # journal's own `time` readings.
 CLOCK = {"time", "duration_ms", "memo_offset"}
