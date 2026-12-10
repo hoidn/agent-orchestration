@@ -116,6 +116,11 @@ def review_command(args: argparse.Namespace) -> int:
     _prepare(folder, (name, data), standard, seats, author, (args.rounds, args.cross_examine))
     facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+    return _run_panel(folder, cap)
+
+
+def _run_panel(folder: Path, cap: list[str]) -> int:
+    """Run the prepared folder's program, resume it once when it failed (not after a signal), and finish."""
     code, lines = _engine(folder, "run", PROGRAM, *cap)
     if refused(code, lines):
         return _refuse(refused(code, lines))
@@ -463,8 +468,12 @@ def summary_lines(panel: dict[str, Any]) -> list[str]:
              f"folder   {panel['folder']}"]
     for rnd in panel["rounds"]:
         lines.extend(_round_lines(panel, rnd))
-    lines.extend(f"cut      {line}" for line in cut_short(panel))
-    lines.extend(f"failed   {problem}" for problem in problems(panel))
+    return lines + _closing_lines(panel)
+
+
+def _closing_lines(panel: dict[str, Any]) -> list[str]:
+    """The summary's lines after the rounds: what was cut short or failed, the revision, positions, usage, report."""
+    lines = [*(f"cut      {line}" for line in cut_short(panel)), *(f"failed   {problem}" for problem in problems(panel))]
     if len(panel["rounds"]) > 1:
         lines.append(f"revision {panel['folder'] / panel['rounds'][-1]['doc']}   (the subject you gave was not "
                      "changed)")

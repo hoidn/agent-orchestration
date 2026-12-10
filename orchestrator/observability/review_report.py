@@ -57,19 +57,15 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
                   for n, rnd in enumerate(review["outcome"]["rounds"], 1)]
     standard = file_facts(folder / inputs["standard"])
     for rnd in rounds:
-        rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8", errors="replace")
-        rnd["size"] = (folder / rnd["doc"]).stat().st_size + standard["size"]     # C2: above LIMIT a seat got it cut
-        for cell in rnd["cells"]:     # C7: from round 2 on, a seat may judge its own vendor's revision
-            cell["authored"] = rnd["n"] > 1 and cell["seat"]["vendor"] == inputs["author"]["vendor"]
-            if not given.get("prompts", True):
-                cell["message"] = ""      # a CLI's error output can quote what it read
+        _read_round(folder, rnd, standard["size"], inputs["author"]["vendor"], given.get("prompts", True))
     return {"folder": folder, "run_dir": run_dir, "run_id": snapshot["run"]["run_id"],
             "started_at": snapshot["run"]["started_at"], "seats": seats, "rounds": rounds,
             "author": inputs["author"], "max_rounds": inputs["rounds"],
             "complete": review is not None and all(rnd["size"] <= LIMIT for rnd in rounds),
             "finished": review is not None, "failures": _failures(steps),
-            "engine_error": None if review is not None else _engine_error(folder, snapshot), "given": given["given"], "extracted": given["extracted"],
-            "absent": given["absent"], "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
+            "engine_error": None if review is not None else _engine_error(folder, snapshot),
+            "given": given["given"], "extracted": given["extracted"], "absent": given["absent"],
+            "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": standard, "program": file_facts(folder / "review_panel.orc"),
             "launches": _launches(run_dir, steps), "usage": _usage(snapshot),
             "positions": _positions(seats, review["positions"] if review else [])}
@@ -84,6 +80,17 @@ def _positions(seats: list[dict[str, Any]], positions: list[dict[str, Any]]) -> 
             if position["seat"] != seat["name"]:
                 found.setdefault((position["seat"], position["finding"]), []).append({**position, "by": seat["name"]})
     return found
+
+
+def _read_round(folder: Path, rnd: dict[str, Any], standard_size: int, author_vendor: str, prompts: bool) -> None:
+    """Add a round's subject text and size (C2: above `LIMIT` its seats got it cut), mark each seat of the author's
+    vendor from round 2 on (C7), and drop error output under `--no-prompts` (a CLI's can quote what it read)."""
+    rnd["text"] = (folder / rnd["doc"]).read_text(encoding="utf-8", errors="replace")
+    rnd["size"] = (folder / rnd["doc"]).stat().st_size + standard_size
+    for cell in rnd["cells"]:
+        cell["authored"] = rnd["n"] > 1 and cell["seat"]["vendor"] == author_vendor
+        if not prompts:
+            cell["message"] = ""
 
 
 def _failures(steps: list[dict[str, Any]]) -> list[dict[str, str]]:
