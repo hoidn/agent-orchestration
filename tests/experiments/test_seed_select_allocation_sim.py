@@ -13,11 +13,12 @@ from experiments.seed_select import run as seed_select_run
 def ft1_readout():
     return {
         "mode": "rehearsal",
+        "selected": ["ft1-a", "ft1-b", "ft1-c", "ft1-void"],
         "cells": [
             {"task": "ft1-a", "arm": "haiku", "status": "observed", "passed": True},
             {"task": "ft1-b", "arm": "haiku", "status": "observed", "passed": False},
             {"task": "ft1-c", "arm": "haiku", "status": "observed", "passed": True},
-            {"task": "ft1-void", "arm": "haiku", "status": "cut", "passed": True},
+            {"task": "ft1-void", "arm": "haiku", "status": "cut", "passed": None},
             {"task": "ft1-a", "arm": "pipeline", "status": "observed", "passed": True},
         ],
     }
@@ -112,7 +113,7 @@ def s4_readout(held_runs=None):
 
 
 def test_ft1_direct_haiku_results_learn_a_weak_stabilized_beta_prior():
-    prior = allocation_sim.prior_from_ft1(ft1_readout())
+    prior = allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
 
     assert prior["observations"] == 3
     assert prior["successes"] == 2
@@ -123,8 +124,18 @@ def test_ft1_direct_haiku_results_learn_a_weak_stabilized_beta_prior():
     assert "FT-1" in prior["method"]
 
 
+def test_ft1_validation_requires_one_haiku_cell_for_every_selected_task_including_void():
+    readout = ft1_readout()
+    readout["cells"] = [cell for cell in readout["cells"] if cell["task"] != "ft1-void"]
+
+    with pytest.raises(ValueError, match="complete.*selected cohort"):
+        allocation_sim.prior_from_ft1(readout, synthetic=True)
+
+
 def test_ft1_direct_haiku_duplicate_is_rejected_even_if_the_first_cell_is_void():
     readout = {
+        "mode": "rehearsal",
+        "selected": ["same-task"],
         "cells": [
             {"task": "same-task", "arm": "haiku", "status": "cut", "passed": None},
             {"task": "same-task", "arm": "haiku", "status": "observed", "passed": True},
@@ -132,12 +143,12 @@ def test_ft1_direct_haiku_duplicate_is_rejected_even_if_the_first_cell_is_void()
     }
 
     with pytest.raises(ValueError, match="more than one direct-Haiku cell"):
-        allocation_sim.prior_from_ft1(readout)
+        allocation_sim.prior_from_ft1(readout, synthetic=True)
 
 
 def test_search_tasks_shrink_two_haiku_and_one_luna_outcomes_and_ignore_held_out():
     manifest = family_manifest()
-    prior = allocation_sim.prior_from_ft1(ft1_readout())
+    prior = allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
 
     first = allocation_sim.search_baselines(manifest, s4_readout(), prior)
     changed_held = allocation_sim.search_baselines(
@@ -189,6 +200,7 @@ def test_simulation_uses_declared_profiles_fixed_budget_and_optional_paired_s2l_
         reps=8,
         fresh_tasks=40,
         s2l_readout=s2l,
+        synthetic=True,
     )
 
     assert result["B_s"] == 2
@@ -234,17 +246,30 @@ def test_simulation_uses_declared_profiles_fixed_budget_and_optional_paired_s2l_
     for scenario in result["scenarios"].values():
         for rule in ("equal", "ttts", "elim"):
             assert 0.0 <= scenario["rules"][rule]["best_included_probability"] <= 1.0
-            assert scenario["rules"][rule]["named_count"] == 3
+            assert sum(scenario["rules"][rule]["named_count_distribution"].values()) == 8
+            assert scenario["rules"][rule]["baseline_nominated"] == 0
+        assert sum(
+            scenario["rules"][rule]["mean_arm_trial_counts"].values()
+        ) == pytest.approx(result["fixed_trial_budget"])
+        assert scenario["rules"][rule]["mean_arm_trial_counts"]["direct_haiku"] >= (
+            result["B_s"]
+        )
+        assert scenario["rules"][rule]["mean_arm_trial_counts"]["direct_luna"] >= (
+            result["B_s"]
+        )
         assert scenario["rules"]["equal"]["units"] == result["fixed_trial_budget"]
         assert scenario["rules"]["ttts"]["reduced"]["units"] == 50
         assert scenario["rules"]["ttts"]["reduced"]["units"] % 2 == 0
+        assert sum(
+            scenario["rules"]["elim"]["reduced"]["mean_arm_trial_counts"].values()
+        ) == pytest.approx(scenario["rules"]["elim"]["reduced"]["units"])
 
 
 def test_simulation_is_reproducible_for_an_explicit_seed():
     args = (family_manifest(), ft1_readout(), s4_readout())
 
-    one = allocation_sim.run_simulation(*args, seed=9182, reps=6, fresh_tasks=40)
-    two = allocation_sim.run_simulation(*args, seed=9182, reps=6, fresh_tasks=40)
+    one = allocation_sim.run_simulation(*args, seed=9182, reps=6, fresh_tasks=40, synthetic=True)
+    two = allocation_sim.run_simulation(*args, seed=9182, reps=6, fresh_tasks=40, synthetic=True)
 
     assert one == two
 
@@ -255,7 +280,7 @@ def test_simulator_rejects_a_manifest_with_missing_or_extra_split_entries():
 
     with pytest.raises(ValueError, match="split.*tasks"):
         allocation_sim.search_baselines(
-            manifest, s4_readout(), allocation_sim.prior_from_ft1(ft1_readout())
+            manifest, s4_readout(), allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
         )
 
 
@@ -279,7 +304,9 @@ def test_simulator_rejects_an_empty_search_band():
             cell["passed"] = False
 
     with pytest.raises(ValueError, match="search-band task"):
-        allocation_sim.run_simulation(manifest, ft1_readout(), readout, seed=1, reps=1)
+        allocation_sim.run_simulation(
+            manifest, ft1_readout(), readout, seed=1, reps=1, synthetic=True
+        )
 
 
 def test_settled_all_fail_screen_with_void_sonnet_is_excluded_not_treated_as_unfinished():
@@ -301,7 +328,7 @@ def test_settled_all_fail_screen_with_void_sonnet_is_excluded_not_treated_as_unf
             cell.update(status="cut", passed=None)
 
     baselines = allocation_sim.search_baselines(
-        manifest, readout, allocation_sim.prior_from_ft1(ft1_readout())
+        manifest, readout, allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
     )
 
     assert list(baselines) == ["search-b"]
@@ -314,13 +341,13 @@ def test_simulator_rejects_a_nonterminal_s4_screen_and_bad_family_identity():
 
     with pytest.raises(ValueError, match="not terminal"):
         allocation_sim.search_baselines(
-            manifest, readout, allocation_sim.prior_from_ft1(ft1_readout())
+            manifest, readout, allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
         )
 
     manifest["sides"]["search-a"] = "held-out"
     with pytest.raises(ValueError, match="identity"):
         allocation_sim.search_baselines(
-            manifest, s4_readout(), allocation_sim.prior_from_ft1(ft1_readout())
+            manifest, s4_readout(), allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
         )
 
 
@@ -331,7 +358,7 @@ def test_simulator_rejects_s4_receipt_from_another_frozen_family():
 
     with pytest.raises(ValueError, match="family_identity"):
         allocation_sim.search_baselines(
-            manifest, receipt, allocation_sim.prior_from_ft1(ft1_readout())
+            manifest, receipt, allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
         )
 
 
@@ -343,7 +370,7 @@ def test_simulator_rejects_missing_expected_s4_or_s2l_cells():
     ]
     with pytest.raises(ValueError, match="missing an expected direct-Haiku"):
         allocation_sim.search_baselines(
-            manifest, s4, allocation_sim.prior_from_ft1(ft1_readout())
+            manifest, s4, allocation_sim.prior_from_ft1(ft1_readout(), synthetic=True)
         )
 
     s2l = {
@@ -365,7 +392,13 @@ def test_simulator_rejects_missing_expected_s4_or_s2l_cells():
     }
     with pytest.raises(ValueError, match="missing scheduled search cells"):
         allocation_sim.run_simulation(
-            manifest, ft1_readout(), s4_readout(), seed=2, reps=1, s2l_readout=s2l
+            manifest,
+            ft1_readout(),
+            s4_readout(),
+            seed=2,
+            reps=1,
+            s2l_readout=s2l,
+            synthetic=True,
         )
 
 
@@ -410,6 +443,71 @@ def test_recommendation_uses_exact_five_point_boundary_and_returns_budget_and_st
     assert reduced["recommendation_mode"] == "reduced_budget_parity"
 
 
+def test_finalists_exclude_baselines_apply_strict_haiku_threshold_and_fallback():
+    baseline_high = {
+        "direct_haiku": 0.90,
+        "direct_luna": 0.99,
+        "plan_implement": 0.80,
+        "check_repair": 0.75,
+        "review_fix": 0.70,
+        "retry": 0.65,
+        "best_of_2": 0.60,
+        "test_first": 0.55,
+    }
+    fallback = allocation_sim.finalists_from_estimates(baseline_high)
+    assert fallback["named"] == ["plan_implement"]
+    assert fallback["diagnostic_fallback"] is True
+    assert "direct_haiku" not in fallback["named"]
+    assert "direct_luna" not in fallback["named"]
+
+    above_threshold = {
+        "direct_haiku": 0.50,
+        "direct_luna": 0.99,
+        "plan_implement": 0.60,
+        "check_repair": 0.50,
+        "review_fix": 0.61,
+        "retry": 0.51,
+        "best_of_2": 0.40,
+        "test_first": 0.39,
+    }
+    finalists = allocation_sim.finalists_from_estimates(above_threshold)
+    assert finalists["named"] == ["review_fix", "plan_implement", "retry"]
+    assert finalists["diagnostic_fallback"] is False
+
+
+def test_real_ft1_validation_is_pinned_to_the_canonical_eight_task_readout():
+    reference = allocation_sim.canonical_ft1_reference()
+
+    assert len(reference["selected"]) == 8
+    assert reference["selected"] == [
+        "12ea8483f0-withheld",
+        "c68c574e64-withheld",
+        "4618696441-withheld",
+        "30b990b4ca-withheld",
+        "b18207f951-withheld",
+        "47fa3b42f9-withheld",
+        "23c53f56f7-withheld",
+        "3523bab32e-withheld",
+    ]
+    assert len(reference["readout_sha256"]) == 64
+    assert len(reference["driver_sha256"]) == 64
+
+    with pytest.raises(ValueError, match="SHA-256.*canonical replay"):
+        allocation_sim.prior_from_ft1(
+            {"selected": reference["selected"], "cells": []},
+            readout_sha256="0" * 64,
+        )
+
+
+def test_real_ft1_requires_explicit_digest_and_synthetic_mode_requires_rehearsal_tag():
+    with pytest.raises(ValueError, match="SHA-256.*canonical replay"):
+        allocation_sim.prior_from_ft1(ft1_readout())
+    readout = ft1_readout()
+    readout.pop("mode")
+    with pytest.raises(ValueError, match="explicitly marked rehearsal or synthetic"):
+        allocation_sim.prior_from_ft1(readout, synthetic=True)
+
+
 def test_cli_runs_a_synthetic_offline_end_to_end(tmp_path):
     ft1_path = tmp_path / "ft1.json"
     s4_path = tmp_path / "s4.json"
@@ -436,6 +534,7 @@ def test_cli_runs_a_synthetic_offline_end_to_end(tmp_path):
             "4",
             "--json-out",
             str(output_path),
+            "--synthetic",
         ],
         check=False,
         capture_output=True,

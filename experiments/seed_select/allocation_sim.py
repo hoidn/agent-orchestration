@@ -15,6 +15,7 @@ Run with an explicit seed, for example:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -38,6 +39,16 @@ ARMS = (
 )
 STRUCTURAL_ARMS = ARMS[2:]
 TERMINAL_STATUSES = seed_runner.TERMINAL
+EXPECTED_FT1_SELECTED = (
+    "12ea8483f0-withheld",
+    "c68c574e64-withheld",
+    "4618696441-withheld",
+    "30b990b4ca-withheld",
+    "b18207f951-withheld",
+    "47fa3b42f9-withheld",
+    "23c53f56f7-withheld",
+    "3523bab32e-withheld",
+)
 TRIALS_PER_CANDIDATE_TASK_TARGET = 22
 MIN_TRIALS_PER_CANDIDATE_TASK = 2
 MAX_TRIALS_PER_CANDIDATE_TASK = 4
@@ -65,8 +76,8 @@ CORE_PROFILES = {
 }
 STOPPING_RULES = {
     "equal": "fixed budget; no early stop; balance each arm on every search task",
-    "ttts": "fixed budget; paired top-two Thompson samples; no early stop",
-    "elim": "eliminate to three survivors; spend leftover units equally among survivors until the fixed budget",
+    "ttts": "one balanced warmup per arm and search task, then paired top-two Thompson samples; no early stop",
+    "elim": "one balanced warmup per arm and search task; protect direct Haiku as a control, eliminate structural arms to three, and spend leftover units equally among survivors until the fixed budget",
 }
 
 
@@ -132,39 +143,131 @@ def _require_family_provenance(readout, family, label):
         raise ValueError(f"{label} family_identity does not match the frozen family")
 
 
-def _ft1_haiku_observations(readout):
+def canonical_ft1_reference():
+    """Load the pinned FT-1 cohort and provenance recorded in this repository."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        oracle = json.loads((root / "experiments/ft1/oracle.json").read_text())
+        replay = json.loads(
+            (root / "experiments/seed_select/ft1_wide_replay.json").read_text()
+        )
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot load canonical FT-1 reference: {error}") from error
+    selected = oracle.get("selected")
+    if (
+        selected != list(EXPECTED_FT1_SELECTED)
+        or replay.get("scoring_path") != oracle.get("scoring_path")
+        or not isinstance(replay.get("ft1_runtime"), str)
+        or not isinstance(replay.get("ft1_readout_sha256"), str)
+        or len(replay["ft1_readout_sha256"]) != 64
+        or not isinstance(replay.get("driver_sha256"), str)
+        or len(replay["driver_sha256"]) != 64
+        or not isinstance(replay.get("check_sources"), Mapping)
+    ):
+        raise ValueError("canonical FT-1 cohort or replay provenance is invalid")
+    return {
+        "selected": selected,
+        "readout_sha256": replay["ft1_readout_sha256"],
+        "runtime": replay["ft1_runtime"],
+        "scoring_path": replay["scoring_path"],
+        "driver_sha256": replay["driver_sha256"],
+        "check_sources": dict(replay["check_sources"]),
+    }
+
+
+def _ft1_haiku_observations(readout, *, synthetic=False, readout_sha256=None):
     readout = _object(readout, "FT-1 readout")
+    selected = _ft1_selected(readout)
+    _validate_ft1_provenance(readout, selected, synthetic, readout_sha256)
     cells = readout.get("cells")
     if not isinstance(cells, list):
         raise ValueError("FT-1 readout must contain a cells list")
     found, seen = {}, set()
-    for row in cells:
-        row = _object(row, "FT-1 cell")
+    for raw_row in cells:
+        row = _object(raw_row, "FT-1 cell")
         if row.get("arm") not in ("haiku", "direct_haiku"):
             continue
-        task, status = row.get("task"), row.get("status")
-        if not isinstance(task, str) or not task or not isinstance(status, str):
-            raise ValueError("FT-1 direct-Haiku cells need a task id and status")
-        if task in seen:
-            raise ValueError(f"FT-1 has more than one direct-Haiku cell for {task}")
-        seen.add(task)
-        if not isinstance(status, str) or status not in TERMINAL_STATUSES:
-            raise ValueError(
-                f"FT-1 readout is unfinished at direct-Haiku cell for {task}: {status}"
-            )
-        if status == "observed":
-            passed = _bool_or_none(row.get("passed"), f"FT-1 {task} passed")
-            if passed is None:
-                raise ValueError(
-                    f"FT-1 observed direct-Haiku cell for {task} has no pass result"
-                )
+        task, passed = _ft1_haiku_cell(row, selected, seen)
+        if row["status"] == "observed":
             found[task] = passed
+    if seen != set(selected):
+        missing = sorted(set(selected) - seen)
+        raise ValueError(
+            "FT-1 readout is not complete for selected cohort; "
+            f"missing direct-Haiku cells: {missing}"
+        )
     if not found:
         raise ValueError("FT-1 readout has no observed per-task direct-Haiku results")
     return list(found.values())
 
 
-def prior_from_ft1(readout):
+def _ft1_selected(readout):
+    selected = readout.get("selected")
+    if (
+        not isinstance(selected, list)
+        or not selected
+        or any(not isinstance(task, str) or not task for task in selected)
+        or len(selected) != len(set(selected))
+    ):
+        raise ValueError("FT-1 selected cohort must be a nonempty unique task list")
+    return selected
+
+
+def _validate_ft1_provenance(readout, selected, synthetic, readout_sha256):
+    if synthetic:
+        if readout.get("mode") not in ("rehearsal", "synthetic"):
+            raise ValueError(
+                "synthetic FT-1 input must be explicitly marked rehearsal or synthetic"
+            )
+    else:
+        reference = canonical_ft1_reference()
+        if readout_sha256 != reference["readout_sha256"]:
+            raise ValueError(
+                "real FT-1 readout SHA-256 does not match the canonical replay"
+            )
+        if selected != reference["selected"]:
+            raise ValueError(
+                "real FT-1 selected cohort does not match the canonical eight tasks"
+            )
+        for key, expected in (
+            ("runtime", reference["runtime"]),
+            ("ft1_runtime", reference["runtime"]),
+            ("scoring_path", reference["scoring_path"]),
+            ("driver_sha256", reference["driver_sha256"]),
+            ("check_sources", reference["check_sources"]),
+        ):
+            if key in readout and readout[key] != expected:
+                raise ValueError(f"real FT-1 {key} does not match canonical replay")
+
+
+def _ft1_haiku_cell(row, selected, seen):
+    task, status = row.get("task"), row.get("status")
+    if not isinstance(task, str) or not task or not isinstance(status, str):
+        raise ValueError("FT-1 direct-Haiku cells need a task id and status")
+    if task not in selected:
+        raise ValueError(
+            f"FT-1 direct-Haiku task is outside selected cohort: {task}"
+        )
+    if task in seen:
+        raise ValueError(f"FT-1 has more than one direct-Haiku cell for {task}")
+    seen.add(task)
+    if status not in TERMINAL_STATUSES:
+        raise ValueError(
+            f"FT-1 readout is unfinished at direct-Haiku cell for {task}: {status}"
+        )
+    passed = _bool_or_none(row.get("passed"), f"FT-1 {task} passed")
+    if status == "observed" and passed is None:
+        raise ValueError(
+            f"FT-1 observed direct-Haiku cell for {task} has no pass result"
+        )
+    if status != "observed" and passed is not None:
+        raise ValueError(
+            f"FT-1 void direct-Haiku cell for {task} must have a null pass result"
+        )
+    return task, passed
+
+
+def prior_from_ft1(readout, *, synthetic=False, readout_sha256=None):
     """Learn a weak Beta prior from FT-1 direct-Haiku cells.
 
     The pooled task-level pass fraction is Jeffreys-stabilized as
@@ -173,7 +276,9 @@ def prior_from_ft1(readout):
     are shrunk. The fixed weak concentration avoids degenerate priors when the
     small FT-1 sample is all-pass or all-fail.
     """
-    outcomes = _ft1_haiku_observations(readout)
+    outcomes = _ft1_haiku_observations(
+        readout, synthetic=synthetic, readout_sha256=readout_sha256
+    )
     successes, observations = sum(outcomes), len(outcomes)
     mean = (successes + 0.5) / (observations + 1.0)
     concentration = 2.0
@@ -454,37 +559,102 @@ def _probabilities(baselines, effects, rng):
     return np.clip(np.asarray(baselines)[None, :] + means[:, None] + noise, 0.0, 1.0)
 
 
-def _top_three(values):
-    return np.argsort(-np.asarray(values), kind="stable")[:3].tolist()
+def finalists_from_estimates(estimates, eligible_structures=None):
+    """Apply the frozen finalist threshold to synthetic completion-adjusted scores.
+
+    Completion is held at 100% by this binary-only simulator. Estimates are the
+    mean of per-task sample means, and ties follow ``STRUCTURAL_ARMS`` order.
+    """
+    estimates = _object(estimates, "arm score estimates")
+    if set(estimates) != set(ARMS):
+        raise ValueError("arm score estimates must contain all eight declared arms")
+    for arm, value in estimates.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, np.number))
+            or not math.isfinite(value)
+            or not 0 <= value <= 1
+        ):
+            raise ValueError(f"score estimate for {arm} must be a finite rate in [0, 1]")
+    eligible = set(STRUCTURAL_ARMS if eligible_structures is None else eligible_structures)
+    ordered_eligible = [arm for arm in STRUCTURAL_ARMS if arm in eligible]
+    if not ordered_eligible or not eligible.issubset(STRUCTURAL_ARMS):
+        raise ValueError("eligible structures must be a nonempty structural-arm subset")
+    threshold = estimates["direct_haiku"]
+    ranked = sorted(ordered_eligible, key=lambda arm: -estimates[arm])
+    above = [arm for arm in ranked if estimates[arm] > threshold]
+    diagnostic = not above
+    named = above[:3] if above else ranked[:1]
+    return {
+        "named": named,
+        "diagnostic_fallback": diagnostic,
+        "direct_haiku_estimate": threshold,
+        "tie_policy": "stable declared structural-arm order",
+        "completion_proxy": "all synthetic runs complete (100% completion)",
+    }
+
+
+def _empty_samples(probabilities):
+    arms, tasks = probabilities.shape
+    return np.zeros((arms, tasks)), np.zeros((arms, tasks))
+
+
+def _sample_all_arms(probabilities, task, successes, counts, rng):
+    outcomes = rng.random(len(ARMS)) < probabilities[:, task]
+    successes[:, task] += outcomes
+    counts[:, task] += 1
+
+
+def _balanced_warmup(probabilities, rng):
+    """Give all eight arms one paired observation on every search task."""
+    successes, counts = _empty_samples(probabilities)
+    for task in range(probabilities.shape[1]):
+        _sample_all_arms(probabilities, task, successes, counts, rng)
+    return successes, counts
+
+
+def _task_uniform_estimates(successes, counts):
+    if np.any(counts <= 0):
+        raise ValueError("every arm needs a sample on every search task")
+    return np.mean(successes / counts, axis=1)
+
+
+def _allocation_result(successes, counts, eligible_structures=None):
+    return {
+        "estimates": _task_uniform_estimates(successes, counts),
+        "counts": counts.sum(axis=1),
+        "eligible_structures": eligible_structures or list(STRUCTURAL_ARMS),
+    }
 
 
 def _equal_allocation(probabilities, trials_per_task, rng):
-    arms, tasks = probabilities.shape
-    totals = np.zeros(arms)
-    for task in range(tasks):
+    successes, counts = _empty_samples(probabilities)
+    for task in range(probabilities.shape[1]):
         for _ in range(trials_per_task):
-            totals += rng.random(arms) < probabilities[:, task]
-    estimates = totals / (tasks * trials_per_task)
-    return _top_three(estimates)
+            _sample_all_arms(probabilities, task, successes, counts, rng)
+    return _allocation_result(successes, counts)
 
 
 def _ttts_allocation(probabilities, budget, rng):
     arms, tasks = probabilities.shape
-    if budget % 2:
-        raise ValueError("paired top-two Thompson allocation needs an even unit budget")
-    alpha, beta = np.ones(arms), np.ones(arms)
-    spent, cursor = 0, 0
-    while spent + 2 <= budget:
+    warmup_units = arms * tasks
+    if budget < warmup_units or (budget - warmup_units) % 2:
+        raise ValueError("paired top-two Thompson budget must fit warmup and pairs")
+    successes, counts = _balanced_warmup(probabilities, rng)
+    spent, cursor = warmup_units, 0
+    while spent < budget:
+        alpha = 1.0 + successes.sum(axis=1)
+        beta = 1.0 + counts.sum(axis=1) - successes.sum(axis=1)
         leader = int(np.argmax(rng.beta(alpha, beta)))
         challenger = allocation_rules._challenger(alpha, beta, leader, rng)
         pair = np.array([leader, challenger])
         task = cursor % tasks
         outcomes = rng.random(2) < probabilities[pair, task]
-        alpha[pair] += outcomes
-        beta[pair] += 1 - outcomes
+        successes[pair, task] += outcomes
+        counts[pair, task] += 1
         spent += 2
         cursor += 1
-    return _top_three(alpha / (alpha + beta))
+    return _allocation_result(successes, counts)
 
 
 def _reduced_budget(budget):
@@ -492,58 +662,68 @@ def _reduced_budget(budget):
     return target - target % 2
 
 
+def _least_sampled_task(counts):
+    return int(np.argmin(counts))
+
+
 def _elim_allocation(probabilities, budget, rng):
     arms, tasks = probabilities.shape
-    alive = np.arange(arms)
-    successes, counts = np.zeros(arms), np.zeros(arms)
-    spent, cursor = 0, 0
-    while len(alive) > 3 and spent + len(alive) <= budget:
-        task = cursor % tasks
-        outcomes = rng.random(len(alive)) < probabilities[alive, task]
-        successes[alive] += outcomes
-        counts[alive] += 1
-        spent += len(alive)
-        cursor += 1
-        means = successes[alive] / counts[alive]
+    warmup_units = arms * tasks
+    if budget < warmup_units:
+        raise ValueError("elimination budget must fit the all-arm paired warmup")
+    successes, counts = _balanced_warmup(probabilities, rng)
+    alive = np.arange(2, arms)
+    spent = warmup_units
+    while len(alive) > 3 and spent + tasks * (len(alive) + 1) <= budget:
+        for task in range(tasks):
+            compared = np.concatenate(([0], alive))
+            outcomes = rng.random(len(compared)) < probabilities[compared, task]
+            successes[compared, task] += outcomes
+            counts[compared, task] += 1
+        spent += tasks * (len(alive) + 1)
+        n = int(counts[alive[0]].sum())
+        means = successes[alive].sum(axis=1) / counts[alive].sum(axis=1)
         half_width = math.sqrt(
-            math.log(4 * arms * cursor * cursor / allocation_rules.DELTA) / (2 * cursor)
+            math.log(4 * arms * n * n / allocation_rules.DELTA) / (2 * n)
         )
-        lower = means - half_width
+        lower, upper = means - half_width, means + half_width
         threshold = np.sort(lower)[-3]
-        survivors = alive[means + half_width >= threshold]
+        survivors = alive[upper >= threshold]
         if len(survivors) < 3:
             survivors = alive[np.argsort(-lower, kind="stable")[:3]]
         alive = survivors
+    # The declared leftover is shared across structural survivors; task choice
+    # keeps each survivor's observed search-task counts as balanced as possible.
+    cursor = 0
     while spent < budget:
-        arm = int(alive[np.argmin(counts[alive])])
-        task = cursor % tasks
+        arm = int(alive[cursor % len(alive)])
+        task = _least_sampled_task(counts[arm])
         outcome = rng.random() < probabilities[arm, task]
-        successes[arm] += outcome
-        counts[arm] += 1
+        successes[arm, task] += outcome
+        counts[arm, task] += 1
         spent += 1
         cursor += 1
-    estimates = successes[alive] / np.maximum(counts[alive], 1)
-    return alive[np.argsort(-estimates, kind="stable")[:3]].tolist()
+    return _allocation_result(successes, counts, [ARMS[index] for index in alive])
 
 
 def _rule_draws(probabilities, budget, trials_per_task, rng):
-    equal_named = _equal_allocation(probabilities, trials_per_task, rng)
+    equal_result = _equal_allocation(probabilities, trials_per_task, rng)
     same_ttts = _ttts_allocation(probabilities, budget, rng)
     same_elim = _elim_allocation(probabilities, budget, rng)
     reduced = _reduced_budget(budget)
     reduced_ttts = _ttts_allocation(probabilities, reduced, rng)
     reduced_elim = _elim_allocation(probabilities, reduced, rng)
     return {
-        "equal": {"named": equal_named, "units": budget},
+        "equal": {**equal_result, "units": budget},
         "ttts": {
-            "named": same_ttts,
+            **same_ttts,
             "units": budget,
-            "reduced": {"named": reduced_ttts, "units": reduced},
+            "reduced": {**reduced_ttts, "units": reduced},
         },
         "elim": {
-            "named": same_elim,
+            **same_elim,
             "units": budget,
-            "reduced": {"named": reduced_elim, "units": reduced},
+            "reduced": {**reduced_elim, "units": reduced},
         },
     }
 
@@ -552,25 +732,40 @@ def _effects_for_s2l(delta):
     return {"check_repair": delta}
 
 
-def _input_provenance(ft1_readout, s4_readout, s2l_readout):
+def _input_provenance(
+    ft1_readout, s4_readout, s2l_readout, *, synthetic, ft1_readout_sha256
+):
+    ft1_mode = ft1_readout.get("mode", "unrecorded")
+    if not synthetic:
+        ft1_mode = "official (canonical replay SHA-256)"
     modes = {
-        "ft1": ft1_readout.get("mode", "unrecorded"),
+        "ft1": ft1_mode,
         "s4": s4_readout.get("mode", "unrecorded"),
         "s2l": s2l_readout.get("mode", "unrecorded")
         if s2l_readout is not None
         else None,
     }
     used_modes = [mode for mode in modes.values() if mode is not None]
-    if "rehearsal" in used_modes:
-        label = "includes synthetic rehearsal input records"
-    elif used_modes and all(mode == "live" for mode in used_modes):
-        label = "live readout inputs; Monte Carlo outcomes are simulated"
+    has_synthetic_inputs = synthetic or any(
+        mode in ("rehearsal", "synthetic") for mode in used_modes
+    )
+    if has_synthetic_inputs:
+        label = "synthetic rehearsal input records; Monte Carlo outcomes are simulated"
+    elif modes["ft1"] == "official (canonical replay SHA-256)" and all(
+        mode in ("live", None) for mode in (modes["s4"], modes["s2l"])
+    ):
+        label = "official FT-1 and live readout inputs; Monte Carlo outcomes are simulated"
     else:
-        label = "input mode is unrecorded or mixed; Monte Carlo outcomes are simulated"
+        label = "official FT-1 artifact plus unrecorded or mixed readout modes; Monte Carlo outcomes are simulated"
+    ft1_reference = None if synthetic else canonical_ft1_reference()
     return {
         "modes": modes,
         "label": label,
-        "ft1": {"stage": ft1_readout.get("stage", "ft1")},
+        "ft1": {
+            "stage": ft1_readout.get("stage", "ft1"),
+            "readout_sha256": ft1_readout_sha256,
+            "canonical_replay": ft1_reference,
+        },
         "s4": {
             "family_identity": s4_readout.get("family_identity"),
             "runtime": s4_readout.get("runtime"),
@@ -598,12 +793,16 @@ def _scenario_result(name, effects, baselines, reps, seed, paired_s2l=None):
     )
     budget = len(ARMS) * tasks * trials_per_task
     reduced_budget = _reduced_budget(budget)
-    hits = {
-        "equal": 0,
-        "ttts": 0,
-        "elim": 0,
-        "ttts_reduced": 0,
-        "elim_reduced": 0,
+    keys = ("equal", "ttts", "elim", "ttts_reduced", "elim_reduced")
+    stats = {
+        key: {
+            "hits": 0,
+            "fallbacks": 0,
+            "baseline_nominated": 0,
+            "named_counts": {},
+            "arm_trial_counts": np.zeros(len(ARMS)),
+        }
+        for key in keys
     }
     posterior = [(row["alpha"], row["beta"]) for row in baselines.values()]
     for _ in range(reps):
@@ -612,35 +811,88 @@ def _scenario_result(name, effects, baselines, reps, seed, paired_s2l=None):
         fresh_indexes = rng.integers(tasks, size=FRESH_TASKS)
         fresh_base = np.array([rng.beta(*posterior[index]) for index in fresh_indexes])
         fresh_truth = _probabilities(fresh_base, effects, rng).mean(axis=1)
-        true_best = int(np.argmax(fresh_truth))
+        structural_truth = fresh_truth[len(ARMS) - len(STRUCTURAL_ARMS) :]
+        true_best = STRUCTURAL_ARMS[int(np.argmax(structural_truth))]
         draws = _rule_draws(search_probabilities, budget, trials_per_task, rng)
         for rule in ("equal", "ttts", "elim"):
-            if true_best in draws[rule]["named"]:
-                hits[rule] += 1
+            draw = draws[rule]
+            estimates = dict(zip(ARMS, draw["estimates"]))
+            finalists = finalists_from_estimates(
+                estimates, draw["eligible_structures"]
+            )
+            key = rule
+            found = stats[key]
+            found["hits"] += true_best in finalists["named"]
+            found["fallbacks"] += finalists["diagnostic_fallback"]
+            found["baseline_nominated"] += sum(
+                arm not in STRUCTURAL_ARMS for arm in finalists["named"]
+            )
+            named_count = len(finalists["named"])
+            found["named_counts"][named_count] = (
+                found["named_counts"].get(named_count, 0) + 1
+            )
+            found["arm_trial_counts"] += draw["counts"]
         for rule in ("ttts", "elim"):
-            if true_best in draws[rule]["reduced"]["named"]:
-                hits[f"{rule}_reduced"] += 1
+            draw = draws[rule]["reduced"]
+            estimates = dict(zip(ARMS, draw["estimates"]))
+            finalists = finalists_from_estimates(
+                estimates, draw["eligible_structures"]
+            )
+            key = f"{rule}_reduced"
+            found = stats[key]
+            found["hits"] += true_best in finalists["named"]
+            found["fallbacks"] += finalists["diagnostic_fallback"]
+            found["baseline_nominated"] += sum(
+                arm not in STRUCTURAL_ARMS for arm in finalists["named"]
+            )
+            named_count = len(finalists["named"])
+            found["named_counts"][named_count] = (
+                found["named_counts"].get(named_count, 0) + 1
+            )
+            found["arm_trial_counts"] += draw["counts"]
     rules = {}
     for rule in ("equal", "ttts", "elim"):
+        row = stats[rule]
         rules[rule] = {
             "units": budget,
-            "named_count": 3,
+            "named_count_distribution": {
+                str(count): row["named_counts"].get(count, 0) for count in (1, 2, 3)
+            },
+            "diagnostic_fallbacks": row["fallbacks"],
+            "baseline_nominated": row["baseline_nominated"],
+            "mean_arm_trial_counts": {
+                arm: float(row["arm_trial_counts"][index] / reps)
+                for index, arm in enumerate(ARMS)
+            },
             "stopping_rule": STOPPING_RULES[rule],
-            "best_included": hits[rule],
-            "best_included_probability": hits[rule] / reps,
+            "best_included": row["hits"],
+            "best_included_probability": row["hits"] / reps,
         }
         if rule != "equal":
+            reduced_row = stats[f"{rule}_reduced"]
             rules[rule]["reduced"] = {
                 "units": reduced_budget,
-                "named_count": 3,
-                "best_included": hits[f"{rule}_reduced"],
-                "best_included_probability": hits[f"{rule}_reduced"] / reps,
+                "named_count_distribution": {
+                    str(count): reduced_row["named_counts"].get(count, 0)
+                    for count in (1, 2, 3)
+                },
+                "diagnostic_fallbacks": reduced_row["fallbacks"],
+                "baseline_nominated": reduced_row["baseline_nominated"],
+                "mean_arm_trial_counts": {
+                    arm: float(reduced_row["arm_trial_counts"][index] / reps)
+                    for index, arm in enumerate(ARMS)
+                },
+                "best_included": reduced_row["hits"],
+                "best_included_probability": reduced_row["hits"] / reps,
             }
     result = {
         "profile": name,
         "effects": {arm: float(effects.get(arm, 0.0)) for arm in ARMS},
         "effect_sd": EFFECT_SD,
         "fresh_tasks": FRESH_TASKS,
+        "true_best_definition": "highest expected pass rate among the six structural arms on these 40 fresh simulated tasks; baseline arms cannot be named finalists",
+        "finalist_rule": "up to three eligible nonbaseline structures strictly above the sampled direct-Haiku mean-of-task-means; if none exceeds it, name the highest eligible structure as one diagnostic finalist",
+        "finalist_ties": "stable declared structural-arm order; binary-only simulator assumes all runs complete (100% completion proxy)",
         "rules": rules,
         "paired_s2l": paired_s2l,
         "criterion_uses_this_scenario": name in CORE_PROFILES,
@@ -726,6 +978,8 @@ def run_simulation(
     reps=400,
     fresh_tasks=FRESH_TASKS,
     s2l_readout=None,
+    synthetic=False,
+    ft1_readout_sha256=None,
 ):
     """Simulate the three frozen profiles and optional paired S2L sensitivity case."""
     if type(seed) is not int or seed < 0:
@@ -739,7 +993,13 @@ def run_simulation(
     if s4_readout.get("stage") != "s4":
         raise ValueError("S4 input must be the stage s4 readout")
     _require_family_provenance(s4_readout, family, "S4 readout")
-    prior = prior_from_ft1(ft1_readout)
+    if type(synthetic) is not bool:
+        raise ValueError("synthetic mode must be an explicit boolean")
+    prior = prior_from_ft1(
+        ft1_readout,
+        synthetic=synthetic,
+        readout_sha256=ft1_readout_sha256,
+    )
     cells = _cell_rows(s4_readout, set(tasks))
     screens = _screen_rows(s4_readout, tasks, calibration, cells)
     baselines = _shrink_search_baselines(tasks, sides, screens, prior)
@@ -776,6 +1036,7 @@ def run_simulation(
         "B_s": band_size,
         "trials_per_candidate_task": trials_per_task,
         "fixed_trial_budget": budget,
+        "adaptive_allocation_initialization": "Every rule samples all eight arms once on every search task before any adaptive allocation; these units count toward its fixed budget.",
         "equal_task_balance": {
             "paired": True,
             "trials_per_arm_per_task": trials_per_task,
@@ -783,10 +1044,18 @@ def run_simulation(
         },
         "effect_sd": EFFECT_SD,
         "fresh_task_baseline": "For each replicate, draw 40 task baselines by sampling search-band tasks with replacement and drawing from their shrunken Beta posteriors.",
+        "finalist_rule": "Up to three structural arms strictly above the direct-Haiku mean of per-task mean estimates; if none qualify, the highest-scoring eligible structure is one diagnostic finalist.",
+        "finalist_tie_and_completion_policy": "Ties follow declared structural-arm order; binary-only simulation assumes all synthetic runs complete (100% completion proxy).",
         "s2l": s2l,
         "scenarios": scenarios,
         "recommendation": recommendation,
-        "input_provenance": _input_provenance(ft1_readout, s4_readout, s2l_readout),
+        "input_provenance": _input_provenance(
+            ft1_readout,
+            s4_readout,
+            s2l_readout,
+            synthetic=synthetic,
+            ft1_readout_sha256=ft1_readout_sha256,
+        ),
         "decision_scope": "recommendation only; no stage approval or freeze",
     }
 
@@ -800,6 +1069,9 @@ def _markdown(result):
         f"Search band B_s: {result['B_s']}; trials per candidate and task: {result['trials_per_candidate_task']}; fixed trial budget: {result['fixed_trial_budget']} units.",
         result["fresh_task_baseline"],
         "Equal paired allocation gives every arm the same number of runs on every search task.",
+        result["adaptive_allocation_initialization"],
+        result["finalist_rule"],
+        result["finalist_tie_and_completion_policy"],
         "",
         "## FT-1 weak Beta prior",
         "",
@@ -820,8 +1092,8 @@ def _markdown(result):
         lines += [
             f"### {name}",
             "",
-            "| rule | units | true best included in named three | at 20% fewer units |",
-            "| --- | ---: | ---: | ---: |",
+            "| rule | units | true best included among named structures | finalist counts (1 / 2 / 3) | at 20% fewer units |",
+            "| --- | ---: | ---: | ---: | ---: |",
         ]
         for rule in ("equal", "ttts", "elim"):
             row = scenario["rules"][rule]
@@ -832,7 +1104,9 @@ def _markdown(result):
                 else f"{reduced['best_included_probability']:.3f} ({reduced['units']} units)"
             )
             lines.append(
-                f"| {rule} | {row['units']} | {row['best_included_probability']:.3f} | {reduced_cell} |"
+                f"| {rule} | {row['units']} | {row['best_included_probability']:.3f} | "
+                f"{row['named_count_distribution']['1']} / {row['named_count_distribution']['2']} / "
+                f"{row['named_count_distribution']['3']} | {reduced_cell} |"
             )
         if scenario["paired_s2l"]:
             paired = scenario["paired_s2l"]
@@ -853,14 +1127,19 @@ def _markdown(result):
     return "\n".join(lines)
 
 
-def _read_json(path, label):
+def _read_json_with_digest(path, label):
     try:
-        value = json.loads(Path(path).read_text())
+        raw = Path(path).read_bytes()
+        value = json.loads(raw)
     except OSError as error:
         raise ValueError(f"cannot read {label}: {error}") from error
     except json.JSONDecodeError as error:
         raise ValueError(f"invalid JSON in {label}: {error}") from error
-    return _object(value, label)
+    return _object(value, label), hashlib.sha256(raw).hexdigest()
+
+
+def _read_json(path, label):
+    return _read_json_with_digest(path, label)[0]
 
 
 def main(argv=None):
@@ -895,14 +1174,24 @@ def main(argv=None):
     parser.add_argument(
         "--json-out", type=Path, help="optional path for the full JSON results"
     )
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="explicitly allow a rehearsal/synthetic FT-1 input instead of the pinned official artifact",
+    )
     args = parser.parse_args(argv)
     try:
+        ft1_readout, ft1_readout_sha256 = _read_json_with_digest(
+            args.ft1_readout, "FT-1 readout"
+        )
         result = run_simulation(
             _read_json(args.family, "frozen family"),
-            _read_json(args.ft1_readout, "FT-1 readout"),
+            ft1_readout,
             _read_json(args.s4_readout, "S4 readout"),
             seed=args.seed,
             reps=args.reps,
+            synthetic=args.synthetic,
+            ft1_readout_sha256=ft1_readout_sha256,
             s2l_readout=_read_json(args.s2l_readout, "S2L readout")
             if args.s2l_readout
             else None,
