@@ -17,7 +17,7 @@ runtime under test is this checkout (`orchestrator plan` and `apply`, `python -P
 named by its arm and order (never the task id, which is the fix commit's prefix and a scan pattern): the task's base
 tree with its seed committed, `dev_check.py` and the bindings git-excluded; the withheld test is staged outside it;
 the hidden set never enters it. Every provider process starts from `env -i` through bin/claude and bin/codex, which
-claim launch slots (planning: one ledger capped at 32; each applied run: its own ledger capped at 12; each direct
+claim launch slots (planning: one ledger capped at 62; each applied run: its own ledger capped at 12; each direct
 session: its own ledger capped at 1) and drop
 PYTHONPATH and SEED_SET_WITHHELD before the CLI starts.
 """
@@ -53,7 +53,7 @@ PLANNER_CALL_USD = {"claude-opus-5-5": 2.0}
 WORKER, REVIEWER = "claude-sonnet-5-5", "gpt-6-luna"
 WORKER_CALL_USD, RUN_USD, PLAN_USD = 2.0, 3.0, 3.0
 DIRECT_CALL_USD, DIRECT_USD = 2.0, 8.0  # a direct session's claimed price and its reserved worst case
-PLANNING_CAP, STEPS_PER_RUN, DIRECT_SESSIONS, CEILING_USD = 32, 12, 1, 100.0
+PLANNING_CAP, STEPS_PER_RUN, DIRECT_SESSIONS, CEILING_USD = 62, 12, 1, 170.0
 PLAN_SEC, APPLY_SEC = 3600, 3 * 3600
 CHECK = ("import sys, dev_check; r = dev_check.check(); print(r['excerpt']); "
          "sys.exit(0 if r['passed'] else 1)")
