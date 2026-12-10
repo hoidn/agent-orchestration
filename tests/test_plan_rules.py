@@ -192,3 +192,24 @@ def test_the_check_reads_the_program_it_built_not_the_file_written_after(tmp_pat
     monkeypatch.setattr(planning, "build_closed_program_bundle", build_then_replace)
     directory, loaded = plan_dir(tmp_path, demo_plan())
     assert check_plan(directory, loaded).accepted
+
+
+def test_a_plan_importing_a_module_beside_it_is_refused(tmp_path):
+    """apply copies plan.orc alone, so a module beside it would be missing when the plan runs."""
+    source = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule plan)
+  (import helper :only (echo CheckRun))
+  (export run)
+  (defworkflow run ((job String)) -> CheckRun
+    (call echo :job job)))
+"""
+    directory, loaded = plan_dir(tmp_path, source)
+    (directory / "helper.orc").write_text("""(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule helper)
+  (export echo CheckRun)
+  (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))
+  (defworkflow echo ((job String)) -> CheckRun
+    (command-result tests :returns CheckRun)))
+""")
+    result = check_plan(directory, loaded)
+    assert not result.accepted and "[plan_import_unsupported]" in result.report

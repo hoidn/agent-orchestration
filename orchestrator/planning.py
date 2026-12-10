@@ -429,6 +429,19 @@ def _type_names(value: Any):
             yield from _type_names(child)
 
 
+def _import_problem(closed_program: Mapping[str, Any]) -> Refusal | None:
+    """A definition or type from a module other than `plan`, the packaged `std/` library and the compiler's own
+    `workflow_lisp/` types: `apply` copies
+    `plan.orc` alone, so such a module would be missing when the plan runs."""
+    names = [*(name.split(":", 1)[-1] for name in closed_program.get("definitions", {})),
+             *closed_program.get("types", {})]
+    for module in sorted({name.split("::", 1)[0] for name in names if "::" in name}):
+        if module != "plan" and not module.startswith(("std/", "workflow_lisp/")):  # the library; compiler-made
+            return Refusal("plan_import_unsupported", "1:1", f"a plan is one file: it may import only `std/` modules, "
+                           f"not `{escaped(module)}`")
+    return None
+
+
 def _name_problem(closed_program: Mapping[str, Any]) -> Refusal | None:
     """The first site label part, type or field name the card would print with an unsafe character or over
     MAX_NAME characters."""
@@ -520,6 +533,7 @@ def plan_rule_refusals(closed_program: Mapping[str, Any], bindings: Bindings) ->
                                                               [["job", {"kind": "primitive", "name": "String"}]]):
         refusals.append(Refusal("plan_entry_signature", "1:1", "the entry is `run` with exactly `((job String))`"))
     nodes = _all_nodes(closed_program)
+    refusals += [problem] if (problem := _import_problem(closed_program)) else []
     refusals += [problem] if (problem := _name_problem(closed_program)) else []
     refusals += _first(nodes, _unsupported, "plan_effect_unsupported")
     try:
