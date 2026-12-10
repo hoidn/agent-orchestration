@@ -369,6 +369,78 @@ def test_wide_tail_uses_approved_placement_and_refuses_unavailable_nodes(tmp_pat
         kit.wide_nodes("t", repo)
 
 
+def test_staging_the_reviewed_withheld_fixture_moves_only_the_collection_import(tmp_path):
+    task = kit.AGENT_VIEWS_IMPORT_TASK
+    source = kit.package(task) / "withheld" / kit.AGENT_VIEWS_IMPORT_PATH
+    original = source.read_bytes()
+    assert hashlib.sha256(original).hexdigest() == kit.AGENT_VIEWS_IMPORT_SHA256
+
+    staged = kit.stage_task_withheld(task, tmp_path)
+
+    expected = original.replace(kit.AGENT_VIEWS_IMPORT, b"", 1).replace(
+        kit.AGENT_VIEWS_IMPORT_TEST,
+        kit.AGENT_VIEWS_IMPORT_TEST + b"    " + kit.AGENT_VIEWS_IMPORT,
+        1,
+    )
+    assert hashlib.sha256(expected).hexdigest() == (
+        "dbccfd75133896ed5d849f0fdb22943ac265424a74cb70ac2b4a26836496ca48"
+    )
+    assert (staged / kit.AGENT_VIEWS_IMPORT_PATH).read_bytes() == expected
+    assert source.read_bytes() == original
+
+
+def test_staging_does_not_apply_the_relocation_to_another_package_or_new_file_bytes(tmp_path, monkeypatch):
+    task = kit.AGENT_VIEWS_IMPORT_TASK
+    package = kit.package(task)
+    original = (package / "withheld" / kit.AGENT_VIEWS_IMPORT_PATH).read_bytes()
+
+    monkeypatch.setattr(kit, "package", lambda _task: package)
+    other_records = tmp_path / "other"
+    other_records.mkdir()
+    staged_other = kit.stage_task_withheld("other-package", other_records)
+    assert (staged_other / kit.AGENT_VIEWS_IMPORT_PATH).read_bytes() == original
+
+    changed_package = tmp_path / "changed-package"
+    kit.shutil.copytree(package, changed_package)
+    changed = changed_package / "withheld" / kit.AGENT_VIEWS_IMPORT_PATH
+    changed.write_bytes(original + b"# a later fixture version\n")
+    monkeypatch.setattr(kit, "package", lambda _task: changed_package)
+    changed_records = tmp_path / "changed"
+    changed_records.mkdir()
+    staged_changed = kit.stage_task_withheld(task, changed_records)
+    assert (staged_changed / kit.AGENT_VIEWS_IMPORT_PATH).read_bytes() == changed.read_bytes()
+
+
+def test_candidate_preparation_uses_the_shared_withheld_stage(tmp_path, monkeypatch):
+    task = kit.AGENT_VIEWS_IMPORT_TASK
+    records, candidate = tmp_path / "records", tmp_path / "candidate"
+    records.mkdir()
+    candidate.mkdir()
+    (records / "record.json").write_text(json.dumps({
+        "candidates": [str(candidate)], "sandbox": {"home": str(tmp_path / "sandbox-home")},
+    }))
+    program = "direct_haiku"
+    expected_binding = kit.expected_binding(program)
+    monkeypatch.setattr(kit.prepare, "run_arm", lambda *args, **kwargs: records)
+    monkeypatch.setattr(kit.units, "disable_resume", lambda *_args: None)
+    monkeypatch.setattr(kit.stage_a, "deny_tools", lambda *_args: None)
+    monkeypatch.setattr(kit, "install_boundaries", lambda *_args: None)
+    monkeypatch.setattr(kit.stage_a, "tier_ratio", lambda *_args: 1)
+    monkeypatch.setattr(kit.units, "cap_command", lambda *_args: None)
+    monkeypatch.setattr(kit.pilot, "binding", lambda *_args: expected_binding)
+    ctx = SimpleNamespace(
+        providers={tuple(kit.clis_of(program)): tmp_path / "providers.json"}, units=tmp_path / "units",
+        runtime=tmp_path / "runtime", wide={task: []}, table={}, work=tmp_path,
+    )
+
+    _records, env = kit.prepare_cell(ctx, task, program)
+
+    staged = Path(env["SEED_SET_WITHHELD"]) / kit.AGENT_VIEWS_IMPORT_PATH
+    assert hashlib.sha256(staged.read_bytes()).hexdigest() == (
+        "dbccfd75133896ed5d849f0fdb22943ac265424a74cb70ac2b4a26836496ca48"
+    )
+
+
 @pytest.mark.parametrize("tamper", ["runtime", "package", "check", "nodes", "failed", "unqualified"])
 def test_wide_evidence_is_bound_to_every_qualified_input(tmp_path, monkeypatch, tamper):
     record = tmp_path / "wide.json"
@@ -590,11 +662,16 @@ def test_wide_oracle_runs_real_approved_fixture_and_reference_patch(tmp_path, mo
     monkeypatch.setattr(kit, "package", lambda task: pkg)
     monkeypatch.setattr(kit, "oracle_entry", lambda task: {"expected_base_failing": [visible]})
     monkeypatch.setattr(kit, "wide_check", kit._wide_check)
+    stage_calls = []
+    stage = kit.stage_task_withheld
+    monkeypatch.setattr(kit, "stage_task_withheld",
+                        lambda task, records: (stage_calls.append(task), stage(task, records))[1])
     # The temporary repository supplies the task's base, not the installed runtime's scoring code.
     monkeypatch.setattr(kit.anchors, "scoring_path_hash", lambda runtime: "scoring")
     result = kit.wide_oracle(repo, ["t"], tmp_path / "wide.json", width=1)
     assert result["t"]["wide"] is True
     assert result["t"]["nodes"] == [existing]
+    assert stage_calls == ["t", "t"]
     assert kit.checked_nodes("t", tmp_path / "wide.json", repo) == [existing]
 
 

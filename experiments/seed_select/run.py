@@ -70,6 +70,13 @@ BOUNDARIES = {"dev_check.py": SEED_SET / "programs", "reset_clone.py": SEED_SET 
               "wide_check.py": PROGRAMS, "ws.py": PROGRAMS}  # copied into each clone, excluded from its patch
 WIDE = "wide-check.json"
 SMOKE = "4618696441-withheld"  # outside the family (screened out of L3); Luna failed its visible node in FT-1
+AGENT_VIEWS_IMPORT_TASK = "4da856acda-withheld"
+AGENT_VIEWS_IMPORT_PATH = Path("tests/test_workflow_evaluated_agent_observation.py")
+AGENT_VIEWS_IMPORT_SHA256 = "b9fb17e48caaa6c6f24547759880c6b44a632b85ebbfc69b08c60cc795e3c944"
+AGENT_VIEWS_IMPORT = b"from orchestrator.workflow.evaluated.agent_views import AgentViews\n"
+AGENT_VIEWS_IMPORT_TEST = (
+    b"def test_agent_views_open_one_handle_per_agent_with_turn_and_idle_boundaries(tmp_path) -> None:\n"
+)
 SPLIT_SEED, CALIBRATION_SEED, CALIBRATION_SIZE = "seed-select-2026-12-10", "seed-select-calibration", 20
 PER_CALL_USD = {H: 0.50, L: 0.50, S: 1.50}  # the worst case a call reserves (FT-1's)
 CEILING_USD = {"s1": 2.0, "s2": 5.0, "s2l": 4.0, "s3": 8.0, "s4": 25.0}
@@ -97,6 +104,26 @@ if any("fable" in model.lower() for calls in CALLS.values() for model in calls):
 
 def package(task):
     return L3 / "tasks" / task if (L3 / "tasks" / task).is_dir() else SEED_SET / "tasks" / task
+
+
+def stage_task_withheld(task, records):
+    """Stage a copy of this task's withheld files, applying only its reviewed collection-time import relocation."""
+    staged = study.stage_withheld(package(task), records)
+    if task != AGENT_VIEWS_IMPORT_TASK or staged is None:
+        return staged
+    target = staged / AGENT_VIEWS_IMPORT_PATH
+    if not target.is_file():
+        return staged
+    source = target.read_bytes()
+    if hashlib.sha256(source).hexdigest() != AGENT_VIEWS_IMPORT_SHA256:
+        return staged
+    if source.count(AGENT_VIEWS_IMPORT) != 1 or source.count(AGENT_VIEWS_IMPORT_TEST) != 1:
+        raise RuntimeError(f"{target}: reviewed AgentViews import relocation no longer matches its pinned structure")
+    source = source.replace(AGENT_VIEWS_IMPORT, b"", 1)
+    source = source.replace(AGENT_VIEWS_IMPORT_TEST,
+                            AGENT_VIEWS_IMPORT_TEST + b"    " + AGENT_VIEWS_IMPORT, 1)
+    target.write_bytes(source)
+    return staged
 
 
 def task_rows():
@@ -459,7 +486,9 @@ def _wide_check(task, patch, runtime, nodes):
         sys.path.insert(0, str(clone))
         try:
             import wide_check  # noqa: PLC0415 (the clone's copy, as the program runs it)
-            return wide_check.check(clone, pkg / "withheld")
+            records = Path(box) / "records"
+            records.mkdir()
+            return wide_check.check(clone, stage_task_withheld(task, records))
         finally:
             sys.path.remove(str(clone))
 
@@ -871,7 +900,7 @@ def prepare_cell(ctx, task, program):
         install_boundaries(Path(unit["candidates"][0]), ctx.wide[task])
         units.cap_command(records / "command.sh", sum(n * PER_CALL_USD[model] * stage_a.tier_ratio(ctx.table, model)
                                                       for model, n in CALLS[program].items()))
-        env = launch_env(program, records / "host-home", withheld=study.stage_withheld(package(task), records))
+        env = launch_env(program, records / "host-home", withheld=stage_task_withheld(task, records))
         if (bound := pilot.binding(records, unit, env)) != expected_binding(program):
             raise SystemExit(f"{records}: bound to {bound}, not {expected_binding(program)}")
     except BaseException:
