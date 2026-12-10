@@ -419,14 +419,24 @@ def require_s7a_identity(entries, family, extra):
     confirmation = stage_identities(entries, "s7")
     if len(identities) != 1 or len(confirmation) != 1:
         raise ValueError("S7a screen requires unique source and confirmation identities")
-    source, target = identities[0], confirmation[0]
-    expected = {"family": family["identity"], "second_family": extra["identity"],
-                "mode": target.get("mode"), "runtime": target.get("runtime")}
+    target = confirmation[0]
     if target.get("mode") not in ("live", "rehearsal") or not target.get("runtime"):
         raise ValueError("S7a confirmation source mode/runtime unavailable")
-    if any(source.get(key) != value for key, value in expected.items()):
+    require_s7a_source_identity(entries, family, extra, mode=target["mode"], runtime=target["runtime"])
+
+
+def require_s7a_source_identity(entries, family, extra, *, mode, runtime=None):
+    """Validate the pre-confirmation S7a identity without requiring a later S7 pin."""
+    identities = stage_identities(entries, "s7a")
+    if len(identities) != 1:
+        raise ValueError("S7a screen requires one source identity")
+    source = identities[0]
+    if (mode not in ("live", "rehearsal") or source.get("family") != family["identity"]
+            or source.get("second_family") != extra["identity"] or source.get("mode") != mode
+            or not source.get("runtime") or (runtime is not None and source.get("runtime") != runtime)):
         raise ValueError("S7a source family/mode/runtime binding differs from confirmation")
     require_s7a_order(entries, source)
+    return source
 
 
 def require_s7a_order(entries, source):
@@ -459,6 +469,17 @@ def verified_second_screen(family, extra, entries, schedule):
     require_screen_slots(entries, extra["tasks"])
     if extra["tasks"]:
         require_s7a_identity(entries, family, extra)
+    checked = verify_records(entries, schedule | {"stage": "s7a"})
+    screened = run.screen(second_screen_rows(checked), extra["tasks"])
+    require_sonnet_slots(entries, screened)
+    return screened
+
+
+def verified_second_screen_before_confirmation(family, extra, entries, schedule, *, source_mode):
+    """Verify the complete S7a screen before S7 has a schedule-bound identity."""
+    require_screen_slots(entries, extra["tasks"])
+    if extra["tasks"]:
+        require_s7a_source_identity(entries, family, extra, mode=source_mode)
     checked = verify_records(entries, schedule | {"stage": "s7a"})
     screened = run.screen(second_screen_rows(checked), extra["tasks"])
     require_sonnet_slots(entries, screened)
