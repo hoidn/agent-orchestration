@@ -953,17 +953,16 @@ the owner can amend any of them.
 - One plan per phase, with one headline exit test that fails today and a
   checklist for the rest.
 - A feature gets full review ceremony only after the consumer has used it.
-- Experiment budget is requested once per phase as gated tranches
-  (calibration, main, one reserved extension). Each tranche is a ledger row
-  with its limit, released by its predeclared gate, with no top-up after a
-  null.
-- Every experiment keeps one frozen, hashed criterion and one ledger row.
-  Nothing else is required for a pilot.
-- The `AGENTS.md` experiment rules apply unchanged, including the owner's
-  cost default of 2026-11-11: as many experiment calls as possible on Haiku.
-  The cost default does not choose the model that writes, repairs or mutates
-  a workflow: that author is a strong model (`AGENTS.md`, "Who writes a
-  workflow", owner, 2026-12-09).
+- Experiment spend, model selection, calibration, credential and ledger rules
+  are owned by `AGENTS.md` ("Experiment rules"): the coordinating session
+  approves spend and opens/redirects experiment lines itself (`Spend and
+  experiments`, owner 2026-12-09), records models/caps/actual spend in the
+  plan's ledger, keeps repeated worker calls on cheap models by default, and
+  uses a strong non-Fable model for workflow authoring (`Who writes a
+  workflow`).
+- Every experiment keeps one frozen, hashed criterion and a ledger record of
+  its caps and results. Do not add extra ceremony or per-experiment paragraphs
+  in `AGENTS.md`.
 
 ## Review record
 
