@@ -480,7 +480,7 @@ def _finish(folder: Path, code: int | None, signals: Signals) -> int:
         sys.stderr.write((folder / "run.log").read_text(encoding="utf-8", errors="replace"))
         print(f"Error: the panel did not start; its output is in {folder / 'run.log'}", file=sys.stderr)
         return 1
-    panel = collect(folder, run_dir)
+    panel = collect(folder, run_dir, signal.Signals(ended).name if ended else None)
     (folder / "report.html").write_text(render_review(panel), encoding="utf-8")
     for line in summary_lines(panel):
         print(line)

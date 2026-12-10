@@ -1527,7 +1527,11 @@ orchestrator review --check
   seats finish and commit. The command then runs `orchestrator resume` once,
   which launches only the failed calls. If a seat still fails, the report is
   written from what is committed and marked incomplete with the seat, its
-  error code and the last lines of its CLI's error output. `--resume DIR`
+  error code and the last lines of its CLI's error output. The report's
+  "failed" row and the terminal name every failed call (`round N SEAT`,
+  `author after round N`, `cross SEAT`) with its error code; when no call
+  failed and the run did not finish, they say `interrupted (SIGNAL)` after a
+  signal, else the error the run recorded, never a line of the run's output. `--resume DIR`
   resumes the folder's run once (no committed call is launched again) and
   rewrites the report; on a finished review it launches nothing. With
   `--resume`, `--no-prompts` leaves the prompts out from then on (it is

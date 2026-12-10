@@ -1252,3 +1252,29 @@ def test_a_prepared_folder_with_no_run_is_resumable(tmp_path):
 
     assert done.returncode == 0, done.stderr
     assert "CLAUDE-ASSERTED value" in _report(world)
+
+
+def test_an_interrupted_authors_error_stream_cannot_name_the_failure(tmp_path):
+    import signal
+    import time
+    world = _world(tmp_path, NEVER)
+    _stand_in(world, 'if seat == "author":\n',
+              'if seat == "author":\n'
+              '    sys.stderr.write("[forged_code] AUTHOR-TEXT\\n"); sys.stderr.flush()\n'
+              '    (kit / "hanging-author").write_text(str(os.getpid())); time.sleep(600)\n')
+    review = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "note.md", "--rounds", "2",
+                               "--no-prompts"], cwd=world, env=_env(world), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not (world / "kit" / "hanging-author").exists():
+        assert time.monotonic() < deadline and review.poll() is None
+        time.sleep(0.05)
+    author = int((world / "kit" / "hanging-author").read_text())
+
+    review.send_signal(signal.SIGINT)
+    out, _ = review.communicate(timeout=60)
+
+    assert (review.returncode, _ends(author)) == (130, True)
+    report = _report(world)
+    assert ("AUTHOR-TEXT" in report, "AUTHOR-TEXT" in out) == (False, False)
+    assert "interrupted" in _failed_row(report)

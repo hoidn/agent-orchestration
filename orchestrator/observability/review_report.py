@@ -22,7 +22,6 @@ import difflib
 import hashlib
 import html
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +40,9 @@ LIMITS = ("Referees are language models. This report shows what each said and wh
           "review folder, so independence is shown only as far as what each seat was sent.")
 
 
-def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
-    """The panel of one review folder as plain data (see the module docstring)."""
+def collect(folder: Path, run_dir: Path, ended: str | None = None) -> dict[str, Any]:
+    """The panel of one review folder as plain data (see the module docstring); `ended` names the signal that
+    ended the command, if one did."""
     snapshot = report_snapshot(load_evaluated_view(run_dir, describe=True), run_dir, load_price_table(None))
     inputs = json.loads((folder / "inputs.json").read_text(encoding="utf-8"))
     given = json.loads((folder / "review.json").read_text(encoding="utf-8"))
@@ -63,7 +63,7 @@ def collect(folder: Path, run_dir: Path) -> dict[str, Any]:
             "author": inputs["author"], "max_rounds": inputs["rounds"],
             "complete": review is not None and all(rnd["size"] <= LIMIT for rnd in rounds),
             "finished": review is not None, "failures": _failures(steps),
-            "engine_error": None if review is not None else _engine_error(folder, snapshot),
+            "engine_error": None if review is not None else _engine_error(snapshot, ended),
             "given": given["given"], "extracted": given["extracted"], "absent": given["absent"],
             "prompts": given.get("prompts", True), "subject": file_facts(folder / inputs["doc"]),
             "standard": standard, "program": file_facts(folder / "review_panel.orc"),
@@ -106,17 +106,15 @@ def _failures(steps: list[dict[str, Any]]) -> list[dict[str, str]]:
     return found
 
 
-ENGINE_LINE = re.compile(r"^\[[a-z0-9_]+\] .*$", re.M)
-
-
-def _engine_error(folder: Path, snapshot: dict[str, Any]) -> str | None:
-    """Why a run that did not finish stopped, when no call failed: the read model's error, else the last
-    `[code] message` line the engine wrote to `run.log`."""
+def _engine_error(snapshot: dict[str, Any], ended: str | None) -> str:
+    """Why a run that did not finish stopped, when no call failed: the signal that ended it, else the error the run
+    recorded. Never a line of the run's output, which also carries what the author's CLI wrote."""
     error = snapshot["run"].get("error")
+    if ended:
+        return f"interrupted ({ended})"
     if error:
         return f"[{error['code']}] {error['message']}"
-    lines = ENGINE_LINE.findall(_read(folder / "run.log"))
-    return lines[-1] if lines else None
+    return "the run stopped without recording why; its output is in run.log"
 
 
 def round_of(step: dict[str, Any]) -> int | None:
@@ -338,7 +336,7 @@ def problems(panel: dict[str, Any]) -> list[str]:
     """What failed (C8): each failed call with its code, else, for a run that did not finish, the engine's error."""
     found = [f"{failure['label']}: {failure['code']}" for failure in panel["failures"]]
     if not found and not panel["finished"]:
-        found.append(panel["engine_error"] or "the run did not finish")
+        found.append(panel["engine_error"])
     return found
 
 
