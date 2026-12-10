@@ -204,13 +204,22 @@ def _second_line(row, step) -> str:
     if step.status == "completed" and step.produced:
         parts = [" ".join(f'<a href="{file_href(row, ref)}">{e(ref.label or ref.route_path)}</a>' for ref in step.produced)]
     elif step.status == "failed":
-        parts = [e(error_code(step.error))]
+        parts = [e(error_code(step.error)), *_retry_at(step.retry_at)]
     else:
         parts = [] if step.attempt is None else [f"attempt {e(step.attempt)}"]
         parts += [e(step.last_output)] if step.last_output else []
     if step.program is not None:
         parts.append(f"program {e(step.program)}")
     return " · ".join(parts)
+
+
+def _retry_at(when: Optional[str]) -> list[str]:
+    """`retry at <time>` for a failed row whose next attempt waits to start (RT16), its time shown as the run's start
+    time is; none for any other row."""
+    if not when:
+        return []
+    return [f'retry at <time datetime="{e(when)}" title="{e(when)}">{e(start_time(when, datetime.now().astimezone()))}'
+            '</time>']
 
 
 def error_code(error) -> str:

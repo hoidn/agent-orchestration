@@ -130,6 +130,11 @@ exact `claude-sonnet-5-5` / `gpt-5.6-terra` cap, including Fable refusal. An OMP
 and arm sessions
 are restricted to the shimmed Claude and Codex CLIs; an OMP shim with the
 same recording, sandbox and guard is a prerequisite before OMP is used.
+A mutator writes workflows, so the model it runs on is chosen by the owner's
+rule of 2026-12-09 (`AGENTS.md`, experiment rules, "Who writes a workflow"):
+a strong author, not the cost default. The guard above still enforces the
+Sonnet/Terra cap exactly and would refuse a stronger mutator; its allowlist
+is not yet changed. Tranches frozen before that date keep their bound models.
 Within that restriction the session is ordinary (configured tools, project
 instructions, skills, context management, LSP). An interface narrows the edit
 scope validation accepts, never the agent's facilities; `--no-tools`,
@@ -539,7 +544,11 @@ python -m orchestrator run <candidate entry .orc> [frontend flags] \
   lineage fact in the log, not a `run-ref` child, C2 adapter, `eval` or hot
   swap. `resume RUN_ID --state-dir ...` continues the same pinned evaluation
   after an incident under the same `evaluation_id`, never as a replicate.
-  Cross-candidate provider or effect reuse is disabled initially.
+  Cross-candidate provider or effect reuse is disabled initially. Boundary
+  [invariant 1](workflow_lisp_program_search_boundaries.md#1-immutable-generation-boundaries),
+  as amended on 2026-12-09, also admits the continuation of a copy of a run
+  and tags it `inherited`; this driver makes no copy, so every evaluation it
+  logs is a `whole` execution.
 - Run records (`run.json`, memo, attempt files) are the evidence; `report`
   output and summaries are views. Task code comes from pinned revisions and
   dependencies from a recorded environment manifest whose digest is in the
@@ -1281,6 +1290,12 @@ owner's cumulative workflow evolution extension; the
 [cumulative campaigns design](orc_structural_search_cumulative_campaigns.md#boundary-compliance)
 carries that rationale, and the boundaries document's change note records
 both amendments.
+
+A third amendment, 2026-12-09, rewrote the third item of invariant 1 to
+admit the continuation of a copy of a run beside a new registered run; the
+[run fork and tune design](run_fork_and_tune.md#15-conformance-with-the-program-search-boundaries)
+carries its conformance table. This driver starts every evaluation as a new
+registered run and is not changed by it.
 
 ## Boundary Compliance
 

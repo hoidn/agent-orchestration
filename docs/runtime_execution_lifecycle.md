@@ -547,6 +547,165 @@ program. [`tests/test_workflow_evaluated_edit_resume_plan.py`](../tests/test_wor
 and [`tests/test_workflow_evaluated_edit_resume_accept.py`](../tests/test_workflow_evaluated_edit_resume_accept.py)
 pin the plan and its acceptance.
 
+### Fork a finished run and tune its steps
+
+`resume --accept-changes` continues a run under an edited program in the same
+workspace, and the files that cancelled steps wrote stay there. When the
+question is "would this step on a cheaper model still pass my check", that is
+the wrong workspace: a cheap model that writes nothing at the coding step
+passes the check on the file the expensive model left. `orchestrator fork`
+answers it in a copy of the workspace as it was before that step, at the
+parent's path, so the check gives the answer a fresh run of the edited program
+gives. `orchestrator tune` asks it at every provider step for a list of
+candidate settings and runs the combined choice whole. Both are a prototype,
+tested on stand-in agents only, Linux with `bwrap` only, and not named in
+the usage line of `orchestrator --help`; the contract is
+[CLI, "Run fork and tune"](../specs/cli.md#run-fork-and-tune-prototype) and the
+design is [Run fork and tune](design/run_fork_and_tune.md).
+
+**When a fork is sound.** For a program of command and provider steps run one
+at a time, a fork continues as a fresh run of the edited program would from the
+changed step on, as far as the workspace directory decides it: every kept
+result was committed before the snapshot was taken, the snapshot is the
+directory the step first saw, the fork's run root holds only the journal and the
+attempt files that existed then (no step reads what the parent's later steps
+recorded), and every process sees it at the parent's path,
+so a workspace file that names the workspace's absolute path (a virtual
+environment, an editable install) points into the fork. It is not sound for
+anything outside the workspace: the home directory and an agent CLI's files
+there, `/tmp`, processes an earlier step left running, remote state. A fork is
+refused, with a code and before any step runs, when the parent is running or
+was itself edited (a fork of a fork), when the step is not a provider step the
+parent reached, when the setting is not a string literal at the call form (a
+model given as an input) or is shared with another step through a procedure,
+when the run had no `--snapshots` there, when the program holds a run
+reference, a host request, an agent or a parallel map, when a later step
+rewrote a file an earlier step read (`fork_cut_moved`: the plan would cut
+before the step), and when `bwrap` cannot bind. A refused fork leaves no
+directory.
+
+**A worked example on stand-ins.** The fixture of
+[`tests/fork_tune_kit.py`](../tests/fork_tune_kit.py) is a pipeline `plan`,
+`change`, `docs` on `claude-sonnet-5-5`, then a command `report` whose result
+`Check` has the `Bool` field `passed` (true when `src/app.txt` holds
+`correct`); its `claude` and `codex` stand-ins write files by role and model
+and report token usage, and no provider is called. To make the workspace:
+
+```python
+from pathlib import Path
+from tests.fork_tune_kit import build
+
+kit = build(Path("/tmp/forkdemo"))          # /tmp/forkdemo/ws, /tmp/forkdemo/bin, /tmp/forkdemo/kit
+kit.flaws({"claude-haiku-5-5": {"change": "wrong", "docs": "break"}, "gpt-6-luna": {"change": "nothing"}})
+```
+
+Run in `/tmp/forkdemo/ws` with `PATH=/tmp/forkdemo/bin:...` and
+`FORK_TUNE_KIT=/tmp/forkdemo/kit`; the output below is copied from such a run, trimmed
+(`test_the_demo_commands_run_as_written` in
+[`tests/test_cli_tune.py`](../tests/test_cli_tune.py) runs commands of this kind as a
+test). The parent run takes a snapshot before each provider step:
+
+```console
+$ orchestrator run pipe.orc --snapshots ../snaps
+{"summary":"docs by claude-sonnet-5-5","variant":"DONE"}
+$ cat ../snaps/20261209T211515Z-rijcfk/index.jsonl
+{"identity": null, "journal_bytes": 0, ...  "seq": 0}
+{"identity": "workflow:pipe::run / plan", "journal_bytes": 0, ... "seq": 1}
+{"identity": "workflow:pipe::run / change", "journal_bytes": 2275, ... "seq": 2}
+{"identity": "workflow:pipe::run / docs", "journal_bytes": 4587, ... "seq": 3}
+```
+
+One fork moves `change` to the other vendor's CLI. The `codex` stand-in runs
+`change` with the parent's path as its working directory, the `claude` stand-in
+runs `docs` on the parent's model, and the check fails, because this cheap
+model writes nothing at `change`; the parent's files are unchanged:
+
+```console
+$ orchestrator fork 20261209T211515Z-rijcfk --at 'workflow:pipe::run / change' \
+    --provider providers.codex --model gpt-6-luna --effort medium --snapshots ../snaps --into ../fork-luna
+...
+{"excerpt":"src/app.txt is wrong","variant":"FAILED"}
+```
+
+The candidates file names a same-vendor and a cross-vendor setting:
+
+```json
+[{"provider": "providers.claude", "model": "claude-haiku-5-5", "effort": "high"},
+ {"provider": "providers.codex", "model": "gpt-6-luna", "effort": "high"}]
+```
+
+```console
+$ orchestrator tune 20261209T211515Z-rijcfk --snapshots ../snaps --candidates candidates.json --out ../tune
+tune     run 20261209T211515Z-rijcfk   program sha256:48830183…
+check    workflow:pipe::run / report .passed   (command site, Bool field; true in the parent)
+parent   3 provider sites reached, 3 calls, USD 0.0120 priced
+order    by the parent's priced cost at the site, largest first; 1 fork per setting
+         control = the parent's own setting run again from the site
+
+site                          setting                                   pass  calls  own USD  run-equivalent  against parent
+workflow:pipe::run / docs     control                                   1/1       1   0.0040          0.0120            0.0%
+                              providers.claude claude-haiku-5-5 high    0/1       1   0.0002          0.0082    check failed
+                              providers.codex gpt-6-luna high           1/1       1   0.0002          0.0082          -31.7%  chosen
+workflow:pipe::run / change   control                                   1/1       2   0.0080          0.0120            0.0%
+                              providers.claude claude-haiku-5-5 high    0/1       2   0.0042          0.0082    check failed
+                              providers.codex gpt-6-luna high           0/1       2   0.0042          0.0082    check failed
+workflow:pipe::run / plan     control                                   1/1       3   0.0120          0.0120            0.0%
+                              providers.claude claude-haiku-5-5 high    1/1       3   0.0082          0.0082          -31.7%  chosen
+                              providers.codex gpt-6-luna high           1/1       3   0.0082          0.0082          -31.7%
+
+screen   9 forks, 18 provider calls, USD 0.0492 priced
+         the same 9 as whole runs, from the parent's recorded usage: 27 calls, USD 0.0852
+tuned    /tmp/forkdemo/tune/tuned.patch: 2 sites changed
+confirm  1 whole runs of the patched program: the check passed 1/1, 3 calls, USD 0.0044 priced
+result   1 of 1 whole runs of the tuned program passed the check at 36.7% of the parent's priced cost (USD 0.0120). The confirmation is on the same task and parent that chose the settings: not held-out evidence.
+         Fork rows are screening evidence (inherited) and are not counted here. One parent: no rate is claimed.
+```
+
+The run id and the paths differ in every run; the stand-ins ignore the
+effort. The stand-ins report the same token counts for
+every model, so these percentages say nothing about real models.
+
+**Reading the report.** `check` is the site and field that decide, found by
+type: the one command site whose record result has one `Bool` field
+(`--check SITE[:FIELD]` when there are several). `order` is the order the sites
+were screened in. In the table, `control` is the parent's own setting run again
+from that step: when it fails, the site is `unstable`, keeps the parent's
+setting, and no candidate is tried there. `pass` counts forks that completed
+with the check true (and `--verify` exiting 0); `calls` and `own USD` are the
+forks' own provider calls and priced cost; `run-equivalent` is what a whole run
+with that setting would have cost (the parent's cost before the step plus the
+fork's own); `chosen` marks the cheapest setting whose every fork passed and
+whose run-equivalent cost is below the control's (a dearer one that passes
+says `passes, not cheaper`; a fork that never reached the check says
+`check not reached`).
+`screen` compares the forks' spend with the same comparisons made as whole
+runs. `tuned`, `confirm` and `result` are about the combined choice, run whole
+from the first snapshot under new run ids: only those runs are a result. Forks
+are screening evidence, one sample each on one shared prefix. When choices
+that passed at their own steps fail together, a `combined` line says so,
+`result` counts the failure, and `tune` exits 1: the patch is not confirmed,
+as it is when the whole runs pass and do not cost less than the parent on
+average, with `--confirm 0`, or after a stop before the whole runs. The
+settings are chosen on forks; that the choice passes and is cheaper is
+confirmed on whole runs only. The `result` line
+also says the confirmation ran on the same task and parent that chose the
+settings, so it is not held-out evidence.
+After a stop (a cap, unmetered usage, Ctrl-C) a `stopped` line says how many
+sites were not screened, and no patch is named unless it was written. A site whose setting is not a literal is listed on
+a `skip` line and not screened; any other site `fork` would refuse refuses the
+whole tune, by name, before any step runs.
+
+**Prices.** Every figure is the attempts' recorded usage (`usage.json`) times
+the packaged price table at ordinary rates, as `report` prices. Where usage is
+missing, incomplete or unpriced, the figure is not known: `tune` refuses
+(the parent's usage, a candidate's model) or stops (a fork's usage) with
+`tune_unmetered` rather than count it as zero. `--max-calls` and
+`--max-cost-usd` stop it between runs. `OUT/tune.jsonl` holds every row the
+report is computed from; a fork's workspace is deleted after its row, its run
+root and `fork.json` kept. [`tests/test_cli_fork.py`](../tests/test_cli_fork.py),
+[`tests/test_cli_fork_refusals.py`](../tests/test_cli_fork_refusals.py) and
+[`tests/test_cli_tune.py`](../tests/test_cli_tune.py) pin this behaviour.
+
 ### Readers
 
 `report`, the dashboard scanner, the monitor classifier and scanner, the

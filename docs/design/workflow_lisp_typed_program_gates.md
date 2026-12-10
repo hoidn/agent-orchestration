@@ -313,7 +313,8 @@ then, explicitly, against recorded C1/C2 usage evidence — not implied now.
 The rule governs candidate execution started inside a workflow; public runs
 launched by an external controller are outside it
 ([program-search boundaries](workflow_lisp_program_search_boundaries.md) §1 as
-amended 2026-10-18).
+amended 2026-10-18), as is the continuation of a copy of a run by public
+`resume` (§1 as amended 2026-12-09).
 
 ## C3 — `eval-workflow`, Parked Terminal Tranche
 

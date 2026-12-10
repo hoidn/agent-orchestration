@@ -299,7 +299,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
     `--backup-state` have no evaluated recovery effect. Retired profiles refuse
     regardless of these flags; see [Evaluated execution](#evaluated-execution-target-235))
   - Error handling: `--on-error stop|continue|interactive` (interactive optional/post-MVP)
-  - Retries: `--max-retries <n>`, `--retry-delay <ms>` (hidden; not read by evaluated execution, which prints one line saying so; see [Evaluated execution](#evaluated-execution-target-235))
+  - Retries: `--max-retries <n>` (default `0`), `--retry-delay <ms>` (default `30000`): a provider call whose launch failed is tried again inside the run (see Retry under [Evaluated execution](#evaluated-execution-target-235))
 
 - Output control
   - `--quiet`, `--verbose`, `--json` (optional/post-MVP), `--log-level debug|info|warn|error`
@@ -327,7 +327,7 @@ followed by `-m orchestrator` when the module was invoked (see
 [the terminal lines](#evaluated-execution-target-235)). The spelling
 `orchestrate` elsewhere in this contract names the same program. `--help`
 lists the public commands (`run`, `py`, `compile`, `repl`, `resume`,
-`invalidate`, `input`, `message`, `report`, `dashboard`, `monitor`). The retired and
+`invalidate`, `input`, `message`, `report`, `review`, `dashboard`, `monitor`). The retired and
 maintainer commands (`prompt`, `explain`,
 `workflow-lisp-route-readiness`, `provider-materialization-submit`,
 `provider-isolation-environment-manifest`) and the flags evaluated execution
@@ -348,6 +348,9 @@ orchestrator resume <run_id>
 
 # Render status report for latest run
 orchestrator report --format md
+
+# Referee one document with a panel of agents from different vendors (see Review panel)
+orchestrator review paper.md
 
 # Serve local dashboard for one or more explicit workspaces
 orchestrator dashboard --workspace "$(pwd)" --host 127.0.0.1 --port 8765
@@ -426,8 +429,8 @@ orchestrator compile WORKFLOW [--entry-workflow NAME] [--source-root DIR ...]
   [--diagnostics-json]
 orchestrator run WORKFLOW [the same frontend flags] [--input NAME=VALUE ...]
   [--input-file JSON] [--state-dir DIR] [--run-ref-root DIR] [--dry-run] [--quiet]
-  [--max-cost-usd USD] [--chat | --no-chat]
-orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD]
+  [--max-cost-usd USD] [--chat | --no-chat] [--snapshots DIR]
+orchestrator resume RUN_ID [--state-dir DIR] [--run-ref-root DIR] [--accept-changes[=TOKEN]] [--quiet] [--max-cost-usd USD] [--snapshots DIR]
   [--chat | --no-chat]
 orchestrator invalidate RUN_ID IDENTITY [--state-dir DIR]
 orchestrator report [--run-id RUN_ID] [--runs-root DIR] [--format md|json] [--output PATH]
@@ -517,17 +520,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   writes its JSON line to the same stdout during the attempt's own evaluation;
   `--quiet` does not affect it, and readers never print. Streaming does not change the bytes
   captured in the attempt's `stdout.txt` and `stderr.txt`, nor the result
-  file transport. The route does not read `--on-error`, `--max-retries`,
-  `--retry-delay`, `--step-summaries`, the `--summary-*` and
-  `--live-agent-*` flags, `--clean-processed` or `--archive-processed`;
-  `--backup-state` has no effect, and `--debug`, `--verbose` and
-  `--log-level` affect logging only. Outside `--debug`, log lines carry no
-  timestamp prefix. When `--max-retries` or `--retry-delay` is given, `run`,
-  `py run` and `resume` print one stderr line before anything else of the
-  run, `--max-retries has no effect: a failed step is not retried by itself;
-  resume runs it again` (both flags named, with `have`, when both are
-  given), under `--quiet` too; the exit code and everything else are
-  unchanged. The run's workflow
+  file transport. The route does not read `--on-error`, `--step-summaries`,
+  the `--summary-*` and `--live-agent-*` flags, `--clean-processed` or
+  `--archive-processed`; `--backup-state` has no effect, and `--debug`,
+  `--verbose` and `--log-level` affect logging only. Outside `--debug`, log
+  lines carry no timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
@@ -599,6 +596,41 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   parallel batch every item is checked before it starts, so no unmeterable
   item starts and a batch overshoots the cap by at most the metered calls
   already running; command effects and replayed commits are never stopped.
+- Retry. `--max-retries N` and `--retry-delay MS` (on `run`, `py run` and
+  `resume`) take an integer from `0` to `100` and from `0` to `86400000`
+  (one day) respectively; the parser refuses any other value as a usage
+  error (exit `2`) that names the flag and its range. The defaults are `0`,
+  which turns retry off, and `30000`. The Python SDK's values are held to
+  the same ranges. When an attempt of a provider call (a `provider-result`
+  call that is neither phased nor an agent turn) fails as
+  `provider_exit_nonzero` or `provider_timeout`, the invocation waits and
+  then starts the effect's next attempt itself, at most `N` times for one
+  effect. The next attempt is made as `resume` makes it after a failed
+  attempt: the next ordinal in a new attempt directory, a new `started` row,
+  every check a first attempt passes before `started` made again, the input
+  resolved again, and the `[effect_rerun]` line; no terminal row is written
+  between the attempts, and one attempt stays one dispatch. The wait before
+  retry `k` is `min(MS × 2^(k−1), max(MS, 600000))` milliseconds, with no
+  randomness. Each attempt gets the call's whole `:timeout-sec`, so the
+  timeout bounds an attempt, not the step. During a wait the invocation
+  holds the run's writer lock and the workspace lock and runs no call. The
+  budget counts the retries this invocation started for an effect: a
+  `resume` begins with the whole budget whatever the journal holds, and a run
+  stopped under one value can be resumed under another. When the budget is
+  used up, or the failure is not one that is retried, the run stops as it
+  does without the flags: the failed terminal carries the last attempt's
+  code and message, the exit code is `1` and the `resume` line is printed
+  once. The policy belongs to the invocation: it is not stored, it changes no
+  program digest, effect identity or input part, and the `resume` line the
+  runtime prints carries neither flag. The Python SDK
+  `orchestrator.py.run()` takes them as the keywords `max_retries` and
+  `retry_delay`; a value of zero or less there is no retry, and no wait. A
+  run-reference child run is evaluated without retry. What is retried and
+  what never is: [providers](providers.md#retry-inside-a-run); among the
+  failures never retried are a missing or invalid result, every refusal
+  before `started`, a call that must not repeat, an attempt a person took
+  part in and, under `--max-cost-usd`, an attempt the cap's check would
+  refuse to follow. Command steps are never retried.
 - Terminal lines of `run` and `resume`. The command-line `run`, `resume` and
   `py run`, and the REPL's `:run`, print them; the Python SDK
   `orchestrator.py.run()` prints none and leaves the caller's streams
@@ -615,6 +647,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   failed  <identity>  attempt <n>  [<code>]
           stderr: <path>
           | <last ten lines of that file>
+  retry   <identity>  attempt <n+1> in <duration>
   waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
   resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   ended   <outcome>  <elapsed>  <run root>
@@ -660,7 +693,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the last Python traceback within the last 64 KiB of that file falls before
   its last ten lines (a long exception message), it takes the place of the
   first of them, so it is shown first and the block still ends with the
-  file's last line. The `resume` line is
+  file's last line. A `failed` row whose next attempt will start by itself
+  (Retry, above; the row's `retry_at`) is followed by the `retry` line, under
+  `--quiet` too, with the wait left until then (`45s`, `8m 32s`, `0 ms`); no
+  `resume` or `ended` line follows it, since the run goes on, and when the
+  wait ends the `start` line of the next attempt and its `[effect_rerun]`
+  line follow. The `resume` line is
   printed after a run or resume that exits `1`, unless its error has a row
   in the recovery table (see [Diagnostics](#diagnostics)), whose lines say
   what to run instead; after exit `2` it is printed only when no refusal was
@@ -1199,7 +1237,12 @@ tmux server, and exits immediately with the first signal's status, without
 other cleanup or `resume` line; a run-reference child still running may then be
 left behind. A run killed by SIGKILL leaves an interactive call's client and
 its server running: `resume` and `invalidate` then refuse
-`resume_attempt_process_alive` with its commands (below).
+`resume_attempt_process_alive` with its commands (below). A signal during the
+wait before a retry (Retry, above) ends the run in the same way, in a serial
+step and inside a parallel map alike, without waiting for the delay: the
+journal ends with the `failed` row, no terminal and no further attempt is
+recorded, and `resume` starts the effect's next attempt with the whole retry
+budget. A run killed during the wait leaves the same journal.
 Only `run`, `resume` and the routes that evaluate a run (`py`, the REPL's
 `:run`) handle these signals, and only while the run is evaluating; the other
 commands keep their own handling (Python's default unless the command handles
@@ -1311,6 +1354,289 @@ characters ending in `...`. The `failed` row's `violations` are unchanged; the
 console's `[code]` line, `report` and the dashboard show this message.
 
 <a id="workflow-lisp-repl-targets-235-and-236"></a>
+
+### Run fork and tune (prototype)
+
+`run --snapshots DIR` copies the workspace before each provider step;
+`orchestrator fork` continues a copy of a finished run from one provider step
+with one setting changed, in the workspace as it was before that step and at
+the parent's path; `orchestrator tune` forks at each provider step with the
+parent's setting and with candidate settings, lets the pipeline's own check
+decide, and runs the combined choice whole. The governing design is
+[Run fork and tune](../docs/design/run_fork_and_tune.md) (contracts S1 to S5,
+F1 to F9, T1 to T9); this section states what is built. Availability:
+prototype, implemented and tested on stand-in agents only; no real provider
+CLI has run a fork. The parser accepts `fork` and `tune` and
+`orchestrator --help` prints a line for each; its usage line does not name
+them while they are a prototype ([design §13](../docs/design/run_fork_and_tune.md#13-decisions-for-the-coordinator)).
+A fork is a continuation of a copy in the sense of
+[program-search boundary invariant 1](../docs/design/workflow_lisp_program_search_boundaries.md#1-immutable-generation-boundaries);
+the design's [conformance table](../docs/design/run_fork_and_tune.md#15-conformance-with-the-program-search-boundaries)
+checks these commands against it.
+Linux with `bwrap` (bubblewrap) only. Owners:
+`orchestrator/workflow/evaluated/snapshots.py`,
+`orchestrator/cli/commands/{fork,tune}.py`, `orchestrator/cli/main.py`.
+Evidence: `tests/test_workflow_evaluated_snapshots.py`,
+`tests/test_cli_fork.py`, `tests/test_cli_fork_refusals.py`,
+`tests/test_cli_tune.py`, on the stand-in pipeline of `tests/fork_tune_kit.py`.
+
+```text
+orchestrator run WORKFLOW ... --snapshots DIR
+orchestrator resume RUN_ID ... --snapshots DIR
+orchestrator fork RUN_ID --at SITE (--provider ROLE | --model M | --effort E)... --snapshots DIR --into FORK_DIR [--no-run]
+orchestrator fork RUN_ID --at SITE --rerun --snapshots DIR --into FORK_DIR [--no-run]
+orchestrator fork --continue FORK_DIR
+orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SITE[:FIELD]] [--verify CMD]
+  [--repeats K] [--confirm N] [--max-calls N] [--max-cost-usd USD]
+```
+
+- Snapshots. `--snapshots DIR` is accepted by `run` and `resume` (not by
+  `py run`). The parser resolves DIR against the working directory and
+  refuses one at or inside the workspace with `snapshot_root_inside_workspace`
+  (exit `2`, a usage error, before any run state). With the flag, before the
+  `started` row of an effect, when the journal has no pending start, the
+  runtime copies the workspace: once when the journal has no `started` row at
+  all (the run's first effect, `identity` null), and once before the first
+  attempt of each `provider` effect (one whose identity has no `started` row
+  yet). A retry, an effect reached while another attempt is pending (a
+  parallel map's siblings) and every other effect class get no copy. When the
+  run's first effect is a provider step, the two copies taken before it are
+  identical. A copy is `cp -a --reflink=auto` of the workspace's entries
+  without the directory that holds the run root (`.orchestrate/runs` by
+  default), written to `DIR/<run id>/<seq>/`, where `seq` is one more than
+  the highest numbered directory there; then one row is appended to
+  `DIR/<run id>/index.jsonl`: `seq`, `identity`, `journal_bytes` (the
+  journal's length then) and `journal_sha256` (of those bytes). A copy
+  without a row is not a snapshot. When the workspace's git repository lies
+  outside it (as `git rev-parse` reports it there) the invocation warns on
+  stderr that a fork of the run will be refused (`fork_git_outside_workspace`). A copy that fails stops the invocation
+  with `snapshot_failed` (exit `1`) before the attempt is reserved: no row,
+  no terminal, and `resume --snapshots DIR` continues. The flag is not
+  stored; the runtime never reads a snapshot or the index; a run without the
+  flag writes the same journal, program, header, view and attempt files as
+  before (pinned against the base tree by a stand-in run under a fixed run
+  id). An invocation without the flag adds no snapshot, and a later fork at a
+  step it reached is refused (`fork_snapshot_missing`).
+- `fork`. The parent is `.orchestrate/runs/RUN_ID` of the working directory
+  (`fork` has no `--state-dir`), and SITE is a site key of its program, with
+  `[*]` for a loop or map index. At least one of `--provider`, `--model` and
+  `--effort` is named, or `--rerun`. The refusals of the table below are
+  checked first, without writing. Then `FORK_DIR/workspace` is made from the
+  snapshot taken before the parent's first effect of SITE, plus a copy of the
+  parent's run root at its place that holds only what existed when that
+  snapshot was taken: the journal cut to the row's `journal_bytes`, the
+  attempt directories of the effects whose `started` row lies before that
+  offset, and no `state.json` (the continuation publishes it again); so no
+  step of the fork can read what the parent's later steps recorded. The edit
+  replaces, in a copy of the source:
+  the role symbol after `(provider-result` at the call form's recorded
+  position, read from the source text (the checked program records the
+  provider template, not the role), and the `:model` and `:effort` string
+  literals at their recorded positions. A source inside the workspace is
+  edited in the fork's copy, taken from the snapshot; a source outside it is
+  written to `FORK_DIR/sources/<n>/<name>` and bound read-only at its own
+  path. In a separate process inside the namespace (below), the edited
+  program must differ from the parent's at SITE only, and the plan of
+  [edit and continue](#evaluated-execution-target-235) must have the
+  snapshot's effect as the only one that runs first and keep exactly the
+  commits before `journal_bytes`. With `--rerun` nothing is edited: the run's
+  own program must have nothing to accept over the cut journal (no kept
+  step's input changed), and plain `resume` continues it from SITE. `FORK_DIR/fork.json` records: `parent`
+  (`workspace`, `run_id`, `program_digest`, `journal_bytes`,
+  `journal_sha256`: the whole journal when the fork was made), `snapshot`
+  (`root`, the snapshot directory; `seq`, `identity`, `journal_bytes` and
+  `journal_sha256`: the cut and the digest of the parent's journal bytes
+  before it, which forks of one prefix share), `site`,
+  `hidden` (the snapshot directory and each `--hide DIR`), `changes`
+  (`setting`, `before`, `after`; empty for `--rerun`), the fork's
+  `program_digest`, the plan `token` (null for `--rerun`) and `binds` (each
+  edited outside source's copy and original path; with `--rerun`, SITE's
+  source outside the workspace at its own path). It is the fork's lineage
+  record and `FORK_DIR` is what identifies the fork, which carries its parent's
+  run id. The runtime never reads it. The
+  fork then runs `resume RUN_ID --accept-changes=TOKEN --no-chat` (`--rerun`:
+  `resume RUN_ID --no-chat`) in the namespace; continuations always launch
+  calls with their input closed, whatever the parent used, which changes no
+  digest. Exit status: the continued run's (`0` when it completed, whatever
+  its value; `1` when it failed), or `2` for a refusal, after which
+  `FORK_DIR` does not exist, except for `fork_destination_exists`, which
+  leaves the existing directory as it was. `--no-run` stops once the fork is
+  made and prints `fork made in FORK_DIR; continue it with: <launcher> fork
+  --continue FORK_DIR`. `fork --continue FORK_DIR` resumes the fork in its
+  namespace: with `--accept-changes=TOKEN` while the fork's journal has no
+  `rebased` record (a fork made with `--no-run`), plain `resume` after (a
+  continuation that was interrupted). The continuation's stderr is passed on
+  with paths at the parent's workspace shown at `FORK_DIR/workspace` and
+  without `resume`'s lines that name `resume RUN_ID` (on the host that is the
+  parent's run); a fork that did not complete ends with one line naming
+  `FORK_DIR/workspace` and `fork --continue FORK_DIR`. `resume` and
+  `invalidate` run on the host in a fork's workspace copy (a directory named
+  `workspace` with a `fork.json` beside it, without `--state-dir`) are refused
+  with `fork_workspace_outside_namespace`, naming `fork --continue`; the limit:
+  a copy moved away from its `fork.json`, or reached through `--state-dir`, is
+  not recognised, and its steps would run outside the namespace. A fork never
+  writes its parent's workspace, run root, source or snapshots.
+- The namespace. Every process of a continuation runs under
+  `bwrap --dev-bind / / --tmpfs DIR [--tmpfs HIDDEN ...] --bind
+  FORK_DIR/workspace PARENT_WORKSPACE [--ro-bind COPY ORIGINAL ...]
+  [--ro-bind FORK_DIR/fork.json FORK_DIR/fork.json] --unshare-pid --proc /proc
+  --chdir PARENT_WORKSPACE --die-with-parent`, so it sees the fork's workspace
+  at the parent's absolute path, sees an empty directory in place of the
+  snapshot directory and of each `--hide DIR` (`tune` hides its OUT, and so
+  the other forks and its log), cannot write the fork's record once it is
+  written, and every process it starts ends when the command
+  ends or when the `fork` (or `tune`) that started it dies, by any signal. It
+  is not a sandbox ([security](security.md#fork-namespace)).
+- Stopping. SIGTERM, SIGKILL or Ctrl-C of `fork` leaves no process of the
+  continuation; `fork --continue FORK_DIR` then continues it. A second
+  `--continue` while one runs is refused by the workspace lock
+  (`workspace_run_already_active`). `tune` starts each `fork` so that it dies
+  with `tune` by any signal; SIGTERM, SIGHUP and Ctrl-C stop `tune` cleanly: the fork
+  in flight is stopped and its workspace removed, `[tune_interrupted]` is
+  printed, the report of what was done follows, and the exit is `130`.
+- A fork's own cost. A fork's run root carries the parent's run id and the
+  parent's journal up to the snapshot, so `report` on it counts the parent's
+  attempts before SITE too. Its own attempts are those whose `started` row
+  lies at or after the snapshot's `journal_bytes` in `fork.json`;
+  `orchestrator.cli.commands.fork.own_usage(FORK_DIR)` returns their count
+  (`calls`) and their summed usage and priced cost, as `report` prices
+  ([providers](providers.md#metered-templates-and-usage)). A fork is an
+  `inherited` execution: its journal holds results its parent committed (with
+  `--rerun`, under the same program). No line that reports a program as
+  confirmed counts one.
+- `tune`, preparation. The parent must have completed with the check passing
+  (and `--verify`, run in a copy of the parent's workspace, exiting 0), else
+  `tune_parent_not_passing` (exit `2`). The check is found by type, not by
+  name: a `command` site whose result is a record with a `Bool` field.
+  `--check SITE[:FIELD]` names one; without it the program must hold exactly
+  one such site with exactly one such field. A run passes when its journal
+  ends with a completed terminal and the field is true in the site's last
+  committed value. For a fork only the check commits it made itself count,
+  those at or after its snapshot's `journal_bytes`: a fork that does not
+  reach the check fails, its row has `check_reached` false, and the table
+  says `check not reached`. FILE is a JSON list of `{"provider", "model", "effort"}`
+  strings, in the order to prefer on equal cost, each role bound by the
+  run's provider manifest. A candidate may name another vendor's role; it is
+  screened exactly like any other. The sites are the provider sites the
+  parent reached, ordered by the parent's priced cost at the site (summed
+  over its effects), largest first, unpriced last, ties by journal order,
+  later first. A site whose role or settings are not literals at the call
+  form is listed as not tunable with `fork`'s code and is not screened.
+  Before any step runs, `tune` makes every fork the screen will need (the
+  control and each candidate that differs from the site's setting, at every
+  tunable site) with `fork --no-run`, and deletes it; any refusal refuses the
+  tune with `tune_site_refused` (exit `2`), naming the site and the fork's
+  code.
+- `tune`, the screen. Per site in order: `--repeats K` (default 1) forks
+  with `--rerun` (the control), then K forks per candidate; a candidate's
+  forks stop at its first failure. When a control fork does not pass, the
+  site is `unstable`, keeps the parent's setting, and no candidate is tried.
+  A candidate holds when all K of its forks pass and its mean run-equivalent
+  cost is below the control's (a dearer passing setting is listed as
+  `passes, not cheaper`); the site's choice is the
+  holding candidate with the lowest mean run-equivalent cost (the parent's
+  priced cost before the site's first effect plus the fork's own cost),
+  first in FILE on a tie; with none, the site keeps the parent's setting.
+  `OUT/tune.jsonl` holds one row per fork (`tag` `inherited`) and per
+  confirmation run (`tag` `whole`): `site`, `setting` (`control`, the
+  candidate, or `tuned`), the fork or confirmation directory, `exit`,
+  `check`, `check_reached`, `verify` (null without `--verify`), `pass`, `own_calls`,
+  `metered` (every provider attempt has complete priced usage),
+  `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd`; a
+  confirmation row also has `run_id` and `run_root`. A fork's workspace is
+  deleted once its row is written; its run root and `fork.json` are kept.
+  Each fork's output is in `OUT/forks/<n>.log`.
+- `tune`, the whole run. The chosen settings are written as `OUT/tuned.patch`,
+  a unified diff of the parent's source as it ran (paths `a/<relative>` and
+  `b/<relative>` for a source in the workspace, the absolute path for one
+  outside it). The patched program is run `--confirm N` times (default 1) as
+  new runs: each from a copy of the run's first snapshot in `OUT/confirm-<i>/`,
+  under the parent's recipe (source, roots, manifests, inputs), with
+  `--no-chat`, in the namespace at the parent's path. Confirmation workspaces
+  are kept. When no site changed, nothing is patched or confirmed. The patch
+  is confirmed when `--confirm N` whole runs, at least one, were made, every
+  one passed, and their mean priced cost is below the parent's: the settings
+  are chosen on forks, for passing and for costing less, and both are
+  confirmed on whole runs only.
+- `tune`, `--verify CMD`. CMD is split as a shell splits words and run
+  without a shell, in a run's final workspace inside its namespace; a run
+  passes only when the check passes and CMD exits 0, and both answers are
+  logged. CMD is an argument of `tune` and is written to no file of OUT or of
+  any workspace.
+- `tune`, caps. Before each fork or confirmation run, `tune` stops with
+  `tune_cap_reached` (exit `1`) when its own provider calls so far plus the
+  calls that run would make (the parent's provider commits from the site on;
+  for a confirmation, the parent's provider calls) would pass `--max-calls`,
+  or when its own priced cost has reached `--max-cost-usd`. A fork or
+  confirmation run with an attempt whose usage is unknown, incomplete or
+  unpriced stops it with `tune_unmetered` (exit `1`) after its row. A run in
+  flight can pass the cost cap by its own cost. Before any fork, a parent
+  attempt without complete priced usage, or a candidate model the price
+  table does not price, refuses the tune with `tune_unmetered` (exit `2`).
+- `tune`, the report, on stdout after the screen (also after a stop, for what
+  was done), each line led by one word, columns separated by two or more
+  spaces: `tune` (run id, program digest), `check` (site and field),
+  `parent` (provider sites reached, calls, priced cost), `order`, one `skip`
+  line per site that is not tunable, a table led by `site` with one row per
+  setting tried (pass count, own calls, own priced cost, mean run-equivalent
+  cost, the change against the parent's cost or `check failed` or
+  `unstable`, and `chosen`; a row with an unmetered fork shows `-` for both
+  costs and `unmetered` in place of the change, and `screen` counts the
+  unmetered forks it did not price), `screen` (forks, their calls and cost, then the
+  same forks as whole runs priced from the parent's recorded usage), `tuned`
+  (the patch and how many sites changed, or that none did), `confirm` (whole
+  runs, passes, calls, cost), `result` (passes of the whole runs, their
+  mean priced cost as a share of the parent's, and that the confirmation is on
+  the same task and parent that chose the settings and is not held-out
+  evidence), and `combined` when some
+  whole run failed although every chosen setting passed at its own site.
+  After a stop (a cap, `tune_unmetered`, `tune_interrupted`) a `stopped`
+  line gives the code and how many tunable sites were not screened; when the
+  stop came before the patch was written it says nothing is patched or
+  confirmed, and no `tuned`, `confirm` or `result` line is printed. `chosen`
+  marks only sites screened to their end. Only whole runs reach the `result` line; fork rows are screening
+  evidence. Prices are the attempts' recorded usage times the packaged price
+  table at ordinary rates, as `report` prices; a missing or incomplete usage
+  stops the tune instead of counting as zero. Exit `0` once the report is
+  printed, or `1` when a patch was written and not confirmed (a whole run of
+  the patched program failed, the whole runs' mean priced cost is not below
+  the parent's, `--confirm 0`, or a stop before the whole runs
+  were made): the `tuned` line, the `result` line when there is one, and
+  `[tune_not_confirmed]` on stderr say the patch is not confirmed; a patch that
+  was not confirmed is never reported as a result.
+
+| Code | Command | Exit | What it changes |
+| --- | --- | --- | --- |
+| `snapshot_root_inside_workspace` | `run`, `resume`, `fork`, `tune` (`--snapshots` at or inside the working directory) | 2 | Nothing: a usage error before any run state |
+| `snapshot_failed` | `run`, `resume` with `--snapshots`, before a provider attempt is reserved | 1 | No row, no terminal; the copy's directory may remain without an index row; `resume` continues |
+| `fork_destination_exists` | `fork` | 2 | Nothing; the existing directory is left as it was |
+| `fork_destination_inside_parent` | `fork`: `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
+| `fork_workspace_outside_namespace` | `resume`, `invalidate` without `--state-dir`, in a directory named `workspace` with a `fork.json` beside it (a fork's workspace copy, on the host) | 2 | Nothing |
+| `fork_run_not_found` | `fork`: the working directory's `.orchestrate/runs` holds no run RUN_ID (a mistyped id, or a run under `--state-dir`) | 2 | Nothing |
+| `fork_git_outside_workspace` | `fork`: `git rev-parse --absolute-git-dir --git-common-dir`, run in the workspace with the environment the steps get, names a directory outside the workspace (a worktree, a workspace inside a clone, `GIT_DIR`, a `.git` linked elsewhere); no git or no repository is no refusal; `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
+| `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start; or, while the run root is copied under that lock, the journal changed after the fork was prepared | 2 | Nothing |
+| `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included), or the working directory is a fork's workspace copy (a directory named `workspace` with a `fork.json` beside it; a `--rerun` fork's journal holds neither record) | 2 | Nothing |
+| `fork_site_unknown`, `fork_site_not_provider`, `fork_site_not_reached` | `fork`: SITE is not a site key, not a provider site, or the parent started no effect of it | 2 | Nothing |
+| `fork_setting_value_invalid` | `fork`: a `--model` or `--effort` value is not printable ASCII | 2 | Nothing |
+| `fork_setting_not_literal`, `fork_provider_unbound` | `fork`: a named setting is not a string literal at the call form, or the call form is not `provider-result`; `--provider` names a role the manifest does not bind | 2 | Nothing |
+| `fork_no_change`, `fork_edit_not_local` | `fork`: no setting named, every named setting already has that value, or the edited program differs at no site; it differs at a site other than SITE (a literal shared through a procedure) | 2 | No fork directory |
+| `fork_snapshot_missing`, `fork_snapshot_stale` | `fork`: the index has no row for the site's first effect; the parent's journal no longer starts with the bytes the row digests | 2 | Nothing |
+| `fork_class_unsupported` | `fork`: the parent's program holds a run reference, a host request, an agent, an agent turn or a parallel map | 2 | Nothing |
+| `fork_cut_moved` | `fork`, in the namespace: the plan runs another effect first or cancels a commit before the snapshot (a later step rewrote a file an earlier step read); `--rerun`: the restored workspace changes a kept step's input | 2 | No fork directory |
+| `fork_same_path_unavailable` | `fork`, `fork --continue`, `tune`: `bwrap` is not on `PATH`, or `bwrap --dev-bind / / --bind WS WS true` fails | 2 | Nothing |
+| `tune_run_not_found` | `tune`: the working directory's `.orchestrate/runs` holds no run RUN_ID | 2 | Nothing |
+| `fork_usage` | `fork` without RUN_ID, `--at`, `--snapshots` or `--into` (and without `--continue`) | 2 | Nothing |
+| `tune_check_missing`, `tune_check_ambiguous` | `tune`: no check by contract, or `--check` names none; several sites or fields qualify | 2 | Nothing |
+| `tune_parent_not_passing` | `tune`: the parent did not complete with the check (and `--verify`) passing | 2 | Nothing |
+| `tune_candidates_invalid` | `tune`: FILE is not a list of `{provider, model, effort}` strings of printable ASCII, or names an unbound role | 2 | Nothing |
+| `tune_out_exists` | `tune` | 2 | Nothing |
+| `tune_first_snapshot_missing` | `tune`: the index has no snapshot taken before the run's first effect (the invocation that started the run had no `--snapshots`), where the whole runs of the tuned program start | 2 | Nothing |
+| `tune_out_inside_parent` | `tune`: OUT lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
+| `tune_site_refused` | `tune`: a fork of the preflight was refused (exit 2, before any step runs), or a fork of the screen was refused (exit 1) | 2 or 1 | Preflight: OUT holds an empty log. Screen: rows so far kept |
+| `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed, with its `stopped` line |
+| `tune_unmetered` | `tune`, before any fork: a parent attempt without complete priced usage, or a candidate model the price table does not price | 2 | Nothing |
+| `tune_not_confirmed` | `tune`: a patch was written and not confirmed: a whole run of the patched program failed, the whole runs' mean priced cost is not below the parent's, `--confirm 0`, or a stop before `--confirm` whole runs were made | 1 | Nothing more: the report is printed and `tuned.patch` kept, not confirmed |
+| `tune_interrupted` | `tune`, on SIGTERM, SIGHUP or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
 
 ### Workflow Lisp REPL (targets 2.35–2.40)
 
@@ -1504,6 +1830,173 @@ codes and the appropriate rendering above; session errors continue, startup
 errors exit `2`, with no inspection evidence writes. A public `:run` failure retains ordinary run
 behavior and any evidence that public execution legitimately wrote.
 
+### Review panel (`orchestrator review`)
+
+An application on the runtime: one command seats agents from different
+vendors' CLIs as referees of one document or one change, runs a packaged
+program in a folder it prepares, and writes one HTML report. The
+[guide](../docs/review_panel.md) shows its use; the
+[design](../docs/design/cross_vendor_review_panel.md) owns the contracts.
+
+```text
+orchestrator review SUBJECT [--standard NAME|FILE] [--seat NAME=VENDOR:MODEL[:EFFORT]]...
+                            [--rounds R] [--author VENDOR:MODEL[:EFFORT]] [--cross-examine]
+                            [--single-vendor] [--out DIR] [--no-prompts] [--max-cost-usd USD]
+orchestrator review --diff [RANGE] [the same options]
+orchestrator review - [the same options]
+orchestrator review --resume DIR [--no-prompts] [--max-cost-usd USD]
+orchestrator review --check
+```
+
+- Subject. `SUBJECT` is a UTF-8 text file (Markdown, plain text, LaTeX
+  source, source code), copied unchanged to `DIR/subject/`. `-` reads it
+  from standard input as `subject/stdin.txt`. `--diff [RANGE]` takes the
+  output of `git diff --no-color --no-ext-diff --no-textconv RANGE` (default
+  `HEAD`: the working tree against `HEAD`) as `subject/change.diff`; an empty
+  diff, and a RANGE that starts with `-` (git would read it as an option), are
+  refused. A `.pdf` is converted once with `pdftotext -layout` (poppler) to
+  `subject/<stem>.txt`, and the report says the subject was reviewed as
+  extracted text; without `pdftotext` on `PATH` the command refuses and names
+  it. Any other input that is not UTF-8 (a Word file, slides) is refused with
+  the line "export it to text or PDF". A subject with no text (an empty
+  file, a PDF without a text layer) is refused, naming it. Subject plus standard above 200,000
+  bytes is refused with both sizes and the limit. An author's revision is
+  not checked before its round runs; a round whose subject plus standard is
+  above the limit is named in the report's header ("cut short") and in the
+  terminal, and the review counts as incomplete (exit `1`), since the runtime
+  gave its referees a cut copy.
+- Standard. `--standard FILE` is any UTF-8 file, copied to `DIR/standard/`
+  and given whole to every review call. `--standard NAME` selects a packaged
+  standard: `paper`, `change` or `memo`; a file of that name in the current
+  directory is taken first. The default is `paper`, and `change` with
+  `--diff`.
+- Seats. A seat is `(name, vendor, model, effort)`, vendor `claude`, `codex`
+  or `gemini`, whose CLI is `claude`, `codex` or `agy`. The default panel is
+  one seat per vendor whose CLI is on `PATH`, from the packaged table
+  (`orchestrator/review_assets/seats.json`); a vendor whose CLI is absent is
+  left out and named in the terminal and the report. `--seat` (repeatable, at
+  most five, effort `high` when omitted) replaces the table, and a named seat
+  whose CLI is absent is refused. The default seats are each vendor's
+  strongest model at effort `high` (`claude-opus-5-5`, `gpt-6.2-astra`,
+  `gemini-4-neon`), the costliest choice per call; `--seat` seats cheaper
+  ones. Fewer than two distinct vendors is refused
+  unless `--single-vendor` is given; the panel then runs and the terminal and
+  the report say "single-vendor panel: every referee is from one vendor".
+  Presence is not login: a CLI that is installed and not logged in fails its
+  seat.
+- Rounds. `--rounds R`, 1 to 4 (default 1). From 2 on, after a round in which
+  not every seat accepts, the author (`--author`, default the first seat's
+  vendor, model and effort) writes a revision as a new file under
+  `subject/` and returns replies; the next round reviews the revision with the
+  replies. The loop ends when every seat accepts or after round R, always on
+  a review; review launches never exceed `R × seats + (R − 1)`. The file the
+  user gave is never written; the terminal prints the last revision's path.
+- Cross-examination. `--cross-examine` gives each seat, after the last round,
+  every verdict of that round and records its position (`uphold`, `dispute`,
+  `no_view`, with a reason) on the other seats' findings: one more launch per
+  seat. A seat's position on its own finding is not shown.
+- Folder. `DIR` (default `./<subject stem>.review`; `change.review` for
+  `--diff`, `stdin.review` for `-`) holds `subject/`, `standard/`,
+  `seats/<name>/` (each seat's launch directory), `review_panel.orc`,
+  `providers.json`, `inputs.json`, `review.json` (the input the user gave,
+  whether it was extracted from a PDF, the vendors left out, whether prompts
+  are kept in the report), `run.log` (the output of each `run` and `resume`
+  the command started, after a `$ orchestrator ...` line), the run under
+  `.orchestrate/runs/<run id>/` and `report.html`. It is an ordinary
+  workspace: `run`, `resume`, `report` and `dashboard --workspace DIR` read
+  it. A `DIR` that exists is refused with the `--resume` line; nothing in it
+  is overwritten.
+- Run and recovery. The command runs `orchestrator run review_panel.orc` in
+  `DIR` as a child process in its own process group, and passes
+  `--max-cost-usd` to it unchanged. A seat fails when its CLI exits non-zero,
+  times out (1,800 s a call) or delivers a verdict outside the type; the other
+  seats finish and commit. The command then runs `orchestrator resume` once,
+  which launches only the failed calls. If a seat still fails, the report is
+  written from what is committed and marked incomplete with the seat, its
+  error code and the last lines of its CLI's error output. The report's
+  "failed" row and the terminal name every failed call (`round N SEAT`,
+  `author after round N`, `cross SEAT`) with its error code; when no call
+  failed and the run did not finish, they say `interrupted (SIGNAL)` after a
+  signal, else the error the run recorded, never a line of the run's output. `--resume DIR`
+  resumes the folder's run once (no committed call is launched again) and
+  rewrites the report; on a finished review it launches nothing. With
+  `--resume`, `--no-prompts` leaves the prompts out from then on (it is
+  recorded in the folder and a later resume without it does not put them
+  back) and `--max-cost-usd` caps the resumed run; any other option or a
+  SUBJECT is refused with exit `2`, naming it, since the folder fixes them. Ctrl-C
+  (SIGINT), a closed terminal or dropped session (SIGHUP) and SIGTERM reach
+  only the command, which passes the same signal to the run; the run ends its
+  calls, the command writes the report of what was delivered, prints the
+  `--resume` line and exits `128 + signal` (`130`, `129`, `143`); it does not
+  retry after a signal. Only the first signal is passed on; later ones change
+  nothing. A signal before the folder is prepared (while the subject is read
+  or checked) ends the command with `128 + signal` and no folder; from then on
+  the command finishes preparing the folder and writing the report whatever
+  signal comes. A folder whose run never started, or stopped before its
+  `run.json`, is run by `--resume DIR`. When the command ends any other way (an error such
+  as a closed standard output, or, on Linux, SIGKILL through the parent-death
+  signal it sets on the run), the run is sent SIGTERM and ends its calls; no
+  report is written then, and `--resume DIR` continues the review.
+- Spend cap. `--max-cost-usd USD` is refused before any launch when the
+  packaged price table does not price a seat's model (or the author's, with
+  more than one round), naming each such model. The table prices neither
+  default Codex model nor default Gemini model, so the cap is refused for the
+  default panel and can be used only with seats of priced models; otherwise it is the run's
+  [spend cap](#evaluated-execution-target-235), passed to `run` and to each
+  `resume` the command starts.
+- Terminal. While the run goes, one line per call as it starts, delivers or
+  fails: `round <n>  <seat>  started|delivered|failed  [<time>|<code>]
+  attempt <k>` (`author` for a revision; `cross` in place of the round for a cross-examination).
+  At the end: the panel, the vendors absent, the subject and standard with
+  size and digest, the folder, per round one line per seat (verdict, counts
+  by severity, time, and marks for a verdict that accepts with a blocker or major finding or
+  a seat of the author's vendor) and one disagreement line, the revision
+  path, the positions count, the usage total, the report path, and for an
+  incomplete review the `--resume` line.
+- Report. `DIR/report.html` is one file rendered from the read model
+  (`report_snapshot`) and the folder's files; nothing routes on it. Sections:
+  the header (subject, standard, date, panel, author, vendors absent, the
+  single-vendor, incomplete and left-out lines, the outcome); the verdicts by
+  round; where they disagree (acceptance line over the delivered verdicts,
+  which says how many seats delivered when one gave no verdict; findings
+  grouped by overlapping line ranges, a finding's lines found by exact search
+  of its quote in that round's subject, else after collapsing whitespace and
+  removing soft hyphens on both sides, at the first occurrence, the finding
+  saying when it was placed after normalising or occurs more than once; a
+  quote that normalises to nothing is not found; findings about the whole
+  document; quotes not found; per seat, the passages it alone raised, or "no
+  verdict");
+  the positions, under each finding of the last round; what changed between
+  rounds (the author's replies and a unified diff); usage and cost (per call:
+  model served, attempts, tokens, priced USD or `unknown`; the total; the
+  price table's date); the record (per launch: seat, round, attempt, model
+  asked and served, the digests of the files it was given, its result digest
+  or error code, and in a collapsed block the prompt as sent and the result
+  as delivered; the folder's name, the run id and the program's digest); the limits.
+  It has no `<script`, `<link`, `<iframe` or `src=` and no `href=`, and its
+  `<head>` starts with a content security policy that allows inline style
+  only. Every text from a referee, the author, the subject or the standard is
+  escaped; Markdown in a referee's text is rendered with raw HTML off, no math,
+  and links and images shown as their source text. `--no-prompts` leaves out the
+  prompts as sent, the results as delivered, the diffs between rounds and the
+  error output of failed calls, and the report says so; what stays can still
+  hold text of the subject: the referees' quotes (of any length), summaries,
+  claims and reasons, the author's replies, the positions and file names. The
+  report names the folder by its name, never by an absolute path.
+- `--check` prints, per vendor, whether its CLI is on `PATH` and the first
+  line of its `--version` (or why that could not be read), and makes no
+  review call.
+- Exit status: `0` when every seat delivered a verdict in every round that
+  ran, whatever the verdicts say; `1` when the review is incomplete; `2` when
+  the command refuses before any launch (the subject, the standard, the seats,
+  the author, `--rounds`, an unpriced model under `--max-cost-usd`, an
+  existing folder, a bad option), and when the engine refuses before reaching
+  the run (it printed no `run` or `start` line; for example
+  `workspace_run_already_active` when another command drives the folder's
+  run): the command prints the engine's error line and leaves the report as
+  it was; `128 + signal` after SIGINT, SIGHUP or
+  SIGTERM (`130`, `129`, `143`).
+
 ### Extended CLI Options
 
 ```bash
@@ -1532,8 +2025,8 @@ behavior and any evidence that public execution legitimately wrote.
 
 # Error handling
 --on-error stop|continue|interactive
---max-retries <n>       # Not read; prints one line saying it has no effect
---retry-delay <ms>      # Not read; prints one line saying it has no effect
+--max-retries <n>       # Further attempts of a provider call whose launch failed, 0 to 100 (default 0: none)
+--retry-delay <ms>      # Wait before the first retry, 0 to 86400000, doubling up to ten minutes (default 30000)
 
 # Output control
 --quiet
