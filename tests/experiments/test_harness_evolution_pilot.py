@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -83,6 +84,15 @@ def test_the_second_wiring_cell_leads_the_cells_and_the_first_is_never_among_the
     planned = pilot.cells(load(pilot.ORACLE)["selected"])
     assert (planned[0], pilot.FIRST in planned, len(planned), len(set(planned))) == (
         (pilot.WIRING_TASK, pilot.WIRING, 0), False, 287, 287)
+
+
+def test_a_cell_that_calls_claude_is_held_unstarted_once_a_claude_call_reports_the_window_limit(tmp_path):
+    calls = tmp_path / "units" / "records" / "single" / "run-1" / "calls" / "1"
+    calls.mkdir(parents=True)
+    (calls / "stdout.txt").write_text('{"type":"rate_limit_event","rate_limit_info":{"utilization":0.91}}\n')
+    ctx = SimpleNamespace(units=tmp_path / "units", ledger=tmp_path / "ledger.jsonl", scope="pilot")
+    pilot.run_cell(ctx, (pilot.WIRING_TASK, "single", 1))
+    assert [row["event"] for row in pilot.rows(ctx.ledger)] == ["held"]
 
 
 def test_the_readout_takes_the_first_wiring_cell_from_its_own_ledger_with_its_worst_case(tmp_path):

@@ -72,6 +72,8 @@ WIRING, WIRING_TASK = "review_luna", "0877dcf095-withheld"  # the wiring cell, t
 STATE = "hevo-e2b"  # the run ledger's directory under ~/.local/state, and the name the plan's approval rows carry
 FIRST, FIRST_STATE, FIRST_USD = ("4da856acda-withheld", WIRING, 0), "hevo-e2", 0.50  # the first wiring cell (above)
 PER_CALL_USD = 0.50  # the worst case a call reserves, either model (FT-1's)
+CLAUDE_WINDOW = 0.90  # the coordinating session's condition: no Claude start once a call reports this seven-day use
+WINDOW = re.compile(r'"rate_limit_event".*?"utilization":\s*([0-9.]+)')
 CAPS = {"wiring": dict(CALLS[WIRING]),  # the pilot's: every cell at its most, less the first wiring cell's
         "pilot": {H: 540 - CALLS[WIRING][H], L: 216 - CALLS[WIRING][L]}}
 CEILING_USD = {"wiring": 2.0, "pilot": 180.0 - FIRST_USD}
@@ -358,10 +360,20 @@ def prepare_cell(ctx, task, program):
     return records, env
 
 
+def claude_window(units_root):
+    """The highest seven-day utilization any Claude call of this stage has reported in a rate-limit event."""
+    return max((float(value) for path in Path(units_root).glob("records/*/*/calls/*/stdout.txt")
+                for value in WINDOW.findall(path.read_text(errors="replace"))), default=0.0)
+
+
 def run_cell(ctx, cell):
-    """Check each named CLI's login, reserve, prepare, launch under the wall-clock guard, settle; the settle event."""
+    """Check each named CLI's login, reserve, prepare, launch under the wall-clock guard, settle; the settle event.
+    A cell that calls Claude does not start once a Claude call has reported `CLAUDE_WINDOW` or more: it is left
+    unstarted (a `held` row), and the cells of the other vendor go on."""
     task, program, _ = cell
     name, clis, cap = cell_name(cell), clis_of(program), cap_of(program)
+    if "claude" in clis and (used := claude_window(ctx.units)) >= CLAUDE_WINDOW:
+        return record(ctx.ledger, "held", cell=name, why=f"Claude seven-day utilization {used} >= {CLAUDE_WINDOW}")
     limit_sec = study.unit_sec(cap, study.CALL_SEC)
     for cli in clis:
         units.require_login(limit_sec, provider=cli)
