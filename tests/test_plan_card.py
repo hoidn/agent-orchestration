@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from orchestrator.planning import card_lines, check_plan
-from tests.test_plan_apply_cli import demo_plan
+from tests.test_plan_apply_cli import demo_plan, with_prompt_prefix
 from tests.test_plan_rules import CHECKOUT, FIXTURES, plan_dir
 
 L1B_BINDINGS = CHECKOUT / "experiments" / "plan_apply_check" / "plan-bindings-l1b-haiku.json"
@@ -53,15 +53,13 @@ def test_the_strong_planners_job_7_plans_are_not_flagged(tmp_path, arm):
 
 
 def test_a_granted_command_line_in_a_prompt_is_not_flagged(tmp_path):
-    source = demo_plan().replace("Report what you changed.", "Run `python -c print('1 passed')`. Report what you changed.")
-    assert source != demo_plan()
+    source = with_prompt_prefix(demo_plan(), "Run `python -c print('1 passed')`. ")
     directory, loaded = plan_dir(tmp_path, source)
     assert check_plan(directory, loaded).accepted
 
 
 def test_control_characters_in_a_prompt_are_escaped_on_the_card(tmp_path):
-    source = demo_plan().replace("Report what you changed.", "Report what you changed.\x1bc\u202e")
-    assert source != demo_plan()
+    source = with_prompt_prefix(demo_plan(), "\x1bc\u202e")
     directory, loaded = plan_dir(tmp_path, source)
     result = check_plan(directory, loaded)
     card = "\n".join(card_lines(result.closed_program, loaded))

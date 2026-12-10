@@ -46,6 +46,13 @@ def demo_plan() -> str:
     return "\n".join(lines) + "\n"
 
 
+def with_prompt_prefix(source: str, text: str) -> str:
+    """`source` with `text` put at the start of its first prompt returning Patch (located by structure)."""
+    marker = '-> Patch\n    "'
+    assert marker in source
+    return source.replace(marker, marker + text, 1)
+
+
 def draft(source: str) -> dict:
     return {"result": {"source": source, "declined": False, "reason": "", "missing": []}}
 
@@ -110,7 +117,8 @@ def test_plan_then_apply_with_a_stand_in_planner(tmp_path):
     assert len(runs(tmp_path)) == 2
 
     source = (plan_dir / "plan.orc").read_text(encoding="utf-8")
-    (plan_dir / "plan.orc").write_text(source.replace("Change no files.", "Change no files. "), encoding="utf-8")
+    assert "(loop/recur :max 3" in source
+    (plan_dir / "plan.orc").write_text(source.replace("(loop/recur :max 3", "(loop/recur :max 2"), encoding="utf-8")
     refused_apply = cli(tmp_path, env, *lines[-1].strip().split()[1:])
 
     assert refused_apply.returncode == 2
@@ -130,8 +138,7 @@ def test_a_planner_that_never_succeeds_is_called_five_times(tmp_path):
 
 
 def test_apply_refuses_a_flagged_plan_unless_the_person_allows_its_prompt_commands(tmp_path):
-    flagged = demo_plan().replace("Report what you changed.", "Run `docker build -t app .` first. Report what you changed.")
-    assert flagged != demo_plan()
+    flagged = with_prompt_prefix(demo_plan(), "Run `docker build -t app .` first. ")
     env = setup(tmp_path, {"claude": [draft(flagged), {"result": {"summary": "fixed pages()", "files": ["pager.py"]}}],
                            "codex": [{"result": {"accept": True, "findings": []}}]})
 
