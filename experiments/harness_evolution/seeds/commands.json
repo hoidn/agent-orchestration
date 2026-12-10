@@ -1,0 +1,6 @@
+{
+  "dev-check": {"stable_command": ["python", "dev_check.py"], "closure": ["dev_check.py"]},
+  "save": {"stable_command": ["python", "ws.py", "save"], "closure": ["ws.py"]},
+  "restore": {"stable_command": ["python", "ws.py", "restore"], "closure": ["ws.py"]},
+  "signal": {"stable_command": ["python", "ws.py", "signal"], "closure": ["ws.py"]}
+}

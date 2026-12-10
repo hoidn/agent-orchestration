@@ -1,0 +1,41 @@
+(workflow-lisp
+  (:language "0.1")
+  (:target-dsl "2.40")
+  (defmodule plan_check_repair)
+  (export run)
+
+  ;; Seed 2: plan, change, then up to two rounds of the visible check and a repair.
+  ;; Stage style (README, "Stage style").
+
+  (defrecord Plan (summary String) (steps String))
+  (defrecord Change (summary String) (detail String))
+  (defrecord Fix (summary String) (cause String))
+  (defrecord CheckReport (passed Bool) (failing List[String]) (excerpt String))
+  (defunion Outcome (DONE (summary String)) (BLOCKED (reason String)))
+
+  (defprompt plan-prompt (:fills (task :text) (repo :text) (notes :text)) -> Plan
+    "Read the git repository at {repo} and plan the change below, without editing any file.\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `steps`, the plan: which files to change and what to do in each.")
+
+  (defprompt implement (:fills (task :text) (repo :text) (notes :text)) -> Change
+    "Work in the git repository at {repo} and nowhere else. Implement this change there:\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `detail`, what you changed and why.")
+
+  (defprompt repair-prompt (:fills (task :text) (repo :text) (notes :text)) -> Fix
+    "Work in the git repository at {repo} and nowhere else. Your change for the task below fails its check; fix the cause.\n\nTask: {task}\n\nCheck output:\n{notes}\n\nReport `summary`, one sentence, and `cause`, what was wrong.")
+
+  (defworkflow run ((task String) (repo String)) -> Outcome
+    (let* ((plan (provider-result providers.claude :prompt (plan-prompt :task task :repo repo :notes "")
+                   :model "claude-haiku-5-5" :effort "medium" :timeout-sec 1200))
+           (draft (provider-result providers.claude :prompt (implement :task task :repo repo :notes plan.steps)
+                    :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400)))
+      (loop/recur :max 2
+        :state (loop-state (summary String draft.summary))
+        :on-exhausted (variant Outcome BLOCKED :reason "round limit reached; the last repair was not checked")
+        (fn (state)
+          (let* ((report (command-result dev-check :argv ("python" "dev_check.py") :returns CheckReport)))
+            (if report.passed
+              (done (variant Outcome DONE :summary state.summary))
+              (let* ((repair (provider-result providers.claude
+                               :prompt (repair-prompt :task task :repo repo :notes report.excerpt)
+                               :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400)))
+                (continue (loop-state :like state :summary repair.summary)))))))))
+)
