@@ -7,7 +7,7 @@ Reads `stage0_runs.jsonl` (stage0.py), `stage0_extra.json` (stage0_extra.py) and
 model. A comparison's standard error is that of its mean per-task difference with the tasks as the sample (each task
 carries its difference averaged over the split seeds, as in stage0_report.py), and its interval here is the normal
 one, 1.96 standard errors either side. "Detectable" is the smallest true effect a two-sided test at 5% finds with 80%
-power: 2.80 standard errors. A comparison whose interval includes zero is read as unresolved, with the effects it
+power: 2.80 standard errors. A comparison whose interval includes zero is read as inconclusive, with the effects it
 does exclude, and never as no effect; it is called a null only when it excludes an effect of 2 points either way.
 """
 import json
@@ -31,7 +31,7 @@ def reading(mean: float, se: float) -> str:
         return f"resolved, {'above' if low > 0 else 'below'} zero"
     if -MATTERS < low and high < MATTERS:
         return f"null at {MATTERS:g} points: the interval excludes an effect that large either way"
-    return f"unresolved: an effect up to {high:+.1f} (or down to {low:+.1f}) is not excluded"
+    return f"inconclusive: an effect up to {high:+.1f} (or down to {low:+.1f}) is not excluded"
 
 
 def line(label: str, mean: float, se: float, needed) -> str:
