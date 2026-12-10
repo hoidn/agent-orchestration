@@ -1101,3 +1101,29 @@ def test_a_round_nobody_accepts_says_none_accepts(tmp_path):
 
     assert done.returncode == 0, done.stderr
     assert ("none accepts after 1 round" in _report(world), "none accepts" in done.stdout) == (True, True)
+
+
+def test_resume_with_no_prompts_leaves_the_subject_out_and_keeps_it_out(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+    secret = "".join(f"Confidential line {n} of the manuscript.\n" for n in range(20))
+    (world / "note.md").write_text(NOTE + secret, encoding="utf-8")
+    assert _review(world, "note.md").returncode == 0
+
+    tightened = _review(world, "--resume", "note.review", "--no-prompts")
+    again = _review(world, "--resume", "note.review")
+
+    assert (tightened.returncode, again.returncode) == (0, 0), tightened.stderr
+    assert ("Confidential line 7 of" in _report(world), "left out" in _report(world)) == (False, True)
+
+
+@pytest.mark.parametrize("extra", [["SUBJECT", "note.md"], ["--rounds", "2"], ["--seat", "claude=claude:m"],
+                                   ["--cross-examine"], ["--out", "x.review"], ["--standard", "memo"], ["--single-vendor"]])
+def test_resume_refuses_an_option_it_would_ignore(tmp_path, extra):
+    world = _world(tmp_path, DISAGREEING)
+    assert _review(world, "note.md").returncode == 0
+    before = (world / "note.review" / "report.html").read_bytes()
+
+    done = _review(world, "--resume", "note.review", *(extra[1:] if extra[0] == "SUBJECT" else extra))
+
+    assert (done.returncode, extra[0] in done.stderr) == (2, True), done.stderr
+    assert (world / "note.review" / "report.html").read_bytes() == before

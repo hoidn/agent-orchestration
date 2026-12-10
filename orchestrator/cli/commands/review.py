@@ -99,7 +99,12 @@ def review_command(args: argparse.Namespace) -> int:
     for signum in ENDING:       # a closed terminal or a dropped session ends the seats as Ctrl-C does (C8)
         signal.signal(signum, _ended)
     if args.resume:
-        return resume_review(Path(args.resume), args.max_cost_usd)
+        ignored = resume_ignores(args)
+        if ignored:
+            print(f"Error: --resume takes only --max-cost-usd and --no-prompts, not {', '.join(ignored)}",
+                  file=sys.stderr)
+            return 2
+        return resume_review(Path(args.resume), args.max_cost_usd, args.no_prompts)
     try:
         name, data, extracted, given = read_input(args.subject, args.diff)
         folder = Path(args.out) if args.out else Path(f"{Path(name).stem}.review")
@@ -158,13 +163,28 @@ def spend_cap(cap: float | None, callers: list[dict[str, str]]) -> list[str]:
     return ["--max-cost-usd", repr(cap)]
 
 
-def resume_review(folder: Path, cap: float | None) -> int:
+RESUME_IGNORES = (("subject", "SUBJECT"), ("diff", "--diff"), ("standard", "--standard"), ("seat", "--seat"),
+                  ("author", "--author"), ("cross_examine", "--cross-examine"), ("single_vendor", "--single-vendor"),
+                  ("out", "--out"))
+
+
+def resume_ignores(args: argparse.Namespace) -> list[str]:
+    """The options given with `--resume` that a resume could not honour: the folder fixes them."""
+    return [name for field, name in RESUME_IGNORES if getattr(args, field) not in (None, False, [])] + (
+        ["--rounds"] if args.rounds != 1 else [])
+
+
+def resume_review(folder: Path, cap: float | None, no_prompts: bool = False) -> int:
     """`--resume DIR`: resume the folder's run once (no committed call is launched again) and rewrite the report;
-    `--max-cost-usd` is passed to `resume` unchanged."""
+    `--max-cost-usd` is passed to `resume` unchanged; `--no-prompts` leaves them out from now on (it never puts
+    them back)."""
     run_dir = _run_dir(folder) if (folder / "inputs.json").is_file() else None
     if run_dir is None:
         print(f"Error: {folder} is not a review folder with a run", file=sys.stderr)
         return 2
+    if no_prompts:
+        facts = json.loads((folder / "review.json").read_text(encoding="utf-8"))
+        (folder / "review.json").write_text(json.dumps({**facts, "prompts": False}, indent=2) + "\n", encoding="utf-8")
     code, lines = _engine(folder, "resume", run_dir.name, *([] if cap is None else ["--max-cost-usd", repr(cap)]))
     return _refuse(refused(code, lines)) if refused(code, lines) else _finish(folder, code)
 

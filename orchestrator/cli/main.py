@@ -716,7 +716,7 @@ def create_parser() -> argparse.ArgumentParser:
                                     "report, so that sending it does not send the document")
     _add_spend_cap(review_parser)
     review_parser.add_argument('--resume', metavar='DIR', help='Continue the review in DIR (no committed call is '
-                               'launched again) and rewrite its report')
+                               'launched again) and rewrite its report; takes only --no-prompts and --max-cost-usd')
     review_parser.add_argument('--check', action='store_true',
                                help='Print, per vendor, whether its CLI is on PATH and its version; review nothing')
 

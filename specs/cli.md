@@ -1458,7 +1458,7 @@ orchestrator review SUBJECT [--standard NAME|FILE] [--seat NAME=VENDOR:MODEL[:EF
                             [--single-vendor] [--out DIR] [--no-prompts] [--max-cost-usd USD]
 orchestrator review --diff [RANGE] [the same options]
 orchestrator review - [the same options]
-orchestrator review --resume DIR [--max-cost-usd USD]
+orchestrator review --resume DIR [--no-prompts] [--max-cost-usd USD]
 orchestrator review --check
 ```
 
@@ -1529,7 +1529,11 @@ orchestrator review --check
   written from what is committed and marked incomplete with the seat, its
   error code and the last lines of its CLI's error output. `--resume DIR`
   resumes the folder's run once (no committed call is launched again) and
-  rewrites the report; on a finished review it launches nothing. Ctrl-C
+  rewrites the report; on a finished review it launches nothing. With
+  `--resume`, `--no-prompts` leaves the prompts out from then on (it is
+  recorded in the folder and a later resume without it does not put them
+  back) and `--max-cost-usd` caps the resumed run; any other option or a
+  SUBJECT is refused with exit `2`, naming it, since the folder fixes them. Ctrl-C
   (SIGINT), a closed terminal or dropped session (SIGHUP) and SIGTERM reach
   only the command, which passes the same signal to the run; the run ends its
   calls, the command writes the report of what was delivered, prints the
