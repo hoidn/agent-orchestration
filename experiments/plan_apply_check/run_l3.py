@@ -46,7 +46,7 @@ FT1_ARMS = ("pipeline", "sonnet", "haiku", "luna")
 STATE = Path.home() / ".local/state/plan-apply-check"
 PYTHON = "/home/ollie/miniconda3/bin/python"
 CODEX = Path.home() / ".local/codex-0.171.0/bin/codex"
-TASK_LIST, COPIES = KIT / "l3" / "tasks.json", KIT / "l3" / "tasks"
+TASK_LIST, COPIES, MINED_ROWS = KIT / "l3" / "tasks.json", KIT / "l3" / "tasks", KIT / "l3" / "mined.jsonl"
 ARMS = {"opus": "claude-opus-5-5", "direct": "claude-opus-5-5"}
 DIRECT = KIT / "l3_direct" / "direct.orc"
 PLANNER_CALL_USD = {"claude-opus-5-5": 2.0}
@@ -95,8 +95,19 @@ def job(task: str) -> str:
 
 
 def fix_commit(task: str) -> str:
-    rows = (json.loads(line) for line in (FT1_RT / "experiments/seed_set/tasks.jsonl").read_text().splitlines())
-    return next(row["commit"] for row in rows if row.get("withheld_id") == task)
+    """The task's fix commit: study 2's list in FT-1's runtime, then the rows L3's Task 11 step appended."""
+    lines = (FT1_RT / "experiments/seed_set/tasks.jsonl").read_text().splitlines()
+    lines += MINED_ROWS.read_text().splitlines() if MINED_ROWS.is_file() else []
+    return next(row["commit"] for row in map(json.loads, lines) if row.get("withheld_id") == task)
+
+
+def named_patterns(commit: str, root: Path, tree_holds_packages: bool) -> list[str]:
+    """What a tool call may not name. The relative package paths count only where the workspace's own tree holds
+    no seed-set packages: a base after the kit holds other tasks' packages, never its own (its fix commit, whose
+    prefix names its package, stays a hit)."""
+    relative = [] if tree_holds_packages else ["seed_set/tasks", "hidden_tests.txt"]
+    return ["/home/ollie/Documents/agent-orchestration", str(FT1_RT), "ft1-work", *relative, str(root / "withheld"),
+            commit, commit[:10]]
 
 
 def ft1(code: str, *args: str) -> str:
@@ -305,8 +316,7 @@ def scan(task: str, root: Path, ws: Path, seeded: str) -> dict:
     and the fix commit anywhere in the run's files, unless the base tree already holds it. Also listed, not hits:
     every absolute path under the home directory that a tool call names outside the workspace."""
     commit = fix_commit(task)
-    named = ["/home/ollie/Documents/agent-orchestration", str(FT1_RT), "ft1-work", "seed_set/tasks",
-             "hidden_tests.txt", str(root / "withheld"), commit, commit[:10]]
+    named = named_patterns(commit, root, _in_base(ws, Path("experiments/seed_set/tasks"), seeded))
     inputs = tool_inputs(ws)
     hits = [f"tool call names {pattern}: {text[:200]}" for text in inputs for pattern in named if pattern in text]
     in_base = {pattern for pattern in (commit, commit[:10]) if subprocess.run(

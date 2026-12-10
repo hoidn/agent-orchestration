@@ -104,3 +104,18 @@ def test_the_task_list_comes_from_its_file_and_copies_shadow_study_2s_packages(t
     assert run_l3.tasks() == ["b-withheld", "a-withheld"]
     assert run_l3.package("a-withheld") == tmp_path / "copies" / "a-withheld"
     assert run_l3.package("b-withheld") == run_l3.FT1_RT / "experiments/seed_set/tasks" / "b-withheld"
+
+
+def test_package_paths_are_hits_only_where_the_workspace_tree_holds_no_packages(tmp_path):
+    old = run_l3.named_patterns("c" * 40, tmp_path, tree_holds_packages=False)
+    later = run_l3.named_patterns("c" * 40, tmp_path, tree_holds_packages=True)
+    assert "seed_set/tasks" in old and "hidden_tests.txt" in old
+    assert "seed_set/tasks" not in later and "hidden_tests.txt" not in later
+    assert {"/home/ollie/Documents/agent-orchestration", "c" * 40, "c" * 10} <= set(later)
+
+
+def test_a_mined_task_finds_its_fix_commit_in_the_l3_rows(tmp_path, monkeypatch):
+    mined = tmp_path / "mined.jsonl"
+    mined.write_text(json.dumps({"withheld_id": "dddddddddd-withheld", "commit": "d" * 40}) + "\n")
+    monkeypatch.setattr(run_l3, "MINED_ROWS", mined)
+    assert run_l3.fix_commit("dddddddddd-withheld") == "d" * 40
