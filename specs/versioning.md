@@ -1513,6 +1513,12 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   record the new rendering `file/2-absolute`, which no step selected before; every other call keeps its
   rendering, and no closed program, digest or effect identity of compiling source moves.
 
+- **The result path of a call launched elsewhere.** A fresh attempt of a provider call or agent turn launched
+  outside the workspace root (`:workspace`) renders its `- path:` line absolute and records the rendering
+  `file/2-absolute` ([providers](providers.md#agy-fork)); before, it rendered `file/2` with a workspace-relative
+  path, which `agy` resolved against its launch directory. Its prompt bytes and input digest change; its effect
+  identity does not, and a committed step replays with the rendering it recorded, so recorded runs resume.
+
 - **E1, an effect inside a value.** A record or variant field, a list element, a
   `path/join-under` child, a `list/map` or `list/map-effect` source and an `:on-exhausted` value
   may hold an effect when every part of the value is simple, and a `continue` value and a `match`

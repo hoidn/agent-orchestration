@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 
@@ -409,7 +410,8 @@ def _assert_provider_run(workspace, fixture):
         location = json.loads((workspace / item / "provider-location.json").read_text())
         assert location["cwd"] == str(workspace / item)
         assert location["root"] == str(workspace)
-        assert str(workspace) not in location["prompt"]
+        # The one absolute spelling is the result file's, which a call launched outside the root is shown absolute.
+        assert str(workspace) not in re.sub(r"\S+/effects/[0-9a-f]+/attempt-\d+/result\.json", "", location["prompt"])
         assert (workspace / "artifacts" / "work" / f"{item}.json").is_file()
         assert not (workspace / item / "artifacts" / "work" / f"{item}.json").exists()
 

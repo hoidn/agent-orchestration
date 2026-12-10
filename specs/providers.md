@@ -195,7 +195,10 @@ schema notation, not authored workflow files.
     lexically normalized path of its attempt's `result.json`
     (`<run root>/effects/<identity digest>/attempt-N/result.json`), so the
     value names that file whatever directory the provider writes from. The
-    prompt's `- path:` line is workspace-relative; the memo `result_path`
+    prompt's `- path:` line is workspace-relative for a call launched in the
+    workspace root, and that same absolute path for a call launched elsewhere
+    (`:workspace`, rendering `file/2-absolute`): a CLI may resolve a relative
+    path against its working directory, as `agy` did; the memo `result_path`
     (run-root-relative) and the committed result locator
     `<result_root>/<result_path>` are unchanged
     ([State](state.md#memo-records)); commands, and every target through
@@ -1542,9 +1545,12 @@ at compile time; `:fork-session` with it is decided at preflight by the bound te
   from another directory has written into the source's workspace (probe P3b) and into its own launch
   directory (the live check L1). Its result path is therefore rendered absolute: a fresh attempt of an agy fork call
   renders the `file/2` text with the result file's absolute path on its `- path:` line, recorded as the
-  rendering `file/2-absolute` in the step's `delivery` input part ([state](state.md)). Every other call
-  keeps its rendering. Such a step's input digest holds the workspace's absolute location, so a run
-  moved or copied whole sees a committed agy fork step's input as changed. Authors write the paths in
+  rendering `file/2-absolute` in the step's `delivery` input part ([state](state.md)). A provider call
+  launched outside the workspace root (`:workspace`) renders the same way, since a CLI may resolve a
+  relative path against its working directory (`agy` 1.5.27 wrote its result under its launch directory
+  in the review panel's first live check). Every other call keeps its rendering. Such a step's input
+  digest holds the workspace's absolute location, so a run moved or copied whole sees its committed
+  agy fork steps' and launched-elsewhere steps' input as changed. Authors write the paths in
   the prompt as absolute paths: relative ones, declared output slots included, and files the model
   chooses to write may land in either directory. Running the call from the source's
   workspace is advice, not a requirement: the step trusts its launch directory for the TUI's session, so a

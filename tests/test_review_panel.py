@@ -14,6 +14,9 @@ A key `<seat>@<round>` overrides a seat's entry in that round (the round is the 
 Launched in the folder itself the stand-in is the author: it writes `subject/rev-<round + 1>.md` from the newest
 subject (with "cites nothing" made "cites [1]") and returns it with the replies `plan["replies"]`.
 Each launch appends a row to `kit/calls.jsonl` and keeps its prompt as `kit/prompts/<seat>-<launch>.txt`.
+Installed as `agy`, the stand-in writes its result where its prompt's `- path:` line says, resolving a relative path
+against its own working directory, as `agy` 1.5.27 did in the panel's first live check; the others write to
+`ORCHESTRATOR_OUTPUT_BUNDLE_PATH`.
 """
 
 from __future__ import annotations
@@ -32,12 +35,26 @@ REPO = Path(__file__).resolve().parents[1]
 CLIS = ("claude", "codex", "agy")
 SEATS = ("claude", "codex", "gemini")
 
-STAND_IN = r'''import json, os, signal, sys, time
+STAND_IN = r'''import json, os, re, signal, sys, time
 from pathlib import Path
 if sys.argv[1:] == ["--version"]:
     print(f"9.9.9 ({Path(sys.argv[0]).name} stand-in)")
     sys.exit(0)
 prompt = sys.stdin.readline() if "--input-format" in sys.argv else sys.stdin.read()
+def strings(value):
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for item in items for text in strings(item)]
+def bundle():
+    """`agy` writes its result where its prompt's `- path:` line says, a relative path resolved against its own
+    working directory (agy 1.5.27, review panel L1); the others use ORCHESTRATOR_OUTPUT_BUNDLE_PATH."""
+    text = "\n".join(strings(json.loads(prompt))) if prompt.startswith("{") else prompt
+    named = re.findall(r"^- path: (.+)$", text, re.M)
+    if Path(sys.argv[0]).name != "agy" or not named:
+        return Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"])
+    (Path.cwd() / named[-1]).parent.mkdir(parents=True, exist_ok=True)
+    return Path.cwd() / named[-1]
 root = Path(os.environ.get("ORCHESTRATOR_WORKSPACE_ROOT") or os.getcwd())
 kit = Path(os.environ["STAND_IN_KIT"])
 plan = json.loads((kit / "plan.json").read_text())
@@ -55,7 +72,7 @@ if seat == "author":
     revision = f"subject/rev-{rounds + 1}.md"
     text = docs[-1].read_text().replace("cites nothing", "cites [1]")
     (root / revision).write_text(text + f"Revised after round {rounds}.\n")
-    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
+    bundle().write_text(
         json.dumps({"doc": revision, "replies": plan.get("replies", "The citation is added.")}))
     sys.exit(0)
 def transport(line):
@@ -75,7 +92,7 @@ if plan.get("usage") and "--json" in argv and Path(sys.argv[0]).name == "codex":
                                                    "reasoning_output_tokens": 0}})
 sys.stdout.flush()
 if "no_view" in prompt:      # a cross-examination: the output contract names the stance `no_view`
-    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(
+    bundle().write_text(
         json.dumps({"items": plan.get("positions", {}).get(seat, [])}))
     sys.exit(0)
 steps = plan.get(f"{seat}@{rounds}", plan.get(seat))
@@ -93,7 +110,7 @@ if step == "wait":
     while not (kit / "release").exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     step = plan[f"{seat}:after"]
-Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(step))
+bundle().write_text(json.dumps(step))
 '''
 
 NOTE = "# A note\n\nLine three claims x = 2.\n\nLine five cites nothing.\n"
@@ -162,6 +179,7 @@ def test_three_scripted_reviewers_give_one_self_contained_report(tmp_path):
 
     assert done.returncode == 0, done.stderr
     assert sorted(row["cli"] for row in _launches(world)) == sorted(CLIS)
+    assert list((world / "note.review" / "seats").rglob("result.json")) == []      # every seat wrote into the run
     report = _report(world)
     for name in SEATS:
         assert f">{name}<" in report

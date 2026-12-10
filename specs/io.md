@@ -565,7 +565,9 @@ Evidence: `tests/test_workflow_evaluated_command_templates.py`,
     ([Providers](providers.md)) from the extern source or `defprompt` base,
     dependencies at their declared positions, the typed prompt-input block
     and the output contract; the contract's `- path:` line is the attempt's
-    `result.json` relative to the workspace (R3), and the prompt is written
+    `result.json` relative to the workspace (R3), or its absolute path for a
+    call launched outside the workspace root (`file/2-absolute`,
+    [Providers](providers.md#agy-fork)), and the prompt is written
     to `prompt.txt` before launch.
   - Environment: `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` with the spelling
     [Providers](providers.md) gives this route, and

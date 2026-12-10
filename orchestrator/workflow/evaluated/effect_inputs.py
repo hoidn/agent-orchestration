@@ -34,7 +34,7 @@ from .memo import MemoError
 from .inputs import (DocumentInputError, command_binding_frozen, command_binding_kind, command_binding_scope,
                      prepare_command_document)
 from . import phased_providers
-from .providers import (AGY_FORK_DELIVERY_NAME, DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME,
+from .providers import (DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME,
                         check_output_slots, resolve_provider_input, ProviderTimeoutNonpositive)
 from .run_ref import require_run_ref_root, resolve_run_ref_input, validate_evaluated_run_ref
 
@@ -340,12 +340,9 @@ def _resolve_provider_effect_input(authority, node, operands, identity, workspac
                                    fresh_delivery=None):
     delivery_name = _provider_delivery_name(node, commit, identity, fresh_delivery)
     bundle_path = workspace_relative_path(workspace, authority.run_root / result_path)
-    # `file/2-absolute` (an agy fork, fork design D9) shows the result file's absolute path; the slots check below
-    # keeps the workspace-relative one.
-    shown = str(Path(workspace) / bundle_path) if delivery_name == AGY_FORK_DELIVERY_NAME else bundle_path
     try:
         resolved = resolve_provider_input(node, operands, workspace=workspace, reader=reader,
-            result_path=shown, delivery_name=delivery_name, logical_workspace=launch_cwd is not None)
+            result_path=bundle_path, delivery_name=delivery_name, logical_workspace=launch_cwd is not None)
     except Exception as exc:
         if commit is not None:
             raise _EffectInputDiverged(identity, f"provider inputs could not be resolved: {exc}") from exc

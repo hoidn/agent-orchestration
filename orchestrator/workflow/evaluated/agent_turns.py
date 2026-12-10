@@ -38,8 +38,8 @@ from .authority import _require_retained_root
 from .commands import workspace_relative_path
 from .memo import MemoError, append_record, read_memo
 from .spend_cap import check_spend_cap
-from .providers import (ProviderPerformerError, check_output_slots, launch_provider, provider_delivery_name_for_template,
-                        provider_result, resolve_provider_input)
+from .providers import (AGY_FORK_DELIVERY_NAME, FILE_DELIVERY_NAME, ProviderPerformerError, check_output_slots,
+                        launch_provider, provider_delivery_name_for_template, provider_result, resolve_provider_input)
 
 
 class AgentTurnError(RuntimeError):
@@ -147,6 +147,8 @@ def resolve_turn_input(authority, node, operands, identity, workspace, reader, *
         template, adapter = _session_template(agent.provider)
         check_origins(node, agent, template, effective_cwd(launch_cwd, workspace))
         delivery = provider_delivery_name_for_template(template)
+        if launch_cwd is not None and delivery == FILE_DELIVERY_NAME:     # launched outside the root: path absolute
+            delivery = AGY_FORK_DELIVERY_NAME
     else:
         template = adapter = None
         check_origins(node, agent)

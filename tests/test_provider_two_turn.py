@@ -223,8 +223,9 @@ def stream_session(attempt: Path) -> str | None:
 
 
 def without_result_path(prompt: str) -> str:
-    """The prompt with its run-specific result path replaced, so two runs' prompts compare."""
-    return re.sub(r"\.orchestrate/runs/[^\s`'\"]+/result\.json", "RESULT", prompt)
+    """The prompt with its run-specific result path replaced, so two runs' prompts compare (a call launched outside
+    the workspace root shows it absolute)."""
+    return re.sub(r"(?:/[^\s`'\"]*/)?\.orchestrate/runs/[^\s`'\"]+/result\.json", "RESULT", prompt)
 
 
 def build(root: Path, source: str, template: str = "claude_unrestricted_workspace"):
