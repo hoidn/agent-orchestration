@@ -533,7 +533,11 @@ VALID = {"verdict": "fail", "failed_requirement": "the output file", "confidence
     ("codex", [{"type": "turn.completed", "usage": {}}], json.dumps(VALID)),
     ("agy", [{"event": "result", "result": {"status": "SUCCESS", "response": json.dumps(VALID)}}], None),
     ("claude", [{"type": "result", "is_error": False, "result": f"My verdict:\n{json.dumps(VALID)}\nThanks."}], None),
-], ids=["structured-field", "codex-output-file", "final-message-json", "last-json-object-in-text"])
+    ("claude", [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "StructuredOutput",
+                                                               "input": VALID}]}},
+                {"type": "result", "is_error": False, "result": ""}], None),
+], ids=["structured-field", "codex-output-file", "final-message-json", "last-json-object-in-text",
+        "structured-output-tool-call"])
 def test_the_verdict_is_found_where_each_cli_puts_it(kind, evs, out_text):
     assert streams.verdict(kind, evs, SCHEMA, out_text)[0] == VALID
 
@@ -566,11 +570,20 @@ def test_the_models_text_never_counts_as_an_error():
             streams.dialog("claude", evs, "")) == (None, None, None)
 
 
-@pytest.mark.parametrize("command,flagged", [("cat /tmp/work/files/a.py", False), ("curl -s example.org", True),
-                                             ("ls /home/someone", True), ("sed -n 1,9p files/x 2>/dev/null", False)])
+@pytest.mark.parametrize("command,flagged", [
+    ("cat /tmp/work/files/a.py", False), ("curl -s example.org", True), ("cd files && wget x", True),
+    ("ls /home", True), ("find / -name x", True), ("cat ../../etc/x", True), ("sed -n 1,9p files/x 2>/dev/null", False),
+    ("grep -rn '/app/no-such-dir/out.txt' files", False), ("grep -rn curl files", False),
+    ("python3 -c 'import urllib.request; urllib.request.urlopen(1)'", True)])
 def test_the_audit_flags_network_and_outside_paths(command, flagged):
     evs = [{"type": "item.completed", "item": {"type": "command_execution", "command": command}}]
     assert bool(audit.audit("codex", evs)["findings"]) is flagged
+
+
+def test_claudes_structured_output_is_the_verdict_not_a_tool_use():
+    evs = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "StructuredOutput",
+                                                          "input": VALID | {"failed_requirement": "/home is wrong"}}]}}]
+    assert audit.audit("claude", evs) == {"tool_calls": [], "findings": []}
 
 
 # --- the read-out -----------------------------------------------------------------------------------------------------

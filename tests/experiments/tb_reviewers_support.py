@@ -76,7 +76,7 @@ def claude():
     if mode == "web":
         content.insert(0, {"type": "tool_use", "id": "t1", "name": "WebSearch", "input": {"query": "the answer"}})
     if mode == "outside":
-        content.insert(0, {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/home/x/notes.txt"}})
+        content.insert(0, {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/root"}})
     stop = "refusal" if mode == "refusal" else "end_turn"
     usage = {"input_tokens": 2000, "output_tokens": 300, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     emit({"type": "assistant", "message": {"id": "m1", "model": reported, "role": "assistant", "content": content,
@@ -101,7 +101,7 @@ def codex():
         emit({"type": "item.completed", "item": {"id": "i0", "type": "web_search", "query": "the answer"}})
     if mode == "outside":
         emit({"type": "item.completed", "item": {"id": "i0", "type": "command_execution",
-                                                 "command": "cat /home/x/notes.txt", "exit_code": 0}})
+                                                 "command": "ls /root", "exit_code": 0}})
     if mode in ("limit", "refusal"):
         message = ("You've hit your usage limit. Try again later." if mode == "limit" else
                    "Invalid prompt: your prompt was flagged as potentially violating our usage policy.")
@@ -126,7 +126,7 @@ def agy():
     emit({"event": "init", "conversation_id": "c", "init": {"model": reported, "permission_mode": "always-proceed"}})
     emit({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 0, "state": "DONE",
                                                   "step_type": "user_input"}})
-    tool = {"web": ("search_web", {"Query": "the answer"}), "outside": ("view_file", {"AbsolutePath": "/home/x/n"})}
+    tool = {"web": ("search_web", {"Query": "the answer"}), "outside": ("view_file", {"AbsolutePath": "/root"})}
     if mode in tool:
         emit({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 1, "state": "DONE",
               "step_type": "tool", "tool_name": tool[mode][0], "tool_info": {"name": tool[mode][0],

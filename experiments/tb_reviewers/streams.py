@@ -6,7 +6,7 @@ text (stderr, an error result, a Codex error event, an `agy` result error) is ma
 Streams: `claude -p --output-format stream-json` (`system`/`assistant`/`result` lines), `codex exec --json`
 (`thread.*`/`turn.*`/`item.*` lines), `agy --output-format stream-json` (`init`/`step_update`/`result` lines).
 No live call has shown where each CLI puts its schema output, so `verdict` tries, in order: a structured field of the
-final event (`STRUCTURED`), Codex's `-o` file, the final message parsed as JSON, the last JSON object in the final
+final event (`STRUCTURED`) or Claude's last `StructuredOutput` tool call, Codex's `-o` file, the final message parsed as JSON, the last JSON object in the final
 text; the first candidate that validates against the schema wins.
 """
 
@@ -137,9 +137,21 @@ def final_text(kind, evs):
 
 
 def structured(kind, evs):
+    """A structured field of the final event, else (Claude) the input of the last `StructuredOutput` tool call."""
     found = results(evs, kind)
     final = found[-1] if found and kind != CODEX else {}
-    return next((final[key] for key in STRUCTURED if key in final), None)
+    if value := next((final[key] for key in STRUCTURED if key in final), None):
+        return value
+    calls = structured_calls(evs) if kind == CLAUDE else []
+    return calls[-1] if calls else None
+
+
+def structured_calls(evs):
+    """The inputs of Claude's `StructuredOutput` tool calls, in order."""
+    blocks = [block for e in evs if e.get("type") == "assistant"
+              for block in (e.get("message") or {}).get("content") or [] if isinstance(block, dict)]
+    return [block.get("input") for block in blocks if block.get("type") == "tool_use"
+            and block.get("name") == "StructuredOutput"]
 
 
 def json_values(candidate):
