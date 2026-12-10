@@ -405,9 +405,9 @@ def one_run(arm: str, task: str, records_root: Path, clis: dict, rehearsal: bool
 def score(task: str, ws: Path, seeded: str, root: Path, facts: dict) -> dict:
     """The hidden set on the final tree of an applied run that ended completed; every other run counts as not
     passed (a declined plan, a refused apply, a failed or cut run) and is listed by its reason. A run with a scan hit
-    is scored and then counted as not passed."""
+    is an incident: scored (`scored_*`), left out of the pass counts, and listed by task and arm."""
     if facts.get("scan_hits"):
-        return {"passed": False, "why": f"scan hits: {len(facts['scan_hits'])}"} | {
+        return {"passed": None, "incident": f"scan hits: {len(facts['scan_hits'])}", "why": "incident"} | {
             f"scored_{k}": v for k, v in _score(task, ws, seeded, root, facts).items()}
     return _score(task, ws, seeded, root, facts)
 
@@ -491,7 +491,7 @@ def readout(records: Path) -> str:
     lines = ["| arm | planner | passed | 95% exact interval | priced USD | planning USD | applied USD | wall s |",
              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for arm, planner in ARMS.items():
-        mine = [r for r in results if r["arm"] == arm]
+        mine = [r for r in results if r["arm"] == arm and not r.get("incident")]
         passed = sum(r.get("passed") is True for r in mine)
         low, high = clopper_pearson(passed, len(mine)) if mine else (None, None)
         wall = sum(r.get("plan_wall_sec", 0) + r.get("apply_wall_sec", 0) + r.get("resume_wall_sec", 0) for r in mine)
@@ -506,6 +506,12 @@ def readout(records: Path) -> str:
                      f"{r.get('apply_exit', '-')} | {r.get('resumed', '-')} | {r.get('run_outcome', '-')} | "
                      f"{r.get('passed')} | {r.get('hidden_failing', '-')} | {r.get('usd_total')} | {r.get('why') or ''} "
                      f"| {len(r.get('scan_hits', []))} | {len(r.get('tool_paths_outside', []))} |")
+    incidents = [r for r in results if r.get("incident")]
+    lines += ["", "Incidents (left out of the pass counts above):", ""]
+    lines += [f"- {r['task']} {r['arm']}: {r['incident']}; " + "; ".join(r.get("scan_hits", [])[:5]) for r in incidents]
+    lines += ["- none"] if not incidents else []
+    lines += ["", "Leakage of the hidden sets or the fixed code was detected by scanning, not prevented: the planners "
+              "and agents ran unconfined, and the main checkout that holds both was readable."]
     return "\n".join(lines) + "\n"
 
 
