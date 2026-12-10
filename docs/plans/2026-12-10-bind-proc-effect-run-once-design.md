@@ -4,19 +4,22 @@ Design (role: design; artifact: design document and measured prototype), 2026-12
 (its compiler equals `d8901f70b`'s: the commits since add backlog records and plan text only). Written on Opus at
 xhigh at the coordinator's decision: the design role runs on Fable, whose weekly limit is reached until 2026-12-12.
 Revised the same day after the independent review ("approve after revisions", every claim reproduced), with the
-fourth attempt the coordinator authorised.
+fourth attempt the coordinator authorised; revised again after the second review, which rejected the first measured
+tree of that attempt over two shapes its families never wrote, and re-measured in full on the tree that fixes both.
 
 **Status: root cause found; the fourth attempt, form `H`, passes every required gate and is the recommended fix.
 Nothing is committed to `orchestrator/`: the measured diff is in [The measured tree](#appendix-the-measured-tree).**
 `H` makes the compiler write what the backlog row's control writes by hand: each operand of a written `bind-proc`
 that may hold an effect is bound first by `let*`, under a compiler name, and the reference reads that name
 ([The fix](#the-fix-h)). On the scope family it corrects all 509 programs that run an effect the wrong number of
-times on `main`, and on the reviewer's family all 536; right → anything but a moved digest with an unchanged run,
-crash → wrong, refused → wrong and refused → crash are 0 on every measured set, and no wrong value is left under the
-counting stand-in. It also closes three rows of the backlog module (`bind-proc-effect-run-twice-through-procedure`,
-`T9.1-bind-proc-if-condition`, `E26`) and §7.8's open row `T9.17`. One change needs the owner: the `:effects ()`
-programs of §7.8's open row `T9.10` stop building, as §7.8 states they should ([Versioning](#versioning)). The third
-attempt `P3` and its residual are kept as the record of why `H` was needed ([Earlier attempts](#earlier-attempts)).
+times on `main`, and on the reviewer's family all 536. On every set of the [gate table](#gate-table), each run in
+full on the measured tree (among them the second review's attack, `match` and probe sets and 500 new programs aimed
+at its two shapes), right → anything but a moved digest with an unchanged run, crash → wrong, refused → wrong and
+refused → crash are 0, and no wrong value is left under the counting stand-in. It also closes three rows of the
+backlog module (`bind-proc-effect-run-twice-through-procedure`, `T9.1-bind-proc-if-condition`, `E26`) and §7.8's
+open row `T9.17`. One change needs the owner: programs that built and are refused now, the `:effects ()` programs of
+§7.8's open row `T9.10`, as §7.8 states, and one generic spelling that ran wrong ([Versioning](#versioning)). The
+third attempt `P3` and its residual are kept as the record of why `H` was needed ([Earlier attempts](#earlier-attempts)).
 It is the fix of the Defect Table row `bind-proc-effect-run-twice-through-procedure` of the
 [backlog plan](2026-11-13-compiler-and-runtime-defect-backlog-plan.md) and the precondition of the parked
 `T9.1-bind-proc-if-condition` (branch `worktree-agent-a8a532e9652d85b02`, tip `5d8dbabb6`). Behaviour stays owned
@@ -42,20 +45,27 @@ plan's Defect Table and ledger; `main` behaves as they record. Every number come
 4. **The fix (`H`), two rewrites before typing, in `prompt_values.py`.** In a `let*`, every `bind-proc` written in
    the source binds each operand that may hold an effect (an effect form or a procedure call) under a compiler name
    just before the reference: the operand binding §7.8 already gives a called reference over a generic procedure,
-   extended. As a procedure call's argument, such a `bind-proc` is first bound by a `let*` around the call, which then
-   applies the first rewrite. A `match` subject holding either is lowered from its typed form. No summary code
-   changes: the hoisted binding carries the effect into its holder's summary, and both copying paths then copy a
-   name. The diff is 188 lines, two code files and the backlog module.
+   extended. An operand that is itself such a `bind-proc` stays where it is written, its own operands bound first.
+   When a procedure call's argument is such a `bind-proc`, a `let*` around the call binds the call's arguments
+   first, in the order written (§16.3), all but literals, names, operands kept as written and references with no
+   such operand, and then applies the first rewrite. A `match` subject holding either is lowered from its typed
+   form. No summary code changes: the hoisted binding carries the effect into its holder's summary, and both copying
+   paths then copy a name. The diff is 196 lines, two code files and the backlog module.
 5. **Gates**, every one 0 on the scope family (constant and counting stand-ins), the reviewer's family (both), the
-   10,000-program corpus sample, the backlog module (540 of 540 pass), the owner's 11 workflows (identical compile
-   output) and the composition set with T9.1. Scope family, constant: wrong → right 509, crash → right 340, refused
-   → right 1,382, digest moved with value and log unchanged 561. Reviewer's family: wrong → right 536, crash → right
-   87, refused → right 98. Corpus sample: 7 changed, all to right. Composition set: refused → right 1,306.
+   second review's attack family, `match` family, hand probes and minimal programs, 500 new programs aimed at its two
+   shapes (`gen2.py`), the 10,000-program corpus sample and the composition set with T9.1; the backlog module passes
+   540 of 540 and the owner's 11 workflows compile identically. Scope family, constant: wrong → right 509, crash →
+   right 340, refused → right 1,382, digest moved with value and log unchanged 561. Reviewer's family: wrong → right
+   536, crash → right 87, refused → right 98. Attack family: wrong → right 14, crash → right 38, refused → right 232.
+   New family: wrong → right 12, crash → right 7, refused → right 117. Corpus sample: 7 changed, all to right.
+   Composition set: refused → right 1,306.
 6. **Versioning: rule 3**, in the owner-gated `0.5.0` batch: digests of building programs move and wrong runs are
    corrected. **For the owner:** `T9.10`'s `:effects ()` programs, which build on `main`, are refused
    (`procedure_effect_ceiling_exceeded`, as §7.8 states), the "stops compiling" kind; the change list's precedent is
-   the `let-proc` provider-capture entry ("A program that built before and is refused now …"). `P3`'s other kind of
-   it, 58 hidden-effect programs refused with E26's code, does not occur under `H`: they run right.
+   the `let-proc` provider-capture entry ("A program that built before and is refused now …"). One more spelling of
+   that kind, found by probe: a nested reference passed as an argument under a generic outer reference, which ran
+   the effect twice on `main`, is refused with the code `main` gives its `let*` spelling. `P3`'s other kind, 58
+   hidden-effect programs refused with E26's code, does not occur under `H`: they run right.
 7. **Composition with T9.1**: on the reviewer's composition set the measured tree alone makes T9.1's 34 refused →
    wrong and 116 refused → crash right and builds 1,370 of the 1,500 programs (T9.1's code alone 1,005); T9.1's
    parked code applied on top changes no program. `T9.1-bind-proc-if-condition` is closed by `H`.
@@ -184,12 +194,21 @@ Two rewrites before typing and one lowering rule, all in `orchestrator/workflow_
   `bind-proc` written in the source with an operand that may hold an effect has each such operand bound by the
   `let*` just before the reference, under a compiler name (`%bound;<name>;<slot>;<site>`), and the reference reads
   that name. The function already did this for every operand of a called reference over a generic procedure (§7.8:
-  "the `let*` binds each operand that is not a literal …"); `H` extends it to effectful operands of every base. The
-  result is the twin.
+  "the `let*` binds each operand that is not a literal …"); `H` extends it to effectful operands of every base. An
+  operand that is itself a written `bind-proc` with such an operand keeps its place, and its own effectful operands
+  are bound first, recursively (`_prebind_operands`): `(bind-proc (proc-ref apply1) :f (bind-proc (proc-ref sub)
+  :a E))` binds `E` once, and the inner reference stays where it is written. One pass leaves no written `bind-proc`
+  with an effectful operand, so typing the `let*` again (a serial map's body is typed twice) changes nothing: the
+  review's hidden-effect nested probe runs right both in a workflow body and in a `list/map-effect` body
+  (`nest-op-hid`, `nest-op-hid-map`).
 - **As a procedure call's argument** (`bind_effectful_reference_arguments`, called from the `ProcedureCallExpr`
-  branch of `typecheck_dispatch._typecheck`): such a `bind-proc` is bound by a `let*` around the call under a
-  compiler name (`%argument;<index>;<site>`), and the call passes the name; the `let*` then applies the first
-  rewrite. Only when no other argument may hold an effect: the `let*` would evaluate the bound value before it.
+  branch of `typecheck_dispatch._typecheck`): when an argument is a written `bind-proc` with an operand that may
+  hold an effect, a `let*` around the call binds first, under compiler names (`%argument;<index>;<site>`) and in
+  the order written, every argument except a literal, a name, an operand kept as written (`_operand_kept`:
+  compile-time parameters, provider externs, compiler names), a `proc-ref` and a reference with no such operand.
+  The call passes the names, and the `let*` then applies the first rewrite. Effects keep the order they are written
+  in (§16.3: `(appl2 (stepe 1) (bind-proc … :a E))` runs `t` then `E`), and the rewrite does not depend on what a
+  typing pass has made of the other arguments.
 - **A `match` subject** is lowered from its authored form unless typecheck rewrote it in a way only the typed form
   records (`lowers_only_typed`, called from `typecheck_proofs`); `_binds_an_effect_first` adds a `let*` or a call
   that either rewrite changes, as `_calls_a_generic_reference` already does for the generic operand binding.
@@ -218,57 +237,77 @@ from the `let*` binding, so every consumer above sees it: the holder is lowered 
 counted against `:effects`, and is refused in pure contexts. No change to the `BindProcExpr` branch, to
 `contains_selected_effect` or to `_capture_value_expr`.
 
-**What it does not rewrite.** A `bind-proc` in another position: the body of a `let*`, a branch value (refused on
-`main`, `type_mismatch`), or an argument beside another argument that may hold an effect. Its `BindProcExpr` still
-types with no effect, as on `main`; no measured program has such a shape with an effectful operand, and the
-summary's own fix (F1 of `P3`) stays available for one.
+**What it does not rewrite.** A `bind-proc` as the body of a `let*` or as a branch value (refused on `main`,
+`type_mismatch`). Its `BindProcExpr` still types with no effect. The second review measured these positions and
+confirmed, as its findings 5 to 9: no double run survives in the positions `H` leaves alone; effects keep their
+written order; an untaken branch runs nothing; generic procedures, loops, maps and other modules are clean; and
+binding a pure call first is safe. The summary's own fix (F1 of `P3`) stays available should a later change put an
+effectful `bind-proc` in such a position.
 
 ## Measurements
 
 Trees: exports of `main` and of `main` plus the diff (`mktree.sh`). Each program is built in process
-(`build_closed_program_bundle`) and run with `orchestrator run` against the backlog module's command stand-in;
-`cmp.py` (scope family, corpus, composition set) and `rv_cmp.py` (reviewer's family) classify against the oracle
-(value and log). The scope and reviewer's families were run in full on the first tree of `H` (without the argument
-rewrite and the `match`-subject rule); the measured tree builds every one of their programs and twins to the same
-outcome and digest ([The trees](#the-trees)), so those runs are its runs. Every other set was run on the measured
-tree.
+(`build_closed_program_bundle`) and run with `orchestrator run` against the backlog module's command stand-in
+(`urun.py`, or the review's `rv_run.py` and `rv_run2.py` for its sets). Every set below was run in full on the
+measured tree; no run of an earlier tree is reused. Oracles: a program's `let*`-first twin run on `main` under the
+same stand-in (where the twin does not run on `main`, its run on the measured tree), the corpus's and the composition
+set's recorded value and log, and, for this document's new family and the review's `match` family, a value and log
+computed from each program's description by §7.8 and §16.3 (`eval2.py`, `eval_mt.py`), which agrees with `main`
+on every program `main` runs right. Classifiers: `cmp.py` (scope family, corpus, composition set), the review's
+`rv_cmp.py` (its family) and its `atk_cmp.py` rules (`tcmp.py`, attack and `match` families), `pcmp.py` (probes).
 
 ### Gate table
 
-| Gate | Scope family, constant (7,200) | Scope family, counting (5,794) | Reviewer's family, constant and counting (2,600) | Corpus sample (10,000) | Composition set (1,500) |
-| --- | --- | --- | --- | --- | --- |
-| right on `main` → different, except a moved digest with an unchanged run | **0** | **0** | **0** | **0** | **0** |
-| crash → wrong | **0** | **0** | **0** | **0** | **0** |
-| refused → wrong | **0** | **0** | **0** | **0** | **0** |
-| refused → crash | **0** | **0** | **0** | **0** | **0** |
-| wrong value left under the counting stand-in | — | **0** | **0** | — | — |
-| builds but fails at run | 0 | 0 | 0 | 0 | 0 |
-| built → crash or refused | 0 | 0 | 0 | 0 | 0 |
-| wrong → right | 509 | 509 (443 of them with a wrong value on `main`) | 536 (517) | 0 | 3 |
-| crash → right | 340 | 340 | 87 | 6 | 14 |
-| refused → right | 1,382 | 1,382 | 98 | 1 | 1,306 |
-| refused → builds, no oracle (each agrees with its twin's run, or the inlined spelling's) | 119 programs, 93 twins | the same 212 | 123 programs, 123 twins | 0 | 0 |
-| digest moved, value and log unchanged | 561 (450 programs, 111 twins) | 561 | 456 programs, 1,177 twins | 0 | 33 |
-| refusal-code changes | 69 | — (the subset holds programs that build on either tree) | 0 | 0 | 0 |
+Failure gates (every one required 0) and the main improvements, `main` → measured tree:
 
-- **Scope family.** Every one of `main`'s 509 wrong programs is right, its digest moved. `H` builds 2,897 of the
-  3,600 programs (`main` 1,056) and crashes on none (`main` 355); the programs it still refuses give
+| Set | Programs | right → other, but a moved digest with an unchanged run | crash → wrong | refused → wrong | refused → crash | wrong value left (counting) | wrong → right | crash → right | refused → right | right, digest moved, run unchanged |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Scope family, constant | 3,600 and twins | **0** | **0** | **0** | **0** | — | 509 | 340 | 1,382 | 561 (450 programs, 111 twins) |
+| Scope family, counting | 2,897 and twins | **0** | **0** | **0** | **0** | **0** | 509 (443 with a wrong value on `main`) | 340 | 1,382 | 561 |
+| Review's family, both stand-ins | 1,300 and twins | **0** | **0** | **0** | **0** | **0** | 536 (517 with a wrong value on `main`) | 87 | 98 | 456 programs, 1,177 twins |
+| Review's attack family, both | 1,200 and twins | **0** | **0** | **0** | **0** | **0** | 14 | 38 | 232 | 148 programs, 95 twins |
+| New family (`gen2.py`), both, computed oracle | 500 and twins | **0** | **0** | **0** | **0** | **0** | 12 | 7 | 117 | 131 programs, 34 twins |
+| Review's `match` family, both, computed oracle | 480 and twins | **0** | **0** | **0** | **0** | **0** | 9 | 78 | 42 | 81 programs, 60 twins |
+| Review's hand probes and minimal programs (counting; constant) | 77 and 12 | **0** | **0** | **0** | **0** | **0** | 9 | — | 11 | 14 programs, 16 twins |
+| Corpus sample | 10,000 | **0** | **0** | **0** | **0** | — | 0 | 6 | 1 | 0 |
+| Composition set (`g6`) | 1,500 | **0** | **0** | **0** | **0** | — | 3 | 14 | 1,306 | 33 |
+
+Every program and twin that builds and runs on `main`, right or wrong, builds and runs on the measured tree in every
+set (`runchk.py`); its value and log change only where `main`'s are wrong (the wrong → right column), and no twin's
+run changes. The exceptions are outside the sets: the T9.10 programs and one generic spelling
+([Versioning](#versioning)). Programs that build on the measured tree with no twin to compare with were checked
+another way, each agreeing: in the scope family 93 against their twin's run on the measured tree and 26 against the
+twin with its `let-proc` local replaced by the two calls it makes (`inl.py`); in the review's family 123 against
+their twin's run on the measured tree, under both stand-ins; in the new and `match` families against the computed
+oracle.
+
+- **Scope family.** Every one of `main`'s 509 wrong programs is right, its digest moved. The measured tree builds
+  2,897 of the 3,600 programs (`main` 1,056) and crashes on none (`main` 355); the programs it still refuses give
   `procedure_call_unknown` 426, `proc_ref_signature_invalid` 124, `proc_ref_unknown` 68, `type_mismatch` 43,
   `list_map_body_effect_forbidden` 42. The 69 refusal-code changes: `proc_ref_unknown` → `procedure_call_unknown`
-  64, the reverse 3, `procedure_lowering_unresolved` → `proc_ref_signature_invalid` 2. Of the 119 programs that
-  build on `H` without an oracle (their twin does not run on `main`), 93 give their twin's value and label counts on
-  `H`; the other 26 have a twin refused on `H` too (`proc_ref_literal_required` 17, `procedure_call_unknown` 9, the
-  open rows `T9.1-local-*` and `let-proc-generic-capture` of the twin's spelling), and each gives the run of a third
-  spelling run on `main`: the twin with its `let-proc` local replaced by the two calls it makes (`inl.py`, 26 of 26).
-  The 561 moved digests with unchanged runs are programs that call a holder (now lowered on its own) or whose
-  operand calls a pure procedure.
-- **Reviewer's family.** Every one of the 536 is right, under both stand-ins; every program builds on `H` (`main`
-  992 of 1,300). The 123 programs refused on `main` whose twin does not run there each agree with their twin's run on
-  `H`, under both stand-ins. Every program calls a holder, so every digest moves: the 456 right on `main` keep their
-  value and log.
-- **Corpus sample** (10,000 programs of `xmlc/all.jsonl`, seed 20261211): 7 change, 6 from crash
-  (`Builder._prepare_reference_capture`) and 1 from refusal (`proc_ref_binding_parameter_unsupported`) to the
-  corpus's value and log; no other build outcome or digest moves.
+  64, the reverse 3, `procedure_lowering_unresolved` → `proc_ref_signature_invalid` 2. The 561 moved digests with
+  unchanged runs are programs that call a holder (now lowered on its own) or whose operand calls a pure procedure.
+- **Review's family.** Every one of the 536 is right, under both stand-ins; all 1,300 programs build (`main` 992).
+  Every program calls a holder, so every digest moves; twins: 1,177 moved digests with unchanged runs.
+- **Review's attack family** (`atk_gen.py`: a written `bind-proc` in a `let*`, as an argument beside a literal, a
+  command, a pure or an effectful call or a second reference, nested as another's operand, as a `let*` body or a
+  branch value, over eight operand kinds, in eight contexts): 648 refused on both trees, each with `main`'s code;
+  `main`'s 38 crashes all right; the first measured tree's 21 right → refused and 9 right → crash right again.
+- **New family** (`gen2.py`, seed 20261213; this round's own, aimed at the two shapes): a reference written as
+  nested `bind-proc`s 1 to 3 deep (the outer levels over `apply1`, `apey` or `twice`, the innermost over `sub`,
+  `sube` or the generic `gsub` binding one of six leaf operands), as a `let*` binding used five ways or as an argument
+  of `appl2`, `app3` (in each position, beside a literal, a name, a command, a pure, an effectful or a hidden-effect
+  call, arithmetic, an `if` or a `let*`), `ap3` and `ap3e` (beside a plain, pure, effectful or hidden-effect second
+  reference, in either position), the generic `gap` or `apply1`, in five contexts. All 189 programs right on `main`
+  stay right; 78 refusal codes change (`proc_ref_signature_invalid` → `proc_ref_binding_type_invalid`, refused on
+  both).
+- **Review's `match` family** (`match_gen.py`: the two rewrites in a `match` subject): the computed oracle shows
+  every program that runs on the measured tree right, including the 105 that have no twin to compare with; 27
+  programs crash on both trees (`main`'s own crash of the shape, not reached by this fix).
+- **Corpus sample** (10,000 programs of `xmlc/all.jsonl`, seed 20261211, built on both trees; the programs whose
+  build outcome or digest differs run on both): 7 change, 6 from crash (`Builder._prepare_reference_capture`) and 1
+  from refusal (`proc_ref_binding_parameter_unsupported`) to the corpus's value and log; no other build outcome or
+  digest moves.
 - **Backlog module** on the measured tree: 540 collected, 540 passed, with the `KNOWN` entries of
   `bind-proc-effect-run-twice-through-procedure`, `T9.1-bind-proc-if-condition` and `E26` deleted and `E26`'s wanted
   outcome stated (value 2, log `e`: `(apply1 (bind-proc (proc-ref add2) :n E) 1)`); with any of the three entries
@@ -281,35 +320,20 @@ tree.
   `main`, are refused `procedure_effect_ceiling_exceeded`, and so are the 6 `bindin` twins (a call of a
   pure-classified holder escapes the restriction on `main` even when bound first); the twins over a command or
   `stepe` are refused on `main` already. Of the other 36 programs, 8 are corrected (a `bindin` bound value called
-  once or twice: log `i i` or `i i i` → `i`) and the rest keep their run. The same outcomes as `P3`, program for program.
-- **Probes** (no oracle; `probes.jsonl`, the reviewer's 16 probes, `hp.py`, `hq.py`; outputs under `out/`): the
-  defect's spellings run `i` once; of the 74 probes, 54 change, each to the run its source computes: `main`'s
-  crashes of the local and nested shapes build (`proc-once-cmd` 8 with `i`, `go-cmd` 6 with `i`), the `apply1` and
-  `twice` spellings refused on `main` with E26's code run (`same-ap-cmd` 8 with `i`), the `defun` probes change code
-  (`pure_call_representation_unsupported` → `pure_function_has_effect`) and the two `:effects ()` probes are refused.
-  The reviewer's probes: all right, `effects-none` refused (T9.10), `apply1-hidden` 107 with `i i` → 7 with `i`.
-  Argument spellings (`hq.py`, counting stand-in): `(apply1 (bind-proc … :a E) 1)` refused on `main` → 8 with `i`;
-  with `(bindin 1)`: `apply1` 7 with `i` on `main` and `H`; `twice` 114 with `i i` → 14 with `i`; `apey` 107 with
-  `i y i` → 7 with `i y`. `T9.17` (`(twice h 1)`): refused → 16 with `i`; hidden 314 with `i i i` → 14 with `i`.
-  `T9.1` (a `let*` with such a reference inside an `if` condition): refused → 1 with `i`. `T9.18`'s loop spellings
-  keep their run with a visible effect and are corrected with a hidden one (207 with `i i i` → 107 with `i i`).
+  once or twice: log `i i` or `i i i` → `i`) and the rest keep their run.
+- **Probes** (`probes.jsonl`, `hp.py`, `hq.py`, the review's first 16 probes, its 77 hand probes and 12 minimal
+  programs): the defect's spellings run `i` once; of the 74 probes, 54 change, each to the run its source computes;
+  the two `:effects ()` probes are refused (T9.10). The second review's shapes: `min-nest-cmd` 11 with `i` and
+  `min-sube-beside-pure` 7 with `i s`, as on `main`; `nest-op-hid` 609 with `i` five times → 9 with `i`, and the
+  same in a `list/map-effect` body ([9, 207] with `i` twice); `nest-arg-hid` 105 with `i i` → 5 with `i`; arguments
+  beside commands keep their order (`arg-after-cmd` 8 with `p i`, `arg-before-cmd` 8 with `i p`, refused on `main`).
 
 ### The trees
 
-`H` was built three times, each change found by a measured set:
-
-1. **The first tree** (`H.diff`): the `let*` rewrite alone. Both families were run on it in full. Without the
-   argument rewrite, a hidden-effect `bind-proc` written as an argument to a procedure with no effect, which `main`
-   runs, is refused once its holder's summary sees the effect (E26's refusal): `(apply1 (bind-proc (proc-ref sub)
-   :a (bindin 1)) 1)` goes from 7 with `i` (right) to `procedure_call_unknown` (`hq.py`).
-2. **The second tree** (`HF.diff`): with the argument rewrite, which turns that spelling into `T9.17`'s. On the
-   composition set its 45 `match`-subject programs crashed (above).
-3. **The measured tree** (`HF2.diff`, the appendix): with the `match`-subject rule.
-
-Neither family writes a `bind-proc` as an argument or a `let*` in a `match` subject: the measured tree builds all
-7,200 scope programs and twins (build-only run) and all 2,600 of the reviewer's (constant run, values and logs
-included) to the first tree's build outcome and digest, 0 differences. Its 74 probes, the reviewer's 16, `hp.py`'s
-16, `hq.py`'s 64 and the T9.10 family give the second tree's outcomes, and the corpus sample the same 7 changes.
+`H` was built five times, each change found by a measured set ([Earlier attempts](#earlier-attempts)): the first
+tree (`H.diff`, the `let*` rewrite); the second (`HF.diff`, with the argument rewrite); the first measured tree
+(`HF2.diff`, with the `match`-subject rule; the round-1 recommendation, rejected by the second review); `HG`
+(round 2, first build); and the measured tree (`HG2.diff`, the appendix), round 2's second build.
 
 ## Composition with T9.1
 
@@ -343,10 +367,18 @@ reviewer's family, 0 in the corpus sample), and outcomes of programs that build 
 and 536). One compatibility-table row: "A bound value is evaluated once, at its binding: a procedure holding a
 `bind-proc` over an effect has that effect, and the reference reads the value bound there".
 
-**For the owner: programs that stop building.** One kind: `T9.10`, a procedure with an `:effects ()` restriction
-(or one that does not cover the effect) holding a `bind-proc` over an effect, refused
+**For the owner: programs that stop building.** No program of the gate table's sets that builds on `main` is refused
+or crashes on the measured tree. Two kinds outside them do. First, `T9.10`, a procedure with an `:effects ()`
+restriction (or one that does not cover the effect) holding a `bind-proc` over an effect, refused
 `procedure_effect_ceiling_exceeded` where `main` builds it and runs the effect (24 programs of the T9.10 family; none
-in the scope, reviewer's or corpus sets, which declare no restriction). §7.8 lists `T9.10` as an open defect whose
+in the sets, which declare no restriction). Second, found by probe (`hg.py`): a nested reference under a generic
+outer reference passed as an argument, `(apply1 (bind-proc (proc-ref gapply) :f (bind-proc (proc-ref sub) :a
+(bindin 1)) :t 0) 3)` with `gapply` `:forall (T) ((f ProcRef[Int -> Int]) (t T) (v Int)) -> Int (f v)`, runs 105
+with `i i` on `main` under the counting stand-in (right: 5 with `i`) and is refused `proc_ref_binding_type_invalid`
+on the measured tree, the code `main` gives the same reference bound by `let*` (and, with a visible effect, the
+argument spelling: `main` refuses it `procedure_call_unknown` or crashes `CanonicalNameError` for `sube`). The
+generic rule binds the inner reference itself under a compiler name, as `main` does; once its operand is bound
+first, the binding's type check sees what it sees for the `let*` spelling. §7.8 lists `T9.10` as an open defect whose
 right outcome is that refusal, and the remedy column already gives it. Rule 2's text names a change that makes source
 stop compiling a target change. The change list has the precedent of a refusal entered without a target: the entry
 "A `let-proc` local that captures a `Provider` binder is refused at the local" records that "A program that built
@@ -374,7 +406,9 @@ before either is read. Each figure is from the scope family, constant stand-in, 
 | `B` (narrow) | `contains_selected_effect` also asks whether the callee's body holds a `bind-proc` over an effect; summaries unchanged | wrong → right 181, **wrong → crash or refused 328** | turns 201 building programs into `compiler_defect`: the kept call reaches a holder the closed build still treats as pure |
 | `H`, summary test | the `let*` rewrite with "may hold an effect" read from the callee's summary (`procedure_effects_by_name`) and the call alias excluded by name | `proc-stepe`, `proc-in1` and their kind: refused or crash → crash (`generated local procedure has no matching base procedure`) | the summary changes between fixpoint rounds (see [The fix](#the-fix-h)); its runs were stopped |
 | `H`, first tree | the `let*` rewrite alone | both families as the measured tree; argument probes right → refused (see [The trees](#the-trees)) | E26's refusal reaches a hidden-effect argument that `main` runs right |
-| `H`, second tree | with the argument rewrite | composition set: 45 `match`-subject programs crash at `wcc/elaborate._infer_expr_type` (38 right, 3 wrong and 4 crashing elsewhere on `main`) | the authored subject was lowered (see [The fix](#the-fix-h)) |
+| `H`, second tree | with the argument rewrite, bound only when no other argument may hold an effect | composition set: 45 `match`-subject programs crash at `wcc/elaborate._infer_expr_type` (38 right, 3 wrong and 4 crashing elsewhere on `main`) | the authored subject was lowered (see [The fix](#the-fix-h)) |
+| `H`, first measured tree (`HF2`) | with the `match`-subject rule; the round-1 recommendation | the second review's attack family (1,200 programs): **21 right → refused**, **9 right → crash** | a `bind-proc` written as another's operand: the inner one, bound under a compiler name, kept its effectful operand, refused `procedure_call_unknown` (and in a `list/map-effect` body, typed twice, it ran right: the rewrite was not stable); a `bind-proc` argument beside another: the guard "no other argument may hold an effect" flipped between typing passes (`KeyError '%proc-ref-call.m.appl2.…'`) |
+| `HG` (round 2, first build) | the `let*` rewrite repeated until nothing changes (an inner `bind-proc` operand bound under its own compiler name, its operands before it), the arguments bound in the order written | attack family clean; this document's new family (500 programs, `gen2.py`): **78 right → refused**, 9 wrong → refused, 5 crash → refused | binding the inner reference to a name is the twin's spelling, which `main` refuses (`procedure_call_unknown`) for an effectful base or a chain two deep; the measured tree keeps the inner `bind-proc` in place instead |
 | `A-keep` (not built) | F1 without counting bound values against `:effects` (a second summary field) | — | only needed if the owner keeps `T9.10` building (option c) |
 
 `P3`'s diff is kept in the scratch directory (`bind-proc-effect-run-once.diff`, sha1
@@ -386,10 +420,13 @@ before either is read. Each figure is from the scope family, constant stand-in, 
    `A-keep`'s second summary field and its own measurement.
 1. **Code**: the measured diff ([appendix](#appendix-the-measured-tree)), one commit; the backlog module as in it
    (three `KNOWN` entries deleted, `E26`'s wanted outcome stated); new rows with `main`'s signatures and `H`'s
-   outcomes as wanted ([Known rows](#known-rows-for-what-remains)); `MAIN_DIGESTS` pins for the twin spellings.
-   Gate: the backlog module, a sampled suite run, and this document's families rerun on the commit.
-2. **Records**: §7.8's open rows: `T9.17` and `T9.1-bind-proc-if-condition` removed, `E26` narrowed to an argument
-   beside another argument that may hold an effect, `T9.10` per the ruling; the Defect Table row closed; a
+   outcomes as wanted ([Known rows](#known-rows-for-what-remains)), the two controls included; `MAIN_DIGESTS` pins
+   for the twin spellings. Gate: the backlog module, a sampled suite run, and the sets of the gate table rerun on
+   the commit.
+2. **Records**: §7.8's open rows: `T9.17` and `T9.1-bind-proc-if-condition` removed, `E26` removed if every spelling
+   it names runs right on Task 1's commit (on the measured tree its argument spellings do, beside a literal, a name,
+   a command, a pure or an effectful call, or another reference), else narrowed to what is left, `T9.10` per the
+   ruling; the Defect Table row closed; a
    change-list entry and the compatibility-table row in `specs/versioning.md`; the backlog ledger row.
 3. **T9.1 revisited** (branch `worktree-agent-a8a532e9652d85b02`): its backlog row is closed by `H`, and on the
    composition set its code changes nothing on top of `H` ([Composition](#composition-with-t91)). Its own gate round
@@ -405,8 +442,12 @@ before either is read. Each figure is from the scope family, constant stand-in, 
   (`defun` bodies, `:effects ()`).
 - "May hold an effect" is a syntactic list (`_EFFECT_EXPRS` and three forms); a new effect form must be added there,
   as it must to `contains_selected_effect`.
-- The `BindProcExpr` branch still types a `bind-proc` with no effect: a position `H` does not rewrite keeps `main`'s
-  behaviour, and a later change that puts an effectful `bind-proc` there must add F1.
+- The `BindProcExpr` branch still types a `bind-proc` with no effect. The positions `H` leaves (a `let*` body, a
+  branch value) hold no double run on the measured sets (the second review's findings 5 to 9), but a later change
+  that makes such a position hold an effectful `bind-proc` must add F1.
+- A call with an argument that is such a `bind-proc` binds its other arguments first too, under compiler names: a
+  call or an `if` beside it is evaluated at that binding, in the order written, and the program's digest moves (its
+  run does not).
 - Typed bodies hold two compiler-name families more often (`%bound;…` for every effectful operand, `%argument;…`),
   which a diagnostic may print.
 
@@ -424,8 +465,14 @@ entered by Task 1 as rows with the measured tree's outcome as wanted:
 | `bind-proc-effect-passed-hidden` | `(let* ((h (bind-proc (proc-ref sub) :a (bindin 1)))) (apply1 h 1))` | 7, log `i i` | 7, log `i` |
 | `bind-proc-effect-argument-hidden` | `(twice (bind-proc (proc-ref sub) :a (bindin 1)) 1)` (`twice` as in `hq.py`), counting stand-in | 114, log `i i` | 14, log `i` |
 | `T9.10-hidden-call` | `(defproc q ((n Int)) -> Int :effects () (bindin n))`, `(q 1)` | 8, log `i` | `procedure_effect_ceiling_exceeded` (per the ruling) |
+| `bind-proc-nested-operand` (a control: right on `main`) | `(let* ((h (bind-proc (proc-ref apply1) :f (bind-proc (proc-ref sub) :a E)))) (+ (h 3) (h 4)))` | 11, log `i` | the same |
+| `bind-proc-argument-beside` (a control) | `(appl2 (pf 1) (bind-proc (proc-ref sube) :a E))`, `appl2` `((x Int) (f ProcRef[Int -> Int])) -> Int (f x)`, `pf` doubling | 7, log `i s` | the same |
+| `bind-proc-nested-argument-hidden` | `(apply1 (bind-proc (proc-ref apply1) :f (bind-proc (proc-ref sub) :a (bindin 1))) 3)`, counting stand-in | 105, log `i i` | 5, log `i` |
+| `bind-proc-generic-outer-nested-argument-hidden` | `(apply1 (bind-proc (proc-ref gapply) :f (bind-proc (proc-ref sub) :a (bindin 1)) :t 0) 3)` ([Versioning](#versioning)), counting stand-in | 105, log `i i` | `proc_ref_binding_type_invalid` (per the ruling) |
 
-Each signature is read from a run on `main` (`out/probes-main.jsonl`, `out/red4-main.jsonl`, `out/hq-main.jsonl`).
+Each signature is read from a run on `main` (`out/probes-main.jsonl`, `out/red4-main.jsonl`, `out/hq-main.jsonl`,
+the second review's `min-main.jsonl` and `hp-main.jsonl`, and `out/hg-main.jsonl`). The two controls are the shapes
+the first measured tree broke.
 
 ## What was run
 
@@ -437,28 +484,35 @@ stand-in answering 100 more per run of a label; `--build-only`), `cmp.py` and `c
 classifier, unchanged), `noor.py`, `noor2.py`, `inl.py` and `inlcmp.py` (changed programs without an oracle against
 their twin and against the inlined-local spelling), `cnt.sh` and `keep.py` (the counting table), `ceil.py` (T9.10
 family), `hand.py`, `hand2.py`, `red1.py`-`red4.py`, `hp.py`, `hq.py` (probes), `mktree.sh`, `stage.sh`,
-`full.sh`, `backlog.sh`, `owner.sh`; the reviewer's `rv_gen.py`, `rv_run.py`, `rv_cmp.py` and `fam.jsonl` in
-`../rv_bpe/`, with `fnoor.py` and `fdig.py` (its programs without an oracle, its digest moves), `same.py` (build
-outcome and digest of two runs compared). Diffs: `HF2.diff` (the measured tree, the appendix), `HF.diff` (the second
-tree), `H.diff` (the first tree), `bind-proc-effect-run-once.diff` = `P3.diff`, `A.diff`, `A2.diff`, `B.diff`,
-`T91.diff` (the T9.1 branch's code, `d8901f70b..5d8dbabb6`), `HF2T.diff` (the measured tree, then T9.1). Outputs
-under `out/`: the families on the first tree (`s2-H-const.jsonl`, `s2-H-count.jsonl`, `cmp-s2-H-const.out`,
-`cmp-s2count-HF.out`, `famv2-H-const.jsonl`, `famv2-H-count.jsonl`) and their builds on the measured tree
-(`s2-HF2-build.jsonl`, `famv2-HF2-const.jsonl`); `cmp-xs-HF2.out`, `backlog-HF2.txt`, `probes-HF2.jsonl`,
-`hq-HF2.jsonl`, `hp-HF2.jsonl`, `rvp-HF2.jsonl`, `ceil-HF2.jsonl`, `g6-HF2.jsonl`, `g6-HF2T.jsonl`; `ow/` (the
-owner's compile outputs, deleted with the trees). Zero provider calls; command stand-ins only.
+`full.sh`, `backlog.sh`, `owner.sh`, `laneB.sh` and `probes.sh` (the runs of the measured tree); `gen2.py` (the new
+family, `out/n2.jsonl`, seed 20261213), `eval2.py` and `eval_mt.py` (the computed oracles of the new and `match`
+families), `tcmp.py` (the review's `atk_cmp.py` rules for any tree), `pcmp.py` (probes), `runchk.py` (every record
+that runs on `main` against the measured tree), `hg.py` (the generic-outer probes); the reviewer's `rv_gen.py`,
+`rv_run.py`, `rv_cmp.py` and `fam.jsonl`, and the second review's `atk_gen.py`, `hp_gen.py`, `match_gen.py`,
+`rv_run2.py`, `atk.jsonl`, `hp.jsonl`, `min.jsonl` and `mt.jsonl` with its runs on `main` (`*-main-*.jsonl`), in
+`../rv_bpe/`; `fnoor.py` and `fdig.py` (the reviewer's family's programs without an oracle, its digest moves),
+`same.py` (build outcome and digest of two runs compared). Diffs: `HG2.diff` (the measured tree, the appendix),
+`HG.diff` (round 2's first build), `HF2.diff` (the first measured tree), `HF.diff` (the second tree), `H.diff` (the
+first tree), `bind-proc-effect-run-once.diff` = `P3.diff`, `A.diff`, `A2.diff`, `B.diff`, `T91.diff` (the T9.1
+branch's code, `d8901f70b..5d8dbabb6`), `HG2-T.diff` (the measured tree, then T9.1). Outputs of the measured tree
+under `out/`, every one a fresh run: `s2-HG2-const.jsonl`, `s2-HG2-count.jsonl`, `cmp-s2count-HG2.out`,
+`famv2-HG2-const.jsonl`, `famv2-HG2-count.jsonl`, `atk-HG2-{const,count}.jsonl`, `n2-HG2-{const,count}.jsonl`,
+`mt-HG2-{const,count}.jsonl`, `hp2-HG2.jsonl`, `min-HG2.jsonl`, `tcmp-atk-HG2.out`, `tcmp-n2-HG2.out`,
+`cmp-xs-HG2.out`, `g6-HG2.jsonl`, `g6-HG2-T.jsonl`, `backlog-HG2.txt`, `probes-HG2.jsonl`, `hq-HG2.jsonl`,
+`hp-HG2.jsonl`, `rvp-HG2.jsonl`, `ceil-HG2.jsonl`, `hg-HG2.jsonl`; `ow/` (the owner's compile outputs, deleted with
+the trees). Zero provider calls; command stand-ins only.
 
 ## Appendix: The measured tree
 
-`HF2.diff` in the scratch directory, sha1 `c51c16dfcfc5be57388a479fe1b760c6e4895965`, 188 lines, applied with
-`patch -p1` to the export of `main` `4c162f169`. Every set but the two families' runs was measured on a tree built
-from this file (those runs are the first tree's, whose builds this tree equals); the tree was rebuilt from it before
-this report and equals the measured tree file for file, and the block below, cut from this document, has the same
-sha1 and builds the same tree. It is reproduced whole, so that it applies from this document alone.
+`HG2.diff` in the scratch directory, sha1 `ec83b6e6706e6e12311ab3576a1c4042ed3aa983`, 196 lines, applied with `patch -p1` to the export of
+`main` `4c162f169`. Every set of the gate table was run in full on a tree built from this file; the tree was
+rebuilt from it before this report and equals the measured tree file for file, and the block below, cut
+from this document, has the same sha1 and builds the same tree. It is reproduced whole, so that it applies
+from this document alone.
 
 ```diff
 diff --git a/orchestrator/workflow_lisp/prompt_values.py b/orchestrator/workflow_lisp/prompt_values.py
-index b56a03652..f35704380 100644
+index b56a03652..e937a2d7e 100644
 --- a/orchestrator/workflow_lisp/prompt_values.py
 +++ b/orchestrator/workflow_lisp/prompt_values.py
 @@ -474,8 +474,9 @@ def refuse_prompt_question(question: object, value_env: Mapping[str, TypeRef]) -
@@ -473,16 +527,15 @@ index b56a03652..f35704380 100644
  
      from .expression_traversal import walk_expr
      from .expressions import NameExpr, ProcedureCallExpr, ProviderResultExpr
-@@ -489,7 +490,7 @@ def lowers_only_typed(subject: Any, context: Any) -> bool:
-     return any((isinstance(node, ProcedureCallExpr) and node.callee_name in signatures
+@@ -490,6 +491,7 @@ def lowers_only_typed(subject: Any, context: Any) -> bool:
                  and has_compile_time_params(signatures[node.callee_name]))
                 or (isinstance(node, ProviderResultExpr) and (names_parameter(node.provider) or names_parameter(node.prompt)))
--               or _calls_a_generic_reference(node, context)
-+               or _calls_a_generic_reference(node, context) or _binds_an_effect_first(node)
+                or _calls_a_generic_reference(node, context)
++               or _binds_an_effect_first(node, context)
                 for node in walk_expr(subject))
  
  
-@@ -548,9 +549,11 @@ def _operand_kept(operand: object, context: Any) -> bool:
+@@ -548,9 +550,12 @@ def _operand_kept(operand: object, context: Any) -> bool:
  
  def prebind_called_references(expr: Any, context: Any) -> Any:
      """`expr`, a `let*`, with each operand of a called reference over a generic procedure that is not kept as
@@ -492,12 +545,13 @@ index b56a03652..f35704380 100644
 +    written (`_operand_kept`), and each operand that may hold an effect of any other `bind-proc` written in the
 +    source (`_written_with_effect`), bound once, under a compiler name, just before the reference, which then
 +    reads that name: the operand is evaluated once, at the binding and in its scope (section 7.8), and a name
-+    rebound before a call does not change what the call reads. Applying it again changes nothing (a serial map's
-+    body is typed twice)."""
++    rebound before a call does not change what the call reads. An operand that is itself a `bind-proc` written
++    with such an operand keeps its place, its own operands bound first (`_prebind_operands`), so applying it again
++    changes nothing (a serial map's body is typed twice)."""
  
      from dataclasses import replace
  
-@@ -558,7 +561,9 @@ def prebind_called_references(expr: Any, context: Any) -> Any:
+@@ -558,7 +563,9 @@ def prebind_called_references(expr: Any, context: Any) -> Any:
      inserted: set[int] = set()
      for index, (name, value) in enumerate(expr.bindings):
          if _generic_reference(value, context.procedure_catalog) and _called_later(expr, index, name):
@@ -508,26 +562,31 @@ index b56a03652..f35704380 100644
          bindings.append((name, value))
      if not inserted:
          return expr
-@@ -572,6 +577,31 @@ def prebind_called_references(expr: Any, context: Any) -> Any:
+@@ -572,6 +579,36 @@ def prebind_called_references(expr: Any, context: Any) -> Any:
                     binding_capture_sources=spread(expr.binding_capture_sources))
  
  
-+def bind_effectful_reference_arguments(expr: Any) -> Any:
-+    """`expr`, a procedure call, as a `let*` that first binds, under a compiler name, each argument that is a
-+    `bind-proc` with an operand that may hold an effect, around the call, which passes that name: the `let*` then
-+    binds the operand once (`prebind_called_references`). None when no argument is one, or when another argument
-+    may hold an effect, which the `let*` would evaluate after the bound value instead of before."""
++def bind_effectful_reference_arguments(expr: Any, context: Any) -> Any:
++    """`expr`, a procedure call with an argument that is a `bind-proc` written with an operand that may hold an
++    effect (`_written_with_effect`), as a `let*` around the call that first binds, under compiler names and in the
++    order written, every argument but a literal, a name, an operand kept as written (`_operand_kept`) and a
++    reference with no such operand; the call passes the names, and the `let*` binds the effectful operands first
++    (`prebind_called_references`). Effects keep the order they are written in (section 16.3), and the rewrite does
++    not depend on what a typing pass has made of the other arguments. None for any other call."""
 +
 +    from dataclasses import replace
 +
-+    from .expressions import LetStarExpr, NameExpr
++    from .expressions import BindProcExpr, LetStarExpr, NameExpr, ProcRefLiteralExpr
 +
-+    if not any(_written_with_effect(arg) for arg in expr.args) or any(
-+            _may_hold_effect(arg) for arg in expr.args if not _written_with_effect(arg)):
++    def kept(arg: Any) -> bool:
++        return isinstance(arg, (NameExpr, ProcRefLiteralExpr)) or _operand_kept(arg, context) or (
++            isinstance(arg, BindProcExpr) and not _written_with_effect(arg))
++
++    if not any(_written_with_effect(arg) for arg in expr.args):
 +        return None
 +    bindings, args = [], []
 +    for index, arg in enumerate(expr.args):
-+        if _written_with_effect(arg):
++        if not kept(arg):
 +            name = f"%argument{HIDDEN_SEPARATOR}{index}{HIDDEN_SEPARATOR}{_binding_site(arg)}"
 +            bindings.append((name, arg))
 +            arg = NameExpr(name=name, span=arg.span, form_path=arg.form_path,
@@ -540,19 +599,19 @@ index b56a03652..f35704380 100644
  def _binding_site(value: Any) -> str:
      """Where the `bind-proc` is written: its position, then the call position of each macro expansion it came from,
      innermost first. Two roles bound under one name (an inner `let*` that binds it again, two expansions of one
-@@ -583,7 +613,40 @@ def _binding_site(value: Any) -> str:
+@@ -583,7 +620,40 @@ def _binding_site(value: Any) -> str:
      return "@".join(f"{site.start.line}.{site.start.column}" for site in sites if site is not None)
  
  
 -def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inserted: set[int]) -> Any:
-+def _binds_an_effect_first(node: object) -> bool:
++def _binds_an_effect_first(node: object, context: Any) -> bool:
 +    """`node` is a `let*` or a call that `prebind_called_references` or `bind_effectful_reference_arguments`
 +    rewrites to bind a bound effect first."""
 +
 +    from .expressions import LetStarExpr, ProcedureCallExpr
 +
 +    return (isinstance(node, LetStarExpr) and any(_written_with_effect(value) for _name, value in node.bindings)) or (
-+        isinstance(node, ProcedureCallExpr) and bind_effectful_reference_arguments(node) is not None)
++        isinstance(node, ProcedureCallExpr) and bind_effectful_reference_arguments(node, context) is not None)
 +
 +
 +def _written_with_effect(value: object) -> bool:
@@ -582,17 +641,19 @@ index b56a03652..f35704380 100644
      from dataclasses import replace
  
      from .expressions import NameExpr
-@@ -591,7 +654,7 @@ def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inser
+@@ -591,7 +661,9 @@ def _prebind_operands(name: str, value: Any, context: Any, bindings: list, inser
      operands = []
      for operand in value.bindings:
          kept = operand.value_expr
 -        if not _operand_kept(kept, context):
++        if _written_with_effect(kept):  # a `bind-proc` written as an operand: its own operands are bound first
++            kept = _prebind_operands(name, kept, bindings, inserted, lambda inner: not _may_hold_effect(inner))
 +        if not kept_as_written(kept):
              hidden = f"{_BOUND_OPERAND}{name}{HIDDEN_SEPARATOR}{operand.name}{HIDDEN_SEPARATOR}{_binding_site(value)}"
              inserted.add(len(bindings))
              bindings.append((hidden, kept))
 diff --git a/orchestrator/workflow_lisp/typecheck_dispatch.py b/orchestrator/workflow_lisp/typecheck_dispatch.py
-index e356403fa..4ee3a9661 100644
+index e356403fa..412117384 100644
 --- a/orchestrator/workflow_lisp/typecheck_dispatch.py
 +++ b/orchestrator/workflow_lisp/typecheck_dispatch.py
 @@ -67,6 +67,7 @@ from .procedure_refs import (
@@ -603,11 +664,12 @@ index e356403fa..4ee3a9661 100644
      mark_provider_name,
      prebind_called_references,
      refuse_prompt_application,
-@@ -1106,6 +1107,8 @@ def _typecheck(
+@@ -1106,6 +1107,9 @@ def _typecheck(
              recurse=recurse,
              typed_factory=_typed,
          )
-+    if isinstance(expr, ProcedureCallExpr) and (bound := bind_effectful_reference_arguments(expr)) is not None:
++    bound = bind_effectful_reference_arguments(expr, context) if isinstance(expr, ProcedureCallExpr) else None
++    if bound is not None:
 +        return recurse(bound)
      if isinstance(expr, ProcedureCallExpr):
          from .procedure_typecheck import ProcedureTypecheckContext, typecheck_procedure_call_expr
