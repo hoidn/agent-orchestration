@@ -1,6 +1,6 @@
 """Stage 0, part 3: which allocation of trials picks the best of K candidates, on the public trials, held-out tasks.
 
-    python -m experiments.harness_evolution.allocation [--seeds 20] [--reps 20] [--workers 4] [--tasks 15] > $HEVO_WORK/results/allocation[_t15].txt      (also writes results/allocation[_t15].json; about 25 minutes under load)
+    python -m experiments.harness_evolution.allocation [--seeds 20] [--reps 20] [--workers 4] [--tasks 15] [--screen] > $HEVO_WORK/results/allocation[_t15][_screen].txt      (also writes the .json; 25 minutes, the screen about an hour)
 
 No model is called. For each split seed and half (`stage0.split`), K admitted candidates are drawn in the simulator
 world of `simfit.py` (the `open` pool; selectors `measured` or a stated accuracy 0.8): `children`, K distinct one-edit
@@ -43,6 +43,8 @@ from experiments.harness_evolution.stage0 import SETTINGS, split, world_for
 
 GRID = (48, 96, 192, 384, 768, 1536, 3072, 6144)     # total trials; divisible by 3, 4 and 6
 SCHEMES = (("children", 6), ("distinct", 3), ("distinct", 4))
+SCREEN = {"grid": (200, 400, 800, 1600, 3200, 6400, 12800),        # --screen: a screen of 20 to 50 candidates
+          "schemes": (("children", 20), ("children", 50), ("distinct", 20), ("distinct", 50))}
 RULES = ("equal", "halving", "ttts", "elim")
 WORSE = 2.0          # points: "more than 2 points worse"
 ALPHA, POWER, TARGET = 0.1, 0.8, 0.10      # the gate's level; the confirmation's power; its effect, as a rate
@@ -301,12 +303,16 @@ def main() -> None:
     parser.add_argument("--reps", type=int, default=20)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--tasks", type=int, default=0, help="race on this many of the search half's tasks")
+    parser.add_argument("--screen", action="store_true", help="K = 20 and 50 (stage 1's screen) on a longer grid")
     args = parser.parse_args()
+    global GRID, SCHEMES
+    if args.screen:      # module constants the forked workers inherit
+        GRID, SCHEMES = SCREEN["grid"], SCREEN["schemes"]
     jobs = [(sel, seed, fold, args.reps, args.tasks) for seed in range(args.seeds) for sel in ("measured", 0.8) for fold in (0, 1)]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         cells = list(pool.map(one_cell, jobs))
     found, confirm = summarize(cells), confirm_summary(cells)
-    (results() / f"allocation{'_t%d' % args.tasks if args.tasks else ''}.json").write_text(json.dumps({
+    (results() / f"allocation{'_t%d' % args.tasks if args.tasks else ''}{'_screen' if args.screen else ''}.json").write_text(json.dumps({
         "seeds": args.seeds, "reps": args.reps, "tasks": args.tasks, "grid": GRID,
                                                            "summary": found, "confirm": confirm}, indent=1))
     print("\n".join(report(found, confirm)))
