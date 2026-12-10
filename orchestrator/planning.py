@@ -561,14 +561,16 @@ def _performs(closed_program: Mapping[str, Any]) -> list[tuple[str, dict]]:
 
 
 # The prompt tripwire. A command line in a prompt is a backticked span of two or more words, a line that starts with
-# `$ `, or a word, an optional second word and then an option (`-x`, `--xx`); its program is its first word. The
+# `$ `, or a word (or a path), an optional second word and then an option (`-x`, `--xx`); its program is the basename
+# of its first word. The
 # granted command lines are removed from the prompt first. It catches a plan that honestly tells an agent to run an
 # ungranted program; it is not containment: an agent step is unconfined and can run anything whatever its prompt says.
 TRIPWIRE = "plan_prompt_command_ungranted"
 BACKTICKED = re.compile(r"`([^`\n]+)`")
 LINE_LEADING = re.compile(r"^[ \t]*\$[ \t]+(\S+)", re.M)
-BEFORE_OPTION = re.compile(r"(?<![\w./-])([a-z][\w+-]*)\s+(?:[a-z][\w.-]*\s+)?--?[a-z][\w-]*")
-WORD = re.compile(r"[A-Za-z][\w+-]*")
+BEFORE_OPTION = re.compile(r"(?<![\w./-])((?:\.{0,2}/)?(?:[\w.+-]+/)*[a-z][\w.+-]*)\s+(?:[a-z][\w.-]*\s+)?"
+                           r"--?[a-z][\w-]*")
+WORD = re.compile(r"[A-Za-z][\w.+-]*")
 
 
 def prompt_programs(template: str, granted_lines: list[str]) -> set[str]:
@@ -577,7 +579,7 @@ def prompt_programs(template: str, granted_lines: list[str]) -> set[str]:
         template = template.replace(line, " ")
     found = {span.split()[0] for span in BACKTICKED.findall(template) if len(span.split()) > 1}
     found |= set(LINE_LEADING.findall(template)) | set(BEFORE_OPTION.findall(template))
-    return {name for name in found if WORD.fullmatch(name)}
+    return {name for name in (path.rsplit("/", 1)[-1] for path in found) if WORD.fullmatch(name)}
 
 
 # What a prompt's fills can receive. A fill whose value is a string literal, a name a `let` binds to one, or a
@@ -639,7 +641,7 @@ def prompt_command_flags(closed_program: Mapping[str, Any], bindings: Bindings) 
     """Each agent step whose prompt names a program no granted command row runs, or holds characters that do not
     print: (label, node, problems)."""
     granted_lines = [" ".join(row["argv"]) for row in bindings.commands.values()]
-    granted = {row["argv"][0] for row in bindings.commands.values()}
+    granted = {row["argv"][0].rsplit("/", 1)[-1] for row in bindings.commands.values()}
     flags, lets = [], _lets(closed_program)
     for label, node in _performs(closed_program):
         if not is_agent_step(node):

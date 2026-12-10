@@ -139,3 +139,10 @@ def test_a_fill_from_the_job_is_shown_as_computed_at_run_time(tmp_path):
     card = card_lines(check_plan(directory, loaded).closed_program, loaded)
     assert any("{how}" in line and "run time" in line for line in card)
 
+
+
+@pytest.mark.parametrize("program", ["./scripts/deploy.sh --prod", "/usr/bin/docker run -it app"])
+def test_a_program_written_as_a_path_is_named_by_its_basename(program):
+    from orchestrator.planning import prompt_programs
+    assert program.split()[0].rsplit("/", 1)[-1] in prompt_programs(f"Then `{program}`.", [])
+    assert program.split()[0].rsplit("/", 1)[-1] in prompt_programs(f"Then {program} now.", [])
