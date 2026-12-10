@@ -1537,12 +1537,22 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   holding candidate with the lowest mean run-equivalent cost (the parent's
   priced cost before the site's first effect plus the fork's own cost),
   first in FILE on a tie; with none, the site keeps the parent's setting.
+  Every cost `tune` compares, here and in the confirmation, is
+  cache-neutral: input tokens, cache reads and cache writes all at the
+  model's plain input rate, output at the output rate. A metered price
+  includes cache effects (a control that repeats the parent's setting reads
+  a cache the parent warmed; a candidate writes it afresh), so what a
+  setting costs would depend on what ran before it. The metered cost is
+  still logged and reported beside it, and `--max-cost-usd` caps metered
+  cost.
   `OUT/tune.jsonl` holds one row per fork (`tag` `inherited`) and per
   confirmation run (`tag` `whole`): `site`, `setting` (`control`, the
   candidate, or `tuned`), the fork or confirmation directory, `exit`,
   `check`, `check_reached`, `verify` (null without `--verify`), `pass`, `own_calls`,
   `metered` (every provider attempt has complete priced usage),
-  `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd`; a
+  `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd` (metered),
+  `own_neutral_usd`, `run_equivalent_neutral_usd` (cache-neutral),
+  `cache_read`, `cache_write` (the run's own cache tokens); a
   confirmation row also has `run_id` and `run_root`. A fork's workspace is
   deleted once its row is written; its run root and `fork.json` are kept.
   Each fork's output is in `OUT/forks/<n>.log`.
@@ -1555,7 +1565,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   `--no-chat`, in the namespace at the parent's path. Confirmation workspaces
   are kept. When no site changed, nothing is patched or confirmed. The patch
   is confirmed when `--confirm N` whole runs, at least one, were made, every
-  one passed, and their mean priced cost is below the parent's: the settings
+  one passed, and their mean cache-neutral cost is below the parent's: the settings
   are chosen on forks, for passing and for costing less, and both are
   confirmed on whole runs only.
 - `tune`, `--verify CMD`. CMD is split as a shell splits words and run
@@ -1576,17 +1586,20 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 - `tune`, the report, on stdout after the screen (also after a stop, for what
   was done), each line led by one word, columns separated by two or more
   spaces: `tune` (run id, program digest), `check` (site and field),
-  `parent` (provider sites reached, calls, priced cost), `order`, one `skip`
+  `parent` (provider sites reached, calls, metered and cache-neutral cost),
+  `order`, one `skip`
   line per site that is not tunable, a table led by `site` with one row per
-  setting tried (pass count, own calls, own priced cost, mean run-equivalent
-  cost, the change against the parent's cost or `check failed` or
-  `unstable`, and `chosen`; a row with an unmetered fork shows `-` for both
-  costs and `unmetered` in place of the change, and `screen` counts the
+  setting tried (pass count, own calls, own metered cost, mean run-equivalent
+  metered cost, mean run-equivalent cache-neutral cost, own cache reads and
+  writes as `read/write` tokens, the change against the parent's
+  cache-neutral cost or `check failed` or
+  `unstable`, and `chosen`; a row with an unmetered fork shows `-` for the
+  costs and cache tokens and `unmetered` in place of the change, and `screen` counts the
   unmetered forks it did not price), `screen` (forks, their calls and cost, then the
   same forks as whole runs priced from the parent's recorded usage), `tuned`
   (the patch and how many sites changed, or that none did), `confirm` (whole
-  runs, passes, calls, cost), `result` (passes of the whole runs, their
-  mean priced cost as a share of the parent's, and that the confirmation is on
+  runs, passes, calls, metered and cache-neutral cost), `result` (passes of the whole runs, their
+  mean cache-neutral cost as a share of the parent's, and that the confirmation is on
   the same task and parent that chose the settings and is not held-out
   evidence), and `combined` when some
   whole run failed although every chosen setting passed at its own site.
@@ -1996,6 +2009,39 @@ orchestrator review --check
   run): the command prints the engine's error line and leaves the report as
   it was; `128 + signal` after SIGINT, SIGHUP or
   SIGTERM (`130`, `129`, `143`).
+
+### Plan and apply (`orchestrator plan`, `orchestrator apply`; proposed)
+
+Status: proposed and partly built; unlisted in the top-level help; tested with stand-in agents only.
+The [design](../docs/design/agent_plan_and_apply.md) owns the contracts (PA-1 to PA-25) and lists
+which are built. Not copy-safe guidance.
+
+```text
+orchestrator plan JOB [--bindings FILE] [--out DIR] [--max-cost-usd USD]
+orchestrator apply DIR --approve DIGEST [--allow-prompt-commands] [--max-cost-usd USD] [--quiet] [--chat|--no-chat]
+```
+
+- `plan` reads `plan-bindings.json` (or `--bindings FILE`), runs the packaged planner as an ordinary
+  run, checks its last draft itself, and prints the card, the digest and one
+  `orchestrator apply DIR --approve DIGEST` line. Exit 0 with a plan; 1 without an accepted draft;
+  2 for a refusal before planning (`plan_bindings_missing`, `plan_bindings_invalid`,
+  `plan_dir_not_a_plan`, `plan_job_empty`) or `plan_bindings_changed`; 3 when the planner declines the job (its
+  reason and what is missing are printed, and no plan is written).
+- `apply` copies the plan directory's four files once, checks the copy and runs it only when its
+  digest (job, program and bindings file) equals `--approve`; otherwise exit 2 with
+  `plan_not_approved`, `plan_json_invalid` or `plan_dir_not_a_plan`, and no run. A plan whose card flags a prompt naming an
+  ungranted program, or holds a character that does not print, is refused with
+  `plan_prompt_command_ungranted` unless
+  `--allow-prompt-commands` is given. `apply` takes no `--input`, `--max-retries` or
+  `--retry-delay`.
+- On an applied plan's run, `resume` with `--max-retries`, `--accept-changes` or `--force-restart`,
+  `invalidate`, `fork` and `tune` are refused (`plan_applied_run_refused`).
+- Plan-rule refusal codes: `plan_entry_signature`, `plan_effect_unsupported`,
+  `plan_bound_not_literal`, `plan_bound_below_one`, `plan_role_unknown`, `plan_command_unknown`,
+  `plan_command_arguments`, `plan_name_invalid`, `plan_import_unsupported`, `plan_too_many_steps`,
+  `plan_nested_too_deep`.
+- "Plan" here is a checked workflow a person approves; the plan that `resume --accept-changes`
+  prints after an edit is another thing.
 
 ### Extended CLI Options
 

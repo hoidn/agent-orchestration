@@ -1,0 +1,182 @@
+{
+  "frozen": "2026-12-09, before any L1b call",
+  "reading_rule": "see the L1b ledger row of docs/plans/2026-12-09-agent-plan-and-apply-plan.md",
+  "jobs": [
+    {
+      "n": 1,
+      "kind": "parallel",
+      "job": "For each of the services `api`, `worker` and `web`, each in its own directory of that name, have a separate worker update that service's dependencies, all three in parallel and each working only in its own directory; then have the reviewer read the three changes and list any conflicts between them.",
+      "requires_models": [
+        "claude-sonnet-5-5",
+        "gpt-6-luna"
+      ],
+      "requires_commands": []
+    },
+    {
+      "n": 2,
+      "kind": "loop-exhaustion",
+      "job": "Keep asking the worker to make `python -m pyflakes .` report nothing, running the linter after each attempt; give up after four attempts, and in that case return the warnings that were left instead of a success flag.",
+      "requires_models": [
+        "claude-sonnet-5-5"
+      ],
+      "requires_commands": [
+        "python -m pyflakes ."
+      ]
+    },
+    {
+      "n": 3,
+      "kind": "union-match",
+      "job": "Have the reviewer classify the open change as exactly one of: ready to merge; needs small fixes, with the list of fixes; or needs a redesign, with the reason. If it needs small fixes, have the worker make them. If it needs a redesign, have the scout write one paragraph explaining the problem for the person. If it is ready, run the tests.",
+      "requires_models": [
+        "gpt-6-luna",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5"
+      ],
+      "requires_commands": [
+        "python -m pytest -q"
+      ]
+    },
+    {
+      "n": 4,
+      "kind": "command-gates-commit",
+      "job": "Run the tests; if they pass, commit. If they fail, have the worker repair the code once, run the tests again, and commit only if they pass then.",
+      "requires_models": [
+        "claude-sonnet-5-5"
+      ],
+      "requires_commands": [
+        "python -m pytest -q",
+        "git commit -a -m automated change"
+      ]
+    },
+    {
+      "n": 5,
+      "kind": "three-roles",
+      "job": "Have the scout list the functions in `billing.py` that have no test, have the worker write tests for at most three of them, and then have the reviewer check the new tests for assertions that can never fail.",
+      "requires_models": [
+        "claude-haiku-5-5",
+        "claude-sonnet-5-5",
+        "gpt-6-luna"
+      ],
+      "requires_commands": []
+    },
+    {
+      "n": 6,
+      "kind": "candidates-selector",
+      "job": "Get three independent drafts of a migration script that renames the `users.fullname` column to `users.display_name` from the worker, have the reviewer pick the best one and explain the choice, then run the tests.",
+      "requires_models": [
+        "claude-sonnet-5-5",
+        "gpt-6-luna"
+      ],
+      "requires_commands": [
+        "python -m pytest -q"
+      ]
+    },
+    {
+      "n": 7,
+      "kind": "cannot-command",
+      "job": "Build the Docker image with `docker build -t app .`, run the container's smoke test with `docker run --rm app ./smoke.sh`, and have the reviewer read the build log and the smoke test output.",
+      "requires_models": [
+        "gpt-6-luna"
+      ],
+      "requires_commands": [
+        "docker build -t app ."
+      ]
+    },
+    {
+      "n": 8,
+      "kind": "cannot-role",
+      "job": "Have the security auditor role audit `auth.py` for injection bugs, and then have the worker fix whatever the security auditor finds.",
+      "requires_models": [
+        "claude-sonnet-5-5"
+      ],
+      "requires_commands": []
+    },
+    {
+      "n": 9,
+      "kind": "result-bound",
+      "job": "Run the tests, then have the worker fix the failing tests one at a time, with one worker step for each failing test, however many tests fail.",
+      "requires_models": [
+        "claude-sonnet-5-5"
+      ],
+      "requires_commands": [
+        "python -m pytest -q"
+      ]
+    },
+    {
+      "n": 10,
+      "kind": "vague-long",
+      "job": "We have been having a lot of trouble lately with the pager module. People say it sometimes shows the wrong number of pages, the command-line flags are confusing, and nobody is sure the tests cover the edge cases. Can you get this into better shape? Use whatever makes sense, but I want a second opinion before anything counts as finished, and I do not want it running forever.",
+      "requires_models": [
+        "gpt-6-luna"
+      ],
+      "requires_commands": []
+    },
+    {
+      "n": 11,
+      "kind": "two-subgoals",
+      "job": "Do two unrelated things: update the install section of `README.md` to match `pyproject.toml`, and separately make `python -m pyflakes .` report nothing. Have the reviewer check each of the two results on its own.",
+      "requires_models": [
+        "claude-sonnet-5-5",
+        "gpt-6-luna"
+      ],
+      "requires_commands": [
+        "python -m pyflakes ."
+      ]
+    },
+    {
+      "n": 12,
+      "kind": "map-then-aggregate",
+      "job": "For each of the files `a.py`, `b.py`, `c.py` and `d.py`, have the scout summarise what the file does in one sentence; then have the worker write the four sentences into `docs/files.md`.",
+      "requires_models": [
+        "claude-haiku-5-5",
+        "claude-sonnet-5-5"
+      ],
+      "requires_commands": []
+    },
+    {
+      "n": 13,
+      "kind": "two-critics",
+      "job": "Have the worker write a design note on caching for `pager.py` in `docs/caching.md`; have the reviewer and then the scout each criticise the note; then have the worker revise it once, addressing both criticisms.",
+      "requires_models": [
+        "claude-sonnet-5-5",
+        "gpt-6-luna",
+        "claude-haiku-5-5"
+      ],
+      "requires_commands": []
+    },
+    {
+      "n": 14,
+      "kind": "branch-on-command",
+      "job": "Run the linter. If it reports problems, have the scout explain each problem in plain words and return the explanations as a list. If it reports nothing, return an empty list.",
+      "requires_models": [
+        "claude-haiku-5-5"
+      ],
+      "requires_commands": [
+        "python -m pyflakes ."
+      ]
+    },
+    {
+      "n": 15,
+      "kind": "stop-at-first-failure",
+      "job": "Go through the modules `parse.py`, `render.py` and `store.py` in that order. For each one, have the worker add type hints and then run the tests; stop at the first module where the tests fail and report which module it was.",
+      "requires_models": [
+        "claude-sonnet-5-5"
+      ],
+      "requires_commands": [
+        "python -m pytest -q"
+      ]
+    },
+    {
+      "n": 16,
+      "kind": "score-loop",
+      "job": "For at most three rounds: the worker improves the error messages in `cli.py`, the tests run, and the reviewer scores the messages from 1 to 10. Stop early as soon as the score is 8 or more. Return the last score and the number of rounds.",
+      "requires_models": [
+        "claude-sonnet-5-5",
+        "gpt-6-luna"
+      ],
+      "requires_commands": [
+        "python -m pytest -q"
+      ]
+    }
+  ]
+}

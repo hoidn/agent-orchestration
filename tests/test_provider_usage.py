@@ -137,7 +137,7 @@ def test_price_table_long_context_tiers_name_four_rates_above_a_threshold():
     assert {model: (set(tier) - {"above_input_tokens"}, tier["above_input_tokens"]) for model, tier in tiers.items()} == {
         "claude-haiku-5-5": ({"input", "output", "cache_read", "cache_write"}, 100_000),
         **{model: ({"input", "output", "cache_read", "cache_write"}, 272_000)
-           for model in ("gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-luna")}}
+           for model in ("gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-luna", "gpt-6.2-astra")}}
 
 
 def test_price_table_rejects_a_malformed_long_context_tier():
@@ -276,3 +276,13 @@ def test_agy_unreadable_usage_is_unknown_not_zero(raw, reason):
 def test_agy_good_step_usage_is_charged_as_read():
     raw = _agy_step(GOOD_AGY_USAGE) + _agy_result(GOOD_AGY_USAGE)
     assert usage_from_stdout(AGY, raw, model="m") == _agy_usage("m", 10, 3, 4)
+
+
+def test_cache_neutral_prices_cache_tokens_at_input_in_the_long_context_tier_too():
+    from orchestrator.providers.pricing import cache_neutral
+    tier = {"above_input_tokens": 1000, "input": 6.0, "output": 9.0, "cache_read": 0.5, "cache_write": 7.0}
+    table = {"currency": "USD", "tokens_per_unit": 1_000_000,
+             "models": {"m": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75,
+                              "long_context": tier}}}
+    neutral = cache_neutral(table)["models"]["m"]["long_context"]
+    assert (neutral["cache_read"], neutral["cache_write"]) == (6.0, 6.0)

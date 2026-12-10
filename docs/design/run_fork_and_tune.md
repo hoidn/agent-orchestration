@@ -9,8 +9,8 @@ at each provider step of a pipeline and lets the pipeline's own check decide.
 **Status.** `Partial`, in the terms of the
 [documentation conventions](../documentation_conventions.md#status-labels):
 built as a prototype by the [plan](../plans/2026-12-09-run-fork-and-tune-plan.md)
-and tested on stand-in agents only; the design itself is not accepted, and no
-real provider CLI has run a fork. What is built is stated in
+and tested on stand-in agents only; the design itself is not accepted, and
+one small live check ran it against the real Claude Code CLI (two Haiku steps, a fork to Sonnet, a rerun fork and a tune; the plan's ledger, 2026-12-09). What is built is stated in
 [CLI, "Run fork and tune"](../../specs/cli.md#run-fork-and-tune-prototype);
 where it departs from the contracts below, §14 lists the departures and the
 CLI section governs. Both commands ship in the package: the parser accepts
@@ -289,26 +289,27 @@ nothing about real models.
 ```text
 tune     run 20261209T193713Z-zepdfe   program sha256:51f43b9b…
 check    workflow:pipe::run / report .passed   (command site, Bool field; true in the parent)
-parent   3 provider sites reached, 3 calls, USD 0.0600 priced
+parent   3 provider sites reached, 3 calls, USD 0.0600 priced, USD 0.0600 cache-neutral
 order    by the parent's priced cost at the site, largest first; 1 fork per setting
          control = the parent's own setting run again from the site
+         settings are compared cache-neutral: cache reads and writes at the plain input rate
 
-site                         setting                                 pass  calls  own USD  run-equivalent  against parent
-workflow:pipe::run / change  control                                  1/1      2   0.0540          0.0600            0.0%
-                             providers.claude claude-haiku-5-5 high   0/1      2   0.0141          0.0201    check failed
-                             providers.codex gpt-6-luna high          1/1      2   0.0141          0.0201          -66.5%  chosen
-workflow:pipe::run / docs    control                                  1/1      1   0.0120          0.0600            0.0%
-                             providers.claude claude-haiku-5-5 high   1/1      1   0.0006          0.0486          -19.0%  chosen
-                             providers.codex gpt-6-luna high          0/1      1   0.0006          0.0486    check failed
-workflow:pipe::run / plan    control                                  1/1      3   0.0600          0.0600            0.0%
-                             providers.claude claude-haiku-5-5 high   1/1      3   0.0543          0.0543           -9.5%  chosen (first of two equal)
-                             providers.codex gpt-6-luna high          1/1      3   0.0543          0.0543           -9.5%
+site                         setting                                 pass  calls  own USD  run-equivalent  cache-neutral  cache read/write  against parent
+workflow:pipe::run / change  control                                  1/1      2   0.0540          0.0600         0.0600               0/0            0.0%
+                             providers.claude claude-haiku-5-5 high   0/1      2   0.0141          0.0201         0.0201               0/0    check failed
+                             providers.codex gpt-6-luna high          1/1      2   0.0141          0.0201         0.0201               0/0          -66.5%  chosen
+workflow:pipe::run / docs    control                                  1/1      1   0.0120          0.0600         0.0600               0/0            0.0%
+                             providers.claude claude-haiku-5-5 high   1/1      1   0.0006          0.0486         0.0486               0/0          -19.0%  chosen
+                             providers.codex gpt-6-luna high          0/1      1   0.0006          0.0486         0.0486               0/0    check failed
+workflow:pipe::run / plan    control                                  1/1      3   0.0600          0.0600         0.0600               0/0            0.0%
+                             providers.claude claude-haiku-5-5 high   1/1      3   0.0543          0.0543         0.0543               0/0           -9.5%  chosen (first of two equal)
+                             providers.codex gpt-6-luna high          1/1      3   0.0543          0.0543         0.0543               0/0           -9.5%
 
 screen   9 forks, 18 provider calls, USD 0.2640 priced
          the same 9 as whole runs, from the parent's recorded usage: 27 calls, USD 0.4260
 tuned    OUT/tuned.patch: 3 sites changed
-confirm  1 whole run of the patched program: check passed 1/1, 3 calls, USD 0.0030 priced
-result   1 of 1 whole runs of the tuned program passed the check at 5.0% of the parent's priced cost (USD 0.0600).
+confirm  1 whole run of the patched program: check passed 1/1, 3 calls, USD 0.0030 priced, USD 0.0030 cache-neutral
+result   1 of 1 whole runs of the tuned program passed the check at 5.0% of the parent's cache-neutral priced cost (USD 0.0600).
          Fork rows are screening evidence (inherited). One task, one parent: no rate is claimed.
 ```
 
@@ -365,8 +366,12 @@ a workspace in place under a live run root stays out
   independent overstates what it knows; rates need several parents.
 - **Prompt caches.** A fork's first call cannot read the cache the parent's
   run had warm, so its metered cost at the changed site can exceed what a
-  whole run would pay. This biases run-equivalent cost upward. A hypothesis;
-  not measured.
+  whole run would pay. The first live check showed the skew between settings:
+  a control that repeats the parent's setting read a warm cache, a candidate
+  at another effort wrote it afresh, and metered prices made every candidate
+  dearer. `tune` therefore compares cache-neutral costs ([§14](#14-as-built-departures-from-the-contracts-above), Prices),
+  which removes the skew between settings and also any saving a warm cache
+  really gives a whole run.
 - **`tune` as a command of the package** puts a selection rule next to the
   runtime. [Decision 1](#13-decisions-for-the-coordinator).
 
@@ -456,7 +461,7 @@ a stage, or let a command's exit status, not an agent's report of it, decide.
 | A workspace with a virtual environment, a build cache or a nested repository, forked and checked | Not run; `cp -a` of those kinds was probed by the checkpoint design (its C1) | F4's claim for file content that embeds the path |
 | A loop site reached several times in the parent | Tested on stand-ins: the first effect of the site is the cut, every later round runs again, and the fork's verdict equals a fresh run's | |
 | Whether forks of one parent give tighter comparisons than whole runs | A belief | [§1](#1-the-decision-in-short), item 5 |
-| Prompt-cache cost of a fork's first call | A hypothesis | Reading run-equivalent cost on real usage |
+| Prompt-cache cost of a fork's first call | Seen on one live check: the control read the cache the parent warmed and the candidates wrote it; `tune` now compares cache-neutral costs | How much a warm cache saves a whole run of the tuned program |
 | Whether any real pipeline has a step that tolerates a cheaper model while another does not | Not known. No real fork has run | The whole claim |
 
 ## 13. Decisions for the coordinator
@@ -561,7 +566,11 @@ The prototype differs from §3 to §5 in these points; the
 - **T8.** The report adds a `combined` line when a whole run fails although
   every chosen setting passed at its own site, and `skip` lines for sites
   that are not tunable. With `--repeats` above 1 a table row shows the summed
-  calls and cost of its forks and their mean run-equivalent cost.
+  calls and cost of its forks and their mean run-equivalent cost. Each row
+  shows the metered and the cache-neutral run-equivalent cost and the
+  forks' own cache reads and writes; the change against the parent and the
+  `result` share are cache-neutral. Log rows also hold `own_neutral_usd`,
+  `run_equivalent_neutral_usd`, `cache_read` and `cache_write`.
 - **T9.** The calls a fork would make are counted as the parent's provider
   commits from the site on, read from the parent's journal, not from the
   fork's plan; for serial programs the two are equal. After a cap or
@@ -576,7 +585,14 @@ The prototype differs from §3 to §5 in these points; the
   index pattern, the recorded recipe), not only through public commands.
 - **Prices** are the attempts' recorded usage times the packaged price table
   at ordinary rates, as `report` prices, not the spend cap's conservative
-  rates.
+  rates. A metered price includes cache effects, so T6's decision and T7's
+  comparison with the parent use the cache-neutral price instead: input
+  tokens, cache reads and cache writes all at the model's plain input rate,
+  output at the output rate (the coordinator's ruling after the first live
+  check, where the control read a warm cache and the candidates wrote it).
+  What a setting costs then does not depend on whether it ran after a warm
+  twin. The metered price is still logged and reported beside it, and
+  `--max-cost-usd` caps metered cost.
 
 ## 15. Conformance with the program-search boundaries
 

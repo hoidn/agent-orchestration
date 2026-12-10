@@ -1,0 +1,13 @@
+{
+  "source": "docs/plans/2026-12-09-agent-plan-and-apply-plan.md, L1, the eight jobs",
+  "jobs": [
+    "Fix `pages()` in `pager.py` so `test_pager.py` passes; have a second model review the change.",
+    "Run the tests; while they fail, fix the code; stop after three attempts.",
+    "Split \"add a `--per-page` option to `cli.py`\" into at most four steps and do them in order; then say which were finished.",
+    "Have the worker propose a fix for `pages()` twice, independently; have the reviewer pick the better one and say why.",
+    "Write `docs/pager.md` describing the module; have the reviewer check it against the code; revise until accepted, at most twice.",
+    "Plan the change \"support zero items\" as ordered steps; have the reviewer criticise the plan; revise the plan once; then carry it out.",
+    "Review each of `pager.py`, `cli.py` and `test_pager.py` for bugs, one file at a time; then write one summary.",
+    "Decide whether `pages(0, 5)` returning 0 is a bug; if it is, fix it and run the tests; if not, write a note saying why."
+  ]
+}

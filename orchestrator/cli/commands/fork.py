@@ -137,6 +137,9 @@ def prepare(args, workspace: Path) -> Prepared:
     if not (run_root / "run.json").is_file():
         raise ForkRefusal("fork_run_not_found", f"{run_root} holds no run (fork reads the working directory's "
                           ".orchestrate/runs only; a run under --state-dir cannot be forked)")
+    from orchestrator.planning import applied_run_refusal
+    if why := applied_run_refusal(run_root, "fork"):
+        raise ForkRefusal("plan_applied_run_refused", why)
     if is_fork_workspace(workspace):
         raise ForkRefusal("fork_parent_edited", f"{workspace} is a fork's workspace: a fork of a fork is refused")
     outside = git_outside(workspace)
@@ -470,11 +473,14 @@ def own_usage(fork_dir: Path) -> dict:
 
 
 def usage_of(usages: list) -> dict:
-    """`calls` and `providers.usage.summed_usage` over attempts' usage (None: unknown)."""
-    from orchestrator.providers.pricing import load_price_table
+    """`calls`, `providers.usage.summed_usage` over attempts' usage (None: unknown) and `neutral_usd`, the same
+    attempts priced with cache reads and writes at the plain input rate (`pricing.cache_neutral`)."""
+    from orchestrator.providers.pricing import cache_neutral, load_price_table
     from orchestrator.providers.usage import summed_usage
 
-    return {"calls": len(usages), **summed_usage(usages, load_price_table())}
+    table = load_price_table()
+    return {"calls": len(usages), **summed_usage(usages, table),
+            "neutral_usd": summed_usage(usages, cache_neutral(table))["cost_usd"]}
 
 
 def provider_attempts(run_root: Path) -> list[tuple[int, str, dict | None]]:

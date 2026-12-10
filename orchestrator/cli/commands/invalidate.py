@@ -113,6 +113,11 @@ def invalidate_command(
     state_dir: str | None = None,
 ) -> int:
     """Run public invalidation and print its one-row JSON result or refusal diagnostic."""
+    from orchestrator.planning import applied_run_refusal
+    runs = Path(state_dir).expanduser().resolve() if state_dir else Path.cwd() / ".orchestrate" / "runs"
+    if why := applied_run_refusal(runs / run_id, "invalidate"):
+        print(f"[plan_applied_run_refused] {why}", file=sys.stderr)
+        return 2
     try:
         record = invalidate_run(run_id, identity, state_dir=state_dir)
     except (OSError, UnicodeError, ValueError, ReservedRunRootError, _PreflightRefusal) as exc:

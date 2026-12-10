@@ -184,13 +184,15 @@ class Kit:
     def flaws(self, flaws: dict[str, dict[str, str]]) -> None:
         (self.control / "flaws.json").write_text(json.dumps(flaws), encoding="utf-8")
 
-    def stand_in(self, old: str, new: str) -> None:
-        """Install the stand-in with `old` replaced by `new` (once), as `claude` and `codex`: a behaviour one test
-        needs and the kit's stand-in lacks."""
-        assert old in STAND_IN
+    def stand_in(self, old: str, new: str, *more: str) -> None:
+        """Install the stand-in with `old` replaced by `new` (once), and each further `old, new` pair of `more`, as
+        `claude` and `codex`: a behaviour one test needs and the kit's stand-in lacks."""
+        body, pairs = STAND_IN, [(old, new), *zip(more[::2], more[1::2])]
+        for before, after in pairs:
+            assert before in body
+            body = body.replace(before, after, 1)
         for cli in ("claude", "codex"):
-            (self.bin / cli).write_text(f"#!{sys.executable}\nTOKENS = {TOKENS!r}\n" + STAND_IN.replace(old, new, 1),
-                                        encoding="utf-8")
+            (self.bin / cli).write_text(f"#!{sys.executable}\nTOKENS = {TOKENS!r}\n" + body, encoding="utf-8")
 
     def tokens(self, tokens: dict[str, tuple[int, int]]) -> None:
         (self.control / "tokens.json").write_text(json.dumps(tokens), encoding="utf-8")

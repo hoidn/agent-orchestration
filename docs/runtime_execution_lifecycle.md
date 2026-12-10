@@ -573,7 +573,12 @@ recorded), and every process sees it at the parent's path,
 so a workspace file that names the workspace's absolute path (a virtual
 environment, an editable install) points into the fork. It is not sound for
 anything outside the workspace: the home directory and an agent CLI's files
-there, `/tmp`, processes an earlier step left running, remote state. A fork is
+there, `/tmp`, processes an earlier step left running, remote state. The
+Claude Code CLI keeps one session directory per workspace path, named after
+the path (`/tmp/claude-<uid>/<workspace path with / as ->/`, one subdirectory
+per call); a fork runs at the parent's path, so its calls write into the
+parent's session directory, and they stay there after the fork's workspace is
+deleted. A fork is
 refused, with a code and before any step runs, when the parent is running or
 was itself edited (a fork of a fork), when the step is not a provider step the
 parent reached, when the setting is not a string literal at the call form (a
@@ -638,32 +643,34 @@ The candidates file names a same-vendor and a cross-vendor setting:
 $ orchestrator tune 20261209T211515Z-rijcfk --snapshots ../snaps --candidates candidates.json --out ../tune
 tune     run 20261209T211515Z-rijcfk   program sha256:48830183…
 check    workflow:pipe::run / report .passed   (command site, Bool field; true in the parent)
-parent   3 provider sites reached, 3 calls, USD 0.0120 priced
+parent   3 provider sites reached, 3 calls, USD 0.0120 priced, USD 0.0120 cache-neutral
 order    by the parent's priced cost at the site, largest first; 1 fork per setting
          control = the parent's own setting run again from the site
+         settings are compared cache-neutral: cache reads and writes at the plain input rate
 
-site                          setting                                   pass  calls  own USD  run-equivalent  against parent
-workflow:pipe::run / docs     control                                   1/1       1   0.0040          0.0120            0.0%
-                              providers.claude claude-haiku-5-5 high    0/1       1   0.0002          0.0082    check failed
-                              providers.codex gpt-6-luna high           1/1       1   0.0002          0.0082          -31.7%  chosen
-workflow:pipe::run / change   control                                   1/1       2   0.0080          0.0120            0.0%
-                              providers.claude claude-haiku-5-5 high    0/1       2   0.0042          0.0082    check failed
-                              providers.codex gpt-6-luna high           0/1       2   0.0042          0.0082    check failed
-workflow:pipe::run / plan     control                                   1/1       3   0.0120          0.0120            0.0%
-                              providers.claude claude-haiku-5-5 high    1/1       3   0.0082          0.0082          -31.7%  chosen
-                              providers.codex gpt-6-luna high           1/1       3   0.0082          0.0082          -31.7%
+site                          setting                                   pass  calls  own USD  run-equivalent  cache-neutral  cache read/write  against parent
+workflow:pipe::run / docs     control                                   1/1       1   0.0040          0.0120         0.0120               0/0            0.0%
+                              providers.claude claude-haiku-5-5 high    0/1       1   0.0002          0.0082         0.0082               0/0    check failed
+                              providers.codex gpt-6-luna high           1/1       1   0.0002          0.0082         0.0082               0/0          -31.7%  chosen
+workflow:pipe::run / change   control                                   1/1       2   0.0080          0.0120         0.0120               0/0            0.0%
+                              providers.claude claude-haiku-5-5 high    0/1       2   0.0042          0.0082         0.0082               0/0    check failed
+                              providers.codex gpt-6-luna high           0/1       2   0.0042          0.0082         0.0082               0/0    check failed
+workflow:pipe::run / plan     control                                   1/1       3   0.0120          0.0120         0.0120               0/0            0.0%
+                              providers.claude claude-haiku-5-5 high    1/1       3   0.0082          0.0082         0.0082               0/0          -31.7%  chosen
+                              providers.codex gpt-6-luna high           1/1       3   0.0082          0.0082         0.0082               0/0          -31.7%
 
 screen   9 forks, 18 provider calls, USD 0.0492 priced
          the same 9 as whole runs, from the parent's recorded usage: 27 calls, USD 0.0852
 tuned    /tmp/forkdemo/tune/tuned.patch: 2 sites changed
-confirm  1 whole runs of the patched program: the check passed 1/1, 3 calls, USD 0.0044 priced
-result   1 of 1 whole runs of the tuned program passed the check at 36.7% of the parent's priced cost (USD 0.0120). The confirmation is on the same task and parent that chose the settings: not held-out evidence.
+confirm  1 whole runs of the patched program: the check passed 1/1, 3 calls, USD 0.0044 priced, USD 0.0044 cache-neutral
+result   1 of 1 whole runs of the tuned program passed the check at 36.7% of the parent's cache-neutral priced cost (USD 0.0120). The confirmation is on the same task and parent that chose the settings: not held-out evidence.
          Fork rows are screening evidence (inherited) and are not counted here. One parent: no rate is claimed.
 ```
 
 The run id and the paths differ in every run; the stand-ins ignore the
 effort. The stand-ins report the same token counts for
-every model, so these percentages say nothing about real models.
+every model and no cache tokens, so the cache-neutral and metered figures
+agree and the percentages say nothing about real models.
 
 **Reading the report.** `check` is the site and field that decide, found by
 type: the one command site whose record result has one `Bool` field
@@ -674,7 +681,10 @@ setting, and no candidate is tried there. `pass` counts forks that completed
 with the check true (and `--verify` exiting 0); `calls` and `own USD` are the
 forks' own provider calls and priced cost; `run-equivalent` is what a whole run
 with that setting would have cost (the parent's cost before the step plus the
-fork's own); `chosen` marks the cheapest setting whose every fork passed and
+fork's own), metered, and `cache-neutral` the same with cache reads and
+writes priced at the plain input rate; `cache read/write` is the forks' own
+cache tokens; `against parent` and `chosen` read the cache-neutral cost.
+`chosen` marks the cheapest setting whose every fork passed and
 whose run-equivalent cost is below the control's (a dearer one that passes
 says `passes, not cheaper`; a fork that never reached the check says
 `check not reached`).
@@ -696,7 +706,14 @@ a `skip` line and not screened; any other site `fork` would refuse refuses the
 whole tune, by name, before any step runs.
 
 **Prices.** Every figure is the attempts' recorded usage (`usage.json`) times
-the packaged price table at ordinary rates, as `report` prices. Where usage is
+the packaged price table at ordinary rates, as `report` prices. A metered price
+includes cache effects: the control repeats the parent's setting and reads the
+cache the parent warmed, while a candidate writes it afresh, so on real models
+metered prices make candidates look dearer than they are. `tune` therefore
+chooses and confirms on the cache-neutral cost (input tokens, cache reads and
+cache writes at the model's plain input rate, output at the output rate),
+compares the confirmation runs with the parent's cache-neutral cost, and
+reports the metered cost beside it; `--max-cost-usd` caps metered cost. Where usage is
 missing, incomplete or unpriced, the figure is not known: `tune` refuses
 (the parent's usage, a candidate's model) or stops (a fork's usage) with
 `tune_unmetered` rather than count it as zero. `--max-calls` and

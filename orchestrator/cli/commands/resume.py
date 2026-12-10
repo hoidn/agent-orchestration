@@ -88,6 +88,11 @@ def resume_workflow(
         logger.error(f"Run directory not found: {run_root}")
         print(f"Error: No run found with ID '{run_id}'", file=sys.stderr)
         return 1
+    from orchestrator.planning import applied_resume_refusal
+    if refusal := applied_resume_refusal(run_root, kwargs.get("max_retries"), kwargs.get("accept_changes"),
+                                         force_restart):
+        print(refusal, file=sys.stderr)
+        return 2
 
     try:
         if not _has_authority_header(run_root, None):
