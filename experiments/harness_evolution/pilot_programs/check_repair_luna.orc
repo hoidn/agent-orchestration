@@ -10,14 +10,14 @@
   (defunion Outcome (DONE (summary String)) (BLOCKED (reason String)))
 
   (defprompt implement (:fills (task :text) (repo :text) (notes :text)) -> Change
-    "Work in the git repository at {repo} and nowhere else. Implement this change there:\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `detail`, what you changed and why.")
+    "Work in the git repository at {repo} and nowhere else. This call ends after 40 minutes of wall-clock time; work that is not finished and reported by then is lost. Implement this change there:\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `detail`, what you changed and why.")
 
   (defrecord Fix (summary String) (cause String))
 
   (defrecord CheckReport (passed Bool) (failing List[String]) (excerpt String))
 
   (defprompt repair-prompt (:fills (task :text) (repo :text) (notes :text)) -> Fix
-    "Work in the git repository at {repo} and nowhere else. Your change for the task below fails its check; fix the cause.\n\nTask: {task}\n\nCheck output:\n{notes}\n\nReport `summary`, one sentence, and `cause`, what was wrong.")
+    "Work in the git repository at {repo} and nowhere else. This call ends after 40 minutes of wall-clock time; work that is not finished and reported by then is lost. Your change for the task below fails its check; fix the cause.\n\nTask: {task}\n\nCheck output:\n{notes}\n\nReport `summary`, one sentence, and `cause`, what was wrong.")
 
   (defworkflow run ((task String) (repo String)) -> Outcome
     (let* ((draft (provider-result providers.codex :prompt (implement :task task :repo repo :notes "")

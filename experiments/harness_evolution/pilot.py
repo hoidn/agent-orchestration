@@ -20,8 +20,10 @@ which denies Claude in the unit, when it does not), `COMPARE_CODEX_MODELS=gpt-6-
 it does not; the shims pass it to the model guard as `ORC_ALLOWED_CODEX_MODELS`, since these programs take no
 `model` input from which `run_arm` would write it into the command) and `COMPARE_MAX_CALLS` at the unit's cap.
 
-The ledger is `~/.local/state/hevo-e2/ledger.jsonl` whatever the paths given; the cells, caps and ceiling are this
-module's constants, and the approval row in the plan's ledger must name them.
+The ledger is `~/.local/state/hevo-e2b/ledger.jsonl` whatever the paths given; the cells, caps and ceiling are this
+module's constants, and the approval row in the plan's ledger must name them. `hevo-e2` holds the first wiring cell
+alone (`FIRST`): it ran once, its first call was killed at the call limit and its gate stopped that ledger. It is
+never run again; the read-out takes it from that ledger, and its worst case counts against this one's ceiling.
 """
 
 import argparse
@@ -66,13 +68,16 @@ CALLS = {  # the plan's table: provider calls at most per model; the program nam
 }
 CONTRASTS = (("check_repair", "single"), ("check_repair_luna", "single_luna"), ("plan_check_repair", "check_repair"),
              ("review_luna", "single"), ("retry", "single"), ("takeover", "retry"), ("single_luna", "single"))
-WIRING = "review_luna"  # trial 0 on the selected task with the fewest hidden nodes: both CLIs in one unit
+WIRING, WIRING_TASK = "review_luna", "0877dcf095-withheld"  # the wiring cell, trial 0: both CLIs in one unit
+STATE = "hevo-e2b"  # the run ledger's directory under ~/.local/state, and the name the plan's approval rows carry
+FIRST, FIRST_STATE, FIRST_USD = ("4da856acda-withheld", WIRING, 0), "hevo-e2", 0.50  # the first wiring cell (above)
 PER_CALL_USD = 0.50  # the worst case a call reserves, either model (FT-1's)
-CAPS = {"wiring": dict(CALLS[WIRING]), "pilot": {H: 540, L: 216}}
-CEILING_USD = {"wiring": 2.0, "pilot": 180.0}
-WIDTH = 2  # units in flight at once
-APPROVAL = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|\n]*\bAPPROVE hevo-e2\b([^|\n]*)", re.M)
-STOP_ROW = re.compile(r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|[^|\n]*\bSTOP hevo-e2\b", re.M)
+CAPS = {"wiring": dict(CALLS[WIRING]),  # the pilot's: every cell at its most, less the first wiring cell's
+        "pilot": {H: 540 - CALLS[WIRING][H], L: 216 - CALLS[WIRING][L]}}
+CEILING_USD = {"wiring": 2.0, "pilot": 180.0 - FIRST_USD}
+WIDTH = 4  # units in flight at once
+APPROVAL = re.compile(rf"^\|\s*\d{{4}}-\d{{2}}-\d{{2}}\s*\|[^|\n]*\bAPPROVE {STATE}\b([^|\n]*)", re.M)
+STOP_ROW = re.compile(rf"^\|\s*\d{{4}}-\d{{2}}-\d{{2}}\s*\|[^|\n]*\bSTOP {STATE}\b", re.M)
 DRAWS, BOOTSTRAP_SEED, LEVELS, POWER = 2000, "hevo-e2-readout", (0.05, 0.1), 0.8
 if any("fable" in model.lower() for calls in CALLS.values() for model in calls):
     raise SystemExit("a program of the table names a Fable model")  # at import, whatever python -O does to asserts
@@ -191,21 +196,22 @@ def require_oracle(runtime, mode):
 
 
 def wiring_cell(selected):
-    task = min(selected, key=lambda t: (len(stage_a.hidden_nodes(t)), selected.index(t)))
-    return (task, WIRING, 0)
+    """`WIRING`, trial 0, on `WIRING_TASK` (a rehearsal's shorter selection: on its first task)."""
+    return (WIRING_TASK if WIRING_TASK in selected else selected[0], WIRING, 0)
 
 
 def cells(selected):
-    """The wiring cell, then every other cell trial by trial, task by task, program by program."""
+    """The wiring cell, then every other cell trial by trial, task by task, program by program; never `FIRST`,
+    which has run."""
     first = wiring_cell(selected)
     return [first] + [cell for trial in range(TRIALS) for task in selected for program in CALLS
-                      if (cell := (task, program, trial)) != first]
+                      if (cell := (task, program, trial)) not in (first, FIRST)]
 
 
 # --- the ledger and the approval ----------------------------------------------------------------------------------
 
 def state_dir():
-    return Path.home() / ".local" / "state" / "hevo-e2"
+    return Path.home() / ".local" / "state" / STATE
 
 
 def reserve(ledger, scope, cell, calls):
@@ -235,13 +241,13 @@ def caps_text(scope):
 
 
 def approval(text, commit):
-    """(scope, row) of the last `APPROVE hevo-e2 scope=<wiring|pilot> runtime=<commit, 9 or more hex> caps=...` row
+    """(scope, row) of the last `APPROVE hevo-e2b scope=<wiring|pilot> runtime=<commit, 9 or more hex> caps=...` row
     of the plan's ledger naming this runtime's commit and exactly the kit's caps for that scope. Refused without
-    one, or after a `STOP hevo-e2` row."""
+    one, or after a `STOP hevo-e2b` row."""
     if STOP_ROW.search(text):
-        raise SystemExit("the plan's ledger holds a STOP hevo-e2 row: nothing starts")
+        raise SystemExit(f"the plan's ledger holds a STOP {STATE} row: nothing starts")
     if not (found := APPROVAL.findall(text)):
-        raise SystemExit("the plan's ledger holds no `APPROVE hevo-e2` row: the pilot is not approved")
+        raise SystemExit(f"the plan's ledger holds no `APPROVE {STATE}` row: the pilot is not approved")
     terms = found[-1]
     scope = re.search(r"\bscope=(wiring|pilot)\b", terms)
     named = re.search(r"\bruntime=([0-9a-f]{9,40})\b", terms)
@@ -551,10 +557,17 @@ def run(runtime, work, plan, mode, after_limit=None, only=()):
 CELL_KEYS = ("passed", "calls", "calls_by_cli", "tokens", "usd", "wall_sec", "why", "policy")
 
 
+def first_rows(first):
+    """The first wiring cell's start and settle rows in its own ledger `first` (none without that ledger)."""
+    if first is None or not Path(first).is_file():
+        return []
+    return [row for row in rows(first) if row.get("cell") == cell_name(FIRST) and row["event"] in ("start", "settle")]
+
+
 def cell_rows(entries, selected):
     started, settled = events(entries, "start"), events(entries, "settle")
     found = []
-    for task, program, trial in cells(selected):
+    for task, program, trial in cells(selected) + [FIRST] * (FIRST[0] in selected):
         name = cell_name((task, program, trial))
         row = settled.get(name) or {"status": "in flight" if name in started else "not run"}
         found.append({"cell": name, "task": task, "program": program, "trial": trial, "status": row["status"],
@@ -666,18 +679,25 @@ def contrast(cells_, a, b, usd):
                          for level, n in needed.items()}}
 
 
-def readout(ledger, selected):
-    entries = rows(ledger)
-    if named := fable_named(entries):
+def readout(ledger, selected, first=None):
+    """The frozen read-out. `first` is the first wiring cell's own ledger: that cell enters as the observation it is
+    (its program's contrast with `single` is also given without it), and its worst case is added to the committed
+    cost."""
+    entries, earlier = rows(ledger), first_rows(first)
+    if named := fable_named(earlier + entries):
         raise SystemExit(f"read-out refused: the audit of {named} named a Fable model")
-    found = cell_rows(entries, selected)
+    found = cell_rows(earlier + entries, selected)
     programs = {p: program_row(p, [c for c in found if c["program"] == p]) for p in CALLS}
     usd = {p: row["usd_per_unit"] for p, row in programs.items()}
     return {"selected": selected, "programs": programs,
             "contrasts": [contrast(found, a, b, usd) for a, b in CONTRASTS], "cells": found,
-            "usd_committed": round(committed_usd(entries), 4), "closed": closed(entries),
+            "without_first": contrast([c for c in found if c["cell"] != cell_name(FIRST)], WIRING, "single", usd),
+            "usd_committed": round(committed_usd(entries) + FIRST_USD * bool(earlier), 4), "closed": closed(entries),
             "note": "Hidden-set passes and measure-free figures on these tasks; no program is ranked or named better. "
-                    "Void cells are left out of every rate and listed."}
+                    "Void cells are left out of every rate and listed. A contrast whose interval includes zero is "
+                    "inconclusive (insufficient statistics), not an absence of effect. " + (
+                        f"{cell_name(FIRST)} is the first wiring cell, run alone before the pilot at a machine load "
+                        f"of about 55 and killed at its call limit; it counts as observed." if earlier else "")}
 
 
 def fmt(value):
@@ -697,6 +717,9 @@ def markdown(found):
     lines += [f"| {c['a']} - {c['b']} | {c['tasks']} | {fmt(c.get('difference'))} | {fmt(c.get('interval95'))} | "
               f"{fmt(c.get('s2_trial'))} | {fmt(c.get('s2_task'))} | {fmt(list((c.get('trials_needed') or {}).values()))} | "
               f"{fmt(list((c.get('race_usd') or {}).values()))} |" for c in found["contrasts"]]
+    if (c := found["without_first"]).get("tasks"):
+        lines += ["", f"{c['a']} - {c['b']} without the first wiring cell: {fmt(c['difference'])} "
+                      f"{fmt(c['interval95'])} over {c['tasks']} tasks."]
     void = [cell for row in found["programs"].values() for cell in row["void"]]
     lines += ["", f"Void cells: {', '.join(void) or 'none'}.", "", "| cell | status | passed | calls | USD | wall s | note |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -708,7 +731,7 @@ def markdown(found):
 
 
 def write_readout(work, ledger, selected):
-    found = readout(ledger, selected)
+    found = readout(ledger, selected, Path(ledger).parent.parent / FIRST_STATE / "ledger.jsonl")
     out = Path(work) / "results"
     out.mkdir(parents=True, exist_ok=True)
     dump(out / "readout.json", found)

@@ -129,18 +129,22 @@ undrawn T3 packages with a readable record take the harder end instead.)
 
 **Kept apart from FT-1 stage A and from study 2.** FT-1 runs study 2's `probe` draw (tier T3 and T4 packages) from
 `/home/ollie/ft1-rt`; study 2's own tranches use its `probe`, `calibration` and `smoke` draws. No task here is in any
-of them. This experiment has its own frozen runtime, its own work root, its own ledger
-(`~/.local/state/hevo-e2/ledger.jsonl`) and its own read-out; no record of one is read, pooled or recomputed by the
+of them. This experiment has its own frozen runtime, its own work root, its own ledgers
+(`~/.local/state/hevo-e2/ledger.jsonl`, which holds the first wiring cell alone, and
+`~/.local/state/hevo-e2b/ledger.jsonl`) and its own read-out; no record of one is read, pooled or recomputed by the
 other. It shares two things with FT-1 and says so: the subscription logins, and so their usage limits, and this
-machine. It therefore runs two units at a time, and pauses on any limit.
+machine. The first wiring cell ran beside FT-1 at two units in flight. By the coordinating session's ruling the
+pilot proper starts only after FT-1 stage A has finished or stopped for good, on that session's word and not on a
+reading of FT-1's files, and then runs four units at a time; it pauses on any limit.
 
 **Oracle check (qualifies each task; no spend).** FT-1's, by its own function (`ft1.stage_a.oracle_task`): twice,
 the reference fix passes every hidden node and the untouched base fails exactly the nodes study 2's anchor record
 lists. The record is `experiments/harness_evolution/pilot_oracle.json`, with the scoring path it was measured on; the
 launcher refuses when the path or a package has changed.
 
-**Programs** (`experiments/harness_evolution/pilot_programs/`; every call at effort medium with a 2,400 s limit,
-1,200 s for a plan or a review call):
+**Programs** (`experiments/harness_evolution/pilot_programs/`; every call at effort medium with a 2,400 s limit, and
+every prompt says so in FT-1's words: "This call ends after 40 minutes of wall-clock time; work that is not finished
+and reported by then is lost."):
 
 | Program | Structure | Calls at most: Haiku, Luna |
 | --- | --- | --- |
@@ -158,9 +162,21 @@ restores a git tree, which no reviewed boundary of the comparison harness provid
 harness's own `reset-clone`. The Sonnet program of the design's pilot is dropped: the approval names Haiku and Luna
 as the workers.
 
-**Cells.** 8 programs × 12 tasks × 3 trials = 288, one unit each, named `<task>/<program>/<trial>`. The wiring check
-is `review_luna` on the task with the fewest hidden nodes, trial 0: it runs both CLIs in one unit. Then every other
-cell, trial by trial, task by task, program by program, so that a stop leaves a balanced prefix. No cell runs twice.
+**Why the limit is in the prompt.** The first wiring cell (`4da856acda-withheld/review_luna/0`) lost its first call
+at the limit. The clone is the repository at the task's base commit and carries its `AGENTS.md` and `CLAUDE.md`,
+which tell an agent to follow narrow tests with a broad check. The worker made its change in the first six minutes,
+then ran a broad selector of the suite on 16 workers inside the sandbox at a machine load of about 55, compared three
+unrelated failures with the base, and started the broad selector again; it was killed at 2,400 s. The clone's rules
+are part of the task as packaged and stay. FT-1 stage A, on packages of the same family, leaves them too and tells
+every worker its limit; the pilot's first programs did not, and their plan and review calls had 1,200 s. They now do
+exactly as FT-1's (kit commit of 2026-12-09; no other change to a program).
+
+**Cells.** 8 programs × 12 tasks × 3 trials = 288, one unit each, named `<task>/<program>/<trial>`. The first wiring
+check was `review_luna`, trial 0, on the task with the fewest hidden nodes (`4da856acda-withheld`); it failed its
+gate as told above and stays on record in its own ledger, unchanged and never run again. The second wiring check is
+`review_luna`, trial 0, on `0877dcf095-withheld` (the coordinating session's ruling), under the ledger `hevo-e2b`: it
+runs both CLIs in one unit. Then the other 286 cells, trial by trial, task by task, program by program, so that a
+stop leaves a balanced prefix. No cell runs twice.
 
 **Scoring.** FT-1's: a run passes when every node of the package's hidden set passes on the run's final patch,
 applied to a fresh clone behind the no-provider guard; a run without a final patch fails. The visible check only
@@ -181,22 +197,28 @@ variance of the difference across tasks, estimated as `power.py` does. Contrasts
 rate over the 12 tasks with a 95% interval from resampling tasks: `check_repair` − `single`; `check_repair_luna` −
 `single_luna`; `plan_check_repair` − `check_repair`; `review_luna` − `single`; `retry` − `single`; `takeover` −
 `retry`; `single_luna` − `single`. For each contrast, the number of paired task-trials a race needs to detect the
-measured difference with 80% power at the gate's level, and the stage 1 search repriced at that length.
+measured difference with 80% power at the gate's level, and the stage 1 search repriced at that length. The first
+wiring cell enters as the observation it is (not passed; run alone before the pilot at two in flight and a load of
+about 55, before the prompts named the limit); `review_luna` − `single` is given with it and without it.
 
 **What it can and cannot say.** 36 paired task-trials a contrast resolve about 18 points on these 12 tasks (5%
 one-sided, 80% power; 21 two-sided), if the trial variance is near the public Terminal-Bench figure of 0.2. The
 experiment states no harness as better than another beyond what an interval above supports, and nothing about tasks
-outside the 12. A contrast whose interval includes zero is reported as unresolved, with the effect sizes it excludes
-and the trials that would resolve it; it is never reported as no effect (owner, 2026-12-09: "that sounds like
-insufficient statistics not a null result").
+outside the 12. A contrast whose interval includes zero is reported as inconclusive, with the effect sizes it excludes
+and the trials that would resolve it; it is never reported as no effect, and the word null is kept for an interval
+that excludes the effect sizes that matter (owner, 2026-12-09: "that sounds like insufficient statistics not a null
+result").
 
-**Caps.** Calls: 540 `claude-haiku-5-5`, 216 `gpt-6-luna` (every cell at its most; the wiring cell is one of the 288);
-priced ceiling USD 180, USD 2 of it for the wiring check. A call reserves USD 0.50 (FT-1's worst case for both
-models).
+**Caps.** For the experiment: 540 `claude-haiku-5-5` and 216 `gpt-6-luna` calls (every cell at its most; each wiring
+cell is one of the 288) and a priced ceiling of USD 180, USD 2 of it for a wiring check. The first wiring cell took 2
+and 1 of those calls as reserved and USD 0.50, its worst case; the ledger `hevo-e2b` therefore carries 538 and 215
+calls and USD 179.50, its wiring check USD 2 of that. A call reserves USD 0.50 (FT-1's worst case for both models).
 
 **Stops.** As FT-1's: a usage limit, paid extra usage or a Codex credit balance pauses every start (exit 4); a
 session audit that finds another model, more calls than reserved, an isolation breach, or a completed run with a call
-that has no usage stops the stage (exit 5); a wiring cell that is not an observation with complete metering stops it.
+that has no usage stops the stage (exit 5); a wiring cell that is not an observation with complete metering stops it,
+a call killed at its limit included (the coordinating session's ruling: the gate exists to show complete metering
+and the two-CLI unit working).
 
 **How it starts.** `HEVO_SPEND_AUTHORIZED=yes experiments/harness_evolution/run_pilot.sh RUNTIME WORK`, in tmux, from
 the runtime's own copy, after `python -m experiments.harness_evolution.pilot oracle --runtime RUNTIME` has written
@@ -227,10 +249,11 @@ checkout's once this branch is merged, and this branch's worktree (`.worktrees/p
 
 ```
 | YYYY-MM-DD | APPROVE hevo-e1 scope=<first5|rest> runtime=<commit, 9 or more hex> caps=<the kit's caps text> | <whose words> |
-| YYYY-MM-DD | APPROVE hevo-e2 scope=<wiring|pilot> runtime=<commit, 9 or more hex> caps=<the kit's caps text> | <whose words> |
+| YYYY-MM-DD | APPROVE hevo-e2b scope=<wiring|pilot> runtime=<commit, 9 or more hex> caps=<the kit's caps text> | <whose words> |
 ```
 
-A row `| <date> | STOP hevo-e1 | … |` or `| <date> | STOP hevo-e2 | … |` stops every start of that experiment.
+A row `| <date> | STOP hevo-e1 | … |` or `| <date> | STOP hevo-e2b | … |` stops every start of that experiment. The
+one `APPROVE hevo-e2` row below opened the first wiring cell; the kit no longer reads that name.
 
 | Date | Entry | Detail |
 | --- | --- | --- |
@@ -246,3 +269,5 @@ A row `| <date> | STOP hevo-e1 | … |` or `| <date> | STOP hevo-e2 | … |` sto
 | 2026-12-09 | Experiment 1, first five calls per author: done and read (runtime `b0a7d40aef72`; 18:47 to 19:38 PST) | 25 calls, none cut, timed out or failed; 24 proposals compile (the one refusal: `luna`, `frontend_parse_error`); every proposal of the three strong authors is outside the 116 mechanical mutants and distinct from the others (15 of 15); `haiku` 3 and `luna` 3 novel of 5. Priced USD 12.25 of the USD 20 (per call: `opus` 0.31, `astra` 0.49, `carbon` 1.63, `haiku` 0.011, `luna` 0.004). Metering complete on every call; `carbon` reports `gemini-4-carbon-high` and is priced by its declared row; no Fable model id in any record. `agy usage`: Gemini weekly 34% and five-hour 96% before the first `carbon` call, 32% and 89% after the fifth. Read: `carbon` calls run 344 to 877 s against a 900 s limit and metered up to USD 2.33 against a reservation of 1.50, so the rest reserves USD 3.00 a `carbon` call (kit and section 2 changed before the rest's row); the 900 s limit is kept as declared, a `carbon` call that passes it is a `timeout` |
 | 2026-12-09 | Experiment 2, wiring cell: run, and the wiring check failed; the experiment is stopped by its own gate (runtime `b0a7d40aef72`; 18:50 to 19:30 PST) | `4da856acda-withheld/review_luna/0`: observed, not passed. Its first `claude-haiku-5-5` call was killed at its 2,400 s limit while the agent, its change made in the first minutes, ran and re-ran the clone's own sampled broad test check at a machine load of about 55; the Luna review never ran, so the two-CLI path was not exercised. 1 Claude Code call, 0 Codex calls; session audit clean (Haiku only), no scan hit, no isolation breach; 1.64 M tokens read from the stream; the killed call has no final usage, so it is counted at its worst case, USD 0.50 of the USD 2. The gate reads a wiring cell without complete metering as a failure and recorded a stop: nothing more can start under `hevo-e2`. Not rerun and not reopened: a second wiring cell, the call limit under this load and when to run beside FT-1 are the coordinating session's to rule |
 | 2026-12-09 | APPROVE hevo-e1 scope=rest runtime=9ef4e5f41596 caps=opus:30,astra:30,carbon:30,haiku:30,luna:30 ceiling=USD80 | The coordinating session's message of 2026-12-09: experiment 1, 150 calls, priced cap USD 80, "first five calls per author alone, read, then the rest". The first five are read (row above); this row opens the other 25 calls of each author, the USD 80 counting the USD 12.25 already settled. Runtime `/home/ollie/hevo-rt` at `9ef4e5f41596`, which differs from the first five's only in `carbon`'s reservation (USD 3.00) and this plan. Same work root, inputs and run ledger. Gemini quota read before the next `carbon` call and every fifth; below 15% ends `carbon`'s part |
+| 2026-12-09 | Rulings of the coordinating session on experiment 2, for the owner to reverse | (1) A second wiring cell, `review_luna` trial 0 on `0877dcf095-withheld`, under a new ledger name and approval row, priced cap USD 2; the first cell stays on record unchanged, its USD 0.50 counted against the USD 180. Before it, find why the worker spent 40 minutes on the clone's broad test check, and treat it as FT-1 does. (2) The pilot proper after FT-1 stage A has finished or stopped for good, on that session's word, at the same 2,400 s limit, four in flight. (3) The wiring gate stays strict: a call killed at its limit fails it. (4) Experiment 1 accepted so far; the USD 3.00 `carbon` reservation inside the USD 80 approved. (5) The price rows: no re-pin of other kits' manifests on this branch; `pivot/plan-apply` re-pins and merges first |
+| 2026-12-09 | Found, and done as FT-1 does (zero spend) | The clone carries the repository's `AGENTS.md` and `CLAUDE.md` at the task's base commit; the worker obeyed their broad-check rule (section 3, "Why the limit is in the prompt"). FT-1's and study 2's programs keep the clone as packaged and put one sentence in every prompt ("This call ends after 40 minutes of wall-clock time; work that is not finished and reported by then is lost."), every call at 2,400 s. The pilot's eight programs now carry the same sentence in all 13 prompts and 2,400 s on all 15 calls. Kit: ledger `hevo-e2b`, the second wiring cell, the first cell read from `hevo-e2` and never rerun, caps 538 and 215 calls and USD 179.50, four units in flight |

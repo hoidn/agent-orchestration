@@ -8,12 +8,12 @@
 #
 # FT-1 stage A's launcher (experiments/ft1/run_stage_a.sh) for this kit. RUNTIME is the frozen checkout (a worktree
 # outside the main checkout) whose experiments/harness_evolution runs; run its own copy of this script. WORK holds
-# the agents' trees, the run records and results/readout.{json,md}; the ledger is ~/.local/state/hevo-e2/ledger.jsonl
+# the agents' trees, the run records and results/readout.{json,md}; the ledger is ~/.local/state/hevo-e2b/ledger.jsonl
 # whatever WORK is. The Python process and everything it starts run under `env -i` with HOME, USER, LANG, TERM and a
 # PATH of the CLIs' directories, the Python's and /usr/bin:/bin only, so no API key or token of the calling shell
 # reaches any process. The live PATH takes `codex` from $HEVO_CODEX_DIR when set (first on PATH), else the caller's:
 # the comparison sandbox admits one Codex version only (experiments/compare/sandbox.py, CODEX_VERSION). pilot.py then
-# refuses unless the plan's ledger (the main checkout's copy, else the branch worktree's) holds an `APPROVE hevo-e2`
+# refuses unless the plan's ledger (the main checkout's copy, else the branch worktree's) holds an `APPROVE hevo-e2b`
 # row naming this runtime's commit and the kit's caps, the oracle record holds on this runtime, both models have a
 # price row, and the CLIs are not stand-ins. A rehearsal runs only stand-ins (their --version says so), reads the plan
 # copy it is given, and never runs while HEVO_SPEND_AUTHORIZED is set. Exit: 0 nothing left to start, 3 refused here,

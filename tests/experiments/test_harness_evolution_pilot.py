@@ -74,17 +74,38 @@ def test_the_pilot_caps_are_every_cell_at_its_most():
     per_task_trial = Counter()
     for calls in pilot.CALLS.values():
         per_task_trial.update(calls)
-    assert {m: n * 12 * pilot.TRIALS for m, n in per_task_trial.items()} == pilot.CAPS["pilot"] == {H: 540, L: 216}
+    first = pilot.CALLS[pilot.FIRST[1]]  # the first wiring cell ran under its own ledger and is not run again
+    assert {m: n * 12 * pilot.TRIALS - first[m] for m, n in per_task_trial.items()} == pilot.CAPS["pilot"] == {
+        H: 538, L: 215}
+
+
+def test_the_second_wiring_cell_leads_the_cells_and_the_first_is_never_among_them():
+    planned = pilot.cells(load(pilot.ORACLE)["selected"])
+    assert (planned[0], pilot.FIRST in planned, len(planned), len(set(planned))) == (
+        (pilot.WIRING_TASK, pilot.WIRING, 0), False, 287, 287)
+
+
+def test_the_readout_takes_the_first_wiring_cell_from_its_own_ledger_with_its_worst_case(tmp_path):
+    first, ledger, name = tmp_path / "first.jsonl", tmp_path / "ledger.jsonl", pilot.cell_name(pilot.FIRST)
+    pilot.record(first, "start", cell=name, calls=pilot.CALLS[pilot.WIRING], usd_reserved=1.5)
+    pilot.record(first, "settle", cell=name, status="observed", passed=False, calls_by_cli={"claude": 1}, usd=0.5)
+    pilot.record(first, "stop", reason="the wiring check failed")
+    pilot.record(ledger, "settle", cell=f"{pilot.WIRING_TASK}/{pilot.WIRING}/0", status="observed", passed=True,
+                 calls_by_cli={"claude": 2, "codex": 1}, usd=0.02)
+    found = pilot.readout(ledger, [pilot.FIRST[0], pilot.WIRING_TASK], first)
+    row = found["programs"][pilot.WIRING]
+    assert (row["passed"], row["observed"], found["usd_committed"], found["closed"]) == (1, 2, 0.52, None)
 
 
 # --- the approval, the launch checks, the caps and the ceiling ----------------------------------------------------
 
 def row(scope="pilot", commit="abcdef1234", caps=None):
-    return f"| 2026-12-10 | APPROVE hevo-e2 scope={scope} runtime={commit} {caps or pilot.caps_text(scope)} | owner |\n"
+    return (f"| 2026-12-10 | APPROVE {pilot.STATE} scope={scope} runtime={commit} {caps or pilot.caps_text(scope)} "
+            f"| owner |\n")
 
 
 def test_the_committed_plan_approves_no_runtime_it_does_not_name():
-    with pytest.raises(SystemExit, match="no `APPROVE hevo-e2` row|another runtime|STOP hevo-e2"):
+    with pytest.raises(SystemExit, match="no `APPROVE hevo-e2b` row|another runtime|STOP hevo-e2b"):
         pilot.approval((REPO / pilot.PLAN).read_text(), "0" * 40)
 
 
@@ -93,7 +114,8 @@ def test_an_approval_row_naming_the_runtime_and_the_kits_caps_gives_its_scope():
 
 
 @pytest.mark.parametrize("text", [row(commit="fedcba9876"), row(caps="caps=haiku:540,luna:300 ceiling=USD180"),
-                                  row() + "| 2026-12-11 | STOP hevo-e2 | owner |\n", ""])
+                                  row() + f"| 2026-12-11 | STOP {pilot.STATE} | owner |\n",
+                                  row().replace(pilot.STATE, pilot.FIRST_STATE), ""])
 def test_an_approval_row_for_another_runtime_other_caps_after_a_stop_or_none_is_refused(text):
     with pytest.raises(SystemExit):
         pilot.approval(text, "abcdef1234" + "0" * 30)

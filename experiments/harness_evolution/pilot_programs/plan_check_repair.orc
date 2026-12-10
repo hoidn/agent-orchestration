@@ -14,17 +14,17 @@
   (defunion Outcome (DONE (summary String)) (BLOCKED (reason String)))
 
   (defprompt plan-prompt (:fills (task :text) (repo :text) (notes :text)) -> Plan
-    "Read the git repository at {repo} and plan the change below, without editing any file.\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `steps`, the plan: which files to change and what to do in each.")
+    "Read the git repository at {repo} and plan the change below, without editing any file. This call ends after 40 minutes of wall-clock time.\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `steps`, the plan: which files to change and what to do in each.")
 
   (defprompt implement (:fills (task :text) (repo :text) (notes :text)) -> Change
-    "Work in the git repository at {repo} and nowhere else. Implement this change there:\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `detail`, what you changed and why.")
+    "Work in the git repository at {repo} and nowhere else. This call ends after 40 minutes of wall-clock time; work that is not finished and reported by then is lost. Implement this change there:\n\n{task}\n\n{notes}\n\nReport `summary`, one sentence, and `detail`, what you changed and why.")
 
   (defprompt repair-prompt (:fills (task :text) (repo :text) (notes :text)) -> Fix
-    "Work in the git repository at {repo} and nowhere else. Your change for the task below fails its check; fix the cause.\n\nTask: {task}\n\nCheck output:\n{notes}\n\nReport `summary`, one sentence, and `cause`, what was wrong.")
+    "Work in the git repository at {repo} and nowhere else. This call ends after 40 minutes of wall-clock time; work that is not finished and reported by then is lost. Your change for the task below fails its check; fix the cause.\n\nTask: {task}\n\nCheck output:\n{notes}\n\nReport `summary`, one sentence, and `cause`, what was wrong.")
 
   (defworkflow run ((task String) (repo String)) -> Outcome
     (let* ((plan (provider-result providers.claude :prompt (plan-prompt :task task :repo repo :notes "")
-                   :model "claude-haiku-5-5" :effort "medium" :timeout-sec 1200))
+                   :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400))
            (draft (provider-result providers.claude :prompt (implement :task task :repo repo :notes plan.steps)
                     :model "claude-haiku-5-5" :effort "medium" :timeout-sec 2400)))
       (loop/recur :max 2

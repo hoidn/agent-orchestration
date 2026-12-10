@@ -113,7 +113,7 @@ def setup(root):
     root.mkdir()
     runtime, commit = runtime_of(root)
     plan = root / "plan.md"
-    plan.write_text((CHECKOUT / pilot.PLAN).read_text() + f"| 2026-12-09 | APPROVE hevo-e2 scope=pilot "
+    plan.write_text((CHECKOUT / pilot.PLAN).read_text() + f"| 2026-12-09 | APPROVE {pilot.STATE} scope=pilot "
                     f"runtime={commit} {pilot.caps_text('pilot')} | rehearsal on stand-ins |\n")
     OUTSIDE_SANDBOX_MOUNTS.mkdir(parents=True, exist_ok=True)
     outside = Path(tempfile.mkdtemp(dir=OUTSIDE_SANDBOX_MOUNTS))  # what the sandbox must see: not under /tmp
@@ -127,7 +127,7 @@ def setup(root):
                                                 environment_names=("SEED_SET_STUB_PLAN",))
     return SimpleNamespace(root=root, outside=outside, home=home, fakebin=fakebin, runtime=runtime, commit=commit,
                            stub_plan=stub_plan, sandbox=declaration, plan=plan, work=outside / "work",
-                           ledger=home / ".local" / "state" / "hevo-e2" / "ledger.jsonl")
+                           ledger=home / ".local" / "state" / pilot.STATE / "ledger.jsonl")
 
 
 def launch(ns, *args):
