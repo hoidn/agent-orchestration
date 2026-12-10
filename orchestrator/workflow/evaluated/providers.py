@@ -203,7 +203,7 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
     `input_parts["prompt"]` digests the rendering whose result path line is `result_path` as given (R3, workspace
     relative). For a call launched outside the workspace root (`logical_workspace`), the prompt delivered, and written
     to `prompt.txt`, carries that path joined to the workspace on that one line (`delivered_cut`), so no CLI resolves
-    it against its own working directory; every other call is sent the digested rendering.
+    it against its own working directory; every other call, and a `legacy` rendering, is sent the digested one.
     """
     reads = resolve_provider_io(node, operands, workspace=workspace, reader=reader)
     values = [value.json_value() for value in operands]
@@ -245,7 +245,7 @@ def resolve_provider_input(node, operands, *, workspace, reader, result_path, de
             raise ValueError("phased providers require file/1 rendering in a physical workspace")
         parts["phased_protocol"] = canonical_sha256("provider_phased_protocol_frame.v1")
         parts["phased_cut"] = canonical_sha256(asdict(cut.projection))
-    if not logical_workspace:
+    if not logical_workspace or delivery_name in (None, "legacy"):     # legacy: no result file named (OMP, old rows)
         return ResolvedProviderInput(prompt, policy, parts, provider_expected_outputs(fills, fill_values), cut, prompt)
     sent = delivered_cut(cut, result_path, os.path.normpath(os.path.join(workspace, result_path)))
     return ResolvedProviderInput(sent.canonical_composed.decode("utf-8"), policy, parts,

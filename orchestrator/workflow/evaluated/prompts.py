@@ -195,10 +195,17 @@ def delivered_cut(cut: CanonicalPromptCut, result_path: str, absolute: str) -> C
     """The rendering a CLI is sent: `cut`, the digested one, with its output contract's one `- path: <result_path>`
     line carrying `absolute` instead, the value `ORCHESTRATOR_OUTPUT_BUNDLE_PATH` holds, so that no CLI resolves the
     result path itself (`agy` resolved a workspace-relative one against its own working directory). `cut` unchanged
-    when it has no such line, or the path is absolute already."""
+    when the path is absolute already (an agy fork's); a `ValueError` when the contract does not hold the line exactly
+    once, or the task holds it too, since the call would then be sent a path it may resolve wrongly."""
     old, new = f"- path: {result_path}\n".encode("utf-8"), f"- path: {absolute}\n".encode("utf-8")
-    if old == new or cut.materialization_slice.count(old) != 1 or old in cut.task_slice:
+    if old == new:
         return cut
+    count = cut.materialization_slice.count(old)
+    if count != 1 or old in cut.task_slice:
+        where = "its task text holds it too" if old in cut.task_slice else f"its output contract holds it {count} times"
+        raise ValueError(f"the result path line `- path: {result_path}` cannot be sent absolute: {where} (the "
+                         f"contract must hold it exactly once and the task never), for a call launched outside the "
+                         "workspace root")
     return _cut(cut.task_slice, cut.materialization_slice.replace(old, new))
 
 
