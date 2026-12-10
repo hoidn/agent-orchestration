@@ -434,10 +434,11 @@ def _round_lines(panel: dict[str, Any], rnd: dict[str, Any]) -> list[str]:
     view = disagreement(rnd)
     shared = sum(len(passage["by"]) > 1 for passage in view["passages"])
     missing = sum(map(len, view["missing"].values()))
+    whole = sum(map(len, view["whole"].values()))
     lines = [*(_cell_line(rnd["n"], cell) for cell in rnd["cells"]),
              f"         {acceptance(rnd['cells'])}; {len(view['passages'])} passage"
              f"{'' if len(view['passages']) == 1 else 's'}, {shared} raised by more than "
-             f"one seat; {missing} quote{'' if missing == 1 else 's'} not found"]
+             f"one seat; {whole} about the whole document; {missing} quote{'' if missing == 1 else 's'} not found"]
     later = [after for after in panel["rounds"] if after["n"] == rnd["n"] + 1]
     if later:
         lines.append(f"revise   author   {later[0]['doc']}   ({panel['author']['vendor']}, "

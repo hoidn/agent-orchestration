@@ -253,34 +253,37 @@ def _lines(text: str, start: int, end: int) -> tuple[int, int]:
     return text.count("\n", 0, start) + 1, text.count("\n", 0, end) + 1
 
 
-def locate(text: str, loose_text: tuple[str, list[int]], quote: str) -> tuple[tuple[int, int] | None, bool]:
-    """`(lines, loose)`: the 1-based inclusive line range of the first exact occurrence of `quote` in `text`, else
-    of its first occurrence once both sides are `normalised` (`loose_text` is `normalised(text)`; `loose` is then
-    true); `WHOLE` for an empty quote; None when the quote does not occur either way."""
+def locate(text: str, loose_text: tuple[str, list[int]], quote: str) -> tuple[tuple[int, int] | None, bool, int]:
+    """`(lines, loose, occurrences)`: the 1-based inclusive line range of the first exact occurrence of `quote` in
+    `text`, else of its first occurrence once both sides are `normalised` (`loose_text` is `normalised(text)`;
+    `loose` is then true), and how often it occurs; `WHOLE` for an empty quote; None when it does not occur."""
     if not quote.strip():
-        return WHOLE, False
+        return WHOLE, False, 0
     at = text.find(quote)
     if at >= 0:
-        return _lines(text, at, at + len(quote)), False
+        return _lines(text, at, at + len(quote)), False, text.count(quote)
     wanted = normalised(quote)[0].strip()
     at = loose_text[0].find(wanted) if wanted else -1     # a quote of soft hyphens only occurs nowhere
     if at < 0:
-        return None, False
+        return None, False, 0
     offsets = loose_text[1]
-    return _lines(text, offsets[at], offsets[at + len(wanted) - 1] + 1), True
+    return _lines(text, offsets[at], offsets[at + len(wanted) - 1] + 1), True, loose_text[0].count(wanted)
 
 
 def acceptance(cells: list[dict[str, Any]]) -> str:
-    """`all accept`, `none accepts` or `split: k of n do not accept`, over the seats that delivered a verdict."""
+    """`all accept`, `none accepts` or `split: k of n do not accept` over the seats that delivered a verdict; when a
+    seat gave none, the line says how many delivered and how many did not (C10)."""
     verdicts = [cell["verdict"] for cell in cells if cell["verdict"] is not None]
-    rejecting = sum(not verdict["accept"] for verdict in verdicts)
+    rejecting, missing = sum(not verdict["accept"] for verdict in verdicts), len(cells) - len(verdicts)
     if not verdicts:
-        return "no verdict"
-    if rejecting == 0:
-        return "all accept"
-    if rejecting == len(verdicts):
-        return "none accepts"
-    return f"split: {rejecting} of {len(verdicts)} do not accept"
+        return f"no verdict: {missing} seat{'s' if missing > 1 else ''} gave none"
+    if not missing:
+        return ("all accept" if rejecting == 0 else "none accepts" if rejecting == len(verdicts)
+                else f"split: {rejecting} of {len(verdicts)} do not accept")
+    delivered = f"the {len(verdicts)} delivered verdict{'s' if len(verdicts) > 1 else ''}"
+    line = (f"all of {delivered} accept" if rejecting == 0 else f"none of {delivered} accepts"
+            if rejecting == len(verdicts) else f"split: {rejecting} of {delivered} do not accept")
+    return f"{line}; {missing} seat{'s' if missing > 1 else ''} gave no verdict"
 
 
 def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
@@ -291,8 +294,8 @@ def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
     for cell in rnd["cells"]:
         name = cell["seat"]["name"]
         for index, finding in enumerate((cell["verdict"] or {}).get("findings", []), 1):
-            span, loose = locate(rnd["text"], loose_text, finding["quote"])
-            finding = {**finding, "loose": loose, "seat": name, "index": index}
+            span, loose, count = locate(rnd["text"], loose_text, finding["quote"])
+            finding = {**finding, "loose": loose, "count": count, "seat": name, "index": index}
             if span is None:
                 missing.setdefault(name, []).append(finding)
             elif span == WHOLE:
@@ -307,8 +310,8 @@ def disagreement(rnd: dict[str, Any]) -> dict[str, Any]:
             last["by"].setdefault(name, []).append(finding)
         else:
             passages.append({"lines": span, "by": {name: [finding]}})
-    alone = {cell["seat"]["name"]: sum(list(p["by"]) == [cell["seat"]["name"]] for p in passages)
-             for cell in rnd["cells"]}
+    alone = {cell["seat"]["name"]: None if cell["verdict"] is None else
+             sum(list(p["by"]) == [cell["seat"]["name"]] for p in passages) for cell in rnd["cells"]}
     return {"passages": passages, "whole": whole, "missing": missing, "alone": alone}
 
 
@@ -443,10 +446,16 @@ def _findings(findings: list[dict[str, Any]] | None, delivered: bool = True,
     positions = positions or {}
     return "".join(f"<div class=finding><b class=sev>{_e(f['severity'].upper())}</b> {_md(f['claim'])}"
                    + (f"<blockquote>{_e(f['quote'])}</blockquote>" if f["quote"] else "")
-                   + ("<div class=muted>located after normalising whitespace and soft hyphens</div>"
-                      if f["loose"] else "")
+                   + _placement(f)
                    + f"<div class=muted>{_md(f['why'])}</div>"
                    + _stances(positions.get((f["seat"], f["index"]), [])) + "</div>" for f in findings)
+
+
+def _placement(finding: dict[str, Any]) -> str:
+    """How a finding's quote was placed, when that needs saying."""
+    notes = (["located after normalising whitespace and soft hyphens"] if finding["loose"] else []) + (
+        [f"the quote occurs {finding['count']} times; placed at its first"] if finding["count"] > 1 else [])
+    return "".join(f"<div class=muted>{_e(note)}</div>" for note in notes)
 
 
 def _places(view: dict[str, Any]) -> list[tuple[str, str, dict[str, list[dict]]]]:
@@ -472,7 +481,8 @@ def _disagreement(panel: dict[str, Any]) -> str:
                          + "".join(f"<td>{_findings(by.get(name), name in delivered, positions)}</td>"
                                    for name in names)
                          + "</tr>")
-        alone = " · ".join(f"{_e(name)} {count}" for name, count in view["alone"].items())
+        alone = " · ".join(f"{_e(name)} {'no verdict' if count is None else count}"
+                           for name, count in view["alone"].items())
         parts.append(f"</table><p>passages raised by one seat only: {alone}</p>")
     return "".join(parts)
 

@@ -1550,11 +1550,15 @@ orchestrator review --check
   (`report_snapshot`) and the folder's files; nothing routes on it. Sections:
   the header (subject, standard, date, panel, author, vendors absent, the
   single-vendor, incomplete and left-out lines, the outcome); the verdicts by
-  round; where they disagree (acceptance line; findings grouped by
-  overlapping line ranges, a finding's lines found by exact search of its
-  quote in that round's subject, else after collapsing whitespace and removing
-  soft hyphens on both sides, which the finding then says; findings about the
-  whole document; quotes not found; per seat, the passages it alone raised);
+  round; where they disagree (acceptance line over the delivered verdicts,
+  which says how many seats delivered when one gave no verdict; findings
+  grouped by overlapping line ranges, a finding's lines found by exact search
+  of its quote in that round's subject, else after collapsing whitespace and
+  removing soft hyphens on both sides, at the first occurrence, the finding
+  saying when it was placed after normalising or occurs more than once; a
+  quote that normalises to nothing is not found; findings about the whole
+  document; quotes not found; per seat, the passages it alone raised, or "no
+  verdict");
   the positions, under each finding of the last round; what changed between
   rounds (the author's replies and a unified diff); usage and cost (per call:
   model served, attempts, tokens, priced USD or `unknown`; the total; the

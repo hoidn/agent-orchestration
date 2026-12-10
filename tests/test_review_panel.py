@@ -1010,3 +1010,34 @@ def test_not_accepting_with_only_minor_findings_is_not_marked_as_a_contradiction
 
     assert done.returncode == 0, done.stderr
     assert [row for row in _rows(_report(world), "verdict") if "contradicts" in row] == []
+
+
+def test_the_counts_of_a_round_with_a_failed_seat_say_who_delivered(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "die"})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 1
+    report = _report(world)
+    line = "split: 1 of the 2 delivered verdicts do not accept; 1 seat gave no verdict"
+    assert (line in report, line in done.stdout) == (True, True)
+    assert "gemini no verdict" in report.split('id="disagreement"')[1]
+
+
+def test_the_terminal_counts_whole_document_findings(tmp_path):
+    world = _world(tmp_path, DISAGREEING)
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    assert [line for line in done.stdout.splitlines() if "1 about the whole document" in line]
+
+
+def test_a_quote_that_occurs_twice_is_placed_at_its_first_occurrence_and_says_so(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "codex": verdict(False, "x", finding("minor", "Line", "CODEX-TWICE"))})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    (row,) = [row for row in _rows(_report(world), "passage") if "CODEX-TWICE" in row]
+    assert ("lines 3–3" in row, "occurs 2 times" in row) == (True, True)
