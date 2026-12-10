@@ -29,13 +29,14 @@ AUDIT = {
         (True, "Builds a closed program and asserts the closed check rejects it: an outcome the message names.",
          "A closed program whose call boundary returns a caller union while the native callee returns the same "
          "union split into unconditional record slots (a variant selector and every variant's fields, all always "
-         "present) is rejected by the closed-program check, even though the normalized boundary contracts compare "
-         "equal."),
+         "present) is rejected by the closed-program check with its existing call_boundary rule, even though the "
+         "normalized boundary contracts compare equal."),
         (True, "The same rejection for a split input boundary.",
          "A call boundary that passes a caller union input to native slots that hold it as unconditional fields "
-         "(a selector and every variant field) is rejected."),
+         "(a selector and every variant field) is rejected with the call_boundary rule."),
         (True, "The same rejection in the other direction.",
-         "A call boundary that feeds unconditional caller record slots into a native union input is rejected."),
+         "A call boundary that feeds unconditional caller record slots into a native union input is rejected with "
+         "the call_boundary rule."),
     ],
     "e0e53c4dda": [
         (True, "Type check through the compiler's cond checking; the existing diagnostic code is the outcome.",
@@ -49,17 +50,20 @@ AUDIT = {
     "f7822614a6": [
         (True, "Builds, reads back and evaluates a closed program; digest, value and descriptor are outcomes.",
          "A generic phase-target module, in its entry workflow and through a called workflow, that joins a literal "
-         "child onto a base path whose root is a subdirectory of the path root the result declares, builds; its "
-         "artifact reads back with the same digest, and it evaluates to the joined path "
+         "child onto a base path and declares a result root that is a subdirectory of the base path's root (the "
+         "result under artifacts/work, the base under artifacts) builds; its artifact reads back with the same "
+         "digest, and it evaluates to the joined path "
          "artifacts/work/implementation/execution-report.md with a result descriptor rooted at artifacts/work."),
         (True, "Builds and reads back the original phase-context source; an outcome.",
-         "The task's original phase-context module, whose phase target narrows its base path's root, builds and "
-         "its artifact reads back with the same digest."),
+         "A with-phase module whose declared phase-target result path narrows the phase context's artifact root "
+         "builds, and its artifact reads back with the same digest."),
         (True, "Existing runtime guard with its existing error code, through the public artifact and evaluator.",
-         "In such an artifact, a path-join child that escapes the base (../report.md or an absolute path) still "
-         "fails at run time with the existing path_join_under_escape error."),
+         "In a closed artifact whose path join narrows the base path's root, a child that escapes the base "
+         "(../report.md or an absolute path) still fails at run time with the existing path_join_under_escape "
+         "error."),
         (True, "Existing artifact validation with its existing rule names.",
-         "The artifact check still refuses a path-join child that is not a nonempty relative literal string: a "
+         "In such a narrowing join, the artifact check still refuses a child that is not a nonempty relative "
+         "literal string: a "
          "non-string literal (rule type_mismatch), an empty string or one holding a backslash (rule path_child)."),
         (True, "The admission the message names, through the public artifact reader.",
          "A closed artifact whose path join declares a result root equal to, or a subdirectory of, its base path's "
@@ -106,9 +110,9 @@ AUDIT = {
          "that package into its __pycache__, commits normally: the run returns its value and records started, "
          "committed and terminal."),
         (True, "Resume through the runtime; reuse and no second dispatch are outcomes.",
-         "Bytecode that appears in that package's __pycache__ between a commit and a resume (a cache file, an "
-         "atomic temporary file, or a non-bytecode file in __pycache__) does not diverge the effect: the resume "
-         "reuses the commit and the command does not run again."),
+         "Files that appear in that package's __pycache__ between a commit and a resume (a bytecode cache file, "
+         "an atomic temporary file, or a file that is not bytecode) do not diverge the effect: the resume reuses "
+         "the commit and the command does not run again."),
         (True, "The existing evidence resolver of command closures; equal or changed evidence is the outcome the "
                "message names (a __pycache__ entry skipped at every level, an explicit entry bound).",
          "The evidence of a declared directory covers dotfiles and files also listed on their own, is unchanged by "
@@ -199,7 +203,7 @@ AUDIT = {
                "plan, which named the root __result__ field before the fix.",
          "At target 2.14, a let*-bound command-result with a native Int return lowers to an output bundle with one "
          "root field (an empty JSON pointer, integer type), and the record field it feeds binds that step's "
-         "terminal result artifact."),
+         "terminal result artifact (__result__, as the transportable-returns plan names it)."),
         (True, "The same for a provider result.",
          "The same holds for a let*-bound provider-result with a native Bool return."),
         (False, "F3", "End to end, but it also pins the rendered prompt's wording."),
@@ -231,12 +235,14 @@ AUDIT = {
     "d3f83ef4c4": [
         (True, "Policy validation; a stable issue at the path is the outcome.",
          "A policy whose provider_environment.root, provider_environment.provider_prefix or "
-         "shared_network_review.inventory_path holds a lone surrogate is reported as a stable policy issue at that "
-         "path."),
+         "shared_network_review.inventory_path holds a lone surrogate is reported as exactly one "
+         "provider_isolation_policy_invalid issue at that path, and loading the policy raises the policy error "
+         "carrying that issue."),
         (False, "F3", "It matches the error message's wording (NUL)."),
         (True, "Policy validation before load; outcome.",
-         "A floating-point value, even an integral one such as 1.0 for result_bundle.max_bytes, is reported as a "
-         "stable policy issue at its path before the policy is loaded."),
+         "A floating-point value, even an integral one such as 1.0 for result_bundle.max_bytes, is reported the "
+         "same way: one provider_isolation_policy_invalid issue at its path, and loading raises the policy error "
+         "carrying it."),
     ],
     "abb3d5e92c": [
         (True, "Public import-manifest loader; the snapshot field is named in the evaluated-execution design before "
@@ -244,15 +250,15 @@ AUDIT = {
          "Loading a source import manifest on the legacy lowering route keeps lowering schema 1 on the bound "
          "bundle's typed snapshot (TypedProgram.producer_lowering_schema, as the evaluated-execution design names "
          "it), and the bundle records its frontend build root."),
-        (True, "Compilation entry points; schemas and identity are outcomes.",
-         "A typed snapshot compiled on the legacy route keeps schema 1 when imported directly by a consumer "
-         "compiled on the default route (schema 2), the consumer holds that same snapshot, and a dataclass "
-         "replacement keeps each schema."),
+        (False, "F4", "Besides the schema kept across a direct import, it requires a ValueError naming the field "
+                      "for every invalid value, wrong types included; the design says only a strict integer 1 or 2, "
+                      "so a TypeError for a wrong type is as valid (the reviewer's finding, accepted)."),
         (False, "F1", "Calls the private closed-import loader directly."),
         (True, "Build, capsule and closed import entry points; outcomes.",
-         "In a capsule mixing schemas, a legacy child (schema 1) and its default-route parent (schema 2) keep their "
-         "own snapshots and schemas after relocation, and a consumer importing both sees each original snapshot "
-         "with its schema."),
+         "In a capsule mixing schemas, a legacy child (schema 1) and its default-route parent (schema 2) each keep "
+         "their own snapshot and schema; the decoded capsule carries no typed snapshot, and once each original "
+         "snapshot is attached again a consumer importing both sees each with its own schema, and the "
+         "consumer's closed program builds and reads back unchanged, with each owner's provider and prompt kept."),
     ],
     "c48d8fcc06": [
         (False, "F1", "Drives the session's private checkpoint method with private helpers patched."),
