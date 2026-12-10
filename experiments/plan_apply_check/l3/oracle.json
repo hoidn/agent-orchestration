@@ -1,0 +1,623 @@
+{
+ "02a0067be4-withheld": {
+  "expected_base_failing": [
+   "tests/test_provider_native_store.py::test_claude_inconsistent_split_message_is_rejected",
+   "tests/test_provider_native_store.py::test_claude_sequential_turns_after_a_split_final_bind_in_order",
+   "tests/test_provider_native_store.py::test_claude_split_final_binds_its_last_row"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_provider_native_store.py::test_claude_inconsistent_split_message_is_rejected",
+      "tests/test_provider_native_store.py::test_claude_sequential_turns_after_a_split_final_bind_in_order",
+      "tests/test_provider_native_store.py::test_claude_split_final_binds_its_last_row"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 102.8
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_provider_native_store.py::test_claude_inconsistent_split_message_is_rejected",
+      "tests/test_provider_native_store.py::test_claude_sequential_turns_after_a_split_final_bind_in_order",
+      "tests/test_provider_native_store.py::test_claude_split_final_binds_its_last_row"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 99.9
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "df7dcedcf7b10b6f58cd94dfc1057e54520d8fe3a9c793a9eee017ffd9c2e313"
+ },
+ "2138361feb-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_dry_run_replay_index.py::test_dry_run_rejects_a_record_building_tail_match_as_the_run_start_does",
+   "tests/test_workflow_dry_run_replay_index.py::test_dry_run_runs_no_command_and_creates_no_run_directory"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_rejects_a_record_building_tail_match_as_the_run_start_does",
+      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_runs_no_command_and_creates_no_run_directory"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 52.5
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_rejects_a_record_building_tail_match_as_the_run_start_does",
+      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_runs_no_command_and_creates_no_run_directory"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 67.1
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "56c456be0289781f424c99d28aa97d71b7f7d4460013a61ce5210189ea304f83"
+ },
+ "4da856acda-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_evaluated_agent_observation.py::test_failed_agent_view_is_a_cached_no_op_handle_opened_once",
+   "tests/test_workflow_evaluated_agent_observation.py::test_two_managers_on_one_run_root_allocate_distinct_display_files"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_evaluated_agent_observation.py::test_two_managers_on_one_run_root_allocate_distinct_display_files",
+      "tests/test_workflow_evaluated_agent_observation.py::test_failed_agent_view_is_a_cached_no_op_handle_opened_once"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 22.5
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_evaluated_agent_observation.py::test_two_managers_on_one_run_root_allocate_distinct_display_files",
+      "tests/test_workflow_evaluated_agent_observation.py::test_failed_agent_view_is_a_cached_no_op_handle_opened_once"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 22.5
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "dbbe8cd7951c5b06fbdb73c01be2bb02cb7bd7e5a264a7385baefb8ec1a59776"
+ },
+ "53f2778113-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_run_ref_confined_recovery.py::test_a_deep_guest_tree_is_refused_and_the_clone_still_repairs",
+   "tests/test_workflow_run_ref_confined_recovery.py::test_a_failed_rename_leaves_no_copier_temporary",
+   "tests/test_workflow_run_ref_confined_recovery.py::test_a_guest_name_shaped_like_a_copier_temporary_is_refused",
+   "tests/test_workflow_run_ref_confined_recovery.py::test_intent_repair_recounts_special_files",
+   "tests/test_workflow_run_ref_confined_recovery.py::test_non_utf8_symlink_target_is_refused_and_the_clone_still_repairs",
+   "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_after_a_killed_checkpoint_removes_copier_temporaries",
+   "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_validates_an_intact_clone_with_setgid_and_setuid_modes"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_run_ref_confined_recovery.py::test_a_deep_guest_tree_is_refused_and_the_clone_still_repairs",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_validates_an_intact_clone_with_setgid_and_setuid_modes",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_a_guest_name_shaped_like_a_copier_temporary_is_refused",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_non_utf8_symlink_target_is_refused_and_the_clone_still_repairs",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_after_a_killed_checkpoint_removes_copier_temporaries",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_intent_repair_recounts_special_files",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_a_failed_rename_leaves_no_copier_temporary"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 46.9
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_run_ref_confined_recovery.py::test_a_deep_guest_tree_is_refused_and_the_clone_still_repairs",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_validates_an_intact_clone_with_setgid_and_setuid_modes",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_a_guest_name_shaped_like_a_copier_temporary_is_refused",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_non_utf8_symlink_target_is_refused_and_the_clone_still_repairs",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_preflight_after_a_killed_checkpoint_removes_copier_temporaries",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_intent_repair_recounts_special_files",
+      "tests/test_workflow_run_ref_confined_recovery.py::test_a_failed_rename_leaves_no_copier_temporary"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 48.4
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "6bc14d2a675e22f02e5a68574c08eeb04e2e4c9d84fd8e92e26a6b0226b8ff04"
+ },
+ "5581e78b2a-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_evaluated_confined_dispatch.py::test_image_closure_symlinked_into_the_clone_refuses",
+   "tests/test_workflow_evaluated_confined_dispatch.py::test_image_pinned_attempt_without_a_leaf_runner_fails_closed"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_pinned_attempt_without_a_leaf_runner_fails_closed",
+      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_closure_symlinked_into_the_clone_refuses"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 203.3
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_pinned_attempt_without_a_leaf_runner_fails_closed",
+      "tests/test_workflow_evaluated_confined_dispatch.py::test_image_closure_symlinked_into_the_clone_refuses"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 189.3
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "73ab64992224d1b2f48b731130146dc83ffe12c35c82a72e1260b6f03f68c205"
+ },
+ "586d66242d-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_agent_artifact_boundaries.py::test_agent_descriptor_requires_target_238_even_without_agent_effect",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_blocks_provider_agent_data_before_dispatch",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_command_argv",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_construction_inside_pure_payload",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_entry_parameters",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_in_annotated_call_signature",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_loop_state_and_result",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_parallel_items_even_if_unused",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_workflow_results",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_captured_agent_in_parallel_worker",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_forged_agent_literal",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_print_of_nested_agent",
+   "tests/test_workflow_agent_artifact_boundaries.py::test_pure_conversion_guard_checks_every_aggregate_shape"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_agent_artifact_boundaries.py::test_agent_descriptor_requires_target_238_even_without_agent_effect",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_forged_agent_literal",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_blocks_provider_agent_data_before_dispatch",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_print_of_nested_agent",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_in_annotated_call_signature",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_workflow_results",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_pure_conversion_guard_checks_every_aggregate_shape",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_command_argv",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_captured_agent_in_parallel_worker",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_entry_parameters",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_construction_inside_pure_payload",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_loop_state_and_result",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_parallel_items_even_if_unused"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 81.0
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_agent_artifact_boundaries.py::test_agent_descriptor_requires_target_238_even_without_agent_effect",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_forged_agent_literal",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_blocks_provider_agent_data_before_dispatch",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_print_of_nested_agent",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_in_annotated_call_signature",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_workflow_results",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_pure_conversion_guard_checks_every_aggregate_shape",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_command_argv",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_captured_agent_in_parallel_worker",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_entry_parameters",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_construction_inside_pure_payload",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_loop_state_and_result",
+      "tests/test_workflow_agent_artifact_boundaries.py::test_public_loader_refuses_agent_parallel_items_even_if_unused"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 79.4
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "cefd49a5692d1a2a6f4464b9080ba822d8e0d662d4906f73fd256ed4808a449a"
+ },
+ "658374e119-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_result_file_freshness.py::test_a_bundle_parent_replaced_by_a_link_after_validation_does_not_lead_the_removal_outside_the_workspace",
+   "tests/test_workflow_result_file_freshness.py::test_a_result_path_that_cannot_be_cleared_fails_before_launch_with_its_own_code_at_the_step_source"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_result_file_freshness.py::test_a_bundle_parent_replaced_by_a_link_after_validation_does_not_lead_the_removal_outside_the_workspace",
+      "tests/test_workflow_result_file_freshness.py::test_a_result_path_that_cannot_be_cleared_fails_before_launch_with_its_own_code_at_the_step_source"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 94.2
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_result_file_freshness.py::test_a_bundle_parent_replaced_by_a_link_after_validation_does_not_lead_the_removal_outside_the_workspace",
+      "tests/test_workflow_result_file_freshness.py::test_a_result_path_that_cannot_be_cleared_fails_before_launch_with_its_own_code_at_the_step_source"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 77.1
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "365301cbb838f076dea0e9dd066212f52e6a723e0c1a5fb5978440e808c2740c"
+ },
+ "8dbd13c7b8-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_loop_body_list_map_handled_not_none_falloff",
+   "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_match_restore_descriptors_not_subject_name_coupled",
+   "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_nested_if_condition_preserves_proof_context",
+   "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_pure_value_if_variant_narrowed_reports_diagnostic"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_nested_if_condition_preserves_proof_context",
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_pure_value_if_variant_narrowed_reports_diagnostic",
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_loop_body_list_map_handled_not_none_falloff",
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_match_restore_descriptors_not_subject_name_coupled"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 421.4
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_nested_if_condition_preserves_proof_context",
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_pure_value_if_variant_narrowed_reports_diagnostic",
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_loop_body_list_map_handled_not_none_falloff",
+      "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_strict_match_restore_descriptors_not_subject_name_coupled"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 510.9
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "f3468f3493c3eae3a621f712c1bfa454515ed0720ac2891d26840ca67117895d"
+ },
+ "b4dd0caf18-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_evaluated_agent_allocation.py::test_receipt_completion_transition_refused",
+   "tests/test_workflow_evaluated_agent_turns.py::test_commit_failure_after_the_prepared_proof_keeps_started_pending",
+   "tests/test_workflow_evaluated_agent_turns.py::test_completed_run_replays_without_current_session_support",
+   "tests/test_workflow_evaluated_agent_turns.py::test_failed_unknown_receipt_write_still_keeps_started_pending"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_evaluated_agent_turns.py::test_failed_unknown_receipt_write_still_keeps_started_pending",
+      "tests/test_workflow_evaluated_agent_turns.py::test_completed_run_replays_without_current_session_support",
+      "tests/test_workflow_evaluated_agent_turns.py::test_commit_failure_after_the_prepared_proof_keeps_started_pending",
+      "tests/test_workflow_evaluated_agent_allocation.py::test_receipt_completion_transition_refused"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 302.9
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_evaluated_agent_turns.py::test_failed_unknown_receipt_write_still_keeps_started_pending",
+      "tests/test_workflow_evaluated_agent_turns.py::test_completed_run_replays_without_current_session_support",
+      "tests/test_workflow_evaluated_agent_turns.py::test_commit_failure_after_the_prepared_proof_keeps_started_pending",
+      "tests/test_workflow_evaluated_agent_allocation.py::test_receipt_completion_transition_refused"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 336.6
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "2c3dbc7583324054c0bcc0d2e21367e68adf7addc1027665551deac539f846e2"
+ },
+ "bb9f34adf6-withheld": {
+  "expected_base_failing": [
+   "tests/test_provider_attempt_allocation.py::test_repair_refuses_allocator_bearing_backup_without_legacy_signal",
+   "tests/test_provider_attempt_allocation.py::test_repair_refuses_legacy_aggregate_lock_without_new_barrier"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_provider_attempt_allocation.py::test_repair_refuses_allocator_bearing_backup_without_legacy_signal",
+      "tests/test_provider_attempt_allocation.py::test_repair_refuses_legacy_aggregate_lock_without_new_barrier"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 94.5
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_provider_attempt_allocation.py::test_repair_refuses_allocator_bearing_backup_without_legacy_signal",
+      "tests/test_provider_attempt_allocation.py::test_repair_refuses_legacy_aggregate_lock_without_new_barrier"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 74.1
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "25d2b9831a5ab520e8b19d7984fc03bd01e6f44fcb29479115faa8644fba4673"
+ },
+ "c9527756fe-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_lisp_generic_unions.py::test_comma_separated_type_arguments_are_rejected_as_invalid_syntax",
+   "tests/test_workflow_lisp_generic_unions.py::test_discriminants_of_different_generic_unions_are_not_comparable",
+   "tests/test_workflow_lisp_generic_unions.py::test_non_generic_union_identity_and_build_encoding_are_unchanged"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_lisp_generic_unions.py::test_non_generic_union_identity_and_build_encoding_are_unchanged",
+      "tests/test_workflow_lisp_generic_unions.py::test_discriminants_of_different_generic_unions_are_not_comparable",
+      "tests/test_workflow_lisp_generic_unions.py::test_comma_separated_type_arguments_are_rejected_as_invalid_syntax"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 165.3
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_lisp_generic_unions.py::test_non_generic_union_identity_and_build_encoding_are_unchanged",
+      "tests/test_workflow_lisp_generic_unions.py::test_discriminants_of_different_generic_unions_are_not_comparable",
+      "tests/test_workflow_lisp_generic_unions.py::test_comma_separated_type_arguments_are_rejected_as_invalid_syntax"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 164.7
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "7aa817ac85132a35a21a08f534cd929982f0294c96b9a145708bef2c366477bd"
+ },
+ "d1d4172d72-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_lisp_agent_turn_admission.py::test_checker_refuses_agent_effect_reached_from_a_parallel_worker",
+   "tests/test_workflow_lisp_agent_turn_admission.py::test_checker_refuses_untraced_turn_narrowed_below_every_allocation",
+   "tests/test_workflow_lisp_agent_turn_admission.py::test_turn_result_admits_its_provider_bundle_path"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_lisp_agent_turn_admission.py::test_turn_result_admits_its_provider_bundle_path",
+      "tests/test_workflow_lisp_agent_turn_admission.py::test_checker_refuses_untraced_turn_narrowed_below_every_allocation",
+      "tests/test_workflow_lisp_agent_turn_admission.py::test_checker_refuses_agent_effect_reached_from_a_parallel_worker"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 74.7
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_lisp_agent_turn_admission.py::test_turn_result_admits_its_provider_bundle_path",
+      "tests/test_workflow_lisp_agent_turn_admission.py::test_checker_refuses_untraced_turn_narrowed_below_every_allocation",
+      "tests/test_workflow_lisp_agent_turn_admission.py::test_checker_refuses_agent_effect_reached_from_a_parallel_worker"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 75.8
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "9ea8d6f168a3304fd012d5004c43bd53a51627dbcab7bd8740e8950598bcb8ec"
+ },
+ "f4378f6036-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_resume_after_known_failure.py::test_resume_fails_closed_when_the_last_attempt_started_and_its_completion_is_unknown",
+   "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_a_provider_call_that_exited_with_a_failure",
+   "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_command_that_exited_with_a_failure",
+   "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_failed_command_of_the_selected_match_arm"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_command_that_exited_with_a_failure",
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_failed_command_of_the_selected_match_arm",
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_a_provider_call_that_exited_with_a_failure",
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_fails_closed_when_the_last_attempt_started_and_its_completion_is_unknown"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 46.6
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_command_that_exited_with_a_failure",
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_the_failed_command_of_the_selected_match_arm",
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_runs_again_a_provider_call_that_exited_with_a_failure",
+      "tests/test_workflow_resume_after_known_failure.py::test_resume_fails_closed_when_the_last_attempt_started_and_its_completion_is_unknown"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 47.1
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "d98d06b23f877e139857bf0b5b6b8ace701464b4380d4428b84afa87b6cdb5d0"
+ },
+ "fd107dae29-withheld": {
+  "expected_base_failing": [
+   "tests/test_workflow_dry_run_replay_index.py::test_dry_run_of_a_rejected_callee_runs_no_command_and_creates_no_run_directory",
+   "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does"
+  ],
+  "passed": true,
+  "runs": [
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does",
+      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_of_a_rejected_callee_runs_no_command_and_creates_no_run_directory"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 67.1
+   },
+   {
+    "base": {
+     "failing": [
+      "tests/test_workflow_dry_run_replay_index.py::test_resume_reports_the_rejection_as_run_does",
+      "tests/test_workflow_dry_run_replay_index.py::test_dry_run_of_a_rejected_callee_runs_no_command_and_creates_no_run_directory"
+     ],
+     "passed": false
+    },
+    "reference": {
+     "failing": [],
+     "passed": true
+    },
+    "seconds": 78.1
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "99de8c90c08dc1494b76c2acebce20311b8221ccdf4801b969113c117b9d0dc0"
+ }
+}
