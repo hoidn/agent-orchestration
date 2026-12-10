@@ -1351,8 +1351,17 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   --continue FORK_DIR`. `fork --continue FORK_DIR` resumes the fork in its
   namespace: with `--accept-changes=TOKEN` while the fork's journal has no
   `rebased` record (a fork made with `--no-run`), plain `resume` after (a
-  continuation that was interrupted). A fork never writes its parent's
-  workspace, run root, source or snapshots.
+  continuation that was interrupted). The continuation's stderr is passed on
+  with paths at the parent's workspace shown at `FORK_DIR/workspace` and
+  without `resume`'s lines that name `resume RUN_ID` (on the host that is the
+  parent's run); a fork that did not complete ends with one line naming
+  `FORK_DIR/workspace` and `fork --continue FORK_DIR`. `resume` and
+  `invalidate` run on the host in a fork's workspace copy (a directory named
+  `workspace` with a `fork.json` beside it, without `--state-dir`) are refused
+  with `fork_workspace_outside_namespace`, naming `fork --continue`; the limit:
+  a copy moved away from its `fork.json`, or reached through `--state-dir`, is
+  not recognised, and its steps would run outside the namespace. A fork never
+  writes its parent's workspace, run root, source or snapshots.
 - The namespace. Every process of a continuation runs under
   `bwrap --dev-bind / / --tmpfs DIR [--tmpfs HIDDEN ...] --bind
   FORK_DIR/workspace PARENT_WORKSPACE [--ro-bind COPY ORIGINAL ...]
@@ -1474,6 +1483,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `snapshot_failed` | `run`, `resume` with `--snapshots`, before a provider attempt is reserved | 1 | No row, no terminal; the copy's directory may remain without an index row; `resume` continues |
 | `fork_destination_exists` | `fork` | 2 | Nothing; the existing directory is left as it was |
 | `fork_destination_inside_parent` | `fork`: `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
+| `fork_workspace_outside_namespace` | `resume`, `invalidate` without `--state-dir`, in a directory named `workspace` with a `fork.json` beside it (a fork's workspace copy, on the host) | 2 | Nothing |
 | `fork_run_not_found` | `fork`: the working directory's `.orchestrate/runs` holds no run RUN_ID (a mistyped id, or a run under `--state-dir`) | 2 | Nothing |
 | `fork_git_outside_workspace` | `fork`: `git rev-parse --absolute-git-dir --git-common-dir`, run in the workspace with the environment the steps get, names a directory outside the workspace (a worktree, a workspace inside a clone, `GIT_DIR`, a `.git` linked elsewhere); no git or no repository is no refusal; `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
 | `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start; or, while the run root is copied under that lock, the journal changed after the fork was prepared | 2 | Nothing |

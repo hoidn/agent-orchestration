@@ -506,7 +506,14 @@ The prototype differs from §3 to §5 in these points; the
   the namespace (`tune` hides its OUT). `fork.json` itself is bound
   read-only.
 - **F8.** `--continue` accepts the plan's token on the first continuation (a
-  fork made with `--no-run`) and runs plain `resume` after.
+  fork made with `--no-run`) and runs plain `resume` after. A fork that did not
+  complete names `fork --continue FORK_DIR` and the files under
+  `FORK_DIR/workspace`, never `resume`'s own line for the parent's run.
+  `resume` and `invalidate` on the host in `FORK_DIR/workspace` are refused
+  (`fork_workspace_outside_namespace`). Keeping the fork's run root outside its
+  workspace copy, bound into place only in the namespace, was the stronger
+  option; it was not built because it changes how `fork.json`, `--continue`,
+  `own_usage`, `report` on a fork and `tune`'s readers find the run root.
 - **F9.** `--rerun` requires that the run's own program has nothing to accept
   over the cut journal, which is how a cut that moved shows under an
   unchanged program. It writes no `invalidated` record.

@@ -391,3 +391,36 @@ def test_a_forked_step_cannot_read_the_parents_later_snapshots(tmp_path):
     fresh = fresh_kit.run("--snapshots", str(tmp_path / "f" / "snaps"))
     assert (fork.returncode, fresh.returncode) == (0, 0), (fork.stderr, fresh.stderr)
     assert outcome(fork, into / "workspace") == outcome(fresh, fresh_kit.ws) == "FAILED"
+
+
+# ---- a failed fork is continued as a fork, never from the host (second review, finding 3) -------------------------
+
+def _failed_fork(tmp_path: Path):
+    """A fork at `docs` whose cheap `docs` step fails: the fork ends failed, with `docs` to run again."""
+    kit = build(tmp_path / "k")
+    kit.stand_in('if flaw != "nothing":', 'if flaw == "fail":\n    sys.exit(1)\nif flaw != "nothing":')
+    kit.flaws({CHEAP: {"docs": "fail"}})
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP, at=SITE.format("docs"))
+    assert fork.returncode == 1, fork.stderr
+    return kit, run_id, fork
+
+
+def test_a_failed_fork_says_how_to_continue_the_fork_not_the_parent(tmp_path):
+    kit, run_id, fork = _failed_fork(tmp_path)
+    said = (fork.stdout + fork.stderr).splitlines()
+    assert ([line for line in said if f"fork --continue {tmp_path / 'fork'}" in line] != [],
+            [line for line in said if f"resume {run_id}" in line]) == (True, []), said[-12:]
+
+
+def test_resume_in_a_forks_directory_does_not_run_a_step_outside_the_namespace(tmp_path):
+    kit, run_id, _failed = _failed_fork(tmp_path)
+    kit.flaws({})
+    calls = len(kit.calls())
+    resumed = kit.orc("resume", run_id, "--no-chat", cwd=tmp_path / "fork" / "workspace")
+    invalidated = kit.orc("invalidate", run_id, SITE.format("docs"), cwd=tmp_path / "fork" / "workspace")
+    outside = [call["cwd"] for call in kit.calls()[calls:] if call["cwd"] != str(kit.ws)]
+    assert (resumed.returncode, "[fork_workspace_outside_namespace]" in resumed.stderr, invalidated.returncode,
+            "[fork_workspace_outside_namespace]" in invalidated.stderr, outside) == (2, True, 2, True, []), (
+        resumed.stderr[-400:], invalidated.stderr[-400:])

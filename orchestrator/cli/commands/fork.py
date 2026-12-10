@@ -413,14 +413,40 @@ def inside(workspace: Path, into: Path, binds, arguments: list[str], hidden) -> 
 
 
 def continue_fork(into: Path) -> int:
-    """Resume the fork in its namespace: accepting its plan's token the first time, plain `resume` after (F8)."""
+    """Resume the fork in its namespace: accepting its plan's token the first time, plain `resume` after (F8).
+
+    `resume`'s stderr is passed on with paths at the parent's workspace shown at the fork's copy, and without its
+    lines that name `resume RUN_ID` (on the host that is the parent's run); a fork that did not complete ends with
+    one line naming FORK_DIR/workspace and `fork --continue FORK_DIR`."""
+    from orchestrator.cli.progress import launcher
+
     record = json.loads((into / "fork.json").read_text(encoding="utf-8"))
     run_id, workspace = record["parent"]["run_id"], Path(record["parent"]["workspace"])
     journal = (into / "workspace" / ".orchestrate" / "runs" / run_id / "memo.jsonl").read_bytes()
     accepted = any(json.loads(line)["record"] == "rebased" for line in journal.splitlines())
     accept = [f"--accept-changes={record['token']}"] if record["token"] and not accepted else []
-    return subprocess.run(namespace(workspace, into, record["binds"], [str(into / "fork.json")], record["hidden"]) + [
-        sys.executable, "-m", "orchestrator", "resume", run_id, *accept, "--no-chat"]).returncode
+    process = subprocess.Popen(namespace(workspace, into, record["binds"], [str(into / "fork.json")],
+                                         record["hidden"]) + [
+        sys.executable, "-m", "orchestrator", "resume", run_id, *accept, "--no-chat"], stderr=subprocess.PIPE,
+        text=True)
+    for line in process.stderr:
+        if f"resume {run_id}" not in line:
+            sys.stderr.write(line.replace(f"{workspace}/", f"{into / 'workspace'}/"))
+    status = process.wait()
+    if status:
+        print(f"fork not completed: its files are under {into / 'workspace'}; continue it with: {launcher()} fork "
+              f"--continue {into}", file=sys.stderr)
+    return status
+
+
+def refuse_fork_workspace(workspace: Path) -> None:
+    """Refuse `resume` or `invalidate` run on the host in a fork's workspace copy (FORK_DIR/workspace, beside its
+    `fork.json`): its steps would run outside the fork's namespace, at the copy's path instead of the parent's."""
+    if workspace.name == "workspace" and (workspace.parent / "fork.json").is_file():
+        from orchestrator.cli.progress import launcher
+
+        raise ForkRefusal("fork_workspace_outside_namespace", f"{workspace} is a fork's workspace; continue the fork "
+                          f"in its namespace with: {launcher()} fork --continue {workspace.parent}")
 
 
 def own_usage(fork_dir: Path) -> dict:

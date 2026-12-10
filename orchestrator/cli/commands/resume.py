@@ -64,6 +64,12 @@ def resume_workflow(
         logging.basicConfig(level=logging.ERROR, format="%(message)s")
     workspace_dir = Path.cwd()
     if state_dir is None:
+        from orchestrator.cli.commands.fork import ForkRefusal, refuse_fork_workspace
+        try:
+            refuse_fork_workspace(workspace_dir)
+        except ForkRefusal as exc:
+            print(f"Error: [{exc.code}] {exc}", file=sys.stderr)
+            return 2
         state_root_error = _state_root_symlink_error(workspace_dir)
         if state_root_error is not None:
             logger.error(state_root_error)
