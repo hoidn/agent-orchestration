@@ -1303,3 +1303,13 @@ def test_the_resume_line_quotes_a_folder_name_for_the_shell(tmp_path):
     assert done.returncode == 1
     assert "orchestrator review --resume 'my $(review)'" in done.stdout
     assert "orchestrator review --resume &#x27;my $(review)&#x27;" in _report(world, "my $(review)")
+
+
+def test_an_empty_link_or_image_in_a_referees_text_gives_no_link_or_image(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "claude": verdict(False, "See [e]() and ![i]().")})
+
+    done = _review(world, "note.md")
+
+    assert done.returncode == 0, done.stderr
+    report = _report(world)
+    assert ("<a " in report, "<img" in report, "[e]()" in report) == (False, False, True)

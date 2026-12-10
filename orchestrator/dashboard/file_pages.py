@@ -406,6 +406,7 @@ def _render_code(self, tokens, idx, options, env) -> str:
 def _markdown(*, inert: bool) -> MarkdownIt:
     renderer = MarkdownIt("commonmark", {"html": False}).enable("table")
     if inert:
+        renderer.disable(["link", "image"])      # `[e]()` would pass `validateLink` as `<a href="">`
         renderer.validateLink = lambda url: False
         return renderer
     renderer.inline.ruler.before("escape", "math", _math_rule)
