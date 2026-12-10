@@ -1278,3 +1278,18 @@ def test_an_interrupted_authors_error_stream_cannot_name_the_failure(tmp_path):
     report = _report(world)
     assert ("AUTHOR-TEXT" in report, "AUTHOR-TEXT" in out) == (False, False)
     assert "interrupted" in _failed_row(report)
+
+
+def test_a_revision_name_chosen_by_the_author_cannot_forge_a_terminal_line(tmp_path):
+    world = _world(tmp_path, NEVER)
+    _stand_in(world, 'if seat == "author":\n',
+              'if seat == "author":\n'
+              '    revision = "subject/r\\nround 9  claude   accept FORGED\\r.md"\n'
+              '    (root / revision).write_text(docs[-1].read_text() + "More.\\n")\n'
+              '    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(\n'
+              '        json.dumps({"doc": revision, "replies": "renamed"}))\n'
+              '    sys.exit(0)\n')
+
+    done = _review(world, "note.md", "--rounds", "2")
+
+    assert ("\r" in done.stdout, [line for line in done.stdout.splitlines() if line.startswith("round 9")]) == (False, [])

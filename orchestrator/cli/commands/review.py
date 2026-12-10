@@ -483,14 +483,23 @@ def _finish(folder: Path, code: int | None, signals: Signals) -> int:
     panel = collect(folder, run_dir, signal.Signals(ended).name if ended else None)
     (folder / "report.html").write_text(render_review(panel), encoding="utf-8")
     for line in summary_lines(panel):
-        print(line)
+        print(printable(line))
     if ended:
         print(f"interrupted ({signal.Signals(ended).name}). Continue with: {resume_command(folder)}")
         return 128 + ended
     if not panel["complete"]:
-        print(incomplete_line(panel, folder))
+        print(printable(incomplete_line(panel, folder)))
         return 1
     return 0
+
+
+CONTROL = {code: f"\\x{code:02x}" for code in (*range(0x20), *range(0x7f, 0xa0))}
+
+
+def printable(line: str) -> str:
+    """`line` with each control character as `\\xNN`: a name the author chose (its revision's) cannot start a
+    forged line or rewrite one on the terminal."""
+    return line.translate(CONTROL)
 
 
 def duration(ms: int | None) -> str:
