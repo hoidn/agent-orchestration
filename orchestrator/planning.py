@@ -161,8 +161,12 @@ def reference_text(reference: str, bindings: Bindings) -> str:
     return head + "\n".join(lines) + "\n"
 
 
-def _render_report(diagnostic: LispFrontendDiagnostic, source: str) -> str:
+def _render_report(diagnostic: LispFrontendDiagnostic, source: str, bindings: Bindings) -> str:
     start = diagnostic.span.start
+    if diagnostic.code == "command_adapter_missing_contract":  # the compiler's advice is to edit commands.json
+        granted = ", ".join(sorted(bindings.commands)) or "none"
+        return (f"{start.line}:{start.column}: [{diagnostic.code}] this command is not granted; the granted commands "
+                f"are {granted}. If the job needs another command, decline it and name the command row it needs")
     lines = [f"{start.line}:{start.column}: [{diagnostic.code}] {diagnostic.message}",
              *(f"note: {note}" for note in diagnostic.notes)]
     if diagnostic.code == "frontend_parse_error" and diagnostic.message in PAREN_MESSAGES:
@@ -189,7 +193,7 @@ def check_plan(plan_dir: Path | str, bindings: Bindings, *, allow_prompt_command
         result = build_closed_program_bundle(request)
     except LispFrontendCompileError as exc:
         source = (plan_dir / "plan.orc").read_text(encoding="utf-8", errors="replace")
-        return CheckResult(False, _render_report(exc.diagnostics[0], source), None, None)
+        return CheckResult(False, _render_report(exc.diagnostics[0], source, bindings), None, None)
     except (OSError, UnicodeError) as exc:
         return CheckResult(False, f"1:1: [plan_unreadable] {exc}", None, None)
     except RecursionError:

@@ -72,3 +72,13 @@ def test_the_parenthesis_note_is_linear_and_bounded(tmp_path):
     notes = paren_notes(source)
     assert time.monotonic() - started < 2
     assert notes and sum(len(note) for note in notes) < 2000
+
+
+def test_an_ungranted_command_gets_a_hint_to_decline_not_to_edit_commands_json(tmp_path):
+    from tests.test_plan_apply_cli import BINDINGS, demo_plan
+    source = demo_plan().replace("(command-result tests :returns CheckRun)", "(command-result docker :returns CheckRun)")
+    assert source != demo_plan()
+    directory, loaded = plan_dir(tmp_path, source, BINDINGS)
+    report = check_plan(directory, loaded).report
+    assert "commands.json" not in report
+    assert "not granted" in report and "tests" in report and "decline" in report
