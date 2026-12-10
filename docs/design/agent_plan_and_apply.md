@@ -8,14 +8,26 @@ runs it, what it must return, the largest number of times it can run, the exact 
 approves it by its digest. Then it runs, with validation and resume as any workflow does. The
 language is the plan format an agent emits; nobody is asked to learn it.
 
-**Status.** `Proposed, not accepted` (2026-12-09). Built on branch `pivot/plan-apply` and tested
-with stand-in agents; the [plan](../plans/2026-12-09-agent-plan-and-apply-plan.md)'s tasks and
-ledger say which parts. Three small live checks have run (the plan's ledger: L1, L1b with L1c, and
-L2): they count accepted drafts and one applied plan; nothing has been judged. It was written for a
-one-week track, from probes of the code at `2af5ad09c` with stand-in agents and no provider call.
-Not copy-safe guidance: `plan` and `apply` are not in the help or the CLI contract. What works today is `compile`,
-`run` and `resume` with explicit manifest flags ([CLI contract](../../specs/cli.md)); the
-[transcript](#the-intended-flow-on-one-job) marks which of its lines today's commands print.
+**Status.** `Proposed, not accepted` (2026-12-09). Partly built, on branch `pivot/plan-apply`, and
+tested with stand-in agents only; [Built and not built](#built-and-not-built) lists each contract.
+Three small live checks have run (the [plan](../plans/2026-12-09-agent-plan-and-apply-plan.md)'s
+ledger: L1, L1b with L1c, and L2): they count accepted drafts and one applied plan; nothing has been
+judged. The design was first written from probes of the code at `2af5ad09c` with stand-in agents
+(the [findings](#what-is-true-today)). Not copy-safe guidance: `plan` and `apply` are unlisted in
+the help, and the [CLI contract](../../specs/cli.md) marks them proposed; the
+[transcript](#the-intended-flow-on-one-job) is the proposed output, not what the code prints.
+
+### Built and not built
+
+| Contract | State |
+| --- | --- |
+| PA-1, PA-3, PA-6 to PA-12, PA-14, PA-16, PA-17 (but its `plan --check` line and the card without `--approve`), PA-19 to PA-25 | built; stand-in tests in `tests/test_plan_*.py` |
+| PA-2 | refusals built (`plan_bindings_missing`, `plan_bindings_invalid` for each listed entry); the starter document is not built |
+| PA-4 | a planning run is an ordinary run and resumes; `plan --check` after a resumed run is not built |
+| PA-5 (`plan --check`, `plan --reference`) | not built |
+| PA-13 | built as stated, except loop headings: the card has no loop heading, each row's count already includes its loops |
+| PA-15 | the "not limited" line is built, and `plan` says before planning that the planner runs unconfined; the per-role launch command lines are not built |
+| the skill surface | not built |
 
 **What it owns and what it consumes.** It owns the two commands, the bindings file, the plan
 directory, the plan rules (a narrower set of programs than the compiler accepts), the card, the
@@ -40,7 +52,7 @@ live check and the kill criterion.
    that holds for every run of that program, because the program is closed and its loop bounds are
    literals. A plan whose bound cannot be computed is refused.
 4. **Approval is the digest.** `plan` prints an `apply` command that carries the digest of exactly
-   the program and job shown; `apply` recompiles and refuses anything else. This follows the
+   the program, job and bindings file shown; `apply` recompiles and refuses anything else. This follows the
    existing `resume --accept-changes=plan-<token>`.
 5. **A plan cannot grant itself anything.** Roles, models and command lines come from a bindings
    file the person wrote. Compilation never reads a manifest the planner could have written.
@@ -193,9 +205,10 @@ failing test suite is a value the plan routes on, not a failed run ([F13](#what-
 
 | File | Written by | Content |
 | --- | --- | --- |
-| `plan.orc` | the check, from the source the planner returned (or by the session, on the skill surface) | module `plan`, entry `run ((job String))` |
+| `plan.orc` | the check, from the source the planner returned | module `plan`, entry `run ((job String))` |
 | `providers.json`, `commands.json` | the tool, from the bindings | the only manifests any compile of the plan reads |
-| `plan.json` | the tool | `schema`, the job, the bindings file's path and sha256, the planning run id; it marks the directory as a plan directory |
+| `plan.json` | the tool, before the planner starts and again after it ends | `schema`, the job, the bindings file's path and sha256; it marks the directory as a plan directory |
+| `approved/<id>/` | `apply`, one per invocation | the four files above as `apply` read them, checked and run (PA-17) |
 | `planner.providers.json`, `planner.commands.json` | the tool, by `plan JOB` only | the planning run's own bindings (the planner's template; the check command); no compile of the plan reads them |
 
 ### The plan rules
@@ -212,6 +225,11 @@ goes back to the planner like one.
 | `plan_role_unknown` | each provider site's template, `:model` literal and `:effort` literal equal one role's | the model is on the card and was chosen by the person ([F5](#what-is-true-today)) |
 | `plan_command_arguments` | a command site passes no argument and no input document | the card shows the whole command line ([F10](#what-is-true-today)) |
 | `plan_too_many_steps` | the agent-step bound is at most `max_agent_steps` | the person's limit, enforced before any call |
+| `plan_bound_below_one` | every loop or map bound is at least 1 | a bound of 0 or below would subtract steps from the total and hide them |
+| `plan_command_unknown` | each command site's boundary is a row of the bindings and runs exactly that row's command line through the wrapper | the compiler also resolves built-in adapters, whose command line is no row of the person's |
+| `plan_name_invalid` | each site label part, type name and field name has at most 80 characters and no control or bidirectional formatting character | the card prints them on a terminal; every model-chosen string printed is also escaped |
+
+A draft nested too deeply to check is refused as `plan_nested_too_deep`.
 
 One more check runs after the rules: the prompt tripwire, `plan_prompt_command_ungranted`. A
 command line in an agent step's prompt is a backticked span of two or more words, a line that
@@ -252,7 +270,7 @@ Each contract is stated so that a test with stand-in agents can check it.
   `JOB` is one non-empty argument. Without `--bindings`, `plan-bindings.json` in the current
   directory is used. `--max-cost-usd` is the existing spend cap, applied to the planning run.
 - **PA-2 (no bindings, no launch).** A missing bindings file exits 2 with `[plan_bindings_missing]`
-  and prints a starter document. An invalid one exits 2 with `[plan_bindings_invalid]` naming the
+  and prints a starter document (not built). An invalid one exits 2 with `[plan_bindings_invalid]` naming the
   entry: unknown key, unknown template, missing model or effort, empty `argv`, two roles with the
   same template, model and effort, `max_agent_steps` below 1. In both cases no provider is launched
   and no directory is created.
@@ -260,19 +278,19 @@ Each contract is stated so that a test with stand-in agents can check it.
   [its table](#the-plan-directory), stdout ends with the card and
   one `orchestrator apply <dir> --approve <digest>` line. Exit 1: the planner ended without an
   accepted draft; stderr lists each refused draft's report; no `apply` line is printed. Exit 2: a
-  refusal before planning. Exit 3: the planner declined the job (PA-7a); stdout lists each refused
+  refusal before planning, or `[plan_bindings_changed]` (PA-23). Exit 3: the planner declined the job (PA-7a); stdout lists each refused
   draft's report, then `declined <reason>` and one `missing <item>` line per item; the plan
   directory holds no `plan.orc` and no `apply` line is printed.
 - **PA-4 (a planning run is a run).** Planning creates an ordinary run of the packaged planner. Its
   id and directory are printed as `run` prints them, `report` and the dashboard show it, and
   `orchestrator resume <run_id>` continues an interrupted one. After a resumed planning run
-  completes, `orchestrator plan --check <dir>` prints the card.
-- **PA-5 (`--check`).** `orchestrator plan --check DIR [--bindings FILE]` checks the `plan.orc` in
+  completes, `orchestrator plan --check <dir>` prints the card (not built: PA-5).
+- **PA-5 (`--check`; not built).** `orchestrator plan --check DIR [--bindings FILE]` checks the `plan.orc` in
   `DIR` without a planner: it rewrites the two manifests from the bindings, compiles, applies the
   plan rules, and prints the diagnostics (exit 2) or the card and the `apply` line (exit 0). It
   refuses a directory that holds `providers.json` or `commands.json` without a `plan.json`
-  (`[plan_dir_not_a_plan]`), so it never overwrites a person's manifests.
-  `orchestrator plan --reference` prints the planner reference with this workspace's roles,
+  (`[plan_dir_not_a_plan]`), so it never overwrites a person's manifests; `plan --out DIR` refuses
+  such a directory the same way (built). `orchestrator plan --reference` prints the planner reference with this workspace's roles,
   commands and limit filled in.
 
 ### The repair loop
@@ -305,32 +323,36 @@ Each contract is stated so that a test with stand-in agents can check it.
   same three inputs give the same bytes.
 - **PA-12 (complete).** The card has one row per effect site of the closed program; the number of
   rows equals `sites`.
-- **PA-13 (rows).** An agent row shows the site's label, the first 48 characters of its prompt, the
-  role with its template, model and effort, the result type with its field names, and the site's
-  bound. A command row shows the label, the command line from the bindings, the result type and the
-  bound. A loop is shown as a heading with its literal bound. The card ends with every agent step's
+- **PA-13 (rows).** An agent row shows the site's label, the template, model and effort, the result
+  type with its field names, and the site's bound. A command row shows the label, the command line
+  from the bindings (each argument quoted), the result type and the bound. Each row's bound already
+  includes the loops around it; there is no loop heading. The card ends with every agent step's
   prompt in full, as the agent receives it with `{name}` where a value is filled in; the prompts are
   part of the program, so the digest covers them.
 - **PA-14 (totals are true).** The card states the agent-step bound, the bound per model and the
   command bound. In any run of the plan that is not resumed, the number of steps started at each
   site, per model and in total is at most the stated bound. The test runs a plan whose stand-in
   reviewer never accepts, so every loop reaches its limit, and counts the stand-ins' invocations.
-- **PA-15 (what is not limited).** The card prints, for each role in use, the template's launch
-  command as the registry holds it (with its bypass flag where there is one), and one line naming
-  what the plan does not limit: what an agent step reads, writes or runs; its duration; its tokens;
-  repeats caused by `resume`.
+- **PA-15 (what is not limited).** The card prints one line naming what the plan does not limit:
+  what an agent step reads, writes or runs, the planner's included; its duration; its tokens;
+  repeats caused by `resume`. `plan` says on stderr before planning that the planner runs
+  unconfined. Not built: a line per role in use with the template's launch command as the registry
+  holds it.
 
 ### Approval and `apply`
 
 - **PA-16 (the digest).** The plan digest is the sha256 of the canonical JSON of
-  `{"job": <job>, "program": <program_digest>}`. The program digest covers the source, the provider
-  bindings and every command row ([F11](#what-is-true-today)).
+  `{"bindings_sha256": <the bindings file's sha256>, "job": <job>, "program": <program_digest>}`.
+  The program digest covers the source, the provider bindings and every command row
+  ([F11](#what-is-true-today)). The card prints the job as the digest covers it.
 - **PA-17 (approval).** `orchestrator apply DIR --approve DIGEST` compiles the three files in `DIR`,
   applies the plan rules and computes the plan digest. Unless it equals `DIGEST` in full, the
-  command exits 2 with `[plan_not_approved]`, prints both digests and the `plan --check` command,
-  and creates no run. Editing one character of `plan.orc`, a row of either manifest or the job in
-  `plan.json` after approval gives that refusal. Without `--approve`, the command exits 2 and
-  prints the card.
+  command exits 2 with `[plan_not_approved]`, prints both digests, and creates no run. Editing one
+  character of `plan.orc`, a row of either manifest, the job in `plan.json` or the bindings file
+  after approval gives that refusal; a `plan.json` that is not an object with string `job`,
+  `bindings` and `bindings_sha256` gives `[plan_json_invalid]`. Not built: printing the
+  `plan --check` command, and printing the card when `--approve` is missing (argparse refuses the
+  command, exit 2).
   `apply` reads the four files once into a fresh private directory under `DIR/approved/`, checks
   that copy and runs it, so a write to `DIR` after the check does not reach the run. Not closed: a
   process of the same user that writes into that fresh copy between `apply`'s check and the run's
@@ -338,15 +360,17 @@ Each contract is stated so that a test with stand-in agents can check it.
   different program before its first step. A plan the [prompt tripwire](#the-plan-rules) flags is
   refused with `[plan_prompt_command_ungranted]` unless `--allow-prompt-commands` is given.
 - **PA-18 (what approval is).** Approval means that someone ran `apply` with the digest of exactly
-  this program and job. The tool does not know whether a person or an agent typed it. In an agent
+  this program, job and bindings file. The tool does not know whether a person or an agent typed it. In an agent
   session the approval is the CLI's permission prompt for that command; a session that bypasses
   permission prompts can approve its own plan, and this design does not prevent it.
 - **PA-19 (an applied plan is a run).** After the check, `apply` starts an ordinary run of
   `plan.orc` with entry `plan::run`, the plan directory's two manifests as explicit flags and the
-  recorded job as input `job`. Output lines, exit codes, `resume`, `report` and
-  `resume --accept-changes` after an edit are those of [`run`](../../specs/cli.md). `apply` accepts
-  `--max-cost-usd`, `--quiet`, `--chat`, `--no-chat` and `--allow-prompt-commands`, and no
-  `--input`.
+  recorded job as input `job`. Output lines, exit codes, `resume` and `report` are those of
+  [`run`](../../specs/cli.md). `apply` accepts `--max-cost-usd`, `--quiet`, `--chat`, `--no-chat`
+  and `--allow-prompt-commands`, and no `--input`, `--max-retries` or `--retry-delay`: a retry
+  would start a step again beyond the card's bound. `resume` of an applied plan's run refuses
+  `--max-retries` and `--accept-changes` with `[plan_resume_refused]`; an accepted change would run
+  a program the plan rules and the digest never saw.
 
 ### What a generated plan can never do
 
@@ -361,14 +385,16 @@ Each contract is stated so that a test with stand-in agents can check it.
   [tripwire](#the-plan-rules) catches the honest case and is not containment.
 - **PA-21 (agents and models).** Every agent step uses a role of the bindings file with that role's
   template, model and effort.
-- **PA-22 (manifests).** No compile of a plan reads a manifest by default discovery. `plan`,
-  `plan --check` and `apply` pass both manifest paths explicitly; `plan` and `plan --check` write
-  both files from the bindings immediately before compiling. A stand-in planner that writes a wider
+- **PA-22 (manifests).** No compile of a plan reads a manifest by default discovery. `plan` and
+  `apply` pass both manifest paths explicitly; `plan` writes both files from the bindings
+  immediately before compiling. Every command row runs `python -P -m orchestrator.planning`, so a
+  file the planner or a step writes into the workspace (an `orchestrator/` package) cannot replace
+  the wrapper. A stand-in planner that writes a wider
   `commands.json` into the plan directory and returns a plan that uses it does not get exit 0
   (PA-10).
 - **PA-23 (the bindings file).** `plan` reads the bindings once, before the planner starts. If the
   file's bytes differ when the planner has ended, `plan` exits 2 with `[plan_bindings_changed]` and
-  prints no `apply` line.
+  prints no `apply` line; `apply` refuses bindings whose sha256 differs from `plan.json`'s.
 - **PA-24 (bounds).** No plan that passes the check can start more agent steps in one unresumed run
   than its card states, and no card states more than `max_agent_steps`.
 - **PA-25 (not promised).** A plan's agent steps, and the planner itself, run as the templates
@@ -378,6 +404,12 @@ Each contract is stated so that a test with stand-in agents can check it.
   The planner does use this: in the first live check (plan ledger, L1), four of eight `claude-haiku-5-5`
   planners wrote scratch drafts outside their workspace (its parent directory and `/tmp`). `plan`
   says so before it starts, and the card's "not limited" line names it.
+- **Stated limits (not closed).** The digest covers command lines, not the files they execute. A
+  pre-planted `approved` symbolic link in a plan directory is followed. A second `apply` of the same
+  plan is a new run with the same bound. The compiler's build files are read back after the build,
+  a window in which a process of the same user could change them. A planner that edits
+  `plan-bindings.json` is refused for that plan (PA-23), but the edited file stays for the next
+  plan. The compiler ignores unknown keywords on `command-result` (not this design's).
 
 ## The Intended Flow On One Job
 
@@ -464,7 +496,7 @@ $ orchestrator resume 20261209T201803Z-cb9g8z
 
 In the probe the reviewer's bad verdict came from a stand-in told to return `"yes"`, and the times
 were under two seconds; the durations and the digest above are placeholders. A real reviewer that returns an
-invalid result stops the run in the same way, because the runtime does not retry within a run.
+invalid result stops the run in the same way: `apply` takes no `--max-retries` (PA-19).
 
 ## The Planner Workflow
 
@@ -521,8 +553,8 @@ returns `Check`. A declined draft is not checked (PA-7a). The draft limit is the
 for it has no user yet.
 
 The planner's template is unconfined ([F12](#what-is-true-today)), so a planner may write its draft
-to a scratch file and run `orchestrator plan --check` itself before answering. The reference does
-not ask for that and no contract depends on it; the loop above is what the tests cover.
+to a scratch file and compile it itself before answering (in L1 and L2 planners did). The reference
+does not ask for that and no contract depends on it; the loop above is what the tests cover.
 
 ### Hints
 
@@ -705,7 +737,7 @@ command line; and the largest number of agent steps a plan may reach.)
 
 ## The Skill Surface
 
-Kept, as one file, built last. Both CLIs load a `SKILL.md` from a skills directory: Claude Code from
+Not built. Kept, as one file, built last. Both CLIs load a `SKILL.md` from a skills directory: Claude Code from
 `.claude/skills/<name>/SKILL.md` in a project or `~/.claude/skills/<name>/SKILL.md`
 ([public documentation](https://code.claude.com/docs/en/skills.md)), Codex from `.agents/skills` in
 a repository ([public documentation](https://developers.openai.com/codex/skills); its pages differ
@@ -825,7 +857,7 @@ the coordinator if the track goes ahead. Until then readers use `compile`, `run`
 
 ## Not Verified While Designing
 
-- `python -m orchestrator.planning exec` and `check` as command rows. The probe used scratch scripts;
+- `python -P -m orchestrator.planning exec` and `check` as command rows. The probe used scratch scripts;
   the executor has a path for package modules (`StepExecutor._ensure_orchestrator_module_on_pythonpath`,
   `_check_package_module_origin` in `workflow/evaluated/commands.py`) that was read, not run.
 - That `:model` and `:effort` given as workflow inputs reach the planner's template. The planner

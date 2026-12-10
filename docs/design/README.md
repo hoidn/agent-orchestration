@@ -53,6 +53,7 @@ Read the one for a feature when you use it.
 | [workflow_lisp_effect_ledger_simplification.md](workflow_lisp_effect_ledger_simplification.md) | Inference-default procedure effects | Implemented at 2.39 |
 | [workflow_lisp_procedure_first_reuse_contract.md](workflow_lisp_procedure_first_reuse_contract.md) | Procedure boundary roles, lowering identity, effects | Accepted; adoption gated |
 | [cross_vendor_review_panel.md](cross_vendor_review_panel.md) | `orchestrator review`: a panel of referees from different vendors' CLIs on one document or change, and its self-contained report | Implemented with stand-in referees, not accepted for outside use; not yet run against real agents; [guide](../review_panel.md), [plan](../plans/2026-12-09-cross-vendor-review-panel-plan.md) |
+| [agent_plan_and_apply.md](agent_plan_and_apply.md) | `orchestrator plan` and `apply`: an agent drafts a workflow for a one-sentence job, the compiler and the plan rules check it, a person approves a card computed from the checked program by its digest, then it runs | Proposed, not accepted; partly built on branch `pivot/plan-apply` with stand-in tests; small live checks only, nothing judged; [plan](../plans/2026-12-09-agent-plan-and-apply-plan.md) |
 | [workflow_lisp_value_and_continuation_composition.md](workflow_lisp_value_and_continuation_composition.md) | Union prompt inputs, rich loop values, helper composition | Current for Increments 1–3 |
 
 ## Tooling, Compiler Internals And Research Apparatus

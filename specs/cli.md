@@ -1714,6 +1714,37 @@ orchestrator review --check
   it was; `128 + signal` after SIGINT, SIGHUP or
   SIGTERM (`130`, `129`, `143`).
 
+### Plan and apply (`orchestrator plan`, `orchestrator apply`; proposed)
+
+Status: proposed and partly built; unlisted in the top-level help; tested with stand-in agents only.
+The [design](../docs/design/agent_plan_and_apply.md) owns the contracts (PA-1 to PA-25) and lists
+which are built. Not copy-safe guidance.
+
+```text
+orchestrator plan JOB [--bindings FILE] [--out DIR] [--max-cost-usd USD]
+orchestrator apply DIR --approve DIGEST [--allow-prompt-commands] [--max-cost-usd USD] [--quiet] [--chat|--no-chat]
+```
+
+- `plan` reads `plan-bindings.json` (or `--bindings FILE`), runs the packaged planner as an ordinary
+  run, checks its last draft itself, and prints the card, the digest and one
+  `orchestrator apply DIR --approve DIGEST` line. Exit 0 with a plan; 1 without an accepted draft;
+  2 for a refusal before planning (`plan_bindings_missing`, `plan_bindings_invalid`,
+  `plan_dir_not_a_plan`) or `plan_bindings_changed`; 3 when the planner declines the job (its
+  reason and what is missing are printed, and no plan is written).
+- `apply` copies the plan directory's four files once, checks the copy and runs it only when its
+  digest (job, program and bindings file) equals `--approve`; otherwise exit 2 with
+  `plan_not_approved` or `plan_json_invalid`, and no run. A plan whose card flags a prompt naming an
+  ungranted program is refused with `plan_prompt_command_ungranted` unless
+  `--allow-prompt-commands` is given. `apply` takes no `--input`, `--max-retries` or
+  `--retry-delay`.
+- `resume` of an applied plan's run refuses `--max-retries` and `--accept-changes`
+  (`plan_resume_refused`).
+- Plan-rule refusal codes: `plan_entry_signature`, `plan_effect_unsupported`,
+  `plan_bound_not_literal`, `plan_bound_below_one`, `plan_role_unknown`, `plan_command_unknown`,
+  `plan_command_arguments`, `plan_name_invalid`, `plan_too_many_steps`, `plan_nested_too_deep`.
+- "Plan" here is a checked workflow a person approves; the plan that `resume --accept-changes`
+  prints after an edit is another thing.
+
 ### Extended CLI Options
 
 ```bash

@@ -2,9 +2,12 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** proposed on 2026-12-09 with its [design](../design/agent_plan_and_apply.md), which is
-`Proposed, not accepted`. Not selected. No task starts before an independent review of the design
-and the coordinator's word. This plan selects no roadmap work and approves no spend.
+**Status:** in progress on branch `pivot/plan-apply` (2026-12-09); its
+[design](../design/agent_plan_and_apply.md) is `Proposed, not accepted` and lists what is built.
+Tasks 1 and 2 are built with stand-in tests, with the card, digest and grant contracts of Task 4 in
+part; Tasks 5 to 7 and the skill file are not built. The coordinating session approved the live
+checks L1, L1b, L1c, L2 and L3 (each spend row in the [ledger](#ledger)); L1 to L2 have run and L3 is
+frozen there. Nothing has been judged for quality.
 
 **Goal:** `orchestrator plan "<job>"` has an agent draft a workflow, sends the compiler's refusals
 back to it for at most five drafts, and prints a summary computed from the checked program with a
@@ -41,6 +44,9 @@ acceptance criteria, and each task names the ones it closes.
 - **No compiler, runtime or provider change.** Nothing under `orchestrator/workflow_lisp/`,
   `orchestrator/workflow/`, `orchestrator/contracts/` or `orchestrator/providers/` is edited. A task
   that seems to need such a change stops ([terminal blockers](#terminal-blocker-conditions)).
+  Exceptions, each in the ledger: the `gpt-6.2-astra` row of `orchestrator/providers/price_table.json`
+  (L1c's spend row), and the refusal in `orchestrator/cli/commands/resume.py` of `--max-retries`
+  and `--accept-changes` on an applied plan's run.
 - **Footprint.** New: `orchestrator/planning.py`, `orchestrator/planning_assets/planner.orc`,
   `orchestrator/planning_assets/reference.md`, `orchestrator/cli/commands/plan.py`, the test modules
   named below, `skills/plan-checked-workflow/SKILL.md`, `experiments/plan_apply_check/`. Edited:
@@ -290,9 +296,9 @@ No generated differential against `main` is owed: no compiler file changes, and 
 
 ## Gated Live Checks
 
-Neither check is approved. The track is a new line that is not on the roadmap, so under the budget
-delegation in `AGENTS.md` the coordinator asks the owner before approving either. The implementer
-starts nothing; a spend row goes into the [ledger](#ledger) before the first call.
+Each check runs only after its spend row in the [ledger](#ledger), approved by the coordinating
+session under `AGENTS.md`, "Spend and experiments" (2026-12-09). L1 and L2 below are the first
+terms; L1b, L1c and L3 are defined in their ledger rows.
 
 ### L1: can a cheap model write a plan that passes?
 
