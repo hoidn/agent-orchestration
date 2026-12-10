@@ -961,6 +961,9 @@ the owner can amend any of them.
   Nothing else is required for a pilot.
 - The `AGENTS.md` experiment rules apply unchanged, including the owner's
   cost default of 2026-11-11: as many experiment calls as possible on Haiku.
+  The cost default does not choose the model that writes, repairs or mutates
+  a workflow: that author is a strong model (`AGENTS.md`, "Who writes a
+  workflow", owner, 2026-12-09).
 
 ## Review record
 
