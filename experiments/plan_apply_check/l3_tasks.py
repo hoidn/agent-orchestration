@@ -65,9 +65,24 @@ def source_package(pid: str) -> Path:
     return b.HERE / "tasks" / pid if (b.HERE / "tasks" / pid).is_dir() else BUILT / pid
 
 
-def later_candidates(tip: str) -> list[dict]:
-    """Task 11's pool: commits reachable from `tip` but not from the miner's tip, absent from study 2's list,
-    of T3 size and fix-worded within the first build's limits, or of T4 size; rank order."""
+def wanted(cand: dict, tiers_wanted: tuple[str, ...]) -> bool:
+    """A later candidate of one of `tiers_wanted`: a T4 as it is, any other tier only when fix-worded. Task 11 mines
+    T3 and T4; the coordinator's 2026-12-10 extension adds fix-worded T1 and T2."""
+    return cand["tier"] in tiers_wanted and (cand["tier"] == "T4" or bool(b.FIX_WORDS.search(cand["message"])))
+
+
+def admitted_uses() -> dict[str, int]:
+    """Each source file's count of tasks the earlier mining rounds admitted, so the share cap spans the rounds."""
+    uses: dict[str, int] = {}
+    for row in mined_rows():
+        for f in row["source_files"]:
+            uses[f] = uses.get(f, 0) + 1
+    return uses
+
+
+def later_candidates(tip: str, tiers_wanted: tuple[str, ...]) -> list[dict]:
+    """Task 11's pool: commits reachable from `tip` but not from the miner's tip, absent from study 2's list and
+    from earlier rounds, of a wanted tier (`wanted`); rank order."""
     old = set(subprocess.run(["git", "-C", str(b.ROOT), "rev-list", b.TIP], check=True, capture_output=True,
                              text=True).stdout.split())
     known = {r["commit"] for r in rows()} | {r["commit"] for r in mined_rows()}
@@ -77,7 +92,7 @@ def later_candidates(tip: str) -> list[dict]:
         cand["tier"] = tiers.tier_of(len(cand["source_files"]), cand["source_lines"], cand["source_added"],
                                      cand["subject"])
         fresh = cand["commit"] not in old and cand["commit"] not in known
-        if fresh and (cand["tier"] == "T4" or cand["tier"] == "T3" and b.FIX_WORDS.search(cand["message"])):
+        if fresh and wanted(cand, tiers_wanted):
             cand["statement"] = tiers.tier_statement(cand["tier"], cand)
             chosen.append(cand)
     return chosen
@@ -105,18 +120,20 @@ def append_admitted(admitted: list[dict], evaluated: dict, pkgs: Path, tip: str)
     return added
 
 
-def mine(work: Path, tip: str, workers: int = 6) -> None:
+def mine(work: Path, tip: str, tiers_wanted: tuple[str, ...], workers: int = 6) -> None:
     """Task 11 on the history after the miner's tip: `build_tasks.evaluate_all` (screening, split, leak, provider
     guard, five-run oracle in both forms, leak audit) on every candidate, then rank-order admission under the
     source-file share cap; the admitted check-withheld packages appended."""
-    cands = later_candidates(tip)
+    cands = later_candidates(tip, tiers_wanted)
     print(len(cands), "candidates", flush=True)
     evaluated: dict = {}
     b.evaluate_all(cands, evaluated, work, workers, b.RUNS, withheld=forms.withhold)
-    admitted, skipped = b.admit(cands, evaluated, cap=len(cands), uses={})
+    admitted, skipped = b.admit(cands, evaluated, cap=len(cands), uses=admitted_uses())
     BUILT.mkdir(exist_ok=True)
     added = append_admitted(admitted, evaluated, work / "pkgs", tip)
-    (HERE / "mined_screening.json").write_text(json.dumps({
+    suffix = "" if tiers_wanted == ("T3", "T4") else "_" + "_".join(tiers_wanted).lower()
+    name = f"mined_screening{suffix}.json"
+    (HERE / name).write_text(json.dumps({"tiers": list(tiers_wanted),
         "tip": tip, "candidates": [c["id"] for c in cands], "skipped": skipped,
         "rows": {c["id"]: {k: v for k, v in evaluated[c["id"]].items() if k in ("reason", "visible", "hidden")}
                  for c in cands if c["id"] in evaluated}}, indent=1, sort_keys=True) + "\n")
@@ -322,6 +339,7 @@ def main(argv: list[str]) -> int:
                                             "oracle"))
     parser.add_argument("--work", type=Path)
     parser.add_argument("--tip")
+    parser.add_argument("--tiers", default="T3,T4", help="mine: the wanted tiers, comma-separated")
     args = parser.parse_args(argv)
     if args.command == "copy":
         copy()
@@ -334,7 +352,7 @@ def main(argv: list[str]) -> int:
     elif args.command == "fitness":
         fitness()
     elif args.command == "mine":
-        mine(args.work.resolve(), args.tip)
+        mine(args.work.resolve(), args.tip, tuple(args.tiers.split(",")))
     else:
         {"rehide": rehide, "leak": leak, "anchors": anchor_check}[args.command](args.work.resolve())
     return 0

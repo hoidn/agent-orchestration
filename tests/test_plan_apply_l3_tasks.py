@@ -64,3 +64,22 @@ def test_a_task_already_listed_refuses_the_write(l3):
     with pytest.raises(SystemExit, match="exists already"):
         l3_tasks.append_admitted([candidate("old0000000")], {"old0000000": {"visible": "v", "hidden": []}},
                                  l3 / "pkgs", "tip")
+
+
+@pytest.mark.parametrize("tier,message,tiers,wanted", [
+    ("T4", "add a feature", ("T3", "T4"), True),
+    ("T3", "add a feature", ("T3", "T4"), False),
+    ("T3", "fix the parser", ("T3", "T4"), True),
+    ("T1", "fix the parser", ("T3", "T4"), False),
+    ("T1", "fix the parser", ("T1", "T2"), True),
+    ("T2", "refactor the parser", ("T1", "T2"), False),
+    ("T4", "add a feature", ("T1", "T2"), False),
+])
+def test_a_later_candidate_is_wanted_by_its_tier_and_wording(tier, message, tiers, wanted):
+    assert l3_tasks.wanted({"tier": tier, "message": message}, tiers) is wanted
+
+
+def test_a_second_mining_round_counts_the_source_files_earlier_rounds_admitted(l3):
+    (l3 / "mined.jsonl").write_text(json.dumps({"id": "aaaaaaaaaa", "source_files": ["a.py", "b.py"]}) + "\n"
+                                    + json.dumps({"id": "bbbbbbbbbb", "source_files": ["a.py"]}) + "\n")
+    assert l3_tasks.admitted_uses() == {"a.py": 2, "b.py": 1}
