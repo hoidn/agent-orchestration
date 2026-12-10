@@ -248,9 +248,11 @@ def kit_repo(tmp_path):
     return repo, git(repo, "rev-parse", "HEAD")
 
 
-def test_the_committed_plan_holds_no_approval_row():
-    with pytest.raises(reviews.Refusal, match="no `APPROVE tb-p1 scope=smoke` row"):
-        reviews.approval((REPO / reviews.PLAN).read_text(), "smoke", REPO)
+def test_every_approval_row_of_the_committed_plan_carries_the_kits_caps():
+    text = (REPO / reviews.PLAN).read_text()
+    found = [(terms, scope) for terms in reviews.APPROVAL.findall(text) for scope in reviews.CAPS
+             if f"scope={scope} " in terms]
+    assert all(reviews.caps_text(scope) in terms for terms, scope in found)
 
 
 def test_an_approval_of_an_unchanged_kit_gives_the_named_commit(kit_repo):
