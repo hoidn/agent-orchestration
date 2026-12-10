@@ -124,9 +124,17 @@ def _highest_tier(table: Mapping) -> Mapping:
 def cache_neutral(table: Mapping) -> Mapping:
     """The table with cache reads and cache writes at the model's plain input rate: what tokens cost when it does
     not matter whether a call ran after a warm cache (`tune`'s comparison). A model without an input rate is kept."""
-    models = {model: {**rates, 'cache_read': rates['input'], 'cache_write': rates['input']} if 'input' in rates
-              else rates for model, rates in table['models'].items()}
-    return {**table, 'models': models}
+    return {**table, 'models': {model: _neutral(rates) for model, rates in table['models'].items()}}
+
+
+def _neutral(rates: Mapping) -> Mapping:
+    """`rates` (a model's row or its `long_context` tier) with cache reads and writes at its own input rate."""
+    if 'input' not in rates:
+        return rates
+    neutral = {**rates, 'cache_read': rates['input'], 'cache_write': rates['input']}
+    if 'long_context' in rates:
+        neutral['long_context'] = _neutral(rates['long_context'])
+    return neutral
 
 
 def cap_cost(usage, table: Mapping) -> float | None:
