@@ -5569,6 +5569,8 @@ def _elaborate_effect_binding_to_body(
     compile_time_bindings: Mapping[str, object],
     active_phase_scope: WccPhaseScope | None = None,
 ) -> WccBody:
+    # The command scope is left out: an operand's bindings do not depend on it, and only the real elaboration binds.
+    probe_bindings = {key: value for key, value in compile_time_bindings.items() if key is not _COMMAND_SCOPE_CONTEXT}
     normalized_expr, match_bindings = _prebind_effect_argument_matches(
         binding_expr,
         scope=scope.child_scope("effect-args", authored_binding_name=binding_name),
@@ -5576,6 +5578,12 @@ def _elaborate_effect_binding_to_body(
         value_env=value_env,
         workflow_return_types=workflow_return_types,
         procedure_return_types=procedure_return_types,
+        elaborate_value=lambda operand, operand_env: _elaborate_expr_to_value(
+            operand, scope=scope.child_scope("effect-arg-probe", authored_binding_name=binding_name),
+            type_env=type_env, value_env=operand_env, workflow_return_types=workflow_return_types,
+            procedure_return_types=procedure_return_types, effect_summary=effect_summary,
+            procedure_edges_by_site=procedure_edges_by_site, compile_time_bindings=probe_bindings,
+            active_phase_scope=active_phase_scope),
     )
     matched_value_env = {
         **value_env,
@@ -5838,8 +5846,23 @@ def _prebind_effect_argument_matches(
     value_env: Mapping[str, TypeRef],
     workflow_return_types: Mapping[str, TypeRef],
     procedure_return_types: Mapping[str, TypeRef],
+    elaborate_value,
 ) -> tuple[object, tuple[tuple[str, TypeRef, object], ...]]:
+    """`elaborate_value(expr, value_env)` is the caller's `_elaborate_expr_to_value` over its own context."""
     match_bindings: list[tuple[str, TypeRef, object]] = []
+
+    def binds_before_value(arg_expr) -> bool:
+        """Whether the operand is a `let*` or `match`, or its value leaves bindings before it, which an effect's
+        operand cannot carry (`_elaborate_atomic_value`): a `let*` written inside it, such as the one a pure
+        procedure called there is inlined as (row role-model-procref-call), whose bindings the elaboration keeps.
+        The elaboration itself answers, so an operand that leaves none is not bound and keeps its program."""
+        if isinstance(arg_expr, (MatchExpr, LetStarExpr)):
+            return True
+        if not any(isinstance(node, LetStarExpr) for node in walk_expr(arg_expr)):
+            return False
+        prefix, _ = elaborate_value(arg_expr, {**value_env, **{name: type_ref for name, type_ref, _ in match_bindings}})
+        return bool(prefix)
+
     if (
         isinstance(expr, ProcedureCallExpr)
         and any(
@@ -5904,7 +5927,7 @@ def _prebind_effect_argument_matches(
         if (
             not force_prebind
             and not _contains_effect(arg_expr)
-            and not isinstance(arg_expr, (MatchExpr, LetStarExpr))
+            and not binds_before_value(arg_expr)
             and not (
                 prebind_pure_projection
                 and (materialize_flattened_record or not isinstance(arg_expr, (NameExpr, FieldAccessExpr)))
