@@ -4,6 +4,10 @@ candidate. Study 2's own files (experiments/seed_set/tasks, tasks.jsonl and its 
 copies and every record live under experiments/plan_apply_check/l3/. No model is called.
 
   python -m experiments.plan_apply_check.l3_tasks copy                 copy the 23 packages (once)
+  python -m experiments.plan_apply_check.l3_tasks mine --work W --tip C  study 2's Task 11: T3 and T4 candidates of
+                                                                       the history after the miner's tip, up to C,
+                                                                       screened, packaged and oracle-checked by
+                                                                       build_tasks; admitted ones appended
   python -m experiments.plan_apply_check.l3_tasks rehide --work W      Task 6: one node per test function
   python -m experiments.plan_apply_check.l3_tasks fitness              Tasks 7 and 8: fitness.json from l3/audit.py
                                                                        and l3/review.json; each kept copy rewritten
@@ -33,6 +37,7 @@ from experiments.seed_set import anchors, build_tasks as b, forms, host, leak_au
 
 HERE = Path(__file__).resolve().parent / "l3"
 TASKS = HERE / "tasks"
+BUILT, MINED = HERE / "built", HERE / "mined.jsonl"  # Task 11's packages as built, and their rows
 FT1_RT = Path("/home/ollie/ft1-rt")
 FT1_SCORING_PATH = "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63"
 STUDY_2 = ("b18207f951", "8dbd13c7b8", "b4dd0caf18", "658374e119", "bb9f34adf6", "f4378f6036", "586d66242d",
@@ -45,9 +50,77 @@ def rows() -> list[dict]:
     return [json.loads(line) for line in (b.HERE / "tasks.jsonl").read_text().splitlines()]
 
 
+def mined_rows() -> list[dict]:
+    return [json.loads(line) for line in MINED.read_text().splitlines()] if MINED.is_file() else []
+
+
 def candidates() -> list[dict]:
-    """The usable T1 and T2 rows, each with a check-withheld package."""
-    return [r for r in rows() if r["tier"] in ("T1", "T2") and not r.get("rejected") and r.get("withheld_id")]
+    """The usable T1 and T2 rows of study 2's list, each with a check-withheld package, then Task 11's rows."""
+    return [r for r in rows() if r["tier"] in ("T1", "T2") and not r.get("rejected") and r.get("withheld_id")] + \
+        mined_rows()
+
+
+def source_package(pid: str) -> Path:
+    """A package as study 2's build or Task 11 wrote it, before any step here."""
+    return b.HERE / "tasks" / pid if (b.HERE / "tasks" / pid).is_dir() else BUILT / pid
+
+
+def later_candidates(tip: str) -> list[dict]:
+    """Task 11's pool: commits reachable from `tip` but not from the miner's tip, absent from study 2's list,
+    of T3 size and fix-worded within the first build's limits, or of T4 size; rank order."""
+    old = set(subprocess.run(["git", "-C", str(b.ROOT), "rev-list", b.TIP], check=True, capture_output=True,
+                             text=True).stdout.split())
+    known = {r["commit"] for r in rows()} | {r["commit"] for r in mined_rows()}
+    pool, _ = b.mine(b.ROOT, tip, fix_wording=False, limits=None)
+    chosen = []
+    for cand in pool:
+        cand["tier"] = tiers.tier_of(len(cand["source_files"]), cand["source_lines"], cand["source_added"],
+                                     cand["subject"])
+        fresh = cand["commit"] not in old and cand["commit"] not in known
+        if fresh and (cand["tier"] == "T4" or cand["tier"] == "T3" and b.FIX_WORDS.search(cand["message"])):
+            cand["statement"] = tiers.tier_statement(cand["tier"], cand)
+            chosen.append(cand)
+    return chosen
+
+
+def append_admitted(admitted: list[dict], evaluated: dict, pkgs: Path, tip: str) -> list[str]:
+    """Copy each admitted candidate's check-withheld package from `pkgs` into BUILT and TASKS and append its row;
+    an existing package directory or row refuses the write, so earlier rows and packages stay byte-identical."""
+    present = {r["id"] for r in candidates()}
+    added = []
+    for cand in admitted:
+        pid, row = f"{cand['id']}-withheld", evaluated[cand["id"]]
+        if cand["id"] in present or (BUILT / pid).exists() or (TASKS / pid).exists():
+            raise SystemExit(f"{pid}: a row or package exists already")
+        shutil.copytree(pkgs / pid, BUILT / pid)
+        shutil.copytree(pkgs / pid, TASKS / pid)
+        line = {"id": cand["id"], "commit": cand["commit"], "base_commit": cand["parent"], "rank": cand["rank"],
+                "set": "l3-mined", "tier": cand["tier"], "subject": cand["subject"], "visible": row["visible"],
+                "hidden": row["hidden"], "source_files": cand["source_files"], "source_lines": cand["source_lines"],
+                "test_files": cand["tests"], "tip": tip, "withheld_id": pid,
+                "withheld_sha256": b.package_hash(BUILT / pid)}
+        with MINED.open("a") as handle:
+            handle.write(json.dumps(line, sort_keys=True) + "\n")
+        added.append(pid)
+    return added
+
+
+def mine(work: Path, tip: str, workers: int = 6) -> None:
+    """Task 11 on the history after the miner's tip: `build_tasks.evaluate_all` (screening, split, leak, provider
+    guard, five-run oracle in both forms, leak audit) on every candidate, then rank-order admission under the
+    source-file share cap; the admitted check-withheld packages appended."""
+    cands = later_candidates(tip)
+    print(len(cands), "candidates", flush=True)
+    evaluated: dict = {}
+    b.evaluate_all(cands, evaluated, work, workers, b.RUNS, withheld=forms.withhold)
+    admitted, skipped = b.admit(cands, evaluated, cap=len(cands), uses={})
+    BUILT.mkdir(exist_ok=True)
+    added = append_admitted(admitted, evaluated, work / "pkgs", tip)
+    (HERE / "mined_screening.json").write_text(json.dumps({
+        "tip": tip, "candidates": [c["id"] for c in cands], "skipped": skipped,
+        "rows": {c["id"]: {k: v for k, v in evaluated[c["id"]].items() if k in ("reason", "visible", "hidden")}
+                 for c in cands if c["id"] in evaluated}}, indent=1, sort_keys=True) + "\n")
+    print(len(added), "admitted:", " ".join(added), flush=True)
 
 
 def record(name: str) -> dict:
@@ -136,13 +209,15 @@ def fitness() -> None:
     found = {}
     for row in candidates():
         pid = row["withheld_id"]
+        if row["id"] not in audit:
+            continue
         if pid not in hidden_sets:
             raise SystemExit(f"{pid}: Task 6 has not run")
         entry = fitness_row(row, audit[row["id"]], reviews, hidden_sets[pid]["existing"])
         if entry["kept"]:
             pkg = TASKS / pid
             shutil.rmtree(pkg)
-            shutil.copytree(b.HERE / "tasks" / pid, pkg)
+            shutil.copytree(source_package(pid), pkg)
             rewrite(pkg, row, entry)
         found[pid] = entry
     write("fitness.json", found)
@@ -243,8 +318,10 @@ def verify_one(pid: str) -> list[str]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("copy", "rehide", "fitness", "leak", "anchors", "verify", "oracle"))
+    parser.add_argument("command", choices=("copy", "mine", "rehide", "fitness", "leak", "anchors", "verify",
+                                            "oracle"))
     parser.add_argument("--work", type=Path)
+    parser.add_argument("--tip")
     args = parser.parse_args(argv)
     if args.command == "copy":
         copy()
@@ -256,6 +333,8 @@ def main(argv: list[str]) -> int:
         oracle()
     elif args.command == "fitness":
         fitness()
+    elif args.command == "mine":
+        mine(args.work.resolve(), args.tip)
     else:
         {"rehide": rehide, "leak": leak, "anchors": anchor_check}[args.command](args.work.resolve())
     return 0
