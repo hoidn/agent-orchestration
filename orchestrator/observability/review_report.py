@@ -22,6 +22,7 @@ import difflib
 import hashlib
 import html
 import json
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -352,7 +353,7 @@ def incomplete_line(panel: dict[str, Any], folder: Path) -> str:
 
 
 def resume_command(folder: Path) -> str:
-    return f"orchestrator review --resume {folder}"
+    return f"orchestrator review --resume {shlex.quote(str(folder))}"
 
 
 def seat_text(seat: dict[str, Any]) -> str:

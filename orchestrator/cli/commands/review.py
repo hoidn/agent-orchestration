@@ -123,7 +123,7 @@ def review_command(args: argparse.Namespace) -> int:
         name, data, extracted, given = read_input(args.subject, args.diff)
         folder = Path(args.out) if args.out else Path(f"{Path(name).stem}.review")
         if folder.exists():
-            raise Refusal(f"{folder} exists; continue it with: orchestrator review --resume {folder}")
+            raise Refusal(f"{folder} exists; continue it with: {resume_command(folder)}")
         standard = read_standard(args.standard or ("change" if args.diff is not None else "paper"))
         check_size(name, data, standard)
         seats, absent = choose_seats(args.seat or [], args.single_vendor)

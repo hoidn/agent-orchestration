@@ -1293,3 +1293,13 @@ def test_a_revision_name_chosen_by_the_author_cannot_forge_a_terminal_line(tmp_p
     done = _review(world, "note.md", "--rounds", "2")
 
     assert ("\r" in done.stdout, [line for line in done.stdout.splitlines() if line.startswith("round 9")]) == (False, [])
+
+
+def test_the_resume_line_quotes_a_folder_name_for_the_shell(tmp_path):
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "die"})
+
+    done = _review(world, "note.md", "--out", "my $(review)")
+
+    assert done.returncode == 1
+    assert "orchestrator review --resume 'my $(review)'" in done.stdout
+    assert "orchestrator review --resume &#x27;my $(review)&#x27;" in _report(world, "my $(review)")
