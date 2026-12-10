@@ -19,7 +19,9 @@ The ledger is `~/.local/state/tb-p1/ledger.jsonl` (rehearsal: `$TBP1_STATE/ledge
 carries its scope. Events: `open`, `start`, `settle`, `pause`, `resume`, `stop` (with `cli`: that CLI's lane only),
 `agy_usage`. No call is retried: a key with a start row never starts again, and a start a dead launcher left
 unsettled is settled `error` (interrupted) at `BUDGET_MULTIPLE` times its estimate. Exit: 0 nothing left to start,
-3 refused before any start, 4 paused at a usage limit (run again with `--after-limit`), 5 stopped.
+3 refused before any start, 4 paused at a usage limit (run again with `--after-limit`), 5 stopped. `--lanes` starts
+only the named CLIs' calls (the others stay planned; exit 0 then means the named lanes are done). A Claude
+`rate_limit_event` whose utilization reaches `CLAUDE_WINDOW_STOP` records a `stop` of the Claude lane.
 """
 
 import argparse
@@ -71,6 +73,7 @@ CEILING_USD = {"smoke": 30.0, "part-a": 250.0}
 LIMIT_SEC = {S1: 300, S2: 900, PAIR: 1200}
 BUDGET_MULTIPLE = 4  # Claude's --max-budget-usd, and the figure of an unmetered or interrupted call
 ERROR_RUN = 3  # this many `error` calls in a row on one CLI stop its lane
+CLAUDE_WINDOW_STOP = 0.90  # a Claude rate_limit_event at this utilization or above stops the Claude lane (coordinator)
 VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
 CLIS = ("claude", "codex", "agy")
 ALLOWED_HOME = {  # the home entries a CLI keeps; everything else under the home is hidden, ~/.local entry by entry
@@ -505,6 +508,7 @@ def read_call(ctx, call, prepared, outcome, root):
             "usd": BUDGET_MULTIPLE * call["estimate"] if usd is None else round(usd, 6), "usd_missing": usd is None,
             "models_reported": models, "model_missing": bool(models) and not {spec["model"], spec["price"]} & set(models),
             "dialog": bool(streams.dialog(kind, evs, stderr)), "paid_usage": streams.paid_usage(kind, evs),
+            "claude_window": streams.claude_window(kind, evs),
             "audit": found, **outcome}
 
 
@@ -564,6 +568,9 @@ def after_settle(ctx, call, found):
         record(ctx.ledger, "stop", scope=scope, reason=f"forbidden model {bad} in {call['key']}")
     if found["status"] == "limit" or found["paid_usage"]:
         record(ctx.ledger, "pause", scope=scope, key=call["key"], why=found["why"] or "paid extra usage")
+    if (found.get("claude_window") or 0) >= CLAUDE_WINDOW_STOP:
+        record(ctx.ledger, "stop", scope=scope, cli="claude", reason=f"Claude's window at {found['claude_window']:g} "
+               f"in {call['key']}, at or above {CLAUDE_WINDOW_STOP:g}: no further Claude call starts")
     if error_run(rows(ctx.ledger, scope), call["cli"]):
         record(ctx.ledger, "stop", scope=scope, cli=call["cli"], reason=f"{ERROR_RUN} error calls in a row on "
                f"{call['cli']}")
@@ -646,6 +653,9 @@ def context(args):
                           table=price_table(runtime), width=args.width, halt=threading.Event(),
                           state=state_dir(args.mode), scratch=scratch_root())
     ctx.ledger = ctx.state / "ledger.jsonl"
+    ctx.lanes = tuple(args.lanes.split(",")) if args.lanes else CLIS
+    if unknown := sorted(set(ctx.lanes) - set(CLIS)):
+        raise Refusal(f"unknown lanes {unknown}; the lanes are {list(CLIS)}")
     ctx.clis = cli_versions(args.mode)
     require_chatgpt_login()
     return ctx
@@ -662,7 +672,7 @@ def opened(ctx, after_limit):
         print(why, file=sys.stderr)
         return 4 if why.startswith("paused") else 5
     record(ctx.ledger, "open", scope=ctx.scope, approval=ctx.row, named=ctx.named, runtime=ctx.commit, mode=ctx.mode,
-           clis=ctx.clis, environment=sorted(os.environ), width=ctx.width,
+           clis=ctx.clis, lanes=list(ctx.lanes), environment=sorted(os.environ), width=ctx.width,
            frozen_sha256=hashlib.sha256(FROZEN.read_bytes()).hexdigest())
     return None
 
@@ -674,7 +684,7 @@ def exit_code(ctx):
         return 4
     if why or any(row["event"] == "stop" for row in entries):
         return 5
-    return 0 if not todo(ctx, planned(ctx.frozen, ctx.scope)) else 5
+    return 0 if not [c for c in todo(ctx, planned(ctx.frozen, ctx.scope)) if c["cli"] in ctx.lanes] else 5
 
 
 def run(args):
@@ -682,7 +692,7 @@ def run(args):
     with exclusive(ctx.state):
         if (code := opened(ctx, args.after_limit)) is not None:
             return code
-        calls = todo(ctx, planned(ctx.frozen, ctx.scope))
+        calls = [call for call in todo(ctx, planned(ctx.frozen, ctx.scope)) if call["cli"] in ctx.lanes]
         gemini = any(call["cli"] == "agy" for call in calls)
         if gemini:
             record(ctx.ledger, "agy_usage", scope=ctx.scope, when="before", **agy_usage())
@@ -782,6 +792,8 @@ def main(argv=None):
     go.add_argument("--plan", type=Path, help="a rehearsal's plan copy; a live run reads the runtime's plan")
     go.add_argument("--archives", type=Path, help="a rehearsal's archives; a live run reads frozen.json's")
     go.add_argument("--after-limit", help="the operator's meter reading after a usage limit's reset")
+    go.add_argument("--lanes", help="comma-separated CLIs whose calls this launch starts (default all); a held lane's "
+                    "calls stay planned for a later launch")
     check = sub.add_parser("gate")
     check.add_argument("--work", type=Path, required=True)
     check.add_argument("--scope", choices=tuple(CAPS), required=True)

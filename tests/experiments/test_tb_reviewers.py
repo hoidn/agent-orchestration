@@ -472,6 +472,25 @@ def test_the_mask_hides_the_run_ledger_other_home_entries_and_the_clis_transcrip
             hidden("agy", ".local/bin")) == (True, True, True, False, False, False)
 
 
+def rate_limit_event(utilization):
+    return {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "utilization": utilization,
+            "unifiedWindows": {"seven_day": {"utilization": utilization}}}}
+
+
+def test_claudes_window_is_the_highest_utilization_its_events_report():
+    evs = [rate_limit_event(0.77), rate_limit_event(0.91), {"type": "result"}]
+    assert (streams.claude_window(streams.CLAUDE, evs), streams.claude_window(streams.CODEX, evs)) == (0.91, None)
+
+
+@pytest.mark.parametrize("window,stopped", [(0.89, False), (0.90, True)], ids=["below", "at-the-stop"])
+def test_claudes_window_at_the_stop_closes_the_claude_lane_only(tmp_path, window, stopped):
+    ctx = SimpleNamespace(ledger=tmp_path / "ledger.jsonl")
+    found = {"models_reported": [], "status": "ok", "paid_usage": False, "claude_window": window}
+    reviews.after_settle(ctx, call(reviewer="opus"), found)
+    entries = reviews.rows(ctx.ledger)
+    assert (reviews.closed(entries, "claude") is not None, reviews.closed(entries, "codex")) == (stopped, None)
+
+
 # --- the gate -----------------------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")

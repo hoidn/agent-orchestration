@@ -103,6 +103,17 @@ def paid_usage(kind, evs):
     return kind == CLAUDE and any(map(units.paid_usage, evs))
 
 
+def claude_window(kind, evs):
+    """The highest utilization (0 to 1) any of Claude's `rate_limit_event`s reports for a window, else None."""
+    if kind != CLAUDE:
+        return None
+    found = [float(window["utilization"]) for e in evs if e.get("type") == "rate_limit_event"
+             for window in [e.get("rate_limit_info") or {}, *((e.get("rate_limit_info") or {}).get("unifiedWindows")
+                                                              or {}).values()]
+             if isinstance(window, dict) and isinstance(window.get("utilization"), (int, float))]
+    return max(found, default=None)
+
+
 def stop_reasons(kind, evs):
     """The stop reasons a stream names: Claude's (an event's or its message's), agy's result `finished_reason`."""
     if kind == AGY:
