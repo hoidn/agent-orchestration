@@ -1,0 +1,6 @@
+Activate pure replay for fresh call frames
+
+What the change must do, as tests kept out of the repository check it:
+Under the derived pure replay profile, a parent that calls an imported child workflow and is interrupted at the child's second effect keeps value-free parent and child states (pure results stored as replay shells); resumed, it completes without running the first effect again, and its outputs and artifact, diagnostic and settlement surfaces equal those of an uninterrupted run.
+A fresh, non-iterative call of an imported child under the derived pure replay profile completes with the outputs of running the child directly, keeps the parent and child states value-free, and runs each effect once.
+The existing tests must keep passing.

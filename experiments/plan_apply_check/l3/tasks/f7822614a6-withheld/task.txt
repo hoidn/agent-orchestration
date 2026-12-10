@@ -1,0 +1,12 @@
+fix: check phase target path root refinements
+
+What the change must do, as tests kept out of the repository check it:
+A generic phase-target module, in its entry workflow and through a called workflow, that joins a literal child onto a base path and declares a result root that is a subdirectory of the base path's root (the result under artifacts/work, the base under artifacts) builds; its artifact reads back with the same digest, and it evaluates to the joined path artifacts/work/implementation/execution-report.md with a result descriptor rooted at artifacts/work.
+A with-phase module whose declared phase-target result path narrows the phase context's artifact root builds, and its artifact reads back with the same digest.
+In a closed artifact whose path join narrows the base path's root, a child that escapes the base (../report.md or an absolute path) still fails at run time with the existing path_join_under_escape error.
+In such a narrowing join, the artifact check still refuses a child that is not a nonempty relative literal string: a non-string literal (rule type_mismatch), an empty string or one holding a backslash (rule path_child).
+A closed artifact whose path join declares a result root equal to, or a subdirectory of, its base path's root is admitted, both in a body value and in a definition-key closed value.
+At run time, a phase target whose base path lies outside the narrowed root (the parent root artifacts, or a sibling such as artifacts/work-extra) fails with path_join_under_escape, and an absolute or non-normalized base fails with pure_expr_operand_type_mismatch, before any effect is dispatched.
+The existing tests must keep passing.
+
+A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

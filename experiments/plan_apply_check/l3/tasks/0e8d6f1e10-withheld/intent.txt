@@ -1,0 +1,6 @@
+Reject malformed run-ref primitive bindings
+
+What the change must do, as tests kept out of the repository check it:
+When the type environment binds one of run-ref's fixed primitive names (String, Int, Bool, Value, RunId) to an enum-like primitive (one with allowed values), both run-ref's fixed type catalog and its result-contract derivation refuse it with the existing typecheck session-state collision error.
+They refuse it the same way when String is bound to a primitive of another name.
+The existing tests must keep passing.

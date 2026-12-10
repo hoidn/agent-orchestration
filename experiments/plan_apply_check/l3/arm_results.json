@@ -1,0 +1,201 @@
+{
+ "note": "Existing arm results per task, for a difficulty screen; nothing here was run for L3. FT-1 stage A: one run per arm, check-withheld form, hidden-set pass (from ~/ft1-work/results/readout.json, unedited). Study 2's arm-separation probe: its one pair, on 8dbd13c7b8, is void (a Sonnet run settled above its worst case) and was never hidden-checked; it gives no result. No other run of these check-withheld packages exists.",
+ "screened_out": {
+  "12ea8483f0-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": true
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": true
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   }
+  },
+  "23c53f56f7-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": true
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": true
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   }
+  },
+  "30b990b4ca-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": true
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": true
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   }
+  },
+  "3523bab32e-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": true
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": true
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   }
+  },
+  "4618696441-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": false
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": false
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": false
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": false
+   }
+  },
+  "47fa3b42f9-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": true
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": true
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   }
+  },
+  "c68c574e64-withheld": {
+   "haiku": {
+    "model": "claude-haiku-5-5",
+    "passed": true
+   },
+   "luna": {
+    "model": "gpt-6-luna",
+    "passed": true
+   },
+   "pipeline": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   },
+   "sonnet": {
+    "model": "claude-sonnet-5-5",
+    "passed": true
+   }
+  }
+ },
+ "tasks": {
+  "02a0067be4-withheld": {},
+  "0e8d6f1e10-withheld": {},
+  "194ad866a1-withheld": {},
+  "2138361feb-withheld": {},
+  "3442aef203-withheld": {},
+  "3f5008fcaf-withheld": {},
+  "4a287cbdb5-withheld": {},
+  "4ca7a0fbf7-withheld": {},
+  "4da856acda-withheld": {},
+  "53e7ea6a0d-withheld": {},
+  "53f2778113-withheld": {},
+  "5581e78b2a-withheld": {},
+  "586d66242d-withheld": {},
+  "658374e119-withheld": {},
+  "7d719eed79-withheld": {},
+  "8dbd13c7b8-withheld": {
+   "study_2_probe": {
+    "direct claude-haiku-5-5": "completed, visible check passed, never hidden-checked",
+    "direct_sonnet claude-sonnet-5-5": "completed, over its worst case (USD 1.40), invalid, never hidden-checked",
+    "pair": "void"
+   }
+  },
+  "abb3d5e92c-withheld": {},
+  "b18207f951-withheld": {
+   "ft1_stage_a": {
+    "haiku": {
+     "model": "claude-haiku-5-5",
+     "passed": false,
+     "status": "observed",
+     "tokens": 2142743,
+     "usd": 0.050887
+    },
+    "luna": {
+     "model": "gpt-6-luna",
+     "passed": false,
+     "status": "observed",
+     "tokens": 2280052,
+     "usd": 0.035049
+    },
+    "pipeline": {
+     "model": "claude-sonnet-5-5",
+     "passed": true,
+     "status": "observed",
+     "tokens": 2351239,
+     "usd": 0.94966
+    },
+    "sonnet": {
+     "model": "claude-sonnet-5-5",
+     "passed": true,
+     "status": "observed",
+     "tokens": 1468005,
+     "usd": 0.536702
+    }
+   }
+  },
+  "b4dd0caf18-withheld": {},
+  "b931b7b827-withheld": {},
+  "bb9f34adf6-withheld": {},
+  "c9527756fe-withheld": {},
+  "d1d4172d72-withheld": {},
+  "d3f83ef4c4-withheld": {},
+  "db209a27f3-withheld": {},
+  "e0e53c4dda-withheld": {},
+  "ef68af8963-withheld": {},
+  "f4378f6036-withheld": {},
+  "f57104af2a-withheld": {},
+  "f7822614a6-withheld": {},
+  "fd107dae29-withheld": {}
+ }
+}

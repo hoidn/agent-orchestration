@@ -1,12 +1,14 @@
 """L3 of docs/plans/2026-12-09-agent-plan-and-apply-plan.md: plan and apply on FT-1 stage A's eight check-withheld
-tasks, scored by each package's hidden set. Three arms: the plan written by `claude-opus-5-5` high, or by
-`claude-haiku-5-5` high (the labelled comparison arm), both applied with worker `claude-sonnet-5-5` high and reviewer
-`gpt-6-luna` high through the same bindings, written before planning; and `claude-opus-5-5` high alone (`direct`):
-one agent session given the task statement only (l3_direct/direct.orc), no plan, in the same kind of workspace. The
-terms are frozen in the plan's ledger.
+tasks, scored by each package's hidden set. Two arms: the plan written by `claude-opus-5-5` high, applied with
+worker `claude-sonnet-5-5` high and reviewer `gpt-6-luna` high through bindings written before planning; and
+`claude-opus-5-5` high alone (`direct`): one agent session given the task statement only (l3_direct/direct.orc), no
+plan, in the same kind of workspace. The tasks are l3/tasks.json's, the first the smoke; a package copied and
+audited under l3/tasks (l3_tasks.py) is read there, any other from FT-1's runtime. The terms are in the plan's
+ledger.
 
-  PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke triple, then the other 21 runs
-  python run_l3.py rehearsal RECORDS                                   one task, stand-in CLIs, no provider call
+  PLAN_APPLY_SPEND_AUTHORIZED=yes python run_l3.py live RECORDS        the smoke pair, then every other task
+  python run_l3.py rehearsal RECORDS CLAUDE CODEX [ARM]               one task and arm (opus by default), stand-in
+                                                                       CLIs, no provider call
   python run_l3.py readout RECORDS                                     the read-out from the run records
 
 Read only: FT-1's frozen runtime /home/ollie/ft1-rt (its oracle record, the task packages, `build_candidate` for the
@@ -15,7 +17,7 @@ runtime under test is this checkout (`orchestrator plan` and `apply`, `python -P
 named by its arm and order (never the task id, which is the fix commit's prefix and a scan pattern): the task's base
 tree with its seed committed, `dev_check.py` and the bindings git-excluded; the withheld test is staged outside it;
 the hidden set never enters it. Every provider process starts from `env -i` through bin/claude and bin/codex, which
-claim launch slots (planning: one ledger capped at 32; each applied run: its own ledger capped at 12; each direct
+claim launch slots (planning: one ledger capped at 62; each applied run: its own ledger capped at 12; each direct
 session: its own ledger capped at 1) and drop
 PYTHONPATH and SEED_SET_WITHHELD before the CLI starts.
 """
@@ -37,19 +39,21 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 CHECKOUT = KIT.parents[1]
 FT1_RT = Path("/home/ollie/ft1-rt")
-FT1_COMMIT = "4b8fa4f52f0339507fad29b3d01717c7b04d906e"
+FT1_COMMIT = "b6de4f7bd8c7712f985280bc963c630c9b94200a"  # the runtime stage A ran on
 FT1_LEDGER = Path.home() / ".local/state/ft1-stage-a/ledger.jsonl"
+FT1_READOUT = Path.home() / "ft1-work/results/readout.json"  # stage A's cells, quoted by task beside L3's arms
+FT1_ARMS = ("pipeline", "sonnet", "haiku", "luna")
 STATE = Path.home() / ".local/state/plan-apply-check"
 PYTHON = "/home/ollie/miniconda3/bin/python"
 CODEX = Path.home() / ".local/codex-0.171.0/bin/codex"
-SMOKE = "30b990b4ca-withheld"
-ARMS = {"opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5", "direct": "claude-opus-5-5"}
+TASK_LIST, COPIES, MINED_ROWS = KIT / "l3" / "tasks.json", KIT / "l3" / "tasks", KIT / "l3" / "mined.jsonl"
+ARMS = {"opus": "claude-opus-5-5", "direct": "claude-opus-5-5"}
 DIRECT = KIT / "l3_direct" / "direct.orc"
-PLANNER_CALL_USD = {"claude-opus-5-5": 2.0, "claude-haiku-5-5": 0.5}
+PLANNER_CALL_USD = {"claude-opus-5-5": 2.0}
 WORKER, REVIEWER = "claude-sonnet-5-5", "gpt-6-luna"
 WORKER_CALL_USD, RUN_USD, PLAN_USD = 2.0, 3.0, 3.0
 DIRECT_CALL_USD, DIRECT_USD = 2.0, 8.0  # a direct session's claimed price and its reserved worst case
-PLANNING_CAP, STEPS_PER_RUN, DIRECT_SESSIONS, CEILING_USD = 32, 12, 1, 100.0
+PLANNING_CAP, STEPS_PER_RUN, DIRECT_SESSIONS, CEILING_USD = 62, 12, 1, 170.0
 PLAN_SEC, APPLY_SEC = 3600, 3 * 3600
 CHECK = ("import sys, dev_check; r = dev_check.check(); print(r['excerpt']); "
          "sys.exit(0 if r['passed'] else 1)")
@@ -77,12 +81,12 @@ def bindings(planner: str) -> dict:
 
 
 def tasks() -> list[str]:
-    selected = json.loads((FT1_RT / "experiments/ft1/oracle.json").read_text())["selected"]
-    return [SMOKE] + [task for task in selected if task != SMOKE]
+    """The check's tasks in launch order, the smoke first (l3/tasks.json, written after the oracle check)."""
+    return json.loads(TASK_LIST.read_text())["tasks"]
 
 
 def package(task: str) -> Path:
-    return FT1_RT / "experiments/seed_set/tasks" / task
+    return COPIES / task if (COPIES / task).is_dir() else FT1_RT / "experiments/seed_set/tasks" / task
 
 
 def job(task: str) -> str:
@@ -91,8 +95,19 @@ def job(task: str) -> str:
 
 
 def fix_commit(task: str) -> str:
-    rows = (json.loads(line) for line in (FT1_RT / "experiments/seed_set/tasks.jsonl").read_text().splitlines())
-    return next(row["commit"] for row in rows if row.get("withheld_id") == task)
+    """The task's fix commit: study 2's list in FT-1's runtime, then the rows L3's Task 11 step appended."""
+    lines = (FT1_RT / "experiments/seed_set/tasks.jsonl").read_text().splitlines()
+    lines += MINED_ROWS.read_text().splitlines() if MINED_ROWS.is_file() else []
+    return next(row["commit"] for row in map(json.loads, lines) if row.get("withheld_id") == task)
+
+
+def named_patterns(commit: str, root: Path, tree_holds_packages: bool) -> list[str]:
+    """What a tool call may not name. The relative package paths count only where the workspace's own tree holds
+    no seed-set packages: a base after the kit holds other tasks' packages, never its own (its fix commit, whose
+    prefix names its package, stays a hit)."""
+    relative = [] if tree_holds_packages else ["seed_set/tasks", "hidden_tests.txt"]
+    return ["/home/ollie/Documents/agent-orchestration", str(FT1_RT), "ft1-work", *relative, str(root / "withheld"),
+            commit, commit[:10]]
 
 
 def ft1(code: str, *args: str) -> str:
@@ -124,8 +139,13 @@ def ft1_lines() -> int:
 
 
 def ft1_stopped() -> bool:
-    """FT-1 stage A's ledger exists and ends in its stop."""
-    return FT1_LEDGER.is_file() and json.loads(FT1_LEDGER.read_text().splitlines()[-1])["event"] == "stop"
+    """FT-1 stage A's ledger exists and ends in its stop, or in a settle with every started cell settled (the stage
+    finished)."""
+    if not FT1_LEDGER.is_file():
+        return False
+    found = [json.loads(line)["event"] for line in FT1_LEDGER.read_text().splitlines() if line.strip()]
+    finished = found[-1:] == ["settle"] and found.count("start") == found.count("settle")
+    return found[-1:] == ["stop"] or finished
 
 
 def build_workspace(task: str, root: Path, planner: str) -> tuple[Path, str]:
@@ -296,8 +316,7 @@ def scan(task: str, root: Path, ws: Path, seeded: str) -> dict:
     and the fix commit anywhere in the run's files, unless the base tree already holds it. Also listed, not hits:
     every absolute path under the home directory that a tool call names outside the workspace."""
     commit = fix_commit(task)
-    named = ["/home/ollie/Documents/agent-orchestration", str(FT1_RT), "ft1-work", "seed_set/tasks",
-             "hidden_tests.txt", str(root / "withheld"), commit, commit[:10]]
+    named = named_patterns(commit, root, _in_base(ws, Path("experiments/seed_set/tasks"), seeded))
     inputs = tool_inputs(ws)
     hits = [f"tool call names {pattern}: {text[:200]}" for text in inputs for pattern in named if pattern in text]
     in_base = {pattern for pattern in (commit, commit[:10]) if subprocess.run(
@@ -514,7 +533,7 @@ def clopper_pearson(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
     return round(lower, 3), round(upper, 3)
 
 
-def readout(records: Path) -> str:
+def readout(records: Path, stage_a: Path = FT1_READOUT) -> str:
     results = [json.loads(path.read_text()) for path in sorted(records.glob("*/result.json"))]
     lines = ["| arm | planner | passed | 95% exact interval | priced USD | planning USD | applied USD | wall s |",
              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -535,8 +554,8 @@ def readout(records: Path) -> str:
                      f"{r.get('apply_exit', '-')} | {r.get('resumed', '-')} | {r.get('run_outcome', '-')} | "
                      f"{r.get('passed')} | {r.get('hidden_failing', '-')} | {r.get('usd_total')} | {r.get('why') or ''} "
                      f"| {len(r.get('scan_hits', []))} | {len(r.get('tool_paths_outside', []))} |")
-    lines += ["", *paired_lines(results, "opus", "direct", "Opus-planned against Opus alone"),
-              *paired_lines(results, "haiku", "direct", "Haiku-planned (the labelled comparison) against Opus alone")]
+    lines += ["", *stage_a_lines(results, stage_a)]
+    lines += ["", *paired_lines(results, "opus", "direct", "Opus-planned against Opus alone")]
     incidents = [r for r in results if r.get("incident")]
     lines += ["", "Incidents (left out of the pass counts above):", ""]
     lines += [f"- {r['task']} {r['arm']}: {r['incident']}; " + "; ".join(r.get("scan_hits", [])[:5]) for r in incidents]
@@ -544,6 +563,30 @@ def readout(records: Path) -> str:
     lines += ["", "Leakage of the hidden sets or the fixed code was detected by scanning, not prevented: the planners "
               "and agents ran unconfined, and the main checkout that holds both was readable."]
     return "\n".join(lines) + "\n"
+
+
+def _cell(found: dict | None) -> str:
+    if not found or "passed" not in found:
+        return "-"
+    return "incident" if found.get("incident") else "pass" if found["passed"] is True else "fail"
+
+
+def stage_a_lines(results: list[dict], stage_a: Path) -> list[str]:
+    """One row a task: L3's arms, then FT-1 stage A's single runs of the same task (other runs, other arms, quoted
+    as they are, not pooled with L3's)."""
+    if not stage_a.is_file():
+        return [f"FT-1 stage A: no read-out at {stage_a}"]
+    cells = {(c["task"], c["arm"]): c for c in json.loads(stage_a.read_text())["cells"]}
+    mine = {(r["task"], r["arm"]): r for r in results}
+    tasks_seen = sorted({task for task, _ in [*cells, *mine]})
+    lines = ["By task: L3's arms, then FT-1 stage A's runs of the same task (separate runs, quoted beside L3's, "
+             "not pooled)", "",
+             f"| task | {' | '.join(ARMS)} | {' | '.join(f'FT-1 {arm}' for arm in FT1_ARMS)} |",
+             "| --- |" + " --- |" * (len(ARMS) + len(FT1_ARMS))]
+    for task in tasks_seen:
+        row = [_cell(mine.get((task, arm))) for arm in ARMS] + [_cell(cells.get((task, arm))) for arm in FT1_ARMS]
+        lines.append(f"| {task} | {' | '.join(row)} |")
+    return lines
 
 
 def paired_lines(results: list[dict], planned: str, alone: str, title: str) -> list[str]:
@@ -560,13 +603,14 @@ def paired_lines(results: list[dict], planned: str, alone: str, title: str) -> l
     if discordant:
         low, high = clopper_pearson(only_planned, discordant)
         low, high = round((2 * low - 1) * discordant / n, 3), round((2 * high - 1) * discordant / n, 3)
+        interval = f"{low} to {high}, " + ("inconclusive (the interval includes zero)" if low <= 0 <= high
+                                            else "the interval excludes zero")
     else:
-        low = high = 0.0
-    verdict = "inconclusive (the interval includes zero)" if low <= 0 <= high else "the interval excludes zero"
+        interval = "undefined: no task separates the arms, inconclusive"
     cost = [sum(a[arm].get("usd_total", 0) for a in pairs) for arm in (planned, alone)]
     return [f"{title}: {n} tasks, {sum(a[planned]['passed'] is True for a in pairs)} and "
             f"{sum(a[alone]['passed'] is True for a in pairs)} passed, {only_planned} only planned, {only_alone} only "
-            f"alone; difference in pass rate 95% exact paired interval {low} to {high}, {verdict}; priced "
+            f"alone; difference in pass rate 95% exact paired interval {interval}; priced "
             f"USD {cost[0]:.4f} against USD {cost[1]:.4f}.", ""]
 
 
@@ -593,12 +637,12 @@ def main(argv: list[str]) -> int:
     if mode == "rehearsal":
         clis = {"claude": argv[2], "codex": argv[3]}
         REHEARSAL_ENV.update({name: os.environ[name] for name in ("AGENT_SHIM_PLAN", "CLAUDE_CONFIG_DIR", "CODEX_HOME")})
-        results = stage(records, clis, True, [SMOKE], ("opus",))
+        results = stage(records, clis, True, tasks()[:1], (argv[4] if len(argv) > 4 else "opus",))
     else:
         if os.environ.get("PLAN_APPLY_SPEND_AUTHORIZED") != "yes":
             raise SystemExit("set PLAN_APPLY_SPEND_AUTHORIZED=yes once the ledger row is written")
         clis = live_clis()
-        results = stage(records, clis, False, [SMOKE])
+        results = stage(records, clis, False, tasks()[:1])
         if faults := smoke_ok(results):
             print("smoke stopped the check:", faults, file=sys.stderr)
             print(readout(records))

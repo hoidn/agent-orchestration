@@ -1,0 +1,6 @@
+fix(providers): escape isolation issue paths
+
+What the change must do, as tests kept out of the repository check it:
+An isolation policy with an unknown property under workspace whose name holds a lone surrogate is reported as one provider_isolation_policy_invalid issue whose path is ASCII-only, the name written as a JSON string with the surrogate escaped, and loading it raises the policy error with a message that encodes as UTF-8.
+The same holds for such a property at the top level of the policy.
+The existing tests must keep passing.

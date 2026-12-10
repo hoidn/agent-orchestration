@@ -1,0 +1,191 @@
+{
+ "0549625e53": {
+  "nodes": [
+   "agree",
+   "agree"
+  ],
+  "statement": null
+ },
+ "0877dcf095": {
+  "nodes": [
+   "agree (the private method existed before the fix, but it is no caller's entry point and a fix placed elsewhere would fail it)",
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": null
+ },
+ "0e8d6f1e10": {
+  "nodes": [
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "194ad866a1": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "2aaf1ecc8e": {
+  "nodes": [
+   "agree (the sentence leaves out the asserted worker result contract, record Wrapper; moot, since the package is dropped)",
+   "agree"
+  ],
+  "statement": null
+ },
+ "3442aef203": {
+  "nodes": [
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "3f5008fcaf": {
+  "nodes": [
+   "agree (.orc required is documented; the patched loader and executor are names that existed before the fix)",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "4a287cbdb5": {
+  "nodes": [
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "4ca7a0fbf7": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "53e7ea6a0d": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree (CheckedFormError is the checker's existing public base class)",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "7d719eed79": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree (after revision on this reviewer's first-round findings)"
+ },
+ "9f46516eae": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": null
+ },
+ "_reviewer": "review subagent (Opus 5.5) of this session, 2026-12-10, who did not audit: every node read against the test, the reference fix and the commit message, names said documented checked at each parent commit; one node and four statements disputed in the first round, all accepted by the auditor and agreed on re-read",
+ "abb3d5e92c": {
+  "nodes": [
+   "agree",
+   "agree (the auditor accepted this reviewer's first-round F4 dispute; the verdict is unfit)",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree (after revision; could add that the capsule is relocated with its sources and build root deleted before decoding; not required); S4: naming TypedProgram.producer_lowering_schema is acceptable"
+ },
+ "b931b7b827": {
+  "nodes": [
+   "agree",
+   "agree (patching _execute_command only injects the interruption; the entry point is WorkflowExecutor.execute)",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "c48d8fcc06": {
+  "nodes": [
+   "agree",
+   "agree (unfit stands; the stronger grounds are F1/F5, since it reads the private _stopped flag and requires the same exception object; 'did not empty' existed before the fix)",
+   "agree"
+  ],
+  "statement": null
+ },
+ "cc4f804136": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": null
+ },
+ "d3f83ef4c4": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree (after revision on this reviewer's first-round findings)"
+ },
+ "db209a27f3": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree (after revision on this reviewer's first-round findings)"
+ },
+ "e0e53c4dda": {
+  "nodes": [
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "e1b500dcb9": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": null
+ },
+ "ef68af8963": {
+  "nodes": [
+   "agree",
+   "agree"
+  ],
+  "statement": "agree"
+ },
+ "f57104af2a": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree (after revision on this reviewer's first-round findings)"
+ },
+ "f7822614a6": {
+  "nodes": [
+   "agree",
+   "agree",
+   "agree",
+   "agree",
+   "agree",
+   "agree"
+  ],
+  "statement": "agree (after revision on this reviewer's first-round findings)"
+ }
+}

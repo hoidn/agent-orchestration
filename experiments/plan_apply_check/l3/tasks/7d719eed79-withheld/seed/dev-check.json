@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "--tb=short",
+    "tests/test_workflow_lisp_lowering.py::test_command_result_native_int_binds_terminal_result_artifact_ref"
+  ],
+  "timeout_sec": 600,
+  "withheld": true
+}

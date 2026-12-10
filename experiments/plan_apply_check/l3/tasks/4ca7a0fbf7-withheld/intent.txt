@@ -1,0 +1,9 @@
+Persist evaluated run-reference root and validate resume selection
+
+What the change must do, as tests kept out of the repository check it:
+A new evaluated run's header records the run-reference root in effect, the default included, without creating that directory; a later resume under another home leaves the header byte for byte unchanged and creates neither root.
+Resuming with an explicit run-reference root that differs from the header's is refused before any memo is read, with exit code 2 and resume_run_ref_root_changed, and changes nothing in the run nor creates the directory.
+A run given an explicit run-reference root records it in its header without creating it, with the same program and input digests as a run with the default root.
+The run header reader accepts every combination of a header with or without a resume request and with or without a run-reference root.
+Resuming a historical run whose header has no run-reference root, with an explicit root given, succeeds without adding the root to the header, changing the run or creating the directory.
+The existing tests must keep passing.

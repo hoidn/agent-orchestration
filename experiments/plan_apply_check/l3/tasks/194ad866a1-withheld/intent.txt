@@ -1,0 +1,7 @@
+Attribute runtime union field violations
+
+What the change must do, as tests kept out of the repository check it:
+When a runtime union output lacks a field its variant requires, the step fails with exit code 2 and its variant_required_field_missing violation carries one source origin: the authored field of that variant, at its line, not a same-named field of another variant.
+A contract violation without subject references gets one source origin, the generated step.
+When one output both lacks a required field and holds a field its variant forbids, each violation gets its own source origin: the missing field's at the authored field, the forbidden field's elsewhere.
+The existing tests must keep passing.

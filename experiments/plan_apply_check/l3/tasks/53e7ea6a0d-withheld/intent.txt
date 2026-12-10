@@ -1,0 +1,8 @@
+Validate provider prompt fill AST edges
+
+What the change must do, as tests kept out of the repository check it:
+Site assignment walks a provider prompt's fill values: a call to an unknown procedure in the prefix of a select arm inside a fill is refused with the callee_unknown rule.
+A command effect in a select arm's prefix inside a provider prompt fill is rejected by the closed-program check with effect_in_value, whether or not the program lists a site row for it.
+Malformed node shapes (an entry that is not a nonempty name, a body node whose kind is not a string, call arguments or record fields that are not lists) are refused with the checker's checked-form error, not another exception.
+A binding in a select arm's prefix inside a prompt fill without a label is refused with the binding_label rule.
+The existing tests must keep passing.

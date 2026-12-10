@@ -1,0 +1,7 @@
+fix(closed): validate activity before boundary contract equality
+
+What the change must do, as tests kept out of the repository check it:
+A closed program whose call boundary returns a caller union while the native callee returns the same union split into unconditional record slots (a variant selector and every variant's fields, all always present) is rejected by the closed-program check with its existing call_boundary rule, even though the normalized boundary contracts compare equal.
+A call boundary that passes a caller union input to native slots that hold it as unconditional fields (a selector and every variant field) is rejected with the call_boundary rule.
+A call boundary that feeds unconditional caller record slots into a native union input is rejected with the call_boundary rule.
+The existing tests must keep passing.

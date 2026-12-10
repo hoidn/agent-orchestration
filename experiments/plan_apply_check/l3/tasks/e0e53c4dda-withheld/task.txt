@@ -1,0 +1,8 @@
+Check cond else body under emitted-clause false facts only
+
+What the change must do, as tests kept out of the repository check it:
+At target 2.26, in a cond whose else body reads a field that only one variant has, a clause that follows an always-true clause is dead and never emitted, so its comparison against that variant gives the else body no narrowing: the read is rejected with the existing variant_ref_unproved diagnostic.
+A defensive else after a chain of clauses that compare the discriminant against every variant gets no narrowing facts, so reading a variant-only field there is rejected with variant_ref_unproved.
+The existing tests must keep passing.
+
+A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

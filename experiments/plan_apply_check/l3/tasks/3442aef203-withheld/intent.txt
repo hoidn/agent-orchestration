@@ -1,0 +1,6 @@
+Activate pure replay for new roots
+
+What the change must do, as tests kept out of the repository check it:
+Resuming a failed run with force restart creates a new run whose persisted state carries the derived pure replay profile and the source run's observability settings with the summary mode the resume asked for, and leaves the source run's files unchanged.
+A public run of a workflow records the derived pure replay profile in its state, stores each pure step as a value-free completion shell with no pure result bundle left on disk, and returns the outputs of the same workflow run with the profile given explicitly.
+The existing tests must keep passing.
