@@ -1377,7 +1377,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   continuation; `fork --continue FORK_DIR` then continues it. A second
   `--continue` while one runs is refused by the workspace lock
   (`workspace_run_already_active`). `tune` starts each `fork` so that it dies
-  with `tune` by any signal; SIGTERM and Ctrl-C stop `tune` cleanly: the fork
+  with `tune` by any signal; SIGTERM, SIGHUP and Ctrl-C stop `tune` cleanly: the fork
   in flight is stopped and its workspace removed, `[tune_interrupted]` is
   printed, the report of what was done follows, and the exit is `130`.
 - A fork's own cost. A fork's run root carries the parent's run id and the
@@ -1513,7 +1513,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `tune_cap_reached`, `tune_unmetered` | `tune`, before a fork or confirmation run; after a run whose usage cannot be priced | 1 | Rows so far kept; the report of what was done is printed, with its `stopped` line |
 | `tune_unmetered` | `tune`, before any fork: a parent attempt without complete priced usage, or a candidate model the price table does not price | 2 | Nothing |
 | `tune_not_confirmed` | `tune`: a patch was written and not confirmed: a whole run of the patched program failed, `--confirm 0`, or a stop before `--confirm` whole runs were made | 1 | Nothing more: the report is printed and `tuned.patch` kept, not confirmed |
-| `tune_interrupted` | `tune`, on SIGTERM or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
+| `tune_interrupted` | `tune`, on SIGTERM, SIGHUP or Ctrl-C | 130 | The fork in flight is stopped and its workspace removed; rows so far kept; the report of what was done is printed, with its `stopped` line |
 
 ### Workflow Lisp REPL (targets 2.35–2.40)
 

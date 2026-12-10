@@ -583,3 +583,9 @@ def test_a_patch_that_was_not_confirmed_does_not_exit_0(tmp_path, limit):
     assert (result.returncode, (tmp_path / "out" / "tuned.patch").exists(), _whole(_log(tmp_path)),
             _lines(result, "result"), "[tune_not_confirmed]" in result.stderr) == (1, True, [], [], True), (
         result.stdout[-600:], result.stderr[-300:])
+
+
+def test_sighup_stops_tune_as_sigterm_does(tmp_path):
+    status, stdout, stderr, left = _stopped_tune(tmp_path, signal.SIGHUP)
+    assert (status, "[tune_interrupted]" in stderr, left, [line.split(None, 1)[:1] for line in stdout.splitlines()][:1]
+            ) == (130, True, [], [["tune"]]), (stdout[-400:], stderr[-400:])

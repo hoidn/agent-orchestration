@@ -18,7 +18,7 @@ under the parent's recipe, at the parent's path (T7); only those runs reach the 
 that passed per site and failed combined is reported as that (`combined`). `--verify CMD` must also exit 0 in a
 run's final workspace, in the run's namespace; CMD is an argument of `tune` and is written nowhere a step can read.
 
-SIGTERM stops `tune` as Ctrl-C does: the fork in flight is stopped, its workspace removed, the report of what was
+SIGTERM and SIGHUP stop `tune` as Ctrl-C does: the fork in flight is stopped, its workspace removed, the report of what was
 done printed, and the exit is 130. Every `fork` it starts dies with it, by any signal (`PR_SET_PDEATHSIG`), and a
 fork's processes end with their `fork` (its PID namespace).
 
@@ -105,7 +105,8 @@ class Tune:
 
 
 def tune_command(args) -> int:
-    signal.signal(signal.SIGTERM, _interrupted)
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, _interrupted)
     try:
         tune = prepare(args, Path.cwd())
         preflight(tune)
