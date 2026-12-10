@@ -46,6 +46,7 @@ from tests.test_prompt_resume import (
     _resume_setup,
 )
 from tests.test_prompt_session import SESSION_ID, _canonical
+from tests.test_provider_omp_launch import _launcher_cache
 
 PRIMARY = "2026-08-23T22-33-31-340Z_11111111-1111-7111-8111-111111111111.jsonl"
 CONTROL = json.dumps({"fake": 1}, separators=(",", ":")).encode() + b"\n"
@@ -58,11 +59,10 @@ def _control(**extra: object) -> bytes:
 def _launcher() -> Path:
     """Compile the native fake launcher once (Task 5 fd-exec seam)."""
     src = Path(__file__).parent / "fixtures" / "omp" / "fake_launcher.c"
-    cache = Path(os.getcwd()) / ".tmp" / "omp-fake-launcher"
-    cache.mkdir(parents=True, exist_ok=True)
+    cache = _launcher_cache()
     tag = hashlib.sha256(str(FAKE_INTERACTIVE.resolve()).encode("utf-8")).hexdigest()[:10]
     launcher = cache / f"fake_launcher_{tag}"
-    # Workers share this file, and a resume re-checks its inode, links and st_ctime around hashing it: it is built
+    # A resume re-checks its inode, links and st_ctime around hashing it: it is built
     # under a name of this process, made 0o500, and moved into place whole, once, under a lock; never touched again.
     if not launcher.exists():
         with open(cache / f"{launcher.name}.lock", "w") as lock:

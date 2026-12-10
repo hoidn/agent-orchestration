@@ -6,9 +6,11 @@ directly with the fake OMP child and the real kernel Landlock path.
 
 from __future__ import annotations
 
+import atexit
 import base64
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import io
 import json
@@ -80,6 +82,18 @@ def _fake_pin() -> OmpBinaryPin:
     )
 
 
+@functools.cache
+def _launcher_cache() -> Path:
+    """This process's build dir for the fake launchers, removed at exit.
+
+    Not ``tmp_path``: the launchers are module-level helpers shared by many tests and by importing modules, and the
+    resume tests need one unchanging file per process. Not the cwd either: that left ``.tmp/`` in the checkout.
+    """
+    cache = Path(tempfile.mkdtemp(prefix="omp-fake-launcher-"))
+    atexit.register(shutil.rmtree, cache)
+    return cache
+
+
 def _compile_launcher(script: Path) -> Path:
     """Compile the native fake launcher for one script (once per session).
 
@@ -90,8 +104,7 @@ def _compile_launcher(script: Path) -> Path:
     the python fake with the script path embedded at compile time.
     """
     src = Path(__file__).parent / "fixtures" / "omp" / "fake_launcher.c"
-    cache = Path(os.getcwd()) / ".tmp" / "omp-fake-launcher"
-    cache.mkdir(parents=True, exist_ok=True)
+    cache = _launcher_cache()
     tag = hashlib.sha256(str(script.resolve()).encode("utf-8")).hexdigest()[:10]
     launcher = cache / f"fake_launcher_{tag}"
     if not launcher.exists():
