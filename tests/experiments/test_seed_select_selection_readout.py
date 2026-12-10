@@ -1,0 +1,333 @@
+"""Offline selection contracts: whole-task pairing, frozen lineage, and actual failed-run costs."""
+import hashlib
+import json
+import math
+import subprocess
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from experiments.seed_select import selection_readout as selection
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, sort_keys=True))
+    return path
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def study(tmp_path, stage="s6", count=8):
+    tasks = [f"task-{i}" for i in range(count)]
+    family = {"tasks": tasks, "packages": {t: "oracle" for t in tasks},
+              "sides": {t: "search" if stage == "s6" else "held-out" for t in tasks}}
+    family["identity"] = hashlib.sha256(json.dumps(family, sort_keys=True).encode()).hexdigest()
+    family_path = write(tmp_path / "family.json", family)
+    table = write(tmp_path / "prices.json", {"models": {"claude-haiku-5-5": {"input": 1}}})
+    arms = ("direct_haiku", "direct_luna", "direct_sonnet", "check_repair") if stage == "s7" else selection.CANDIDATES
+    programs = {}
+    for arm in arms:
+        program = tmp_path / f"{arm}.orc"
+        program.write_text("(defworkflow run () 1)\n")
+        programs[arm] = {"path": str(program), "sha256": digest(program),
+                         "dimensions": {"roles": ["implementer"], "models": ["claude-haiku-5-5"],
+                                        "efforts": ["low", "medium", "high"], "prompts": [["Change.", "Check."]],
+                                        "structure": ["rounds"]}}
+    manifest = {"schema": "seed-select-schedule-v1", "stage": stage, "family_identity": family["identity"],
+                "tasks": tasks, "trials": {a: (1 if a == "direct_sonnet" else (min(4, max(2, math.ceil(22/count))) if stage == "s6" else 4)) for a in arms},
+                "programs": programs, "price_table": {"path": str(table), "sha256": digest(table)}}
+    if stage == "s7":
+        manifest["finalists"] = ["check_repair"]
+    manifest_path = write(tmp_path / "schedule.json", manifest)
+    entries = [{"event": "seed_identity", "stage": stage, "schedule": digest(manifest_path), "runtime": "synthetic", "mode": "rehearsal",
+                "family": family["identity"]}]
+    for task in tasks:
+        for arm in arms:
+            for trial in range(manifest["trials"][arm]):
+                cell = f"{stage}/{task}/{arm}/{trial}"
+                entries += [{"event": "start", "cell": cell, "stage": stage,
+                             "calls": dict(selection.run.CALLS[arm]), "usd_reserved": selection.run.worst_usd(arm)},
+                            {"event": "settle", "cell": cell, "status": "observed", "outcome": "completed",
+                             "passed": arm == "check_repair", "calls": 1, "tokens": 20,
+                             "usd": 0.1, "usd_metered": 0.1, "wall_sec": 2}]
+    return family_path, manifest_path, entries
+
+
+def test_search_uses_task_means_and_freezes_top_nonbaseline(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=True)
+    assert result["finalists"] == ["check_repair"]
+    assert result["complete_tasks"] == 8
+    assert result["arms"]["check_repair"]["quality"] == 1
+    assert result["decision_ready"] is True
+
+
+def test_partial_task_is_dropped_and_cannot_freeze_finalists(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    entries.pop()
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=True)
+    assert result["complete_tasks"] == 7
+    assert result["finalists"] == []
+    assert result["decision_ready"] is False
+    assert result["coverage"]["pending_cells"] == ["s6/task-7/test_first/2"]
+    assert result["spend"]["stage_incurred_usd"] == pytest.approx(19.1)
+    assert result["spend"]["in_flight_reserved_usd"] == 1.5
+
+
+def test_failed_runs_keep_zero_quality_cost_and_completion(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    row = next(r for r in entries if r.get("cell") == "s6/task-0/check_repair/0" and r["event"] == "settle")
+    row.update(outcome="failed", passed=False, usd=.4)
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=True)
+    arm = result["arms"]["check_repair"]
+    assert arm["quality"] == 23 / 24
+    assert arm["completion"] == 23 / 24
+    assert arm["cost"] == pytest.approx(2.7 / 24)
+
+
+def test_void_task_is_explicit_and_does_not_create_confirmed_seed(tmp_path):
+    family, schedule, entries = study(tmp_path, "s7")
+    row = next(r for r in entries if r.get("cell") == "s7/task-0/direct_haiku/0" and r["event"] == "settle")
+    row.update(status="excluded", passed=None, why="contaminated")
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=True)
+    assert result["complete_tasks"] == 7
+    assert result["coverage"]["dropped"]["task-0"] == [{"cell": "s7/task-0/direct_haiku/0", "reason": "excluded: contaminated"}]
+    assert result["seeds"] == []
+    assert result["decision_ready"] is False
+
+
+def test_confirmation_exact_sign_flip_holm_bootstrap_and_seed_artifact(tmp_path):
+    family, schedule, entries = study(tmp_path, "s7")
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=True)
+    assert result["seeds"] == ["check_repair"]
+    assert result["primary_seed"] == "check_repair"
+    contrast = result["contrasts"]["check_repair"]["direct_haiku"]
+    assert contrast["p_one_sided_exact"] == "1/256"
+    assert contrast["interval90"] == [1.0, 1.0]
+    assert result["artifacts"]["check_repair"]["lines"] == 1
+    assert result["artifacts"]["check_repair"]["dimensions"]["roles"] == ["implementer"]
+
+
+def test_holm_uses_all_finalists_and_exact_boundaries():
+    got = selection.holm({"a": Fraction(1, 60), "b": Fraction(1, 40), "c": Fraction(1, 20)})
+    assert all(row["passed"] for row in got.values())
+    assert got["a"]["adjusted_exact"] == "1/20"
+    got = selection.holm({"a": Fraction(1, 59), "b": Fraction(1, 100), "c": Fraction(1, 10)})
+    assert got["b"]["passed"] is True
+    assert got["c"]["passed"] is False
+
+
+def test_no_gate_or_unfrozen_schedule_never_emits_finalists(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    for qualified, source in ((False, entries), (True, entries[1:])):
+        result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), source,
+                                   measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=qualified)
+        assert result["decision_ready"] is False
+        assert result["finalists"] == []
+        assert result["arms"]["check_repair"]["quality"] == (1 if qualified else None)
+
+
+def test_changed_program_and_wrong_task_side_are_rejected(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    raw_family, raw_schedule = json.loads(family.read_text()), json.loads(schedule.read_text())
+    Path(raw_schedule["programs"]["check_repair"]["path"]).write_text("changed\n")
+    with pytest.raises(ValueError, match="program.*changed"):
+        selection.analyze(raw_family, raw_schedule, entries, measure="fallback: hidden tests", qualified=True)
+    raw_family["sides"]["task-0"] = "held-out"
+    with pytest.raises(ValueError, match="membership"):
+        selection.analyze(raw_family, raw_schedule, entries, measure="fallback: hidden tests", qualified=True)
+
+
+def test_pareto_requires_strict_margin_with_exact_recorded_costs():
+    target = {"quality": Fraction(1, 2), "cost": Fraction(1)}
+    boundary = {"quality": Fraction(1, 2), "cost": Fraction(9, 10)}
+    assert selection.strict_dominates(boundary, target, Fraction(1, 20)) is False
+    boundary["cost"] = Fraction(899999, 1000000)
+    assert selection.strict_dominates(boundary, target, Fraction(1, 20)) is True
+
+
+def test_unrecorded_mode_cannot_confirm_and_rehearsal_is_labeled(tmp_path):
+    family, schedule, entries = study(tmp_path, "s7")
+    for mode, ready, label in ((None, False, "unrecorded"), ("rehearsal", True, "rehearsal")):
+        if mode:
+            entries[0]["mode"] = mode
+        else:
+            entries[0].pop("mode", None)
+        result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                                   measure="fallback: hidden tests", schedule_sha256=digest(schedule), qualified=True)
+        assert result["decision_ready"] is ready
+        assert result["mode"] == label
+        assert result["authoritative"] is False
+
+
+def test_search_without_qualification_has_no_quality_ranking(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", qualified=False)
+    assert result["ranking"] == []
+    assert result["arms"]["check_repair"]["quality"] is None
+
+
+def test_screen_membership_cannot_select_a_favorable_subset(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    family, schedule = json.loads(family.read_text()), json.loads(schedule.read_text())
+    gate = {"in_band": family["tasks"]}
+    schedule["tasks"].pop()
+    with pytest.raises(ValueError, match="retained tasks"):
+        selection.require_band_membership(family, schedule, gate, entries)
+
+
+def test_readout_cli_is_offline_and_measure_free_without_gate(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text("".join(json.dumps(row) + "\n" for row in entries))
+    out = tmp_path / "readout.json"
+    done = subprocess.run([sys.executable, "-m", "experiments.seed_select.selection_readout",
+                           "--family", str(family), "--schedule", str(schedule), "--ledger", str(ledger),
+                           "--out", str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    result = json.loads(out.read_text())
+    assert result["qualified"] is False
+    assert result["finalists"] == []
+    assert result["arms"]["check_repair"]["quality"] is None
+    assert result["spend"]["stage_incurred_usd"] == pytest.approx(19.2)
+    assert out.with_suffix(".md").is_file()
+
+
+def test_duplicate_or_mismatched_reservations_cannot_enter_readout(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    entries.append(entries[2])
+    with pytest.raises(ValueError, match="duplicate settle"):
+        selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                          measure="fallback: hidden tests", qualified=True)
+
+
+def test_program_fifty_physical_lines_is_not_selected(tmp_path):
+    family, schedule, entries = study(tmp_path, "s7")
+    raw = json.loads(schedule.read_text())
+    spec = raw["programs"]["check_repair"]
+    Path(spec["path"]).write_text("line\n" * 50)
+    spec["sha256"] = digest(Path(spec["path"]))
+    write(schedule, raw)
+    entries[0]["schedule"] = digest(schedule)
+    result = selection.analyze(json.loads(family.read_text()), raw, entries, measure="fallback: hidden tests",
+                               qualified=True, schedule_sha256=digest(schedule))
+    assert result["seeds"] == []
+
+
+def test_reservation_model_mismatch_and_negative_cost_are_rejected(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    entries[1]["calls"] = {"unapproved-model": 1}
+    with pytest.raises(ValueError, match="reservation"):
+        selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                          measure="fallback: hidden tests", qualified=True)
+    entries[1]["calls"] = dict(selection.run.CALLS["direct_haiku"])
+    entries[2]["usd"] = -.1
+    with pytest.raises(ValueError, match="negative"):
+        selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                          measure="fallback: hidden tests", qualified=True)
+
+
+def test_failed_unmetered_runs_are_charged_at_settled_worst_case(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    row = next(r for r in entries if r.get("cell") == "s6/task-0/check_repair/0" and r["event"] == "settle")
+    row.update(outcome="failed", passed=False, usd=1.5, usd_missing=["0"])
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", qualified=True, schedule_sha256=digest(schedule))
+    assert result["complete_tasks"] == 8
+    assert result["arms"]["check_repair"]["cost"] == pytest.approx(3.8 / 24)
+
+
+def test_judge_join_rejects_a_changed_clone_patch_and_wrong_arm():
+    row = {"run": "s6/task/check_repair/0", "task": "task", "arm": "direct_haiku", "role": "candidate",
+           "scores": {"judge": 8}, "judged": {"judge": "hash"}, "status": "observed"}
+    with pytest.raises(ValueError, match="task or arm"):
+        selection.ratings_by_cell({"records": [row]}, "judge")
+    row.update(arm="check_repair", unbound=True)
+    assert selection.ratings_by_cell({"records": [row]}, "judge") == {}
+
+
+def test_confirmation_requires_explicit_second_freeze_even_when_empty(tmp_path):
+    family, schedule, entries = study(tmp_path, "s7")
+    family, schedule = json.loads(family.read_text()), json.loads(schedule.read_text())
+    gate = {"in_band": []}
+    with pytest.raises(ValueError, match="second freeze"):
+        selection.second_freeze(family, schedule, entries, gate)
+    delta = {"schema": "seed-select-second-family-v1", "tasks": [], "packages": {}, "sides": {},
+             "frozen_at": 1797998400, "parent_family_identity": family["identity"]}
+    # 2026-12-23 04:00 UTC, the frozen second inventory cutoff.
+    delta["identity"] = hashlib.sha256(json.dumps(delta, sort_keys=True).encode()).hexdigest()
+    path = write(tmp_path / "second-family.json", delta)
+    schedule["second_family"] = {"path": str(path), "sha256": digest(path)}
+    merged, found_gate = selection.second_freeze(family, schedule, entries, gate)
+    assert merged["tasks"] == family["tasks"]
+    assert found_gate["in_band"] == []
+
+
+def test_search_cannot_advance_rehearsal_to_live(tmp_path):
+    family, schedule, entries = study(tmp_path, "s7")
+    family, schedule = json.loads(family.read_text()), json.loads(schedule.read_text())
+    source = {"stage": "s6", "family_identity": family["identity"], "decision_ready": True,
+              "finalists": ["check_repair"], "mode": "rehearsal", "measure": "fallback: hidden tests"}
+    path = write(tmp_path / "search.json", source)
+    schedule["search_readout"] = {"path": str(path), "sha256": digest(path)}
+    entries[0]["mode"] = "live"
+    with pytest.raises(ValueError, match="mode"):
+        selection.require_search(schedule, family, entries, {"primary": "fallback: hidden tests"})
+
+
+def test_evaluation_spend_keeps_judges_separate_and_deduplicates_gate_ratings():
+    result = {"spend": {"stage_incurred_usd": 2, "other_evaluation_usd": 3}}
+    gate = {"ratings_sha256": "same", "judge_usage": {"usd": .5, "calls": 2, "tokens": 10, "complete": True}}
+    ratings = {"judge_usage": {"usd": .5, "calls": 2, "tokens": 10, "complete": True}}
+    selection.add_evaluation_spend(result, gate, ratings, "same")
+    assert result["spend"]["judge_usd"] == .5
+    assert result["spend"]["evaluation_total_usd"] == 5.5
+    assert result["spend"]["judge_calls"] == 2
+
+
+def test_collected_metering_is_repriced_instead_of_trusting_settlement(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    records = tmp_path / "actual-records"
+    call = records / "calls" / "1"
+    call.mkdir(parents=True)
+    (call / "prompt.txt").write_text("synthetic offline usage")
+    (call / "provider.txt").write_text("claude\n")
+    (call / "stdout.txt").write_text(json.dumps({"type": "result", "total_cost_usd": .1,
+        "modelUsage": {"claude-haiku-5-5": {"inputTokens": 10, "outputTokens": 1,
+          "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}}}) + "\n")
+    write(records / "record.json", {"scan": {"calls": 1, "hits": []}, "calls": 1})
+    row = entries[2]
+    row["records"] = str(records)
+    write(records / "seed-select.json", {k: row[k] for k in ("status", "outcome", "passed", "calls", "tokens")})
+    raw = json.loads(schedule.read_text())
+    price_path = Path(raw["price_table"]["path"])
+    write(price_path, json.loads(Path("orchestrator/providers/price_table.json").read_text()))
+    raw["price_table"]["sha256"] = digest(price_path)
+    checked = selection.verify_records(entries[:3], raw)
+    assert checked[2]["usd"] == .1
+    row["usd"] = .01
+    with pytest.raises(ValueError, match="model-aware stream cost"):
+        selection.verify_records(entries[:3], raw)
+
+
+def test_search_diagnostic_fallback_prefers_a_completion_qualified_structure(tmp_path):
+    family, schedule, entries = study(tmp_path)
+    for row in entries:
+        if row["event"] == "settle" and "/check_repair/" in row["cell"]:
+            row["outcome"] = "failed" if row["cell"].endswith("/0") else "completed"
+            row["passed"] = row["outcome"] == "completed"
+    result = selection.analyze(json.loads(family.read_text()), json.loads(schedule.read_text()), entries,
+                               measure="fallback: hidden tests", qualified=True, schedule_sha256=digest(schedule))
+    assert result["finalists"] == ["best_of_2"]
+    assert result["finalist_fallback"] is True
+    assert result["fallback_reason"]["selected_completion"] == 1
