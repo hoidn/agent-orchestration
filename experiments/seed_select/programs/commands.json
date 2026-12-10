@@ -1,0 +1,6 @@
+{
+  "wide-check": {"stable_command": ["python", "wide_check.py"], "closure": ["wide_check.py", "dev_check.py"]},
+  "reset-clone": {"stable_command": ["python", "reset_clone.py"], "closure": ["reset_clone.py"]},
+  "ws-save": {"stable_command": ["python", "ws.py", "save"], "closure": ["ws.py"]},
+  "ws-restore": {"stable_command": ["python", "ws.py", "restore"], "closure": ["ws.py"]}
+}
