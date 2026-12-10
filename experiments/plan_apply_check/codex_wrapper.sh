@@ -6,7 +6,7 @@
 #  3. One launch slot is claimed (mkdir launch-1 .. launch-<cap>); past the cap the call is refused and logged.
 #  4. The launch records its job, cwd, argv and the NAMES of its environment variables (never their values).
 #  5. The CLI runs without the user's config.toml (no MCP servers, hooks or plugins) and with sub-agents off, so
-#     every request is the model the template names.
+#     every request is the model the template names, without PYTHONPATH and SEED_SET_WITHHELD (L3).
 if [ -n "${PAL1_IN_RUN:-}" ]; then
   echo "$(date -u +%FT%TZ) codex $*" >> "$PAL1_CODEX_LEDGER/nested-calls.log"
   echo "pal1: a codex started inside an agent session is refused" >&2
@@ -33,4 +33,4 @@ printf '%s\n' exec "$@" > "$launch/argv"
 /usr/bin/python3 -c 'import os; print("\n".join(sorted(os.environ)))' > "$launch/env-names"
 PAL1_IN_RUN=1
 export PAL1_IN_RUN
-exec "$PAL1_CODEX_TARGET" exec --ignore-user-config -c agents.enabled=false "$@"
+exec env -u PYTHONPATH -u SEED_SET_WITHHELD "$PAL1_CODEX_TARGET" exec --ignore-user-config -c agents.enabled=false "$@"

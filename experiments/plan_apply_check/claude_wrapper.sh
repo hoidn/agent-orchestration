@@ -6,7 +6,8 @@
 #     and logged.
 #  3. The launch records its job, cwd, argv and the NAMES of its environment variables (never their values).
 #  4. The CLI runs with user-level settings, plugins, hooks, MCP servers and slash commands left out and a per-call
-#     ceiling of PAL1_CALL_USD (default USD 0.5).
+#     ceiling of PAL1_CALL_USD (default USD 0.5), without PYTHONPATH and SEED_SET_WITHHELD (L3: the runtime's path
+#     and the staged withheld test's path stay out of every agent's environment).
 if [ -n "${PAL1_IN_RUN:-}" ]; then
   echo "$(date -u +%FT%TZ) $*" >> "$PAL1_LEDGER/nested-calls.log"
   echo "pal1: a claude started inside a planner session is refused" >&2
@@ -27,4 +28,4 @@ printf '%s\n' "$@" > "$launch/argv"
 /usr/bin/python3 -c 'import os; print("\n".join(sorted(os.environ)))' > "$launch/env-names"
 PAL1_IN_RUN=1
 export PAL1_IN_RUN
-exec "$PAL1_TARGET" --setting-sources project --strict-mcp-config --disable-slash-commands --max-budget-usd "${PAL1_CALL_USD:-0.5}" "$@"
+exec env -u PYTHONPATH -u SEED_SET_WITHHELD "$PAL1_TARGET" --setting-sources project --strict-mcp-config --disable-slash-commands --max-budget-usd "${PAL1_CALL_USD:-0.5}" "$@"
