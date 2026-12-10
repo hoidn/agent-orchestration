@@ -32,6 +32,8 @@ def invalidate_run(run_id: str, identity: str, state_dir: str | None = None) -> 
     """Validate stored evaluated authority and append one invalidation row under its lock."""
     workspace = Path.cwd()
     if state_dir is None:
+        from orchestrator.cli.commands.fork import refuse_fork_workspace
+        refuse_fork_workspace(workspace)
         root_error = _state_root_symlink_error(workspace)
         if root_error is not None:
             raise MemoError("memo_inconsistent", root_error)

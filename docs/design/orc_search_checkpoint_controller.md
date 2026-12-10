@@ -14,6 +14,11 @@ container route and the pause at a usage limit.
 the [documentation conventions](../documentation_conventions.md#status-labels)
 this is `Planned`. Nothing here is available in the checkout. Hypothesis H-E2
 of the roadmap is what the design serves; it makes no claim that H-E2 holds.
+A reduced form of Part 2's fork is built as a prototype by
+[run fork and tune](run_fork_and_tune.md), under contracts of its own that
+depart from this page ([its §7](run_fork_and_tune.md#7-relation-to-the-checkpoint-design-and-to---accept-changes));
+the amendment to boundary invariant 1 that this page drafted is applied in
+the form that feature needed ([§10](#10-contracts-to-amend-when-part-1-is-built)).
 
 **When to build.** Nothing of this design is built until two things are
 known. The first is where a staged seed's workspace lives when it drives a
@@ -531,7 +536,9 @@ candidates, scores or selection (boundary invariant 3).
 No readout that selects uses an `inherited` execution: the frontier
 computation, finalist selection and promotion each refuse an `inherited`
 row, and a row without a lineage record, and do not skip it silently
-([§10](#10-contracts-to-amend-when-part-1-is-built), the amendment).
+([§10](#10-contracts-to-amend-when-part-1-is-built), the amendment). The
+second row of the table is this design's proposal: the boundary invariant in
+force tags every continuation of a copy `inherited` (§10).
 Executions that share a prefix digest are one observation of that prefix
 (roadmap, H-E2: comparisons are reported over several independent parent
 prefixes).
@@ -747,59 +754,40 @@ Sections 10 to 17.
 | [`specs/observability.md`](../../specs/observability.md) | One sentence: a run stopped by an invocation limit has the view's `interrupted` status and is classified `CRASHED` in a registered workspace. No rule changes |
 | [`specs/state.md`](../../specs/state.md) | The `closure` proof says that a live attempt of any run root that carries the same run id counts. No file and no view field is added |
 | [Structural search driver](orc_structural_search_driver.md), Execution Contract | "Cross-candidate provider or effect reuse is disabled initially" gains the copy at a stop as the admitted form. "The logged run id and state dir are the join key" gains: for a copied run the copy id. "`resume` … continues the same pinned evaluation after an incident … never as a replicate" gains: so does a continuation from that evaluation's kept copy, and the abandoned root is kept as the incident's evidence |
-| [Program-search boundaries](workflow_lisp_program_search_boundaries.md), invariant 1 | The text below |
+| [Program-search boundaries](workflow_lisp_program_search_boundaries.md), invariant 1 | Amended on 2026-12-09 for [run fork and tune](run_fork_and_tune.md); the boundaries document owns the text. What it changed from this design's draft, and the one rule Part 1 still needs, are below |
 | [Capability matrix](../capability_status_matrix.md) | One row |
 
 When Part 2 is built, `specs/state.md` gains `checkpoints.jsonl` in the
 run-root table (evidence, not read by the runtime).
 
-**Amendment to boundary invariant 1,** to be applied as written. It replaces
-the third item of the list, "Candidate execution starts as a new registered
-run … executing code.":
+**Boundary invariant 1.** This design drafted an amendment to
+[invariant 1](workflow_lisp_program_search_boundaries.md#1-immutable-generation-boundaries)
+for its own procedure: a copy of a run stopped by `--stop-after`, made by a
+harness and continued by public `resume`. The amendment was applied on
+2026-12-09 for the feature that was built first, a fork restored from a
+snapshot ([run fork and tune](run_fork_and_tune.md)), and the boundaries
+document holds the text in force. This design stays a draft and nothing of
+it is built. The text in force differs from the draft in these points:
 
-> - Candidate execution starts in one of three ways, each recorded by that
->   experiment's lineage record:
->   1. as a new registered run: a root run launched by an external
->      controller through public `run`, recorded with its run id and state
->      root;
->   2. as a child where an admitted child route exists;
->   3. for search, as the continuation of a copy: a copy of a registered
->      run's workspace and run root, taken while that run is stopped after a
->      committed effect or is completed (a whole copy, or a fork restored
->      from a snapshot of that moment), and continued by public `resume`. A
->      candidate program passes the ordinary compiler in `resume`'s fresh
->      build, and each inherited result is reused only where rule C10 of
->      evaluated execution admits it. The continuation does not write the
->      source run's workspace or run root. A copy keeps the source's run id,
->      so its lineage record holds a copy id of its own, its evaluation id
->      and candidate program, the source's copy id and state root, the
->      journal byte length at which the copy was taken, and the digest of
->      the journal bytes before it.
-> - A copy imports committed results as data. It imports no program text and
->   no policy. No `eval`, hot swap, dynamic linking or checkpoint import
->   turns candidate data into executing code.
-> - An execution is `inherited` when its journal holds results that were
->   produced under another candidate program or under another evaluation id:
->   a copy continued under a different candidate program or a different
->   evaluation id. An `inherited` execution is search evidence under
->   invariant 4. No readout that selects uses it: the frontier computation,
->   finalist selection and promotion each refuse an `inherited` row, and a
->   row without a lineage record, and do not skip it silently.
-> - An execution continued from a copy of its own evaluation's earlier
->   state, under the same candidate program and the same evaluation id,
->   after an incident, is `whole`, provided the abandoned root is kept as
->   the incident's evidence.
-> - Executions that share a prefix digest count as one observation of that
->   prefix.
-> - The runtime has no path that is specific to a candidate. A limit of one
->   invocation that any run may use (the spend cap, a stop after a named
->   effect site) is part of the public `run` and `resume` contract and knows
->   nothing of candidates, populations or selection.
+| The draft said | In force | Why |
+| --- | --- | --- |
+| A copy is "taken while that run is stopped after a committed effect or is completed" | A copy as the run stood at one point between effects with no attempt pending: a snapshot the run took itself before it reserved an attempt, with the journal's byte length and digest, or the state of a run that is stopped or completed. The copy's journal ends at that byte | A fork's workspace is copied inside the run, not at a stop, and its run root is the parent's, cut back to the snapshot's journal length. This design's stopped or completed run is the second form |
+| "The continuation does not write the source run's workspace or run root" | A continuation's writes land in the copy: the runtime's, and its steps' through every path the source run gave them or recorded. Beyond that, invariant 6 | The same protection, in a form that can be checked. A fork meets it by running at the parent's path; this design's copy at another path meets it by `copy_names_parent_path` ([§4.3](#43-preconditions)). Neither is a sandbox, as invariant 6 already says |
+| "A copy imports committed results as data. It imports no program text and no policy" | A continuation executes the program of `resume`'s fresh build and no other. Results are data, reused only where C10 admits; the source run's stored program is only the record they are checked against; every setting of a call comes from the continuing program | A copy does hold program text: the source in its workspace and the source run's stored program. What must hold is that only a fresh ordinary build executes |
+| The lineage record holds "a copy id of its own, its evaluation id and candidate program, the source's copy id and state root" | What identifies the copy (an id, or the one directory that holds the copy and the record); the source run, and for a copy of a copy the copy it was made from; the continuing program's digest and what distinguishes it. The journal byte length and the digest of the bytes before it are as drafted | A fork has a directory of its own with its record in it, and no evaluation id. This design's copy id and evaluation id ([§4.5](#45-one-run-id-several-roots)) meet the clause as it stands |
+| `inherited`: results "produced under another candidate program or under another evaluation id" | `inherited`: a result committed by another execution or under another program. Every continuation of a copy is, whatever program continues it, and so is a run continued in place under an accepted edit | The same set without the term "evaluation id". It covers a fork that runs the parent's own program again |
+| Selecting read-outs "each refuse an `inherited` row, and a row without a lineage record, and do not skip it silently" | They are computed from `whole` executions alone, refuse a row without a tag or a lineage record, and say so where they leave `inherited` rows out | A log may hold screening rows and whole rows together, each tagged; a read-out over it reads the tag and says what it left out. A read-out that is fed only rows meant to be whole still refuses an `inherited` one, as [§4.7](#47-the-cost-rule-and-the-evidence-tag) has it |
+| An invocation limit any run may use: "the spend cap, a stop after a named effect site" | "The spend cap, workspace snapshots", and commands that make a copy, continue it and refuse to continue it in the wrong place | `--stop-after` is not built; the snapshot hook and `fork` are |
 
-The last item replaces "The runtime is not changed." The boundaries
-document's change note records the amendment. A run continued in place under
-an accepted edit also holds results produced under another program; by the
-definition above it is `inherited`.
+**Not adopted, and still needed by Part 1.** The draft held that an
+execution continued from a copy of its own evaluation's earlier state, under
+the same candidate program and the same evaluation id, after an incident, is
+`whole`, provided the abandoned root is kept as the incident's evidence (the
+second row of the tag table of [§4.7](#47-the-cost-rule-and-the-evidence-tag)).
+Under the text in force every continuation of a copy is `inherited`, and
+nothing that is built makes such a copy. When Part 1 is built, that rule is
+proposed as an amendment of its own, together with the stop flag as a further
+invocation limit.
 
 ## 11. Soundness and its limits
 

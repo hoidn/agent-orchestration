@@ -396,6 +396,51 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
     terminal's wrapper (`dashboard --terminal`) builds its attach from the same check and runs the type line; it is
     a terminal of the owner, not a reader.
 
+## Fork Namespace
+
+`orchestrator fork` and `orchestrator tune`
+([CLI](cli.md#run-fork-and-tune-prototype)) run a fork's continuation, a
+confirmation run and a `--verify` command under
+`bwrap --dev-bind / / --tmpfs DIR [--tmpfs HIDDEN ...] --bind FORK_WORKSPACE PARENT_WORKSPACE
+[--ro-bind COPY ORIGINAL ...] [--ro-bind FORK_DIR/fork.json FORK_DIR/fork.json] --unshare-pid
+--proc /proc --chdir PARENT_WORKSPACE --die-with-parent`. The namespace hides the
+snapshot directory `DIR` and each `fork --hide` directory (a `tune` hides its
+OUT, with its other forks and its log) under an empty tmpfs: a step sees an
+empty directory there, and what it writes there is lost with the namespace.
+It binds the fork's workspace over the parent workspace's path, read-write;
+each edited source that lies outside the workspace over its original path,
+read-only (with `--rerun`, SITE's own source outside the workspace, read-only
+at its path); and, once the fork is made, `FORK_DIR/fork.json`, read-only.
+Everything else, `$HOME` included, is the host's file system, bound read-write
+as it is.
+
+The namespace has a PID namespace of its own, with its own `/proc`, so that no
+process of a continuation outlives it: when its command ends, or when the
+process that started `bwrap` dies by any signal (SIGKILL included;
+`--die-with-parent`), every process in it ends. `tune` starts each `fork` with
+`PR_SET_PDEATHSIG`, so a `tune` killed by any signal ends its forks. Inside,
+`/proc` shows only the continuation's processes, and `resume`'s check for live
+attempt processes looks there: no attempt of a fork outlives its namespace, and
+a second continuation beside a live one is refused by the workspace lock.
+
+It is not a sandbox. It exists to give the fork the parent's path and to end
+its processes with it, and it isolates nothing else: a step runs with the same
+user, network, environment and credentials as the host. A step can still write, outside the
+fork's workspace, anything the user can: the home directory and the agent CLI's
+own files there (sessions, per-directory memory), `/tmp`, `OUT` of a `tune`
+(its log included), other forks' directories, and
+the parent's files by a route that is not a path into its workspace (another
+mount of the directory, or a hard link kept elsewhere to one of its files; a
+symbolic link to the workspace's path resolves into the fork). A step can also rename an ancestor directory of the
+snapshot directory or of the parent's workspace: a hidden or bound path shadows
+only its own mount point, so the rename moves the whole tree on the host, the
+parent's run, its snapshots and other forks with it. Only the parent
+workspace's own path is shadowed. The parent's journal and files are protected
+from a fork's runtime because the runtime writes only under the bound path, not
+because a step is prevented from reaching them. `tune` keeps `--verify CMD` out of
+every file a step can read by keeping it in its own arguments, which a step's
+`/proc` does not show.
+
 ## Durable Host Input And Python Authoring (Target 2.40)
 
 Local run-writer access authorizes `orchestrator.host_input.answer`/`cancel`.
