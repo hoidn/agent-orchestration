@@ -43,7 +43,7 @@ def retry_time(attempt, error: Exception, used: int) -> float | None:
     """The Unix time after which the failed `attempt`'s effect is tried again, or None when it is not: `used` is
     how many retries of this effect the invocation already started."""
     authority = attempt.authority
-    if not _transient(attempt.node, error) or used >= min(authority.max_retries, MAX_RETRIES) or _must_stand(attempt):
+    if not _transient(attempt.node, error) or not used < min(authority.max_retries, MAX_RETRIES) or _must_stand(attempt):
         return None
     base = min(authority.retry_delay_ms, MAX_DELAY_MS)     # a library caller's value is held to the parser's bounds
     return time.time() + max(0, delay_ms(base, used + 1)) / 1000

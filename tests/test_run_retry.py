@@ -638,3 +638,10 @@ def test_an_open_input_call_that_was_sent_a_message_is_not_retried(kit) -> None:
 
     assert (process.returncode, kit.launches("serial")) == (1, 1), stderr
     assert _serial(_run_root(kit)) == [("started", 1), ("failed", 1), ("terminal", "failed")]
+
+
+def test_a_count_that_is_not_a_number_never_lifts_the_bound(tmp_path) -> None:
+    """A library caller's `max_retries` of NaN is no bound in a comparison: it retries nothing, not without end."""
+    attempt = _attempt(tmp_path)
+    attempt.authority.max_retries = float("nan")
+    assert retry.retry_time(attempt, _failure(), 0) is None
