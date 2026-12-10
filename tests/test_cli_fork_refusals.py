@@ -192,7 +192,8 @@ def test_a_git_worktree_workspace_is_warned_at_snapshot_time_and_refused(tmp_pat
     (run_id,) = kit.run_ids()
     head, status = git("rev-parse", "task", cwd=kit.ws), git("status", "--short", cwd=kit.ws)
     fork = _fork(kit, run_id, tmp_path, "--model", CHEAP)
-    assert ("fork_git_worktree" in parent.stderr, fork.returncode, "[fork_git_worktree]" in fork.stderr,
+    assert ("fork_git_outside_workspace" in parent.stderr, fork.returncode,
+            "[fork_git_outside_workspace]" in fork.stderr,
             (tmp_path / "fork").exists()) == (True, 2, True, False), (parent.stderr[-300:], fork.stderr[-300:])
     assert (git("rev-parse", "task", cwd=kit.ws), git("status", "--short", cwd=kit.ws)) == (head, status)
 
@@ -308,3 +309,63 @@ def test_the_run_root_is_copied_under_the_parents_writer_lock(tmp_path):
     with run_writer_lock(kit.ws / ".orchestrate" / "runs" / run_id), pytest.raises(ForkRefusal) as refused:
         make(prepared, tmp_path / "fork")
     assert refused.value.code == "fork_parent_running"
+
+
+# ---- git state outside the workspace, in every layout (second review, finding 2) ---------------------------------
+
+COMMITTING = ('if role == "change":\n    import subprocess\n'
+              '    subprocess.run(["git", "add", "-A", "."], cwd=root, capture_output=True)\n'
+              '    subprocess.run(["git", "commit", "-qm", f"change by {model}"], cwd=root, capture_output=True)\n'
+              'if flaw == "break":')
+
+
+def _git(*argv: str, cwd: Path, env=None) -> str:
+    return subprocess.run(["git", *argv], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _repository(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    _git("init", "-q", "-b", "main", cwd=path)
+    _git("config", "user.email", "a@example.invalid", cwd=path)
+    _git("config", "user.name", "a", cwd=path)
+    (path / "README").write_text("r\n")
+    _git("add", "README", cwd=path)
+    _git("commit", "-qm", "base", cwd=path)
+
+
+def _git_layout(tmp_path: Path, layout: str):
+    """(kit, the repository whose HEAD a commit in the workspace moves, extra environment)."""
+    if layout == "subdirectory_of_a_clone":             # the workspace is k/ws inside the repository k
+        _repository(tmp_path / "k")
+        (tmp_path / "k" / ".gitignore").write_text(".orchestrate/\nbin/\nkit/\nsource/\n")
+        return build(tmp_path / "k"), tmp_path / "k", {}
+    if layout == "clone_at_the_workspace":              # .git inside the workspace: forkable
+        kit = build(tmp_path / "k")
+        _repository(kit.ws)
+        (kit.ws / ".gitignore").write_text(".orchestrate/\n")
+        return kit, kit.ws, {}
+    _repository(tmp_path / "store")
+    kit = build(tmp_path / "k")
+    if layout == "git_dir_in_the_environment":
+        return kit, tmp_path / "store", {"GIT_DIR": str(tmp_path / "store" / ".git"), "GIT_WORK_TREE": str(kit.ws)}
+    os.symlink(tmp_path / "store" / ".git", kit.ws / ".git")      # dot_git_is_a_link
+    (kit.ws / ".gitignore").write_text(".orchestrate/\n")
+    return kit, kit.ws, {}
+
+
+@pytest.mark.parametrize("layout", ["subdirectory_of_a_clone", "git_dir_in_the_environment", "dot_git_is_a_link",
+                                    "clone_at_the_workspace"])
+def test_a_repository_outside_the_workspace_is_refused_in_every_layout(tmp_path, layout):
+    kit, repository, extra = _git_layout(tmp_path, layout)
+    kit.stand_in('if flaw == "break":', COMMITTING)
+    env = {**kit.env(), **extra}
+    run = subprocess.run([sys.executable, "-B", "-m", "orchestrator", "run", "pipe.orc", "--no-chat",
+                          *fork_tune_kit.MANIFESTS, "--snapshots", str(tmp_path / "snaps")], cwd=kit.ws, env=env,
+                         capture_output=True, text=True, timeout=180)
+    assert run.returncode == 0, run.stderr
+    (run_id,) = kit.run_ids()
+    head = _git("rev-parse", "HEAD", cwd=repository, env=env)
+    fork = _fork(kit, run_id, tmp_path, "--model", CHEAP, env=env)
+    expected = (0, False) if layout == "clone_at_the_workspace" else (2, True)
+    assert ((fork.returncode, "[fork_git_outside_workspace]" in fork.stderr), _git("rev-parse", "HEAD", cwd=repository,
+            env=env)) == (expected, head), fork.stderr[-400:]

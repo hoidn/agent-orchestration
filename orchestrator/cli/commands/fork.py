@@ -36,7 +36,7 @@ import stat
 import subprocess
 import sys
 
-from orchestrator.workflow.evaluated.snapshots import copy_tree, index_rows
+from orchestrator.workflow.evaluated.snapshots import copy_tree, git_outside, index_rows
 
 PLAN_MODULE = "orchestrator.cli.commands.fork"
 UNSUPPORTED_CLASSES = frozenset({"run_ref", "request_input", "agent", "agent_turn"})
@@ -135,9 +135,10 @@ def prepare(args, workspace: Path) -> Prepared:
     if not (run_root / "run.json").is_file():
         raise ForkRefusal("fork_run_not_found", f"{run_root} holds no run (fork reads the working directory's "
                           ".orchestrate/runs only; a run under --state-dir cannot be forked)")
-    if (workspace / ".git").is_file():
-        raise ForkRefusal("fork_git_worktree", f"{workspace}/.git is a file (a git worktree): its index and branch "
-                          "lie outside the workspace, so a forked step would write the parent's")
+    outside = git_outside(workspace)
+    if outside is not None:
+        raise ForkRefusal("fork_git_outside_workspace", f"the workspace's git repository {outside} lies outside it, "
+                          "so a forked step that commits would move the parent's branch")
     authority = load_run_authority(run_root)
     journal = authority.memo_path.read_bytes()
     rows = [json.loads(line) for line in journal.splitlines()]

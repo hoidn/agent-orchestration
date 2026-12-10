@@ -39,14 +39,31 @@ class SnapshotRootError(ValueError):
 
 def snapshot_root(value: str, workspace: Path) -> Path:
     """The absolute `--snapshots DIR`; refused when it lies inside `workspace` (S3). Warns on stderr when the
-    workspace is a git worktree, which a fork refuses."""
+    workspace's git repository lies outside it, which a fork refuses."""
     root, workspace = Path(os.path.realpath(value)), Path(os.path.realpath(workspace))
     if root == workspace or workspace in root.parents:
         raise SnapshotRootError(f"[{SnapshotRootError.code}] {value} lies inside the workspace {workspace}")
-    if (workspace / ".git").is_file():
-        print(f"warning: {workspace}/.git is a file (a git worktree): its index and branch lie outside the "
-              "workspace, so a fork of this run is refused (fork_git_worktree)", file=sys.stderr)
+    outside = git_outside(workspace)
+    if outside is not None:
+        print(f"warning: the workspace's git repository {outside} lies outside it, so a fork of this run is refused "
+              "(fork_git_outside_workspace)", file=sys.stderr)
     return root
+
+
+def git_outside(workspace: Path) -> str | None:
+    """The git directory or common directory that git uses in `workspace`, with this process's environment (which
+    the steps inherit), when it lies outside `workspace`: a worktree, a workspace inside a clone, `GIT_DIR`, a `.git`
+    linked elsewhere. None without git, without a repository, or with the repository inside."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--absolute-git-dir", "--git-common-dir"], cwd=workspace,
+                              capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    if done.returncode:
+        return None
+    root = Path(os.path.realpath(workspace))
+    found = [Path(os.path.realpath(os.path.join(workspace, line))) for line in done.stdout.splitlines()]
+    return next((str(path) for path in found if path != root and root not in path.parents), None)
 
 
 def snapshot_before(authority, journal, node, identity: str, workspace: Path) -> None:

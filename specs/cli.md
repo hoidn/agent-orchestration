@@ -1297,9 +1297,9 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   the highest numbered directory there; then one row is appended to
   `DIR/<run id>/index.jsonl`: `seq`, `identity`, `journal_bytes` (the
   journal's length then) and `journal_sha256` (of those bytes). A copy
-  without a row is not a snapshot. When the workspace's `.git` is a file (a
-  git worktree) the invocation warns on stderr that a fork of the run will be
-  refused (`fork_git_worktree`). A copy that fails stops the invocation
+  without a row is not a snapshot. When the workspace's git repository lies
+  outside it (as `git rev-parse` reports it there) the invocation warns on
+  stderr that a fork of the run will be refused (`fork_git_outside_workspace`). A copy that fails stops the invocation
   with `snapshot_failed` (exit `1`) before the attempt is reserved: no row,
   no terminal, and `resume --snapshots DIR` continues. The flag is not
   stored; the runtime never reads a snapshot or the index; a run without the
@@ -1475,7 +1475,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 | `fork_destination_exists` | `fork` | 2 | Nothing; the existing directory is left as it was |
 | `fork_destination_inside_parent` | `fork`: `FORK_DIR` lies at or inside the parent's workspace or the snapshot directory | 2 | Nothing |
 | `fork_run_not_found` | `fork`: the working directory's `.orchestrate/runs` holds no run RUN_ID (a mistyped id, or a run under `--state-dir`) | 2 | Nothing |
-| `fork_git_worktree` | `fork`: the workspace's `.git` is a file (a git worktree, whose index and branch lie outside the workspace); `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
+| `fork_git_outside_workspace` | `fork`: `git rev-parse --absolute-git-dir --git-common-dir`, run in the workspace with the environment the steps get, names a directory outside the workspace (a worktree, a workspace inside a clone, `GIT_DIR`, a `.git` linked elsewhere); no git or no repository is no refusal; `run` and `resume` with `--snapshots` warn of it on stderr | 2 | Nothing |
 | `fork_parent_running` | `fork`: a writer holds the parent's `run.lock`, or its journal has a pending start; or, while the run root is copied under that lock, the journal changed after the fork was prepared | 2 | Nothing |
 | `fork_parent_edited` | `fork`: the parent's journal holds a `rebased` or `invalidated` record (a fork of a fork included) | 2 | Nothing |
 | `fork_site_unknown`, `fork_site_not_provider`, `fork_site_not_reached` | `fork`: SITE is not a site key, not a provider site, or the parent started no effect of it | 2 | Nothing |
