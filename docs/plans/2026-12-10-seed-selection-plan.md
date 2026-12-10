@@ -387,14 +387,26 @@ commit, as FT-1's was.
 
 Run `python -m experiments.seed_select.judge prepare-calibration` to prepare the blind first and retest pools. Use `join-pool` on each set of returned ratings, then `evaluate-calibration` for the staged judge decision. Each command's `--help` lists its input paths. The gate binds the frozen family and its ledger prefix. Once the gate selects Sonnet, pass `--judge claude-sonnet-5-5 --gate G --family F` to `prepare-pool` for the search or confirmation.
 
-For a judged stage, combine its joined pools and give the combined receipt to the readout. `J` is the selected judge, `F` is the frozen family, `L` is the study ledger and `S` is the stage schedule.
+In the commands below, `F` is the first family manifest, `F2` the second, `G` the calibration gate and `L` the study ledger. If S5 selects equal paired allocation, pass its simulation report (`SIM`) and the trial budget recorded for S6 (`BUDGET`). The resulting draft includes per-model call counts.
+
+```sh
+python -m experiments.seed_select.schedule --stage s6 --family "$F" --gate "$G" --ledger "$L" --simulation "$SIM" --allocation-rule equal_paired --budget-units "$BUDGET" --out s6-schedule.json
+```
+
+For a judged stage, combine its joined pools and give the combined receipt to the readout. `J` is the selected judge and `S` is the schedule for that stage. Set `RESULT` to its output path, such as `s6-result.json` for search.
 
 ```sh
 python -m experiments.seed_select.judge aggregate-ratings --joins joined-*.json --judge "$J" --ledger "$L" --family "$F" --out ratings.json
-python -m experiments.seed_select.selection_readout --family "$F" --schedule "$S" --ledger "$L" --gate "$G" --ratings ratings.json --out result.json
+python -m experiments.seed_select.selection_readout --family "$F" --schedule "$S" --ledger "$L" --gate "$G" --ratings ratings.json --out "$RESULT"
 ```
 
 Under the qualified hidden-test fallback, omit `--ratings`. Omitting `--gate` produces a measure-free report. Rehearsals carry their execution mode through these receipts.
+
+After S7a, build the confirmation draft with the completed S6 readout, the second family manifest and the ledger containing the second screen.
+
+```sh
+python -m experiments.seed_select.schedule --stage s7 --family "$F" --gate "$G" --ledger "$L" --second-family "$F2" --search-readout s6-result.json --out s7-schedule.json
+```
 
 ## 10. Relation to other lines
 
@@ -500,3 +512,4 @@ A row `| <date> | STOP seed-select | ... |` stops every start.
 | 2026-12-10 | S0 family cutoff tooling independently verified | On `7238626f8`, both freeze commands read the locally published L3 list and its package/oracle evidence at the scheduled second. The second manifest binds the first and admits only new published IDs as held-out. A dated empty delta is valid. Fifty-eight runner tests passed. A read-only historical check at 11:40 PST recovered `b71875f68f6d` and all 31 matching package digests. Neither study freeze was performed. |
 | 2026-12-10 | S0 end-to-end S3 rehearsal, zero experiment spend | In the first synthetic rehearsal eight programs settled; preparation refused the Sonnet reference because the command omits the default Claude model. The stopped ledger remained closed on re-entry. On `1f023e394534` the record and environment still have to match the expected model. A fresh S1 and S3 rehearsal passed all nine S3 units, including Sonnet, with 14 Haiku, 1 Sonnet and 3 Luna stand-in calls. Re-entry left all nine settlements and the entire readout unchanged. [S3 rehearsal receipt on this machine](/home/ollie/seed-select-results/s0/s3-rehearsal-02/verification-summary.json). |
 | 2026-12-10 | S0b independent review of the offline calibration gate | On `d277b0029`, the public offline commands exercised Haiku alone, failed Haiku followed by Sonnet on the same calibration batches, and canonical aggregation of multiple tasks and batches. Known false-qualification cases were rejected, including incomplete original coverage, a forbidden-model observation, early top-up success, rerated original scores, and a top-up with no ratings. Sixteen focused judge tests passed. These are apparatus checks using synthetic receipts. |
+| 2026-12-10 | Search and confirmation rehearsed through the public CLIs | The historical FT-1 receipt and a synthetic S4 screen supplied 400 simulation repetitions per scenario. S6 scheduled 12 search tasks across eight arms with two trials each (192 cells). S7 replayed S6 and completed 117 cells on nine held-out tasks including one from the synthetic second freeze. The readouts marked both decisions as rehearsal outcomes. Cost or mode mismatches and a premature live start were rejected. Zero experiment calls and USD 0. The coordinator repeated both CLIs from `b527d6c04` and verified the source digests and each distinct start, preparation and settlement. [Combined receipt on this machine](/home/ollie/seed-select-results/s0/pipeline-b527d6c04/verified.json). |
