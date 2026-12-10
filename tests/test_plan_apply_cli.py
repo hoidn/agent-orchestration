@@ -394,3 +394,36 @@ def test_a_plan_whose_reviewer_never_accepts_starts_no_more_steps_than_its_card(
     reviewer_calls = len((tmp_path / "bin" / ".codex.calls").read_text())
     assert (worker_calls, reviewer_calls) == (worker, reviewer)
     assert worker_calls + reviewer_calls == total <= 12
+
+
+def test_apply_refuses_a_plan_directory_missing_a_file(tmp_path, monkeypatch, capsys):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
+    (plan / "commands.json").unlink()
+
+    assert main(["apply", "plan", "--approve", approved]) == 2
+    assert "[plan_dir_not_a_plan]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("out", ["a-file", "/proc/no-such-plan-dir"])
+def test_plan_out_refuses_a_file_or_an_uncreatable_path(tmp_path, monkeypatch, capsys, out):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS), encoding="utf-8")
+    (workspace / "a-file").write_text("mine")
+
+    assert main(["plan", JOB, "--out", out]) == 2
+    assert "[plan_dir_not_a_plan]" in capsys.readouterr().err
+    assert (workspace / "a-file").read_text() == "mine"
+
+
+@pytest.mark.parametrize("job", ["", "   \n"])
+def test_plan_refuses_an_empty_job_before_any_launch(tmp_path, monkeypatch, capsys, job):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS), encoding="utf-8")
+
+    assert main(["plan", job]) == 2
+    assert "[plan_job_empty]" in capsys.readouterr().err
+    assert not (workspace / ".orchestrate").exists()

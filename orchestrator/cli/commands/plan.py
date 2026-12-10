@@ -51,12 +51,17 @@ def _new_plan_dir(args: Namespace) -> Path:
     so a person's own manifests are never overwritten."""
     if args.out:
         plan_dir = Path(args.out).resolve()
+        if plan_dir.exists() and not plan_dir.is_dir():
+            raise planning.PlanBindingsError("plan_dir_not_a_plan", f"{plan_dir} is not a directory")
         if plan_dir.is_dir() and any(plan_dir.iterdir()) and not (plan_dir / "plan.json").is_file():
             raise planning.PlanBindingsError("plan_dir_not_a_plan", f"{plan_dir} is not empty and holds no plan.json")
     else:
         plan_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
         plan_dir = Path.cwd() / ".orchestrate" / "plans" / plan_id
-    plan_dir.mkdir(mode=0o700, parents=True, exist_ok=bool(args.out))
+    try:
+        plan_dir.mkdir(mode=0o700, parents=True, exist_ok=bool(args.out))
+    except OSError as exc:
+        raise planning.PlanBindingsError("plan_dir_not_a_plan", f"{plan_dir} cannot be created: {exc}") from exc
     return plan_dir
 
 
@@ -90,6 +95,9 @@ def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult, bindings
 def plan_workflow(args: Namespace) -> int:
     """Draft, check and repair a plan for one job; exit 0 with an `apply` line, 1 without a plan, 2 before planning,
     3 when the planner declines the job (its reason and what is missing printed, no plan written)."""
+    if not args.job.strip():
+        print("[plan_job_empty] the job is empty: state it in one sentence", file=sys.stderr)
+        return 2
     try:
         bindings = planning.load_bindings(args.bindings or "plan-bindings.json")
         plan_dir = _new_plan_dir(args)
@@ -147,13 +155,16 @@ def _bindings_digest(path: Path) -> str | None:
 APPROVED_FILES = ("plan.orc", "providers.json", "commands.json", "plan.json")
 
 
-def _approved_copy(plan_dir: Path) -> Path:
+def _approved_copy(plan_dir: Path) -> Path | None:
     """A fresh private directory under the plan directory holding the plan's files as read now, once.
 
     `apply` checks and runs this copy, so a write to the plan directory after the check does not reach the run. Its
     path stays recorded by the run for `resume`.
     """
-    contents = {name: (plan_dir / name).read_bytes() for name in APPROVED_FILES}
+    try:
+        contents = {name: (plan_dir / name).read_bytes() for name in APPROVED_FILES}
+    except OSError:
+        return None
     (plan_dir / "approved").mkdir(mode=0o700, exist_ok=True)
     copy = Path(tempfile.mkdtemp(dir=plan_dir / "approved"))
     for name, data in contents.items():
@@ -186,6 +197,9 @@ def apply_workflow(args: Namespace) -> int:
         print(f"[plan_dir_not_a_plan] {plan_dir} has no plan.json", file=sys.stderr)
         return 2
     copy = _approved_copy(plan_dir)
+    if copy is None:
+        print(f"[plan_dir_not_a_plan] {plan_dir} lacks one of {', '.join(APPROVED_FILES)}", file=sys.stderr)
+        return 2
     refusal, job = _apply_refusal(copy, args)
     if refusal:
         shutil.rmtree(copy)
