@@ -463,7 +463,8 @@ source/manifests and never imports original Python or rereads authoring template
   referee, the author, the subject or the standard is HTML-escaped; Markdown
   in a referee's text is rendered with raw HTML off, no math, and links and
   images shown as their source text. The page's first `<head>` element is a
-  content security policy (`default-src 'none'; style-src 'unsafe-inline'`).
+  content security policy (`default-src 'none'; style-src 'unsafe-inline'; form-action 'none';
+  base-uri 'none'`).
 - The dashboard's Markdown preview draws `$...$` math as MathML only when the
   converter's output is MathML and nothing else (allow-listed elements and
   attributes with plain values, no comment, CDATA or processing instruction);

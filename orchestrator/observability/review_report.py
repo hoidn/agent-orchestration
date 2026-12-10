@@ -33,7 +33,7 @@ from orchestrator.workflow.evaluated.views import effect_place, load_evaluated_v
 
 SEVERITIES = ("blocker", "major", "minor")
 LIMIT = 200_000     # bytes of subject plus standard; below the runtime's 262,144-byte injection cap, which truncates
-POLICY = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+POLICY = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">'
 SINGLE_VENDOR = "single-vendor panel: every referee is from one vendor"
 WHOLE = (0, 0)      # the place of a finding with an empty quote: the whole document
 LIMITS = ("Referees are language models. This report shows what each said and where they differ; it does not say "

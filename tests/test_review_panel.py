@@ -814,8 +814,9 @@ def test_no_text_a_referee_the_author_the_subject_or_the_standard_wrote_can_run_
     assert done.returncode == 0, done.stderr
     report = _report(world)
     assert _active_markup(report) == []
-    assert report.split("<head>", 1)[1].startswith(
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">')
+    policy = re.match(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', report.split("<head>", 1)[1])
+    assert sorted(part.strip() for part in policy[1].split(";")) == [
+        "base-uri 'none'", "default-src 'none'", "form-action 'none'", "style-src 'unsafe-inline'"]
 
 
 def _stand_in(world: Path, before: str, inserted: str) -> None:
