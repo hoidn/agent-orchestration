@@ -344,3 +344,29 @@ def test_bindings_with_an_unknown_key_or_template_are_refused_before_planning(tm
     (tmp_path / "plan-bindings.json").write_text(json.dumps(BINDINGS | change), encoding="utf-8")
     with pytest.raises(planning.PlanBindingsError, match="plan_bindings_invalid"):
         planning.load_bindings(tmp_path / "plan-bindings.json")
+
+
+def test_a_plan_whose_reviewer_never_accepts_starts_no_more_steps_than_its_card(tmp_path):
+    """PA-14 and PA-24: every loop reaches its limit; the stand-ins count what started. The planner's first draft
+    hides steps behind a negative bound and is refused."""
+    hiding = demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1")
+    patch = {"result": {"summary": "tried", "files": ["pager.py"]}}
+    env = setup(tmp_path, {"claude": [draft(hiding), draft(demo_plan())] + [patch] * 10,
+                           "codex": [{"result": {"accept": False, "findings": ["no"]}}] * 10})
+
+    planned = cli(tmp_path, env, "plan", JOB)
+    assert planned.returncode == 0, planned.stderr
+    assert "[plan_bound_below_one]" in planned.stdout
+    card = re.search(r"agent steps  at most (\d+) in one run \(limit 12\): claude-sonnet-5-5 (\d+), gpt-6-luna (\d+)",
+                     planned.stdout)
+    assert card, planned.stdout
+    total, worker, reviewer = map(int, card.groups())
+    planner_calls = len((tmp_path / "bin" / ".claude.calls").read_text())
+
+    applied = cli(tmp_path, env, *planned.stdout.strip().splitlines()[-1].strip().split()[1:])
+
+    assert applied.returncode == 0, applied.stderr
+    worker_calls = len((tmp_path / "bin" / ".claude.calls").read_text()) - planner_calls
+    reviewer_calls = len((tmp_path / "bin" / ".codex.calls").read_text())
+    assert (worker_calls, reviewer_calls) == (worker, reviewer)
+    assert worker_calls + reviewer_calls == total <= 12
