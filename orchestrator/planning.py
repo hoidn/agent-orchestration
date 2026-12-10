@@ -362,6 +362,39 @@ def bound(closed_program: Mapping[str, Any], weight: Callable[[dict], int]) -> i
 
 # The plan rules: a narrower set of programs than the compiler accepts (design, "The plan rules").
 
+# Model-chosen text reaches a terminal: control characters (but tab and line break) and bidirectional formatting
+# characters are refused in names and written as escapes wherever such text is printed.
+UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+MAX_NAME = 80
+
+
+def escaped(text: str) -> str:
+    """`text` with each unsafe character written as `\\xNN` or `\\uNNNN`."""
+    return UNSAFE.sub(lambda m: f"\\x{ord(m[0]):02x}" if ord(m[0]) < 0x100 else f"\\u{ord(m[0]):04x}", text)
+
+
+def _type_names(value: Any):
+    if isinstance(value, dict):
+        if isinstance(value.get("name"), str):
+            yield value["name"]
+        for child in value.values():
+            yield from _type_names(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _type_names(child)
+
+
+def _name_problem(closed_program: Mapping[str, Any]) -> Refusal | None:
+    """The first site label part, type or field name the card would print with an unsafe character or over
+    MAX_NAME characters."""
+    for label, node in _performs(closed_program):
+        for name in [*label.split(" / "), *_type_names(node.get("result"))]:
+            if UNSAFE.search(name) or len(name) > MAX_NAME:
+                return Refusal("plan_name_invalid", _span(node),
+                               f"the name {escaped(name[:40])!s}{'...' if len(name) > 40 else ''} must have at most "
+                               f"{MAX_NAME} characters and no control or bidirectional formatting character")
+    return None
+
 PROVIDER_KEYS = {"@", "class", "contract", "dependencies", "inputs", "k", "policy", "provider", "prompt", "repeat",
                  "result", "site"}
 COMMAND_KEYS = {"@", "argv", "argv_transport", "boundary", "class", "closure", "command", "contract", "k", "repeat",
@@ -442,6 +475,7 @@ def plan_rule_refusals(closed_program: Mapping[str, Any], bindings: Bindings) ->
                                                               [["job", {"kind": "primitive", "name": "String"}]]):
         refusals.append(Refusal("plan_entry_signature", "1:1", "the entry is `run` with exactly `((job String))`"))
     nodes = _all_nodes(closed_program)
+    refusals += [problem] if (problem := _name_problem(closed_program)) else []
     refusals += _first(nodes, _unsupported, "plan_effect_unsupported")
     try:
         agent_steps = bound(closed_program, is_agent_step)
@@ -566,7 +600,7 @@ def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[st
         if is_agent_step(node):
             lines.append(f"  {label}")
             lines += [f"    {line}".rstrip() for line in node["prompt"]["template"].split("\n")]
-    return lines
+    return [escaped(line) for line in lines]
 
 
 def _strip_fence(source: str) -> str:

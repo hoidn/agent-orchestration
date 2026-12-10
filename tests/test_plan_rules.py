@@ -122,6 +122,8 @@ RULE_CASES = {
     "plan_too_many_steps": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max 20"),
     "plan_bound_below_one": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1"),
     "plan_command_unknown": BUILT_IN_ADAPTER,
+    "plan_name_invalid": demo_plan().replace("(tests (command-result", "(t\x08ests (command-result")
+                                     .replace("tests.passed", "t\x08ests.passed").replace("tests.tail", "t\x08ests.tail"),
 }
 
 
@@ -168,3 +170,10 @@ def test_a_negative_loop_bound_cannot_hide_steps_from_the_limit(tmp_path):
     source = demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1").replace(
         "(tests (command-result tests :returns CheckRun))", "(tests (command-result tests :returns CheckRun))\n" + hidden)
     assert refusal_code(tmp_path, source) == "plan_bound_below_one"
+
+
+def test_a_name_longer_than_the_limit_is_refused(tmp_path):
+    long = "t" * 5000
+    source = demo_plan().replace("(tests (command-result", f"({long} (command-result").replace(
+        "tests.passed", f"{long}.passed").replace("tests.tail", f"{long}.tail")
+    assert refusal_code(tmp_path, source) == "plan_name_invalid"

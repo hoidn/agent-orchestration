@@ -57,3 +57,21 @@ def test_a_granted_command_line_in_a_prompt_is_not_flagged(tmp_path):
     assert source != demo_plan()
     directory, loaded = plan_dir(tmp_path, source)
     assert check_plan(directory, loaded).accepted
+
+
+def test_control_characters_in_a_prompt_are_escaped_on_the_card(tmp_path):
+    source = demo_plan().replace("Report what you changed.", "Report what you changed.\x1bc\u202e")
+    assert source != demo_plan()
+    directory, loaded = plan_dir(tmp_path, source)
+    result = check_plan(directory, loaded)
+    card = "\n".join(card_lines(result.closed_program, loaded))
+    assert "\x1b" not in card and "\u202e" not in card
+    assert "\\x1b" in card and "\\u202e" in card
+
+
+def test_refusal_lines_are_printed_escaped(capsys):
+    import sys
+    from orchestrator.cli.commands.plan import _print_refusals
+    _print_refusals(["3:1: [record_field_unknown] unknown field `a\x1b]0;x\x07`\nnote: \x9b2J"], sys.stdout)
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out

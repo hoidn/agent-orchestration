@@ -40,9 +40,10 @@ def _run_args(args: Namespace, workflow: Path, entry: str, providers: Path, comm
 
 def _shown(path: Path) -> str:
     try:
-        return shlex.quote(os.path.relpath(path, Path.cwd())) if path.is_relative_to(Path.cwd()) else str(path)
+        text = shlex.quote(os.path.relpath(path, Path.cwd())) if path.is_relative_to(Path.cwd()) else str(path)
     except ValueError:
-        return shlex.quote(str(path))
+        text = shlex.quote(str(path))
+    return planning.escaped(text)
 
 
 def _new_plan_dir(args: Namespace) -> Path:
@@ -65,7 +66,7 @@ def _write_planner_manifests(bindings: planning.Bindings, plan_dir: Path) -> tup
 
 def _print_refusals(refusals, stream) -> None:
     for number, report in enumerate(refusals, start=1):
-        first, *rest = str(report).splitlines() or [""]
+        first, *rest = [planning.escaped(line) for line in str(report).splitlines()] or [""]
         print(f"draft {number} refused  {first}", file=stream)
         for line in rest:
             print(f"                 {line}", file=stream)
@@ -74,7 +75,7 @@ def _print_refusals(refusals, stream) -> None:
 def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult, bindings: planning.Bindings) -> None:
     digest = planning.plan_digest(job, result.program_digest, bindings.digest)
     print(f"plan     {_shown(plan_dir / 'plan.orc')}")
-    print(f"job      {job}")
+    print(f"job      {planning.escaped(job)}")
     for line in planning.card_lines(result.closed_program, bindings):
         print(f"  {line}")
     print(f"digest   {digest}  (the job above, the program and the bindings file)")
@@ -109,9 +110,9 @@ def plan_workflow(args: Namespace) -> int:
     _print_refusals(outcome.get("refusals", ()), sys.stdout if planned or declined else sys.stderr)
     if declined:
         (plan_dir / "plan.orc").unlink(missing_ok=True)
-        print(f"declined  {outcome.get('reason')}")
+        print(f"declined  {planning.escaped(str(outcome.get('reason')))}")
         for item in outcome.get("missing", ()):
-            print(f"missing   {item}")
+            print(f"missing   {planning.escaped(str(item))}")
         print(f"no plan to approve in {plan_dir}")
         return DECLINED
     if not planned:
@@ -125,7 +126,7 @@ def plan_workflow(args: Namespace) -> int:
     planning.write_manifests(bindings, plan_dir)
     result = planning.check_plan(plan_dir, bindings, allow_prompt_commands=True)
     if not result.accepted:
-        print(f"could not plan: the last draft is refused: {result.report}", file=sys.stderr)
+        print(f"could not plan: the last draft is refused: {planning.escaped(result.report)}", file=sys.stderr)
         return 1
     print(f"draft {outcome.get('drafts')} accepted")
     _print_plan(plan_dir, args.job, result, bindings)
@@ -184,7 +185,7 @@ def apply_workflow(args: Namespace) -> int:
     refusal, job = _apply_refusal(copy, args)
     if refusal:
         shutil.rmtree(copy)
-        print(refusal, file=sys.stderr)
+        print(planning.escaped(refusal), file=sys.stderr)
         return 2
     from orchestrator.cli.commands.run import run_workflow
     return run_workflow(_run_args(args, copy / "plan.orc", planning.ENTRY, copy / "providers.json",
