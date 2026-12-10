@@ -712,8 +712,9 @@ def create_parser() -> argparse.ArgumentParser:
                                help='Run a panel whose referees are all from one vendor')
     review_parser.add_argument('--out', metavar='DIR', help='The review folder (default: ./<subject stem>.review)')
     review_parser.add_argument('--no-prompts', action='store_true',
-                               help="Leave the prompts, the results as delivered and the subject's text out of the "
-                                    "report, so that sending it does not send the document")
+                               help="Leave the prompts as sent, the results as delivered, the diffs between rounds "
+                                    "and failed calls' error output out of the report; what the referees and the "
+                                    "author wrote stays and can quote the document at any length")
     _add_spend_cap(review_parser)
     review_parser.add_argument('--resume', metavar='DIR', help='Continue the review in DIR (no committed call is '
                                'launched again) and rewrite its report; takes only --no-prompts and --max-cost-usd')

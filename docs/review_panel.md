@@ -1,6 +1,11 @@
 # Review Panel: Referee A Document With Several Vendors' Agents
 
-**Status: current guide.** `orchestrator review` seats agents from different
+**Status: current guide; not yet run against real agents.** So far the
+command has run only with stand-in referees: no vendor's real CLI has been
+seated, so how long a review takes, what it costs and how a CLI that is not
+logged in behaves have not been measured.
+
+`orchestrator review` seats agents from different
 vendors (Claude, Codex, Gemini through `agy`) as referees of one document or
 one change. Each referee works alone, in its own directory, against a written
 standard, and returns a typed verdict. The command writes one HTML report:
@@ -30,8 +35,9 @@ $ orchestrator review --check
 ```
 
 It prints, per vendor, whether its CLI is on `PATH` and its version. Found is
-not logged in: a CLI that is not logged in fails its seat, with the CLI's own
-message in the report.
+not logged in. A CLI that is not logged in is expected to fail its seat, with
+the CLI's own message in the report; that has not been checked against the
+real CLIs.
 
 ## Run a review
 
@@ -53,8 +59,8 @@ The command makes the folder `note.review`, seats one referee per vendor
 whose CLI it found, and prints a line as each referee starts and delivers.
 At the end it prints a summary. This one was captured from a run with
 stand-in referees, which return scripted verdicts and fixed usage in a
-fraction of a second; real referees take minutes, and your findings, times
-and usage will differ:
+fraction of a second. The time and usage of real referees have not been
+measured, and your findings will differ:
 
 ```text
 panel    claude (claude-opus-5-5, high) · codex (gpt-6.2-astra, high) · gemini (gemini-4-neon, high)    3 vendors
@@ -119,8 +125,8 @@ Without `--standard` the packaged `paper` standard is used (`change` for a
 diff); `--standard memo` selects the one for a business document.
 
 The default referees use a strong model of each vendor at effort `high`:
-`claude-opus-5-5`, `gpt-6.2-astra` and `gemini-4-neon`. A review can cost
-several dollars of usage. Seat others with `--seat NAME=VENDOR:MODEL[:EFFORT]`
+`claude-opus-5-5`, `gpt-6.2-astra` and `gemini-4-neon`, each vendor's costliest
+choice per call; what a review costs with them has not been measured. Seat others with `--seat NAME=VENDOR:MODEL[:EFFORT]`
 (at most five; vendor `claude`, `codex` or `gemini`):
 
 <!-- run -->
@@ -166,7 +172,7 @@ error, and the command exits 1:
 
 ```text
 round 1  gemini   failed       provider_exit_nonzero   after 2 attempts
-incomplete: 2 of 3 verdicts. Continue with: orchestrator review --resume note.review
+incomplete: 2 of 3 verdicts in round 1; round 1 gemini: provider_exit_nonzero. Continue with: orchestrator review --resume note.review
 ```
 
 Fix the cause (a login, a usage limit that has reset), then continue. Only the

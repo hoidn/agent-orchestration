@@ -446,6 +446,12 @@ source/manifests and never imports original Python or rereads authoring template
 - The subject is trusted input. Text written by someone else can carry
   instructions to referees that can run commands. The command is for the
   user's own documents and changes; it has no mode for untrusted input.
+- `--diff RANGE` runs the user's `git diff` in the current repository, with
+  RANGE as one argument (one that starts with `-` is refused) and with
+  `--no-ext-diff` and `--no-textconv`. Git itself may still run programs the
+  repository configures, such as `core.fsmonitor` and a `filter.<name>.clean`
+  driver, so a diff of a repository the user does not trust runs that
+  repository's code.
 - The subject and the standard go, whole, to every vendor seated, and to the
   author's vendor when there is more than one round. The command adds no
   other recipient: it calls no service of its own and reads no key; each CLI

@@ -20,11 +20,24 @@ Where the command differs from the contracts below, the spec states the built be
   whether prompts are kept) and `run.log` (the engine's output).
 - A quote not found exactly is searched again with whitespace collapsed and soft hyphens removed on both
   sides; a location found that way says so (C4, C10).
-- `--no-prompts` leaves the prompts, the results as delivered and the diffs out of the report (C9, C11).
+- `--no-prompts` leaves the prompts, the results as delivered, the diffs and failed calls' error output out of
+  the report; what the referees and the author wrote stays (C9, C11). With `--resume` it only tightens.
 - `--check` reads each CLI's `--version`; it makes no review call (C6).
 - SIGHUP and SIGTERM are handled as Ctrl-C is: passed to the run, which ends its calls; the command exits
   `128 + signal` (C8).
 - The command prints a line per call as it starts, delivers or fails.
+
+Known limits of the built command, recorded after its second review and not fixed:
+
+- A round whose subject plus the standard is between 200,000 and 262,144 bytes is reported "cut short",
+  although the runtime cuts only above 262,144 bytes; the review is then marked incomplete when nothing was
+  cut (C2).
+- A cross-examination position on a finding that does not exist (a seat and number no seat raised) is
+  counted in the terminal's position count and shown nowhere (C10).
+- `acceptance` in the report module measures 13 by radon's count, one above the limit of 12.
+- The second review's two cosmetic notes are not addressed.
+- The report's content security policy and its rendering were checked in Chromium only; Firefox and Safari
+  are unchecked (C9).
 
 **What it owns and what it consumes.** It owns the contracts C1 to C13 below. It consumes,
 and does not change, the compiler, the evaluated runtime, the memo, `resume`, the read
