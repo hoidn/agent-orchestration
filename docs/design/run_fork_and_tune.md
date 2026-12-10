@@ -9,8 +9,8 @@ at each provider step of a pipeline and lets the pipeline's own check decide.
 **Status.** `Partial`, in the terms of the
 [documentation conventions](../documentation_conventions.md#status-labels):
 built as a prototype by the [plan](../plans/2026-12-09-run-fork-and-tune-plan.md)
-and tested on stand-in agents only; the design itself is not accepted, and no
-real provider CLI has run a fork. What is built is stated in
+and tested on stand-in agents only; the design itself is not accepted, and
+one small live check ran it against the real Claude Code CLI (two Haiku steps, a fork to Sonnet, a rerun fork and a tune; the plan's ledger, 2026-12-09). What is built is stated in
 [CLI, "Run fork and tune"](../../specs/cli.md#run-fork-and-tune-prototype);
 where it departs from the contracts below, §14 lists the departures and the
 CLI section governs. Both commands ship in the package: the parser accepts
