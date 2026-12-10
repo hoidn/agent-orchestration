@@ -335,7 +335,7 @@ _MATHML_ATTRIBUTES = frozenset((
     "separators", "open", "close", "lspace", "rspace", "accent", "accentunder", "movablelimits", "largeop",
     "symmetric", "minsize", "maxsize", "form", "linethickness", "width", "height", "depth", "columnalign",
     "columnspacing", "columnlines", "rowalign", "rowspacing", "rowlines", "frame", "framespacing", "equalrows",
-    "equalcolumns", "displaystyle", "scriptlevel", "notation", "encoding", "align"))
+    "equalcolumns", "displaystyle", "scriptlevel", "notation", "encoding", "align", "linebreak", "voffset"))
 _MATHML_VALUE = re.compile(r"[\w#.%+\- ]*")
 
 

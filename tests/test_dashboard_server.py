@@ -666,3 +666,16 @@ def test_scan_errors_on_the_run_list_are_capped(tmp_path: Path):
 
     assert body.count("not UTF-8; not listed") == 50
     assert "and 3 more scan errors" in body
+
+
+def test_markdown_file_preview_draws_formulas_that_break_lines_or_raise(tmp_path: Path):
+    note = tmp_path / "docs" / "formulas.md"
+    note.parent.mkdir()
+    note.write_text("$$a \\\\ b$$\n\n$a \\xrightarrow{f} b$ and $\\LaTeX$ and $\\raise{0.5em}{x}$ and "
+                    "$\\href{javascript:alert(1)}{x}$\n", encoding="utf-8")
+    run_root = _pure_run(tmp_path)
+
+    body = _app(tmp_path).handle("GET", f"/runs/w0/{run_root.name}/files/workspace/docs/formulas.md").body.decode()
+
+    article = body.split('<article class="markdown-preview">', 1)[1].split("</article>", 1)[0]
+    assert (article.count("<math"), article.count("<code>$")) == (4, 1)
