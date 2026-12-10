@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from orchestrator.workflow.evaluated.attempts import _retry_baseline, attempt_paths, retry_change_admitted
-from orchestrator.workflow.evaluated.closure import ClosureEvidenceError, PriorEvidenceUnbindable, resolve_command_evidence
+from orchestrator.workflow.evaluated.closure import (ClosureEvidenceError, FrozenClosureChanged, PriorEvidenceUnbindable,
+                                                    cache_directories, resolve_command_evidence)
+from orchestrator.workflow.evaluated.closure_evidence import parse_command_evidence_key
 from orchestrator.workflow.evaluated.commands import (
     CommandPerformerError,
     CommandTemplateError,
@@ -29,7 +31,8 @@ from .agent_turns import AgentTurnError, resolve_turn_input, turn_dependencies, 
 from .agent_turn_recovery import classify_pending_turn, latest_failure
 from .declaration import declaration_subject, replay_parts, written_subject
 from .memo import MemoError
-from .inputs import DocumentInputError, command_binding_kind, prepare_command_document
+from .inputs import (DocumentInputError, command_binding_frozen, command_binding_kind, command_binding_scope,
+                     prepare_command_document)
 from . import phased_providers
 from .providers import (AGY_FORK_DELIVERY_NAME, DELIVERY_NAMES_BY_DIGEST, FILE_DELIVERY_NAME, PHASED_DELIVERY_NAME,
                         check_output_slots, resolve_provider_input, ProviderTimeoutNonpositive)
@@ -454,6 +457,7 @@ def _resolve_command_input(authority, node, operands, identity, owner, workspace
     else:
         implementation_files = _resolve_command_implementation(node, workspace, identity,
             None if previous is None else previous.data["implementation_files"], destinations, launch_cwd)
+    _check_frozen_closure(authority, owner, node, identity, workspace, confined)
     _check_retry_implementation(identity, baseline, implementation_files, snapshot, authority.accept_changes)
     parts = _command_input_parts(node, argv, implementation_files, document)
     if external and document is not None:
@@ -523,6 +527,39 @@ def _resolve_command_implementation(node, workspace, identity, previous, destina
                 identity, f"implementation evidence could not be re-resolved: {exc}"
             ) from exc
         raise
+
+
+def _check_frozen_closure(authority, owner, node, identity, workspace, confined) -> None:
+    """Design attested_runs F4, F5: before a frozen host command is started or its commit is reused, its declared
+    closure entries, hashed with their `__pycache__` directories, equal the run's baseline for its binding (scope and
+    boundary); a binding the header has no baseline for, or whose declared entries differ from it, has none. A
+    confined child's closures are pinned in its image (F6)."""
+    if confined is not None or not command_binding_frozen(authority.program, owner, node["boundary"]):
+        return
+    scope = command_binding_scope(authority.program, owner)
+    baseline = next((row["files"] for row in authority.header.get("frozen_closures", ())
+                     if (row["scope"], row["boundary"]) == (scope, node["boundary"])), None)
+    declared = resolve_command_evidence((), node["closure"], workspace_root=workspace, keep_bytecode=True)
+    if baseline is None or set(baseline) != set(declared):
+        raise FrozenClosureChanged(node["boundary"], f"no baseline for this binding, before {identity}")
+    for key, row in baseline.items():
+        if declared[key] != row:
+            error = FrozenClosureChanged(parse_command_evidence_key(key)[1], f"frozen {row['kind']} changed since the "
+                f"run started ({_evidence_text(row)} at start, {_evidence_text(declared[key])} now), before {identity}"
+                f"{_cache_hint(key, row, workspace)}")
+            error.start_digest = row["digest"]
+            raise error
+
+
+def _cache_hint(key, row, workspace) -> str:
+    """Names the bytecode and pytest caches a changed frozen directory now holds, the usual change an honest run makes."""
+    caches = cache_directories(key, workspace_root=workspace) if row["kind"] == "directory" else []
+    return (f"; it now holds {', '.join(caches)}, which Python or pytest writes: if the run started without them, "
+            "remove them and resume" if caches else "")
+
+
+def _evidence_text(row) -> str:
+    return row["digest"] if "target" not in row else f"{row['digest']} through {row['target']}"
 
 
 def _check_retry_implementation(identity, baseline, implementation_files, snapshot=None, accept_changes=False) -> None:

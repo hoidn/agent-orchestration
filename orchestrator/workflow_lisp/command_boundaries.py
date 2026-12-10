@@ -98,6 +98,10 @@ class ExternalToolBinding:
         repr=False,
         metadata={"json_omit_if_none": True, "json_omit_legacy": True},
     )
+    frozen: bool = field(
+        default=False,
+        metadata={"json_omit_if_empty": True},
+    )
 
 
 @dataclass(frozen=True)

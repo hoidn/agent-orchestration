@@ -34,6 +34,22 @@ class ClosureEvidenceError(ValueError):
         self.reason = reason
 
 
+class FrozenClosureChanged(ClosureEvidenceError):
+    """A frozen binding's declared closure differs from the run's baseline, or has none (design attested_runs F4, F5)."""
+
+    code = "frozen_closure_changed"
+
+
+class FrozenBaselineRefused(ClosureEvidenceError):
+    """The run's frozen baseline cannot be taken (design attested_runs F3), before the run root is made: `code` is
+    `command_closure_unreadable` for an entry that cannot be read, `command_boundary_manifest_invalid` for a
+    stable-command file that no declared entry covers."""
+
+    def __init__(self, path: str, reason: str, *, code: str = "command_closure_unreadable") -> None:
+        super().__init__(path, reason)
+        self.code = code
+
+
 class PriorEvidenceUnbindable(ClosureEvidenceError):
     """Recorded evidence binds a stable-command token that the current stable command does not have at that position:
     the command changed since the evidence was recorded (an edited manifest), so that evidence cannot be re-bound."""
@@ -166,9 +182,9 @@ def _file_row(
     return row
 
 
-def _evidence_names(entries: Iterable[os.DirEntry[str]]) -> list[str]:
-    """Sorted entry names, omitting `__pycache__` bytecode caches."""
-    return sorted(entry.name for entry in entries if entry.name != "__pycache__")
+def _evidence_names(entries: Iterable[os.DirEntry[str]], keep_bytecode: bool = False) -> list[str]:
+    """Sorted entry names, omitting `__pycache__` bytecode caches unless `keep_bytecode` (a frozen binding's)."""
+    return sorted(entry.name for entry in entries if keep_bytecode or entry.name != "__pycache__")
 
 
 def _directory_files(
@@ -179,6 +195,7 @@ def _directory_files(
     package_root: Path,
     preferred_base: str,
     coverage: list[tuple[Path, bool]],
+    keep_bytecode: bool = False,
 ) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
     stack: set[tuple[int, int]] = set()
@@ -193,7 +210,7 @@ def _directory_files(
                 raise ClosureEvidenceError(str(directory), "directory symlink cycle")
             stack.add(identity)
             with os.scandir(directory) as entries:
-                names = _evidence_names(entries)
+                names = _evidence_names(entries, keep_bytecode)
         except ClosureEvidenceError:
             raise
         except OSError as exc:
@@ -246,6 +263,7 @@ def _capture(
     workspace_root: Path,
     package_root: Path,
     coverage: list[tuple[Path, bool]],
+    keep_bytecode: bool = False,
 ) -> dict[str, Any]:
     base, _path, _position = parse_command_evidence_key(key)
     resolved, saw_symlink, _endpoint_is_symlink = _resolve_path(lookup_path)
@@ -271,6 +289,7 @@ def _capture(
             package_root=package_root,
             preferred_base=base,
             coverage=coverage,
+            keep_bytecode=keep_bytecode,
         )
         row = {"kind": "directory", "digest": canonical_digest(files)}
         if saw_symlink:
@@ -288,8 +307,10 @@ def resolve_command_evidence(
     prior: Mapping[str, Any] | None = None,
     launch_cwd: Path | None = None,
     destinations: Sequence[str | os.PathLike[str]] = (),
+    keep_bytecode: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Resolve automatic command paths, declarations, and one supplied prior map."""
+    """Resolve automatic command paths, declarations, and one supplied prior map. `keep_bytecode` hashes the
+    `__pycache__` directories inside directory entries too (a frozen binding's baseline and comparison)."""
 
     lexical_workspace = _lexical_workspace_root(workspace_root)
     workspace = Path(workspace_root).resolve(strict=True)
@@ -310,11 +331,57 @@ def resolve_command_evidence(
             workspace_root=workspace,
             package_root=package,
             coverage=coverage,
+            keep_bytecode=keep_bytecode,
         )
         for key, lookup in selected.items()
     }
     _require_disjoint_destinations(coverage, destinations)
     return _validate_implementation_evidence(evidence)
+
+
+def _under(path: str, roots: Iterable[str]) -> bool:
+    return any(path == root or path.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
+
+
+def uncovered_command_tokens(
+    stable_command: Sequence[str], closure: Sequence[Mapping[str, str]], *, workspace_root: str | os.PathLike[str]
+) -> dict[str, str]:
+    """The workspace paths the stable command names (C2's automatic selection, resolved from the workspace), each with
+    its lookup path, that no declared closure entry is or lies under, after symlinks are resolved or as spelled (a link
+    inside a declared directory, whose evidence hashes the link's target)."""
+    workspace = Path(workspace_root).resolve(strict=True)
+    tokens = _select_token_paths(stable_command, workspace, _lexical_workspace_root(workspace_root))
+    declared = list(_select_declared_paths(closure, workspace, _package_root()).values())
+    real = [os.path.realpath(path) for path in declared]
+    spelled = [os.path.normpath(path) for path in declared]
+    return {parse_command_evidence_key(key)[1]: path for key, path in tokens.items()
+            if not _under(os.path.realpath(path), real)
+            and (".." in Path(path).parts or not _under(os.path.normpath(path), spelled))}
+
+
+def bare_module_entries(
+    stable_command: Sequence[str], closure: Sequence[Mapping[str, str]], *, workspace_root: str | os.PathLike[str]
+) -> list[str]:
+    """Declared single-file entries that are Python modules (`.py`, not a script the stable command names) with no
+    declared directory entry above them: Python can load such a module from the `__pycache__` beside it, which only a
+    directory entry's evidence holds."""
+    workspace = Path(workspace_root).resolve(strict=True)
+    tokens = {os.path.realpath(path) for path in
+              _select_token_paths(stable_command, workspace, _lexical_workspace_root(workspace_root)).values()}
+    declared = {parse_command_evidence_key(key)[1]: os.path.normpath(path)
+                for key, path in _select_declared_paths(closure, workspace, _package_root()).items()}
+    directories = [path for path in declared.values() if os.path.isdir(path)]
+    return [name for name, path in declared.items() if path.endswith(".py") and os.path.isfile(path)
+            and os.path.realpath(path) not in tokens and not _under(os.path.dirname(path), directories)]
+
+
+def cache_directories(key: str, *, workspace_root: str | os.PathLike[str]) -> list[str]:
+    """The `__pycache__` and `.pytest_cache` directories inside a declared directory entry, spelled from the entry."""
+    base, path, _position = parse_command_evidence_key(key)
+    root = Path(_lookup(base, path, workspace_root=Path(workspace_root).resolve(strict=True),
+                        package_root=_package_root()))
+    return sorted(f"{path}/{found.relative_to(root).as_posix()}"
+                  for name in ("__pycache__", ".pytest_cache") for found in root.rglob(name) if found.is_dir())
 
 
 def _select_token_paths(
@@ -422,5 +489,7 @@ def _require_disjoint_destinations(
 
 __all__ = [
     "ClosureEvidenceError",
+    "FrozenBaselineRefused",
+    "FrozenClosureChanged",
     "resolve_command_evidence",
 ]

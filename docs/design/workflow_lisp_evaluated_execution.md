@@ -1093,6 +1093,20 @@ names. Declared closures, interpreters and package closures must be image
 pinned; one resolving into the clone refuses at dispatch before `started`.
 Host runs keep C2, C4, C6 and C7 unchanged.
 
+**Frozen closures.** A manifest row with `"frozen": true` (an external tool
+with a closure entry) fixes its declared closure for a host run: the run
+header records its C2 evidence (`frozen_closures`) before the run root is
+made, and each new attempt of that command, in a run or a resume, refuses
+before `started` with `frozen_closure_changed` when its declared entries
+differ from that record or its binding has none. The same comparison runs
+before a commit of that command is reused, ahead of C7, so `resume` names
+the frozen rule and offers no plan; an edited program whose frozen bindings
+differ from the record has no plan that can be accepted (C10). This is the one exception to "the local check does not protect
+closures from other effects" in C4, and it holds only for frozen rows.
+Confined children ignore the key. Contract:
+[Step IO](../../specs/io.md#evaluated-command-and-provider-io-target-235),
+"Frozen closures".
+
 At build, the implemented C1 checks explicit declarations and the C2 projection
 records canonical logical paths in configuration/program identity. It does
 not read closure bytes. Evidence: `orchestrator/workflow_lisp/closed/effects.py::require_command_closures`,
@@ -3128,6 +3142,7 @@ code to its rule here.
 | `command_boundary_closure_missing` | At build: a boundary without a `closure` field (C1) |
 | `command_boundary_manifest_invalid` | At build: a malformed closure declaration, including `null` (C1) |
 | `command_closure_unreadable` | Before a first attempt: a missing, unreadable or unsupported declared path, with path/reason (C2); when comparing a prior start/commit use `effect_input_diverged` |
+| `frozen_closure_changed` | Before a new attempt of a frozen command: a declared entry differs from the header's `frozen_closures`, or the binding has no baseline; names the entry, both digests and the step |
 | `command_closure_written` | Before commit: declared closure evidence changed during the command attempt (C4) |
 | `command_result_inputs_invalid` | At build: malformed, duplicate or nontransportable external-tool `:inputs` (§9.1.1) |
 | `command_transport_required` | Before new run authority: a valid compile-only Phase 2 command lacks `argv_transport`; rebuild explicitly (§9.1.3) |
