@@ -208,6 +208,18 @@ def attempts(root: Path) -> list[Path]:
     return sorted(path.parent for path in root.glob(".orchestrate/runs/*/effects/*/attempt-*/prompt.txt"))
 
 
+def as_digested(root: Path, attempt: Path) -> str:
+    """The attempt's `prompt.txt` (as sent, its result path absolute) with that path put back in the workspace-relative
+    form the run digested; checked against the attempt's `started` row."""
+    absolute = str(attempt / "result.json")
+    digested = (attempt / "prompt.txt").read_text().replace(absolute, os.path.relpath(absolute, root))
+    run = attempt.parents[2]
+    (started,) = [row for row in map(json.loads, (run / "memo.jsonl").read_text().splitlines())
+                  if row["record"] == "started" and run / row["result_path"] == attempt / "result.json"]
+    assert "sha256:" + hashlib.sha256(digested.encode()).hexdigest() == started["input_parts"]["prompt"]
+    return digested
+
+
 def first_code(done: subprocess.CompletedProcess[str]) -> str:
     return next(line[1:].split("]", 1)[0] for line in done.stderr.splitlines() if line.startswith("["))
 
@@ -663,7 +675,7 @@ def test_launch_workspace_keeps_the_result_locator_out_of_the_task_launch(tmp_pa
         result = os.path.relpath(attempt / "result.json", root)
         session = stream_session(attempt)
         if session is None:
-            checked.append(hashlib.sha256(without_result_path(prompt).encode()).hexdigest())
+            checked.append(hashlib.sha256(without_result_path(as_digested(root, attempt)).encode()).hexdigest())
             continue
         (task,) = [row for row in rows if row["sid"] == session and row["resumed"] is None]
         (contract,) = [row for row in rows if row["resumed"] == session]

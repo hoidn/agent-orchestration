@@ -228,7 +228,7 @@ def test_launch_with_chat_commits_what_a_run_without_it_commits(kits):
 
     def record(kit):
         header = json.loads((_run_dir(kit) / "run.json").read_text())
-        prompt = (kit.attempt_dir("item0") / "prompt.txt").read_bytes().replace(_run_dir(kit).name.encode(), b"RUN")
+        prompt = kit.sent_as_digested("item0").replace(_run_dir(kit).name.encode(), b"RUN")
         return header["program_digest"], _committed(kit), prompt
 
     assert record(plain) == record(chat)
@@ -1256,7 +1256,7 @@ def test_codex_launch_commits_what_a_run_without_chat_commits(kits):
 
     def record(kit):
         header = json.loads((_run_dir(kit) / "run.json").read_text())
-        prompt = (kit.attempt_dir("item0") / "prompt.txt").read_bytes().replace(_run_dir(kit).name.encode(), b"RUN")
+        prompt = kit.sent_as_digested("item0").replace(_run_dir(kit).name.encode(), b"RUN")
         return header["program_digest"], _committed(kit), prompt
 
     assert record(plain) == record(chat)
@@ -2338,7 +2338,7 @@ def test_agy_launch_commits_what_a_run_without_chat_commits(kits, agy, mode):
 
     def record(kit):
         header = json.loads((_run_dir(kit) / "run.json").read_text())
-        prompt = (kit.attempt_dir("item0") / "prompt.txt").read_bytes().replace(_run_dir(kit).name.encode(), b"RUN")
+        prompt = kit.sent_as_digested("item0").replace(_run_dir(kit).name.encode(), b"RUN")
         return header["program_digest"], _committed(kit), prompt
 
     assert code == 0, stderr

@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "choice": {"type": "string", "enum": ["candidate_1", "candidate_2"]},
+    "reason": {"type": "string"},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+  },
+  "required": ["choice", "reason", "confidence"],
+  "additionalProperties": false
+}
