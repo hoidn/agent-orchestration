@@ -105,6 +105,9 @@ that only renames a reference leaves no binding: the program keeps its digest).
 Row bind-proc-effect-run-twice-through-procedure (an effect run once more per call: a `bind-proc` of a pure procedure
 over a call of a procedure that binds a `bind-proc` over an effect), its control and its pins -plain and -effect-base
 were found by the fourth review of the T9.1-bind-proc-if-condition fix (2026-12-10), which they park.
+Row T9.1-bind-proc-match-subject-pure-twice (a `bind-proc` over a computed pure value in a procedure's `match`
+subject) and its control were entered when its fix was parked (2026-12-10); the rows match-subject-let-bound-match
+and let-proc-local-calls-bind-proc-over-computed (`main`'s own crashes that fix uncovered) and their controls with it.
 Rows T9.1-* (finding T9.1 of the corpus rule ledger: a local capturing an effect's result in a condition or a map
 body, a `bind-proc` over an effect in an operand or a map body) were entered by the fix of the condition hoister
 (2026-12-01), Part C of the let-proc capture binders design; rows T9.5-*, E8-computed-literal (finding T9.5: a
@@ -275,6 +278,9 @@ KNOWN: dict[str, tuple] = {
     "T9.1-local-parameter-capture-if-input": refused("proc_ref_literal_required"),
     "bind-proc-rebound-field": value(4004),
     "bind-proc-effect-run-twice-through-procedure": value(7, "i", "i"),
+    "T9.1-bind-proc-match-subject-pure-twice": crash("KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "match-subject-let-bound-match": OPERAND,
+    "let-proc-local-calls-bind-proc-over-computed": CAPTURED_COMMAND,
     "T9.5-passed-kept-callee": refused("procedure_lowering_unresolved"),
     "T9.5-local-capture-passed": refused("procedure_lowering_unresolved"),
     "T9.5-passed-kept-callee-workflow-ref": refused("procedure_lowering_unresolved"),
@@ -583,6 +589,10 @@ KNOWN_AT_T0: dict[str, tuple] = {
     "T9.1-local-parameter-capture-if-input": ("refused", "proc_ref_literal_required"),
     "bind-proc-rebound-field": ("value", 4004),
     "bind-proc-effect-run-twice-through-procedure": ("value", 7, "i", "i"),
+    "T9.1-bind-proc-match-subject-pure-twice": ("crash", "KeyError", "workflow_lisp/compiler.py:_compile_stage3_graph"),
+    "match-subject-let-bound-match": ("crash", "TypeError", "workflow_lisp/wcc/elaborate.py:_body_to_prefix_and_value"),
+    "let-proc-local-calls-bind-proc-over-computed": ("crash", "ValueError",
+                                                     "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
     "T9.5-passed-kept-callee": ("refused", "procedure_lowering_unresolved"),
     "T9.5-local-capture-passed": ("refused", "procedure_lowering_unresolved"),
     "computed-capture-kept-callee": ("crash", "ValueError", "workflow_lisp/closed/command_templates.py:CommandScopeContext.bind"),
@@ -981,6 +991,12 @@ WANTED_AT_T0: dict[str, tuple | None] = {
     "bind-proc-effect-run-twice-through-procedure-bound": ("value", 7, "i"),
     "bind-proc-effect-run-twice-through-procedure-plain": ("value", 7, "i"),
     "bind-proc-effect-run-twice-through-procedure-effect-base": ("value", 7, "i", "s"),
+    "T9.1-bind-proc-match-subject-pure-twice": ("value", 9),
+    "T9.1-bind-proc-match-subject-pure-twice-bound": ("value", 9),
+    "match-subject-let-bound-match": ("value", 9),
+    "match-subject-let-bound-match-bound": ("value", 9),
+    "let-proc-local-calls-bind-proc-over-computed": ("value", 5),
+    "let-proc-local-calls-bind-proc-over-computed-bound": ("value", 5),
     "T9.5-passed-kept-callee": ("value", [23, 24]),
     "T9.5-passed-kept-callee-let-name": ("value", [12, 13]),
     "T9.5-passed-kept-callee-workflow-ref": ("value", 23),
@@ -1261,6 +1277,9 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "T9.1-local-parameter-capture-if-input": ("T9.1-local-if-condition",),
     "bind-proc-rebound-field": ("bind-proc-rebound-field-computed",),
     "bind-proc-effect-run-twice-through-procedure": ("bind-proc-effect-run-twice-through-procedure-bound",),
+    "T9.1-bind-proc-match-subject-pure-twice": ("T9.1-bind-proc-match-subject-pure-twice-bound",),
+    "match-subject-let-bound-match": ("match-subject-let-bound-match-bound",),
+    "let-proc-local-calls-bind-proc-over-computed": ("let-proc-local-calls-bind-proc-over-computed-bound",),
     "T9.5-passed-kept-callee": ("T9.5-passed-kept-callee-let-name",),
     "computed-capture-kept-callee": ("T9.5-passed-kept-callee-let-name",),
     "T9.5-passed-kept-callee-workflow-ref": ("T9.5-passed-kept-callee-workflow-ref-let-name",),
@@ -1397,6 +1416,10 @@ T91_BIND = f"(let* ((h (bind-proc (proc-ref sub) :a {E('e', 9, 'Int')}))) CALL)"
 # The fourth review of the T9.1-bind-proc-if-condition fix (2026-12-10): `bindin` binds a `bind-proc` of `sub` over an
 # effect and calls it; `plainin` binds the effect with `let*`; `sube` is `sub` with an effect of its own.
 BINDIN = f"(defproc bindin ((v Int)) -> Int (let* ((h (bind-proc (proc-ref sub) :a {E('i', 9, 'Int')}))) (h v)))"
+# A `match` subject whose condition holds a `bind-proc` over a computed pure value, and a pure `match` of 9.
+T91_MATCH_SUBJECT = ('(if (> (let* ((h (bind-proc (proc-ref sub) :a (+ 9 0)))) (h 1)) 0) (variant U A :n n) '
+                     '(variant U B :why "x"))')
+PURE_MATCH_9 = "(match (variant U A :n 9) ((A a) a.n) ((B b) 0))"
 PLAININ = f"(defproc plainin ((v Int)) -> Int (let* ((a {E('i', 9, 'Int')})) (- a v)))"
 SUBE_S = f"(defproc sube ((a Int) (b Int)) -> Int (+ (- a b) {E('s', 0, 'Int')}))"
 # A reference over an effectful computed value passed to `spin` in a map body (the review of 2026-12-01), and a local
@@ -2133,6 +2156,28 @@ ROWS: dict[str, Row] = {
         "(proc-ref sub) :a (plainin 1)))) (h 1))", SUB, PLAININ),
     "bind-proc-effect-run-twice-through-procedure-effect-base": row(value(7, "i", "s"), "() -> Int (let* ((h "
         "(bind-proc (proc-ref sube) :a (bindin 1)))) (h 1))", SUB, SUBE_S, BINDIN),
+    # Open on `main` (its fix parked 2026-12-10): a `match` keeps its subject as written, whose `bind-proc` never gets
+    # the key typecheck froze (`BindProcBinding.source_key`); the expansion of the procedure re-spans the computed
+    # bound value, so the inlined copy names a specialization typecheck never made (`KeyError`). Called once, or with
+    # an `if` as the bound value, the same. The control binds the subject with `let*` first.
+    "T9.1-bind-proc-match-subject-pure-twice": row(value(9), "() -> Int (+ (go 4) (go 5))", U, SUB,
+        "(defproc go ((n Int)) -> Int (match " + T91_MATCH_SUBJECT + " ((A a) a.n) ((B b) 0)))"),
+    "T9.1-bind-proc-match-subject-pure-twice-bound": row(value(9), "() -> Int (+ (go 4) (go 5))", U, SUB,
+        "(defproc go ((n Int)) -> Int (let* ((c " + T91_MATCH_SUBJECT + ")) (match c ((A a) a.n) ((B b) 0))))"),
+    # Open on `main`, found beside it: a `let*` binding a pure `match` inside a `match` subject, also in a workflow and
+    # without any `bind-proc` (an `if` there builds). The control binds the subject with `let*` first.
+    "match-subject-let-bound-match": row(value(9), "() -> Int (match (let* ((z " + PURE_MATCH_9 + ")) "
+        "(variant U A :n z)) ((A a) a.n) ((B b) 0))", U),
+    "match-subject-let-bound-match-bound": row(value(9), "() -> Int (let* ((s (let* ((z " + PURE_MATCH_9 + ")) "
+        "(variant U A :n z)))) (match s ((A a) a.n) ((B b) 0)))", U),
+    # Open on `main`, found beside it: in a procedure, a `let-proc` local calling a `bind-proc` reference over a computed
+    # value (a literal builds, so does the workflow spelling); D10's family. The control binds the value first.
+    "let-proc-local-calls-bind-proc-over-computed": row(value(5), "() -> Int (go 4)", SUB,
+        "(defproc go ((n Int)) -> Int (let* ((h (bind-proc (proc-ref sub) :a (+ 9 0)))) "
+        "(let-proc ((w ((y Int)) -> Int (h y))) (w n))))"),
+    "let-proc-local-calls-bind-proc-over-computed-bound": row(value(5), "() -> Int (go 4)", SUB,
+        "(defproc go ((n Int)) -> Int (let* ((a (+ 9 0))) (let* ((h (bind-proc (proc-ref sub) :a a))) "
+        "(let-proc ((w ((y Int)) -> Int (h y))) (w n)))))"),
     # Found by this fix's differential: a reference over a computed value passed to a call the expansion keeps, or
     # captured by a local passed on, reaches the closed build, which cannot supply the value (`CommandScopeContext.bind`,
     # the same in a workflow on `main`). In a pure procedure the moved key refused it; the expansion keeps that
