@@ -1,0 +1,6 @@
+Lower direct provider and command return values
+
+What the change must do, as tests kept out of the repository check it:
+At target 2.14, a let*-bound command-result with a native Int return lowers to an output bundle with one root field (an empty JSON pointer, integer type), and the record field it feeds binds that step's terminal result artifact (__result__, as the transportable-returns plan names it).
+The same holds for a let*-bound provider-result with a native Bool return.
+The existing tests must keep passing.

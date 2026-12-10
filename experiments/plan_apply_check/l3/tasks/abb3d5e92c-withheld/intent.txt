@@ -1,0 +1,6 @@
+Retain producer lowering schema in typed snapshots
+
+What the change must do, as tests kept out of the repository check it:
+Loading a source import manifest on the legacy lowering route keeps lowering schema 1 on the bound bundle's typed snapshot (TypedProgram.producer_lowering_schema, as the evaluated-execution design names it), and the bundle records its frontend build root.
+In a capsule mixing schemas, a legacy child (schema 1) and its default-route parent (schema 2) each keep their own snapshot and schema; the decoded capsule carries no typed snapshot, and once each original snapshot is attached again a consumer importing both sees each with its own schema, and the consumer's closed program builds and reads back unchanged, with each owner's provider and prompt kept.
+The existing tests must keep passing.

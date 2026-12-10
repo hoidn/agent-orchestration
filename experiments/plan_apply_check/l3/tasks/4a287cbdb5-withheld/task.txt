@@ -1,0 +1,8 @@
+Fix generic typed guidance validation
+
+What the change must do, as tests kept out of the repository check it:
+At target 2.15, a generic procedure (:forall (T)) whose return guidance gives only a description compiles, and its return type stays the type parameter.
+The same procedure whose return guidance also gives an example compiles, keeps the example in its definition, and its return type stays the type parameter.
+The existing tests must keep passing.
+
+A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

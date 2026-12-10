@@ -1,0 +1,16 @@
+Keep __pycache__ out of command closure evidence
+
+A declared directory's walk skips entries named __pycache__ at every level,
+so bytecode another process writes into a declared Python package between a
+commit and a resume, or during an attempt, no longer diverges the effect or
+fails it as a closure write. Python ignores a __pycache__ file whose source
+is missing, so those files derive from bound sources; a .pyc outside
+__pycache__ (the sourceless layout Python does load) and any explicit entry
+naming a file stay bound. C5 lists __pycache__ contents as outside the
+promise.
+
+What the change must do, as tests kept out of the repository check it:
+A command whose declared closure is a Python package directory, and whose attempt writes bytecode for that package into its __pycache__, commits normally: the run returns its value and records started, committed and terminal.
+Files that appear in that package's __pycache__ between a commit and a resume (a bytecode cache file, an atomic temporary file, or a file that is not bytecode) do not diverge the effect: the resume reuses the commit and the command does not run again.
+The evidence of a declared directory covers dotfiles and files also listed on their own, is unchanged by an empty directory (also through a symlinked directory) and by __pycache__ contents at any depth, and changes when a __pycache__ file listed explicitly changes or when an ordinary file or a dotfile changes.
+The existing tests must keep passing.

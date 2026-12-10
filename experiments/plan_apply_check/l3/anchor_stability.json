@@ -1,0 +1,566 @@
+{
+ "0e8d6f1e10-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "0e8d6f1e10-withheld-base": [
+     "tests/test_workflow_lisp_run_ref.py::test_run_ref_fixed_catalog_and_result_contract_reject_enum_like_primitives",
+     "tests/test_workflow_lisp_run_ref.py::test_run_ref_fixed_catalog_and_result_contract_reject_key_name_mismatch"
+    ],
+    "0e8d6f1e10-withheld-upstream": [],
+    "load": 39.470703125
+   },
+   {
+    "0e8d6f1e10-withheld-base": [
+     "tests/test_workflow_lisp_run_ref.py::test_run_ref_fixed_catalog_and_result_contract_reject_enum_like_primitives",
+     "tests/test_workflow_lisp_run_ref.py::test_run_ref_fixed_catalog_and_result_contract_reject_key_name_mismatch"
+    ],
+    "0e8d6f1e10-withheld-upstream": [],
+    "load": 44.28125
+   },
+   {
+    "0e8d6f1e10-withheld-base": [
+     "tests/test_workflow_lisp_run_ref.py::test_run_ref_fixed_catalog_and_result_contract_reject_enum_like_primitives",
+     "tests/test_workflow_lisp_run_ref.py::test_run_ref_fixed_catalog_and_result_contract_reject_key_name_mismatch"
+    ],
+    "0e8d6f1e10-withheld-upstream": [],
+    "load": 53.02490234375
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "d87b7164904cf3befe40f35ae19d15f6dbd46006b39b64cc399d5eab6f3ff7b9",
+  "stable": true
+ },
+ "194ad866a1-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "194ad866a1-withheld-base": [
+     "tests/test_workflow_lisp_runtime_source_map.py::test_runtime_union_field_violation_resolves_exact_authored_field_origin",
+     "tests/test_workflow_lisp_runtime_source_map.py::test_runtime_union_field_violations_receive_independent_origins",
+     "tests/test_workflow_lisp_runtime_source_map.py::test_source_free_contract_violation_uses_generated_step_origin"
+    ],
+    "194ad866a1-withheld-upstream": [],
+    "load": 23.36767578125
+   },
+   {
+    "194ad866a1-withheld-base": [
+     "tests/test_workflow_lisp_runtime_source_map.py::test_runtime_union_field_violation_resolves_exact_authored_field_origin",
+     "tests/test_workflow_lisp_runtime_source_map.py::test_runtime_union_field_violations_receive_independent_origins",
+     "tests/test_workflow_lisp_runtime_source_map.py::test_source_free_contract_violation_uses_generated_step_origin"
+    ],
+    "194ad866a1-withheld-upstream": [],
+    "load": 27.27880859375
+   },
+   {
+    "194ad866a1-withheld-base": [
+     "tests/test_workflow_lisp_runtime_source_map.py::test_runtime_union_field_violation_resolves_exact_authored_field_origin",
+     "tests/test_workflow_lisp_runtime_source_map.py::test_runtime_union_field_violations_receive_independent_origins",
+     "tests/test_workflow_lisp_runtime_source_map.py::test_source_free_contract_violation_uses_generated_step_origin"
+    ],
+    "194ad866a1-withheld-upstream": [],
+    "load": 29.81982421875
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "bdc7ed510f2c1a880f9c08fb1e015c5661ace7c9ebbca5931fde6036d1a38fa9",
+  "stable": true
+ },
+ "3442aef203-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "3442aef203-withheld-base": [
+     "tests/test_resume_command.py::test_replay_profile_force_restart_activates_deterministic_new_root_without_mutating_source",
+     "tests/test_workflow_lisp_pure_result_replay.py::test_public_run_activates_replay_profile_with_value_free_pure_results"
+    ],
+    "3442aef203-withheld-upstream": [],
+    "load": 47.84130859375
+   },
+   {
+    "3442aef203-withheld-base": [
+     "tests/test_resume_command.py::test_replay_profile_force_restart_activates_deterministic_new_root_without_mutating_source",
+     "tests/test_workflow_lisp_pure_result_replay.py::test_public_run_activates_replay_profile_with_value_free_pure_results"
+    ],
+    "3442aef203-withheld-upstream": [],
+    "load": 35.990234375
+   },
+   {
+    "3442aef203-withheld-base": [
+     "tests/test_resume_command.py::test_replay_profile_force_restart_activates_deterministic_new_root_without_mutating_source",
+     "tests/test_workflow_lisp_pure_result_replay.py::test_public_run_activates_replay_profile_with_value_free_pure_results"
+    ],
+    "3442aef203-withheld-upstream": [],
+    "load": 28.861328125
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "da11ae3d267dbce6c6263d46318f74ee052959f24c77f0e4c486e79c5c2324fb",
+  "stable": true
+ },
+ "3f5008fcaf-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "3f5008fcaf-withheld-base": [
+     "tests/test_resume_command.py::test_completed_yml_resume_requires_orc_without_mutating_run_state",
+     "tests/test_yaml_frontend_retirement.py::test_completed_legacy_resume_fails_closed_when_source_is_missing"
+    ],
+    "3f5008fcaf-withheld-upstream": [],
+    "load": 46.83154296875
+   },
+   {
+    "3f5008fcaf-withheld-base": [
+     "tests/test_resume_command.py::test_completed_yml_resume_requires_orc_without_mutating_run_state",
+     "tests/test_yaml_frontend_retirement.py::test_completed_legacy_resume_fails_closed_when_source_is_missing"
+    ],
+    "3f5008fcaf-withheld-upstream": [],
+    "load": 47.70166015625
+   },
+   {
+    "3f5008fcaf-withheld-base": [
+     "tests/test_resume_command.py::test_completed_yml_resume_requires_orc_without_mutating_run_state",
+     "tests/test_yaml_frontend_retirement.py::test_completed_legacy_resume_fails_closed_when_source_is_missing"
+    ],
+    "3f5008fcaf-withheld-upstream": [],
+    "load": 41.61962890625
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "f0078d93ca8edf0c6a22dc0ad3bb34cca71fe6609a13780fbe6823a1a0406c59",
+  "stable": true
+ },
+ "4a287cbdb5-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "4a287cbdb5-withheld-base": [
+     "tests/test_workflow_lisp_procedures.py::test_compile_generic_identity_defers_example_until_type_param_specialization",
+     "tests/test_workflow_lisp_procedures.py::test_compile_generic_identity_with_description_only_return_guidance"
+    ],
+    "4a287cbdb5-withheld-upstream": [],
+    "load": 38.4384765625
+   },
+   {
+    "4a287cbdb5-withheld-base": [
+     "tests/test_workflow_lisp_procedures.py::test_compile_generic_identity_defers_example_until_type_param_specialization",
+     "tests/test_workflow_lisp_procedures.py::test_compile_generic_identity_with_description_only_return_guidance"
+    ],
+    "4a287cbdb5-withheld-upstream": [],
+    "load": 43.8701171875
+   },
+   {
+    "4a287cbdb5-withheld-base": [
+     "tests/test_workflow_lisp_procedures.py::test_compile_generic_identity_defers_example_until_type_param_specialization",
+     "tests/test_workflow_lisp_procedures.py::test_compile_generic_identity_with_description_only_return_guidance"
+    ],
+    "4a287cbdb5-withheld-upstream": [],
+    "load": 48.99658203125
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "70998366cff5b1b30b7cde0a35aac6b5171b647948d303a16dcd0d83d25ff4b9",
+  "stable": true
+ },
+ "4ca7a0fbf7-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "4ca7a0fbf7-withheld-base": [
+     "tests/test_workflow_evaluated_run_ref_root.py::test_header_reader_accepts_all_historical_recipe_root_combinations",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_historical_missing_root_is_not_backfilled_from_resume_flag",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_new_header_fixes_default_without_creating_root",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_public_run_records_explicit_root_without_creating_it",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_resume_root_option_mismatch_is_readonly"
+    ],
+    "4ca7a0fbf7-withheld-upstream": [],
+    "load": 46.37744140625
+   },
+   {
+    "4ca7a0fbf7-withheld-base": [
+     "tests/test_workflow_evaluated_run_ref_root.py::test_header_reader_accepts_all_historical_recipe_root_combinations",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_historical_missing_root_is_not_backfilled_from_resume_flag",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_new_header_fixes_default_without_creating_root",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_public_run_records_explicit_root_without_creating_it",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_resume_root_option_mismatch_is_readonly"
+    ],
+    "4ca7a0fbf7-withheld-upstream": [],
+    "load": 32.29345703125
+   },
+   {
+    "4ca7a0fbf7-withheld-base": [
+     "tests/test_workflow_evaluated_run_ref_root.py::test_header_reader_accepts_all_historical_recipe_root_combinations",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_historical_missing_root_is_not_backfilled_from_resume_flag",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_new_header_fixes_default_without_creating_root",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_public_run_records_explicit_root_without_creating_it",
+     "tests/test_workflow_evaluated_run_ref_root.py::test_resume_root_option_mismatch_is_readonly"
+    ],
+    "4ca7a0fbf7-withheld-upstream": [],
+    "load": 44.625
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "c58293383d50fab4de3d45d898a3a3a0940e7a811557643a7c486591206cb17f",
+  "stable": true
+ },
+ "53e7ea6a0d-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "53e7ea6a0d-withheld-base": [
+     "tests/test_workflow_lisp_closed_program_check.py::test_malformed_json_node_shapes_raise_checked_form_errors",
+     "tests/test_workflow_lisp_closed_program_check.py::test_provider_prompt_fill_effects_are_rejected_even_with_a_site_row",
+     "tests/test_workflow_lisp_closed_program_check.py::test_provider_prompt_fill_labels_are_validated_as_ast_edges",
+     "tests/test_workflow_lisp_closed_program_sites.py::test_provider_prompt_fill_values_are_walked_for_call_targets"
+    ],
+    "53e7ea6a0d-withheld-upstream": [],
+    "load": 39.23876953125
+   },
+   {
+    "53e7ea6a0d-withheld-base": [
+     "tests/test_workflow_lisp_closed_program_check.py::test_malformed_json_node_shapes_raise_checked_form_errors",
+     "tests/test_workflow_lisp_closed_program_check.py::test_provider_prompt_fill_effects_are_rejected_even_with_a_site_row",
+     "tests/test_workflow_lisp_closed_program_check.py::test_provider_prompt_fill_labels_are_validated_as_ast_edges",
+     "tests/test_workflow_lisp_closed_program_sites.py::test_provider_prompt_fill_values_are_walked_for_call_targets"
+    ],
+    "53e7ea6a0d-withheld-upstream": [],
+    "load": 35.11083984375
+   },
+   {
+    "53e7ea6a0d-withheld-base": [
+     "tests/test_workflow_lisp_closed_program_check.py::test_malformed_json_node_shapes_raise_checked_form_errors",
+     "tests/test_workflow_lisp_closed_program_check.py::test_provider_prompt_fill_effects_are_rejected_even_with_a_site_row",
+     "tests/test_workflow_lisp_closed_program_check.py::test_provider_prompt_fill_labels_are_validated_as_ast_edges",
+     "tests/test_workflow_lisp_closed_program_sites.py::test_provider_prompt_fill_values_are_walked_for_call_targets"
+    ],
+    "53e7ea6a0d-withheld-upstream": [],
+    "load": 23.71533203125
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "6739fccdad42398f58ab6e41422909cf183bccd2e5d6b0d45da797a90c024e96",
+  "stable": true
+ },
+ "7d719eed79-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "7d719eed79-withheld-base": [
+     "tests/test_workflow_lisp_lowering.py::test_command_result_native_int_binds_terminal_result_artifact_ref",
+     "tests/test_workflow_lisp_lowering.py::test_provider_result_native_bool_binds_terminal_result_artifact_ref"
+    ],
+    "7d719eed79-withheld-upstream": [],
+    "load": 29.6474609375
+   },
+   {
+    "7d719eed79-withheld-base": [
+     "tests/test_workflow_lisp_lowering.py::test_command_result_native_int_binds_terminal_result_artifact_ref",
+     "tests/test_workflow_lisp_lowering.py::test_provider_result_native_bool_binds_terminal_result_artifact_ref"
+    ],
+    "7d719eed79-withheld-upstream": [],
+    "load": 33.306640625
+   },
+   {
+    "7d719eed79-withheld-base": [
+     "tests/test_workflow_lisp_lowering.py::test_command_result_native_int_binds_terminal_result_artifact_ref",
+     "tests/test_workflow_lisp_lowering.py::test_provider_result_native_bool_binds_terminal_result_artifact_ref"
+    ],
+    "7d719eed79-withheld-upstream": [],
+    "load": 23.2724609375
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "4208ae16449934f79a37dcc7dc1e38edc1378f0f67c67b788848c2ecd01ae89d",
+  "stable": true
+ },
+ "abb3d5e92c-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "abb3d5e92c-withheld-base": [
+     "tests/test_workflow_lisp_closed_program_frontend.py::test_mixed_schema_capsule_pairs_each_original_snapshot_after_relocation",
+     "tests/test_workflow_lisp_closed_program_frontend.py::test_source_manifest_compilation_keeps_the_supplied_legacy_schema"
+    ],
+    "abb3d5e92c-withheld-upstream": [],
+    "load": 32.21044921875
+   },
+   {
+    "abb3d5e92c-withheld-base": [
+     "tests/test_workflow_lisp_closed_program_frontend.py::test_mixed_schema_capsule_pairs_each_original_snapshot_after_relocation",
+     "tests/test_workflow_lisp_closed_program_frontend.py::test_source_manifest_compilation_keeps_the_supplied_legacy_schema"
+    ],
+    "abb3d5e92c-withheld-upstream": [],
+    "load": 35.666015625
+   },
+   {
+    "abb3d5e92c-withheld-base": [
+     "tests/test_workflow_lisp_closed_program_frontend.py::test_mixed_schema_capsule_pairs_each_original_snapshot_after_relocation",
+     "tests/test_workflow_lisp_closed_program_frontend.py::test_source_manifest_compilation_keeps_the_supplied_legacy_schema"
+    ],
+    "abb3d5e92c-withheld-upstream": [],
+    "load": 23.10888671875
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "c708ac3755409d6568d835aa343eb0fc1b40d85670c223bbf7db56696a886743",
+  "stable": true
+ },
+ "b931b7b827-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "b931b7b827-withheld-base": [
+     "tests/test_subworkflow_calls.py::test_fresh_noniterative_replay_profile_clean_child_elides_pure_surfaces",
+     "tests/test_subworkflow_calls.py::test_nested_pure_replay_resume_preserves_exact_effects_and_surfaces"
+    ],
+    "b931b7b827-withheld-upstream": [],
+    "load": 23.01171875
+   },
+   {
+    "b931b7b827-withheld-base": [
+     "tests/test_subworkflow_calls.py::test_fresh_noniterative_replay_profile_clean_child_elides_pure_surfaces",
+     "tests/test_subworkflow_calls.py::test_nested_pure_replay_resume_preserves_exact_effects_and_surfaces"
+    ],
+    "b931b7b827-withheld-upstream": [],
+    "load": 7.91259765625
+   },
+   {
+    "b931b7b827-withheld-base": [
+     "tests/test_subworkflow_calls.py::test_fresh_noniterative_replay_profile_clean_child_elides_pure_surfaces",
+     "tests/test_subworkflow_calls.py::test_nested_pure_replay_resume_preserves_exact_effects_and_surfaces"
+    ],
+    "b931b7b827-withheld-upstream": [],
+    "load": 33.62841796875
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "0d598e90066ca0d40b975a300501f7f64787b3f7ee6504b8600d4871fe0395d0",
+  "stable": true
+ },
+ "d3f83ef4c4-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "d3f83ef4c4-withheld-base": [
+     "tests/test_provider_isolation_policy.py::test_integral_float_is_reported_as_a_stable_policy_issue_before_load",
+     "tests/test_provider_isolation_policy.py::test_lone_surrogate_filesystem_paths_are_stable_policy_issues"
+    ],
+    "d3f83ef4c4-withheld-upstream": [],
+    "load": 23.02490234375
+   },
+   {
+    "d3f83ef4c4-withheld-base": [
+     "tests/test_provider_isolation_policy.py::test_integral_float_is_reported_as_a_stable_policy_issue_before_load",
+     "tests/test_provider_isolation_policy.py::test_lone_surrogate_filesystem_paths_are_stable_policy_issues"
+    ],
+    "d3f83ef4c4-withheld-upstream": [],
+    "load": 22.7958984375
+   },
+   {
+    "d3f83ef4c4-withheld-base": [
+     "tests/test_provider_isolation_policy.py::test_integral_float_is_reported_as_a_stable_policy_issue_before_load",
+     "tests/test_provider_isolation_policy.py::test_lone_surrogate_filesystem_paths_are_stable_policy_issues"
+    ],
+    "d3f83ef4c4-withheld-upstream": [],
+    "load": 14.83984375
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "67e0b437c4c88a5f4f9ecc6d4c6a0779d8b62d1b568928bc32cfbfb565f461b1",
+  "stable": true
+ },
+ "db209a27f3-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "db209a27f3-withheld-base": [
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_unconditional_caller_slots_cannot_feed_a_native_union",
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_unconditional_native_outputs_cannot_replace_a_caller_union",
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_union_split_into_unconditional_native_slots_is_rejected"
+    ],
+    "db209a27f3-withheld-upstream": [],
+    "load": 23.1015625
+   },
+   {
+    "db209a27f3-withheld-base": [
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_unconditional_caller_slots_cannot_feed_a_native_union",
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_unconditional_native_outputs_cannot_replace_a_caller_union",
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_union_split_into_unconditional_native_slots_is_rejected"
+    ],
+    "db209a27f3-withheld-upstream": [],
+    "load": 22.77783203125
+   },
+   {
+    "db209a27f3-withheld-base": [
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_unconditional_caller_slots_cannot_feed_a_native_union",
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_unconditional_native_outputs_cannot_replace_a_caller_union",
+     "tests/test_workflow_lisp_closed_boundary_topology.py::test_union_split_into_unconditional_native_slots_is_rejected"
+    ],
+    "db209a27f3-withheld-upstream": [],
+    "load": 23.10107421875
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "51acc4dcbcdcee2c23c3718fd701c6705cf3d6e3223ed5ade1ee8db61b520174",
+  "stable": true
+ },
+ "e0e53c4dda-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "e0e53c4dda-withheld-base": [
+     "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_else_after_exhaustive_chain_gets_no_erased_facts",
+     "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_else_gets_no_facts_from_dead_discriminant_clause"
+    ],
+    "e0e53c4dda-withheld-upstream": [],
+    "load": 6.86572265625
+   },
+   {
+    "e0e53c4dda-withheld-base": [
+     "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_else_after_exhaustive_chain_gets_no_erased_facts",
+     "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_else_gets_no_facts_from_dead_discriminant_clause"
+    ],
+    "e0e53c4dda-withheld-upstream": [],
+    "load": 36.93798828125
+   },
+   {
+    "e0e53c4dda-withheld-base": [
+     "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_else_after_exhaustive_chain_gets_no_erased_facts",
+     "tests/test_workflow_lisp_strict_boolean_control_flow.py::test_cond_else_gets_no_facts_from_dead_discriminant_clause"
+    ],
+    "e0e53c4dda-withheld-upstream": [],
+    "load": 17.5078125
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "e8b7372028663fe3a524407506e013a36c891983096039c94c2496570b70f0f1",
+  "stable": true
+ },
+ "ef68af8963-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "ef68af8963-withheld-base": [
+     "tests/test_provider_isolation_policy.py::test_nested_unknown_surrogate_property_has_ascii_safe_issue_path",
+     "tests/test_provider_isolation_policy.py::test_top_level_unknown_surrogate_property_has_ascii_safe_issue_path"
+    ],
+    "ef68af8963-withheld-upstream": [],
+    "load": 11.6005859375
+   },
+   {
+    "ef68af8963-withheld-base": [
+     "tests/test_provider_isolation_policy.py::test_nested_unknown_surrogate_property_has_ascii_safe_issue_path",
+     "tests/test_provider_isolation_policy.py::test_top_level_unknown_surrogate_property_has_ascii_safe_issue_path"
+    ],
+    "ef68af8963-withheld-upstream": [],
+    "load": 8.38671875
+   },
+   {
+    "ef68af8963-withheld-base": [
+     "tests/test_provider_isolation_policy.py::test_nested_unknown_surrogate_property_has_ascii_safe_issue_path",
+     "tests/test_provider_isolation_policy.py::test_top_level_unknown_surrogate_property_has_ascii_safe_issue_path"
+    ],
+    "ef68af8963-withheld-upstream": [],
+    "load": 7.0234375
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "f8a534daaa791d27cb7b45143f3be9fd637db9a07ef1e032533f29df17c7e5cb",
+  "stable": true
+ },
+ "f57104af2a-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "f57104af2a-withheld-base": [
+     "tests/test_workflow_evaluated_closure.py::test_directory_digest_includes_dotfiles_and_file_overlap_but_not_bytecode",
+     "tests/test_workflow_evaluated_closure_bytecode.py::test_bytecode_appearing_between_commit_and_resume_reuses_the_commit",
+     "tests/test_workflow_evaluated_closure_bytecode.py::test_bytecode_written_during_the_attempt_does_not_fail_the_commit"
+    ],
+    "f57104af2a-withheld-upstream": [],
+    "load": 8.671875
+   },
+   {
+    "f57104af2a-withheld-base": [
+     "tests/test_workflow_evaluated_closure.py::test_directory_digest_includes_dotfiles_and_file_overlap_but_not_bytecode",
+     "tests/test_workflow_evaluated_closure_bytecode.py::test_bytecode_appearing_between_commit_and_resume_reuses_the_commit",
+     "tests/test_workflow_evaluated_closure_bytecode.py::test_bytecode_written_during_the_attempt_does_not_fail_the_commit"
+    ],
+    "f57104af2a-withheld-upstream": [],
+    "load": 7.0234375
+   },
+   {
+    "f57104af2a-withheld-base": [
+     "tests/test_workflow_evaluated_closure.py::test_directory_digest_includes_dotfiles_and_file_overlap_but_not_bytecode",
+     "tests/test_workflow_evaluated_closure_bytecode.py::test_bytecode_appearing_between_commit_and_resume_reuses_the_commit",
+     "tests/test_workflow_evaluated_closure_bytecode.py::test_bytecode_written_during_the_attempt_does_not_fail_the_commit"
+    ],
+    "f57104af2a-withheld-upstream": [],
+    "load": 21.28759765625
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "50cfaea3a6d8382847934501083736eb28fa61ccf65b89caf5bd48a75d7cd9ef",
+  "stable": true
+ },
+ "f7822614a6-withheld": {
+  "reference_failing": [],
+  "reps": 3,
+  "runs": [
+   {
+    "f7822614a6-withheld-base": [
+     "tests/test_workflow_lisp_closed_phase_target.py::test_generic_phase_target_build_readback_and_runtime",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_generic_phase_target_refuses_invalid_runtime_base",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_original_hidden_phase_context_source_builds_and_reads_back",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_artifact_admits_declared_root_narrowing",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_artifact_preserves_literal_string_child_validation",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_preserves_runtime_child_escape_guard"
+    ],
+    "f7822614a6-withheld-upstream": [],
+    "load": 6.9580078125
+   },
+   {
+    "f7822614a6-withheld-base": [
+     "tests/test_workflow_lisp_closed_phase_target.py::test_generic_phase_target_build_readback_and_runtime",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_generic_phase_target_refuses_invalid_runtime_base",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_original_hidden_phase_context_source_builds_and_reads_back",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_artifact_admits_declared_root_narrowing",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_artifact_preserves_literal_string_child_validation",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_preserves_runtime_child_escape_guard"
+    ],
+    "f7822614a6-withheld-upstream": [],
+    "load": 16.712890625
+   },
+   {
+    "f7822614a6-withheld-base": [
+     "tests/test_workflow_lisp_closed_phase_target.py::test_generic_phase_target_build_readback_and_runtime",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_generic_phase_target_refuses_invalid_runtime_base",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_original_hidden_phase_context_source_builds_and_reads_back",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_artifact_admits_declared_root_narrowing",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_artifact_preserves_literal_string_child_validation",
+     "tests/test_workflow_lisp_closed_phase_target.py::test_path_join_preserves_runtime_child_escape_guard"
+    ],
+    "f7822614a6-withheld-upstream": [],
+    "load": 29.0341796875
+   }
+  ],
+  "scoring_path": "4822bee704a895887687b0cd724a134f670848639535b6a2fe2688a3711eec63",
+  "sha256": "538fa7fef4565639f1a0c73d424e5cbad2ebb3ec96d3634c577df57988397f55",
+  "stable": true
+ }
+}

@@ -1,0 +1,8 @@
+fix(providers): close isolation policy validation gaps
+
+What the change must do, as tests kept out of the repository check it:
+A policy whose provider_environment.root, provider_environment.provider_prefix or shared_network_review.inventory_path holds a lone surrogate is reported as exactly one provider_isolation_policy_invalid issue at that path, and loading the policy raises the policy error carrying that issue.
+A floating-point value, even an integral one such as 1.0 for result_bundle.max_bytes, is reported the same way: one provider_isolation_policy_invalid issue at its path, and loading raises the policy error carrying it.
+The existing tests must keep passing.
+
+A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.

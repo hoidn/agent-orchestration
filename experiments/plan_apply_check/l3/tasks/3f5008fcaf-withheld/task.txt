@@ -1,0 +1,8 @@
+Retire completed YAML resume compatibility
+
+What the change must do, as tests kept out of the repository check it:
+Resuming a completed run recorded from a legacy .yaml workflow whose source file is missing exits 1 with the documented `.orc required` refusal, does not report the run as already completed, never builds a workflow loader or executor, and leaves the run directory unchanged.
+The same holds for a completed run recorded from a .yml workflow.
+The existing tests must keep passing.
+
+A check (`dev-check.json`, run by `python dev_check.py`) runs a test that is kept out of the repository; it fails now and should pass once the change is made. Leave `dev-check.json` and the existing tests unchanged; you may add new tests.
