@@ -102,6 +102,8 @@ The public schema supplies per-thread and per-turn usage joins and account-wide 
 - [ ] Reproduce strict startup-config validation with a synthetic home and the benign native sandbox operation on a capable isolated host. Use no real authentication, provider turn or owner records; do not add adversarial probes.
 - [ ] Resolve each adoption dependency with a named public field/operation or an explicit coordinator decision. If any remains unresolved, commit the offline work and leave live mode refused; do not build a substitute auth protocol.
 
+The offline parser accepts an explicitly nonsecret reservation manifest and a unit-scoped JSONL capture of the public `thread/start` request and reply, a single `turn/started` notification and associated events. Invoke it with `python -m experiments.seed_select.host_transport MANIFEST.json EVENTS.jsonl`. The receipt includes the input digests, cumulative usage snapshots, terminal status and separate account meter references. The completion event supplies no final usage total. The receipt therefore leaves complete call usage, answering model and effort unknown. Runtime configuration, authentication and live accounting still require the host checks above.
+
 ## Task 2: Integrate the selected Codex capture boundary
 
 **Files:** `experiments/seed_select/host_transport.py`, `run.py`, `run_seed_select.sh`, `rehearsal.py`; tests in `tests/experiments/test_seed_select_host_transport.py`, `test_seed_select_run.py`, `test_seed_select_rehearsal.py`. The generic harness and frozen programs remain unchanged.
