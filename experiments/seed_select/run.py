@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from experiments.compare import pool as pooling, prepare, scan as contamination
+from experiments.compare import pool as pooling, prepare, sandbox, scan as contamination
 from experiments.compare.repos import build_candidate, dump, git, load, main_checkout, runtime_commit
 from experiments.ft1 import stage_a
 from experiments.ft1.stage_a import Refused, closed, committed_usd, events, record, rows
@@ -835,7 +835,9 @@ def launch_env(program, home=None, withheld=None):
 
 def expected_binding(program):
     clis, model = clis_of(program), claude_model(program)
-    return {"providers": clis, "claude_model": model, "command_claude": [model] if model else [],
+    # prepare.run_arm writes an override only for a non-default Claude model.
+    command_models = [model] if model and model != sandbox.SONNET else []
+    return {"providers": clis, "claude_model": model, "command_claude": command_models,
             "command_codex": [], "env_claude": model or "", "env_codex": L if "codex" in clis else None,
             "env_calls": str(cap_of(program))}
 

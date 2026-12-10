@@ -139,6 +139,17 @@ def test_s3_runs_every_candidate_and_the_sonnet_reference():
     assert programs == {"direct_haiku", "direct_luna", "plan_implement", "check_repair", "review_fix",
                         "retry", "best_of_2", "test_first", "direct_sonnet"}
 
+def test_sonnet_wiring_accepts_the_default_only_with_a_sonnet_record_and_environment(tmp_path):
+    declaration = tmp_path / "sandbox.json"
+    declaration.write_text(json.dumps({"providers": ["claude"]}))
+    unit = {"claude_model": kit.S, "sandbox": {"declaration": str(declaration)}}
+    (tmp_path / "command.sh").write_text("env orchestrator run")
+    env = {"COMPARE_CLAUDE_MODELS": kit.S, "COMPARE_MAX_CALLS": "1"}
+    expected = kit.expected_binding("direct_sonnet")
+    assert kit.pilot.binding(tmp_path, unit, env) == expected
+    assert kit.pilot.binding(tmp_path, unit | {"claude_model": kit.H}, env) != expected
+    assert kit.pilot.binding(tmp_path, unit, env | {"COMPARE_CLAUDE_MODELS": kit.H}) != expected
+
 
 def test_approval_parses_full_caps_and_rejects_judge_spend():
     commit = "a" * 40
