@@ -92,12 +92,12 @@ def tier_stats(per_task: dict, names: list, shapes: dict, tasks: list, low: str,
     by_shape = lambda s, d: max(d[n] for n in names if shapes[n][0] == s)
     kinds = sorted({shapes[n][0] for n in names})
     shape_pick = max(kinds, key=lambda s: by_shape(s, lo))
-    return {"rho": spearman([lo[n] for n in names], [hi[n] for n in names]),
+    rho, role_rho = spearman([lo[n] for n in names], [hi[n] for n in names]), spearman([rlo[r] for r in roles], [rhi[r] for r in roles])
+    return {"rho": rho, "role_rho": role_rho, "rho_gain": role_rho - rho,      # rho_gain: by role less by vendor, paired
             "regret": 100 * (max(hi.values()) - hi[pick]),
             "gain_kept": 100 * (hi[pick] - max(hi[n] for n in names if shapes[n][0] == "one")),
             "shape_regret": 100 * (max(hi.values()) - by_shape(shape_pick, hi)),
             "shape_rho": spearman([by_shape(s, lo) for s in kinds], [by_shape(s, hi) for s in kinds]),
-            "role_rho": spearman([rlo[r] for r in roles], [rhi[r] for r in roles]),
             "role_regret": 100 * (max(rhi.values()) - rhi[role_pick]),
             "role_sign": 100 * statistics.fmean((rlo[a] > rlo[b]) == (rhi[a] > rhi[b]) for a, b in pairs) if pairs else float("nan"),
             "pick": pick, "best_high": max(names, key=hi.get),
@@ -118,7 +118,7 @@ def tiers_test(board, boots: int = 500) -> dict:
                  for _ in range(boots)]
         ci = lambda k: [sorted(d[k] for d in draws)[int(q * boots)] for q in (0.025, 0.975)]
         out[f"{low}->{high}"] = {**point, **{f"{k}_ci": ci(k) for k in (
-            "rho", "regret", "gain_kept", "shape_regret", "shape_rho", "role_rho", "role_regret", "role_sign")}}
+            "rho", "regret", "gain_kept", "shape_regret", "shape_rho", "role_rho", "role_regret", "role_sign", "rho_gain")}}
     out["tier_scores"] = {tier: {s: 100 * statistics.fmean(per_task[tier]["one:" + s].values()) for s in "COG"} for tier in TIERS}
     return out
 
@@ -139,10 +139,20 @@ def evolve(board, tasks, selectors, seed_text: str, routes: bool = False):
     return result["incumbent"]
 
 
+def over_tasks(held: dict, a, b) -> dict:
+    """The contrast ½[(a_X on X − b_X on X) + (a_Y on Y − b_Y on Y)] with the tasks as the sample: each task carries
+    its difference in pass probability averaged over the splits that hold it out, and the standard error comes from
+    the variance of those differences across the tasks of each family. `a` and `b` name a policy per family."""
+    d = {f: [100 * (statistics.fmean(v[a[f]]) - statistics.fmean(v[b[f]])) for v in held[f].values()] for f in held}
+    return {"mean_tasks": statistics.fmean(statistics.fmean(v) for v in d.values()),
+            "se_tasks": sum(statistics.variance(v) / len(v) for v in d.values()) ** 0.5 / len(d),
+            "sd_tasks": {f: statistics.stdev(v) for f, v in d.items()}}
+
+
 def families_test(board, seeds: int, selectors) -> dict:
     fam = {name: [t for t in board.tasks if board.category[t] in cats] for name, cats in FAMILIES.items()}
     world = sf.World(board, tuple(board.tasks), selectors=selectors)
-    rows = []
+    rows, per_task = [], {f: {} for f in fam}      # per_task: family -> task -> policy -> held-out pass probabilities
     for seed in range(seeds):
         rng = random.Random(f"families|{seed}")
         cut = {name: halves(tasks, rng) for name, tasks in fam.items()}
@@ -160,17 +170,27 @@ def families_test(board, seeds: int, selectors) -> dict:
             policies.update({"armX": ("arm", arm_best(search_set["X"])), "armY": ("arm", arm_best(search_set["Y"])),
                              "armG": ("arm", arm_best(union))})
             rows.append({name: {f: world.truth(g, held[f])[0] for f in fam} for name, g in policies.items()})
+            for f in fam:
+                for task in held[f]:
+                    for name, g in policies.items():
+                        per_task[f].setdefault(task, {}).setdefault(name, []).append(world.exact(g, task).y)
     mean = lambda name, f: statistics.fmean(r[name][f] for r in rows)
     contrast = lambda a, b: [((r[a]["X"] + r[b]["Y"]) - (r[a]["Y"] + r[b]["X"])) / 2 for r in rows]
     spread = lambda v: {"mean": statistics.fmean(v), "se": statistics.stdev(v) / len(v) ** 0.5,
                         "share_positive": statistics.fmean(x > 0 for x in v)}
+    same = lambda name: {f: name for f in fam}
+    tasks = lambda a, b: over_tasks(per_task, a, b)
     return {"sizes": {n: len(t) for n, t in fam.items()}, "splits": len(rows),
             "held_out_scores": {name: {f: mean(name, f) for f in fam} for name in rows[0]},
-            "specialisation_evolved": spread(contrast("X", "Y")),
-            "specialisation_best_arm": spread(contrast("armX", "armY")),
-            "specialist_minus_generalist": spread([(r["X"]["X"] + r["Y"]["Y"] - r["G"]["X"] - r["G"]["Y"]) / 2 for r in rows]),
-            "generalist_minus_seed": spread([(r["G"]["X"] + r["G"]["Y"] - r["seed"]["X"] - r["seed"]["Y"]) / 2 for r in rows]),
-            "router_minus_generalist": spread([(r["G+router"]["X"] + r["G+router"]["Y"] - r["G"]["X"] - r["G"]["Y"]) / 2 for r in rows])}
+            "specialisation_evolved": spread(contrast("X", "Y")) | tasks({"X": "X", "Y": "Y"}, {"X": "Y", "Y": "X"}),
+            "specialisation_best_arm": spread(contrast("armX", "armY"))
+            | tasks({"X": "armX", "Y": "armY"}, {"X": "armY", "Y": "armX"}),
+            "specialist_minus_generalist": spread([(r["X"]["X"] + r["Y"]["Y"] - r["G"]["X"] - r["G"]["Y"]) / 2 for r in rows])
+            | tasks({"X": "X", "Y": "Y"}, same("G")),
+            "generalist_minus_seed": spread([(r["G"]["X"] + r["G"]["Y"] - r["seed"]["X"] - r["seed"]["Y"]) / 2 for r in rows])
+            | tasks(same("G"), same("seed")),
+            "router_minus_generalist": spread([(r["G+router"]["X"] + r["G+router"]["Y"] - r["G"]["X"] - r["G"]["Y"]) / 2 for r in rows])
+            | tasks(same("G+router"), same("G"))}
 
 
 def main() -> None:
@@ -196,6 +216,8 @@ def main() -> None:
     print("|---|---|---|---|---|---|")
     for pair, r in pairs.items():
         print(f"| {pair} | {f(r, 'role_rho')} | {f(r, 'role_regret')} | {f(r, 'role_sign')} | {r['role_pick']} | {r['role_best']} |")
+    print("\nRank correlation by role less by vendor, the same resampled tasks for both (an interval that includes zero "
+          "does not tell the two namings apart): " + "; ".join(f"{pair} {f(r, 'rho_gain')}" for pair, r in pairs.items()))
     print("\nBy shape alone (the best vendor assignment of each of the 5 shapes at each tier): rank correlation "
           + "; ".join(f"{pair} {r['shape_rho']:.2f}" for pair, r in pairs.items())
           + ". No cost is counted here, so a shape with more attempts never ranks lower: this line says little.")
@@ -209,7 +231,8 @@ def main() -> None:
         for k in ("specialisation_evolved", "specialisation_best_arm", "specialist_minus_generalist",
                   "generalist_minus_seed", "router_minus_generalist"):
             v = r[k]
-            print(f"- {k}: {v['mean']:+.2f} points (standard error over splits {v['se']:.2f}; positive in "
+            print(f"- {k}: {v['mean']:+.2f} points (standard error with the tasks as the sample {v['se_tasks']:.2f}; "
+                  f"over splits, which re-use the same tasks and so understate it, {v['se']:.2f}; positive in "
                   f"{100 * v['share_positive']:.0f}% of splits)")
 
 
