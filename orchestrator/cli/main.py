@@ -647,6 +647,8 @@ def create_parser() -> argparse.ArgumentParser:
                              help='The --snapshots DIR of the parent run')
     fork_parser.add_argument('--into', metavar='FORK_DIR', help='The new fork directory')
     fork_parser.add_argument('--no-run', action='store_true', help='Make the fork and print how to continue it')
+    fork_parser.add_argument('--hide', action='append', default=[], metavar='DIR',
+                             help='A directory no step of the fork can see (an empty one in its place); repeatable')
     fork_parser.add_argument('--continue', dest='continue_dir', metavar='FORK_DIR',
                              help='Continue a fork made earlier, in its namespace')
 

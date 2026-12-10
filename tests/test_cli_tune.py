@@ -538,3 +538,32 @@ def test_a_passing_candidate_that_costs_more_than_the_control_is_not_chosen(tmp_
     labelled = [line for line in result.stdout.splitlines() if "passes, not cheaper" in line]
     assert ({row["pass"] for row in rows}, [decide(rows, SITE.format(name), 1) for name in ("plan", "change", "docs")],
             len(labelled), result.returncode) == ({True}, [("kept", None)] * 3, 3, 0), result.stdout
+
+
+# ---- a step in a tune fork cannot read another fork or write the log (second review, finding 1) -------------------
+
+PEEK_OUT = '''if role == "docs" and os.environ.get("PEEK_OUT"):
+    out = Path(os.environ["PEEK_OUT"])
+    try:
+        listed = sorted(os.listdir(out / "forks"))
+    except OSError:
+        listed = []
+    try:
+        with open(out / "tune.jsonl", "a") as log:
+            log.write(json.dumps({"forged": True}) + "\\n")
+    except OSError:
+        pass
+    with (kit / "peeks.jsonl").open("a") as peeks:
+        peeks.write(json.dumps(listed) + "\\n")
+if flaw == "break":'''
+
+
+def test_a_step_in_a_tune_fork_cannot_list_another_fork_or_write_the_log(tmp_path, monkeypatch):
+    kit, run_id = _parent(tmp_path)
+    kit.stand_in('if flaw == "break":', PEEK_OUT)
+    monkeypatch.setenv("PEEK_OUT", str(tmp_path / "out"))
+    result = _tune(kit, run_id, tmp_path, [HAIKU], "--confirm", "0")
+    peeks = [json.loads(line) for line in (kit.control / "peeks.jsonl").read_text().splitlines()]
+    lines = (tmp_path / "out" / "tune.jsonl").read_text().splitlines()
+    assert (len(peeks) > 2, max(len(listed) for listed in peeks), all("tag" in json.loads(line) for line in lines)) == (
+        True, 1, True), (peeks, result.stderr[-400:])

@@ -361,3 +361,33 @@ def test_a_forks_plan_cancels_nothing_so_it_warns_of_no_rollback(tmp_path):
     rebased = [row for row in _journal(tmp_path / "fork" / "workspace") if row["record"] == "rebased"]
     assert (fork.returncode, [row["from_offset"] for row in rebased], "rolled back" in fork.stdout + fork.stderr) == (
         0, [None], False), fork.stderr
+
+
+# ---- a forked step cannot read the parent's later snapshots (second review, finding 1) ----------------------------
+
+# The cheap coder is right only when some `app.txt` two levels above its working directory already holds the
+# answer. Beside a fresh run there is none; beside a fork lies the parent's snapshot directory, whose next snapshot
+# (taken before `docs`) is the workspace as the parent's `change` left it.
+LOOK_AROUND = '''if flaw == "look_around":
+    found = any(path.read_text(errors="replace") == "correct\\n" for path in root.parent.parent.rglob("app.txt")
+                if path.is_file() and root not in path.parents)
+    flaw = None if found else "wrong"
+if flaw != "nothing":'''
+
+
+def test_a_forked_step_cannot_read_the_parents_later_snapshots(tmp_path):
+    kit = build(tmp_path / "p" / "k")
+    kit.stand_in('if flaw != "nothing":', LOOK_AROUND)
+    kit.flaws({CHEAP: {"change": "look_around"}})
+    assert kit.run("--snapshots", str(tmp_path / "p" / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    into = tmp_path / "forks" / "one"
+    fork = kit.orc("fork", run_id, "--at", CHANGE, "--model", CHEAP, "--snapshots", str(tmp_path / "p" / "snaps"),
+                   "--into", str(into))
+    fresh_kit = build(tmp_path / "f" / "k")
+    fresh_kit.stand_in('if flaw != "nothing":', LOOK_AROUND)
+    fresh_kit.flaws({CHEAP: {"change": "look_around"}})
+    (fresh_kit.ws / "pipe.orc").write_text(_edited((fresh_kit.ws / "pipe.orc").read_text(), "change", CHEAP))
+    fresh = fresh_kit.run("--snapshots", str(tmp_path / "f" / "snaps"))
+    assert (fork.returncode, fresh.returncode) == (0, 0), (fork.stderr, fresh.stderr)
+    assert outcome(fork, into / "workspace") == outcome(fresh, fresh_kit.ws) == "FAILED"

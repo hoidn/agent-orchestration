@@ -77,6 +77,7 @@ class Prepared:
     program_digest: str
     edits: tuple[Edit, ...]  # empty for --rerun
     source: Path            # the file of SITE's call form
+    hidden: tuple[str, ...]  # directories no step sees: the snapshot directory, and each --hide
 
 
 def fork_command(args) -> int:
@@ -149,8 +150,9 @@ def prepare(args, workspace: Path) -> Prepared:
     snapshot = Path(args.snapshots) / args.run_id / str(row["seq"])
     edits = () if args.rerun else setting_edits(args, node, authority.header, workspace, snapshot)
     require_supported(authority.program)
+    hidden = (str(Path(args.snapshots)), *(os.path.abspath(path) for path in getattr(args, "hide", None) or ()))
     return Prepared(workspace, run_root, args.at, identity, row, snapshot, journal, authority.program.digest, edits,
-                    _position(node)[0])
+                    _position(node)[0], hidden)
 
 
 def require_idle(authority, run_root: Path) -> None:
@@ -312,7 +314,7 @@ def make(prepared: Prepared, into: Path) -> dict:
     mode = "plan" if prepared.edits else "rerun"
     root = prepared.snapshot.parents[1]
     answer = inside(prepared.workspace, into, binds, [mode, prepared.run_root.name, prepared.site, prepared.identity,
-                                                      str(prepared.row["journal_bytes"])], [str(root)])
+                                                      str(prepared.row["journal_bytes"])], prepared.hidden)
     record = {"parent": {"workspace": str(prepared.workspace), "run_id": prepared.run_root.name,
                          "program_digest": prepared.program_digest, "journal_bytes": len(prepared.journal),
                          "journal_sha256": hashlib.sha256(prepared.journal).hexdigest()},
@@ -321,7 +323,8 @@ def make(prepared: Prepared, into: Path) -> dict:
               "site": prepared.site,
               "changes": [{"setting": edit.setting, "before": edit.before, "after": edit.after}
                           for edit in prepared.edits],
-              "program_digest": answer["program_digest"], "token": answer["token"], "binds": binds}
+              "program_digest": answer["program_digest"], "token": answer["token"], "binds": binds,
+              "hidden": list(prepared.hidden)}
     (into / "fork.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
 
@@ -382,21 +385,24 @@ def require_same_path(workspace: Path) -> None:
         raise ForkRefusal("fork_same_path_unavailable", f"`{' '.join(probe)}` fails here")
 
 
-def namespace(workspace: Path, into: Path, binds, read_only=()) -> list[str]:
-    """The `bwrap` prefix that puts FORK_DIR/workspace at the parent workspace's path, each edited outside source at
-    its own, and each path of `read_only` (the snapshot directory, `fork.json`) read-only at its own (F4, F6). The
-    command runs in a PID namespace of its own (with its own `/proc`), so every process it starts ends when it ends
-    or when the caller dies (`--die-with-parent`), by any signal."""
+def namespace(workspace: Path, into: Path, binds, read_only=(), hidden=()) -> list[str]:
+    """The `bwrap` prefix that hides each directory of `hidden` under an empty tmpfs (the snapshot directory, a
+    tune's OUT), then puts FORK_DIR/workspace at the parent workspace's path, each edited outside source at its own,
+    and each file of `read_only` (`fork.json`) read-only at its own (F4, F6); bind sources are read from the host,
+    so a hidden directory can still provide them. The command runs in a PID namespace of its own (with its own
+    `/proc`), so every process it starts ends when it ends or when the caller dies (`--die-with-parent`), by any
+    signal."""
     sources = [option for copy, original in [*binds, *([path, path] for path in read_only)]
                for option in ("--ro-bind", copy, original)]
-    return ["bwrap", "--dev-bind", "/", "/", "--bind", str(into / "workspace"), str(workspace), *sources,
+    return ["bwrap", "--dev-bind", "/", "/", *(option for path in hidden for option in ("--tmpfs", str(path))),
+            "--bind", str(into / "workspace"), str(workspace), *sources,
             "--unshare-pid", "--proc", "/proc", "--chdir", str(workspace), "--die-with-parent", "--"]
 
 
-def inside(workspace: Path, into: Path, binds, arguments: list[str], read_only) -> dict:
+def inside(workspace: Path, into: Path, binds, arguments: list[str], hidden) -> dict:
     """Run this module's plan or rerun step in the namespace; its answer, or its refusal raised."""
-    done = subprocess.run(namespace(workspace, into, binds, read_only) + [sys.executable, "-m", PLAN_MODULE,
-                                                                         *arguments],
+    done = subprocess.run(namespace(workspace, into, binds, (), hidden) + [sys.executable, "-m", PLAN_MODULE,
+                                                                          *arguments],
                           capture_output=True, text=True)
     answer = json.loads(done.stdout.splitlines()[-1]) if done.stdout.strip() else {
         "code": "fork_plan_failed", "message": done.stderr.strip()}
@@ -412,8 +418,7 @@ def continue_fork(into: Path) -> int:
     journal = (into / "workspace" / ".orchestrate" / "runs" / run_id / "memo.jsonl").read_bytes()
     accepted = any(json.loads(line)["record"] == "rebased" for line in journal.splitlines())
     accept = [f"--accept-changes={record['token']}"] if record["token"] and not accepted else []
-    read_only = [record["snapshot"]["root"], str(into / "fork.json")]
-    return subprocess.run(namespace(workspace, into, record["binds"], read_only) + [
+    return subprocess.run(namespace(workspace, into, record["binds"], [str(into / "fork.json")], record["hidden"]) + [
         sys.executable, "-m", "orchestrator", "resume", run_id, *accept, "--no-chat"]).returncode
 
 

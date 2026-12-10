@@ -399,15 +399,18 @@ Note: These safety checks apply to paths the orchestrator resolves (e.g., `input
 `orchestrator fork` and `orchestrator tune`
 ([CLI](cli.md#run-fork-and-tune-prototype)) run a fork's continuation, a
 confirmation run and a `--verify` command under
-`bwrap --dev-bind / / --bind FORK_WORKSPACE PARENT_WORKSPACE [--ro-bind COPY ORIGINAL ...]
---ro-bind DIR DIR [--ro-bind FORK_DIR/fork.json FORK_DIR/fork.json] --unshare-pid --proc /proc
---chdir PARENT_WORKSPACE --die-with-parent`. The namespace binds: the fork's
-workspace over the parent workspace's path, read-write; each edited source that
-lies outside the workspace over its original path, read-only (with `--rerun`,
-SITE's own source outside the workspace, read-only at its path); the snapshot
-directory `DIR`, read-only; and, once the fork is made, `FORK_DIR/fork.json`,
-read-only. Everything else, `$HOME` included, is the host's file system, bound
-read-write as it is.
+`bwrap --dev-bind / / --tmpfs DIR [--tmpfs HIDDEN ...] --bind FORK_WORKSPACE PARENT_WORKSPACE
+[--ro-bind COPY ORIGINAL ...] [--ro-bind FORK_DIR/fork.json FORK_DIR/fork.json] --unshare-pid
+--proc /proc --chdir PARENT_WORKSPACE --die-with-parent`. The namespace hides the
+snapshot directory `DIR` and each `fork --hide` directory (a `tune` hides its
+OUT, with its other forks and its log) under an empty tmpfs: a step sees an
+empty directory there, and what it writes there is lost with the namespace.
+It binds the fork's workspace over the parent workspace's path, read-write;
+each edited source that lies outside the workspace over its original path,
+read-only (with `--rerun`, SITE's own source outside the workspace, read-only
+at its path); and, once the fork is made, `FORK_DIR/fork.json`, read-only.
+Everything else, `$HOME` included, is the host's file system, bound read-write
+as it is.
 
 The namespace has a PID namespace of its own, with its own `/proc`, so that no
 process of a continuation outlives it: when its command ends, or when the
