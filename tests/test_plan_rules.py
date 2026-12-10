@@ -10,7 +10,7 @@ import pytest
 
 from orchestrator.contracts.closed_program import node_walk
 from orchestrator.planning import (
-    AST_BOUND, VALUE_BOUND, bound, check_plan, load_bindings, plan_rule_refusals, write_manifests,
+    AST_BOUND, EXEC_PREFIX, VALUE_BOUND, bound, check_plan, load_bindings, plan_rule_refusals, write_manifests,
 )
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
@@ -117,7 +117,7 @@ RULE_CASES = {
     "plan_role_unknown": demo_plan().replace('"claude-sonnet-5-5"', '"claude-opus-4-6"', 1),
     "plan_command_arguments": demo_plan().replace(
         "(command-result tests :returns CheckRun)",
-        '(command-result tests :argv ("python" "-P" "-m" "orchestrator.planning" "exec" "--" "python" "-c" '
+        f'(command-result tests :argv ({" ".join(json.dumps(part) for part in EXEC_PREFIX)} "python" "-c" '
         '"print(\'1 passed\')" "-x") :returns CheckRun)'),
     "plan_too_many_steps": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max 20"),
     "plan_bound_below_one": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1"),

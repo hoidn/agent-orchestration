@@ -70,7 +70,7 @@ def _new_plan_dir(args: Namespace) -> Path:
 def _write_planner_manifests(bindings: planning.Bindings, plan_dir: Path) -> tuple[Path, Path]:
     providers, commands = plan_dir / "planner.providers.json", plan_dir / "planner.commands.json"
     providers.write_text(json.dumps({"providers.planner": bindings.planner["template"]}, indent=2) + "\n")
-    check = ["python", "-P", "-m", "orchestrator.planning", "check", planning.PLAN_DIR_FLAG + str(plan_dir)]
+    check = [*planning.MODULE_ENTRY, "check", planning.PLAN_DIR_FLAG + str(plan_dir)]
     commands.write_text(json.dumps({"plan-check": {"stable_command": check, "closure": []}}, indent=2) + "\n")
     return providers, commands
 

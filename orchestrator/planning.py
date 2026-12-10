@@ -4,7 +4,7 @@ Design: docs/design/agent_plan_and_apply.md. The person's bindings file is the o
 command lines; `write_manifests` turns it into the two manifests every compile of a plan reads explicitly. Checking a
 plan compiles it and reads the closed program; it never runs a step of it.
 
-Also the module entry of two command rows (`python -P -m orchestrator.planning ...`):
+Also the module entry of two command rows (`MODULE_ENTRY`, an isolated interpreter running `main`):
 - `check --plan-dir=DIR INPUTS_JSON`: the planner workflow's check step; writes `plan.orc` from the draft's `source`,
   checks it and writes `{"accepted", "report"}` to ORCHESTRATOR_OUTPUT_BUNDLE_PATH. The directory is one
   `--plan-dir=` token because the runtime hashes every command token that names an existing workspace path as the
@@ -36,9 +36,14 @@ from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, Lis
 BINDINGS_SCHEMA = "orchestrator-plan-bindings.v1"
 PLAN_SCHEMA = "orchestrator-plan.v1"
 ENTRY = "plan::run"
-# `-P`: the workspace is not put on sys.path, so a workspace holding its own `orchestrator/` (a checkout of this
-# repository) does not shadow the runtime's module.
-EXEC_PREFIX = ("python", "-P", "-m", "orchestrator.planning", "exec", "--")
+# The command rows run this module with the interpreter running the orchestrator, isolated (`-I`: neither the working
+# directory nor PYTHONPATH is on sys.path), from this package's own root. A file the planner or a step writes into the
+# workspace (an `orchestrator/` package), or a PYTHONPATH entry that names the workspace, cannot replace the wrapper.
+# The interpreter's and the package's paths are part of every row, so the program digest is per installation.
+PACKAGE_ROOT = str(Path(__file__).resolve().parents[1])
+MODULE_ENTRY = (sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {PACKAGE_ROOT!r}); "
+                "from orchestrator.planning import main; sys.exit(main(sys.argv[1:]))")
+EXEC_PREFIX = (*MODULE_ENTRY, "exec", "--")
 PLAN_DIR_FLAG = "--plan-dir="
 TAIL_LINES = 20
 REFERENCE_PLACEHOLDER = "(The tool writes this section"

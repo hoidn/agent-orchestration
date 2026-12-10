@@ -437,3 +437,24 @@ def test_a_declining_planner_cannot_put_control_characters_on_the_terminal(tmp_p
     assert planned.returncode == DECLINED, planned.stderr
     printed = planned.stdout + planned.stderr
     assert not any(char in printed for char in "\x9b\u202e\x1b\x07")
+
+
+def test_the_plan_rows_ignore_a_pythonpath_entry_that_names_the_workspace(tmp_path):
+    """An empty PYTHONPATH entry means the working directory; the rows run the runtime's module all the same."""
+    env = setup(tmp_path, {"claude": [draft(demo_plan()), {"result": {"summary": "fixed pages()", "files": []}}],
+                           "codex": [{"result": {"accept": True, "findings": []}}]})
+    env["PYTHONPATH"] = f":{CHECKOUT}"
+    shadow = tmp_path / "ws" / "orchestrator"
+    shadow.mkdir()
+    (shadow / "__init__.py").write_text("raise SystemExit('the workspace orchestrator package was imported')\n")
+
+    boot = f"import sys; sys.path.insert(0, {str(CHECKOUT)!r}); from orchestrator.cli.main import main; sys.exit(main())"
+
+    def safe_cli(*arguments):  # the CLI itself ignores PYTHONPATH; its children inherit it
+        return subprocess.run([sys.executable, "-B", "-I", "-c", boot, *arguments], cwd=tmp_path / "ws", env=env,
+                              capture_output=True, text=True, timeout=300, check=False)
+
+    planned = safe_cli("plan", JOB)
+    assert planned.returncode == 0, planned.stderr
+    applied = safe_cli(*planned.stdout.strip().splitlines()[-1].strip().split()[1:])
+    assert applied.returncode == 0, applied.stderr
