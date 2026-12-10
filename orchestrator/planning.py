@@ -198,7 +198,7 @@ def check_plan(plan_dir: Path | str, bindings: Bindings, *, allow_prompt_command
         return CheckResult(False, f"1:1: [plan_unreadable] {exc}", None, None)
     except RecursionError:
         return CheckResult(False, NESTED_TOO_DEEP, None, None)
-    closed = json.loads(Path(result.artifact_path).read_text(encoding="utf-8"))
+    closed = result.program.tree
     try:
         refusals = plan_rule_refusals(closed, bindings)
     except RecursionError:

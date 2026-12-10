@@ -177,3 +177,18 @@ def test_a_name_longer_than_the_limit_is_refused(tmp_path):
     source = demo_plan().replace("(tests (command-result", f"({long} (command-result").replace(
         "tests.passed", f"{long}.passed").replace("tests.tail", f"{long}.tail")
     assert refusal_code(tmp_path, source) == "plan_name_invalid"
+
+
+def test_the_check_reads_the_program_it_built_not_the_file_written_after(tmp_path, monkeypatch):
+    """A writer that replaces the build's artifact right after the build does not change what the check reads."""
+    from orchestrator import planning
+    real_build = planning.build_closed_program_bundle
+
+    def build_then_replace(request):
+        result = real_build(request)
+        Path(result.artifact_path).write_text("{not the program")
+        return result
+
+    monkeypatch.setattr(planning, "build_closed_program_bundle", build_then_replace)
+    directory, loaded = plan_dir(tmp_path, demo_plan())
+    assert check_plan(directory, loaded).accepted
