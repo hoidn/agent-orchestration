@@ -13,6 +13,10 @@ DASHBOARD_CSP = (
     "default-src 'none'; base-uri 'none'; object-src 'none'; "
     "frame-ancestors 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
 )
+# `dashboard --write` (design dashboard_chat S7): the run page may hold the Chat tab's frame and post its form; the
+# frame route may be framed by the dashboard's own pages and by no other origin's.
+RUN_PAGE_WRITE_CSP = f"{DASHBOARD_CSP}; frame-src 'self'; form-action 'self'"
+FRAME_CSP = DASHBOARD_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 
 
 class PreviewRenderer:

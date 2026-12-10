@@ -12,6 +12,7 @@ from pathlib import Path
 import stat
 from typing import Any
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS
 from orchestrator.run_lock import ReservedRunRootError, run_root_matches_fd, run_writer_lock
 from orchestrator.workflow.workspace_files import WorkspaceFiles
 from orchestrator.workflow.evaluated.values import coerce_evaluated_value
@@ -29,6 +30,9 @@ from orchestrator.workflow.evaluated.interpreters import (
     pin_image_interpreter,
     validate_command_interpreter_pin_shape,
 )
+from .closure import (ClosureEvidenceError, FrozenBaselineRefused, FrozenClosureChanged, bare_module_entries,
+                      resolve_command_evidence, uncovered_command_tokens)
+from .closure_evidence import command_evidence_key
 from .run_header import (
     PROFILE,
     SCHEMA_VERSION,
@@ -44,6 +48,7 @@ from .run_header import (
     _validate_requested_entry,
     _validate_result_root,
     _validate_run_ref_root,
+    frozen_closure_order,
     validate_resume_request,
 )
 
@@ -77,6 +82,10 @@ class RunAuthority:
     # Attempt directories already pending when this invocation began (spend_cap.pending_attempts): cut off,
     # never in flight. None when unknown, so every attempt without usage counts as unmetered.
     cut_off_attempts: frozenset[str] | None = field(default=None, compare=False, repr=False)
+    # This invocation's `--max-retries` and `--retry-delay` (retry.py); never stored, not authority. A run-reference
+    # child builds its own authority and keeps the defaults, so its calls are never retried.
+    max_retries: int = field(default=0, compare=False, repr=False)
+    retry_delay_ms: int = field(default=DEFAULT_DELAY_MS, compare=False, repr=False)
     # The run's earlier programs (C10), each with the offset of the `rebased` record that ended it; `program` is the
     # current one. () for a run that never switched program.
     earlier: tuple[tuple[ClosedProgram, int], ...] = field(default=(), repr=False)
@@ -408,6 +417,72 @@ def _create_run_root(run_root: Path) -> None:
     _sync_directory(run_root)
 
 
+def frozen_closure_baseline(program: ClosedProgram, workspace: Path | None, image=None) -> list[dict[str, Any]] | None:
+    """Design attested_runs F3: the declared closure evidence of every frozen binding, root and imported, as
+    `{scope, boundary, files}` rows (scope null for the root configuration, else the import's digest), sorted; None
+    when the program has none, or for a confined child (`image`), whose closures are pinned in its image (F6).
+    An entry that cannot be read raises `ClosureEvidenceError` (`command_closure_unreadable`)."""
+    if image is not None:
+        return None
+    rows = [{"scope": scope, "boundary": name, "files": _frozen_evidence(name, row, workspace)}
+            for scope, name, row in _frozen_rows(program)]
+    return sorted(rows, key=frozen_closure_order) or None
+
+
+def _frozen_evidence(name: str, row: Mapping[str, Any], workspace: Path | None) -> dict[str, Any]:
+    """A frozen binding's declared closure evidence; its stable command may name no workspace path outside it, and it
+    may declare no Python module as a single file outside a declared directory."""
+    try:
+        uncovered = uncovered_command_tokens(row["stable_command"], row["closure"], workspace_root=workspace)
+        modules = bare_module_entries(row["stable_command"], row["closure"], workspace_root=workspace)
+        evidence = resolve_command_evidence((), row["closure"], workspace_root=workspace, keep_bytecode=True)
+    except ClosureEvidenceError as exc:
+        raise FrozenBaselineRefused(exc.path, f"cannot be read for the frozen baseline of binding `{name}`: "
+                                    f"{exc.reason}") from exc
+    if uncovered:
+        path, lookup = next(iter(uncovered.items()))
+        cure = ", or move the argument from `stable_command` to `:argv`" if os.path.isdir(lookup) else ""
+        raise FrozenBaselineRefused(path, f"the stable command of frozen binding `{name}` names this workspace path "
+                                    "and no declared closure entry covers it; declare it (or its directory) in the "
+                                    f"binding's closure{cure}", code="command_boundary_manifest_invalid")
+    if modules:
+        raise FrozenBaselineRefused(modules[0], f"frozen binding `{name}` declares this Python module as a single "
+                                    "file, and Python can load it from the `__pycache__` beside it, which only a "
+                                    "directory entry fixes; declare its directory in the binding's closure",
+                                    code="command_boundary_manifest_invalid")
+    return evidence
+
+
+def _frozen_rows(program: ClosedProgram):
+    """(scope, boundary, configuration row) of every frozen binding, root (scope None) and imported."""
+    configuration = program.tree["configuration"]
+    for scope, rows in [(None, configuration), *configuration["imports"].items()]:
+        for name, row in rows["commands"].items():
+            if row.get("frozen"):
+                yield scope, name, row
+
+
+def check_frozen_bindings(header: Mapping[str, Any], program: ClosedProgram) -> None:
+    """Design attested_runs F5: an edited program freezes exactly the bindings the run's baseline holds, each with the
+    same declared entries; the baseline is never rewritten, so a freeze added, removed or changed needs a new run.
+    Raises `FrozenClosureChanged` naming the first binding that differs; an imported binding's scope is the digest of its
+    whole configuration, so any edit of that configuration makes it differ."""
+    baselined = {(row["scope"], row["boundary"], frozenset(row["files"])) for row in header.get("frozen_closures", ())}
+    edited = {(scope, name, frozenset(command_evidence_key(entry["base"], entry["path"]) for entry in row["closure"]))
+              for scope, name, row in _frozen_rows(program)}
+    for differing, reason in (
+        (edited - baselined, "no baseline for this binding: the edited program freezes it, or declares other entries "
+         "for it, unlike the run's baseline; start a new run"),
+        (baselined - edited, "the run's baseline freezes this binding and the edited program does not; restore the "
+         "key, or start a new run"),
+    ):
+        if differing:
+            scope, name, _keys = min(differing, key=lambda binding: (binding[0] or "", binding[1]))
+            raise FrozenClosureChanged(name, reason if scope is None else (
+                f"a frozen binding of imported configuration {scope}, whose digest is the baseline's scope: any change "
+                "to an imported configuration that holds a frozen binding needs a new run"))
+
+
 def _header(
     program: ClosedProgram,
     *,
@@ -419,6 +494,7 @@ def _header(
     resume_request: Mapping[str, Any],
     run_ref_root: str,
     result_root: str | None,
+    frozen_closures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -435,6 +511,7 @@ def _header(
         "resume_request": dict(resume_request),
         "run_ref_root": run_ref_root,
         **({"result_root": result_root} if result_root is not None else {}),
+        **({"frozen_closures": frozen_closures} if frozen_closures is not None else {}),
     }
 
 
@@ -452,10 +529,12 @@ def publish_run_authority(
     run_files: WorkspaceFiles | None = None,
     result_root: str | None = None,
     image=None,
+    workspace: Path | None = None,
 ) -> Iterator[RunAuthority]:
     """Publish the checked program, header and empty memo under the run lock.
 
-    `image` (a run_ref SealedImage) pins confined children's executables inside it.
+    `image` (a run_ref SealedImage) pins confined children's executables inside it. `workspace` is where a frozen
+    binding's declared closure is read for the header's baseline, before the run root is made (attested_runs F3).
     """
     from orchestrator.cli.run_ref_root import resolve_run_ref_root
 
@@ -474,6 +553,7 @@ def publish_run_authority(
             "checked command has no argv transport; rebuild from its source"
         )
     interpreters = _pin_emitted_interpreters(program, image)
+    frozen_closures = frozen_closure_baseline(program, workspace, image)
     if run_files is None:
         _create_run_root(run_root)
     with (run_writer_lock(run_root) if run_files is None else nullcontext(run_files.root_fd)) as fd:
@@ -489,6 +569,7 @@ def publish_run_authority(
             resume_request=resume_request,
             run_ref_root=effective_run_ref_root,
             result_root=result_root,
+            frozen_closures=frozen_closures,
         )
         _require_retained_root(physical)
         physical.write_atomic(HEADER_FILENAME, canonical_json_bytes(header))

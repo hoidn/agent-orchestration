@@ -42,6 +42,18 @@ def test_a_failed_item_fails_the_run_and_resume_completes_it(tmp_path: Path) -> 
     assert (resumed.returncode, stdout.splitlines()[-1]) == (0, '"reviews/serial.md"'), stderr
 
 
+def test_fail_first_fails_the_first_launches_and_then_succeeds(tmp_path: Path) -> None:
+    kit = build_kit(tmp_path)
+    kit.plan({"serial": "fail_first:2"})
+    env = {**os.environ, "PATH": closed_path(kit.bin), "STAND_IN_KIT": str(kit.control),
+           "ORCHESTRATOR_OUTPUT_BUNDLE_PATH": str(kit.root / "result.json")}
+
+    codes = [subprocess.run([str(kit.bin / "claude")], cwd=kit.ws, env=env, input="", capture_output=True,
+                            timeout=60).returncode for _ in range(3)]
+
+    assert (codes, kit.launches("serial")) == ([3, 3, 0], 3)
+
+
 def test_a_blocked_call_is_found_by_its_result_locator(tmp_path: Path) -> None:
     kit = build_kit(tmp_path)
     kit.plan({"item0": "block"})

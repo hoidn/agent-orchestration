@@ -247,7 +247,7 @@ def _assert_failed_attempt_streams(run_root, started):
 def test_public_provider_failure_keeps_one_attempt_and_complete_streams(tmp_path, mode):
     source = SOURCE.replace(':effort "low"', ':effort "low" :timeout-sec 1') if mode == "timeout" else SOURCE
     fixture = _fixture(tmp_path, source)
-    result = _cli(tmp_path, fixture, mode=mode, extra=("--max-retries", "4", "--retry-delay", "0"))
+    result = _cli(tmp_path, fixture, mode=mode, extra=("--max-retries", "0"))
     assert result.returncode == 1, result.stderr
     assert len(_requests(tmp_path)) == 1
     run_root, snapshot = _public_snapshot(tmp_path, fixture)

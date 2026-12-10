@@ -1424,3 +1424,13 @@ def test_live_check_program_forks_once_in_each_directory(tmp_path):
     assert (sorted(tui["cwd"] for tui in tuis(root)), sorted({row["cwd"] for row in launches}), len(launches),
             len({conversation(row["argv"]) for row in launches}), memo(root)[-1]["value"]) == (
         [str(directory) for directory in dirs], [str(directory) for directory in dirs], 4, 2, [{"word": "HERON-7Q"}] * 2)
+
+
+def test_a_failed_append_is_not_retried_inside_the_run(tmp_path):
+    """A `:continue-session` call (`repeat: never`) whose launch failed is not retried under `--max-retries` (run retry
+    RT4): one append, the failure recorded as without retry."""
+    root = workspace(tmp_path / "w", APPEND, "agy_metered")
+
+    done = run(root, AGY_ID, "--max-retries", "2", "--retry-delay", "0", mode="fail")
+
+    assert (done.returncode, len(requests(root)), records(root)) == (1, 1, ["started", "failed", "terminal"]), done.stderr

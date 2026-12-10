@@ -47,6 +47,14 @@ The editor starts the server, as the command:
 python -m orchestrator.lsp
 ```
 
+Without the extra the command exits 1 and prints one line on standard error,
+naming the module it missed and the two ways to install it (the first is the
+install above):
+
+```text
+orchestrator.lsp: the language server needs the `[lsp]` extra (missing `lsprotocol`); install it with `pip install -e ".[lsp]"` from a checkout, or `python -m pip install 'pygls>=2.1.1,<3'`
+```
+
 - **Neovim.** The checkout holds a plugin, `editors/nvim`, that starts the
   server with the options found for each file; nothing else is configured by
   hand. Go to [Neovim](#neovim).

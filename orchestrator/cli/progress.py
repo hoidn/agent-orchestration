@@ -166,6 +166,11 @@ class TerminalReporter:
         if not lazy:
             self._progress(f"run     {self.run_id}  {self.run_root}")
 
+    def notice(self, *lines: str) -> None:
+        """Lines that inform and report no error, such as an earlier stopped run of the workflow; `--quiet` drops them."""
+        for line in lines:
+            self._progress(line)
+
     def _announce_now(self) -> None:
         if self._announce_pending:
             self.announce()
@@ -188,8 +193,18 @@ class TerminalReporter:
         elif kind == "committed":
             self._progress(f"commit  {row['identity']}  attempt {row['attempt']}")
         elif kind == "failed":
-            self._failure_shown = True
-            self._write("err", *self._failure_block(row))
+            self._failure_shown = self._failure_shown or "retry_at" not in row
+            self._write("err", *self._failure_block(row), *self._retry_line(row))
+
+    @staticmethod
+    def _retry_line(row: Mapping[str, Any]) -> list[str]:
+        """`retry   <identity>  attempt <n+1> in <duration>` for a failure whose next attempt will start by itself."""
+        if "retry_at" not in row:
+            return []
+        from orchestrator.workflow.evaluated.views import duration_text
+        seconds = max(0.0, row["retry_at"] - time.time())
+        wait = duration_text(round(seconds) if seconds >= 1 else seconds)
+        return [f"retry   {row['identity']}  attempt {row['attempt'] + 1} in {wait}"]
 
     def _failure_block(self, row: Mapping[str, Any]) -> list[str]:
         lines = [f"failed  {row['identity']}  attempt {row['attempt']}  [{row.get('code')}]"]

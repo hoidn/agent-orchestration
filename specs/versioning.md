@@ -918,7 +918,11 @@ own delivery status and captured evidence.
     neither `evaluated_execution.v1` nor schema `3.0`: a build that predates
     it answers `memo_inconsistent` (from `resume`, `invalidate` and `report`)
     once a host command has failed under a build that writes it, and
-    journals without the field reduce as before. An accepted edit appends a
+    journals without the field reduce as before. The optional `retry_at`
+    field of a `failed` row (retry inside a run, [State](state.md#memo-records))
+    is read the same way: a build that predates it answers
+    `memo_inconsistent` once a retry was scheduled in the run, and journals
+    without it reduce as before. An accepted edit appends a
     `rebased` record and adds a program artifact to the run root
     ([State](state.md#memo-records)). Neither changes
     `evaluated_execution.v1` or schema `3.0`: a build that predates the
@@ -2062,9 +2066,31 @@ the [staged-workflow authoring design](../docs/design/workflow_lisp_staged_workf
   `python_parallel_map_items_untyped`. No Python source that builds today changes its generated
   text, source map or program digest. No target and no row in the compatibility table
   ([frontend design](../docs/design/python_workflow_frontend.md#parallel-map)).
+- **Frozen command closures.** `"frozen": true` on a command boundary row of the commands manifest
+  is given a meaning ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen
+  closures"): the configuration row of that binding in the closed program carries the key, the run
+  header carries the optional field `frozen_closures`
+  ([State](state.md#evaluated-execution-persistence-profile-target-235)), and a reached frozen
+  command whose declared closure changed is refused with `frozen_closure_changed`. No target is
+  added. No closed program, digest, effect identity, header or journal row of a program whose
+  manifests lack the key moves, and its recorded runs resume (a generated differential against
+  the base, `tests/test_frozen_closure_differential.py`, and the closed-program corpus show it).
+  One exception: a manifest that already carried a key named `frozen` compiled before with the key
+  ignored, and now builds another program (with `true`), the same program (with `false`), or is
+  refused with `command_boundary_manifest_invalid` (any other value, or `true` on a certified
+  adapter or on a row with no closure entry); a run of it recorded before with `true` is refused by
+  `resume` with `resume_program_changed`. No tracked manifest carries the key. A release that does
+  not know `frozen_closures` refuses a header that has it. No row in the compatibility table.
 
 ### Run-time corrections without a new target
 
+- **Retry inside a run.** `--max-retries` and `--retry-delay` of `run`, `py run` and `resume`, accepted
+  and unread before, are read ([CLI](cli.md#evaluated-execution-target-235), "Retry"): a provider
+  call whose launch failed (`provider_exit_nonzero`, `provider_timeout`) is tried again inside the
+  run as its next attempt, at most that many times, after a wait. The default is `0`, so a command
+  line without the flags behaves as before. No target, compile outcome, program digest, effect
+  identity or input part changes; the journal gains the optional `retry_at` on a `failed` row
+  (above). A run stopped before the change resumes as before.
 - **Output slots checked before a fresh launch.** A provider, phased provider or agent turn about
   to be started whose output slot is named like an artifact that every result has, whose two
   slots, or one slot and the result bundle, resolve to one file, or whose slot path leaves the

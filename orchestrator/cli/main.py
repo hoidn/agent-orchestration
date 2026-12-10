@@ -5,14 +5,14 @@ import math
 import sys
 from typing import Optional
 
+from orchestrator._common.retry_policy import DEFAULT_DELAY_MS, MAX_DELAY_MS, MAX_RETRIES
 from orchestrator.observability.summary import DEFAULT_SUMMARY_TIMEOUT_SEC
 
 PUBLIC_COMMANDS = ("run", "py", "compile", "repl", "resume", "invalidate", "input", "message", "report", "review",
                    "dashboard", "monitor")
 # Accepted and not read by evaluated execution (specs/cli.md); hidden from help.
-HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--max-retries",
-                    "--retry-delay", "--step-summaries", "--summary-", "--live-agent-", "--backup-state",
-                    "--repair", "--force-restart", "--stream-output")
+HIDDEN_RUN_FLAGS = ("--context", "--clean-processed", "--archive-processed", "--on-error", "--step-summaries",
+                    "--summary-", "--live-agent-", "--backup-state", "--repair", "--force-restart", "--stream-output")
 
 
 def _hide_flags(parser: argparse.ArgumentParser, prefixes: tuple[str, ...]) -> None:
@@ -39,6 +39,38 @@ def _add_spend_cap(parser: argparse.ArgumentParser) -> None:
         type=usd,
         metavar='USD',
         help='Stop before a provider call once the priced usage of the run reaches USD (metered templates only)'
+    )
+
+
+def bounded_count(limit: int):
+    """The parser type of an integer from 0 to `limit` (`--max-retries`, `--retry-delay`)."""
+    def count(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            number = -1
+        if not 0 <= number <= limit:
+            raise argparse.ArgumentTypeError(f"must be an integer from 0 to {limit}")
+        return number
+    return count
+
+
+def _add_retry(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--max-retries',
+        type=bounded_count(MAX_RETRIES),
+        default=0,
+        metavar='N',
+        help='Try a provider call whose process exited non-zero or timed out again, up to N more times, as its next '
+             'attempt; 0 turns retry off'
+    )
+    parser.add_argument(
+        '--retry-delay',
+        type=bounded_count(MAX_DELAY_MS),
+        default=DEFAULT_DELAY_MS,
+        metavar='MS',
+        help='Milliseconds to wait before the first retry of a call, at most a day; each later wait doubles, up to '
+             'ten minutes'
     )
 
 
@@ -224,18 +256,7 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         default='stop',
         help='Error handling strategy'
     )
-    parser.add_argument(
-        '--max-retries',
-        type=int,
-        default=1,
-        help='Maximum retry attempts'
-    )
-    parser.add_argument(
-        '--retry-delay',
-        type=int,
-        default=1000,
-        help='Retry delay in milliseconds'
-    )
+    _add_retry(parser)
     parser.add_argument(
         '--quiet',
         action='store_true',
@@ -540,18 +561,7 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         help='Canonical absolute runtime root matching the persisted run binding'
     )
-    resume_parser.add_argument(
-        '--max-retries',
-        type=int,
-        default=1,
-        help='Maximum retry attempts'
-    )
-    resume_parser.add_argument(
-        '--retry-delay',
-        type=int,
-        default=1000,
-        help='Retry delay in milliseconds'
-    )
+    _add_retry(resume_parser)
     resume_parser.add_argument(
         '--summary-mode',
         choices=['async', 'sync'],
@@ -745,6 +755,12 @@ def create_parser() -> argparse.ArgumentParser:
         help='Also start ttyd on loopback: the Chat tab of an ended call links to its continued conversation, and '
              'that of a live interactive task turn (run --chat) to its terminal'
     )
+    dashboard_parser.add_argument(
+        '--write',
+        action='store_true',
+        help='Turn the write path on: the Chat tab of a call that accepts messages gets a message form; loopback '
+             'only, every page asks for the secret the dashboard prints at startup'
+    )
 
     monitor_parser = subparsers.add_parser('monitor', help='Monitor workflow runs and send notifications')
     monitor_parser.add_argument(
@@ -892,6 +908,7 @@ def _main(args: Optional[list]) -> int:
             host=parsed_args.host,
             port=parsed_args.port,
             terminal=parsed_args.terminal,
+            write=parsed_args.write,
         )
     elif parsed_args.command == 'monitor':
         from orchestrator.cli.commands import monitor_workflows
