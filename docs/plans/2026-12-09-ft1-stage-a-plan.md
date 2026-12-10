@@ -1,0 +1,334 @@
+# FT-1 Stage A: Four Arms On Eight Check-Withheld Tasks
+
+**Status: approved for stage A on 2026-12-09; see the [ledger](#13-ledger) for what has run and what was spent.**
+The coordinating session approved it under the owner's directive of that day (`AGENTS.md`, experiment rules,
+"Spend and experiments"), with the caps the approval row names. The launcher still refuses unless the ledger's
+last approval row names the runtime commit it runs from and the kit's caps.
+
+This page is the plan of stage A of FT-1, the first verifier-scored measurement described in the gated section
+"FT-1" of the run fork and tune plan (`docs/plans/2026-12-09-run-fork-and-tune-plan.md`, on branch
+`pivot/fork-tune` when this was written, not yet on `main`). Stage A needs none of that plan's code. This plan owns stage A's frozen design, its proposed caps and
+its ledger; `AGENTS.md` owns the calibration, model, credential and budget rules; the kit is `experiments/ft1/` (its
+[README](../../experiments/ft1/README.md)). It reuses, read only, seed-set study 2's task packages and parts of its
+kit ([study 2's plan](2026-11-30-seed-set-study-2-plan.md), [its kit](../../experiments/seed_set/README.md)). Commands
+here are for this machine and are not copyable examples.
+
+## 1. The question
+
+On tasks with a withheld executable test set, does a multi-step pipeline with a mid-tier model at every step pass
+more often than single agents on three cheap or mid-tier models, and at what recorded cost? If a single cheap agent
+passes as often as the pipeline, there is nothing to place, and the placement thesis is answered on these tasks for
+a few dollars. If not, stages B and C (forks and confirmation, each with its own approval) are worth running.
+
+## 2. The frozen design
+
+**Tasks and the rule that chose them.** Study 2's probe draw (the 16 rows of `experiments/seed_set/tasks.jsonl`
+whose `draw` is `probe`), ordered by rank, which is recomputed from the seed: `sha256("seed-set-2026-11-11|<fix
+commit>")` (`build_tasks.rank`; the kit checks it equals the stored rank). The one task study 2 has run,
+`8dbd13c7b8`, is left out. The first eight of that order that pass the oracle check are the tasks; a task that fails
+is replaced by the next one in the order (none had to be; see [section 10](#10-the-oracle-check)). The first three
+are the screen tasks of stage B; the other five are held out and are touched by whole runs only (stage C). Every
+task runs in its check-withheld form.
+
+| Order | Task (check-withheld package) | Role | Tier | Hidden nodes | Base must fail |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `12ea8483f0` | screen | T3 | 7 | 4 |
+| 2 | `c68c574e64` | screen | T3 | 5 | 4 |
+| 3 | `4618696441` | screen | T4 | 7 | 3 |
+| 4 | `30b990b4ca` | held out | T3 | 2 | 2 |
+| 5 | `b18207f951` | held out | T3 | 102 | 2 |
+| 6 | `47fa3b42f9` | held out | T3 | 67 | 4 |
+| 7 | `23c53f56f7` | held out | T3 | 9 | 2 |
+| 8 | `3523bab32e` | held out | T3 | 6 | 3 |
+
+These are the eight the FT-1 section names, in its order. The next in the rule's order, used only as replacements,
+are `b4dd0caf18`, `658374e119`, `bb9f34adf6`, `f4378f6036`, `586d66242d`, `fd107dae29`, `2138361feb`.
+`python -m experiments.ft1.stage_a select` prints the order.
+
+**The check and the pass rule.** A run passes when every node of its package's `hidden_tests.txt` passes on the
+run's final tree: the fail-to-pass nodes (the visible one first) and the existing tests listed after them. It is
+study 2's probe rule and scorer: `seed_set.host.hidden_check` applies the run's final patch to a fresh clone of the
+base, overlays `hidden/`, runs each node in its own pytest process bounded at 240 s (a node past it fails), behind
+the no-provider guard with an empty home. A run with no final patch (a failed run, a call past its 2,400 s limit)
+fails. No step sees the hidden set; there is no judge and no rubric. The pipeline's own visible check routes the
+pipeline only; whether the visible node passes on the final tree is reported beside every run.
+
+**The oracle check (qualifies each task; no spend).** Twice: the reference fix passes every hidden node, and the
+untouched base fails exactly the expected nodes, which are study 2's committed anchor record of the base and must be
+the head of `hidden_tests.txt`. The two trees are the evaluator's known controls, with no error allowed. The record
+(`experiments/ft1/oracle.json`) carries the scoring path it was measured on (`seed_set.anchors.scoring_path_hash`:
+every module of `experiments/seed_set` and `experiments/compare`, the Python and pytest versions) and each package's
+hash; the launcher refuses when either has changed on the runtime, and `stage_a oracle` measures again.
+
+**Arms.** One attempt per arm and task: 32 cells.
+
+| Arm | Program | Model, effort | Provider calls at most |
+| --- | --- | --- | --- |
+| `pipeline` | `experiments/ft1/programs/pipeline.orc`: plan (no edits; the plan is its result's `account`), change following the plan, the visible check (`dev_check.py`, a host-side command boundary that places the withheld test for the check and removes it), and one repair with the check's output when the check fails | `claude-sonnet-5-5` `medium` at every provider step, as literals | 3 |
+| `sonnet` | `experiments/ft1/programs/direct.orc`: one implementer call | `claude-sonnet-5-5` `medium` | 1 |
+| `haiku` | the same | `claude-haiku-5-5` `medium` | 1 |
+| `luna` | the same, through the Codex CLI on its ChatGPT login | `gpt-6-luna` `medium` | 1 |
+
+Each prompt is two to four plain sentences; the task statement is the package's `task.txt`. Every call has the
+2,400 s limit and is told so. Sonnet is the stronger arm the design needs and the pipeline's model; Luna is the
+cross-vendor cheap tier; Haiku is the cost default. No Fable model, no other model: each unit is bound to its one
+model by the harness's model guard, and the session audit stops the stage on any other model's answer.
+
+**Isolation.** Each run is one unit of the comparison harness (`compare.prepare.run_arm`): a clone of this repository
+at the task's base commit alone (no history), the withheld test outside the clone and the sandbox, the agent in the
+Bubblewrap sandbox with positive mounts only, a private home with a copy of the subscription login (removed when the
+unit ends), the web tools denied (study 2's `deny_web`), the call cap and the exact model list in the shims, the
+runtime's `--max-cost-usd` at the unit's worst case, and the unit's whole process tree killed at its wall-clock limit
+(`seed_set.reaper`). The hidden set never enters a unit.
+
+**Order.** The wiring check's four cells first ([section 5](#5-caps-proposed-for-approval)), then every other cell,
+task by task in the table's order, arm by arm; two units in flight at a time.
+
+## 3. What eight tasks can and cannot show
+
+Stage A is a screen, not a result. With one run per arm on eight tasks, only large differences show:
+
+- A paired comparison of two arms is significant at 5% (sign test) only when they disagree on at least five tasks
+  and all five go one way (p = 0.031); four of four gives p = 0.063. So a difference of at least five tasks in eight
+  (about 60 points) can stand on its own; anything smaller cannot.
+- The gate below is not a test. Treating each run as an independent draw at its arm's rate: with no true gap at all
+  (every arm at 50%), the gate stops the line 62% of the time, which is the intended direction (nothing to place);
+  with a 30-point gap (Sonnet and the pipeline at 60%, Haiku and Luna at 30%) it stops wrongly 11% of the time; with
+  a gap of 20 points or less (pipeline 60%, Sonnet 50%, the cheap arms 40%) it stops wrongly 32% of the time. A gap of
+  30 points or more is usually seen; a gap of 10 to 20 points is often missed.
+- No equivalence is claimed in either direction, nor any claim beyond these eight tasks of one repository, one
+  pipeline and one attempt per cell.
+- The family is qualified under its own rule (the oracle check, at no spend), and the measure is an executable test
+  whose known controls passed with no error, so the pass counts may be reported beside the measure-free figures
+  (calls, tokens, priced cost, wall time). They are reported as a screen's counts, never as a quality ranking.
+
+## 4. The three outcomes, frozen
+
+After every cell has settled (a void cell counts as not passed and is listed):
+
+1. **A cheap single agent matches:** Haiku or Luna passes at least as many of the eight as the better of the Sonnet
+   single agent and the pipeline. The cheap agent is the answer on these tasks; there is nothing to place. The line
+   stops; stages B and C are not run; the report is stage A's table.
+2. **The pipeline fails its own screen:** fewer than two of the three screen tasks have a passing pipeline run. Stage
+   B would have no parent runs to fork. The line stops with stage A's table.
+3. **Otherwise:** the pipeline (or Sonnet) beats every cheap agent on these tasks, and the screen has parents. Stages
+   B and C are worth running, each after its own preparation and approval row; nothing in this plan approves them.
+
+`stage_a.gate` computes the outcome in the readout; it reads "incomplete" while any cell is unsettled.
+
+## 5. Caps proposed for approval
+
+Dollar figures are priced tokens (metered tokens times `orchestrator/providers/price_table.json`), not bills. All
+three models have price rows (Sonnet 2 / 10 / 0.1 / 4 USD per million input, output, cache read, cache write; Haiku
+0.1 / 0.5 / 0.01 / 0.2 with a 5x tier above 100,000 input tokens; Luna 0.1 / 0.5 / 0.01 / 0.125 with a tier above
+272,000). A model without a row is refused before any start (and would be refused by the runtime's `--max-cost-usd`
+as `spend_cap_unmetered`, `model_unpriced`).
+
+**Calls:** 32 `claude-sonnet-5-5` (8 single calls and 8 pipelines of at most 3), 8 `claude-haiku-5-5`, 8
+`gpt-6-luna`: the FT-1 section's figures. The caps are exactly the planned cells; no cell runs twice.
+
+**Worst cases a call reserves:** USD 1.50 Sonnet, USD 0.50 Haiku and Luna (the FT-1 section's; study 2's one Sonnet
+call on a T4 task settled at USD 1.40). The runtime's per-run `--max-cost-usd` is the unit's calls times its worst
+case times the table's highest tier over the ordinary rate: Sonnet direct 1.50, pipeline 4.50, Haiku 2.50, Luna 1.00.
+The runtime checks it before each call, so a single call can still run past it; such a run is kept, flagged
+`over_reserved`, and its real cost counts.
+
+**The priced ceiling, recomputed.**
+
+| Scenario | Per task | Eight tasks |
+| --- | --- | --- |
+| Central: Sonnet session USD 0.80, plan call 0.40, repair on half the tasks, Haiku 0.10, Luna 0.10 | 0.80 + 1.60 + 0.10 + 0.10 = 2.60 | about USD 21 |
+| High: every Sonnet session USD 1.40 (study 2's T4 call), plan 0.70, repair on half, Haiku 0.10, Luna 0.15 | 1.40 + 2.80 + 0.25 = 4.45 | about USD 36 |
+| Every call at its worst case | 1.50 + 4.50 + 0.50 + 0.50 = 7.00 | USD 56 |
+
+A start is refused when settled spend, plus the worst case of the units in flight, plus its own worst case would
+pass the ceiling. The FT-1 section's USD 25 covers the central case but not the high one: there the stage would
+stop with cells unrun around its sixth task. **Proposed: USD 40**, which lets the high case finish (its last
+pipeline starts at about USD 31 settled plus 4.50 and 1.50 reserved). Stage A is then the larger part of the FT-1
+section's USD 75 for all three stages; its proposal for stages B and C would need revisiting.
+
+**The wiring check, the first step of the live run:** the four cells `30b990b4ca` `pipeline` and `luna`, and
+`3523bab32e` `haiku` and `sonnet` (every arm once, on the two tasks with the fewest hidden nodes). Cap: 4 Sonnet, 1
+Haiku, 1 Luna calls, USD 7 (all at their worst cases). They are stage A cells, counted inside its caps and not run
+again. The stage goes on only if each of them that a usage limit did not cut is an observation (no incident) with
+complete metering; otherwise the kit records a stop. With scope `wiring` in the approval row the launcher runs these
+four and stops; with scope `stage-a` it runs them and, if they pass, the rest.
+
+## 6. Pause, void and counting rules
+
+- **Usage limit.** Any shape `seed_set.units.usage_limit` recognises (the recorded answer, a rejected rate-limit
+  event, a limit wording, a Codex window used up), paid extra usage, or a Codex credit balance records a `pause`:
+  no unit starts after it; the unit in flight finishes or is cut. The launcher exits 4. A cut unit is void, counted
+  at its worst case, and its cell stays empty. After the vendor's reset the operator runs the same command with
+  `--after-limit "<the owner's meter reading or words>"`, which is recorded, and the stage continues with the
+  unstarted cells. The subscription meters are shared with the owner's own sessions, the coordinator's included.
+- **Incident** (a provider or apparatus error, a session audit failure, a tool outside the allowlist, a preparation
+  failure, a hidden check past its backstop): void, counted at its metered price (USD 0 when no call was made), not
+  run again.
+- **Interrupted** (a launcher that died between a start and its settlement): void, counted at its worst case, not
+  run again; its tree, if any, is left for the operator.
+- **Stops,** final for this approval: another model's answer, more physical calls than reserved, a failed wiring
+  check, or a `STOP ft1-stage-a` row in the ledger. A start the ceiling refuses ends the run too; the cells left are
+  "not run" in the readout.
+- No retry, no redraw, no top-up after a null.
+
+## 7. Preconditions before the first call
+
+1. **The owner's approval of the new line**, with the caps of section 5 or others (the kit's constants then change
+   with them), and the owner's word that study 2's packages and kit parts may serve this line while study 2's own
+   probe stays paused (no run is pooled between the two either way; study 2's next probe tasks are this stage's
+   tasks).
+2. **The Codex CLI the harness admits.** The harness's sandbox discovers the Codex CLI only at version 0.171.0, whose
+   model catalog it carries (`compare.sandbox.CODEX_VERSION`); the installed CLI is 0.174.0 (read from its
+   `package.json` on 2026-12-09), so the launcher refuses today (`stage_a.require_sandbox`, checked without starting
+   any CLI). Either Codex 0.171.0 is installed beside it and put first on the launcher's PATH, or a reviewed sandbox
+   declaration for 0.174.0 is added to the harness (that edits `experiments/compare`, which invalidates study 2's
+   anchor record and this stage's oracle record), or the Luna arm is dropped (the gate then reads Haiku alone). The
+   coordinator's decision.
+3. **A ChatGPT login for the Codex CLI** (`codex login status`; checked before every Luna start) and the Claude
+   subscription login, each outliving a unit's wall-clock limit plus 15 minutes (`units.require_login`).
+4. **The runtime:** a detached worktree of the main repository at the merged commit, outside the main checkout,
+   for example `/home/ollie/ft1-rt`, clean. If the launcher refuses the oracle record (scoring path changed), run
+   `stage_a oracle` on a branch, commit the record, and cut the runtime again.
+
+## 8. How it starts, and how long it takes
+
+The owner's words that would suffice: *"I approve FT-1 stage A as a new experiment line: at most 32
+claude-sonnet-5-5, 8 claude-haiku-5-5 and 8 gpt-6-luna calls at effort medium, priced ceiling USD 40, wiring check
+first; study 2's packages may serve it."* The coordinator then writes the approval row (section 13) naming the
+runtime's commit, in the main checkout's copy of this plan, and in a tmux session runs:
+
+```
+FT1_SPEND_AUTHORIZED=yes /home/ollie/ft1-rt/experiments/ft1/run_stage_a.sh /home/ollie/ft1-rt /home/ollie/ft1-work
+```
+
+The readout lands in `/home/ollie/ft1-work/results/readout.{md,json}` (and `stage_a readout --work W` rebuilds it
+from the ledger).
+
+**Wall time, estimated.** Study 2's one pair on a T4 task took 5 minutes for Haiku and 14 for Sonnet. With about 10
+minutes a Sonnet session, 5 a Haiku one, 8 a Luna one (unmeasured), a pipeline of plan, change, check and a repair
+on half the tasks near 25 minutes, about a minute of preparation and settlement a unit, and the hidden checks (820
+node runs over the 32 cells, a few seconds each under load), the stage takes about 7 to 8 hours of unit time, so
+**about 4 to 5 hours** at two units in flight. The bound, every unit at its wall-clock limit (50 minutes a single
+call, 130 a pipeline), is about 19 hours. The wiring check alone takes about 40 minutes.
+
+## 9. The kit, and why it does not call study 2's runner
+
+Study 2's runner (`experiments/seed_set/study.py`) cannot serve this stage unchanged: its ledger path
+(`~/.local/state/seed-set-2/`), its tranches and caps (`spend.CAPS`), its freeze (`record-freeze`, `criterion.json`
+with CLI pins) and its probe order are study 2's, and every start passes its rules. Changing any of that would change
+a frozen line. So stage A has its own thin runner, `experiments/ft1/stage_a.py`, with its own ledger
+(`~/.local/state/ft1-stage-a/ledger.jsonl`), and reuses study 2's kit read only:
+
+- the task packages and study 2's anchor record (`experiments/seed_set/tasks/`, `tasks.jsonl`,
+  `anchor_stability.json`);
+- the harness's unit preparation, collection and contamination scan (`compare.prepare`);
+- the hidden check and its guard (`seed_set.host.hidden_check`), the visible-check boundary and the provider
+  templates (`seed_set/programs/dev_check.py`, `providers*.json`, `commands.json`);
+- the per-unit checks (`seed_set.units`: calls, usage limits, provider incidents, session audits, the tool allowlist,
+  pricing, the login guards, the spend-cap flag) and the pure helpers of `seed_set.study` (`launch_env`,
+  `stage_withheld`, `launch`, `bound_model`, `audit`, `unit_sec`).
+
+Nothing is written into study 2's directories, ledger or roots. The launcher, `experiments/ft1/run_stage_a.sh`,
+follows the pattern of `experiments/pq1c/run_cell.sh`: it refuses without `FT1_SPEND_AUTHORIZED=yes`, and starts
+the Python process under `env -i` with HOME, USER, LANG, TERM and a PATH of the CLIs' directories, the Python's and
+`/usr/bin:/bin`, so no API key or token of the calling shell (a `GEMINI_API_KEY` among them) reaches any process;
+`stage_a.py` also refuses if a credential-like variable got through, and records the environment's variable names
+(not values) in its launch event. It then refuses unless the approval row is present and exact, the oracle record
+holds, every model has a price row, the sandbox can be prepared, and the CLIs' `--version` are not stand-ins.
+
+## 10. The oracle check
+
+Run on 2026-12-09 at no spend, on this branch's code, with `stage_a oracle` under `env -i`; record in
+`experiments/ft1/oracle.json`.
+
+**All eight passed, twice; none was replaced.** In each repetition the reference fix passed every hidden node and
+the untouched base failed exactly the expected nodes. Scoring path `4822bee704a8…` (the same as study 2's anchor
+record). Seconds per repetition (both sides; the machine's load average stood at 50 to 65 on 32 cores):
+
+| Task | Hidden nodes | Base failed (both repetitions) | Reference failed | Seconds, repetition 1 / 2 |
+| --- | --- | --- | --- | --- |
+| `12ea8483f0` | 7 | 4 of the expected 4 | 0 | 132 / 154 |
+| `c68c574e64` | 5 | 4 of 4 | 0 | 156 / 148 |
+| `4618696441` | 7 | 3 of 3 | 0 | 229 / 221 |
+| `30b990b4ca` | 2 | 2 of 2 | 0 | 59 / 70 |
+| `b18207f951` | 102 | 2 of 2 | 0 | 1,017 / 607 |
+| `47fa3b42f9` | 67 | 4 of 4 | 0 | 845 / 553 |
+| `23c53f56f7` | 9 | 2 of 2 | 0 | 214 / 215 |
+| `3523bab32e` | 6 | 3 of 3 | 0 | 146 / 126 |
+
+So one run's hidden check takes about half a repetition's time: 30 s to 8 minutes, the two large sets dominating.
+The FT-1 section had a failing task dropped and not replaced; this plan replaces it by the rule's next task (the
+coordinator's brief of 2026-12-09). The difference did not arise.
+
+## 11. The rehearsal on stand-ins
+
+`experiments/ft1/rehearsal.py ROOT` drives the whole stage through `run_stage_a.sh` in its rehearsal mode: study 2's
+scripted `claude` and `codex` (the latter also answering `login status`) behind the harness's real shims, sandbox
+and model guard on a closed PATH, an empty home with stand-in logins only, a GEMINI_API_KEY given to the launcher on
+purpose, the real packages and hidden sets, and a usage limit on one Luna cell followed by `--after-limit`. The
+stand-ins write the reference fix, a wrong fix or nothing, by the task's place. The suite's
+`tests/experiments/test_ft1_stage_a.py` runs the same path on `30b990b4ca` (two hidden nodes).
+
+**Run on 2026-12-09, 13:05 to 14:00 PST, on commit `f4d2c3207` (zero spend, no real CLI started).** Two launches:
+the first ran all 32 cells and exited 4, paused by the stand-in's limit on `3523bab32e` `luna`, which settled `cut`
+at its USD 0.50 worst case; the second, with `--after-limit`, recorded the resume, found nothing left to start and
+exited 0. The ledger holds 32 starts, 32 settlements, one pause, one resume, the wiring check passed, and no stop;
+the launch events list only `COMPARE_SANDBOX DISABLE_AUTOUPDATER HOME LANG PATH PYTHONPATH SEED_SET_STUB_PLAN TERM
+USER`: the GEMINI_API_KEY given to the launcher reached no process. Every cell scored as the stand-ins' script said
+(the reference fix passes every hidden node; a wrong fix and no change fail), the pipeline's repair ran where its
+check failed, and the readout's gate followed its rule:
+
+| Arm | Passed | Void | Priced USD (stand-in usage) | Calls |
+| --- | --- | --- | --- | --- |
+| pipeline | 6 of 8 | 0 | 1.34 | 20 (2 where the check passed, 3 where the repair ran) |
+| sonnet | 2 of 8 | 0 | 0.54 | 8 |
+| haiku | 4 of 8 | 0 | 0.03 | 8 |
+| luna | 3 of 8 | 1 (cut) | 0.61 | 8 |
+
+Gate on the stand-ins: "continue to stage B" (the best cheap arm 4 against the pipeline's 6; two screen tasks with
+a passing pipeline). The figures are the stand-ins' script, not a measurement of anything. Wall time 54 minutes,
+most of it the hidden checks of `b18207f951` and `47fa3b42f9` (about 12 and 8 minutes a run under load). The record
+was kept outside the repository (`rehearsal.json`, sha256 `307991696ec1…`); the stand-in trees were removed. The
+suite's test of the same path on `30b990b4ca` passes in about one minute (two at a load of 60).
+
+## 12. Known limits, and what was not verified
+
+- **Inherited from the harness and study 2's kit:** a unit can reach the network (the sandbox does not unshare it);
+  the contamination scan matches the fix commit's hash, not its content. The pipeline's visible check runs candidate
+  code on the host, outside the sandbox, behind the no-provider guard. The agent can read its unit's copy of the
+  login during its call (study 2's ruling R9 kept this route).
+- **The Claude CLI is 2.1.339** (its install path); the tool allowlist was taken from 2.1.327 and checked on
+  2.1.330. A built-in tool added since would make every Claude unit an incident; the wiring check would show it at
+  the cost of its cells.
+- **Not verified without a real call or a real CLI start:** that `claude` and `codex` start under the launcher's
+  `env -i` PATH; that `codex login status` prints "ChatGPT" for a ChatGPT login (the check requires that word and
+  refuses any "API key"); the real per-call costs and durations of Luna and of the pipeline's plan and repair calls;
+  how the real CLIs' streams meter under the harness at these versions.
+- The hidden checks of a run take seconds to minutes; under the machine's load (often 50 or more on 32 cores) wall
+  times are inflated and are reported, not controlled. There is no load guard.
+
+## What this plan makes harder
+
+- Stage A depends on study 2's kit modules, which are not a public interface: an edit there on `main` changes this
+  stage's behaviour or invalidates its oracle record. The stage runs from a frozen runtime, so a run is fixed at its
+  commit.
+- Study 2's next probe tasks are this stage's tasks. If study 2 resumes, both lines run the same packages on the
+  same subscription meters; their records are never pooled.
+- The ceiling proposed here takes most of the FT-1 section's budget for all three stages.
+
+## 13. Ledger
+
+The first row would be the approval. Its form, which the launcher parses (a row whose first cell is a date):
+
+```
+| YYYY-MM-DD | APPROVE ft1-stage-a scope=<wiring|stage-a> runtime=<commit, 9 or more hex> caps=sonnet:32,haiku:8,luna:8 ceiling=USD40 | <whose words, quoted> |
+```
+
+For scope `wiring` the caps text is `caps=sonnet:4,haiku:1,luna:1 ceiling=USD7`. The row must name the runtime's
+exact commit and exactly the kit's caps for its scope (`stage_a.caps_text`). A row `| <date> | STOP ft1-stage-a |
+... |` stops every start.
+
+| Date | Entry | Detail |
+| --- | --- | --- |
+| 2026-12-09 | APPROVE ft1-stage-a scope=stage-a runtime=4b8fa4f52f03 caps=sonnet:32,haiku:8,luna:8 ceiling=USD40 | Approved by the coordinating session under the owner's directive of 2026-12-09 ("model spend approved. dont ask for my word again, you have carte blanche"; "you can run any and all experiments you think are appropriate"; `AGENTS.md`, "Spend and experiments"). A new experiment line, opened on that directive. At most 32 `claude-sonnet-5-5`, 8 `claude-haiku-5-5` and 8 `gpt-6-luna` calls at effort `medium`; priced ceiling USD 40; the two-task wiring check first, capped at USD 7; subscription logins only; no Fable model; study 2's task packages serve it read-only and its records are never pooled with this line's. If the Luna arm cannot start under the pinned Codex version, the stage runs without it and says so. |

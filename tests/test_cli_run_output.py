@@ -508,3 +508,137 @@ def test_a_parallel_item_whose_directory_is_missing_refuses_with_one_code_naming
     (refusal,) = [line for line in result.stderr.splitlines() if line.startswith("[")]
     assert (result.returncode, codes, str(tmp_path / "b") in refusal, "item 1" in refusal,
             printed(result.stderr, "start")) == (1, ["parallel_workspace_missing"], True, True, []), result.stderr
+
+
+def notice(stderr: str) -> list[str]:
+    """The `stopped` line of an earlier run and the indented lines after it."""
+    lines = stderr.splitlines()
+    start = next((index for index, line in enumerate(lines) if line.startswith("stopped ")), None)
+    if start is None:
+        return []
+    return [lines[start], *(line for line in lines[start + 1:start + 3] if line.startswith("        "))]
+
+
+def test_a_run_after_a_failed_run_with_commits_names_it_and_the_command_that_continues_it(tmp_path: Path) -> None:
+    earlier = failed_run(tmp_path).stderr.splitlines()[0].split()[1]
+
+    result = run_pipeline(tmp_path)
+
+    head, reason, command = notice(result.stderr)
+    assert head.startswith(f"stopped {earlier}  failed [command_exit_nonzero]  ")
+    assert "  1 committed step  " in head
+    assert reason.strip() == "the program is unchanged; to continue that run instead of starting over:"
+    assert command.strip() == (
+        f"cd {shlex.quote(str(tmp_path))} && {shlex.quote(sys.executable)} -m orchestrator resume {earlier}")
+    assert result.stderr.splitlines()[0].split()[0] == "run"
+    assert result.stderr.splitlines()[1] == head
+
+
+def test_the_notice_says_resume_prints_a_plan_when_the_program_was_edited(tmp_path: Path) -> None:
+    earlier = failed_run(tmp_path).stderr.splitlines()[0].split()[1]
+    (tmp_path / "main.orc").write_text(PIPELINE.replace('"three"', '"third"'), encoding="utf-8")
+
+    head, reason, command = notice(run_pipeline(tmp_path).stderr)
+
+    assert head.startswith(f"stopped {earlier}  ")
+    assert reason.strip() == "the program was edited since; resume prints a plan of the steps it keeps and cancels:"
+    planned = shell(tmp_path, command.strip())
+    assert planned.returncode == 2
+    assert "[resume_program_changed]" in planned.stderr
+    assert "--accept-changes=plan-" in planned.stderr
+
+
+def test_the_printed_command_continues_the_earlier_run(tmp_path: Path) -> None:
+    earlier = failed_run(tmp_path).stderr.splitlines()[0].split()[1]
+    (_, _, command) = notice(run_pipeline(tmp_path).stderr)
+    (tmp_path / "fail-two").unlink()
+
+    resumed = shell(tmp_path, command.strip())
+
+    assert (resumed.returncode, resumed.stdout.splitlines()[-1:]) == (0, [RESULT_LINE]), resumed.stderr
+    assert resumed.stderr.splitlines()[0].split()[1] == earlier
+    assert effect_rows(resumed.stderr)[0] == ("start", IDENTITIES[1])
+
+
+def test_no_notice_after_a_completed_run(tmp_path: Path) -> None:
+    write_pipeline(tmp_path)
+    assert run_pipeline(tmp_path).returncode == 0
+
+    assert notice(run_pipeline(tmp_path).stderr) == []
+
+
+def test_no_notice_after_a_failed_run_that_committed_nothing(tmp_path: Path) -> None:
+    write_pipeline(tmp_path)
+    (tmp_path / "fail-one").write_text("", encoding="utf-8")
+    assert run_pipeline(tmp_path).returncode == 1
+    (tmp_path / "fail-one").unlink()
+
+    assert notice(run_pipeline(tmp_path).stderr) == []
+
+
+def test_no_notice_for_another_workflow(tmp_path: Path) -> None:
+    failed_run(tmp_path)
+    (tmp_path / "other.orc").write_text(PIPELINE, encoding="utf-8")
+
+    other = cli(tmp_path, "run", "other.orc", "--command-boundaries-file", "commands.json", "--input", "n=1")
+
+    assert notice(other.stderr) == [], other.stderr
+
+
+@pytest.mark.parametrize("flags", [("--quiet",), ("--log-level", "error"), ("--dry-run",)])
+def test_no_notice_under_quiet_log_level_error_or_dry_run(tmp_path: Path, flags: tuple[str, ...]) -> None:
+    failed_run(tmp_path)
+
+    assert notice(run_pipeline(tmp_path, *flags).stderr) == []
+
+
+def _journal(run_root: Path) -> list[tuple]:
+    rows = [json.loads(line) for line in (run_root / "memo.jsonl").read_text(encoding="utf-8").splitlines()]
+    return [(row["record"], row.get("identity"), row.get("attempt"), row.get("value")) for row in rows]
+
+
+def _digests(run_root: Path) -> tuple:
+    header = json.loads((run_root / "run.json").read_text(encoding="utf-8"))
+    return header["program_digest"], header["input_digest"], header["workflow_file"]
+
+
+def test_the_notice_changes_no_exit_code_journal_or_digest(tmp_path: Path) -> None:
+    noticed, fresh = tmp_path / "noticed", tmp_path / "fresh"
+    noticed.mkdir()
+    fresh.mkdir()
+    failed_run(noticed)
+    write_pipeline(fresh)
+    (noticed / "fail-two").unlink()
+
+    with_notice, without = run_pipeline(noticed), run_pipeline(fresh)
+
+    assert notice(with_notice.stderr) and not notice(without.stderr)
+    assert (with_notice.returncode, with_notice.stdout) == (without.returncode, without.stdout)
+    roots = [Path(result.stderr.splitlines()[0].split()[2]) for result in (with_notice, without)]
+    assert _journal(roots[0]) == _journal(roots[1])
+    assert _digests(roots[0]) == _digests(roots[1])
+
+
+@pytest.mark.parametrize("flags", [("--max-retries", "2"), ("--retry-delay", "5"),
+                                   ("--max-retries", "2", "--retry-delay", "5")])
+def test_a_retry_flag_says_it_has_no_effect_and_changes_nothing_else(tmp_path: Path, flags: tuple[str, ...]) -> None:
+    write_pipeline(tmp_path)
+    plain = run_pipeline(tmp_path)
+
+    flagged = run_pipeline(tmp_path, *flags)
+
+    named = [flag for flag in ("--max-retries", "--retry-delay") if flag in flags]
+    said = [line for line in flagged.stderr.splitlines() if "no effect" in line]
+    assert len(said) == 1 and all(flag in said[0] for flag in named), flagged.stderr
+    assert (flagged.returncode, flagged.stdout) == (plain.returncode, plain.stdout)
+    assert not any("no effect" in line for line in plain.stderr.splitlines())
+
+
+def test_resume_with_a_retry_flag_says_it_has_no_effect(tmp_path: Path) -> None:
+    failed = failed_run(tmp_path)
+    (tmp_path / "fail-two").unlink()
+
+    resumed = shell(tmp_path, resume_command(failed.stderr) + " --max-retries 3")
+
+    assert (resumed.returncode, resumed.stdout.splitlines()[-1:]) == (0, [RESULT_LINE]), resumed.stderr
+    assert len([line for line in resumed.stderr.splitlines() if "--max-retries" in line and "no effect" in line]) == 1

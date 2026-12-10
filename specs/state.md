@@ -338,8 +338,13 @@ Exactly these keys and no others:
 | `resume_request` | every new publication | The eight-field rebuild recipe below |
 | `run_ref_root` | every new publication | Canonical absolute run-reference root: the explicit `--run-ref-root`, or the default `~/.local/state/orchestrator/run-ref`, captured without creating or scanning it |
 | `result_root` | every public `run` and every evaluated path child (a direct publication that names no workspace omits it) | The run root relative to the effective workspace: `.orchestrate/runs/<run_id>`, or the normalized relative spelling of `<state-dir>/<run_id>` (for example `external-state/<run_id>`, or with leading `..` components outside the workspace); its last component equals `run_id` and it is never absolute |
+| `frozen_closures` | a host run whose program has a frozen command binding ([IO](io.md#evaluated-command-and-provider-io-target-235), "Frozen closures"); absent otherwise and in a confined child | Nonempty array of `{scope, boundary, files}`, one per frozen binding of the root and imported configurations: `scope` null for the root configuration, else the import's configuration digest; `boundary` the binding's lookup name; `files` the C2 evidence map of its declared closure entries only (keys without a token position), taken before the run root is made. Rows sorted by scope (null first) and boundary, unique. Never rewritten, by `resume` or an accepted plan |
 
-Every public `run` and every evaluated path child writes all fourteen keys.
+Every public `run` and every evaluated path child writes the fourteen keys
+above `frozen_closures`. A present malformed `frozen_closures` (a row with
+other fields, an empty or non-canonical evidence map, a key with a token
+position, rows unsorted or repeated) is `memo_inconsistent` in every loader.
+A release that does not know the field refuses such a header.
 A header without `resume_request`, `run_ref_root` or `result_root` is
 historical: loaders accept every absence combination and never infer,
 default or backfill a value; what each absence refuses, and when, is given

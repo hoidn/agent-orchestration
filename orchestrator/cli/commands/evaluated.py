@@ -19,6 +19,7 @@ from orchestrator.workflow.workspace_files import WorkspaceFiles
 from orchestrator.workflow.evaluated.authority import (
     publish_run_authority, load_run_authority, load_run_header, refuse_retired_run_target,
 )
+from orchestrator.workflow.evaluated.closure import FrozenBaselineRefused
 from orchestrator.workflow.evaluated.commands import workspace_relative_path
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
 from orchestrator.workflow.evaluated.interpreters import check_command_interpreter
@@ -413,11 +414,13 @@ def run_evaluated_workflow(
                 run_ref_root=getattr(args, "run_ref_root", None),
                 run_files=run_files,
                 result_root=workspace_relative_path(state_manager.workspace, state_manager.run_root),
+                workspace=workspace,
             ) as authority:
                 reporter = TerminalReporter(state_manager.run_id, state_manager.run_root, workspace=workspace,
                                             quiet=getattr(args, "quiet", False), state_dir=getattr(args, "state_dir", None),
                                             enabled=getattr(args, "terminal_lines", False))
                 reporter.announce()
+                _notice_earlier_run(reporter, args, state_manager, workflow_file, resume_request, built.program.digest)
                 chat, interactive = chat_flags(getattr(args, "chat", False))
                 exit_code, value = _execute_reported(
                     reporter, execute_pure_run, authority, bound_inputs,
@@ -425,8 +428,23 @@ def run_evaluated_workflow(
                     run_id=state_manager.run_id, workspace=workspace, provider_io=built.provider_io,
                     stream_output=not getattr(args, "quiet", False), chat=chat, interactive=interactive)
                 return exit_code, state_manager.run_id, state_manager.run_root, _run_outputs(exit_code, value)
+    except FrozenBaselineRefused as exc:
+        logger.error("[%s] %s", exc.code, exc)
+        return 2, None, None, {}
     finally:
         state_manager.close()
+
+
+def _notice_earlier_run(reporter, args, state_manager, workflow_file, resume_request, program_digest) -> None:
+    """The lines naming a stopped run of this workflow that `resume` could continue (`earlier_run_lines`); none for
+    a library caller, under `--quiet` or under `--log-level error`, where the workspace is not read for them."""
+    from orchestrator.cli.earlier_run import earlier_run_lines
+    if not getattr(args, "terminal_lines", False) or getattr(args, "quiet", False) or getattr(args, "log_level", None) == "error":
+        return
+    reporter.notice(*earlier_run_lines(
+        state_manager.runs_root, run_id=state_manager.run_id, workflow_file=workflow_file,
+        entry_workflow=resume_request["entry_workflow"], program_digest=program_digest,
+        workspace=reporter.workspace, state_dir=getattr(args, "state_dir", None), launcher=reporter.launcher))
 
 
 def _durable_locator(path: Path, workspace: Path) -> str:

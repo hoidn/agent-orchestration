@@ -384,6 +384,14 @@ def _attempt_process_alive(exc, context: _Context) -> list[str]:
             context.command(*then) if then else context.resume()]
 
 
+def _frozen_changed(exc, context: _Context) -> list[str]:
+    """A frozen entry differs from the run's baseline (restore it), or the program's frozen bindings do (a new run)."""
+    digest = getattr(exc, "start_digest", None)
+    restore = ([f"restore {exc.path} to what it was at the start of the run ({digest}), then resume:", context.resume()]
+               if digest is not None else [])
+    return [*restore, *context.fresh_run("or, to adopt an edited check, only if the edit is yours, start a new run:")]
+
+
 _RECOVERY = {
     "resume_program_changed": _program_changed,
     "resume_inputs_changed": _inputs_changed,
@@ -402,6 +410,7 @@ _RECOVERY = {
     "spend_cap_unmetered": _spend_cap_unmetered,
     "provider_timeout_nonpositive": _timeout_nonpositive,
     "resume_attempt_process_alive": _attempt_process_alive,
+    "frozen_closure_changed": _frozen_changed,
 }
 REFUSAL_CODES: tuple[str, ...] = tuple(_RECOVERY)
 

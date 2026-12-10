@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import getpass
 import json
 import math
 from functools import partial
@@ -13,7 +12,7 @@ from typing import Any
 from orchestrator.host_input import answer, cancel, pending
 from orchestrator.workflow.human_input import get_human_input
 from orchestrator.workflow.evaluated.operator_messages import (MessageRefused, addressed_row, attempt_ended,
-                                                               send_and_wait)
+                                                               send_and_wait, sender_name)
 from orchestrator.workflow.evaluated.views import has_evaluated_authority, load_evaluated_view
 from orchestrator.workflow.evaluated.host_input import HostInputError
 from orchestrator.workflow.evaluated.effect_inputs import _PreflightRefusal
@@ -152,7 +151,7 @@ def message_command(args: Any) -> int:
         if not has_evaluated_authority(run_root):
             raise MessageRefused("unknown_run", f"no evaluated run {args.run_id} under {run_root.parent}")
         row = addressed_row(load_evaluated_view(run_root), run_root, args.step)
-        number, status, reason = send_and_wait(run_root, row, args.text, by=args.by or _login(), via="cli",
+        number, status, reason = send_and_wait(run_root, row, args.text, by=args.by or sender_name(), via="cli",
                                                ended=partial(_attempt_ended, run_root, row))
     except MessageRefused as exc:
         print(f"message: [{exc.code}] {exc}", file=sys.stderr)
@@ -169,10 +168,3 @@ def _attempt_ended(run_root: Path, row: Any) -> bool:
     view = load_evaluated_view(run_root)
     current = view["steps"].get(row["identity"], {})
     return attempt_ended(view["status"], current, row["attempt"])
-
-
-def _login() -> str:
-    try:
-        return getpass.getuser()
-    except (OSError, KeyError):
-        return "operator"
