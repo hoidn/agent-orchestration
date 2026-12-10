@@ -1579,7 +1579,11 @@ orchestrator review --check
   ran, whatever the verdicts say; `1` when the review is incomplete; `2` when
   the command refuses before any launch (the subject, the standard, the seats,
   the author, `--rounds`, an unpriced model under `--max-cost-usd`, an
-  existing folder, a bad option); `128 + signal` after SIGINT, SIGHUP or
+  existing folder, a bad option), and when the engine refuses before reaching
+  the run (it printed no `run` or `start` line; for example
+  `workspace_run_already_active` when another command drives the folder's
+  run): the command prints the engine's error line and leaves the report as
+  it was; `128 + signal` after SIGINT, SIGHUP or
   SIGTERM (`130`, `129`, `143`).
 
 ### Extended CLI Options

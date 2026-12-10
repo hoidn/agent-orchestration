@@ -116,11 +116,28 @@ def review_command(args: argparse.Namespace) -> int:
     _prepare(folder, (name, data), standard, seats, author, (args.rounds, args.cross_examine))
     facts = {"given": given, "extracted": extracted, "absent": absent, "prompts": not args.no_prompts}
     (folder / "review.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
-    code = _engine(folder, "run", PROGRAM, *cap)
+    code, lines = _engine(folder, "run", PROGRAM, *cap)
+    if refused(code, lines):
+        return _refuse(refused(code, lines))
     run_dir = _run_dir(folder)
     if code != 0 and code - 128 not in ENDING and run_dir is not None:
-        code = _engine(folder, "resume", run_dir.name, *cap)     # the one automatic retry of the failed seats
+        code, _ = _engine(folder, "resume", run_dir.name, *cap)     # the one automatic retry of the failed seats
     return _finish(folder, code)
+
+
+def refused(code: int, lines: list[str]) -> str | None:
+    """The engine's error line when it refused before reaching the run (it printed no `run` or `start` line), such
+    as `workspace_run_already_active` for a folder whose run another command is driving; else None."""
+    if code == 0 or any(line.startswith(("run     ", "start   ")) for line in lines):
+        return None
+    errors = [line for line in lines if line.startswith(("Error: ", "["))]
+    return (errors or [line for line in lines if line.strip()] or [f"the engine exited {code}"])[-1]
+
+
+def _refuse(line: str) -> int:
+    """C1: a refusal before any launch exits 2 and leaves the folder's report as it was."""
+    print(line if line.startswith("Error: ") else f"Error: {line}", file=sys.stderr)
+    return 2
 
 
 def spend_cap(cap: float | None, callers: list[dict[str, str]]) -> list[str]:
@@ -143,8 +160,8 @@ def resume_review(folder: Path, cap: float | None) -> int:
     if run_dir is None:
         print(f"Error: {folder} is not a review folder with a run", file=sys.stderr)
         return 2
-    return _finish(folder, _engine(folder, "resume", run_dir.name,
-                                   *([] if cap is None else ["--max-cost-usd", repr(cap)])))
+    code, lines = _engine(folder, "resume", run_dir.name, *([] if cap is None else ["--max-cost-usd", repr(cap)]))
+    return _refuse(refused(code, lines)) if refused(code, lines) else _finish(folder, code)
 
 
 def _run_dir(folder: Path) -> Path | None:
@@ -152,11 +169,13 @@ def _run_dir(folder: Path) -> Path | None:
     return runs[-1] if runs else None
 
 
-def _engine(folder: Path, *argv: str) -> int:
-    """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status. Each of the
+def _engine(folder: Path, *argv: str) -> tuple[int, list[str]]:
+    """`python -m orchestrator ARGV` in the folder, its output appended to `run.log`; its exit status and the lines
+    of its error stream (where its terminal lines go). Each of the
     run's `start`, `commit` and `failed` lines is also printed as a progress line (`_progress`). The child has its own
     process group, so a terminal's Ctrl-C or hang-up reaches only this process, which passes each SIGINT, SIGTERM
     or SIGHUP it receives on to the run once; the run ends its calls and exits `128 + signal`."""
+    lines: list[str] = []
     with (folder / "run.log").open("ab") as log:
         log.write(f"$ orchestrator {' '.join(argv)}\n".encode())
         log.flush()
@@ -167,8 +186,9 @@ def _engine(folder: Path, *argv: str) -> int:
                 for line in child.stderr:
                     log.write(line)
                     log.flush()
-                    _progress(folder, line.decode("utf-8", errors="replace"))
-                return child.wait()
+                    lines.append(line.decode("utf-8", errors="replace").rstrip("\n"))
+                    _progress(folder, lines[-1])
+                return child.wait(), lines
             except KeyboardInterrupt as ended:
                 child.send_signal(getattr(ended, "signum", signal.SIGINT))
 

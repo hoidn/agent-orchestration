@@ -981,3 +981,23 @@ def test_a_quote_of_soft_hyphens_only_is_not_located_over_the_whole_document(tmp
     report = _report(world)
     assert [row for row in _rows(report, "not-found") if "CODEX-SOFT" in row]
     assert not [row for row in _rows(report, "passage") if "CODEX-SOFT" in row]
+
+
+def test_resume_of_a_folder_whose_run_is_active_refuses_without_rewriting_the_report(tmp_path):
+    import time
+    world = _world(tmp_path, {**DISAGREEING, "gemini": "wait", "gemini:after": DISAGREEING["gemini"]})
+    first = subprocess.Popen([sys.executable, "-m", "orchestrator", "review", "note.md"], cwd=world, env=_env(world),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while sum(row.get("record") == "committed" for row in _memo(world)) < 2:
+            assert time.monotonic() < deadline and first.poll() is None
+            time.sleep(0.05)
+
+        second = _review(world, "--resume", "note.review")
+
+        assert second.returncode == 2 and "active" in second.stderr
+        assert not (world / "note.review" / "report.html").exists()
+    finally:
+        (world / "kit" / "release").write_text("")
+        first.communicate(timeout=120)
