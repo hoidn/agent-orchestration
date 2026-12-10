@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from tests.agent_session_shims import FAKE_CLAUDE, FAKE_CODEX, closed_path
 
 CHECKOUT = Path(__file__).resolve().parents[1]
@@ -313,3 +315,25 @@ def test_resume_of_an_applied_run_refuses_retries_and_accepted_changes(tmp_path,
     assert "[plan_resume_refused]" in capsys.readouterr().err
     assert main(["resume", run.name, "--accept-changes"]) == 2
     assert "[plan_resume_refused]" in capsys.readouterr().err
+
+
+def test_plan_out_refuses_a_directory_that_is_not_a_plan_directory(tmp_path, monkeypatch, capsys):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS), encoding="utf-8")
+    mine = workspace / "mine"
+    mine.mkdir()
+    (mine / "providers.json").write_text('{"providers.x": "mine"}')
+
+    assert main(["plan", JOB, "--out", "mine"]) == 2
+    assert "[plan_dir_not_a_plan]" in capsys.readouterr().err
+    assert (mine / "providers.json").read_text() == '{"providers.x": "mine"}'
+
+
+@pytest.mark.parametrize("change", [{"extra": 1}, {"planner": BINDINGS["planner"] | {"template": "no_such_template"}},
+                                    {"roles": {"worker": BINDINGS["roles"]["worker"] | {"colour": "red"}}}])
+def test_bindings_with_an_unknown_key_or_template_are_refused_before_planning(tmp_path, change):
+    from orchestrator import planning
+    (tmp_path / "plan-bindings.json").write_text(json.dumps(BINDINGS | change), encoding="utf-8")
+    with pytest.raises(planning.PlanBindingsError, match="plan_bindings_invalid"):
+        planning.load_bindings(tmp_path / "plan-bindings.json")

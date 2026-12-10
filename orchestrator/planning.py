@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -73,14 +74,25 @@ def _require(condition: bool, entry: str, problem: str) -> None:
         raise PlanBindingsError("plan_bindings_invalid", f"{entry}: {problem}")
 
 
+def _require_keys(entry: str, value: dict, allowed: tuple[str, ...]) -> None:
+    unknown = sorted(set(value) - set(allowed))
+    _require(not unknown, entry, f"unknown key {', '.join(unknown)}; the keys are {', '.join(allowed)}")
+
+
 def _check_agent(entry: str, value: Any, *, with_use: bool) -> None:
     _require(isinstance(value, dict), entry, "must be an object")
-    for key in ("template", "model", "effort") + (("use",) if with_use else ()):
+    keys = ("template", "model", "effort") + (("use",) if with_use else ())
+    _require_keys(entry, value, keys)
+    for key in keys:
         _require(isinstance(value.get(key), str) and value[key] != "", f"{entry}.{key}", "must be a non-empty string")
+    from orchestrator.providers.registry import ProviderRegistry
+    _require(ProviderRegistry().get(value["template"]) is not None, f"{entry}.template",
+             f"{value['template']!r} is not a provider template")
 
 
 def _check_command(entry: str, value: Any) -> None:
     _require(isinstance(value, dict), entry, "must be an object")
+    _require_keys(entry, value, ("argv", "use"))
     argv = value.get("argv")
     _require(isinstance(argv, list) and argv and all(isinstance(t, str) and t for t in argv),
              f"{entry}.argv", "must be a non-empty list of non-empty strings")
@@ -98,6 +110,7 @@ def load_bindings(path: Path | str) -> Bindings:
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise PlanBindingsError("plan_bindings_invalid", f"{path}: not JSON: {exc}") from exc
     _require(isinstance(document, dict), str(path), "must be a JSON object")
+    _require_keys("the bindings", document, ("schema", "planner", "roles", "commands", "max_agent_steps"))
     _require(document.get("schema") == BINDINGS_SCHEMA, "schema", f"must be {BINDINGS_SCHEMA!r}")
     _check_agent("planner", document.get("planner"), with_use=False)
     roles, commands = document.get("roles"), document.get("commands")
@@ -522,7 +535,7 @@ def _policy_text(node: Mapping[str, Any] | None) -> str:
 
 def _who(node: Mapping[str, Any]) -> str:
     if node.get("class") == "command":
-        return f"command   {' '.join(node['command'][len(EXEC_PREFIX):])}"
+        return f"command   {shlex.join(node['command'][len(EXEC_PREFIX):])}"
     policy = node.get("policy") or {}
     return f"agent     {node['provider']} {_policy_text(policy.get('model'))} {_policy_text(policy.get('effort'))}"
 
@@ -598,7 +611,7 @@ def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[st
     per_model = ", ".join(
         f"{model} {bound(closed_program, lambda n, m=model: is_agent_step(n) and _policy_text(n['policy'].get('model')) == m)}"
         for model in models)
-    commands = sorted({" ".join(node["command"][len(EXEC_PREFIX):]) for _, node in performs if is_command_step(node)})
+    commands = sorted({shlex.join(node["command"][len(EXEC_PREFIX):]) for _, node in performs if is_command_step(node)})
     lines.append(f"agent steps  at most {bound(closed_program, is_agent_step)} in one run "
                  f"(limit {bindings.max_agent_steps}){': ' + per_model if per_model else ''}")
     lines.append(f"commands     at most {bound(closed_program, is_command_step)} in one run"

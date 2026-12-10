@@ -75,3 +75,12 @@ def test_refusal_lines_are_printed_escaped(capsys):
     _print_refusals(["3:1: [record_field_unknown] unknown field `a\x1b]0;x\x07`\nnote: \x9b2J"], sys.stdout)
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out
+
+
+def test_a_command_line_on_the_card_is_quoted_argument_by_argument(tmp_path):
+    import shlex
+    from tests.test_plan_apply_cli import BINDINGS
+    spaced = BINDINGS | {"commands": {"tests": {"argv": ["python", "-c", "print('1 passed')", "a b"], "use": "t"}}}
+    directory, loaded = plan_dir(tmp_path, demo_plan(), spaced)
+    card = card_lines(check_plan(directory, loaded).closed_program, loaded)
+    assert any(shlex.join(["python", "-c", "print('1 passed')", "a b"]) in line for line in card)

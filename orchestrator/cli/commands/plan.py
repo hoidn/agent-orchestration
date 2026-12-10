@@ -47,8 +47,12 @@ def _shown(path: Path) -> str:
 
 
 def _new_plan_dir(args: Namespace) -> Path:
+    """A new plan directory, or `--out DIR`: empty, absent, or a plan directory of this command (it has plan.json),
+    so a person's own manifests are never overwritten."""
     if args.out:
         plan_dir = Path(args.out).resolve()
+        if plan_dir.is_dir() and any(plan_dir.iterdir()) and not (plan_dir / "plan.json").is_file():
+            raise planning.PlanBindingsError("plan_dir_not_a_plan", f"{plan_dir} is not empty and holds no plan.json")
     else:
         plan_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
         plan_dir = Path.cwd() / ".orchestrate" / "plans" / plan_id
@@ -88,10 +92,10 @@ def plan_workflow(args: Namespace) -> int:
     3 when the planner declines the job (its reason and what is missing printed, no plan written)."""
     try:
         bindings = planning.load_bindings(args.bindings or "plan-bindings.json")
+        plan_dir = _new_plan_dir(args)
     except planning.PlanBindingsError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    plan_dir = _new_plan_dir(args)
     planning.write_manifests(bindings, plan_dir)
     bindings_path = Path(args.bindings or "plan-bindings.json").resolve()
     plan_json = {"schema": planning.PLAN_SCHEMA, "job": args.job, "bindings": str(bindings_path),
