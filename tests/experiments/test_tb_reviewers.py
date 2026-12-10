@@ -495,12 +495,18 @@ def test_claudes_window_is_the_highest_utilization_its_events_report():
 
 
 @pytest.mark.parametrize("window,stopped", [(0.89, False), (0.90, True)], ids=["below", "at-the-stop"])
-def test_claudes_window_at_the_stop_closes_the_claude_lane_only(tmp_path, window, stopped):
+def test_claudes_window_at_the_stop_holds_the_claude_lane_only(tmp_path, window, stopped):
     ctx = SimpleNamespace(ledger=tmp_path / "ledger.jsonl")
     found = {"models_reported": [], "status": "ok", "paid_usage": False, "claude_window": window}
     reviews.after_settle(ctx, call(reviewer="opus"), found)
     entries = reviews.rows(ctx.ledger)
     assert (reviews.closed(entries, "claude") is not None, reviews.closed(entries, "codex")) == (stopped, None)
+
+
+def test_a_release_reopens_a_held_lane():
+    entries = [{"seq": 1, "event": "hold", "cli": "agy", "reason": "quota"},
+               {"seq": 2, "event": "release", "cli": "agy"}]
+    assert (reviews.closed(entries[:1], "agy"), reviews.closed(entries, "agy")) == ("held: quota", None)
 
 
 def settles(*statuses):

@@ -21,7 +21,8 @@ carries its scope. Events: `open`, `start`, `settle`, `pause`, `resume`, `stop` 
 unsettled is settled `error` (interrupted) at `BUDGET_MULTIPLE` times its estimate. Exit: 0 nothing left to start,
 3 refused before any start, 4 paused at a usage limit (run again with `--after-limit`), 5 stopped. `--lanes` starts
 only the named CLIs' calls (the others stay planned; exit 0 then means the named lanes are done). A Claude
-`rate_limit_event` whose utilization reaches `CLAUDE_WINDOW_STOP` records a `stop` of the Claude lane.
+`rate_limit_event` whose utilization reaches `CLAUDE_WINDOW_STOP`, and agy's weekly Gemini quota at `GEMINI_FLOOR`,
+record a `hold` of that lane, which a later launch answers with `--release <cli>`.
 """
 
 import argparse
@@ -275,9 +276,13 @@ def events(entries, name):
 
 
 def closed(entries, cli=None):
-    """Why no start is admitted on `cli`'s lane (a stop of the run or of that lane; a pause no resume answered)."""
+    """Why no start is admitted on `cli`'s lane (a stop of the run or of that lane; a hold of that lane no release
+    answered; a pause no resume answered)."""
     if stops := [row for row in entries if row["event"] == "stop" and row.get("cli") in (None, cli)]:
         return f"stopped: {stops[0]['reason']}"
+    lane = [row for row in entries if row["event"] in ("hold", "release") and row.get("cli") == cli]
+    if lane and lane[-1]["event"] == "hold":
+        return f"held: {lane[-1]['reason']}"
     last = {row["event"]: row["seq"] for row in entries}
     if last.get("pause", 0) > last.get("resume", 0):
         return "paused at a usage limit: run again with --after-limit once it has reset"
@@ -617,7 +622,7 @@ def after_settle(ctx, call, found):
     if found["status"] == "limit" or found["paid_usage"]:
         record(ctx.ledger, "pause", scope=scope, key=call["key"], why=found["why"] or "paid extra usage")
     if (found.get("claude_window") or 0) >= CLAUDE_WINDOW_STOP:
-        record(ctx.ledger, "stop", scope=scope, cli="claude", reason=f"Claude's window at {found['claude_window']:g} "
+        record(ctx.ledger, "hold", scope=scope, cli="claude", reason=f"Claude's window at {found['claude_window']:g} "
                f"in {call['key']}, at or above {CLAUDE_WINDOW_STOP:g}: no further Claude call starts")
     if error_run(rows(ctx.ledger, scope), call["cli"]):
         record(ctx.ledger, "stop", scope=scope, cli=call["cli"], reason=f"{ERROR_RUN} error calls in a row on "
@@ -670,7 +675,7 @@ def run_call(ctx, call):
     root.mkdir(parents=True, mode=0o700)
     try:
         if call["cli"] == "agy" and getattr(ctx, "gemini_floor", False) and (why := gemini_hold(ctx)):
-            record(ctx.ledger, "stop", scope=call["scope"], cli="agy", reason=why)
+            record(ctx.ledger, "hold", scope=call["scope"], cli="agy", reason=why)
             return
         prepared = prepare(ctx, call, root)
         start = reserve(ctx.ledger, call, call_id)
@@ -737,6 +742,8 @@ def context(args):
     ctx.ledger = ctx.state / "ledger.jsonl"
     ctx.lanes = tuple(args.lanes.split(",")) if args.lanes else CLIS
     ctx.gemini_floor = args.mode == "live"
+    ctx.release = tuple(args.release.split(",")) if args.release else ()
+    ctx.release_reading = args.release_reading
     if unknown := sorted(set(ctx.lanes) - set(CLIS)):
         raise Refusal(f"unknown lanes {unknown}; the lanes are {list(CLIS)}")
     ctx.clis = cli_versions(args.mode)
@@ -747,6 +754,10 @@ def context(args):
 def opened(ctx, after_limit):
     """Settle what a dead launcher left, answer a pause, record the launch; the exit code if nothing may start."""
     recover(ctx.ledger, ctx.scope)
+    for cli in ctx.release:
+        if not (closed(rows(ctx.ledger, ctx.scope), cli) or "").startswith("held"):
+            raise Refusal(f"--release {cli} answers a hold of that lane; there is none")
+        record(ctx.ledger, "release", scope=ctx.scope, cli=cli, reading=ctx.release_reading)
     if after_limit is not None:
         if not (closed(rows(ctx.ledger, ctx.scope)) or "").startswith("paused"):
             raise Refusal("--after-limit answers an open usage-limit pause; there is none")
@@ -765,7 +776,8 @@ def exit_code(ctx):
     why = closed(entries) or ""
     if why.startswith("paused"):
         return 4
-    if why or any(row["event"] == "stop" for row in entries):
+    if why or any(row["event"] == "stop" for row in entries) or any(
+            (closed(entries, cli) or "").startswith("held") for cli in ctx.lanes):
         return 5
     return 0 if not [c for c in todo(ctx, planned(ctx.frozen, ctx.scope)) if c["cli"] in ctx.lanes] else 5
 
@@ -917,6 +929,9 @@ def main(argv=None):
     go.add_argument("--plan", type=Path, help="a rehearsal's plan copy; a live run reads the runtime's plan")
     go.add_argument("--archives", type=Path, help="a rehearsal's archives; a live run reads frozen.json's")
     go.add_argument("--after-limit", help="the operator's meter reading after a usage limit's reset")
+    go.add_argument("--release", help="comma-separated CLIs whose hold (Claude's window, the Gemini floor) this launch "
+                    "answers; the hold's own check still applies to every later start")
+    go.add_argument("--release-reading", help="the operator's meter reading or the coordinator's word for --release")
     go.add_argument("--lanes", help="comma-separated CLIs whose calls this launch starts (default all); a held lane's "
                     "calls stay planned for a later launch")
     for name in ("gate", "rescore"):
