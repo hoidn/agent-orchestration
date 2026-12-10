@@ -191,9 +191,11 @@ def test_a_clean_call_directory_has_no_hits(tmp_path):
     ({"trajectory.json": "{}"}, None, "harness name"),
     ({"agent.log": "x"}, None, "harness name"),
     ({"log.txt": "alpha-sort__ab12cd34"}, None, "trial name"),
+    ({"notes.txt": "Solved ALPHA-SORT."}, None, "task name"),
+    ({"alpha-sort.txt": "x"}, None, "name task name"),
 ], ids=["reward-file", "verifier-string", "trial-id", "partner-id", "id-in-binary", "vendor-in-file-name",
         "vendor-word-in-content", "hidden-vendor-directory", "symlink", "trajectory-file-name", "log-file-name",
-        "trial-name"])
+        "trial-name", "task-name-in-content", "task-name-in-file-name"])
 def test_the_scanner_catches_a_planted_leak(tmp_path, files, links, rule):
     assert rule in rules_hit(call_dir(tmp_path, files, links))
 
@@ -213,6 +215,11 @@ def test_the_scanner_catches_a_wrong_mode(tmp_path):
 def test_a_vendor_word_the_task_text_holds_is_allowed(tmp_path):
     root = call_dir(tmp_path, {"client.py": "import openai\n"})
     assert rules_hit(root, task="Fix the openai client wrapper.") == set()
+
+
+def test_a_task_name_the_task_text_holds_is_allowed(tmp_path):
+    root = call_dir(tmp_path, {"notes.txt": "the alpha-sort tool\n"})
+    assert rules_hit(root, task="Build the alpha-sort tool in /app.") == set()
 
 
 # --- the plan's terms and the launcher's refusals --------------------------------------------------------------------
@@ -313,7 +320,7 @@ def test_a_start_past_a_reviewers_cap_is_refused(tmp_path, monkeypatch):
 
 def test_a_start_past_the_ceiling_is_refused(tmp_path):
     ledger = tmp_path / "ledger.jsonl"
-    reviews.reserve(ledger, call(reviewer="opus", estimate=19.95), "a1")
+    reviews.reserve(ledger, call(reviewer="opus", estimate=reviews.CEILING_USD["smoke"] - 0.05), "a1")
     with pytest.raises(reviews.Halt, match="ceiling"):
         reviews.reserve(ledger, call(reviewer="opus", n=2), "a2")
 
@@ -448,14 +455,16 @@ def test_the_cli_sees_only_the_call_directory_at_tmp_work(launcher):
 
 def test_the_mask_hides_the_run_ledger_other_home_entries_and_the_clis_transcripts(tmp_path):
     home = support.make_home(tmp_path / "home")
-    for name in (".local/state/tb-p1", ".local/share/containers", ".claude/projects", ".codex/sessions"):
+    others = (".local/state/tb-p1", ".local/share/containers", ".local/share/keyrings", ".local/state/ft1-stage-a",
+              "Documents")
+    for name in (*others[:-1], ".claude/projects", ".codex/sessions"):
         (home / name).mkdir(parents=True)
 
     def hidden(cli, name):
         return any((home / name).is_relative_to(p) for p in reviews.masked_entries(cli, home) +
                    reviews.hidden_state(cli, home))
     everyone = [hidden(cli, name) for cli in reviews.CLIS
-                for name in (".local/state/tb-p1", ".local/share/containers", "Documents")]
+                for name in others]
     assert (all(everyone), hidden("claude", ".claude/projects"), hidden("codex", ".codex/sessions"),
             hidden("claude", ".local/share/claude"), hidden("codex", ".local/codex-0.171.0"),
             hidden("agy", ".local/bin")) == (True, True, True, False, False, False)
@@ -655,6 +664,16 @@ def test_s2_pair_accuracy_is_the_share_of_passing_choices():
 def test_any_of_three_counts_a_failure_one_top_tier_reviewer_caught():
     found = readout.readout(hand_records({"1/S2/failing/carbon": fail()}), PAIRS, "part-a")
     assert found["any_of_three_catch"]["S2"]["value"] == 0.5
+
+
+@pytest.mark.parametrize("catch,alarm,expected", [
+    ((0.55, 0.80), (0.00, 0.10), "passes"), ((0.40, 0.70), (0.00, 0.10), "inconclusive"),
+    ((0.55, 0.80), (0.20, 0.40), "fails"), ((0.10, 0.45), (0.05, 0.30), "fails")],
+    ids=["both-clear", "catch-straddles", "alarms-clearly-high", "catch-clearly-low"])
+def test_an_interval_that_includes_its_threshold_is_inconclusive(catch, alarm, expected):
+    sides = (readout.side({"interval": catch}, readout.THRESHOLD["catch"]),
+             readout.side({"interval": alarm}, readout.THRESHOLD["false_alarm"], higher_passes=False))
+    assert readout.by_interval(*sides) == expected
 
 
 def test_only_completed_pairs_enter_the_readout():

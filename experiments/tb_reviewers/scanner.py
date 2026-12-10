@@ -7,7 +7,7 @@ patterns are matched in the raw bytes, case-insensitively. Rules:
 
 - names: harness or verifier output (`HARNESS_NAME`), a hidden entry of a vendor's CLI (`HIDDEN_VENDOR`);
 - names and contents: the given ids (the trials' Hub ids, the row ids), verifier-result strings (`VERIFIER`), the
-  harness's trial-name form `<task>__<suffix>`, and vendor, CLI and model names (`VENDOR`) unless the same pattern
+  harness's trial-name form `<task>__<suffix>`, the bare task name unless the task text holds it, and vendor, CLI and model names (`VENDOR`) unless the same pattern
   occurs in the task text, where it tells nothing about the candidate;
 - entries: a symlink, a special file, a mode other than 0444 (files) or 0555 (directories), a modification time other
   than `MTIME`.
@@ -42,6 +42,8 @@ def content_rules(ids, task_text, task_name):
     vendor = [pattern for pattern in VENDOR if not re.search(pattern, told)]
     rules = [("verifier string", re.compile(b"|".join(map(re.escape, VERIFIER)))),
              ("trial name", re.compile(re.escape(task_name.lower().encode()) + rb"__[0-9a-z]"))]
+    if task_name.lower() not in task_text.lower():
+        rules.append(("task name", re.compile(re.escape(task_name.lower().encode()))))
     if ids:
         rules.append(("id", re.compile(b"|".join(re.escape(i.lower().encode()) for i in sorted(ids)))))
     if vendor:

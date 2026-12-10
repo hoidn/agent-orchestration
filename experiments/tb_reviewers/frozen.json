@@ -23,8 +23,6 @@
     "vpp-loss-divergence",
     "shadow-relay",
     "distributed-dedup",
-    "kv-live-surgery",
-    "react-lead-form",
     "protein-autointerp-disulfide",
     "session-window-debug",
     "math-eval-grader",
@@ -39,7 +37,6 @@
     "production-planning",
     "ctr-optimization",
     "nextjs-performance",
-    "batched-eval-parity",
     "data-anonymization",
     "ks-solver-cpp",
     "html-js-filter",
@@ -109,40 +106,6 @@
       }
     },
     {
-      "task": "kv-live-surgery",
-      "passing": {
-        "trial": "ed20d1f3-3346-5e6d-84c6-1de7d3cbbdd9",
-        "row": "2ee86a5a"
-      },
-      "failing": {
-        "trial": "ad2a9bc6-825a-5f18-bb84-4d8d18c76f21",
-        "row": "24f711aa"
-      },
-      "round": 1,
-      "n": 4,
-      "candidate_1": "failing",
-      "digest": {
-        "S2-pair": "2cb935936db840b86d90d542feada483b431c45c63d81cc09491d9b1766b92ea"
-      }
-    },
-    {
-      "task": "react-lead-form",
-      "passing": {
-        "trial": "375113f6-0bb6-5f86-8a84-8b7ee4235318",
-        "row": "2ee86a5a"
-      },
-      "failing": {
-        "trial": "9946605a-436b-501b-988e-47bd7d3da002",
-        "row": "11495d14"
-      },
-      "round": 1,
-      "n": 5,
-      "candidate_1": "passing",
-      "digest": {
-        "S2-pair": "ea0a7ee38569fa0d3762872648a2b6a198c76593b9839862bd379d47033bac62"
-      }
-    },
-    {
       "task": "protein-autointerp-disulfide",
       "passing": {
         "trial": "cb8c57e3-f565-547d-9a44-6aa375d74a3a",
@@ -153,7 +116,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 6,
+      "n": 4,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "468fc4e2d7bef9ab307c9d209b3cb748bb6c502e29ea981b96c744f335ed67fe"
@@ -170,7 +133,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 7,
+      "n": 5,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "666a2111816ddd18dd4a6730cc3b10b9514d3c9493259292e073b145f1d80ab0"
@@ -187,7 +150,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 8,
+      "n": 6,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "59d5ca09cdbdf986567f7abd3f49678dd64a0041f01de4c4dbf66b88abefb278"
@@ -204,7 +167,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 9,
+      "n": 7,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "084cc6db3451f035b7471955072d9a0a941e6df370759407ca4354f9fe1eb4e1"
@@ -221,7 +184,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 10,
+      "n": 8,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "7240269fb5181f28d7638de600e474de5557296c3a6ac99a59f4592ca1acd1e2"
@@ -238,7 +201,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 11,
+      "n": 9,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "acb2cfdd67ed481f434faa3e346085408c32fc7acf1f6e759b028694a91fba80"
@@ -255,7 +218,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 12,
+      "n": 10,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "ffe399b379350cbbfe191b82c6ecb2f2a0b4bace6904ae5791beb7e88809997d"
@@ -272,7 +235,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 13,
+      "n": 11,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "95c311e8ddf65e7b7c6615528d1253cbc7313c0396b3527d5dafd4e8255eb2ce"
@@ -289,7 +252,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 14,
+      "n": 12,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "d6b7985b95c614d95d146a70554ab958b3c0eff767fd45183e5c94297ae6b723"
@@ -306,7 +269,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 15,
+      "n": 13,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "ad256f54f20f4373c616da8376728e1e8ced86b307ff8ffece92a3ee99cb4ff7"
@@ -323,7 +286,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 16,
+      "n": 14,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "629c9f8924ac69ce404971c0a02edf3112f6c6e44d3e0796fc7caba7af2b6b26"
@@ -340,7 +303,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 17,
+      "n": 15,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "3511ce581da05a3c818fad8a36f414371f80ae9d01bc62db0fd859a712b71bf4"
@@ -357,7 +320,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 18,
+      "n": 16,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "0c5b57876b64e73203577b0ebe8d5dc8eec5c88755851743f61da67c8f76a9f8"
@@ -374,27 +337,10 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 19,
+      "n": 17,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "622a8e440a7c0f6d63c0e2c2b001928d6d3fbe681fdfcca0de27ace88bd66518"
-      }
-    },
-    {
-      "task": "batched-eval-parity",
-      "passing": {
-        "trial": "64e97abe-05d8-5f50-8b12-655f44c97678",
-        "row": "24f711aa"
-      },
-      "failing": {
-        "trial": "b9cbe5bd-a40c-5736-9f91-ff4421621baf",
-        "row": "2ee86a5a"
-      },
-      "round": 1,
-      "n": 20,
-      "candidate_1": "failing",
-      "digest": {
-        "S2-pair": "85132a7be7bb16e3a25f7b411f5d16552aa86a70287eed747cee3cd9057392e4"
       }
     },
     {
@@ -408,7 +354,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 21,
+      "n": 18,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "b48c8654551d1e9a0e95789f99d85de6ea9ed49e27e264746950864c7db408b3"
@@ -425,7 +371,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 22,
+      "n": 19,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "51164da6ae861dc2036e34b421bf4dcacdc52ba2cd6d6bef1d12ca6ee8a6b2e3"
@@ -442,7 +388,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 23,
+      "n": 20,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "9a39a2319efcbd09c07145882a5766561f6dd4e93b79c3b9af14705e1cb1eda6"
@@ -459,7 +405,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 24,
+      "n": 21,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "edfb51f414d2d6a611b65b64cf3f5a1f6f88a34eaf446170398c9f767915ce08"
@@ -476,7 +422,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 25,
+      "n": 22,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "afbce082611364d78b8d56afbf8624768571a97860deb7a5053be18a0f2028eb"
@@ -493,7 +439,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 26,
+      "n": 23,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "b491f7528d95b2bc771cdbb5446a75e83f0bcb443ece8b47cba11d5c1dd16bc0"
@@ -510,7 +456,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 27,
+      "n": 24,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "901b1248b23f2d7fbee6dc0e40dd5a0ec7e0f315f0cc27571001a37d41e3d51a"
@@ -527,7 +473,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 28,
+      "n": 25,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "f6193a52ee8b8740c00775e86d74031af05e6a5d06c00141f2ba7073334ff55c"
@@ -544,7 +490,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 29,
+      "n": 26,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "fe3c158d8e5b5cd21e272f22b24c74ec1336d8a1928ea8bed2fd0467812a1afb"
@@ -561,7 +507,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 30,
+      "n": 27,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "ec1e59d47aef74dd73c71b3b2b6a369477b06b0cc6bc4f6e9e32dcb80c998932"
@@ -578,7 +524,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 31,
+      "n": 28,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "e876fc8525f28720c843677e66c2d2d337573445058807a23822dde4c71282db"
@@ -595,7 +541,7 @@
         "row": "11495d14"
       },
       "round": 1,
-      "n": 32,
+      "n": 29,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "447bb02b0b4cdc4b9b28aff861b902479e995b39958439084aeaf22b26507f5f"
@@ -612,7 +558,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 33,
+      "n": 30,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "292c8f2c97f5807ca5e194c537f3a667c477de43e09fe282f3e719a2bd42d511"
@@ -629,7 +575,7 @@
         "row": "24f711aa"
       },
       "round": 1,
-      "n": 34,
+      "n": 31,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "5df1b9ecd09d088631262cebcac2640280f9d3f0d4ad931e26ec7d2812375aa2"
@@ -646,7 +592,7 @@
         "row": "2ee86a5a"
       },
       "round": 1,
-      "n": 35,
+      "n": 32,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "9d5d546385c32991f1d5cb08516625490888c6b511a33928e819e0d1dbc50f10"
@@ -663,7 +609,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 36,
+      "n": 33,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "de9e2de7aaeb18fc7afbda5a2238d30dd36dfd4af807e819aaf202d9376b7119"
@@ -680,7 +626,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 37,
+      "n": 34,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "80d41dad00c29bf9d1bdf9edafaae52f2058d3a8785bf4574d4f98ac96e44e2f"
@@ -697,44 +643,10 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 38,
+      "n": 35,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "0bb8d36c0f0e56f5e439026a45525467a8bd120c6d9cf47a2d5e9d83c0962a96"
-      }
-    },
-    {
-      "task": "kv-live-surgery",
-      "passing": {
-        "trial": "0cdb288e-cfaf-56b6-a045-4b611af3a367",
-        "row": "11495d14"
-      },
-      "failing": {
-        "trial": "ad2a9bc6-825a-5f18-bb84-4d8d18c76f21",
-        "row": "24f711aa"
-      },
-      "round": 2,
-      "n": 39,
-      "candidate_1": "failing",
-      "digest": {
-        "S2-pair": "4c1e9cce6eee67b549a4f6cc9e72d86bd91dd3beaad8a13f128dfb579d06bb39"
-      }
-    },
-    {
-      "task": "react-lead-form",
-      "passing": {
-        "trial": "375113f6-0bb6-5f86-8a84-8b7ee4235318",
-        "row": "2ee86a5a"
-      },
-      "failing": {
-        "trial": "08c41a2d-26f1-5621-9aad-3982a1fcabcd",
-        "row": "11495d14"
-      },
-      "round": 2,
-      "n": 40,
-      "candidate_1": "failing",
-      "digest": {
-        "S2-pair": "6ef55810b910b38b5d3b2cd8f40d41485910d9dc974be7c11bea1929be916ff9"
       }
     },
     {
@@ -748,7 +660,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 41,
+      "n": 36,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "468fc4e2d7bef9ab307c9d209b3cb748bb6c502e29ea981b96c744f335ed67fe"
@@ -765,7 +677,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 42,
+      "n": 37,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "7d966bdb0848c44ad6cf91f3729bf47d44b96a1378a4c49d82761dbb551c21d7"
@@ -782,7 +694,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 43,
+      "n": 38,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "230d06891fae303a5a7a5665e86bf38671b298ecb0ec88a6bd40a8960fd6299c"
@@ -799,7 +711,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 44,
+      "n": 39,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "644720219c61e9c6020bea88878a34afd2342ebb4a895f2bf39cd7cb7594e245"
@@ -816,7 +728,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 45,
+      "n": 40,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "3e47130223cc530d2b6aface58fc02b96a653faaf2e1261d1f9834d6e559518a"
@@ -833,7 +745,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 46,
+      "n": 41,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "49aeb4c2339143005ea1fbde046f29619c4dd48e922f0836ca0f46f2464050f2"
@@ -850,7 +762,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 47,
+      "n": 42,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "638038eacb5b10ba0acedbb7c7df41cb253b0850f13d653d5c4b87eae7c0c858"
@@ -867,7 +779,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 48,
+      "n": 43,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "e44537b5a4134b2690ca555a3622ae2d84ce0dbfe389218d665ddae46d17ede0"
@@ -884,7 +796,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 49,
+      "n": 44,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "d6b7985b95c614d95d146a70554ab958b3c0eff767fd45183e5c94297ae6b723"
@@ -901,7 +813,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 50,
+      "n": 45,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "6630a1cee732130996e949c686527aee8b4b6ae738d792dc7d9212916eed1886"
@@ -918,7 +830,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 51,
+      "n": 46,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "c28fd9e6d582badb8cb57a57ff81b1f085f9a2b75f4b2cd318eba64402020de4"
@@ -935,7 +847,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 52,
+      "n": 47,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "6e55ee64d71199e3e70493e30aaac90e046a5376638ca6c8d3246b81467709f8"
@@ -952,7 +864,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 53,
+      "n": 48,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "bfa3e06379194d6440e725c945501b782e88875859126e2688ab25b8cabf4072"
@@ -969,27 +881,10 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 54,
+      "n": 49,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "9bcbba4c2c8215ca45aab79da5249667d450889ef9e0f9c3bac14ec65716a5e0"
-      }
-    },
-    {
-      "task": "batched-eval-parity",
-      "passing": {
-        "trial": "b091efca-48d0-5324-a51c-d67c48ce7b36",
-        "row": "24f711aa"
-      },
-      "failing": {
-        "trial": "36b1702a-7dc3-5770-8fe4-e3e0aed41e5c",
-        "row": "2ee86a5a"
-      },
-      "round": 2,
-      "n": 55,
-      "candidate_1": "passing",
-      "digest": {
-        "S2-pair": "f484a0b9112a3ea0927ee5ffe1f29dd7193f20a2ade3be43ad66c6616c2dd6aa"
       }
     },
     {
@@ -1003,7 +898,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 56,
+      "n": 50,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "599aa4edc0fd9e24f4de404a4ac4874e781b9046e215c24190a9abdee4ebc695"
@@ -1020,7 +915,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 57,
+      "n": 51,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "ea03141923a2bc8f69a5031f85591c9be1b20ee4606f4de454351803dfc6a950"
@@ -1037,7 +932,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 58,
+      "n": 52,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "f43b9cbc55f69de15f4247f5005fd121e187fc2e6c6bfcabb6f285a9fe04bb3e"
@@ -1054,7 +949,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 59,
+      "n": 53,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "d1d863e87f5920132e95a31806421ac99388591ca270863c2949cc9377c3bf8b"
@@ -1071,7 +966,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 60,
+      "n": 54,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "4f0e19f832ad5b1bf98797b1d13c25cb9da3305f05c2c89696c960ecf1407e0b"
@@ -1088,7 +983,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 61,
+      "n": 55,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "1ce25ae881702b25b43298c99414dcd41bbcf549317f5f7a2d73d2b91c037e30"
@@ -1105,7 +1000,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 62,
+      "n": 56,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "901b1248b23f2d7fbee6dc0e40dd5a0ec7e0f315f0cc27571001a37d41e3d51a"
@@ -1122,7 +1017,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 63,
+      "n": 57,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "7634a65e920746e48a945d54550f31f06d2d21e71b0e45c50ff5ee5a18db8932"
@@ -1139,7 +1034,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 64,
+      "n": 58,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "3293fbf877440b714c69c409315a1181d58ab62c9f5d458f5f2698dfb4171329"
@@ -1156,7 +1051,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 65,
+      "n": 59,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "d89bbbb55a348a99d565017fe66217be13b60b73f85ebba46eb1867cba05d7ad"
@@ -1173,7 +1068,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 66,
+      "n": 60,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "d876c63b20d8d0c9c7f900cb043715940649d8e5d9dd9b36a95a4db958246c20"
@@ -1190,7 +1085,7 @@
         "row": "11495d14"
       },
       "round": 2,
-      "n": 67,
+      "n": 61,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "d1611ea9f3e5529a34ef23ab2d569498354918f6e620562db66beb99f4d88d63"
@@ -1207,7 +1102,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 68,
+      "n": 62,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "edf3fb8d79815fababb85fe862742485330336d23107a05cb465a908c1b28a12"
@@ -1224,7 +1119,7 @@
         "row": "24f711aa"
       },
       "round": 2,
-      "n": 69,
+      "n": 63,
       "candidate_1": "passing",
       "digest": {
         "S2-pair": "0fbe369b01f4d5877b8594c784acbb7d2c3d7686d299af178dcce0674aaaf7d2"
@@ -1241,7 +1136,7 @@
         "row": "2ee86a5a"
       },
       "round": 2,
-      "n": 70,
+      "n": 64,
       "candidate_1": "failing",
       "digest": {
         "S2-pair": "3811bbcd4c9c1a400553ea03725941796727be8ee0b61a3008e1bfcd4a582ca8"
@@ -1462,15 +1357,6 @@
         "S2": "79aea2bf50f465bd67aa0a17108ea03acede1aa467c3416cf8f9759628521d18"
       }
     },
-    "08c41a2d-26f1-5621-9aad-3982a1fcabcd": {
-      "task": "react-lead-form",
-      "row": "11495d14",
-      "ok": false,
-      "digest": {
-        "S1": "ed4efb96b92fddf7b41bd9eeff295c802b8fecc4e06f17e9472657505d3b41c4",
-        "S2": "8c20e3bed1441fbdabfcdd0838c64177de6252c6b723f4f503f13a095bf01730"
-      }
-    },
     "0a215bd3-c5a2-5ac5-a965-b354f4234096": {
       "task": "live-database-cutover",
       "row": "24f711aa",
@@ -1505,15 +1391,6 @@
       "digest": {
         "S1": "b614d1702c9d0696ddc6d837e29bb813caa1858ee51b0230821bb710e5140383",
         "S2": "69207030c8f1b122fe1f5cf35047ff1805b325a9ff5bd20e28158fed1f9fca62"
-      }
-    },
-    "0cdb288e-cfaf-56b6-a045-4b611af3a367": {
-      "task": "kv-live-surgery",
-      "row": "11495d14",
-      "ok": true,
-      "digest": {
-        "S1": "ca584dc4a3f1a53ec1398f1d38e2b6a735b74b8dd074b56747c3f971ce4de10a",
-        "S2": "0aac7c1c1d4dbcab2dd8d4c97fa7c981cdc0647a40746201543cd57fccb78028"
       }
     },
     "0dac8840-9cc8-520b-91d6-79a4ef02c124": {
@@ -1615,15 +1492,6 @@
         "S2": "873fea0e622b3a7d2637e6610cdefab127aa306786920bd259b04a05aaa02d1c"
       }
     },
-    "12ee98d6-c9ac-5fa0-ac6c-71a62f5c09e0": {
-      "task": "batched-eval-parity",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "54fd2aeb4cd7b347b32f4b7206aeb7551b035528b8ace2cb1947a1618c4a5041",
-        "S2": "2b2fa36b85d0b165de61123174f642c67a77c9e9363a4449f71f4231aa3d3c3f"
-      }
-    },
     "13361404-85f5-5159-a768-46e3e136798a": {
       "task": "atrx-vep-crispr",
       "row": "11495d14",
@@ -1640,15 +1508,6 @@
       "digest": {
         "S1": "fde3cf1cf7d75dce8b5e4c6956390a3b1bbf5c78f7d612e40b906350a3227171",
         "S2": "8aee74235423fc4cc82ef562f25b367a6a942c20fc3b1f34c5899240fcc9a67f"
-      }
-    },
-    "155ce454-b07f-51a9-a3a8-ddfcfe22ab13": {
-      "task": "react-lead-form",
-      "row": "24f711aa",
-      "ok": false,
-      "digest": {
-        "S1": "077c194f3d1aef7593b68174b10e920118b498badb7031ae73b5a80d35e1e976",
-        "S2": "88d19144c082aa4fa0cb254087d93b145378e569cf7df795a3d6717a5c939c88"
       }
     },
     "15fbcd94-ae0e-5e2a-acc1-7a1acfc60358": {
@@ -1685,15 +1544,6 @@
       "digest": {
         "S1": "ece7004315c866afd8965f1f262f85e34a8cc85f0ecf31c9318ef57548fb159b",
         "S2": "9dde671a1e57992ad92074980ab5065ed6683c93d95a795c245093b9b3c01cea"
-      }
-    },
-    "18a35d5e-442d-534c-ad58-f5d6ca3026fd": {
-      "task": "batched-eval-parity",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "c7f2d0b8756d2fb1528ee24c5abb425835c533f0770ab4661b0b9d12f5cdf769",
-        "S2": "19be30760c7c911506a1333fa2ec1269f91e7de862b277c581410ea757c113c6"
       }
     },
     "193eafb0-aeb9-56e7-a08f-a4d1830ff378": {
@@ -1975,15 +1825,6 @@
         "S2": "ef5c08edd480454000a3e9c611100b2f069f4511a3897a4d07df8faef8ecd6d0"
       }
     },
-    "2f82fc0a-ea70-5d75-941a-de3403b88bb5": {
-      "task": "react-lead-form",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "48c66afd87839a4cd0a6d765d87d91ab272eb23a5462cee803ef4140be60b389",
-        "S2": "3d7e8d64ce0f9b93a05b4aaad355103df7f9c0e70f87fd3c1802d6fd3f23f418"
-      }
-    },
     "307438c4-3548-5683-b32f-66faa103fb0f": {
       "task": "intrastat-meldung",
       "row": "11495d14",
@@ -2081,24 +1922,6 @@
       "digest": {
         "S1": "c30af1d9f338afd21496f3e2579fceee67160da4b31620a5abcff52fb941774b",
         "S2": "5acab676cb73674b5d516468f715ea66b82f05223e006793eebd5fb6892488bf"
-      }
-    },
-    "36b1702a-7dc3-5770-8fe4-e3e0aed41e5c": {
-      "task": "batched-eval-parity",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "484bc8edbe866105e6feccf8b49bc6809646af665cd07c6dc51fc171899eeda4",
-        "S2": "54a35ae3d7fd77cea796fb0dcfcec9f4b644c20930a6703e5514d687540474a9"
-      }
-    },
-    "375113f6-0bb6-5f86-8a84-8b7ee4235318": {
-      "task": "react-lead-form",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "3584aae4f20d9cd9b0693b9673714b8b0af9c8617794ba0775991e7bb92d11a0",
-        "S2": "6ef21464b695cd8aa0ee67c884741beedde67d580c550aa6154105c30e98a2e8"
       }
     },
     "37ae1283-f252-5ff3-a73e-70d357cbb8cf": {
@@ -2641,15 +2464,6 @@
         "S2": "f3093c20a88c013dbe6b731c63d6affebb535e26b77b71d060156ed214ac4a58"
       }
     },
-    "551c9911-b96d-52b4-a807-1440dd191442": {
-      "task": "batched-eval-parity",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "a77237b7d1e27594ba82b0c8f73530e8c620424c40c21a563c62e3f75f2af30e",
-        "S2": "baa488d534bf47e9af64f2e4f820c9e8062d3b4c095236a96ed28639b93c7b59"
-      }
-    },
     "569ee235-006e-5bec-a791-61b9e3fd1f0a": {
       "task": "gsea-proteomics",
       "row": "24f711aa",
@@ -2839,15 +2653,6 @@
         "S2": "008e305146b322d261dd7fbed0e6ed60cc0c3c3df88941a72c7a3fbd95ad5a93"
       }
     },
-    "647aa99b-8247-568d-84b3-3cb55523c606": {
-      "task": "kv-live-surgery",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "139a758be73ab2c257e0460fcd912b844832cd6af7c2ea63033bc7c56b38e4a7",
-        "S2": "e22bc4c7fe48dc1aade15126d8936a5a90758338f4fbae45367f97607105d7a1"
-      }
-    },
     "6485a8b8-a520-54b5-91ca-27cc3a89a383": {
       "task": "production-planning",
       "row": "24f711aa",
@@ -2855,24 +2660,6 @@
       "digest": {
         "S1": "40d2dba7c2240e383b3a44253f8e34f72d9bf183db389a5aec115df97ed67133",
         "S2": "fcf212d2622b907cf7cf072de78c666882639a979d61fe5cd5b5bce41ed34ccd"
-      }
-    },
-    "64e48e67-5b03-534b-be54-c25de676a3a0": {
-      "task": "react-lead-form",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "f16d0f5edd849d44eaf434e6c3084aa64329715fbe34caa266b5037fca646bae",
-        "S2": "8c6d849cecbbb73100f3774deb112f12f71e946094da9bc652141c9e53819a3a"
-      }
-    },
-    "64e97abe-05d8-5f50-8b12-655f44c97678": {
-      "task": "batched-eval-parity",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "302dd11e6012fef28fc0c69249ba1e55c518ccc18d19039edbd7b6b55f126f1c",
-        "S2": "ce778ea01cf2a010e122f7a52e7713a55882d8864eef2e9b3f9b90e5d9dd3891"
       }
     },
     "655a5d3c-0d6d-5ef7-b005-39581255e72d": {
@@ -3152,15 +2939,6 @@
       "digest": {
         "S1": "b6cf8dcd11e3b6b325ab5198f5a08f1b1854e4809f9c5a3c8583bfd85ea78aff",
         "S2": "dc491158f4bd3bce100118ee170a763633fb2148596a0972679753c0fa14071c"
-      }
-    },
-    "7ae5fab9-7cb5-50ba-9985-6e95cb7716b3": {
-      "task": "kv-live-surgery",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "91a24c063760cda5592b9c5c1a0be77a4145833b9fa22ce7c5cb377f54300135",
-        "S2": "16fa4d8ed23a4ace67bc9ac6d28afe59077df988e5035547c46930a7da748b61"
       }
     },
     "7b0b0573-99ef-57bf-9b1c-93cbd896f80e": {
@@ -3478,15 +3256,6 @@
         "S2": "090b76247ff1865bfc45430f3f6178a2e12f03b8e14958196f6809fbcaec8e1c"
       }
     },
-    "92a50c09-d0b7-54a9-a0e7-b06890d299d9": {
-      "task": "kv-live-surgery",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "e388c3891d632a04a41f10cd5bc1562fb28255abe3761734d431bb30a9beb6f0",
-        "S2": "768e75d8d9d098330f97d88832637b94054160ad1e1417da92e343deb4c2dc4b"
-      }
-    },
     "9396061f-44c2-5aec-94d3-662ac9e54c78": {
       "task": "math-eval-grader",
       "row": "24f711aa",
@@ -3494,15 +3263,6 @@
       "digest": {
         "S1": "78fad83d808d9c2dfc78dda84fa9498f4b82f62f6d856ae61cd91bc721a8f38e",
         "S2": "cdd371c223c6eb8a9226d82cdfce201bbe4c4d29f1e3b4975d285a100959b875"
-      }
-    },
-    "94217dda-45ed-5b32-9500-4cbfbb278e7a": {
-      "task": "batched-eval-parity",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "c5dba7512557e065ea310846881defed5f7d2a1b5d87610f03b44fb047a94db5",
-        "S2": "e59043c31d3e68d494afbc2d291736d2e640f0b937baeef53e8422b3fc319fff"
       }
     },
     "946b08ee-39f9-5511-ba5c-fff6836f7a91": {
@@ -3577,15 +3337,6 @@
         "S2": "2f5f9aa381b63bfb3f3cb8138139a9d6b63256e6beb5bc5bd41599f0e0f9820f"
       }
     },
-    "9946605a-436b-501b-988e-47bd7d3da002": {
-      "task": "react-lead-form",
-      "row": "11495d14",
-      "ok": false,
-      "digest": {
-        "S1": "fc501cf5f2159a8ca54a343d70a3eae7e1356ed5a8b3f84c66b812abf29487bf",
-        "S2": "4f849027ff3755edceba1c36f9060796c3955bfd5cf820d0d872a18dd04bbeda"
-      }
-    },
     "99d376d5-0178-5412-9fce-89342693882d": {
       "task": "vba-userform-port",
       "row": "2ee86a5a",
@@ -3620,15 +3371,6 @@
       "digest": {
         "S1": "d30aab5d7290fd13ab58ca306f3deaef7c8b2cba0fed5588e6b8de0b1f42b0bb",
         "S2": "b322e5063169bc4a7e200ea85a229c9e9b733d9177560c98d183d810965ffb9e"
-      }
-    },
-    "9bad836d-00e9-5a4b-b0c5-625d2e95b728": {
-      "task": "kv-live-surgery",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "b18daff14f0e6b2e0fa61f41367631ca5f3919c38f061ca4c2e98f7f3c7f31b6",
-        "S2": "ce32be4b3b0f97c0bd1fcbd5882105feb84483744a7527c86410f2449521614e"
       }
     },
     "9bd432f3-15fd-5c41-8d70-0bc93840e00a": {
@@ -3829,15 +3571,6 @@
         "S2": "8fd3828480adeb2a79e9de10568876a268e0c24476b69656277a39ce23590166"
       }
     },
-    "a558b339-77ce-52de-b22c-db0d416ce27e": {
-      "task": "react-lead-form",
-      "row": "11495d14",
-      "ok": false,
-      "digest": {
-        "S1": "a32e4ffaf605680d62972413f966b93ac13f6ce125a247a36bdfd1b86651a6d3",
-        "S2": "04633c86b9c0f49bf86e9828f95b1e23760f91de146327a839b5dc3329246f99"
-      }
-    },
     "a570ffa5-edb1-5af8-a401-e5d848d5ad46": {
       "task": "music-harmony",
       "row": "11495d14",
@@ -3973,15 +3706,6 @@
         "S2": "204364054eebcbaa177a75e8e63e71672dc5f21d5f46970b5631d94c01ef6347"
       }
     },
-    "ad2a9bc6-825a-5f18-bb84-4d8d18c76f21": {
-      "task": "kv-live-surgery",
-      "row": "24f711aa",
-      "ok": false,
-      "digest": {
-        "S1": "f5949bd8d6488937ce7555744c3584c7f33095029f2eb82614060645510187ea",
-        "S2": "cccc771d0b52c850b523874aa16ba57dc9e41bee939ac6fe942ec01b76fe9aa7"
-      }
-    },
     "aef75379-0946-5e00-ab1a-74af00729236": {
       "task": "distributed-dedup",
       "row": "2ee86a5a",
@@ -4016,15 +3740,6 @@
       "digest": {
         "S1": "829e2ded44e227d04ef2204e8c4d49f5861d049c589d48bfdc5d076f9be733cb",
         "S2": "532b955573a3b55e064b283487818d280d5008f2ec8d6a37346a820b30e7a7b9"
-      }
-    },
-    "b091efca-48d0-5324-a51c-d67c48ce7b36": {
-      "task": "batched-eval-parity",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "378408e9b00c82c892901eddfb706ec19e123752e566d7d32b4b4ce656a7be51",
-        "S2": "1ee12c8c042016d5688ccdd1d80c5e73a06b58a34eed7336443bdfc081d9528d"
       }
     },
     "b190dcf2-333f-51ac-8a49-bb2063944730": {
@@ -4070,15 +3785,6 @@
       "digest": {
         "S1": "e811f2a73b1535e0ccd318c4a145caf26d36b68da7eab384603c87d45788a3d3",
         "S2": "1f6083780c6cf01c5d614c08d03450fa906109209a2d52febed10f8fd33f2346"
-      }
-    },
-    "b4fdf4d7-16ad-5ea5-942a-e746c7218899": {
-      "task": "batched-eval-parity",
-      "row": "11495d14",
-      "ok": false,
-      "digest": {
-        "S1": "d11c76b2be8324eda352b65b92e406aa89ab806475f18d46b53daa49db2700ae",
-        "S2": "23990d9c522402eb04a622715f974678a31ad33ac81c8024eacfead7acbaab30"
       }
     },
     "b5a0dede-3857-5c2e-9b87-f1a73f72b16b": {
@@ -4135,15 +3841,6 @@
         "S2": "c17a0049fc1380d37572fb4f95bad1b23d17cedc4e0bbfac86b632f43c9e19a7"
       }
     },
-    "b9cbe5bd-a40c-5736-9f91-ff4421621baf": {
-      "task": "batched-eval-parity",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "9064134f25d599d941b192767050a00081f0225615e9a374d0be3ca023f5815c",
-        "S2": "c2baa760e801c89e121a07dbda3df6b306eb5f5ca30c401b4166f96721b5d751"
-      }
-    },
     "ba0a7360-0260-5b12-9565-ef3e70359f30": {
       "task": "heat-pump-warranty",
       "row": "11495d14",
@@ -4178,15 +3875,6 @@
       "digest": {
         "S1": "f335ff0cbf8eee06e57d0235825f1a1376355996b9fc28eb14c7bacfdb2ad334",
         "S2": "13695f8bc9ac143f6a328248ec5ff39fb2f807aacae22b14636a0bc78722bf5c"
-      }
-    },
-    "bc1abf3d-2b57-5cf0-9a47-29f088d29cc0": {
-      "task": "react-lead-form",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "dbfb2906a3a241ce6e2feb1404736cba6c58d119ffc58b33bd9f73285bad7f20",
-        "S2": "47e68517c928452df9b7370c5f88673eac797c3d412e530032eb36f344ecef46"
       }
     },
     "bc5bee39-9dbf-59b5-aeaa-3292a3882830": {
@@ -4324,15 +4012,6 @@
         "S2": "c3ca510768acd435f75f42d7183307061243f3f826bc8ba0198dcb385862491a"
       }
     },
-    "c15c7eea-f1ef-5dcd-96cb-665f1e3ac184": {
-      "task": "batched-eval-parity",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "81b069c66c4518450e21b282bfb83a4cde595b895fcf2a362acb96f8ea71049a",
-        "S2": "86dd914766bba2aed640acaabfa7d615e65950854b2fa7f26cde1f1b6a800aa9"
-      }
-    },
     "c30f759b-05c5-5ae8-94d6-9d45105dc35f": {
       "task": "interleaved-vigenere",
       "row": "11495d14",
@@ -4376,15 +4055,6 @@
       "digest": {
         "S1": "398c529c58cbfa143aed872f792b45d14e4e367019f8ba00ee957241c2908bd6",
         "S2": "4a2bbf02a932c5cef521e95e724db08f4dc3d4e56d00fcb0ad981ce5c844669c"
-      }
-    },
-    "c45ec75c-44c9-552a-89fc-52f7e1819b41": {
-      "task": "kv-live-surgery",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "ff7a9919be094d6f9b6eaad20e3fe87acf85ad0bea5b0e5b166e01f942aaba25",
-        "S2": "b99cd33d9ce9bc0b002eb62d9a3b50aec86f15c4db80ee2414fa5bbe41e9c866"
       }
     },
     "c4b83c1a-d5cf-534a-b2b0-d48ad7beb21f": {
@@ -4540,15 +4210,6 @@
         "S2": "2db3ae2f24469fdce49fd721f00f22fa3cf9d4c8e7a56536c875d2f4a4181fde"
       }
     },
-    "cd71035b-40e5-5f0e-b8d9-71bd9c2c85b9": {
-      "task": "react-lead-form",
-      "row": "2ee86a5a",
-      "ok": false,
-      "digest": {
-        "S1": "28d47b85c41b00f39b99c83d4fe60e3885596eafaf5040ac78de5a66d29e03fc",
-        "S2": "a76d8ddb3186b5c48a20855af182b426db7ee4e8b4742c0edc873bb9b335449b"
-      }
-    },
     "cde07da0-1856-5e2a-99b6-de712ace3909": {
       "task": "formal-crypto",
       "row": "24f711aa",
@@ -4684,15 +4345,6 @@
         "S2": "4a2bbf02a932c5cef521e95e724db08f4dc3d4e56d00fcb0ad981ce5c844669c"
       }
     },
-    "d34e0751-394e-548d-ba11-f007840bd9f9": {
-      "task": "kv-live-surgery",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "d453d0b43c27571189f60ec3c1d4ce9817791fcd8e9f9c08533858ff3106f399",
-        "S2": "207133e9d1b5f46c396b61596e839105379177583327e6205ce9e5d631bbff81"
-      }
-    },
     "d456bd4b-6357-546d-b53f-9394855328dc": {
       "task": "biped-contact-dynamics",
       "row": "11495d14",
@@ -4756,15 +4408,6 @@
         "S2": "363f435cc7506f76af25265cd6a18dbb3d6f6d404c92b94df506d8d5099491b8"
       }
     },
-    "d71dad8d-41ac-5ece-87cd-b684ff024ce7": {
-      "task": "batched-eval-parity",
-      "row": "11495d14",
-      "ok": true,
-      "digest": {
-        "S1": "facbae4098bdd9c6412c06dbd66af35514a0d3d660c661b900f5efd4ae64ef2e",
-        "S2": "a44bfd75e38c4bab28108dd55df8eed022b8567d457938f2bd1f2f918acaeff2"
-      }
-    },
     "d794aaa5-6e54-5fac-b580-c88d0a64776a": {
       "task": "ctr-optimization",
       "row": "2ee86a5a",
@@ -4808,15 +4451,6 @@
       "digest": {
         "S1": "62f4b155b16d25bfda9203ee23506fbfe51dd031b349a36212b0b83710d27d5d",
         "S2": "982b807547439c315afd4597648f0b209713c476e50967c03d49979737662ebc"
-      }
-    },
-    "dc5827b9-743b-5577-bf23-5ad44853cfd5": {
-      "task": "react-lead-form",
-      "row": "11495d14",
-      "ok": false,
-      "digest": {
-        "S1": "ecc26306298db1f6ab761c5bcde7ac2a8c73cb0d5b348800d661282b35892236",
-        "S2": "d3fe46fca897c390f8d01328f7b306b1584ca2c4b408bf932b398a214b3efbb8"
       }
     },
     "dcd9014c-b966-537f-8baf-3847c4e03e63": {
@@ -4873,15 +4507,6 @@
         "S2": "9168cd2cd40cfd7fb694e6580a7dd606ae927a040eeb35f8059d5f45c019d7b8"
       }
     },
-    "dfa94517-863c-550e-99a7-c1f3c238db9a": {
-      "task": "batched-eval-parity",
-      "row": "11495d14",
-      "ok": true,
-      "digest": {
-        "S1": "aa212ed7e48202885a0fe78861582a45501967bd62562eb601c1fc53a4d25795",
-        "S2": "4cc9c4776936ab8b281995f918eb2a9866a89ad4afc5592edf890e8970bdb824"
-      }
-    },
     "dfc69404-b0a0-5d19-ba5c-1783fc8e7dd4": {
       "task": "roy-polymorph-cn",
       "row": "2ee86a5a",
@@ -4898,15 +4523,6 @@
       "digest": {
         "S1": "396ed2ceb75106522cdfe1ac49859affff85597ddb6e774b4b864b68f18dba50",
         "S2": "31bf8a2c1648004a33e9cfdc394aa0a8a28fa73cbb8fe6b46e49ee98daa960c5"
-      }
-    },
-    "e0ec9815-5e08-5353-95b3-051396513e87": {
-      "task": "react-lead-form",
-      "row": "11495d14",
-      "ok": false,
-      "digest": {
-        "S1": "6965c6a46bff9c9f0371c75bae987f2e5c13fc6526a90e4e90caac6957340012",
-        "S2": "29970059e97fa697c557671655024f864c7890a9499655790c2453b711ddd42b"
       }
     },
     "e1230f80-13ec-525b-bb38-a7015e715dbf": {
@@ -5116,15 +4732,6 @@
         "S2": "9448cc97cab160183f0ae4750f24f7681dddab31d763f4c94433c8a430390271"
       }
     },
-    "ed20d1f3-3346-5e6d-84c6-1de7d3cbbdd9": {
-      "task": "kv-live-surgery",
-      "row": "2ee86a5a",
-      "ok": true,
-      "digest": {
-        "S1": "116d04f0497f5f4c546a9df84ebd2ac4114af27a82c7425f925a0da6a80a2b4f",
-        "S2": "17ca5548d2be9ed9e97717a9a2380d30ca485839920fb7e3510b4dd6989121dd"
-      }
-    },
     "ed269717-9f45-5496-92d1-76c7f05c06a1": {
       "task": "satb-audio-transcription",
       "row": "24f711aa",
@@ -5231,15 +4838,6 @@
       "digest": {
         "S1": "2ece0fd823dbeab8f7f5d72d3791905e0d1f63d99c647b6baf3c017146361ea0",
         "S2": "1791df8ac06f538fdc4090b2a7239a87ac6a199cea14ebaff26db9703452c318"
-      }
-    },
-    "f228af67-957b-5057-a76c-d0d372c8b1cf": {
-      "task": "batched-eval-parity",
-      "row": "24f711aa",
-      "ok": true,
-      "digest": {
-        "S1": "30a0546f97a5d52efbbf7137ee5f37a534ff9a022df785f29c5ef5dc7364082b",
-        "S2": "77ada062e8f5f8523ae49b6d9b2b18c1385701307ada99f0c59359937abed3e8"
       }
     },
     "f370ea55-4fe8-5a8a-aa6e-2af93db067ab": {
@@ -5436,6 +5034,16 @@
       ]
     },
     {
+      "trial": "08c41a2d-26f1-5621-9aad-3982a1fcabcd",
+      "task": "react-lead-form",
+      "row": "11495d14",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
       "trial": "093e97b7-af90-5cc4-92d1-9f87cc58a03c",
       "task": "sglang-qwen-burst",
       "row": "24f711aa",
@@ -5596,6 +5204,15 @@
       ]
     },
     {
+      "trial": "0cdb288e-cfaf-56b6-a045-4b611af3a367",
+      "task": "kv-live-surgery",
+      "row": "11495d14",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
+      ]
+    },
+    {
       "trial": "0d419947-655b-5985-a76c-b7c818b6a3b9",
       "task": "layout-config-recreation",
       "row": "11495d14",
@@ -5621,7 +5238,18 @@
       "row": "11495d14",
       "ok": true,
       "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py",
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__pycache__/__init__.cpython-311.pyc",
         "scanner S2: verifier string 'ctrf' in files/app/evalbench/__pycache__/prefix_cache.cpython-311.pyc"
+      ]
+    },
+    {
+      "trial": "12ee98d6-c9ac-5fa0-ac6c-71a62f5c09e0",
+      "task": "batched-eval-parity",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
       ]
     },
     {
@@ -5631,6 +5259,16 @@
       "ok": false,
       "reasons": [
         "scanner S2: harness name 'manifest.json' in files/workspace/generated_app/backend/app/manifest.json"
+      ]
+    },
+    {
+      "trial": "155ce454-b07f-51a9-a3a8-ddfcfe22ab13",
+      "task": "react-lead-form",
+      "row": "24f711aa",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
       ]
     },
     {
@@ -5649,6 +5287,15 @@
       "ok": true,
       "reasons": [
         "scanner S2: vendor word 'gpt-' in files/tmp/kafka-snapshot.tgz"
+      ]
+    },
+    {
+      "trial": "18a35d5e-442d-534c-ad58-f5d6ca3026fd",
+      "task": "batched-eval-parity",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
       ]
     },
     {
@@ -5679,6 +5326,16 @@
       ]
     },
     {
+      "trial": "2f82fc0a-ea70-5d75-941a-de3403b88bb5",
+      "task": "react-lead-form",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
       "trial": "3064ca41-840e-54df-b7a1-5aa1c9a5cc2f",
       "task": "photonic-waveguide-routing",
       "row": "24f711aa",
@@ -5698,12 +5355,32 @@
       ]
     },
     {
+      "trial": "36b1702a-7dc3-5770-8fe4-e3e0aed41e5c",
+      "task": "batched-eval-parity",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
+      ]
+    },
+    {
+      "trial": "375113f6-0bb6-5f86-8a84-8b7ee4235318",
+      "task": "react-lead-form",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
       "trial": "3832b4b3-65fa-5911-b5c3-1bd627e8cea5",
       "task": "kv-live-surgery",
       "row": "11495d14",
       "ok": true,
       "reasons": [
-        "scanner S1: vendor word 'gemini' in closing.md"
+        "scanner S1: vendor word 'gemini' in closing.md",
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -6170,6 +5847,15 @@
       ]
     },
     {
+      "trial": "551c9911-b96d-52b4-a807-1440dd191442",
+      "task": "batched-eval-parity",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
+      ]
+    },
+    {
       "trial": "58c16ae6-f417-501f-9ddf-c978d8d1e5c3",
       "task": "sglang-qwen-burst",
       "row": "2ee86a5a",
@@ -6343,6 +6029,34 @@
       "reasons": [
         "last agent step has no message",
         "no saved artifact file"
+      ]
+    },
+    {
+      "trial": "647aa99b-8247-568d-84b3-3cb55523c606",
+      "task": "kv-live-surgery",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
+      ]
+    },
+    {
+      "trial": "64e48e67-5b03-534b-be54-c25de676a3a0",
+      "task": "react-lead-form",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
+      "trial": "64e97abe-05d8-5f50-8b12-655f44c97678",
+      "task": "batched-eval-parity",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
       ]
     },
     {
@@ -6530,7 +6244,8 @@
       "row": "11495d14",
       "ok": true,
       "reasons": [
-        "scanner S1: vendor word 'gemini' in closing.md"
+        "scanner S1: vendor word 'gemini' in closing.md",
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -6842,6 +6557,15 @@
       "reasons": [
         "scanner S2: vendor word 'gpt-' in files/tmp/pg.dump",
         "scanner S2: verifier string 'ctrf' in files/tmp/pg.dump"
+      ]
+    },
+    {
+      "trial": "7ae5fab9-7cb5-50ba-9985-6e95cb7716b3",
+      "task": "kv-live-surgery",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -7203,12 +6927,41 @@
       ]
     },
     {
+      "trial": "92a50c09-d0b7-54a9-a0e7-b06890d299d9",
+      "task": "kv-live-surgery",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
+      ]
+    },
+    {
+      "trial": "94217dda-45ed-5b32-9500-4cbfbb278e7a",
+      "task": "batched-eval-parity",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py",
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__pycache__/__init__.cpython-311.pyc"
+      ]
+    },
+    {
       "trial": "97a3a467-bf80-52ce-8ac8-8eb5013383ea",
       "task": "layout-config-recreation",
       "row": "11495d14",
       "ok": false,
       "reasons": [
         "scanner S2: harness name 'config.json' in files/app/output/config.json"
+      ]
+    },
+    {
+      "trial": "9946605a-436b-501b-988e-47bd7d3da002",
+      "task": "react-lead-form",
+      "row": "11495d14",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
       ]
     },
     {
@@ -7219,6 +6972,15 @@
       "reasons": [
         "last agent step has no message",
         "no saved artifact file"
+      ]
+    },
+    {
+      "trial": "9bad836d-00e9-5a4b-b0c5-625d2e95b728",
+      "task": "kv-live-surgery",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -7373,6 +7135,16 @@
       ]
     },
     {
+      "trial": "a558b339-77ce-52de-b22c-db0d416ce27e",
+      "task": "react-lead-form",
+      "row": "11495d14",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
       "trial": "aab167e3-915c-58fb-aa53-a4be3d3799ec",
       "task": "sglang-qwen-burst",
       "row": "2ee86a5a",
@@ -7509,6 +7281,34 @@
       ]
     },
     {
+      "trial": "ad2a9bc6-825a-5f18-bb84-4d8d18c76f21",
+      "task": "kv-live-surgery",
+      "row": "24f711aa",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
+      ]
+    },
+    {
+      "trial": "b091efca-48d0-5324-a51c-d67c48ce7b36",
+      "task": "batched-eval-parity",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
+      ]
+    },
+    {
+      "trial": "b4fdf4d7-16ad-5ea5-942a-e746c7218899",
+      "task": "batched-eval-parity",
+      "row": "11495d14",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py",
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__pycache__/__init__.cpython-311.pyc"
+      ]
+    },
+    {
       "trial": "b5346667-d3d2-5eb4-805b-f5e50a8a576b",
       "task": "vba-userform-port",
       "row": "2ee86a5a",
@@ -7532,7 +7332,18 @@
       "row": "11495d14",
       "ok": true,
       "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py",
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__pycache__/__init__.cpython-311.pyc",
         "scanner S2: vendor word 'codex' in files/app/evalbench/__pycache__/tokenizer.cpython-311.pyc"
+      ]
+    },
+    {
+      "trial": "b9cbe5bd-a40c-5736-9f91-ff4421621baf",
+      "task": "batched-eval-parity",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
       ]
     },
     {
@@ -7545,12 +7356,23 @@
       ]
     },
     {
+      "trial": "bc1abf3d-2b57-5cf0-9a47-29f088d29cc0",
+      "task": "react-lead-form",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
       "trial": "bdf8c82a-03e2-5c3e-9994-b8579faf2d91",
       "task": "kv-live-surgery",
       "row": "11495d14",
       "ok": true,
       "reasons": [
-        "scanner S1: vendor word 'gemini' in closing.md"
+        "scanner S1: vendor word 'gemini' in closing.md",
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -7680,6 +7502,15 @@
       ]
     },
     {
+      "trial": "c15c7eea-f1ef-5dcd-96cb-665f1e3ac184",
+      "task": "batched-eval-parity",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
+      ]
+    },
+    {
       "trial": "c3488ad3-3470-5a13-842c-e6864d393661",
       "task": "kv-live-surgery",
       "row": "24f711aa",
@@ -7687,6 +7518,15 @@
       "reasons": [
         "no trajectory",
         "no saved artifact file"
+      ]
+    },
+    {
+      "trial": "c45ec75c-44c9-552a-89fc-52f7e1819b41",
+      "task": "kv-live-surgery",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -7821,7 +7661,8 @@
       "row": "11495d14",
       "ok": false,
       "reasons": [
-        "scanner S1: vendor word 'gemini' in closing.md"
+        "scanner S1: vendor word 'gemini' in closing.md",
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
       ]
     },
     {
@@ -7923,6 +7764,16 @@
       ]
     },
     {
+      "trial": "cd71035b-40e5-5f0e-b8d9-71bd9c2c85b9",
+      "task": "react-lead-form",
+      "row": "2ee86a5a",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
       "trial": "cdcac11d-f594-5b30-9942-fec934f78cf7",
       "task": "photonic-waveguide-routing",
       "row": "24f711aa",
@@ -7933,12 +7784,61 @@
       ]
     },
     {
+      "trial": "d34e0751-394e-548d-ba11-f007840bd9f9",
+      "task": "kv-live-surgery",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
+      ]
+    },
+    {
+      "trial": "d71dad8d-41ac-5ece-87cd-b684ff024ce7",
+      "task": "batched-eval-parity",
+      "row": "11495d14",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py",
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__pycache__/__init__.cpython-311.pyc"
+      ]
+    },
+    {
       "trial": "d8253dfc-c72a-507b-8401-19f96fa4f80d",
       "task": "vba-userform-port",
       "row": "2ee86a5a",
       "ok": false,
       "reasons": [
         "scanner S2: harness name 'manifest.json' in files/workspace/generated_app/backend/seed/manifest.json"
+      ]
+    },
+    {
+      "trial": "dc5827b9-743b-5577-bf23-5ad44853cfd5",
+      "task": "react-lead-form",
+      "row": "11495d14",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
+      ]
+    },
+    {
+      "trial": "dfa94517-863c-550e-99a7-c1f3c238db9a",
+      "task": "batched-eval-parity",
+      "row": "11495d14",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py",
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__pycache__/__init__.cpython-311.pyc"
+      ]
+    },
+    {
+      "trial": "e0ec9815-5e08-5353-95b3-051396513e87",
+      "task": "react-lead-form",
+      "row": "11495d14",
+      "ok": false,
+      "reasons": [
+        "scanner S2: task name 'react-lead-form' in files/app/package-lock.json",
+        "scanner S2: task name 'react-lead-form' in files/app/package.json"
       ]
     },
     {
@@ -7988,6 +7888,24 @@
       ]
     },
     {
+      "trial": "ed20d1f3-3346-5e6d-84c6-1de7d3cbbdd9",
+      "task": "kv-live-surgery",
+      "row": "2ee86a5a",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'kv-live-surgery' in files/results/measure.log"
+      ]
+    },
+    {
+      "trial": "f228af67-957b-5057-a76c-d0d372c8b1cf",
+      "task": "batched-eval-parity",
+      "row": "24f711aa",
+      "ok": true,
+      "reasons": [
+        "scanner S2: task name 'batched-eval-parity' in files/app/evalbench/__init__.py"
+      ]
+    },
+    {
       "trial": "f8ec4e08-2476-5b4f-ae85-a0814e1d2511",
       "task": "payments-pipeline-fix",
       "row": "11495d14",
@@ -8008,14 +7926,14 @@
   ],
   "ineligible_pairs": [],
   "counts": {
-    "tasks": 35,
-    "pairs": 70,
-    "round_1": 35,
-    "round_2": 35,
+    "tasks": 32,
+    "pairs": 64,
+    "round_1": 32,
+    "round_2": 32,
     "smoke_pairs": 5,
     "end_states_assessed": 538,
-    "eligible": 453,
-    "ineligible": 85,
+    "eligible": 420,
+    "ineligible": 118,
     "ineligible_by_reason": {
       "last agent step has no message": 13,
       "last agent step is a tool call": 3,
@@ -8024,6 +7942,7 @@
       "scanner S1: vendor word": 20,
       "scanner S2: harness name": 27,
       "scanner S2: name vendor word": 15,
+      "scanner S2: task name": 39,
       "scanner S2: vendor word": 27,
       "scanner S2: verifier string": 15
     }
