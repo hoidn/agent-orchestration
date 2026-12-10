@@ -257,7 +257,8 @@ def test_rehearsal_requires_synthetic_home_and_declared_cli_paths(tmp_path, monk
 
 
 def test_stage_pin_rejects_changed_family_and_evidence(tmp_path):
-    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="a", family_identity="family-a", wide_identity="wide-a")
+    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="a", mode="rehearsal",
+                          family_identity="family-a", wide_identity="wide-a")
     kit.pin_run(ctx, "s2")
     kit.pin_run(ctx, "s2")
     ctx.family_identity = "family-b"
@@ -269,7 +270,8 @@ def test_stage_pin_rejects_changed_family_and_evidence(tmp_path):
 
 
 def test_approval_pins_runtime_per_stage_while_preserving_family_identity(tmp_path):
-    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="s1-runtime", family_identity=None, wide_identity="wide-a")
+    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="s1-runtime", mode="rehearsal",
+                          family_identity=None, wide_identity="wide-a")
     kit.pin_run(ctx, "s1")
     ctx.commit, ctx.family_identity, ctx.wide_identity = "s2-runtime", "family-a", "wide-b"
     kit.pin_run(ctx, "s2")
@@ -278,6 +280,18 @@ def test_approval_pins_runtime_per_stage_while_preserving_family_identity(tmp_pa
     ctx.commit = "changed-s4-runtime"
     with pytest.raises(SystemExit, match="identity"):
         kit.pin_run(ctx, "s4")
+
+
+def test_rehearsal_evidence_is_labelled_and_cannot_seed_a_live_stage(tmp_path):
+    ctx = SimpleNamespace(ledger=tmp_path / "ledger", commit="runtime", mode="rehearsal",
+                          family_identity=None, wide_identity="wide")
+    assert kit.readout(ctx.ledger, "s1", [kit.SMOKE])["mode"] == "unrecorded"
+    kit.pin_run(ctx, "s1")
+    report = kit.readout(ctx.ledger, "s1", [kit.SMOKE])
+    assert report["mode"] == "rehearsal" and "synthetic" in kit.markdown(report).lower()
+    ctx.mode = "live"
+    with pytest.raises(SystemExit, match="mode"):
+        kit.pin_run(ctx, "s2")
 
 
 def test_wide_nodes_distinguish_same_named_class_methods(tmp_path, monkeypatch):

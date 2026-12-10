@@ -992,12 +992,15 @@ def run(runtime, work, plan, mode, stage, wide_record, after_limit=None, only=()
 def pin_run(ctx, stage):
     """Refuse a changed runtime, family, or stage's wide record across resumed invocations."""
     pinned = [row for row in rows(ctx.ledger) if row["event"] == "seed_identity"]
+    if any(row.get("mode", "rehearsal") != ctx.mode for row in pinned):
+        raise SystemExit("cannot mix live and rehearsal evidence in one ledger: stage mode differs")
     family_id, wide_id = getattr(ctx, "family_identity", None), getattr(ctx, "wide_identity", None)
     if any((family_id and row.get("family") and row["family"] != family_id)
            or (row["stage"] == stage and (row["runtime"] != ctx.commit or row.get("wide") != wide_id)) for row in pinned):
         raise SystemExit("runtime, frozen family, or wide oracle identity changed since the stage started")
     if not any(row["stage"] == stage for row in pinned):
-        record(ctx.ledger, "seed_identity", stage=stage, runtime=ctx.commit, family=family_id, wide=wide_id)
+        record(ctx.ledger, "seed_identity", stage=stage, mode=ctx.mode, runtime=ctx.commit, family=family_id,
+               wide=wide_id)
 
 
 # --- the read-out -------------------------------------------------------------------------------------------------
@@ -1019,6 +1022,8 @@ def band_wide_check(screen_rows, settled):
 
 def readout(ledger, stage, tasks):
     entries = rows(ledger)
+    mode = next((row.get("mode", "unrecorded") for row in entries
+                 if row["event"] == "seed_identity" and row["stage"] == stage), "unrecorded")
     mine = stage_entries(entries, stage)
     settled, started = observed_settlements(mine), events(mine, "start")
     found = []
@@ -1031,7 +1036,7 @@ def readout(ledger, stage, tasks):
         own = [c for c in found if c["cell"].split("/")[2] == program and c["status"] == "observed"]
         programs[program] = {"passed": sum(c["passed"] is True for c in own), "observed": len(own),
                              "usd_per_unit": round(sum(c["usd"] for c in own) / len(own), 4) if own else None}
-    out = {"stage": stage, "cells": found, "programs": programs, "usd_committed": round(committed_usd(mine), 4),
+    out = {"stage": stage, "mode": mode, "cells": found, "programs": programs, "usd_committed": round(committed_usd(mine), 4),
            "codex_weekly_used": codex_used(entries), "closed": closed(entries),
            "held": [row["cell"] for row in mine if row["event"] == "held"],
            "note": "Hidden-set passes and measure-free figures; no program is ranked here. Void cells are listed "
@@ -1046,7 +1051,9 @@ def readout(ledger, stage, tasks):
 def markdown(found):
     def fmt(value):
         return "-" if value is None else f"{value:.4f}" if isinstance(value, float) else str(value)
-    lines = [f"# Seed selection, stage {found['stage']}", "", found["note"], "",
+    source = {"rehearsal": "Rehearsal with synthetic observations, usage and prices.",
+              "live": "Live provider observations.", "unrecorded": "Execution mode was not recorded."}
+    lines = [f"# Seed selection, stage {found['stage']}", "", source[found["mode"]], "", found["note"], "",
              "| program | passed | observed | USD a unit |", "| --- | --- | --- | --- |"]
     lines += [f"| {p} | {r['passed']} | {r['observed']} | {fmt(r['usd_per_unit'])} |"
               for p, r in found["programs"].items()]

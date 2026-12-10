@@ -66,14 +66,17 @@ def rehearse(output):
             done = subprocess.run(command, env=env, cwd=runtime, stdout=log, stderr=subprocess.STDOUT)
         if done.returncode:
             raise SystemExit(f"{name} exited {done.returncode}; see {log.name}")
-        cells = repos.load(work / "results" / "readout-s1.json")["cells"]
+        readout = repos.load(work / "results" / "readout-s1.json")
+        if readout["mode"] != "rehearsal":
+            raise SystemExit(f"{name}: stage readout has no rehearsal provenance")
+        cells = readout["cells"]
         if not verdict(cells, kit.rows(ledger_path)):
             raise SystemExit(f"{name}: unexpected observations or physical starts; see {log.name}")
         if name == "first":
             initial_cells = cells
         elif cells != initial_cells:
             raise SystemExit(f"resume changed settled cells; see {log.name}")
-    repos.dump(output / "rehearsal.json", {"runtime": commit, "passed": True, "cells": cells})
+    repos.dump(output / "rehearsal.json", {"mode": "rehearsal", "runtime": commit, "passed": True, "cells": cells})
     print(f"S1 stand-in rehearsal passed on {commit[:12]}: {output / 'rehearsal.json'}")
 
 
