@@ -19,7 +19,7 @@ REFERENCE = CHECKOUT / "orchestrator" / "planning_assets" / "reference.md"
 JOB = "Fix pages() in pager.py so the tests pass; have a second model review the change"
 BINDINGS = {
     "schema": "orchestrator-plan-bindings.v1",
-    "planner": {"template": "claude_unrestricted_workspace", "model": "claude-haiku-5-5", "effort": "high"},
+    "planner": {"template": "claude_unrestricted_workspace", "model": "claude-opus-5-5", "effort": "high"},
     "roles": {
         "worker": {"template": "claude_unrestricted_workspace", "model": "claude-sonnet-5-5", "effort": "high",
                    "use": "writes and edits files"},

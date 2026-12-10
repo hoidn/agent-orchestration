@@ -161,7 +161,7 @@ an ordinary run:  .orchestrate/runs/<run_id>/,  resume, report, dashboard
 ```json
 {
   "schema": "orchestrator-plan-bindings.v1",
-  "planner": {"template": "claude_unrestricted_workspace", "model": "claude-haiku-5-5", "effort": "high"},
+  "planner": {"template": "claude_unrestricted_workspace", "model": "claude-opus-5-5", "effort": "high"},
   "roles": {
     "worker": {"template": "claude_unrestricted_workspace", "model": "claude-sonnet-5-5", "effort": "high",
                "use": "writes and edits files"},
@@ -174,6 +174,9 @@ an ordinary run:  .orchestrate/runs/<run_id>/,  resume, report, dashboard
   "max_agent_steps": 12
 }
 ```
+
+The planner is the strong model: it writes the program every later step follows, while the roles it
+assigns may be cheaper ([`AGENTS.md`](../../AGENTS.md), "Who writes a workflow").
 
 A role is a template, a model and an effort; two roles may not share all three. A command is a
 complete command line. The tool turns the file into the two manifests the compiler already reads:
@@ -351,7 +354,7 @@ paths and ids replaced; the other lines are the proposed output.
 ```console
 $ orchestrator plan "Fix pages() in pager.py so test_pager.py passes; have a second model review the change"
   using plan-bindings.json: roles worker, reviewer; commands tests; at most 12 agent steps
-  planning with claude_unrestricted_workspace claude-haiku-5-5 high, at most 5 drafts
+  planning with claude_unrestricted_workspace claude-opus-5-5 high, at most 5 drafts
 | run     20261209T201500Z-k3v9qa  /home/you/pager/.orchestrate/runs/20261209T201500Z-k3v9qa
 | start   workflow:planner::run / #1  attempt 1
 | commit  workflow:planner::run / #1  attempt 1
@@ -509,7 +512,7 @@ section, which the tool writes. For comparison, the tutorial is 15,338 bytes, th
 of the drafting guide 4,311, and the whole guide 187,398. Every code block below was compiled in the
 probe, with real model names in place of `MODEL` and `EFFORT`; a test compiles them
 ([plan](../plans/2026-12-09-agent-plan-and-apply-plan.md), Task 5). Whether it is sufficient for a
-cheap model is what the gated live check measures.
+planner is what the gated live checks measure.
 
 ````markdown
 # Writing a plan

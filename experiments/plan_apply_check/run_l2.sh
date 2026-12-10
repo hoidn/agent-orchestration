@@ -6,7 +6,7 @@
 #   PLAN_APPLY_SPEND_AUTHORIZED=yes run_l2.sh resume RECORDS_DIR RUN_ID
 #
 # `plan` makes a fresh workspace /tmp/claude-1000/pal2/ws holding the tiny project of l2_project/ and the bindings
-# plan-bindings-l2.json, and runs `orchestrator plan` for L1 job 1 with the Haiku planner. `apply` runs the printed
+# plan-bindings-l2.json, and runs `orchestrator plan` for L1 job 1 with the planner the bindings name (claude-opus-5-5). `apply` runs the printed
 # `orchestrator apply` with the digest the person read on the card; `resume` continues a failed applied run, once.
 # Each phase is claimed once in $HOME/.local/state/plan-apply-check. bin/claude and bin/codex share one launch
 # ledger capped at 12 (at most 5 planning calls and 7 applied steps). Every process starts from `env -i` with no key
@@ -30,6 +30,7 @@ STATE=$HOME/.local/state/plan-apply-check
 ROOT=/tmp/claude-1000/pal2 WS=/tmp/claude-1000/pal2/ws BIN=/tmp/claude-1000/pal2/bin
 mkdir -p "$STATE/l2-launches" "$RECORDS"
 mkdir "$STATE/l2-$PHASE" 2>/dev/null || refuse "phase $PHASE was already run"
+PINNED=claude-haiku-5-5 CALL_USD=0.5   # the planning phase changes both below
 JOB=$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["jobs"][0])' "$KIT/jobs.json")
 case "$PHASE" in
   plan)
@@ -38,7 +39,8 @@ case "$PHASE" in
     cp "$KIT/claude_wrapper.sh" "$BIN/claude"; cp "$KIT/codex_wrapper.sh" "$BIN/codex"; chmod 700 "$BIN"/*
     cp "$KIT/l2_project/pager.py" "$KIT/l2_project/test_pager.py" "$WS/"
     cp "$KIT/plan-bindings-l2.json" "$WS/plan-bindings.json"
-    COMMAND=(-m orchestrator plan "$JOB" --max-cost-usd 0.5);;
+    PINNED=claude-opus-5-5 CALL_USD=2
+    COMMAND=(-m orchestrator plan "$JOB" --max-cost-usd 3.5);;
   apply)
     [ $# -eq 3 ] || refuse "apply needs the digest read on the card"
     PLAN=$(sed -n 's/^orchestrator apply \(\S*\) --approve .*/\1/p' "$RECORDS/plan.stdout")
@@ -49,10 +51,10 @@ case "$PHASE" in
     COMMAND=(-m orchestrator resume "$3" --max-cost-usd 2);;
   *) refuse "unknown phase $PHASE";;
 esac
-HAIKU=claude-haiku-5-5
+HAIKU=$PINNED
 ENV=(env -i "HOME=$HOME" "USER=${USER:-$(id -un)}" "LANG=${LANG:-C.UTF-8}" TERM=dumb
      "PATH=$BIN:$(dirname "$PYTHON"):/usr/bin:/bin" "PYTHONPATH=$CHECKOUT" "PAL1_JOB=l2-$PHASE"
-     "PAL1_TARGET=$CLAUDE" "PAL1_LEDGER=$STATE/l2-launches" "PAL1_CAP=12"
+     "PAL1_TARGET=$CLAUDE" "PAL1_LEDGER=$STATE/l2-launches" "PAL1_CAP=12" "PAL1_CALL_USD=$CALL_USD"
      "PAL1_CODEX_TARGET=$CODEX" "PAL1_CODEX_LEDGER=$STATE/l2-launches" "PAL1_CODEX_CAP=12"
      "ANTHROPIC_MODEL=$HAIKU" "ANTHROPIC_DEFAULT_MODEL=$HAIKU" "ANTHROPIC_DEFAULT_HAIKU_MODEL=$HAIKU"
      "ANTHROPIC_SMALL_FAST_MODEL=$HAIKU" "ANTHROPIC_DEFAULT_SONNET_MODEL=$HAIKU"
