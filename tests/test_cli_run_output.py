@@ -621,24 +621,12 @@ def test_the_notice_changes_no_exit_code_journal_or_digest(tmp_path: Path) -> No
 
 @pytest.mark.parametrize("flags", [("--max-retries", "2"), ("--retry-delay", "5"),
                                    ("--max-retries", "2", "--retry-delay", "5")])
-def test_a_retry_flag_says_it_has_no_effect_and_changes_nothing_else(tmp_path: Path, flags: tuple[str, ...]) -> None:
+def test_retry_flags_change_nothing_for_a_run_that_does_not_fail(tmp_path: Path, flags: tuple[str, ...]) -> None:
     write_pipeline(tmp_path)
     plain = run_pipeline(tmp_path)
 
     flagged = run_pipeline(tmp_path, *flags)
 
-    named = [flag for flag in ("--max-retries", "--retry-delay") if flag in flags]
-    said = [line for line in flagged.stderr.splitlines() if "no effect" in line]
-    assert len(said) == 1 and all(flag in said[0] for flag in named), flagged.stderr
     assert (flagged.returncode, flagged.stdout) == (plain.returncode, plain.stdout)
-    assert not any("no effect" in line for line in plain.stderr.splitlines())
-
-
-def test_resume_with_a_retry_flag_says_it_has_no_effect(tmp_path: Path) -> None:
-    failed = failed_run(tmp_path)
-    (tmp_path / "fail-two").unlink()
-
-    resumed = shell(tmp_path, resume_command(failed.stderr) + " --max-retries 3")
-
-    assert (resumed.returncode, resumed.stdout.splitlines()[-1:]) == (0, [RESULT_LINE]), resumed.stderr
-    assert len([line for line in resumed.stderr.splitlines() if "--max-retries" in line and "no effect" in line]) == 1
+    roots = [Path(result.stderr.splitlines()[0].split()[2]) for result in (plain, flagged)]
+    assert [row[:3] for row in _journal(roots[0])] == [row[:3] for row in _journal(roots[1])]

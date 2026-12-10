@@ -9,6 +9,7 @@ import math
 import re
 from typing import TYPE_CHECKING, Any
 
+from orchestrator._common.retry_policy import LAST_TIME
 from orchestrator.workflow.evaluated import memo_reducer_agents as agents
 from orchestrator.workflow.evaluated.closure_evidence import validate_implementation_evidence
 
@@ -140,6 +141,14 @@ def _finite_time(value: Any) -> None:
         return
     if type(value) is not float or not math.isfinite(value):
         raise _inconsistent("time must be a finite number")
+
+
+def _retry_at(row: dict[str, Any]) -> None:
+    """A `failed` row's optional `retry_at` (design run_retry RT16): a Unix time a reader can show (0 to
+    `LAST_TIME`), a note for readers that the reducer keeps no state from."""
+    value = row.get("retry_at", 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= LAST_TIME:
+        raise _inconsistent(f"retry_at must be a Unix time from 0 to {LAST_TIME}")
 
 
 def _object(value: Any, field: str) -> dict[str, Any]:
@@ -379,11 +388,12 @@ class _Reducer:
 
     def failed(self, entry: JournalEntry) -> None:
         row = entry.data
-        _shape(row, {"record", "identity", "attempt", "code", "exit_info"}, {"violations", "closure"})
+        _shape(row, {"record", "identity", "attempt", "code", "exit_info"}, {"violations", "closure", "retry_at"})
         identity, attempt, kind = self.identity_attempt(row)
         self._pending_attempt(identity, attempt)
         _text(row["code"], "failure code")
         _object(row["exit_info"], "exit_info")
+        _retry_at(row)
         if "violations" in row and not isinstance(row["violations"], list):
             raise _inconsistent("violations must be an array")
         if kind == 'request_input':

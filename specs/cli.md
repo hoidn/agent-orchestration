@@ -299,7 +299,7 @@ this locking rule does not retain workflow supervision or watchdog execution.
     `--backup-state` have no evaluated recovery effect. Retired profiles refuse
     regardless of these flags; see [Evaluated execution](#evaluated-execution-target-235))
   - Error handling: `--on-error stop|continue|interactive` (interactive optional/post-MVP)
-  - Retries: `--max-retries <n>`, `--retry-delay <ms>` (hidden; not read by evaluated execution, which prints one line saying so; see [Evaluated execution](#evaluated-execution-target-235))
+  - Retries: `--max-retries <n>` (default `0`), `--retry-delay <ms>` (default `30000`): a provider call whose launch failed is tried again inside the run (see Retry under [Evaluated execution](#evaluated-execution-target-235))
 
 - Output control
   - `--quiet`, `--verbose`, `--json` (optional/post-MVP), `--log-level debug|info|warn|error`
@@ -517,17 +517,11 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   writes its JSON line to the same stdout during the attempt's own evaluation;
   `--quiet` does not affect it, and readers never print. Streaming does not change the bytes
   captured in the attempt's `stdout.txt` and `stderr.txt`, nor the result
-  file transport. The route does not read `--on-error`, `--max-retries`,
-  `--retry-delay`, `--step-summaries`, the `--summary-*` and
-  `--live-agent-*` flags, `--clean-processed` or `--archive-processed`;
-  `--backup-state` has no effect, and `--debug`, `--verbose` and
-  `--log-level` affect logging only. Outside `--debug`, log lines carry no
-  timestamp prefix. When `--max-retries` or `--retry-delay` is given, `run`,
-  `py run` and `resume` print one stderr line before anything else of the
-  run, `--max-retries has no effect: a failed step is not retried by itself;
-  resume runs it again` (both flags named, with `have`, when both are
-  given), under `--quiet` too; the exit code and everything else are
-  unchanged. The run's workflow
+  file transport. The route does not read `--on-error`, `--step-summaries`,
+  the `--summary-*` and `--live-agent-*` flags, `--clean-processed` or
+  `--archive-processed`; `--backup-state` has no effect, and `--debug`,
+  `--verbose` and `--log-level` affect logging only. Outside `--debug`, log
+  lines carry no timestamp prefix. The run's workflow
   outputs are the terminal value, as `{"__result__": value}` for a non-object
   value.
 - Open input. By default `run`, `py run`, `resume` and the REPL's `:run` launch each plain call of
@@ -599,6 +593,41 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   parallel batch every item is checked before it starts, so no unmeterable
   item starts and a batch overshoots the cap by at most the metered calls
   already running; command effects and replayed commits are never stopped.
+- Retry. `--max-retries N` and `--retry-delay MS` (on `run`, `py run` and
+  `resume`) take an integer from `0` to `100` and from `0` to `86400000`
+  (one day) respectively; the parser refuses any other value as a usage
+  error (exit `2`) that names the flag and its range. The defaults are `0`,
+  which turns retry off, and `30000`. The Python SDK's values are held to
+  the same ranges. When an attempt of a provider call (a `provider-result`
+  call that is neither phased nor an agent turn) fails as
+  `provider_exit_nonzero` or `provider_timeout`, the invocation waits and
+  then starts the effect's next attempt itself, at most `N` times for one
+  effect. The next attempt is made as `resume` makes it after a failed
+  attempt: the next ordinal in a new attempt directory, a new `started` row,
+  every check a first attempt passes before `started` made again, the input
+  resolved again, and the `[effect_rerun]` line; no terminal row is written
+  between the attempts, and one attempt stays one dispatch. The wait before
+  retry `k` is `min(MS × 2^(k−1), max(MS, 600000))` milliseconds, with no
+  randomness. Each attempt gets the call's whole `:timeout-sec`, so the
+  timeout bounds an attempt, not the step. During a wait the invocation
+  holds the run's writer lock and the workspace lock and runs no call. The
+  budget counts the retries this invocation started for an effect: a
+  `resume` begins with the whole budget whatever the journal holds, and a run
+  stopped under one value can be resumed under another. When the budget is
+  used up, or the failure is not one that is retried, the run stops as it
+  does without the flags: the failed terminal carries the last attempt's
+  code and message, the exit code is `1` and the `resume` line is printed
+  once. The policy belongs to the invocation: it is not stored, it changes no
+  program digest, effect identity or input part, and the `resume` line the
+  runtime prints carries neither flag. The Python SDK
+  `orchestrator.py.run()` takes them as the keywords `max_retries` and
+  `retry_delay`; a value of zero or less there is no retry, and no wait. A
+  run-reference child run is evaluated without retry. What is retried and
+  what never is: [providers](providers.md#retry-inside-a-run); among the
+  failures never retried are a missing or invalid result, every refusal
+  before `started`, a call that must not repeat, an attempt a person took
+  part in and, under `--max-cost-usd`, an attempt the cap's check would
+  refuse to follow. Command steps are never retried.
 - Terminal lines of `run` and `resume`. The command-line `run`, `resume` and
   `py run`, and the REPL's `:run`, print them; the Python SDK
   `orchestrator.py.run()` prints none and leaves the caller's streams
@@ -615,6 +644,7 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   failed  <identity>  attempt <n>  [<code>]
           stderr: <path>
           | <last ten lines of that file>
+  retry   <identity>  attempt <n+1> in <duration>
   waiting <identity>  cd <workspace> && <launcher> input get <run id> [--state-dir DIR]
   resume  cd <workspace> && <launcher> resume <run id> [--state-dir DIR]
   ended   <outcome>  <elapsed>  <run root>
@@ -660,7 +690,12 @@ orchestrator repl [WORKFLOW] [the same frontend flags] [--run-id RUN_ID] [--stat
   the last Python traceback within the last 64 KiB of that file falls before
   its last ten lines (a long exception message), it takes the place of the
   first of them, so it is shown first and the block still ends with the
-  file's last line. The `resume` line is
+  file's last line. A `failed` row whose next attempt will start by itself
+  (Retry, above; the row's `retry_at`) is followed by the `retry` line, under
+  `--quiet` too, with the wait left until then (`45s`, `8m 32s`, `0 ms`); no
+  `resume` or `ended` line follows it, since the run goes on, and when the
+  wait ends the `start` line of the next attempt and its `[effect_rerun]`
+  line follow. The `resume` line is
   printed after a run or resume that exits `1`, unless its error has a row
   in the recovery table (see [Diagnostics](#diagnostics)), whose lines say
   what to run instead; after exit `2` it is printed only when no refusal was
@@ -1199,7 +1234,12 @@ tmux server, and exits immediately with the first signal's status, without
 other cleanup or `resume` line; a run-reference child still running may then be
 left behind. A run killed by SIGKILL leaves an interactive call's client and
 its server running: `resume` and `invalidate` then refuse
-`resume_attempt_process_alive` with its commands (below).
+`resume_attempt_process_alive` with its commands (below). A signal during the
+wait before a retry (Retry, above) ends the run in the same way, in a serial
+step and inside a parallel map alike, without waiting for the delay: the
+journal ends with the `failed` row, no terminal and no further attempt is
+recorded, and `resume` starts the effect's next attempt with the whole retry
+budget. A run killed during the wait leaves the same journal.
 Only `run`, `resume` and the routes that evaluate a run (`py`, the REPL's
 `:run`) handle these signals, and only while the run is evaluating; the other
 commands keep their own handling (Python's default unless the command handles
@@ -1815,8 +1855,8 @@ behavior and any evidence that public execution legitimately wrote.
 
 # Error handling
 --on-error stop|continue|interactive
---max-retries <n>       # Not read; prints one line saying it has no effect
---retry-delay <ms>      # Not read; prints one line saying it has no effect
+--max-retries <n>       # Further attempts of a provider call whose launch failed, 0 to 100 (default 0: none)
+--retry-delay <ms>      # Wait before the first retry, 0 to 86400000, doubling up to ten minutes (default 30000)
 
 # Output control
 --quiet

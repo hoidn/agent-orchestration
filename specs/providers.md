@@ -1729,7 +1729,8 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
 - **Crash and `resume`.** The ordinary provider rule: an attempt interrupted before its commit, between
   launches included, is rerun on `resume` (`effect_rerun`) at the next ordinal, in a fresh session,
   with the task again, over the workspace as the first attempt left it. A committed step is reused
-  without a launch. Re-sending only the contract to the old session is not done.
+  without a launch. Re-sending only the contract to the old session is not done. A
+  [retry inside the run](#retry-inside-a-run) reruns the whole call the same way.
 - **Probed** on 2026-11-30, one run per CLI, no correction launch (plan ledger): Claude Code
   `2.1.332` under `claude_unrestricted_workspace`, `codex-cli 0.172.0` under
   `codex_unrestricted_workspace` (the resumed launch read its prompt through `-`) and `agy 1.5.20`
@@ -1737,6 +1738,51 @@ three launches resuming the fork ([agy fork](#agy-fork)); a Claude or Codex fork
   one session. Not run against the real CLIs: a correction launch, a kill between launches, a
   parallel map (except an agy fork's, [agy fork](#agy-fork)), the `_metered` and built-in `codex` templates, and agent turns on the two
   unrestricted Codex templates.
+
+## Retry inside a run
+
+Under `--max-retries N` ([CLI](cli.md#evaluated-execution-target-235), "Retry") the invocation that
+saw an attempt fail starts the effect's next attempt itself, after a wait, at most `N` times for
+one effect. The next attempt is the one `resume` would start: the next ordinal in a new attempt
+directory, every check before `started` made again, a fresh session for a two-turn call, over
+whatever the failed attempt left in the workspace. Nothing is rolled back, and a result file the
+failed attempt left is never read as the new attempt's. No line about the retry is written into
+an attempt's files.
+
+| Class | What the runtime sees | Policy |
+| --- | --- | --- |
+| Transient | `provider_exit_nonzero` (any exit status, a stream that ends in an error marker, a transport failure) or `provider_timeout`, on an effect of class `provider` | Retried |
+| Contract | `provider_result_missing`, `provider_result_invalid`, `provider_result_unreadable`, `provider_result_contract`, `provider_result_projection` | Never: the call ran to its end. A two-turn call corrects a wrong answer once inside its attempt; a phased call up to `:materialization-attempts` times |
+| Permanent | Every refusal before `started` (among them `provider_timeout_nonpositive`, `provider_two_turn_unsupported`, a session-source refusal, `spend_cap_reached`, `spend_cap_unmetered`, `effect_input_diverged`); `provider_preparation_failed`; a failure of the run's own records (`memo_*`, `view_write_failed`, `reserved_run_root_changed`, `effect_attempt_path_exists`, `effect_attempt_allocation_failed`) | Never |
+| Usage limit | Not told apart: it arrives as `provider_exit_nonzero`, or as `provider_result_missing` when the CLI exits 0 | The transient policy, with no longer wait; then the run stops as without retry |
+
+A code the table does not name is never retried. A transient failure is still not retried when:
+
+- the call declares that it must not repeat (`repeat: never`, a `:continue-session` call), which
+  `resume` refuses too;
+- its `exit_info.error.type` is `provider_process_cleanup_failed`: the runtime could not show that
+  the call's processes ended;
+- a person took part in the attempt: its directory holds `interactive.json` (the task turn ran in
+  the CLI's terminal) or its `messages/` holds a message, or cannot be opened or listed. Other calls
+  of the same run are retried as usual. A known limit: under `--chat` a call whose client did not
+  take the task and that then failed headless keeps its `interactive.json`, so it is not retried;
+- a process of the attempt may be alive: before the `failed` row is written, a live same-user
+  process carries a result locator under the attempt's directory (the scan `resume` applies to a
+  pending attempt, read from `/proc`), or the platform cannot read process environments. The
+  executor has already ended the call's process group; the scan finds a descendant that left it;
+- the run has a spend cap and the cap's check, made when the failure is recorded with the failed
+  attempt counted, refuses: a failed attempt whose `usage.json` is not complete and priced, or spend
+  at or over the cap. A capped run therefore retries seldom, since a launch that fails early reports
+  no usage. An attempt that left no `usage.json` is still in flight at that moment; the retry is
+  scheduled, and the check before the next `started` refuses it, leaving the run without a terminal
+  row, as any refusal does.
+- the decision cannot be made: the attempt's directory, the journal or a usage file cannot be read,
+  or a policy value reaching the runtime has the wrong type. The failure is recorded as it is
+  without retry, and one `[retry_undecided]` warning names the cause.
+
+Only effects of class `provider` are retried: an agent turn, a phased provider call, a run reference
+(and every call of its child run), a command and a host-input request keep their own rules. A
+`:fork-session` call is retried, its fork made again from the unchanged source session.
 
 ## Interactive task turns (`run --chat`)
 

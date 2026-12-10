@@ -35,6 +35,11 @@ with open("argv.jsonl", "a", encoding="utf-8") as log:
     log.write(json.dumps({"tool": tool, "argv": argv}) + "\n")
 messages = json.loads(os.environ.get("STANDIN_MESSAGES", '["the reply"]'))
 mode = os.environ.get("STANDIN_MODE", "ok")
+if mode == "fail_bare":         # exits 3 before any output: no usage event
+    sys.exit(3)
+if mode == "fail_unrecorded":   # as fail_bare, and the attempt directory refuses the usage.json the runtime writes
+    Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).parent.chmod(0o500)
+    sys.exit(3)
 transport = ("stream-json" in argv) if tool == "claude" else ("--json" in argv) if tool == "codex" else False
 def line(row):
     sys.stdout.write(json.dumps(row) + "\n")
