@@ -237,8 +237,8 @@ NOTE_FORMS = 5  # open forms a note names; the rest are counted
 
 
 def _head(source: str, index: int) -> str:
-    end = source.find("\n", index)
-    tokens = re.findall(r"[^\s()]+", source[index:end if end >= 0 else len(source)][:200])
+    end = source.find("\n", index, index + 200)
+    tokens = re.findall(r"[^\s()]+", source[index:end if end >= 0 else index + 200])
     return " ".join(tokens[:2] if tokens and tokens[0].startswith("def") else tokens[:1])
 
 
