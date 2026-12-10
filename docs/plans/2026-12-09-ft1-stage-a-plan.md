@@ -1,9 +1,9 @@
 # FT-1 Stage A: Four Arms On Eight Check-Withheld Tasks
 
-**Status: prepared, NOT approved; nothing spent.** This is a new experiment line, and a new line needs the owner's
-approval (`AGENTS.md`, "Experiment rules", budget delegation). The owner has not given it. No provider call has been
-made for this plan, and none can be made from it until the [ledger](#13-ledger) holds an approval row in the form
-given there: the launcher refuses without one.
+**Status: approved for stage A on 2026-12-09; see the [ledger](#13-ledger) for what has run and what was spent.**
+The coordinating session approved it under the owner's directive of that day (`AGENTS.md`, experiment rules,
+"Spend and experiments"), with the caps the approval row names. The launcher still refuses unless the ledger's
+last approval row names the runtime commit it runs from and the kit's caps.
 
 This page is the plan of stage A of FT-1, the first verifier-scored measurement described in the gated section
 "FT-1" of the run fork and tune plan (`docs/plans/2026-12-09-run-fork-and-tune-plan.md`, on branch
