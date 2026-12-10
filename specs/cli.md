@@ -1537,12 +1537,22 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   holding candidate with the lowest mean run-equivalent cost (the parent's
   priced cost before the site's first effect plus the fork's own cost),
   first in FILE on a tie; with none, the site keeps the parent's setting.
+  Every cost `tune` compares, here and in the confirmation, is
+  cache-neutral: input tokens, cache reads and cache writes all at the
+  model's plain input rate, output at the output rate. A metered price
+  includes cache effects (a control that repeats the parent's setting reads
+  a cache the parent warmed; a candidate writes it afresh), so what a
+  setting costs would depend on what ran before it. The metered cost is
+  still logged and reported beside it, and `--max-cost-usd` caps metered
+  cost.
   `OUT/tune.jsonl` holds one row per fork (`tag` `inherited`) and per
   confirmation run (`tag` `whole`): `site`, `setting` (`control`, the
   candidate, or `tuned`), the fork or confirmation directory, `exit`,
   `check`, `check_reached`, `verify` (null without `--verify`), `pass`, `own_calls`,
   `metered` (every provider attempt has complete priced usage),
-  `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd`; a
+  `own_cost_usd`, `run_equivalent_calls`, `run_equivalent_usd` (metered),
+  `own_neutral_usd`, `run_equivalent_neutral_usd` (cache-neutral),
+  `cache_read`, `cache_write` (the run's own cache tokens); a
   confirmation row also has `run_id` and `run_root`. A fork's workspace is
   deleted once its row is written; its run root and `fork.json` are kept.
   Each fork's output is in `OUT/forks/<n>.log`.
@@ -1555,7 +1565,7 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
   `--no-chat`, in the namespace at the parent's path. Confirmation workspaces
   are kept. When no site changed, nothing is patched or confirmed. The patch
   is confirmed when `--confirm N` whole runs, at least one, were made, every
-  one passed, and their mean priced cost is below the parent's: the settings
+  one passed, and their mean cache-neutral cost is below the parent's: the settings
   are chosen on forks, for passing and for costing less, and both are
   confirmed on whole runs only.
 - `tune`, `--verify CMD`. CMD is split as a shell splits words and run
@@ -1576,17 +1586,20 @@ orchestrator tune RUN_ID --snapshots DIR --candidates FILE --out OUT [--check SI
 - `tune`, the report, on stdout after the screen (also after a stop, for what
   was done), each line led by one word, columns separated by two or more
   spaces: `tune` (run id, program digest), `check` (site and field),
-  `parent` (provider sites reached, calls, priced cost), `order`, one `skip`
+  `parent` (provider sites reached, calls, metered and cache-neutral cost),
+  `order`, one `skip`
   line per site that is not tunable, a table led by `site` with one row per
-  setting tried (pass count, own calls, own priced cost, mean run-equivalent
-  cost, the change against the parent's cost or `check failed` or
-  `unstable`, and `chosen`; a row with an unmetered fork shows `-` for both
-  costs and `unmetered` in place of the change, and `screen` counts the
+  setting tried (pass count, own calls, own metered cost, mean run-equivalent
+  metered cost, mean run-equivalent cache-neutral cost, own cache reads and
+  writes as `read/write` tokens, the change against the parent's
+  cache-neutral cost or `check failed` or
+  `unstable`, and `chosen`; a row with an unmetered fork shows `-` for the
+  costs and cache tokens and `unmetered` in place of the change, and `screen` counts the
   unmetered forks it did not price), `screen` (forks, their calls and cost, then the
   same forks as whole runs priced from the parent's recorded usage), `tuned`
   (the patch and how many sites changed, or that none did), `confirm` (whole
-  runs, passes, calls, cost), `result` (passes of the whole runs, their
-  mean priced cost as a share of the parent's, and that the confirmation is on
+  runs, passes, calls, metered and cache-neutral cost), `result` (passes of the whole runs, their
+  mean cache-neutral cost as a share of the parent's, and that the confirmation is on
   the same task and parent that chose the settings and is not held-out
   evidence), and `combined` when some
   whole run failed although every chosen setting passed at its own site.

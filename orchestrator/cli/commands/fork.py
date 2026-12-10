@@ -470,11 +470,14 @@ def own_usage(fork_dir: Path) -> dict:
 
 
 def usage_of(usages: list) -> dict:
-    """`calls` and `providers.usage.summed_usage` over attempts' usage (None: unknown)."""
-    from orchestrator.providers.pricing import load_price_table
+    """`calls`, `providers.usage.summed_usage` over attempts' usage (None: unknown) and `neutral_usd`, the same
+    attempts priced with cache reads and writes at the plain input rate (`pricing.cache_neutral`)."""
+    from orchestrator.providers.pricing import cache_neutral, load_price_table
     from orchestrator.providers.usage import summed_usage
 
-    return {"calls": len(usages), **summed_usage(usages, load_price_table())}
+    table = load_price_table()
+    return {"calls": len(usages), **summed_usage(usages, table),
+            "neutral_usd": summed_usage(usages, cache_neutral(table))["cost_usd"]}
 
 
 def provider_attempts(run_root: Path) -> list[tuple[int, str, dict | None]]:

@@ -154,7 +154,8 @@ def test_every_figure_of_the_report_is_in_the_log(tmp_path):
     logged = set()
     for row in rows:
         logged |= {f"{int(row['pass'])}/1", str(row["own_calls"]), f"{row['own_cost_usd']:.4f}",
-                   f"{row['run_equivalent_usd']:.4f}"}
+                   f"{row['run_equivalent_usd']:.4f}", f"{row['run_equivalent_neutral_usd']:.4f}",
+                   f"{row['cache_read']}/{row['cache_write']}"}
     table = result.stdout.split("\nsite ", 1)[1].split("\nscreen ", 1)[0].splitlines()[1:]
     figures = [figure for line in table for figure in FIGURE.findall(line) if not figure.endswith("%")]
     assert figures and set(figures) <= logged, result.stdout
@@ -264,7 +265,7 @@ def test_repeats_require_every_fork_of_a_setting_to_pass():
     from orchestrator.cli.commands.tune import decide
 
     def row(setting, passed, cost):
-        return {"tag": "inherited", "site": "s", "setting": setting, "pass": passed, "run_equivalent_usd": cost}
+        return {"tag": "inherited", "site": "s", "setting": setting, "pass": passed, "run_equivalent_neutral_usd": cost}
 
     rows = [row("control", True, 1.0), row("control", True, 1.0), row(HAIKU, True, 0.1), row(HAIKU, False, 0.1),
             row(LUNA, True, 0.3), row(LUNA, True, 0.5)]
@@ -616,3 +617,37 @@ def test_sighup_stops_tune_as_sigterm_does(tmp_path):
     status, stdout, stderr, left = _stopped_tune(tmp_path, signal.SIGHUP)
     assert (status, "[tune_interrupted]" in stderr, left, [line.split(None, 1)[:1] for line in stdout.splitlines()][:1]
             ) == (130, True, [], [["tune"]]), (stdout[-400:], stderr[-400:])
+
+
+# ---- tune compares cache-neutral costs (coordinator's ruling on the live check's cache skew) ----------------------
+
+def _cached(kit, control: tuple[int, int], candidate: tuple[int, int]) -> None:
+    """The stand-in reports (cache read, cache write) tokens of `control` at effort high (the parent's and the
+    control's setting) and of `candidate` at effort low, with the same input and output tokens."""
+    kit.stand_in("def line(row):", f"CR, CW = {control!r} if effort == 'high' else {candidate!r}\ndef line(row):",
+                 '"cache_read_input_tokens": 0, "cache_creation_input_tokens": 0',
+                 '"cache_read_input_tokens": CR, "cache_creation_input_tokens": CW',
+                 '"cacheReadInputTokens": 0, "cacheCreationInputTokens": 0',
+                 '"cacheReadInputTokens": CR, "cacheCreationInputTokens": CW')
+
+
+@pytest.mark.parametrize("case, control, candidate, decision", [
+    # the control reads a warm cache, the candidate writes it: metered, the candidate costs more; at the plain input
+    # rate it reads 21,000 input tokens to the control's 51,000 and is cheaper
+    ("warm control", (50_000, 0), (0, 20_000), "chosen"),
+    # the converse: metered, the candidate's cache reads make it cheaper; cache-neutral, it costs more
+    ("warm candidate", (0, 20_000), (50_000, 0), "kept"),
+])
+def test_tune_compares_cache_neutral_costs(tmp_path, case, control, candidate, decision):
+    from orchestrator.cli.commands.tune import decide
+
+    low = {"provider": "providers.claude", "model": PARENT_MODEL, "effort": "low"}
+    kit = build(tmp_path / "k")
+    _cached(kit, control, candidate)
+    assert kit.run("--snapshots", str(tmp_path / "snaps")).returncode == 0
+    (run_id,) = kit.run_ids()
+    result = _tune(kit, run_id, tmp_path, [low], "--confirm", "0")
+    rows = _forks(_log(tmp_path), SITE.format("docs"))
+    assert decide(_log(tmp_path), SITE.format("docs"), 1)[0] == decision, result.stdout
+    assert [(row["setting"], row["cache_read"], row["cache_write"]) for row in rows] == [
+        ("control", *control), (low, *candidate)]

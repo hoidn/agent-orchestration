@@ -79,6 +79,7 @@ class Site:
     order: int              # journal offset of `identity`'s first start
     cost_at: float | None   # the parent's priced cost at the site, over its effects
     cost_before: float      # the parent's priced cost before `identity`
+    neutral_before: float   # the same, cache-neutral (`pricing.cache_neutral`)
     calls_before: int
     cancelled_calls: int    # the parent's provider commits from `identity` on: the calls a fork there makes
     setting: dict | None    # {"provider", "model", "effort"}; None when not tunable
@@ -136,12 +137,12 @@ def tune_command(args) -> int:
 
 
 def _is_confirmed(tune: Tune) -> bool:
-    """`--confirm` whole runs of the patched program, at least one, ran, every one passed, and their mean priced
-    cost is below the parent's. The settings were chosen on forks (`inherited` rows), for passing and for costing
-    less; both are confirmed here on `whole` rows only (boundary invariant 1)."""
+    """`--confirm` whole runs of the patched program, at least one, ran, every one passed, and their mean
+    cache-neutral priced cost is below the parent's. The settings were chosen on forks (`inherited` rows), for
+    passing and for costing less; both are confirmed here on `whole` rows only (boundary invariant 1)."""
     whole = [row for row in tune.rows if row["tag"] == "whole"]
     return (0 < len(whole) == tune.args.confirm and all(row["pass"] for row in whole)
-            and _mean_cost(whole) < (tune.parent["cost_usd"] or 0.0))
+            and _mean_cost(whole) < (tune.parent["neutral_usd"] or 0.0))
 
 
 def _confirmed(tune: Tune) -> int:
@@ -151,8 +152,8 @@ def _confirmed(tune: Tune) -> int:
     if not (tune.out / "tuned.patch").exists() or _is_confirmed(tune):
         return 0
     whole = [row for row in tune.rows if row["tag"] == "whole"]
-    cost = (f"; mean priced cost USD {_mean_cost(whole):.4f} against the parent's USD "
-            f"{tune.parent['cost_usd'] or 0.0:.4f}") if whole else ""
+    cost = (f"; mean cache-neutral priced cost USD {_mean_cost(whole):.4f} against the parent's USD "
+            f"{tune.parent['neutral_usd'] or 0.0:.4f}") if whole else ""
     print(f"[tune_not_confirmed] {tune.out / 'tuned.patch'} is not confirmed: {sum(row['pass'] for row in whole)} "
           f"of {len(whole)} whole runs passed, {tune.args.confirm} asked{cost}", file=sys.stderr)
     return 1
@@ -306,8 +307,10 @@ def _site(key, node, rows, journal, attempts, header, snapshots, workspace) -> S
     cancelled = sum(1 for offset, entry in rows if offset >= start and entry["record"] == "committed"
                     and entry.get("effect_class") == "provider")
     setting, refused = _setting(node, header, workspace, snapshots / header["run_id"] / str(row["seq"]))
+    prior = usage_of(before)
     return Site(key, identity, node, row, next(offset for offset, entry in rows if entry.get("identity") == identity),
-                usage_of(at)["cost_usd"], usage_of(before)["cost_usd"] or 0.0, len(before), cancelled, setting, refused)
+                usage_of(at)["cost_usd"], prior["cost_usd"] or 0.0, prior["neutral_usd"] or 0.0, len(before),
+                cancelled, setting, refused)
 
 
 def _setting(node, header, workspace, snapshot) -> tuple[dict | None, str | None]:
@@ -401,8 +404,8 @@ def fork_row(tune: Tune, site: Site, setting) -> dict:
     row = {"tag": "inherited", "site": site.key, "setting": setting, "fork": str(into), "exit": status,
            "check": passed, "check_reached": reached, "verify": verified, "pass": passed and verified is not False,
            "own_calls": own["calls"], "metered": _metered(own),
-           "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": site.calls_before + own["calls"],
-           "run_equivalent_usd": site.cost_before + (own["cost_usd"] or 0.0)}
+           "run_equivalent_calls": site.calls_before + own["calls"],
+           **_costs(own, site.cost_before, site.neutral_before)}
     _append(tune, row)
     strip_workspace(into, relative)
     _require_metered(own, into)
@@ -441,6 +444,16 @@ def strip_workspace(into: Path, relative: Path) -> None:
     remove_tree(into / "workspace")
     (into / "workspace" / relative).parent.mkdir(parents=True)
     kept.rename(into / "workspace" / relative)
+
+
+def _costs(own: dict, cost_before: float = 0.0, neutral_before: float = 0.0) -> dict:
+    """A run's priced cost, metered and cache-neutral, of its own attempts and as a whole run (adding the parent's
+    cost before the site), and the cache tokens that set the two apart."""
+    tokens = own["tokens"] or {}
+    return {"own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_usd": cost_before + (own["cost_usd"] or 0.0),
+            "own_neutral_usd": own["neutral_usd"] or 0.0,
+            "run_equivalent_neutral_usd": neutral_before + (own["neutral_usd"] or 0.0),
+            "cache_read": tokens.get("cache_read", 0), "cache_write": tokens.get("cache_write", 0)}
 
 
 def _metered(own: dict) -> bool:
@@ -568,8 +581,7 @@ def whole_row(tune: Tune, number: int, sources: dict[Path, tuple[str, str]]) -> 
     row = {"tag": "whole", "site": None, "setting": "tuned", "confirm": str(into), "run_id": run_root.name,
            "run_root": str(run_root), "exit": status, "check": passed, "check_reached": reached, "verify": verified,
            "pass": passed and verified is not False, "own_calls": own["calls"], "metered": _metered(own),
-           "own_cost_usd": own["cost_usd"] or 0.0, "run_equivalent_calls": own["calls"],
-           "run_equivalent_usd": own["cost_usd"] or 0.0}
+           "run_equivalent_calls": own["calls"], **_costs(own)}
     _append(tune, row)
     _require_metered(own, into)
     return row
@@ -583,9 +595,9 @@ def _made(directory: Path) -> Path:
 # ---- the decision and the report ---------------------------------------------------------------------------------
 
 def decide(rows: list[dict], site: str, repeats: int) -> tuple[str, dict | None]:
-    """T6: (`chosen`, the holding candidate with the lowest mean run-equivalent cost, first in the file on a tie),
-    where a candidate holds when all its forks pass and its mean cost is below the control's (the coordinator's
-    ruling); (`kept`, None) when none holds, (`unstable`, None) when a control failed, (`not screened`, None)."""
+    """T6: (`chosen`, the holding candidate with the lowest mean run-equivalent cache-neutral cost, first in the file
+    on a tie), where a candidate holds when all its forks pass and its mean cost is below the control's (the
+    coordinator's ruling); (`kept`, None) when none holds, (`unstable`, None) when a control failed, (`not screened`, None)."""
     forks = [row for row in rows if row["tag"] == "inherited" and row["site"] == site]
     controls = [row for row in forks if row["setting"] == "control"]
     if not all(row["pass"] for row in controls):
@@ -601,7 +613,8 @@ def decide(rows: list[dict], site: str, repeats: int) -> tuple[str, dict | None]
 
 
 def _mean_cost(rows: list[dict]) -> float:
-    return sum(row["run_equivalent_usd"] for row in rows) / len(rows)
+    """The mean cache-neutral run-equivalent cost: what tune chooses and confirms on (the coordinator's ruling)."""
+    return sum(row["run_equivalent_neutral_usd"] for row in rows) / len(rows)
 
 
 def _settings(forks: list[dict]) -> list:
@@ -613,16 +626,17 @@ def _settings(forks: list[dict]) -> list:
 
 
 def report(tune: Tune) -> str:
-    parent_cost = tune.parent["cost_usd"] or 0.0
+    parent_cost = tune.parent["neutral_usd"] or 0.0
     lines = [f"tune     run {tune.run_root.name}   program {tune.program.digest[:15]}…",
              f"check    {tune.check[0]} .{tune.check[1]}   (command site, Bool field; true in the parent)",
              f"parent   {len(tune.sites)} provider sites reached, {tune.parent['calls']} calls, "
-             f"USD {parent_cost:.4f} priced",
+             f"USD {tune.parent['cost_usd'] or 0.0:.4f} priced, USD {parent_cost:.4f} cache-neutral",
              f"order    by the parent's priced cost at the site, largest first; {tune.args.repeats} fork per setting",
-             "         control = the parent's own setting run again from the site"]
+             "         control = the parent's own setting run again from the site",
+             "         settings are compared cache-neutral: cache reads and writes at the plain input rate"]
     lines += [f"skip     {site.key}  not tunable  [{site.refused}]" for site in tune.sites if site.refused]
     lines += ["", f"{'site':<28}  {'setting':<40}  {'pass':>4}  {'calls':>5}  {'own USD':>7}  {'run-equivalent':>14}"
-              f"  {'against parent':>14}"]
+              f"  {'cache-neutral':>13}  {'cache read/write':>16}  {'against parent':>14}"]
     for site in tune.tunable:
         lines += _site_lines(tune, site, parent_cost)
     lines += ["", *_screen_lines(tune), *_whole_lines(tune, parent_cost)]
@@ -639,18 +653,22 @@ def _site_lines(tune: Tune, site: Site, parent_cost: float) -> list[str]:
     for index, setting in enumerate(_settings(forks)):
         tried = [row for row in forks if row["setting"] == setting]
         passes = sum(row["pass"] for row in tried)
-        equivalent = sum(row["run_equivalent_usd"] for row in tried) / len(tried)
+        equivalent = _mean_cost(tried)
         against = ("unstable" if setting == "control" and status == "unstable"
                    else "check not reached" if not all(row["check_reached"] for row in tried)
                    else "check failed" if passes < len(tried)
                    else "passes, not cheaper" if setting != "control" and equivalent >= control
                    else f"{(equivalent / parent_cost - 1) * 100:.1f}%" if parent_cost else "unpriced")
-        own, equivalent_usd = f"{sum(row['own_cost_usd'] for row in tried):.4f}", f"{equivalent:.4f}"
+        own = f"{sum(row['own_cost_usd'] for row in tried):.4f}"
+        metered = f"{sum(row['run_equivalent_usd'] for row in tried) / len(tried):.4f}"
+        cache = f"{sum(row['cache_read'] for row in tried)}/{sum(row['cache_write'] for row in tried)}"
+        neutral = f"{equivalent:.4f}"
         if not all(row["metered"] for row in tried):
-            own, equivalent_usd, against = "-", "-", "unmetered"
+            own, metered, neutral, cache, against = "-", "-", "-", "-", "unmetered"
         label = "control" if setting == "control" else f"{setting['provider']} {setting['model']} {setting['effort']}"
         lines.append(f"{site.key if index == 0 else '':<28}  {label:<40}  {passes}/{len(tried):<2}  "
-                     f"{sum(row['own_calls'] for row in tried):>5}  {own:>7}  {equivalent_usd:>14}  {against:>14}"
+                     f"{sum(row['own_calls'] for row in tried):>5}  {own:>7}  {metered:>14}  {neutral:>13}  "
+                     f"{cache:>16}  {against:>14}"
                      f"{'  chosen' if setting == chosen and site.key in tune.screened else ''}")
     return lines
 
@@ -688,12 +706,15 @@ def _confirm_lines(tune: Tune, parent_cost: float) -> list[str]:
     lines = [f"tuned    {tune.out / 'tuned.patch'}: {changed} sites changed"
              + ("" if _is_confirmed(tune) else ", not confirmed"),
              f"confirm  {runs} whole runs of the patched program: {decider} passed {passes}/{runs}, "
-             f"{sum(row['own_calls'] for row in whole)} calls, USD {sum(row['own_cost_usd'] for row in whole):.4f} priced"]
+             f"{sum(row['own_calls'] for row in whole)} calls, "
+             f"USD {sum(row['own_cost_usd'] for row in whole):.4f} priced, "
+             f"USD {sum(row['own_neutral_usd'] for row in whole):.4f} cache-neutral"]
     if not runs:
         return lines
-    share = sum(row["own_cost_usd"] for row in whole) / runs / parent_cost * 100 if parent_cost else None
+    share = _mean_cost(whole) / parent_cost * 100 if parent_cost else None
     lines.append(f"result   {passes} of {runs} whole runs of the tuned program passed {decider}"
-                 + (f" at {share:.1f}% of the parent's priced cost (USD {parent_cost:.4f})." if share is not None else ".")
+                 + (f" at {share:.1f}% of the parent's cache-neutral priced cost (USD {parent_cost:.4f})."
+                    if share is not None else ".")
                  + ("" if _is_confirmed(tune) else " The patch is not confirmed.")
                  + " The confirmation is on the same task and parent that chose the settings: not held-out evidence.")
     if passes < runs:
