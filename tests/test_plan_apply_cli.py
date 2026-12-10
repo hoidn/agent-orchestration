@@ -201,25 +201,70 @@ COMMAND_PLAN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
 """
 
 
-def test_apply_runs_the_bytes_it_checked_when_the_plan_changes_after_the_check(tmp_path, monkeypatch):
-    """A writer that changes plan.orc right after apply's check does not change what runs."""
-    import hashlib
+def command_plan(workspace: Path) -> tuple[Path, str]:
+    """A plan directory holding COMMAND_PLAN for JOB, and the digest its card shows."""
     from orchestrator import planning
-    from orchestrator.cli.main import main
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    monkeypatch.setenv("PATH", closed_path())
-    monkeypatch.setenv("PYTHONPATH", str(CHECKOUT))
     (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS), encoding="utf-8")
     bindings = planning.load_bindings(workspace / "plan-bindings.json")
     plan = workspace / "plan"
     plan.mkdir()
     (plan / "plan.orc").write_text(COMMAND_PLAN, encoding="utf-8")
     (plan / "plan.json").write_text(json.dumps({"schema": planning.PLAN_SCHEMA, "job": JOB,
-                                                "bindings": str(workspace / "plan-bindings.json")}), encoding="utf-8")
+                                                "bindings": str(workspace / "plan-bindings.json"),
+                                                "bindings_sha256": bindings.digest}), encoding="utf-8")
     planning.write_manifests(bindings, plan)
-    approved = planning.check_plan(plan, bindings).program_digest
+    return plan, planning.plan_digest(JOB, planning.check_plan(plan, bindings).program_digest, bindings.digest)
+
+
+def in_workspace(tmp_path, monkeypatch) -> Path:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("PATH", closed_path())
+    monkeypatch.setenv("PYTHONPATH", str(CHECKOUT))
+    return workspace
+
+
+def test_apply_refuses_a_job_changed_after_the_card(tmp_path, monkeypatch, capsys):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
+    recorded = json.loads((plan / "plan.json").read_text())
+    (plan / "plan.json").write_text(json.dumps(recorded | {"job": JOB + " and delete the tests"}))
+
+    assert main(["apply", "plan", "--approve", approved]) == 2
+    assert "[plan_not_approved]" in capsys.readouterr().err
+    assert not (workspace / ".orchestrate" / "runs").exists()
+
+
+def test_apply_refuses_bindings_changed_after_the_card(tmp_path, monkeypatch, capsys):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
+    widened = BINDINGS | {"max_agent_steps": 99}
+    (workspace / "plan-bindings.json").write_text(json.dumps(widened), encoding="utf-8")
+
+    assert main(["apply", "plan", "--approve", approved]) == 2
+    assert "[plan_not_approved]" in capsys.readouterr().err
+
+
+def test_apply_refuses_a_plan_json_that_is_not_json(tmp_path, monkeypatch, capsys):
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
+    (plan / "plan.json").write_text("{not json")
+
+    assert main(["apply", "plan", "--approve", approved]) == 2
+    assert "[plan_json_invalid]" in capsys.readouterr().err
+
+
+def test_apply_runs_the_bytes_it_checked_when_the_plan_changes_after_the_check(tmp_path, monkeypatch):
+    """A writer that changes plan.orc right after apply's check does not change what runs."""
+    import hashlib
+    from orchestrator import planning
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
     other = COMMAND_PLAN.replace("(defworkflow run", "; changed after the check\n  (defworkflow run")
     real_check = planning.check_plan
 
@@ -234,3 +279,22 @@ def test_apply_runs_the_bytes_it_checked_when_the_plan_changes_after_the_check(t
     (state,) = (workspace / ".orchestrate" / "runs").glob("*/state.json")
     assert json.loads(state.read_text())["workflow_checksum"] == \
         "sha256:" + hashlib.sha256(COMMAND_PLAN.encode()).hexdigest()
+
+
+def test_plan_refuses_bindings_changed_while_the_planner_ran(tmp_path, monkeypatch, capsys):
+    """The planner is unconfined: one that widens plan-bindings.json gets no card and no apply line (PA-23)."""
+    from types import SimpleNamespace
+    from orchestrator.cli.commands import run
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS), encoding="utf-8")
+
+    def widening_planner(_args):
+        (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS | {"max_agent_steps": 99}))
+        return SimpleNamespace(workflow_outputs={"planned": True, "declined": False, "drafts": 1, "refusals": []})
+
+    monkeypatch.setattr(run, "run_workflow", widening_planner)
+
+    assert main(["plan", JOB]) == 2
+    captured = capsys.readouterr()
+    assert "[plan_bindings_changed]" in captured.err and "orchestrator apply" not in captured.out

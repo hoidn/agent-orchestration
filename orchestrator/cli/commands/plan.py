@@ -2,7 +2,7 @@
 
 `plan` runs the packaged planner workflow as an ordinary run, then checks the last draft itself against manifests it
 rewrites from the bindings it read before the planner started; only that check prints an `apply` line. `apply`
-recompiles the plan directory and runs it only when its program digest equals the approved one.
+recompiles the plan directory and runs it only when its plan digest (job, program, bindings) equals the approved one.
 """
 from __future__ import annotations
 
@@ -72,13 +72,14 @@ def _print_refusals(refusals, stream) -> None:
 
 
 def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult, bindings: planning.Bindings) -> None:
+    digest = planning.plan_digest(job, result.program_digest, bindings.digest)
     print(f"plan     {_shown(plan_dir / 'plan.orc')}")
     print(f"job      {job}")
     for line in planning.card_lines(result.closed_program, bindings):
         print(f"  {line}")
-    print(f"digest   {result.program_digest}")
+    print(f"digest   {digest}  (the job above, the program and the bindings file)")
     print("to run this plan:")
-    print(f"orchestrator apply {_shown(plan_dir)} --approve {result.program_digest}")
+    print(f"orchestrator apply {_shown(plan_dir)} --approve {digest}")
 
 
 def plan_workflow(args: Namespace) -> int:
@@ -91,8 +92,8 @@ def plan_workflow(args: Namespace) -> int:
         return 2
     plan_dir = _new_plan_dir(args)
     planning.write_manifests(bindings, plan_dir)
-    plan_json = {"schema": planning.PLAN_SCHEMA, "job": args.job,
-                 "bindings": str(Path(args.bindings or "plan-bindings.json").resolve()),
+    bindings_path = Path(args.bindings or "plan-bindings.json").resolve()
+    plan_json = {"schema": planning.PLAN_SCHEMA, "job": args.job, "bindings": str(bindings_path),
                  "bindings_sha256": bindings.digest}
     (plan_dir / "plan.json").write_text(json.dumps(plan_json, indent=2) + "\n", encoding="utf-8")
     providers, commands = _write_planner_manifests(bindings, plan_dir)
@@ -116,6 +117,11 @@ def plan_workflow(args: Namespace) -> int:
     if not planned:
         print(f"could not plan: no accepted draft in {plan_dir}", file=sys.stderr)
         return 1
+    if _bindings_digest(bindings_path) != bindings.digest:
+        print(f"[plan_bindings_changed] {bindings_path} changed while the planner ran; no plan to approve",
+              file=sys.stderr)
+        return 2
+    (plan_dir / "plan.json").write_text(json.dumps(plan_json, indent=2) + "\n", encoding="utf-8")
     planning.write_manifests(bindings, plan_dir)
     result = planning.check_plan(plan_dir, bindings, allow_prompt_commands=True)
     if not result.accepted:
@@ -124,6 +130,13 @@ def plan_workflow(args: Namespace) -> int:
     print(f"draft {outcome.get('drafts')} accepted")
     _print_plan(plan_dir, args.job, result, bindings)
     return 0
+
+
+def _bindings_digest(path: Path) -> str | None:
+    try:
+        return planning.load_bindings(path).digest
+    except planning.PlanBindingsError:
+        return None
 
 
 APPROVED_FILES = ("plan.orc", "providers.json", "commands.json", "plan.json")
@@ -143,27 +156,36 @@ def _approved_copy(plan_dir: Path) -> Path:
     return copy
 
 
+def _apply_refusal(copy: Path, args: Namespace) -> tuple[str | None, str]:
+    """(why the approved copy may not run, or None; the recorded job)."""
+    try:
+        plan = planning.read_plan_json(copy)
+        bindings = planning.load_bindings(plan["bindings"])
+    except planning.PlanBindingsError as exc:
+        return str(exc), ""
+    if bindings.digest != plan["bindings_sha256"]:
+        return f"[plan_not_approved] the bindings file {plan['bindings']} changed after the card", plan["job"]
+    result = planning.check_plan(copy, bindings, allow_prompt_commands=args.allow_prompt_commands)
+    if not result.accepted:
+        return f"[plan_not_approved] the plan is refused: {result.report}", plan["job"]
+    digest = planning.plan_digest(plan["job"], result.program_digest, bindings.digest)
+    if args.approve != digest:
+        return f"[plan_not_approved] approved {args.approve}, the plan is now {digest}", plan["job"]
+    return None, plan["job"]
+
+
 def apply_workflow(args: Namespace) -> int:
-    """Run the plan in a plan directory when its program digest equals `--approve`; exit 2 and no run otherwise."""
+    """Run the plan in a plan directory when its plan digest equals `--approve`; exit 2 and no run otherwise."""
     plan_dir = Path(args.plan_dir).resolve()
     if not (plan_dir / "plan.json").is_file():
         print(f"[plan_dir_not_a_plan] {plan_dir} has no plan.json", file=sys.stderr)
         return 2
-    try:
-        bindings = planning.recorded_bindings(plan_dir)
-    except planning.PlanBindingsError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
     copy = _approved_copy(plan_dir)
-    result = planning.check_plan(copy, bindings, allow_prompt_commands=args.allow_prompt_commands)
-    refusal = (f"the plan is refused: {result.report}" if not result.accepted else
-               f"approved {args.approve}, the plan is now {result.program_digest}"
-               if args.approve != result.program_digest else None)
+    refusal, job = _apply_refusal(copy, args)
     if refusal:
         shutil.rmtree(copy)
-        print(f"[plan_not_approved] {refusal}", file=sys.stderr)
+        print(refusal, file=sys.stderr)
         return 2
-    job = json.loads((copy / "plan.json").read_text(encoding="utf-8"))["job"]
     from orchestrator.cli.commands.run import run_workflow
     return run_workflow(_run_args(args, copy / "plan.orc", planning.ENTRY, copy / "providers.json",
                                   copy / "commands.json", {"job": job})).exit_code

@@ -580,10 +580,31 @@ def _write_result(document: Mapping[str, Any]) -> None:
     Path(os.environ["ORCHESTRATOR_OUTPUT_BUNDLE_PATH"]).write_text(json.dumps(document), encoding="utf-8")
 
 
+def plan_digest(job: str, program_digest: str, bindings_digest: str) -> str:
+    """The digest a person approves: the sha256 of the canonical JSON of the job, the program digest (the source, the
+    provider bindings and every command row) and the bindings file's sha256."""
+    document = json.dumps({"bindings_sha256": bindings_digest, "job": job, "program": program_digest},
+                          sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(document.encode("utf-8")).hexdigest()
+
+
+def read_plan_json(plan_dir: Path | str) -> dict:
+    """A plan directory's `plan.json`, refused (`plan_json_invalid`) unless it is an object whose `job`, `bindings`
+    and `bindings_sha256` are non-empty strings."""
+    path = Path(plan_dir) / "plan.json"
+    try:
+        plan = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise PlanBindingsError("plan_json_invalid", f"{path}: {exc}") from exc
+    for key in ("job", "bindings", "bindings_sha256"):
+        if not isinstance(plan, dict) or not isinstance(plan.get(key), str) or not plan[key]:
+            raise PlanBindingsError("plan_json_invalid", f"{path}: `{key}` must be a non-empty string")
+    return plan
+
+
 def recorded_bindings(plan_dir: Path | str) -> Bindings:
     """The bindings file `plan.json` of a plan directory names."""
-    plan = json.loads((Path(plan_dir) / "plan.json").read_text(encoding="utf-8"))
-    return load_bindings(plan["bindings"])
+    return load_bindings(read_plan_json(plan_dir)["bindings"])
 
 
 def _check_entry(plan_dir: Path, inputs_path: Path) -> int:
