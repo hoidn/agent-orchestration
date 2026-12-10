@@ -102,6 +102,14 @@ PARALLEL_MAP = demo_plan().replace(
     "               (notes (list/map-effect ((f s.patch.files)) :max 2 :parallel 2 :workspace f\n"
     "                        (provider-result providers.worker :model \"claude-sonnet-5-5\" :effort \"high\"\n"
     "                          :prompt (implement :job f))))")
+BUILT_IN_ADAPTER = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule plan)
+  (export run)
+  (defrecord ReviewFindings (items List[String]))
+  (defworkflow run ((job String)) -> ReviewFindings
+    (command-result validate_review_findings_v1
+      :argv ("python" "-m" "orchestrator.workflow_lisp.adapters.validate_review_findings_v1") :returns ReviewFindings)))
+"""
 RULE_CASES = {
     "plan_entry_signature": demo_plan().replace("(defworkflow run ((job String))", "(defworkflow run ((job String) (n Int))"),
     "plan_effect_unsupported": PARALLEL_MAP,
@@ -113,12 +121,13 @@ RULE_CASES = {
         '"print(\'1 passed\')" "-x") :returns CheckRun)'),
     "plan_too_many_steps": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max 20"),
     "plan_bound_below_one": demo_plan().replace("(loop/recur :max 3", "(loop/recur :max -1"),
+    "plan_command_unknown": BUILT_IN_ADAPTER,
 }
 
 
 @pytest.mark.parametrize("code", sorted(RULE_CASES))
 def test_each_rule_refuses_its_program(tmp_path, code):
-    assert RULE_CASES[code] != demo_plan()
+    assert RULE_CASES[code] != demo_plan()  # each case is the demo plan with one change, or a plan of its own
     assert refusal_code(tmp_path, RULE_CASES[code]) == code
 
 

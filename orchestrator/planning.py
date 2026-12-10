@@ -409,6 +409,18 @@ def _role_problem(node: Mapping[str, Any], bindings: Bindings) -> str | None:
     return f"no role runs {triple[0]} with model {triple[1]!r} and effort {triple[2]!r}; the roles are: {roles}"
 
 
+def _command_unknown(node: Mapping[str, Any], bindings: Bindings) -> str | None:
+    """A command step must be a row of the person's commands, run through the wrapper exactly as that row grants it
+    (the compiler also resolves built-in adapters and other manifests' rows)."""
+    row = bindings.commands.get(node.get("boundary"))
+    if row is None:
+        return (f"`{node.get('boundary')}` is not a command of the bindings; the commands are: "
+                f"{', '.join(sorted(bindings.commands)) or 'none'}")
+    if list(node.get("command") or []) != [*EXEC_PREFIX, *row["argv"]] or node.get("closure"):
+        return f"`{node.get('boundary')}` must run exactly the command line the bindings grant"
+    return None
+
+
 def _command_problem(node: Mapping[str, Any]) -> str | None:
     if node.get("argv") or node.get("argv_transport") or "document" in node or set(node) - COMMAND_KEYS:
         return "a command step takes no `:argv` and no `:inputs`: it runs exactly the command line the person granted"
@@ -438,7 +450,9 @@ def plan_rule_refusals(closed_program: Mapping[str, Any], bindings: Bindings) ->
         agent_steps = 0
     agents = [node for node in nodes if is_agent_step(node)]
     refusals += _first(agents, lambda node: _role_problem(node, bindings), "plan_role_unknown")
-    refusals += _first([node for node in nodes if is_command_step(node)], _command_problem, "plan_command_arguments")
+    commands = [node for node in nodes if is_command_step(node)]
+    refusals += _first(commands, lambda node: _command_unknown(node, bindings), "plan_command_unknown")
+    refusals += _first(commands, _command_problem, "plan_command_arguments")
     if agent_steps > bindings.max_agent_steps:
         refusals.append(Refusal("plan_too_many_steps", "1:1",
                                 f"the plan can start {agent_steps} agent steps in one run; the limit is "
