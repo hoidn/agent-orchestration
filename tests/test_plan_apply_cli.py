@@ -298,3 +298,18 @@ def test_plan_refuses_bindings_changed_while_the_planner_ran(tmp_path, monkeypat
     assert main(["plan", JOB]) == 2
     captured = capsys.readouterr()
     assert "[plan_bindings_changed]" in captured.err and "orchestrator apply" not in captured.out
+
+
+def test_resume_of_an_applied_run_refuses_retries_and_accepted_changes(tmp_path, monkeypatch, capsys):
+    """A retry or an accepted edit would start steps the card did not count; apply itself takes neither."""
+    from orchestrator.cli.main import main
+    workspace = in_workspace(tmp_path, monkeypatch)
+    plan, approved = command_plan(workspace)
+    assert main(["apply", "plan", "--approve", approved]) == 0
+    (run,) = (workspace / ".orchestrate" / "runs").iterdir()
+    capsys.readouterr()
+
+    assert main(["resume", run.name, "--max-retries", "3"]) == 2
+    assert "[plan_resume_refused]" in capsys.readouterr().err
+    assert main(["resume", run.name, "--accept-changes"]) == 2
+    assert "[plan_resume_refused]" in capsys.readouterr().err

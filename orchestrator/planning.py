@@ -636,6 +636,25 @@ def read_plan_json(plan_dir: Path | str) -> dict:
     return plan
 
 
+def applied_resume_refusal(run_root: Path, workspace: Path, max_retries: int | None, accept_changes) -> str | None:
+    """Why `resume` may not continue an applied plan's run with these options, or None. A retry starts a step again
+    beyond the card's bound, and an accepted change runs a program the plan rules and the digest never saw."""
+    state = run_root / "state.json"
+    try:
+        workflow = Path(json.loads(state.read_text(encoding="utf-8"))["workflow_file"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    plan = (workspace / workflow).parent / "plan.json"
+    try:
+        applied = json.loads(plan.read_text(encoding="utf-8")).get("schema") == PLAN_SCHEMA
+    except (OSError, ValueError, AttributeError):
+        applied = False
+    if applied and (max_retries or accept_changes):
+        return ("[plan_resume_refused] this run is an applied plan: resume it without --max-retries and "
+                "--accept-changes, which would start steps the approved card does not count")
+    return None
+
+
 def recorded_bindings(plan_dir: Path | str) -> Bindings:
     """The bindings file `plan.json` of a plan directory names."""
     return load_bindings(read_plan_json(plan_dir)["bindings"])
