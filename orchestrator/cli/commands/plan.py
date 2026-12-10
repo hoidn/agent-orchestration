@@ -10,7 +10,9 @@ import json
 import os
 import secrets
 import shlex
+import shutil
 import sys
+import tempfile
 from argparse import Namespace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,10 +70,10 @@ def _print_refusals(refusals, stream) -> None:
             print(f"                 {line}", file=stream)
 
 
-def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult) -> None:
+def _print_plan(plan_dir: Path, job: str, result: planning.CheckResult, bindings: planning.Bindings) -> None:
     print(f"plan     {_shown(plan_dir / 'plan.orc')}")
     print(f"job      {job}")
-    for line in planning.site_lines(result.closed_program):
+    for line in planning.card_lines(result.closed_program, bindings):
         print(f"  {line}")
     print(f"digest   {result.program_digest}")
     print("to run this plan:")
@@ -93,6 +95,9 @@ def plan_workflow(args: Namespace) -> int:
     (plan_dir / "plan.json").write_text(json.dumps(plan_json, indent=2) + "\n", encoding="utf-8")
     providers, commands = _write_planner_manifests(bindings, plan_dir)
     reference = planning.reference_text(REFERENCE.read_text(encoding="utf-8"), bindings)
+    print(f"planning with {bindings.planner['template']} {bindings.planner['model']} {bindings.planner['effort']}, "
+          "at most 5 drafts; the planner runs unconfined, with your permissions, and may read and write outside "
+          "this directory", file=sys.stderr)
     from orchestrator.cli.commands.run import run_workflow
     outcome = run_workflow(_run_args(args, PLANNER, "planner::run", providers, commands, {
         "job": args.job, "reference": reference,
@@ -108,8 +113,25 @@ def plan_workflow(args: Namespace) -> int:
         print(f"could not plan: the last draft is refused: {result.report}", file=sys.stderr)
         return 1
     print(f"draft {outcome.get('drafts')} accepted")
-    _print_plan(plan_dir, args.job, result)
+    _print_plan(plan_dir, args.job, result, bindings)
     return 0
+
+
+APPROVED_FILES = ("plan.orc", "providers.json", "commands.json", "plan.json")
+
+
+def _approved_copy(plan_dir: Path) -> Path:
+    """A fresh private directory under the plan directory holding the plan's files as read now, once.
+
+    `apply` checks and runs this copy, so a write to the plan directory after the check does not reach the run. Its
+    path stays recorded by the run for `resume`.
+    """
+    contents = {name: (plan_dir / name).read_bytes() for name in APPROVED_FILES}
+    (plan_dir / "approved").mkdir(mode=0o700, exist_ok=True)
+    copy = Path(tempfile.mkdtemp(dir=plan_dir / "approved"))
+    for name, data in contents.items():
+        (copy / name).write_bytes(data)
+    return copy
 
 
 def apply_workflow(args: Namespace) -> int:
@@ -123,14 +145,16 @@ def apply_workflow(args: Namespace) -> int:
     except planning.PlanBindingsError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    result = planning.check_plan(plan_dir, bindings)
-    if not result.accepted:
-        print(f"[plan_not_approved] the plan is refused: {result.report}", file=sys.stderr)
+    copy = _approved_copy(plan_dir)
+    result = planning.check_plan(copy, bindings)
+    refusal = (f"the plan is refused: {result.report}" if not result.accepted else
+               f"approved {args.approve}, the plan is now {result.program_digest}"
+               if args.approve != result.program_digest else None)
+    if refusal:
+        shutil.rmtree(copy)
+        print(f"[plan_not_approved] {refusal}", file=sys.stderr)
         return 2
-    if args.approve != result.program_digest:
-        print(f"[plan_not_approved] approved {args.approve}, the plan is now {result.program_digest}", file=sys.stderr)
-        return 2
-    job = json.loads((plan_dir / "plan.json").read_text(encoding="utf-8"))["job"]
+    job = json.loads((copy / "plan.json").read_text(encoding="utf-8"))["job"]
     from orchestrator.cli.commands.run import run_workflow
-    return run_workflow(_run_args(args, plan_dir / "plan.orc", planning.ENTRY, plan_dir / "providers.json",
-                                  plan_dir / "commands.json", {"job": job})).exit_code
+    return run_workflow(_run_args(args, copy / "plan.orc", planning.ENTRY, copy / "providers.json",
+                                  copy / "commands.json", {"job": job})).exit_code

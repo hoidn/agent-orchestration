@@ -301,6 +301,11 @@ Each contract is stated so that a test with stand-in agents can check it.
   and creates no run. Editing one character of `plan.orc`, a row of either manifest or the job in
   `plan.json` after approval gives that refusal. Without `--approve`, the command exits 2 and
   prints the card.
+  `apply` reads the four files once into a fresh private directory under `DIR/approved/`, checks
+  that copy and runs it, so a write to `DIR` after the check does not reach the run. Not closed: a
+  process of the same user that writes into that fresh copy between `apply`'s check and the run's
+  own compile. Closing it needs the runtime to accept an expected program digest and refuse a
+  different program before its first step.
 - **PA-18 (what approval is).** Approval means that someone ran `apply` with the digest of exactly
   this program and job. The tool does not know whether a person or an agent typed it. In an agent
   session the approval is the CLI's permission prompt for that command; a session that bypasses
@@ -332,6 +337,9 @@ Each contract is stated so that a test with stand-in agents can check it.
   launch them: in the workspace, with the person's permissions, unconfined
   ([F12](#what-is-true-today)). PA-20 to PA-24 limit the plan's structure. They do not limit what a
   session does, and nothing in this design may be described as a sandbox.
+  The planner does use this: in the first live check (plan ledger, L1), four of eight `claude-haiku-5-5`
+  planners wrote scratch drafts outside their workspace (its parent directory and `/tmp`). `plan`
+  says so before it starts, and the card's "not limited" line names it.
 
 ## The Intended Flow On One Job
 

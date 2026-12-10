@@ -121,3 +121,47 @@ def test_a_planner_that_never_succeeds_is_called_five_times(tmp_path):
     assert planned.returncode == 1, planned.stderr
     assert "orchestrator apply" not in planned.stdout
     assert len((tmp_path / "bin" / ".claude.calls").read_text()) == 5
+
+
+COMMAND_PLAN = """(workflow-lisp (:language "0.1") (:target-dsl "2.40")
+  (defmodule plan)
+  (export run)
+  (defrecord CheckRun (passed Bool) (exit_code Int) (tail String))
+  (defworkflow run ((job String)) -> CheckRun
+    (command-result tests :returns CheckRun)))
+"""
+
+
+def test_apply_runs_the_bytes_it_checked_when_the_plan_changes_after_the_check(tmp_path, monkeypatch):
+    """A writer that changes plan.orc right after apply's check does not change what runs."""
+    import hashlib
+    from orchestrator import planning
+    from orchestrator.cli.main import main
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("PATH", closed_path())
+    monkeypatch.setenv("PYTHONPATH", str(CHECKOUT))
+    (workspace / "plan-bindings.json").write_text(json.dumps(BINDINGS), encoding="utf-8")
+    bindings = planning.load_bindings(workspace / "plan-bindings.json")
+    plan = workspace / "plan"
+    plan.mkdir()
+    (plan / "plan.orc").write_text(COMMAND_PLAN, encoding="utf-8")
+    (plan / "plan.json").write_text(json.dumps({"schema": planning.PLAN_SCHEMA, "job": JOB,
+                                                "bindings": str(workspace / "plan-bindings.json")}), encoding="utf-8")
+    planning.write_manifests(bindings, plan)
+    approved = planning.check_plan(plan, bindings).program_digest
+    other = COMMAND_PLAN.replace("(defworkflow run", "; changed after the check\n  (defworkflow run")
+    real_check = planning.check_plan
+
+    def check_then_change(directory, loaded):
+        result = real_check(directory, loaded)
+        (plan / "plan.orc").write_text(other, encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(planning, "check_plan", check_then_change)
+
+    assert main(["apply", "plan", "--approve", approved]) == 0
+    (state,) = (workspace / ".orchestrate" / "runs").glob("*/state.json")
+    assert json.loads(state.read_text())["workflow_checksum"] == \
+        "sha256:" + hashlib.sha256(COMMAND_PLAN.encode()).hexdigest()

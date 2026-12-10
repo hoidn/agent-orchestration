@@ -18,13 +18,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
-from orchestrator.contracts.closed_program.node_walk import _ast_nodes
+from orchestrator.contracts.closed_program.node_walk import (
+    _arm_root_values, _ast_nodes, _effect_value_children, _value_children,
+)
 from orchestrator.workflow_lisp.build import FrontendBuildRequest
 from orchestrator.workflow_lisp.closed.artifact import build_closed_program_bundle
 from orchestrator.workflow_lisp.diagnostics import LispFrontendCompileError, LispFrontendDiagnostic
@@ -102,8 +105,11 @@ def load_bindings(path: Path | str) -> Bindings:
         _check_agent(f"roles.{name}", role, with_use=True)
     for name, command in commands.items():
         _check_command(f"commands.{name}", command)
+    triples = [(role["template"], role["model"], role["effort"]) for role in roles.values()]
+    _require(len(set(triples)) == len(triples), "roles", "two roles have the same template, model and effort")
     steps = document.get("max_agent_steps")
-    _require(isinstance(steps, int) and not isinstance(steps, bool), "max_agent_steps", "must be an integer")
+    _require(isinstance(steps, int) and not isinstance(steps, bool) and steps >= 1, "max_agent_steps",
+             "must be an integer of 1 or more")
     return Bindings(planner=document["planner"], roles=roles, commands=commands, max_agent_steps=steps,
                     digest="sha256:" + hashlib.sha256(raw).hexdigest())
 
@@ -135,17 +141,20 @@ def reference_text(reference: str, bindings: Bindings) -> str:
     return head + "\n".join(lines) + "\n"
 
 
-def _render_report(diagnostic: LispFrontendDiagnostic) -> str:
+def _render_report(diagnostic: LispFrontendDiagnostic, source: str) -> str:
     start = diagnostic.span.start
-    return "\n".join([f"{start.line}:{start.column}: [{diagnostic.code}] {diagnostic.message}",
-                      *(f"note: {note}" for note in diagnostic.notes)])
+    lines = [f"{start.line}:{start.column}: [{diagnostic.code}] {diagnostic.message}",
+             *(f"note: {note}" for note in diagnostic.notes)]
+    if diagnostic.code == "frontend_parse_error" and diagnostic.message in PAREN_MESSAGES:
+        lines += [f"note: {note}" for note in paren_notes(source)]
+    return "\n".join(lines)
 
 
 def check_plan(plan_dir: Path | str, bindings: Bindings) -> CheckResult:
-    """Compile `plan.orc` with the plan directory's two manifests passed explicitly and entry `plan::run`.
+    """Compile `plan.orc` with the plan directory's two manifests passed explicitly and entry `plan::run`, then apply
+    the plan rules to the closed program with `bindings`, the person's file read before planning.
 
     Nothing of the plan runs. A refusal's report is its first diagnostic as `line:column: [code] message` and notes.
-    `bindings` is the person's file read before planning; the plan rules that use it are not built yet.
     """
     plan_dir = Path(plan_dir).resolve()
     request = FrontendBuildRequest(source_path=plan_dir / "plan.orc", entry_workflow=ENTRY,
@@ -155,11 +164,277 @@ def check_plan(plan_dir: Path | str, bindings: Bindings) -> CheckResult:
     try:
         result = build_closed_program_bundle(request)
     except LispFrontendCompileError as exc:
-        return CheckResult(False, _render_report(exc.diagnostics[0]), None, None)
+        source = (plan_dir / "plan.orc").read_text(encoding="utf-8", errors="replace")
+        return CheckResult(False, _render_report(exc.diagnostics[0], source), None, None)
     except (OSError, UnicodeError) as exc:
         return CheckResult(False, f"1:1: [plan_unreadable] {exc}", None, None)
     closed = json.loads(Path(result.artifact_path).read_text(encoding="utf-8"))
+    refusals = plan_rule_refusals(closed, bindings)
+    if refusals:
+        return CheckResult(False, refusals[0].report(), None, None)
     return CheckResult(True, "", result.program.digest, closed)
+
+
+# The parenthesis note: the compiler reports an unclosed list at 1:1; a count of the source says more.
+
+PAREN_MESSAGES = ("unclosed list", "unexpected closing parenthesis")
+
+
+def _paren_events(source: str):
+    """Each `(` and `)` outside strings and `;` comments, as (char, line, index)."""
+    line, in_string, escaped, comment = 1, False, False, False
+    for index, char in enumerate(source):
+        if char == "\n":
+            line, comment = line + 1, False
+        elif comment:
+            continue
+        elif in_string:
+            escaped, in_string = (False, True) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            in_string = True
+        elif char == ";":
+            comment = True
+        elif char in "()":
+            yield char, line, index
+
+
+def _head(source: str, index: int) -> str:
+    tokens = re.findall(r"[^\s()]+", source[index:].split("\n", 1)[0])
+    return " ".join(tokens[:2] if tokens and tokens[0].startswith("def") else tokens[:1])
+
+
+def _end_notes(stack: list[tuple[int, str]], last_child: tuple[str, int, int] | None) -> list[str]:
+    if not stack:
+        return []
+    notes = [f"{len(stack)} more `(` than `)` at the end of the file; still open: "
+             + ", ".join(f"`({head}` from line {line}" for line, head in stack)]
+    if last_child:
+        notes.append(f"the last form that closed inside the top form is `({last_child[0]}` at lines "
+                     f"{last_child[1]}-{last_child[2]}")
+    return notes
+
+
+def paren_notes(source: str) -> list[str]:
+    """Where the parentheses of a source fail to balance, as far as a count can tell."""
+    stack: list[tuple[int, str]] = []
+    last_child: tuple[str, int, int] | None = None
+    closed_at: int | None = None
+    notes: list[str] = []
+    for char, line, index in _paren_events(source):
+        if char == "(":
+            head = _head(source, index)
+            if head.startswith("def") and len(stack) >= 2 and not notes:
+                notes.append(f"`({head}` at line {line} begins inside `({stack[1][1]}` from line {stack[1][0]}, "
+                             "which has not closed")
+            stack.append((line, head))
+        elif not stack:
+            notes.append(f"the file's top form closed at line {closed_at}, before the end of the file; line {line} "
+                         "has a `)` with nothing open")
+            break
+        else:
+            start, head = stack.pop()
+            last_child = (head, start, line) if len(stack) == 1 else last_child
+            closed_at = line if not stack and closed_at is None else closed_at
+    return notes + _end_notes(stack, last_child)
+
+
+# The bound: the largest number of times an evaluation of the program starts steps of a weight.
+
+class PlanRuleError(ValueError):
+    def __init__(self, code: str, span: str, message: str) -> None:
+        super().__init__(f"{span}: [{code}] {message}")
+        self.refusal = Refusal(code, span, message)
+
+
+@dataclass(frozen=True)
+class Refusal:
+    code: str
+    span: str
+    message: str
+
+    def report(self) -> str:
+        return f"{self.span}: [{self.code}] {self.message}"
+
+
+def _span(node: Mapping[str, Any] | None) -> str:
+    """`line:column` of a node's authored span, or 1:1."""
+    span = ((node or {}).get("@") or {}).get("span", "")
+    parts = span.rsplit(":", 2)
+    return f"{parts[1]}:{parts[2]}" if len(parts) == 3 else "1:1"
+
+
+def _literal_count(value: Mapping[str, Any], at: Mapping[str, Any] | None) -> int:
+    count = value.get("v") if value.get("k") == "lit" else None
+    if not isinstance(count, int) or isinstance(count, bool):
+        raise PlanRuleError("plan_bound_not_literal", _span(value) if "@" in value else _span(at),
+                            "a loop or `list/map-effect` bound must be an integer literal: the person approves the "
+                            "largest number of steps, so it cannot depend on a result")
+    return count
+
+
+class _Bound:
+    def __init__(self, weight: Callable[[dict], int], definitions: Mapping[str, Any]) -> None:
+        self.weight, self.definitions, self.callees = weight, definitions, {}
+
+    def ast(self, node: dict) -> int:
+        return self._dispatch(AST_BOUND, node)
+
+    def value(self, node: dict) -> int:
+        return self._dispatch(VALUE_BOUND, node)
+
+    def values(self, nodes) -> int:
+        return sum(self.value(node) for node in nodes)
+
+    def callee(self, name: str) -> int:
+        if name not in self.callees:
+            self.callees[name] = self.ast(self.definitions[name]["body"])
+        return self.callees[name]
+
+    def _dispatch(self, table, node: dict) -> int:
+        rule = table.get(node.get("k"))
+        if rule is None:   # fail closed: a node kind the bound does not know cannot be on a card
+            raise PlanRuleError("plan_effect_unsupported", _span(node), f"`{node.get('k')}` cannot be bounded")
+        return rule(self, node)
+
+
+def _loop_bound(b: _Bound, node: dict) -> int:
+    budget = _literal_count(node["budget"], node)
+    exhausted = b.ast(node["exhausted"]) if node.get("exhausted") is not None else 0
+    return b.value(node["init"]) + budget * b.ast(node["body"]) + exhausted
+
+
+def _par_map_bound(b: _Bound, node: dict) -> int:
+    count = _literal_count({"k": "lit", "v": node.get("max")}, node)
+    return b.value(node["source"]) + b.value(node["workspace"]) + count * b.ast(node["body"])
+
+
+def _case_bound(b: _Bound, node: dict) -> int:
+    roots = sum(b.values(_arm_root_values(arm)) for arm in node["arms"])
+    return b.value(node["subject"]) + roots + max((b.ast(arm["body"]) for arm in node["arms"]), default=0)
+
+
+def _select_bound(b: _Bound, node: dict) -> int:
+    arms = [b.values(row["value"] for row in arm["prefix"]) + b.value(arm["value"])
+            for arm in (node["then"], node["else"])]
+    return b.value(node["cond"]) + max(arms)
+
+
+AST_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
+    "let": lambda b, n: b.value(n["value"]) + b.ast(n["body"]),
+    "if": lambda b, n: b.value(n["cond"]) + max(b.ast(n["then"]), b.ast(n["else"])),
+    "case": _case_bound,
+    "join": lambda b, n: b.ast(n["body"]) + b.ast(n["cont"]),
+    "halt": lambda b, n: b.value(n["value"]),
+    "done": lambda b, n: b.value(n["value"]),
+    "jump": lambda b, n: b.values(n["args"]),
+    "continue": lambda b, n: b.values(n["args"]),
+    "par-map": _par_map_bound,
+    "loop": _loop_bound,
+}
+VALUE_BOUND: dict[str, Callable[[_Bound, dict], int]] = {
+    "perform": lambda b, n: b.weight(n) + b.values(_effect_value_children(n)),
+    "call": lambda b, n: b.values(n.get("args", [])) + b.callee(n["callee"]),
+    "select": _select_bound,
+    "block": lambda b, n: b.ast(n["body"]),
+    **{kind: (lambda b, n: b.values(_value_children(n)))
+       for kind in ("field", "record", "inject", "op", "list", "list_map", "path_join", "lit", "name", "context",
+                    "result_path")},
+}
+
+
+def bound(closed_program: Mapping[str, Any], weight: Callable[[dict], int]) -> int:
+    """The largest total weight of the effect steps one unresumed evaluation of the program can start.
+
+    `weight` maps a `perform` node to its weight. Raises PlanRuleError `plan_bound_not_literal` on a loop or map whose
+    bound is not an integer literal, and `plan_effect_unsupported` on a node kind it does not know.
+    """
+    return _Bound(weight, closed_program.get("definitions", {})).ast(closed_program["body"])
+
+
+# The plan rules: a narrower set of programs than the compiler accepts (design, "The plan rules").
+
+PROVIDER_KEYS = {"@", "class", "contract", "dependencies", "inputs", "k", "policy", "provider", "prompt", "repeat",
+                 "result", "site"}
+COMMAND_KEYS = {"@", "argv", "argv_transport", "boundary", "class", "closure", "command", "contract", "k", "repeat",
+                "result", "site"}
+
+
+def _all_nodes(closed_program: Mapping[str, Any]) -> list[dict]:
+    bodies = [closed_program["body"]] + [d["body"] for d in closed_program.get("definitions", {}).values()]
+    return [node for body in bodies for node in _ast_nodes(body)]
+
+
+def is_agent_step(node: Mapping[str, Any]) -> int:
+    return int(node.get("k") == "perform" and node.get("class") == "provider")
+
+
+def is_command_step(node: Mapping[str, Any]) -> int:
+    return int(node.get("k") == "perform" and node.get("class") == "command")
+
+
+def _unsupported(node: Mapping[str, Any]) -> str | None:
+    """Why the card cannot describe this node, or None."""
+    if node.get("k") == "par-map":
+        return "a parallel `list/map-effect` is not allowed in a plan; drop `:parallel` and `:workspace`"
+    if node.get("k") != "perform":
+        return None
+    if node.get("class") not in {"provider", "command"}:
+        return f"a `{node.get('class')}` step is not allowed in a plan: use `provider-result` or `command-result`"
+    extra = sorted(set(node) - PROVIDER_KEYS) if node["class"] == "provider" else []
+    extra += sorted(set(node.get("policy") or {}) - {"model", "effort"}) if node["class"] == "provider" else []
+    if extra or node.get("inputs") or node.get("dependencies"):
+        return f"a plan's agent step takes only `:model`, `:effort` and `:prompt`, not {', '.join(extra) or ':inputs'}"
+    return None
+
+
+def _role_problem(node: Mapping[str, Any], bindings: Bindings) -> str | None:
+    policy = node.get("policy") or {}
+    model, effort = policy.get("model") or {}, policy.get("effort") or {}
+    if model.get("k") != "lit" or effort.get("k") != "lit":
+        return "an agent step needs `:model` and `:effort` as string literals of one role"
+    triple = (node.get("provider"), model.get("v"), effort.get("v"))
+    if triple in {(r["template"], r["model"], r["effort"]) for r in bindings.roles.values()}:
+        return None
+    roles = "; ".join(f"providers.{name} :model \"{r['model']}\" :effort \"{r['effort']}\""
+                      for name, r in bindings.roles.items())
+    return f"no role runs {triple[0]} with model {triple[1]!r} and effort {triple[2]!r}; the roles are: {roles}"
+
+
+def _command_problem(node: Mapping[str, Any]) -> str | None:
+    if node.get("argv") or node.get("argv_transport") or "document" in node or set(node) - COMMAND_KEYS:
+        return "a command step takes no `:argv` and no `:inputs`: it runs exactly the command line the person granted"
+    return None
+
+
+def _first(nodes, problem, code) -> list[Refusal]:
+    for node in nodes:
+        message = problem(node)
+        if message:
+            return [Refusal(code, _span(node), message)]
+    return []
+
+
+def plan_rule_refusals(closed_program: Mapping[str, Any], bindings: Bindings) -> list[Refusal]:
+    """The first violation of each plan rule, in the order of the design's rule table."""
+    refusals = []
+    if (closed_program["entry"], closed_program["params"]) != (f"workflow:{ENTRY}",
+                                                              [["job", {"kind": "primitive", "name": "String"}]]):
+        refusals.append(Refusal("plan_entry_signature", "1:1", "the entry is `run` with exactly `((job String))`"))
+    nodes = _all_nodes(closed_program)
+    refusals += _first(nodes, _unsupported, "plan_effect_unsupported")
+    try:
+        agent_steps = bound(closed_program, is_agent_step)
+    except PlanRuleError as exc:
+        refusals.append(exc.refusal)
+        agent_steps = 0
+    agents = [node for node in nodes if is_agent_step(node)]
+    refusals += _first(agents, lambda node: _role_problem(node, bindings), "plan_role_unknown")
+    refusals += _first([node for node in nodes if is_command_step(node)], _command_problem, "plan_command_arguments")
+    if agent_steps > bindings.max_agent_steps:
+        refusals.append(Refusal("plan_too_many_steps", "1:1",
+                                f"the plan can start {agent_steps} agent steps in one run; the limit is "
+                                f"{bindings.max_agent_steps}"))
+    return refusals
 
 
 def _type_text(result: Mapping[str, Any]) -> str:
@@ -175,23 +450,48 @@ def _policy_text(node: Mapping[str, Any] | None) -> str:
     return str(node["v"]) if node.get("k") == "lit" else f"({node.get('k')})"
 
 
-def _site_line(workflow: str, node: Mapping[str, Any]) -> str:
-    where = node["site"] if workflow == f"workflow:{ENTRY}" else f"{workflow} / {node['site']}"
+def _who(node: Mapping[str, Any]) -> str:
     if node.get("class") == "command":
-        who = f"command   {' '.join(node['command'][len(EXEC_PREFIX):])}"
-    else:
-        policy = node.get("policy") or {}
-        who = f"agent     {node['provider']} {_policy_text(policy.get('model'))} {_policy_text(policy.get('effort'))}"
-    return f"{where:<28} {who}  -> {_type_text(node['result'])}"
+        return f"command   {' '.join(node['command'][len(EXEC_PREFIX):])}"
+    policy = node.get("policy") or {}
+    return f"agent     {node['provider']} {_policy_text(policy.get('model'))} {_policy_text(policy.get('effort'))}"
 
 
-def site_lines(closed_program: Mapping[str, Any]) -> list[str]:
-    """One line per effect site of the closed program, in the program's site order."""
+def _performs(closed_program: Mapping[str, Any]) -> list[tuple[str, dict]]:
+    """Each effect site's (label, perform node), in the program's site order."""
     bodies = [(closed_program["entry"], closed_program["body"])]
     bodies += [(name, definition["body"]) for name, definition in closed_program.get("definitions", {}).items()]
     performs = {(workflow, node["site"]): node for workflow, body in bodies
                 for node in _ast_nodes(body) if node.get("k") == "perform"}
-    return [_site_line(workflow, performs[(workflow, site)]) for workflow, site in closed_program["sites"]]
+    return [(site if workflow == f"workflow:{ENTRY}" else f"{workflow} / {site}", performs[(workflow, site)])
+            for workflow, site in closed_program["sites"]]
+
+
+NOT_LIMITED = ("what an agent step reads, writes or runs, in this directory or outside it (the planner too: it ran "
+               "unconfined); how long a step takes; its tokens (apply --max-cost-usd stops between steps); a resume "
+               "starts an unfinished step again")
+
+
+def card_lines(closed_program: Mapping[str, Any], bindings: Bindings) -> list[str]:
+    """The card of an accepted plan: one row per effect site with the most times one run can start it, then the
+    agent-step bound per model against the person's limit, the commands, and what the plan does not limit."""
+    performs = _performs(closed_program)
+    lines = [f"at most  {'step':<28} who or what"]
+    for label, node in performs:
+        count = bound(closed_program, lambda candidate, target=node: int(candidate is target))
+        lines.append(f"{count:>7}  {label:<28} {_who(node)}  -> {_type_text(node['result'])}")
+    models = sorted({_policy_text((node.get("policy") or {}).get("model")) for _, node in performs
+                     if is_agent_step(node)})
+    per_model = ", ".join(
+        f"{model} {bound(closed_program, lambda n, m=model: is_agent_step(n) and _policy_text(n['policy'].get('model')) == m)}"
+        for model in models)
+    commands = sorted({" ".join(node["command"][len(EXEC_PREFIX):]) for _, node in performs if is_command_step(node)})
+    lines.append(f"agent steps  at most {bound(closed_program, is_agent_step)} in one run "
+                 f"(limit {bindings.max_agent_steps}){': ' + per_model if per_model else ''}")
+    lines.append(f"commands     at most {bound(closed_program, is_command_step)} in one run"
+                 f"{': ' + '; '.join(commands) if commands else ''}")
+    lines.append(f"not limited  {NOT_LIMITED}")
+    return lines
 
 
 def _strip_fence(source: str) -> str:
